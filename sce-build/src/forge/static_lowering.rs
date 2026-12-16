@@ -20016,13 +20016,31 @@ impl StaticTarget for CppTarget {
                 format!("    {field_ty} {};\n", self.record_field(&field.id))
             })
             .collect();
-        // Its saved form (`SCE::Saved`) is two functions beside the type, so the record
-        // stays the plain data a value is built from by position: an
-        // object of the schema's fields keyed by their ids, written by `{ty}ToSaved` and
-        // read by `{ty}FromSaved`, the names the enum's own saved form has
-        // ([`Self::enum_def`]). An optional field is written as null or as its present
-        // value, and read back absent from null and otherwise as its present value is
-        // (docs/adr/0055, section 4).
+        format!(
+            "/// SCE Accepted Subset §2.15: a `record:{alias}` datamodel value.\nstruct {ty} {{\n{fields}}};"
+        )
+    }
+    // A machine's saved state is a unit of its own, which a deployment that does
+    // not persist leaves out (docs/adr/0236, D3, as docs/adr/0110, D2 is for C11):
+    // the types are declared by the machine's header and their saved forms by its
+    // saved unit, `<stem>_sm_saved.h`.
+    fn saves_apart(&self) -> bool {
+        true
+    }
+    // The record's saved form (`SCE::Saved`) is two functions apart from the type, so
+    // the record stays the plain data a value is built from by position: an object of
+    // the schema's fields keyed by their ids, written by `{ty}ToSaved` and read by
+    // `{ty}FromSaved`, the names the enum's own saved form has
+    // ([`Self::enum_saved_def`]). An optional field is written as null or as its
+    // present value, and read back absent from null and otherwise as its present value
+    // is (docs/adr/0055, section 4).
+    fn record_saved_def(
+        &self,
+        ty: &str,
+        _alias: &str,
+        schema: &EntrySchema,
+        enum_types: &std::collections::BTreeMap<String, String>,
+    ) -> Option<String> {
         let writes: String = schema
             .fields
             .iter()
@@ -20093,16 +20111,15 @@ impl StaticTarget for CppTarget {
                 )
             })
             .collect();
-        format!(
-            "/// SCE Accepted Subset §2.15: a `record:{alias}` datamodel value.\nstruct {ty} {{\n{fields}}};\n\n\
-             /// `value` as a saved state writes it.\n\
+        Some(format!(
+            "/// `value` as a saved state writes it.\n\
              inline ::SCE::Saved::JsonValue {ty}ToSaved(const {ty} &value) {{\n    \
              ::SCE::Saved::JsonObject members;\n{writes}    \
              return ::SCE::Saved::JsonValue(std::move(members));\n}}\n\n\
              /// The value a saved state holds, refused unless it is one.\n\
              inline {ty} {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    \
              return {ty}{{\n{reads}    }};\n}}"
-        )
+        ))
     }
     // The schema's id spelled as this file's payload structs spell their
     // fields: one file, one spelling of a schema field.
@@ -20184,9 +20201,23 @@ impl StaticTarget for CppTarget {
                 )
             })
             .collect();
-        // Its saved form is the declared name the enum document gives the variant,
-        // written by `{ty}ToSaved` and read by `{ty}FromSaved`, beside the type as a
-        // record's own are ([`Self::record_def`]).
+        format!(
+            "/// SCE Accepted Subset §2.15: an `enum:{alias}` datamodel value.\n\
+             enum class {ty} : {carrier} {{\n{variants}}};\n\n\
+             /// The name the enum document declares for `value`.\n\
+             inline const char *sceLogName({ty} value) {{\n    switch (value) {{\n{names}    }}\n    return \"\";\n}}\n\n\
+             /// The variant whose declared name is `name`, or `std::nullopt` for a name no variant declares.\n\
+             inline std::optional<{ty}> {ty}FromSceName(const std::string &name) {{\n{named}    return std::nullopt;\n}}\n\n\
+             /// The number the enum document declares for `value`.\n\
+             inline {carrier} {ty}ToUnderlying({ty} value) {{\n    return static_cast<{carrier}>(value);\n}}\n\n\
+             /// The variant that declares `raw`, or `std::nullopt` for a number no variant declares.\n\
+             inline std::optional<{ty}> {ty}FromUnderlying({carrier} raw) {{\n    switch (raw) {{\n{variants_of}    default:\n        return std::nullopt;\n    }}\n}}"
+        )
+    }
+    // The enum's saved form is the declared name the enum document gives the
+    // variant, written by `{ty}ToSaved` and read by `{ty}FromSaved` in the saved
+    // unit, as a record's own are ([`Self::record_saved_def`]).
+    fn enum_saved_def(&self, ty: &str, alias: &str, model: &EnumModel) -> Option<String> {
         let saved_variants: String = model
             .variants
             .iter()
@@ -20198,24 +20229,14 @@ impl StaticTarget for CppTarget {
                 )
             })
             .collect();
-        format!(
-            "/// SCE Accepted Subset §2.15: an `enum:{alias}` datamodel value.\n\
-             enum class {ty} : {carrier} {{\n{variants}}};\n\n\
-             /// The name the enum document declares for `value`.\n\
-             inline const char *sceLogName({ty} value) {{\n    switch (value) {{\n{names}    }}\n    return \"\";\n}}\n\n\
-             /// The variant whose declared name is `name`, or `std::nullopt` for a name no variant declares.\n\
-             inline std::optional<{ty}> {ty}FromSceName(const std::string &name) {{\n{named}    return std::nullopt;\n}}\n\n\
-             /// The number the enum document declares for `value`.\n\
-             inline {carrier} {ty}ToUnderlying({ty} value) {{\n    return static_cast<{carrier}>(value);\n}}\n\n\
-             /// The variant that declares `raw`, or `std::nullopt` for a number no variant declares.\n\
-             inline std::optional<{ty}> {ty}FromUnderlying({carrier} raw) {{\n    switch (raw) {{\n{variants_of}    default:\n        return std::nullopt;\n    }}\n}}\n\n\
-             /// `value` as a saved state writes it.\n\
+        Some(format!(
+            "/// `value` as a saved state writes it.\n\
              inline ::SCE::Saved::JsonValue {ty}ToSaved({ty} value) {{\n    return ::SCE::Saved::JsonValue(std::string(sceLogName(value)));\n}}\n\n\
              /// The value a saved state holds, refused unless it is a variant.\n\
              inline {ty} {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    \
              static const std::map<std::string, {ty}> variants = {{\n{saved_variants}    }};\n    \
              return ::SCE::Saved::savedReadVariant(value, what, \"{alias}\", variants);\n}}"
-        )
+        ))
     }
     fn enum_number_symbols(&self, ty: &str, _model: &EnumModel) -> (String, String) {
         (format!("{ty}ToUnderlying"), format!("{ty}FromUnderlying"))
@@ -43596,17 +43617,32 @@ mod tests {
         let def = CppTarget.record_def("MDueRecord", "Due", &schema, &Default::default());
         assert!(def.contains("    uint32_t id;\n"), "{def}");
         assert!(def.contains("    std::optional<int64_t> due;\n"), "{def}");
+        // The saved form is apart from the type, in the machine's saved unit
+        // (docs/adr/0236, D3).
+        assert!(
+            !def.contains("Saved"),
+            "the type carries no saved form:\n{def}"
+        );
+        let saved = CppTarget
+            .record_saved_def("MDueRecord", "Due", &schema, &Default::default())
+            .expect("C++ writes a record's saved form apart");
         // The saved form is read back by position, in the order the struct
         // declares its fields, each value beside its field's name: C++17 has
         // no designated initializer (docs/adr/0059, section 5).
-        let id = def
+        let id = saved
             .find("        /*id=*/")
             .expect("the id is read by position");
-        let due = def
+        let due = saved
             .find("        /*due=*/::SCE::Saved::savedReadOptional(")
             .expect("the due is read by position");
-        assert!(id < due, "the fields are read in declaration order:\n{def}");
-        assert!(!def.contains(".id = "), "no designated initializer:\n{def}");
+        assert!(
+            id < due,
+            "the fields are read in declaration order:\n{saved}"
+        );
+        assert!(
+            !saved.contains(".id = "),
+            "no designated initializer:\n{saved}"
+        );
         assert_eq!(
             CppTarget.record_value(
                 "MDueRecord",

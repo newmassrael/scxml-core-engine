@@ -2746,5 +2746,12 @@ name = "an_open_value_bounds_a_statechart_variable"
 path = "tests/an_open_value_bounds_a_statechart_variable.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l cpp` and compiles a machine alone and through its saved
+# unit (docs/adr/0236, D3), so it carries the `cli` gate.
+[[test]]
+name = "a_cpp_machine_saves_through_its_saved_unit"
+path = "tests/a_cpp_machine_saves_through_its_saved_unit.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

@@ -183,7 +183,37 @@ public:
     {% endif %}
 {% if static_saved_shape %}
 
-{% include 'saved_policy.jinja2' %}
+    // ── SCE Accepted Subset §2.15: what a saved state asks of this policy ──
+    //
+    // The hooks `SCE::Saved::EngineAccess` (`saved/SavedEngine.h`) calls, each
+    // defined in the machine's saved unit (`saved_policy.jinja2`, docs/adr/0236,
+    // D3), which a host that saves or restores the machine includes; each declared
+    // `inline`, as its definition is.
+    inline std::vector<std::string> runningInvokes() const;
+    inline std::vector<::SCE::Saved::SavedInvokeStart> invokeStarts() const;
+    static inline std::optional<State> invokeOwner(const std::string& invokeId);
+    static inline std::optional<State> hostInvokeOwner(const std::string& processorType, const std::string& invokeId);
+    static inline std::vector<std::string> historyIds();
+    static inline std::optional<History> historyFromId(const std::string& id);
+    static inline bool historyIsDeep(History history);
+    inline void setHistoryValue(History history, std::vector<State> states) const;
+    inline std::vector<::SCE::Saved::SavedChild> savedChildren(std::int64_t wallNowMs) const;
+    static inline void judgeChild(const ::SCE::Saved::SavedChild& child);
+    template <typename Engine>
+    void resumeChildren(Engine& engine, const std::vector<::SCE::Saved::SavedChild>& children, std::int64_t wallNowMs);
+    template <typename Engine>
+    void restartInvokes(Engine& engine, const std::vector<std::string>& ids);
+{% for invoke_info in model.invokes | scxml_family %}
+{% if invoke_info.candidates %}
+{% for candidate in invoke_info.candidates %}
+    template <typename Engine>
+    void resumeChild_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}(Engine& engine, const ::SCE::Saved::SavedChild& child, std::int64_t wallNowMs);
+{% endfor %}
+{% else %}
+    template <typename Engine>
+    void resumeChild_{{ invoke_info.field_suffix }}(Engine& engine, const ::SCE::Saved::SavedChild& child, std::int64_t wallNowMs);
+{% endif %}
+{% endfor %}
 {% endif %}
 
     {% include 'utility_methods.jinja2' %}

@@ -15,16 +15,23 @@
 #include "host/StandardHost.h"
 #include "integration/StandardHostScenarioReplay.h"
 #include "static_host_clock_sm.h"
+#include "static_host_clock_sm_saved.h"
 #include "static_host_http_sm.h"
+#include "static_host_http_sm_saved.h"
 #include "static_host_kv_sm.h"
+#include "static_host_kv_sm_saved.h"
 #include "static_host_model_sm.h"
+#include "static_host_model_sm_saved.h"
 #include "static_host_notify_sm.h"
+#include "static_host_notify_sm_saved.h"
 #include "static_model_harness_sm.h"
+#include "static_model_harness_sm_saved.h"
 
 // The machine of the COSE operations is generated, and its scenarios replayed, in a build whose
 // reference host has them (cmake/SCEHostCose.cmake defines SCE_HOST_COSE where it found libsodium).
 #if defined(SCE_HOST_COSE)
 #include "static_host_cose_sm.h"
+#include "static_host_cose_sm_saved.h"
 #endif
 
 #include <algorithm>

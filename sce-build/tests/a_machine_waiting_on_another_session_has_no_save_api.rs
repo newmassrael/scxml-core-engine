@@ -472,7 +472,7 @@ const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
     ),
     (
         "cpp",
-        "::SCE::Saved::SavedState saveAt(std::int64_t wallNowMs) {",
+        "::SCE::Saved::SavedState saveAt(std::int64_t wallNowMs);",
         &[
             "    void bindSessionId(std::string id) {\n",
             "    std::string sessionId() const {\n",

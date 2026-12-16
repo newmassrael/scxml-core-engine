@@ -6222,6 +6222,9 @@ fn render_cpp(
     reject_native_scripts_in_unsupported_lang(model, "C++")?;
     reject_silently_folded_conds(model)?;
     let inl_filename = format!("{input_stem}_sm.inl");
+    // docs/adr/0236, D3: the machine's saved unit, which a host that saves or
+    // restores the machine, or turns its trace port on, includes.
+    let saved_filename = format!("{input_stem}_sm_saved.h");
     // §scxml-5.3: base_path is the directory containing the SCXML file,
     // used by DataModelInitHelper for resolving file: URIs in data src attributes.
     // Python codegen uses Path(output_dir).name; we use scxml_base_path which is
@@ -6344,6 +6347,9 @@ fn render_cpp(
     let inl_tmpl = env
         .get_template("state_machine_inl.jinja2")
         .map_err(|e| GenerateError::TemplateLoad(format!("Template load error: {e}")))?;
+    let saved_tmpl = env
+        .get_template("state_machine_saved.jinja2")
+        .map_err(|e| GenerateError::TemplateLoad(format!("Template load error: {e}")))?;
 
     model_lowered.into_artifact_coordinates();
     let model_val = minijinja::Value::from_serialize(&model_lowered);
@@ -6385,6 +6391,14 @@ fn render_cpp(
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),
+        // docs/adr/0236, D3: the saved form of each type the machine declares,
+        // written in the saved unit, or in the machine's header for a test
+        // component that reads its module parameters by them
+        // (docs/SCE_TEST_PROFILE.md §11.5).
+        static_saved_defs => static_lowering.saved_defs.join("\n\n"),
+        saved_forms_in_machine => reads_module_parameters(model.test_component.as_ref()),
+        machine_header => format!("{input_stem}_sm.h"),
+        saved_filename => &saved_filename,
         static_adapter_defs => static_lowering.adapter_defs.join("\n\n"),
         static_imports => &static_lowering.imports,
         static_format2_shape => format2_keys(&static_lowering),
@@ -6428,15 +6442,21 @@ fn render_cpp(
         cpp_ns_prefix => &cpp_ns_prefix,
     };
 
-    let header_code = header_tmpl.render(header_ctx).map_err(render_error)?;
+    let header_code = header_tmpl.render(&header_ctx).map_err(render_error)?;
     let header_code = postprocess_cpp_header(&header_code);
     let inl_code = inl_tmpl.render(inl_ctx).map_err(render_error)?;
     let inl_code = postprocess_cpp_inl(&inl_code);
+    let saved_code = saved_tmpl.render(&header_ctx).map_err(render_error)?;
+    let saved_code = postprocess_cpp_header(&saved_code);
 
+    // Every C++ statechart writes its saved unit, one that declares nothing
+    // included, so a host includes the saved unit of each machine it saves by
+    // one rule and a build plans the same files for every machine.
     Ok(GeneratedOutput {
         files: vec![
             (format!("{input_stem}_sm.h"), header_code),
             (inl_filename, inl_code),
+            (saved_filename, saved_code),
         ],
         ..Default::default()
     })
@@ -7497,7 +7517,7 @@ fn render_c11(
     // and for a test component that reads its module parameters by the readers
     // of a saved value (docs/SCE_TEST_PROFILE.md §11.5), and its source for the
     // first alone.
-    if c11_has_saved_header(model.test_component.as_ref(), static_saved_shape.is_some()) {
+    if static_saved_shape.is_some() || reads_module_parameters(model.test_component.as_ref()) {
         let saved_header = env
             .get_template("c/saved.h.jinja2")
             .map_err(|e| GenerateError::TemplateLoad(format!("Template load error: {e}")))?
@@ -7516,15 +7536,16 @@ fn render_c11(
     })
 }
 
-/// Whether a C11 machine has a saved header (`<machine>_saved.h`,
-/// docs/adr/0110, D2): one whose state a saved state holds (`saved`), and a test
-/// component that reads its module parameters, which it reads by the readers of
-/// a saved value of their types (docs/SCE_TEST_PROFILE.md §11.5).
-fn c11_has_saved_header(
+/// Whether a machine is a test component that reads its module parameters,
+/// which it reads by the readers of a saved value of their types
+/// (docs/SCE_TEST_PROFILE.md §11.5): what puts the saved forms of its types
+/// where its own code reads them, in a C11 machine's saved header
+/// (`<machine>_saved.h`, docs/adr/0110, D2) and in a C++ machine's header
+/// (docs/adr/0236, D3).
+fn reads_module_parameters(
     test_component: Option<&crate::test_component::TestComponentProfile>,
-    saved: bool,
 ) -> bool {
-    saved || test_component.is_some_and(|component| !component.module_parameters.is_empty())
+    test_component.is_some_and(|component| !component.module_parameters.is_empty())
 }
 
 // ── Kotlin generator ─────────────────────────────────────────────

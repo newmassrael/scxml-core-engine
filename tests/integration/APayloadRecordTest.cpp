@@ -16,6 +16,7 @@
 #include "host/StandardHost.h"
 #include "integration/StandardHostScenarioReplay.h"
 #include "static_host_cose_sm.h"
+#include "static_host_cose_sm_saved.h"
 
 #include <cstdint>
 #include <filesystem>

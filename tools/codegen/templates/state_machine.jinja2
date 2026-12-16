@@ -47,9 +47,6 @@
 #include <cstdlib>
 #include <variant>
 {% endif %}
-{% if static_format2_shape and not model.emitted_transition_table %}
-#include <array>
-{% endif %}
 {% if model.emitted_transition_table %}
 #include <array>
 #include <cstddef>
@@ -87,10 +84,6 @@
 // docs/adr/0045: the id a session draws when its host gives none, and what an id may be.
 #include "saved/SessionId.h"
 {% endif %}
-{% if static_saved_shape %}
-// docs/adr/0045: saving this machine and restoring it.
-#include "saved/SavedEngine.h"
-{% endif %}
 {% if takes_simulated_host %}
 // docs/adr/0038: `SimulatedHost` and the refusal of a host that only simulates.
 #include "runtime/SimulatedHost.h"
@@ -104,16 +97,23 @@
 #include <sce/forge/ranged.h>
 {% endif %}
 {% if native_actions_trace_calls %}
-{# docs/adr/0156, D17: the host a traced machine calls in place of its own tells
-   each act's arguments in their saved form, and is held by the policy. #}
-#include "saved/SavedValues.h"
+{# docs/adr/0156, D17: the host a traced machine calls in place of its own is held
+   by the policy; it tells each act's arguments in their saved form, whose
+   writers are included below under the machine's trace port. #}
 #include <memory>
 {% endif %}
 {% if static_fields or deployment or model.test_component %}
-{# SCE Accepted Subset §2.15, docs/adr/0045: a record's and an enum's saved form is two
-   functions beside the type (`static_type_defs`), which write and read a value as the
-   one JSON value model every backend's saved state is made of. #}
+{% if saved_forms_in_machine %}
+{# docs/adr/0236, D3: a test component reads its module parameters by the saved
+   form of their types (docs/SCE_TEST_PROFILE.md §11.5), so its machine's header
+   holds those forms (`static_saved_defs`), which write and read a value as the
+   one JSON value model every backend's saved state is made of; every other
+   machine's saved unit holds them. #}
 #include "saved/SavedValues.h"
+{% endif %}
+{# docs/adr/0086, section 7.4: a text and a byte string the machine holds to
+   their bound, which `sceLogName` shows. #}
+#include <sce/forge/bounded.h>
 {# SCE Accepted Subset §2.15: a `sce-static` document's integer operations are
    the checked ones every forge algorithm is held to (SCE_FORGE.md §3.4.1). #}
 #include <sce/forge/algorithm.h>
@@ -302,12 +302,18 @@
 {% if model.invokes | mesh_rpc | selectattr('srcexpr') | list | length > 0 %}
 #include <regex>  // SCE_MESH.md §9.5 srcexpr shape check.
 {% endif %}
-// W3C SCXML B.1: every generated SM exposes setScriptEngine(IScriptEngine&)
-// (no-op when NEEDS_SCRIPT_ENGINE=false) so generic callers — mesh worker
-// hosts, invoke child instantiation, test fixtures — can inject without
-// member-detection traits. The handle must be visible even when this
-// machine itself does not consult a script engine.
+{% if model.needs_script_engine %}
+// W3C SCXML B.1: the script engine this machine runs its datamodel in.
 #include "scripting/IScriptEngine.h"
+{% else %}
+{# W3C SCXML B.1: every generated SM exposes setScriptEngine(IScriptEngine&)
+   (no-op when NEEDS_SCRIPT_ENGINE=false) so generic callers — mesh worker
+   hosts, invoke child instantiation, test fixtures — can inject without
+   member-detection traits. A machine that consults no engine names its
+   interface by a declaration alone (docs/adr/0236, D4), and the caller that
+   has an engine includes the interface. #}
+#include <memory>
+{% endif %}
 
 {% if model.needs_script_engine %}
 #include "common/DataModelInitHelper.h"
@@ -333,6 +339,27 @@
 #include "common/GuardHelper.h"
 {% endif %}
 
+{# docs/adr/0115, D4 and D8: the machine's trace port switch, whose default is the
+   build's (`SCE_TRACE_PORT`, core/TracePort.h, which StaticExecutionEngine.h
+   includes, 0 unless set), as the C11 machine's `<PREFIX><NAME>_TRACE_PORT` is.
+   The policy's `TRACE_PORT` below hands it to the engine (`TracePortTrait`).
+   Off, the engine holds no recorder and every hook of the port is a discarded
+   branch, so the machine is what it was before the port existed. Set here,
+   before the machine's namespace, since what the port tells is written by the
+   saved-state writers included under it. #}
+// docs/adr/0115, D4 and D8: whether this machine tells a trace port each step of
+// Appendix D it takes. A build that sets nothing for it takes the build's switch.
+#ifndef {{ model.name | upper }}_TRACE_PORT
+#define {{ model.name | upper }}_TRACE_PORT SCE_TRACE_PORT
+#endif
+{% if native_actions_trace_calls %}
+{# docs/adr/0156, D17: with its trace port set, the machine tells each act's
+   arguments in their saved form, which these writers spell. #}
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+#include "saved/SavedValues.h"
+#endif
+{% endif %}
+
 // Conditional debug logging for generated code
 #ifndef NDEBUG
     #define AOT_DEBUG(...)  SCE_LOG_DEBUG(__VA_ARGS__)
@@ -342,41 +369,10 @@
 #endif
 
 {# ═══ Named Context: precompute template parameter/argument lists ═══ #}
-{# Contexts with cpp_type use concrete types (no template param needed).    #}
-{# Contexts without cpp_type use template parameters (duck typing).         #}
-{# _tpl_params/_tpl_args only contain template parameters, NOT concrete.    #}
-{# C++ template parameter lists — built with namespace() for cross-engine compat #}
-{% set _ns = namespace(tpl_params=[], tpl_args=[], sm_tpl_args=[], sm_tpl_params=[]) %}
-{% for ctx in model.context_objects %}
-{% if not ctx.cpp_type %}
-{% set _ns.tpl_params = _ns.tpl_params + ['typename ' + ctx.id | capitalize + 'T'] %}
-{% set _ns.tpl_args = _ns.tpl_args + [ctx.id | capitalize + 'T'] %}
-{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [ctx.id | capitalize + 'T'] %}
-{% set _ns.sm_tpl_params = _ns.sm_tpl_params + ['typename ' + ctx.id | capitalize + 'T'] %}
-{% endif %}
-{% endfor %}
-{# SCE_MESH.md §9.6 codegen-shape seam — emit ParentStateMachine only
-   when the child is NOT used as a remote invoke worker. Remote workers
-   must be default-constructible for `ChildSessionAdapter<Engine>`; the
-   `<send target="#_parent">` emission in actions/send.jinja2 falls
-   through to `engine.performMeshSend("#_parent", ...)` which the
-   adapter's callback intercepts into wire-16 ChildEvent envelopes. #}
-{% if model.needs_parent_template %}
-{% set _ns.tpl_params = _ns.tpl_params + ['typename ParentStateMachine'] %}
-{% set _ns.tpl_args = _ns.tpl_args + ['ParentStateMachine'] %}
-{% set _ns.sm_tpl_args = _ns.sm_tpl_args + ['ParentStateMachine'] %}
-{% set _ns.sm_tpl_params = _ns.sm_tpl_params + ['typename ParentStateMachine'] %}
-{% endif %}
-{% if model.invokes | scxml or model.invokes | hybrid %}
-{% set _ns.tpl_params = _ns.tpl_params + ['typename SelfType'] %}
-{% set _ns.tpl_args = _ns.tpl_args + ['SelfType'] %}
-{# SelfType = fully qualified SM class (CRTP) #}
-{% if _ns.sm_tpl_args %}
-{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [model.name + '<' + _ns.sm_tpl_args | join(', ') + '>'] %}
-{% else %}
-{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [model.name] %}
-{% endif %}
-{% endif %}
+{# C++ template parameter lists — built with namespace() for cross-engine compat,
+   by the one partial the machine's saved unit reads them from too. #}
+{% set _ns = namespace(tpl_params=[], tpl_args=[], sm_tpl_args=[], sm_tpl_params=[], sm_self_args=[]) %}
+{% include 'machine_template_params.jinja2' %}
 {% set _tpl_params = _ns.tpl_params %}
 {% set _tpl_args = _ns.tpl_args %}
 {% set _sm_tpl_args = _ns.sm_tpl_args %}
@@ -389,6 +385,26 @@
    entries of the seams the machine imports, under C linkage and so before
    the machine's namespace (`seam_call::cpp_entry_decls`). #}
 {{ seam_entry_decls }}
+{% endif %}
+{% if not model.needs_script_engine %}
+// docs/adr/0236, D4: the script engine a caller may hand the machine, named by
+// its declaration alone, since this machine consults none.
+namespace SCE {
+class IScriptEngine;
+}  // namespace SCE
+
+{% endif %}
+{% if static_saved_shape %}
+// docs/adr/0236, D3: the save API below is defined in the machine's saved unit,
+// `{{ saved_filename }}`, which includes the saved-state runtime; here the types its
+// members take and answer are named by their declarations alone.
+namespace SCE::Saved {
+class JsonObject;
+struct SavedChild;
+struct SavedInvokeStart;
+struct SavedState;
+}  // namespace SCE::Saved
+
 {% endif %}
 {# SCE_MESH §16.8 arch-debt #4: when --partition is supplied, bake the
    partition name as an inner namespace so two partition headers of the
@@ -478,6 +494,12 @@ template <typename C> auto sceIndexed(const C &list) {
 {{ static_type_defs }}
 
 {% endif %}
+{% if saved_forms_in_machine and static_saved_defs %}
+{# docs/adr/0236, D3: the saved forms a test component reads its module
+   parameters by, which every other machine's saved unit holds. #}
+{{ static_saved_defs }}
+
+{% endif %}
 {% if deployment %}
 /// docs/adr/0109, D12: the values the deployment supplies
 /// (`<data sce:from="deployment">`): the configuration the deployment wrote
@@ -524,163 +546,6 @@ struct {{ model.name }}Deployment {
 
 {% endif %}
 {% endif %}
-{% if static_format2_shape %}
-/// SCE Accepted Subset §2.15: the shape a format-2 saved state of this machine
-/// names when every record schema it holds is in its first revision, and the
-/// one it names when it names a later revision (docs/adr/0045, section 2). The
-/// generator computes both once, so they are the texts every backend's
-/// constants are.
-inline constexpr std::string_view SAVED_SHAPE_FORMAT2 = "{{ static_format2_shape.first }}";
-inline constexpr std::string_view SAVED_SHAPE_FORMAT2_REVISED = "{{ static_format2_shape.revised }}";
-
-/// Each enum a value of a saved state of this machine is of, by its document
-/// (docs/adr/0044): the key `revisions` names it by, and the format-2 shape
-/// spells it by.
-inline constexpr std::array<std::string_view, {{ static_format2_shape.enum_keys | length }}> SAVED_ENUM_KEYS = {
-{% for key in static_format2_shape.enum_keys %}
-    "{{ key | escape_cpp }}",
-{% endfor %}
-};
-
-{% endif %}
-{% if static_saved_shape %}
-/// What a saved state of this document is bound to: a state saved from a document that
-/// renamed, re-typed or moved a state or a variable is refused, one saved before a guard or
-/// an action changed is not, and one saved at an earlier revision of a record schema is
-/// read with each field a later revision added at its default (SCE Accepted Subset §2.15,
-/// docs/adr/0044).
-inline const ::SCE::Saved::SavedShape &savedShape() {
-    static const ::SCE::Saved::SavedShape shape = [] {
-        ::SCE::Saved::SavedShape built;
-        built.first = "{{ static_saved_shape.first | escape_cpp }}";
-        built.revised = "{{ static_saved_shape.revised | escape_cpp }}";
-        built.format2First = "{{ static_saved_shape.format2_first | escape_cpp }}";
-        built.format2Revised = "{{ static_saved_shape.format2_revised | escape_cpp }}";
-{# docs/adr/0112, D5: the shapes a build before it named a state of this document by. #}
-{% for digest in static_saved_shape.legacy %}
-        built.legacy.push_back("{{ digest | escape_cpp }}");
-{% endfor %}
-{# The configuration of a product line this machine was built for (docs/adr/0057, section 7),
-    one feature to a statement, so the machine generated for every build of the line holds each
-    feature under its own condition (section 10). Absent for a machine of no product line. #}
-{% if static_saved_shape.features is not none %}
-        built.features.emplace();
-{% for feature in static_saved_shape.features %}
-        built.features->push_back("{{ feature | escape_cpp }}");
-{% endfor %}
-{% endif %}
-{% for record in static_saved_shape.records %}
-        {
-            ::SCE::Saved::RecordLineage record;
-            record.event = "{{ record.event | escape_cpp }}";
-            record.revision = {{ record.revision }};
-            record.revisions = { {% for fields in record.revisions %}"{{ fields | escape_cpp }}"{{ ", " if not loop.last }}{% endfor %} };
-{% for field in record.added %}
-            record.added.push_back(::SCE::Saved::AddedField{"{{ field.id | escape_cpp }}", {{ field.since }}, "{{ field.default | escape_cpp }}"});
-{% endfor %}
-{% for field in record.widened %}
-            record.widened.push_back(::SCE::Saved::WidenedField{"{{ field.id | escape_cpp }}", {{ field.since }}, {{ field.optional_since }}});
-{% endfor %}
-            record.trackedBefore = {{ "true" if record.tracked_before else "false" }};
-{% for holder in record.holders %}
-            {
-                ::SCE::Saved::RecordHolder holder{"{{ holder.variable | escape_cpp }}", {{ "true" if holder.list else "false" }}, {% if holder.part is not none %}std::optional<std::size_t>({{ holder.part }}){% else %}std::nullopt{% endif %}, {}};
-{# docs/adr/0112, D5: the steps from the variable's value to a record held below it. #}
-{% for step in holder.path %}
-{% if step.kind == "field" %}
-                holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Field, "{{ step.id | escape_cpp }}", 0, {}, {}});
-{% elif step.kind == "items" %}
-                holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Items, {}, 0, {}, {}});
-{% elif step.kind == "part" %}
-                holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Part, {}, {{ step.index }}, {}, {}});
-{% else %}
-                holder.path.push_back(::SCE::Saved::HeldStep{::SCE::Saved::HeldStep::Kind::Case, {}, 0, "{{ step.tag | escape_cpp }}", "{{ step.variant | escape_cpp }}"});
-{% endif %}
-{% endfor %}
-                record.holders.push_back(std::move(holder));
-            }
-{% endfor %}
-            built.records.push_back(std::move(record));
-        }
-{% endfor %}
-{% for lineage in static_saved_shape.enums %}
-        {
-            ::SCE::Saved::EnumLineage lineage;
-            lineage.key = "{{ lineage.key | escape_cpp }}";
-            lineage.revision = {{ lineage.revision }};
-            lineage.revisions = { {% for fields in lineage.revisions %}"{{ fields | escape_cpp }}"{{ ", " if not loop.last }}{% endfor %} };
-{% for variant in lineage.added %}
-            lineage.added.push_back(::SCE::Saved::AddedVariant{"{{ variant.name | escape_cpp }}", {{ variant.since }}});
-{% endfor %}
-{% for holder in lineage.holders %}
-{% if holder.field is not none %}
-            lineage.holders.push_back(::SCE::Saved::EnumHolder{"{{ holder.variable | escape_cpp }}", std::optional<std::string>("{{ holder.field | escape_cpp }}"), {{ "true" if holder.list else "false" }}});
-{% else %}
-            lineage.holders.push_back(::SCE::Saved::EnumHolder{"{{ holder.variable | escape_cpp }}", std::nullopt, {{ "true" if holder.list else "false" }}});
-{% endif %}
-{% endfor %}
-            built.enums.push_back(std::move(lineage));
-        }
-{% endfor %}
-{# docs/adr/0109, D11: each step of the migration the document declares, as the build
-   judged it against its two shape files; upgradeSavedState applies them to a state an
-   earlier version saved before it judges the shape. A conversion reads the old value as
-   the algorithm's parameter and writes the new one as its return, each a fixed-width
-   number or bool the build matched to the two shapes. #}
-{% set saved_scalar = {"uint8": "Uint8", "uint16": "Uint16", "uint32": "Uint32", "uint64": "Uint64", "int8": "Int8", "int16": "Int16", "int32": "Int32", "int64": "Int64", "float32": "Float32", "float64": "Float64", "bool": "Bool"} %}
-{% for step in static_saved_shape.migrations %}
-        {
-            ::SCE::Saved::MigrationStep step;
-            step.from = "{{ step.from }}";
-            step.fromRevised = "{{ step.from_revised }}";
-            step.to = "{{ step.to }}";
-            step.toRevised = "{{ step.to_revised }}";
-{% for renamed in step.states %}
-            step.states.push_back(::SCE::Saved::Renamed{"{{ renamed.from | escape_cpp }}", "{{ renamed.to | escape_cpp }}"});
-{% endfor %}
-{% for renamed in step.histories %}
-            step.histories.push_back(::SCE::Saved::Renamed{"{{ renamed.from | escape_cpp }}", "{{ renamed.to | escape_cpp }}"});
-{% endfor %}
-{% for id in step.dropped_histories %}
-            step.droppedHistories.push_back("{{ id | escape_cpp }}");
-{% endfor %}
-{% for renamed in step.invokes %}
-            step.invokes.push_back(::SCE::Saved::Renamed{"{{ renamed.from | escape_cpp }}", "{{ renamed.to | escape_cpp }}"});
-{% endfor %}
-{% for id in step.dropped_invokes %}
-            step.droppedInvokes.push_back("{{ id | escape_cpp }}");
-{% endfor %}
-{% for renamed in step.events %}
-            step.events.push_back(::SCE::Saved::Renamed{"{{ renamed.from | escape_cpp }}", "{{ renamed.to | escape_cpp }}"});
-{% endfor %}
-{% for renamed in step.data %}
-            step.data.push_back(::SCE::Saved::Renamed{"{{ renamed.from | escape_cpp }}", "{{ renamed.to | escape_cpp }}"});
-{% endfor %}
-{% for id in step.dropped_data %}
-            step.droppedData.push_back("{{ id | escape_cpp }}");
-{% endfor %}
-{% for id in step.widened_to_text %}
-            step.widenedToText.push_back("{{ id | escape_cpp }}");
-{% endfor %}
-{% for added in step.added_data %}
-            step.addedData.push_back(::SCE::Saved::AddedData{"{{ added.id | escape_cpp }}", "{{ added.value | escape_cpp }}"});
-{% endfor %}
-{% for converted in step.converted %}
-            step.converted.push_back(::SCE::Saved::ConvertedData{
-                "{{ converted.data | escape_cpp }}",
-                [](const ::SCE::Saved::JsonValue &old, const std::string &what) {
-                    return ::SCE::Saved::savedWrite{{ saved_scalar[converted.ret] }}({{ converted.call }}(::SCE::Saved::savedRead{{ saved_scalar[converted.param] }}(old, what)));
-                }});
-{% endfor %}
-            built.migrations.push_back(std::move(step));
-        }
-{% endfor %}
-        return built;
-    }();
-    return shape;
-}
-
-{% endif %}
 {% if event_payload_active %}
 // ── NL→IR Item C1 Path A: typed `_event.data` payload channel ─────────
 {{ event_payload_defs }}
@@ -716,17 +581,6 @@ inline constexpr ::SCE::AnswerSchema ANSWER_SCHEMAS[] = {
 {% endfor %}
 };
 {% endif %}
-{# docs/adr/0115, D4 and D8: the machine's trace port switch, whose default is the
-   build's (`SCE_TRACE_PORT`, core/TracePort.h, which StaticExecutionEngine.h
-   includes, 0 unless set), as the C11 machine's `<PREFIX><NAME>_TRACE_PORT` is.
-   The policy's `TRACE_PORT` below hands it to the engine (`TracePortTrait`).
-   Off, the engine holds no recorder and every hook of the port is a discarded
-   branch, so the machine is what it was before the port existed. #}
-// docs/adr/0115, D4 and D8: whether this machine tells a trace port each step of
-// Appendix D it takes. A build that sets nothing for it takes the build's switch.
-#ifndef {{ model.name | upper }}_TRACE_PORT
-#define {{ model.name | upper }}_TRACE_PORT SCE_TRACE_PORT
-#endif
 {# docs/adr/0147, D3: the machine's inbox port switch, whose default is the build's
    (`SCE_INBOX_PORT`, core/InboxPort.h, which StaticExecutionEngine.h includes, 0
    unless set), as the C11 machine's `<PREFIX><NAME>_INBOX_PORT` is. The policy's
@@ -1134,21 +988,15 @@ struct {{ model.name }}Policy {
     // SCE Accepted Subset §2.15: each `<data>` by its id with its value in the
     // saved form, in declaration order: what a saved state holds of the
     // variables, and what a run trace says of them once a step is over
-    // (docs/adr/0156, D17).
-    ::SCE::Saved::JsonObject savedVariables() const {
-        ::SCE::Saved::JsonObject variables;
-{% for field in static_fields %}
-        variables.set("{{ field.id | escape_cpp }}", {{ saved_value.write(field, '(*this)') }});
-{% endfor %}
-        return variables;
-    }
+    // (docs/adr/0156, D17). Defined in the machine's saved unit,
+    // `{{ saved_filename }}` (docs/adr/0236, D3).
+    inline ::SCE::Saved::JsonObject savedVariables() const;
 
 #if ({{ model.name | upper }}_TRACE_PORT) != 0
     // docs/adr/0156, D17: the variables a run trace says once a step is over,
-    // written as a saved state writes them.
-    std::optional<std::string> traceDatamodel() const {
-        return ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(savedVariables()));
-    }
+    // written as a saved state writes them. Defined in the machine's saved
+    // unit, which a build that sets the trace port includes.
+    inline std::optional<std::string> traceDatamodel() const;
 #endif
 {% endif %}
 {% if turn_sample %}
@@ -1944,6 +1792,11 @@ public:
 {% if static_saved_shape %}
 
     // ── SCE Accepted Subset §2.15: saving this machine, restoring it (docs/adr/0045) ──
+    //
+    // Each is defined in the machine's saved unit, `{{ saved_filename }}` (docs/adr/0236,
+    // D3): a host that saves or restores the machine includes it, and one that does
+    // neither compiles no saved-state code. Each is declared `inline`, as its definition
+    // is, so a unit that includes this header alone and calls none of them is whole.
 
     /// This machine's whole state at the macrostep boundary it stands at: every variable, the
     /// machine's own included, and where it stands, as the `sce-saved-state` document every
@@ -1953,31 +1806,14 @@ public:
     ///
     /// Throws `::SCE::Saved::StateRefusal` for a machine that is not running, one that has
     /// ended, and one whose last macrostep stopped at the microstep ceiling.
-    ::SCE::Saved::SavedState saveAt(std::int64_t wallNowMs) {
-        ::SCE::Saved::JsonObject variables = this->policy_.savedVariables();
-        // docs/adr/0045: each running child, with its whole state.
-        auto children = this->policy_.savedChildren(wallNowMs);
-        return ::SCE::Saved::EngineAccess::saveSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(
-            *this, savedShape(), std::move(variables), ::SCE::Saved::saveHistory(this->policy_), std::move(children),
-            wallNowMs);
-    }
+    inline ::SCE::Saved::SavedState saveAt(std::int64_t wallNowMs);
 
     /// `saveAt` at the host's wall clock now.
-    ::SCE::Saved::SavedState save() {
-        return saveAt(::SCE::Saved::savedWallClockMs());
-    }
+    inline ::SCE::Saved::SavedState save();
 
     /// Refuse `saved` unless a machine of this document could restore it, building nothing:
     /// what a parent's restore asks of each child it holds (docs/adr/0045, section 3, step 1).
-    static void judge(const ::SCE::Saved::SavedState& saved) {
-        // Judging asks the document's own tables and nothing a session holds.
-        const ::SCE::Saved::SavedState grown = ::SCE::Saved::upgradeSavedState(saved, savedShape());
-        static_cast<void>(::SCE::Saved::restoreHistory<PolicyType>(grown));
-{% for field in static_fields %}
-        static_cast<void>({{ saved_value.read(field, 'grown.variable("' ~ (field.id | escape_cpp) ~ '")') }});
-{% endfor %}
-        ::SCE::Saved::EngineAccess::judgeSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(grown);
-    }
+    static inline void judge(const ::SCE::Saved::SavedState& saved);
 
     /// Stand this machine, a fresh one of this document, where `saved` left one, in place of
     /// `initialize()`: no `<onentry>` runs and no `<data>` is evaluated, since the saved run
@@ -1992,35 +1828,10 @@ public:
     /// a peer's address name (docs/adr/0045); a format-1 state holds none, so the machine keeps
     /// the id it has. The host registers its invokers and its processors on the machine, and
     /// drives it as it would one it had initialized.
-    void restoreAt(const ::SCE::Saved::SavedState& saved, std::int64_t wallNowMs) {
-        // The state as one of this machine: each record saved at an earlier revision of its
-        // schema holds the defaults of the fields added since.
-        const ::SCE::Saved::SavedState grown = ::SCE::Saved::upgradeSavedState(saved, savedShape());
-        auto history = ::SCE::Saved::restoreHistory<PolicyType>(grown);
-{% for field in static_fields %}
-        auto read{{ loop.index0 }} = {{ saved_value.read(field, 'grown.variable("' ~ (field.id | escape_cpp) ~ '")') }};
-{% endfor %}
-        ::SCE::Saved::EngineAccess::judgeSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(grown);
-        if (const auto bound = grown.boundSessionId()) {
-            this->policy_.bindSessionId(*bound);
-        }
-{% for field in static_fields %}
-        this->policy_.{{ field.name }} = std::move(read{{ loop.index0 }});
-{% endfor %}
-        for (auto& [recorded, states] : history) {
-            this->policy_.setHistoryValue(recorded, std::move(states));
-        }
-{% for invoke_info in model.invokes | scxml_family %}
-        // A start after the restore is numbered on from the saved count.
-        this->policy_.invokeStarts_{{ invoke_info.field_suffix }}_ = static_cast<std::uint64_t>(grown.invokeStart("{{ invoke_info.invoke_id }}"));
-{% endfor %}
-        ::SCE::Saved::EngineAccess::enterSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(*this, grown, wallNowMs);
-    }
+    inline void restoreAt(const ::SCE::Saved::SavedState& saved, std::int64_t wallNowMs);
 
     /// `restoreAt` at the host's wall clock now.
-    void restore(const ::SCE::Saved::SavedState& saved) {
-        restoreAt(saved, ::SCE::Saved::savedWallClockMs());
-    }
+    inline void restore(const ::SCE::Saved::SavedState& saved);
 {% endif %}
 };
 

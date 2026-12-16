@@ -9991,11 +9991,22 @@ fn cmd_generate(
                     name = input_stem,
                     pascal = pascal
                 );
+                // Every C++ machine is its header, its `.inl` and its saved unit
+                // (docs/adr/0236, D3), so a host that includes the saved unit of a
+                // machine it saves compiles against a rejected one too.
                 vec![
                     (format!("{input_stem}_sm.h"), header),
                     (
                         format!("{input_stem}_sm.inl"),
                         "// W3C SCXML 5.8: Document rejected\n".to_string(),
+                    ),
+                    (
+                        format!("{input_stem}_sm_saved.h"),
+                        format!(
+                            "// W3C SCXML 5.8: Document rejected\n\
+                             #pragma once\n\
+                             #include \"{input_stem}_sm.h\"\n"
+                        ),
                     ),
                 ]
             }

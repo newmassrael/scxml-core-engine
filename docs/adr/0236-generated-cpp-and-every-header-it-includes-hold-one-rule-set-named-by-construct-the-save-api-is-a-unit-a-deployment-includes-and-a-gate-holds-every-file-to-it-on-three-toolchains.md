@@ -117,7 +117,8 @@ change; only where it is defined does. It is not a switch: both programs are bui
 does not save and the core with its saved unit by every test that does.
 
 A test component reads its module parameters with the saved readers (docs/SCE_TEST_PROFILE.md section 11.5); its
-header includes the saved-value readers it uses, as a C11 test component's does (`c11_has_saved_header`).
+header includes the saved-value readers it uses and the saved forms of its types, as a C11 test component's does
+(`reads_module_parameters` in the generator, which both targets ask).
 
 ### D4. A machine that runs no script engine reaches no `scripting/` header
 
@@ -165,7 +166,9 @@ default warnings; this one holds the corpus to the rule set, in the same images.
 ## Order of work
 
 1. This ADR.
-2. D3 and D4: the saved unit, and no `scripting/` header for a machine without an engine.
+2. D3 and D4: the saved unit, and no `scripting/` header for a machine without an engine. The half of D4 that
+   moves `valueText` to `common/ValueText.h` is a runtime header's change and comes with the runtime steps (6),
+   where the headers that call it are rewritten.
 3. D5 for the generated production files: the guard, the casts and suffixes, the parentheses, the final `else`, the
    names of nested members, `std::array`, no function-like macro, no static local, the special members, the base
    initializers, `const`, and the payload and result types of a bounded value.

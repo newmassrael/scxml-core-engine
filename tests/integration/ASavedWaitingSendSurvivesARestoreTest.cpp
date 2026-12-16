@@ -22,7 +22,9 @@
 #include "core/HostProcessor.h"
 #include "saved/SavedState.h"
 #include "statechart_static_delayed_host_send_sm.h"
+#include "statechart_static_delayed_host_send_sm_saved.h"
 #include "static_send_idlocation_sm.h"
+#include "static_send_idlocation_sm_saved.h"
 
 #include <cstdint>
 #include <filesystem>

@@ -30,6 +30,7 @@
 
 #include "core/TracePort.h"
 #include "static_host_call_sm.h"
+#include "static_host_call_sm_saved.h"
 
 namespace SCE::Tests {
 namespace {

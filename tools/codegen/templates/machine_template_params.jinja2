@@ -1,0 +1,50 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael #}
+
+{#
+    The template parameters of a C++ machine and of its policy, and the
+    arguments each names the other by, filled into the namespace `_ns` the
+    including template declares with the lists `tpl_params`, `tpl_args`,
+    `sm_tpl_args`, `sm_tpl_params` and `sm_self_args`: the machine's header
+    (`state_machine.jinja2`) and its saved unit (`state_machine_saved.jinja2`,
+    docs/adr/0236, D3), which defines members of both classes out of them and so
+    names each class by the same lists.
+
+    Contexts with cpp_type use concrete types (no template param needed).
+    Contexts without cpp_type use template parameters (duck typing).
+    `tpl_params`/`tpl_args` only contain template parameters, NOT concrete.
+    `sm_self_args` are the machine's own parameters, by name: what its
+    out-of-class members name it by.
+#}
+{% for ctx in model.context_objects %}
+{% if not ctx.cpp_type %}
+{% set _ns.tpl_params = _ns.tpl_params + ['typename ' + ctx.id | capitalize + 'T'] %}
+{% set _ns.tpl_args = _ns.tpl_args + [ctx.id | capitalize + 'T'] %}
+{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [ctx.id | capitalize + 'T'] %}
+{% set _ns.sm_tpl_params = _ns.sm_tpl_params + ['typename ' + ctx.id | capitalize + 'T'] %}
+{% set _ns.sm_self_args = _ns.sm_self_args + [ctx.id | capitalize + 'T'] %}
+{% endif %}
+{% endfor %}
+{# SCE_MESH.md §9.6 codegen-shape seam — emit ParentStateMachine only
+   when the child is NOT used as a remote invoke worker. Remote workers
+   must be default-constructible for `ChildSessionAdapter<Engine>`; the
+   `<send target="#_parent">` emission in actions/send.jinja2 falls
+   through to `engine.performMeshSend("#_parent", ...)` which the
+   adapter's callback intercepts into wire-16 ChildEvent envelopes. #}
+{% if model.needs_parent_template %}
+{% set _ns.tpl_params = _ns.tpl_params + ['typename ParentStateMachine'] %}
+{% set _ns.tpl_args = _ns.tpl_args + ['ParentStateMachine'] %}
+{% set _ns.sm_tpl_args = _ns.sm_tpl_args + ['ParentStateMachine'] %}
+{% set _ns.sm_tpl_params = _ns.sm_tpl_params + ['typename ParentStateMachine'] %}
+{% set _ns.sm_self_args = _ns.sm_self_args + ['ParentStateMachine'] %}
+{% endif %}
+{% if model.invokes | scxml or model.invokes | hybrid %}
+{% set _ns.tpl_params = _ns.tpl_params + ['typename SelfType'] %}
+{% set _ns.tpl_args = _ns.tpl_args + ['SelfType'] %}
+{# SelfType = fully qualified SM class (CRTP) #}
+{% if _ns.sm_tpl_args %}
+{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [model.name + '<' + _ns.sm_tpl_args | join(', ') + '>'] %}
+{% else %}
+{% set _ns.sm_tpl_args = _ns.sm_tpl_args + [model.name] %}
+{% endif %}
+{% endif %}

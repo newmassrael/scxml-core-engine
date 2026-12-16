@@ -28,6 +28,7 @@
 #include "core/HostProcessor.h"
 #include "saved/SavedState.h"
 #include "statechart_static_host_invoke_sm.h"
+#include "statechart_static_host_invoke_sm_saved.h"
 
 #include <cstdint>
 #include <filesystem>

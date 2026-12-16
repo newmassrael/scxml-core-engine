@@ -18,7 +18,9 @@
 // see the block that builds this program in tests/CMakeLists.txt.
 
 #include "alone/session_sm.h"
+#include "alone/session_sm_saved.h"
 #include "lifted/session_sm.h"
+#include "lifted/session_sm_saved.h"
 
 #include "common/SceClock.h"
 #include "saved/SavedState.h"

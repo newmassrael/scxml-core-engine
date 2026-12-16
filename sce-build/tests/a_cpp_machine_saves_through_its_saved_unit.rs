@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+// A C++ machine's save API is a unit a host includes (docs/adr/0236, D3): the
+// machine's header declares what saving it and restoring it take, and its saved
+// unit, `<stem>_sm_saved.h`, defines it with everything it needs of the
+// saved-state runtime, as a C11 machine's `<name>_saved.h` is its own
+// (docs/adr/0110, D2). A host that neither saves nor restores the machine never
+// compiles the saved-state code; one that does includes the saved unit. And a
+// machine that consults no script engine names the engine a caller may hand it by
+// its declaration alone (docs/adr/0236, D4).
+//
+// The form is read from the generated text, so it holds on a host with no C++
+// toolchain; where g++ is on the path, the machines are compiled each way, alone
+// and through their saved units with every member of the save API called.
+
+mod common;
+
+use sce_build::toolchain;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn sce_codegen_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_sce-codegen"))
+}
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent directory")
+        .to_path_buf()
+}
+
+/// The `sce-static` fixtures that save, each holding a part of a saved state the
+/// others do not: a record and an algorithm's call, an enum, a history, a child
+/// session started in line, a value that may be absent, and a record's schema at
+/// a later revision.
+const SAVING: [&str; 6] = [
+    "static_record",
+    "static_enum",
+    "static_history",
+    "static_invoke",
+    "static_optional_record",
+    "static_schema_revision",
+];
+
+/// Scratch directory of one test, emptied first, so a previous run's files are
+/// never read as this one's.
+fn scratch(scope: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("a_cpp_machine_saves_through_its_saved_unit")
+        .join(scope);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the scratch directory");
+    dir
+}
+
+/// `sce-codegen generate -l cpp --with-imports` of the fixture `stem` into
+/// `dir/stem`: the machine, every child it starts and every document it imports.
+fn generate(dir: &Path, stem: &str) -> PathBuf {
+    let out = dir.join(stem);
+    let document = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/static_datamodel")
+        .join(format!("{stem}.scxml"));
+    let output = Command::new(sce_codegen_bin())
+        .env("SCE_WORKSPACE_ROOT", repo_root())
+        .args(["generate", "-l", "cpp", "--with-imports", "-o"])
+        .arg(&out)
+        .arg(&document)
+        .output()
+        .expect("spawn sce-codegen");
+    assert!(
+        output.status.success(),
+        "generate -l cpp {stem} failed\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    out
+}
+
+/// Every directory under `dir`, `dir` included: where a run with its imports
+/// may have placed a unit a header includes.
+fn directories_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = vec![dir.to_path_buf()];
+    let mut index = 0;
+    while index < found.len() {
+        let current = found[index].clone();
+        index += 1;
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// The file `name` the run for `stem` wrote, read.
+fn read(out: &Path, name: &str) -> String {
+    std::fs::read_to_string(out.join(name))
+        .unwrap_or_else(|e| panic!("read {}: {e}", out.join(name).display()))
+}
+
+/// The lines of `text` that are an `#include`, trimmed.
+fn includes(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("#include"))
+        .collect()
+}
+
+#[test]
+fn a_saving_machines_header_declares_the_save_api_and_its_saved_unit_defines_it() {
+    let dir = scratch("form");
+    for stem in SAVING {
+        let out = generate(&dir, stem);
+        let header = read(&out, &format!("{stem}_sm.h"));
+        let saved = read(&out, &format!("{stem}_sm_saved.h"));
+        // The control: the machine saves, so its header declares the API.
+        assert!(
+            header.contains("saveAt(std::int64_t wallNowMs);"),
+            "{stem}: the machine's header declares no `saveAt`"
+        );
+        for runtime in ["\"saved/SavedEngine.h\"", "\"saved/SavedValues.h\""] {
+            assert!(
+                !includes(&header).iter().any(|line| line.contains(runtime)),
+                "{stem}: the machine's header includes {runtime}, which only its saved unit needs"
+            );
+            assert!(
+                includes(&saved).iter().any(|line| line.contains(runtime)),
+                "{stem}: the saved unit does not include {runtime}"
+            );
+        }
+        assert!(
+            includes(&saved)
+                .iter()
+                .any(|line| *line == format!("#include \"{stem}_sm.h\"")),
+            "{stem}: the saved unit does not include the machine it saves"
+        );
+        // Each member is defined once, out of the class, in the saved unit.
+        for member in [
+            "::saveAt(",
+            "::judge(",
+            "::restoreAt(",
+            "::savedVariables()",
+        ] {
+            assert!(
+                saved.contains(member),
+                "{stem}: the saved unit does not define `{member}`"
+            );
+            assert!(
+                !header.contains(member),
+                "{stem}: the machine's header defines `{member}` out of its class"
+            );
+        }
+        assert!(
+            !header.contains("savedShape()"),
+            "{stem}: the machine's header holds the shape a saved state is bound to"
+        );
+        assert!(
+            saved.contains("savedShape()"),
+            "{stem}: the saved unit holds no shape a saved state is bound to"
+        );
+    }
+}
+
+#[test]
+fn a_machine_that_saves_nothing_writes_a_saved_unit_that_declares_nothing() {
+    let dir = scratch("nothing");
+    let document = dir.join("plain.scxml");
+    std::fs::write(
+        &document,
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="plain"
+       initial="idle" datamodel="null">
+  <state id="idle"><transition event="go" target="done"/></state>
+  <final id="done"/>
+</scxml>
+"#,
+    )
+    .expect("write the document");
+    let out = dir.join("out");
+    let output = Command::new(sce_codegen_bin())
+        .env("SCE_WORKSPACE_ROOT", repo_root())
+        .args(["generate", "-l", "cpp", "-o"])
+        .arg(&out)
+        .arg(&document)
+        .output()
+        .expect("spawn sce-codegen");
+    assert!(
+        output.status.success(),
+        "generate -l cpp plain failed\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved = read(&out, "plain_sm_saved.h");
+    assert_eq!(
+        includes(&saved),
+        ["#include \"plain_sm.h\""],
+        "a machine that saves nothing has a saved unit that includes it and nothing else:\n{saved}"
+    );
+    assert!(
+        !saved.contains("namespace"),
+        "a machine that saves nothing has a saved unit that declares nothing:\n{saved}"
+    );
+    let header = read(&out, "plain_sm.h");
+    assert!(
+        !header.contains("saveAt("),
+        "a machine that saves nothing declares no save API"
+    );
+}
+
+#[test]
+fn a_machine_that_consults_no_script_engine_includes_none() {
+    let dir = scratch("engine");
+    for stem in SAVING {
+        let out = generate(&dir, stem);
+        let header = read(&out, &format!("{stem}_sm.h"));
+        assert!(
+            !includes(&header)
+                .iter()
+                .any(|line| line.contains("\"scripting/")),
+            "{stem}: a `sce-static` machine includes the script engine it never consults"
+        );
+        assert!(
+            header.contains("class IScriptEngine;"),
+            "{stem}: the engine a caller may hand the machine is not declared"
+        );
+    }
+}
+
+/// A unit that includes each of `headers`, then `body`.
+fn unit(headers: &[String], body: &str) -> String {
+    let mut text = String::new();
+    for header in headers {
+        text.push_str(&format!("#include \"{header}\"\n"));
+    }
+    text.push_str(body);
+    text
+}
+
+/// `g++ -std=c++17 -fsyntax-only` of `source`, written to `dir/name`, against the
+/// engine's headers and every directory in `include`, with `defines`.
+fn compiles(
+    gpp: &Path,
+    dir: &Path,
+    name: &str,
+    source: &str,
+    include: &[PathBuf],
+    defines: &[&str],
+) {
+    let path = dir.join(name);
+    std::fs::write(&path, source).expect("write the unit");
+    let mut compile = Command::new(gpp);
+    compile.args(["-std=c++17", "-fsyntax-only"]);
+    for define in defines {
+        compile.arg(format!("-D{define}"));
+    }
+    for directory in common::cpp_engine::engine_include_dirs()
+        .into_iter()
+        .chain([common::third_party::third_party_dir("spdlog").join("include")])
+        .chain(include.iter().cloned())
+    {
+        compile.arg("-I").arg(directory);
+    }
+    let output = compile.arg(&path).output().expect("run g++");
+    assert!(
+        output.status.success(),
+        "g++ refused {name}:\n{source}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
+    let Some(gpp) = toolchain::locate("g++") else {
+        toolchain::skipped(
+            "a_machine_compiles_alone_and_saves_through_its_saved_unit: g++ not on PATH",
+        );
+        return;
+    };
+    let dir = scratch("compile");
+    let mut include = Vec::new();
+    for stem in SAVING {
+        include.extend(directories_under(&generate(&dir, stem)));
+    }
+    let cores: Vec<String> = SAVING.iter().map(|stem| format!("{stem}_sm.h")).collect();
+    let units: Vec<String> = SAVING
+        .iter()
+        .map(|stem| format!("{stem}_sm_saved.h"))
+        .collect();
+    // Each member of the save API, called on each machine: the saved unit defines
+    // all of them, and the policy's hooks they reach.
+    let mut calls = String::new();
+    for (index, stem) in SAVING.iter().enumerate() {
+        calls.push_str(&format!(
+            "[[maybe_unused]] inline ::SCE::Saved::SavedState probe{index}(\
+             ::SCE::Generated::{stem}::{stem} &machine) {{\n\
+             \x20   ::SCE::Saved::SavedState saved = machine.saveAt(0);\n\
+             \x20   ::SCE::Generated::{stem}::{stem}::judge(saved);\n\
+             \x20   machine.restoreAt(saved, 0);\n\
+             \x20   machine.restore(saved);\n\
+             \x20   return machine.save();\n\
+             }}\n"
+        ));
+    }
+    calls.push_str("int main() { return 0; }\n");
+    // Alone: a host that neither saves nor restores compiles none of it.
+    compiles(
+        &gpp,
+        &dir,
+        "alone.cpp",
+        &unit(&cores, "int main() { return 0; }\n"),
+        &include,
+        &[],
+    );
+    // Through the saved units, with the trace port off and on: the variables a run
+    // trace says are written by the saved unit too (docs/adr/0156, D17).
+    compiles(
+        &gpp,
+        &dir,
+        "saved.cpp",
+        &unit(&units, &calls),
+        &include,
+        &[],
+    );
+    compiles(
+        &gpp,
+        &dir,
+        "traced.cpp",
+        &unit(&units, &calls),
+        &include,
+        &["SCE_TRACE_PORT=1"],
+    );
+}

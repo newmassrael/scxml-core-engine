@@ -15,6 +15,7 @@
 #include "common/SceClock.h"
 #include "saved/SavedState.h"
 #include "static_invoke_sm.h"
+#include "static_invoke_sm_saved.h"
 
 #include <cstdint>
 #include <filesystem>

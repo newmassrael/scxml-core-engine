@@ -29,7 +29,9 @@
 #include "integration/static_scenarios/StaticScenarioReplay.h"
 #include "integration/static_scenarios/hosts/static_host_call.h"
 #include "static_overflow_sm.h"
+#include "static_overflow_sm_saved.h"
 #include "static_wrapping_counter_sm.h"
+#include "static_wrapping_counter_sm_saved.h"
 #include "w3c/run_traces/RecordedRun.h"
 
 namespace SCE::Tests {

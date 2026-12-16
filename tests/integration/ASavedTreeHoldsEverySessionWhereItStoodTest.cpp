@@ -22,6 +22,7 @@
 #include "core/HostProcessor.h"
 #include "saved/SavedState.h"
 #include "static_invoke_tree_sm.h"
+#include "static_invoke_tree_sm_saved.h"
 
 #include <cstdint>
 #include <filesystem>

@@ -8144,3 +8144,22 @@ Landing: the commit that adds this section. Nothing changes on the wire or in wh
   what a stream's reader asks its stream for (`sce/forge/link_stream.h`); the two had one name, so a translation
   unit that included both headers, as a C++ machine of a stream link does, did not compile. Code that named the
   machine's ask renames it.
+## A C++ machine is saved through its saved unit (ADR 0236, D3 and D4)
+
+Landing: the commit that adds this section. A machine's behaviour does not change, and neither does a byte of what a
+saved state holds; the API a host calls to save and restore a machine moves to a header of its own.
+
+- **Every C++ statechart writes a third file, `<stem>_sm_saved.h`,** beside `<stem>_sm.h` and `<stem>_sm.inl`. A
+  build that lists the generated files by hand adds it; a CMake build that generates through `sce_add_state_machine`
+  declares it already.
+- **A host that saves or restores a machine includes `<stem>_sm_saved.h`,** in place of or beside `<stem>_sm.h`.
+  `saveAt`, `save`, `judge`, `restoreAt` and `restore` keep their signatures; the machine's header declares
+  them and the saved unit defines them, so a call compiled without the saved unit is refused at the link. The saved
+  form of each record, enum and union the machine declares (`<Type>ToSaved`, `<Type>FromSaved`) and the format-2
+  constants (`SAVED_SHAPE_FORMAT2`, `SAVED_SHAPE_FORMAT2_REVISED`, `SAVED_ENUM_KEYS`) move there too.
+- **A host whose build sets a machine's trace port** (`<NAME>_TRACE_PORT` or `SCE_TRACE_PORT`) includes the saved
+  unit of each machine with a datamodel it saves, since what a run trace says of the variables is written by it.
+- **A host that neither saves nor traces includes nothing new,** and its translation units no longer include
+  `saved/SavedEngine.h` or `saved/SavedValues.h` through the machine.
+- **A machine that consults no script engine no longer includes `scripting/IScriptEngine.h`;** it declares
+  `SCE::IScriptEngine` alone. A host that names the script engine's members includes the header itself.

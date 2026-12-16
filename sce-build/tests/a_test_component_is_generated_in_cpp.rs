@@ -49,8 +49,8 @@ fn generate(path: &Path, language: Language) -> Result<Vec<(String, String)>, Lo
     .map(|output| output.files)
 }
 
-/// The C++ files of the component `name`: its machine's header and the body
-/// it includes, in that order.
+/// The C++ files of the component `name`: its machine's header, the body it
+/// includes and its saved unit (docs/adr/0236, D3), in that order.
 fn files(name: &str) -> Vec<(String, String)> {
     generate(&runtime_dir().join(format!("{name}.scxml")), Language::Cpp)
         .unwrap_or_else(|e| panic!("{name} generates on C++: {e:?}"))
@@ -82,14 +82,22 @@ fn at_after(haystack: &str, from: usize, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("the generated code holds `{needle}` after byte {from}"))
 }
 
-/// §12.3: each component is its machine's header and body, and beside the
-/// machine, in the header, the component the runtime drives: it binds the
-/// runtime context, registers the two doors and delivers the snapshot event.
+/// §12.3: each component is its machine's header and body, with the saved unit
+/// every C++ machine has (docs/adr/0236, D3), and beside the machine, in the
+/// header, the component the runtime drives: it binds the runtime context,
+/// registers the two doors and delivers the snapshot event.
 #[test]
 fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
     for name in COMPONENTS {
         let names: Vec<String> = files(name).into_iter().map(|(file, _)| file).collect();
-        assert_eq!(names, [format!("{name}_sm.h"), format!("{name}_sm.inl")]);
+        assert_eq!(
+            names,
+            [
+                format!("{name}_sm.h"),
+                format!("{name}_sm.inl"),
+                format!("{name}_sm_saved.h")
+            ]
+        );
         let code = text(name);
         for needle in [
             "#include \"test/TestCaseRun.h\"".to_string(),

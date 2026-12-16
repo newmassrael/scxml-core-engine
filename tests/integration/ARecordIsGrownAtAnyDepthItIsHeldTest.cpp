@@ -14,7 +14,9 @@
 #include "common/SceClock.h"
 #include "saved/SavedState.h"
 #include "static_grow_1_sm.h"
+#include "static_grow_1_sm_saved.h"
 #include "static_grow_2_sm.h"
+#include "static_grow_2_sm_saved.h"
 
 #include <cstdint>
 #include <gtest/gtest.h>
