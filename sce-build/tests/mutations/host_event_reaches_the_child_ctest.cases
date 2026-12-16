@@ -55,9 +55,11 @@ edit("sce/include/static/StaticExecutionEngine.h",
      """        const Admission admission = Admission::Admitted;
 """)
 edit("sce/include/static/StaticExecutionEngine.h",
-     """            outcome = executeTransition(event, [this] { runMainEventLoop(1); });""",
-     """            outcome = executeTransition(event, [this] { runMainEventLoop(1); });
-            (void)applyExternalEventPreamble(eventWithMeta, inPlace);  // MUTANT: after selection""")
+     """            });
+            settleLinkEvent(outcome.selected);""",
+     """            });
+            (void)applyExternalEventPreamble(eventWithMeta, inPlace);  // MUTANT: after selection
+            settleLinkEvent(outcome.selected);""")
 PY
 
 # ── C++ AOT: the queue drain loses the step ────────────────────────

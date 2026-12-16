@@ -1011,6 +1011,7 @@ private:
             // counted as a discarded external event, the hook every lane shares
             // for an external event that moved nothing (docs/adr/0086, section 4.2).
             recordEventOutcome(event, EventOutcome{});
+            settleLinkEvent(false);
             return;
         }
 
@@ -1023,6 +1024,9 @@ private:
             // docs/adr/0115, D4: an external step, taken in the delivery's place.
             traceEventTaken(SCE::Core::TraceStepKind::External, *inPlace);
             outcome = answerInPlace(inPlace->event);
+            // docs/adr/0111, D1: settled before the loop takes another event,
+            // which the loop's own take would otherwise stand for.
+            settleLinkEvent(false);
             if (outcome.selected) {
                 runMainEventLoop(1);
             }
@@ -1032,7 +1036,14 @@ private:
             // (ARCHITECTURE.md "External-Event Budget", rule 1).
             // docs/adr/0115, D4: the host's event is an external step.
             traceEventTaken(SCE::Core::TraceStepKind::External, eventWithMeta);
-            outcome = executeTransition(event, [this] { runMainEventLoop(1); });
+            // docs/adr/0111, D1: a transition took the event, so the handle it
+            // carried is claimed, before the loop takes another event; one no
+            // transition took is unclaimed below.
+            outcome = executeTransition(event, [this] {
+                settleLinkEvent(true);
+                runMainEventLoop(1);
+            });
+            settleLinkEvent(outcome.selected);
             // §scxml-3.1.2: this entry point takes an event straight from the host,
             // so it is the same fact `processNextExternalEvent` records — unlike
             // the Rust and Go engines, whose `process_event` enqueues and lets the
@@ -1683,6 +1694,38 @@ private:
 
 protected:
     StatePolicy policy_;  // Policy instance for stateful policies
+
+    /**
+     * @brief A token no host-run start has had or will have, for an event the
+     *        machine raises on its own (docs/adr/0233, D6)
+     *
+     * The event a host's open of an instance of a link raises is stamped with
+     * it, so the engine knows that event where it is taken and the policy the
+     * handle it carries; the token a seam's outcome carries is drawn from the
+     * same count.
+     */
+    uint64_t issueEventToken() {
+        return hostInvokes_.issueToken();
+    }
+
+    /**
+     * @brief Process `carried` now, with all it carries, as `processEvent`
+     *        processes a host's event (docs/adr/0233, D5)
+     *
+     * The door the coupling of a link hands a row's event through under the
+     * drive: the event carries its record as its typed payload, which the
+     * overloads of `processEvent` do not carry. False, and the event counted
+     * as one the machine never saw, when the machine is not running.
+     */
+    bool processCarriedEvent(const EventWithMetadata &carried) {
+        driveOnThisThread("processEvent");
+        if (!isRunning_) {
+            noteUnseenEvent(carried.event);
+            return false;
+        }
+        processEventImpl(carried);
+        return true;
+    }
 
 public:
     /**
@@ -3319,9 +3362,26 @@ protected:
                                          std::optional<EventWithMetadata> &inPlace) {
         currentEventInvokeId_ = eventWithMeta.invokeId;
         currentEventFromExternalQueue_ = true;
+        // docs/adr/0111, D1; docs/adr/0233, D6: a link's handle event is known
+        // by the token it was stamped with, and the one taken now is the one a
+        // transition claims; every way out of this event settles it
+        // (`settleLinkEvent`).
+        if constexpr (SCE::Core::HasLinkTableTrait<StatePolicy>::value) {
+            policy_.sceLinkTake(eventWithMeta.hostInvokeToken);
+        }
         const Admission admission = bindTypedPayload(eventWithMeta, inPlace);
         if (admission != Admission::Admitted) {
             return admission;
+        }
+        // docs/adr/0111, D2: an event a link's row raised carries the handle of
+        // the instance it came from, and an instance its link's table no longer
+        // holds raises nothing more: one of an instance closed since it was
+        // handed on is discarded, as a delivery its door refused is, and nothing
+        // is taken in its place.
+        if constexpr (SCE::Core::HasLinkTableTrait<StatePolicy>::value) {
+            if (!policy_.sceLinkRowHeld()) {
+                return Admission::Refused;
+            }
         }
 
         // §scxml-6.5: Execute finalize BEFORE processing child events
@@ -3428,19 +3488,28 @@ protected:
                 // Counted as a discarded external event (docs/adr/0086,
                 // section 4.2): nothing was taken in its place.
                 recordEventOutcome(event, EventOutcome{});
+                settleLinkEvent(false);
                 break;
             case Admission::InPlace:
                 // docs/adr/0115, D4: an external step, taken in the delivery's
                 // place.
                 traceEventTaken(SCE::Core::TraceStepKind::External, *inPlace);
                 (void)answerInPlace(inPlace->event);
+                // docs/adr/0111, D1: the `error.execution` a door took in the
+                // event's place claims no handle the event carried.
+                settleLinkEvent(false);
                 break;
-            case Admission::Admitted:
+            case Admission::Admitted: {
                 // docs/adr/0115, D4: the event taken off the external queue is
                 // a step, with the microstep it selects or none.
                 traceEventTaken(SCE::Core::TraceStepKind::External, eventWithMeta);
-                recordEventOutcome(event, executeTransition(event));
+                const EventOutcome outcome = executeTransition(event);
+                recordEventOutcome(event, outcome);
+                // docs/adr/0111, D1: the handle the event carried is claimed
+                // only by a transition that took it.
+                settleLinkEvent(outcome.selected);
                 break;
+            }
             }
         }
         return true;
@@ -5523,6 +5592,22 @@ private:
         if (auto error = policy_.getEventFromName("error.execution")) {
             raise(EventWithMetadata::platformError(*error, ::SCE::Common::ErrorReason::SendTargetInvalid,
                                                    "<send target='" + target + "'>: " + why));
+        }
+    }
+
+    /**
+     * @brief The external event taken last is over (docs/adr/0111, D1;
+     *        docs/adr/0233, D6)
+     *
+     * A link's handle event a transition took is claimed, and one none took,
+     * refused at its door or answered by the `error.execution` taken in its
+     * place included, is unclaimed: its instance is closed, its close told and
+     * `link/unclaimed` reported. Nothing for a policy that keeps no link's
+     * table, and nothing once the event is settled.
+     */
+    void settleLinkEvent([[maybe_unused]] bool claimed) {
+        if constexpr (SCE::Core::HasLinkTableTrait<StatePolicy>::value) {
+            policy_.sceLinkSettle(claimed, *this);
         }
     }
 

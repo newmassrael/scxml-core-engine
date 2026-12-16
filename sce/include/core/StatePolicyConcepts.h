@@ -156,6 +156,18 @@ template <typename P, typename = void> struct HasHostInvokeIdsTrait : std::false
 
 template <typename P> struct HasHostInvokeIdsTrait<P, std::void_t<decltype(P::HOST_INVOKE_IDS)>> : std::true_type {};
 
+/// Policy keeps the tables of the instances of the links its document imports
+/// (docs/adr/0111, D1; docs/adr/0233, D6): the engine tells it each external
+/// event it takes (`sceLinkTake`, by the token the event carries), asks it
+/// whether the instance an admitted event of a link's row came from is still
+/// held (`sceLinkRowHeld`), and tells it whether a transition took the event
+/// (`sceLinkSettle`). Detected rather than required: a policy that imports
+/// no link keeps no table.
+template <typename P, typename = void> struct HasLinkTableTrait : std::false_type {};
+
+template <typename P>
+struct HasLinkTableTrait<P, std::void_t<decltype(std::declval<const P &>().sceLinkRowHeld())>> : std::true_type {};
+
 /// Policy can hand an event to a live `<invoke>` child named by session id.
 ///
 /// A session's published location is a usable `<send>` target,

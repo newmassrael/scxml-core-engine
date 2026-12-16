@@ -54,8 +54,10 @@ PY
 
 mutation_case "processEvent's loop starts with nothing spent" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     "[this] { runMainEventLoop(1); }",
-     "[this] { runMainEventLoop(0); }")
+     """                settleLinkEvent(true);
+                runMainEventLoop(1);""",
+     """                settleLinkEvent(true);
+                runMainEventLoop(0);""")
 PY
 
 # ── The refusal leaves the queue alone ──────────────────────────────
