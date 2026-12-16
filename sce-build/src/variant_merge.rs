@@ -524,7 +524,25 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
         // the tree that holds it in each member.
         let mut numbers: Vec<Vec<&Tree>> = Vec::new();
         let mut trees: Vec<&[Tree]> = members.iter().map(|(_, m)| m.trees.as_slice()).collect();
-        while let Some(found) = differences(&trees, folding) {
+        while let Some(mut found) = differences(&trees, folding) {
+            if folding {
+                // A group alike but for numbers that holds a list the comments
+                // name otherwise in two members is not folded by the place of
+                // each tree: it differs as other tokens do, so the merge takes
+                // it apart down to that list and aligns its members by their
+                // comments (docs/adr/0234).
+                let (alike, named_apart): (Vec<usize>, Vec<usize>) =
+                    found.numbers.iter().partition(|&&at| {
+                        trees
+                            .iter()
+                            .map(|run| run[at].group.as_ref())
+                            .collect::<Option<Vec<&Group>>>()
+                            .is_none_or(|groups| named_alike_within(versions, &members, &groups))
+                    });
+                found.numbers = alike;
+                found.others.extend(named_apart);
+                found.others.sort_unstable();
+            }
             let here = found
                 .numbers
                 .iter()
@@ -558,6 +576,14 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
                 groups.iter().map(|group| group.content).collect(),
                 numbers.len(),
             ));
+            // A list whose members the comments name otherwise in two members
+            // (a table whose rows are of other elements in two builds, the
+            // same tokens but for numbers) is merged here, each member aligned
+            // by its comments, and not taken apart further by the place of
+            // each tree (docs/adr/0234).
+            if folding && !named_alike(versions, &members, &groups) {
+                break;
+            }
             trees = groups.iter().map(|group| group.trees.as_slice()).collect();
         }
         let mut deepest = None;
@@ -875,22 +901,32 @@ fn member_text<'v>(versions: &[Version<'v>], (version, member): (usize, usize)) 
 /// order is the order of every build.
 ///
 /// When `folding`, members alike but for numbers are aligned as members alike
-/// are, where the text that leads them is alike but for numbers too
-/// ([`labels`]): a member that holds numbers is one element of the machine,
-/// the row of a dense table, say, which the comment over it names, and two
-/// rows with the same tokens that the comments say are of two elements are
-/// not aligned. A member that holds no number is aligned by its tokens alone.
+/// are, where the text that leads them is the same ([`Label`]): a member that
+/// holds numbers is one element of the machine, the row of a dense table, say,
+/// which the comment over it names by what no build changes (docs/adr/0234),
+/// and two rows with the same tokens that the comments say are of two elements
+/// are not aligned. A member that holds no number is aligned by its tokens
+/// alone.
+///
+/// When `folding`, the versions are aligned in the order [`star_order`] gives:
+/// the version most alike to all others first, whose members every later one
+/// is aligned with.
 fn align(versions: &[Version<'_>], folding: bool) -> Vec<Slot> {
     let labels: Option<Vec<Vec<Label>>> = folding.then(|| versions.iter().map(labels).collect());
-    let mut slots: Vec<Slot> = (0..versions[0].list.members.len())
+    let order: Vec<usize> = match &labels {
+        Some(labels) => star_order(versions, labels),
+        None => (0..versions.len()).collect(),
+    };
+    let first = order[0];
+    let mut slots: Vec<Slot> = (0..versions[first].list.members.len())
         .map(|member| Slot {
             groups: vec![Alike {
-                set: versions[0].set.clone(),
-                at: vec![(0, member)],
+                set: versions[first].set.clone(),
+                at: vec![(first, member)],
             }],
         })
         .collect();
-    for version in 1..versions.len() {
+    for &version in &order[1..] {
         let members = &versions[version].list.members;
         let pairs = longest_common(slots.len(), members.len(), |s, m| {
             takes(versions, labels.as_deref(), &slots[s], (version, m))
@@ -936,10 +972,61 @@ fn align(versions: &[Version<'_>], folding: bool) -> Vec<Slot> {
     slots
 }
 
+/// The order versions are aligned in: the centre of a star alignment
+/// (Gusfield 1993), the version whose members align with the most members of
+/// all the others, then the others, each in turn the most alike to the centre
+/// of those left, ties in the versions' order. Each later version is aligned
+/// with the slots the centre lays out, which in a product line is the build
+/// that holds the most elements in the document's order: a member a smaller
+/// build writes is aligned with the centre's, and not with one an earlier
+/// smaller build happened to place, which another build writes in the other
+/// order (docs/adr/0234).
+fn star_order(versions: &[Version<'_>], labels: &[Vec<Label>]) -> Vec<usize> {
+    let count = versions.len();
+    let mut alike = vec![vec![0usize; count]; count];
+    let pairs = (0..count).flat_map(|one| (one + 1..count).map(move |other| (one, other)));
+    for (one, other) in pairs {
+        let aligned = longest_common(
+            versions[one].list.members.len(),
+            versions[other].list.members.len(),
+            |a, b| members_alike(versions, labels, (one, a), (other, b)),
+        )
+        .len();
+        alike[one][other] = aligned;
+        alike[other][one] = aligned;
+    }
+    let centre = (0..count)
+        .max_by_key(|&version| {
+            (
+                alike[version].iter().sum::<usize>(),
+                std::cmp::Reverse(version),
+            )
+        })
+        .unwrap_or(0);
+    let mut rest: Vec<usize> = (0..count).filter(|&version| version != centre).collect();
+    rest.sort_by_key(|&version| std::cmp::Reverse(alike[centre][version]));
+    std::iter::once(centre).chain(rest).collect()
+}
+
+/// Whether two members, each of a version, by (version, member), are aligned:
+/// the same tokens but for numbers and, if they hold a number, led by the same
+/// text ([`Label`]).
+fn members_alike(
+    versions: &[Version<'_>],
+    labels: &[Vec<Label>],
+    (one, a): (usize, usize),
+    (other, b): (usize, usize),
+) -> bool {
+    let ours = &versions[one].list.members[a];
+    let theirs = &versions[other].list.members[b];
+    ours.skeleton == theirs.skeleton
+        && (ours.key == ours.skeleton || labels[one][a].lead == labels[other][b].lead)
+}
+
 /// Whether the member `member` of a version is aligned with a slot: it is
 /// the same tokens as one of the slot's members or, with `labels` (each
 /// member's [`Label`], by version), the same tokens but for numbers and, if
-/// it holds a number, led by text alike but for numbers.
+/// it holds a number, led by the same text.
 fn takes(
     versions: &[Version<'_>],
     labels: Option<&[Vec<Label>]>,
@@ -950,17 +1037,14 @@ fn takes(
     let Some(labels) = labels else {
         return slot.has_key(versions, theirs.key).is_some();
     };
-    slot.groups.iter().any(|group| {
-        let (at, index) = group.at[0];
-        let ours = &versions[at].list.members[index];
-        ours.skeleton == theirs.skeleton
-            && (ours.key == ours.skeleton || labels[at][index].lead == labels[version][member].lead)
-    })
+    slot.groups
+        .iter()
+        .any(|group| members_alike(versions, labels, group.at[0], (version, member)))
 }
 
 /// The group of a slot the member `member` of a version is written by: one
 /// whose member is the same tokens and, with `labels`, where they hold a
-/// number, the same comments but for numbers too. Members that are the same
+/// number, the same comments too. Members that are the same
 /// tokens but whose comments name other elements (a table whose rows are of
 /// other states in two builds, say) are two groups, so that the merge inside
 /// them aligns each by its own comments.
@@ -982,8 +1066,10 @@ fn same_group(
     })
 }
 
-/// What a member's comments say, but for numbers: its text with its
-/// whitespace made one space and each run of digits one `#`.
+/// What a member's comments say: its text with its whitespace made one space.
+/// The comments a machine's tables are printed with name each row and entry
+/// by what no build of a product line changes (docs/adr/0234), so they are
+/// compared as written.
 struct Label {
     /// The text that leads it, from the end of the member before it (or the
     /// start of the list) to its first token.
@@ -994,16 +1080,18 @@ struct Label {
 
 /// The [`Label`] of each member of a version's list.
 fn labels(version: &Version<'_>) -> Vec<Label> {
-    let text = version.source.text;
-    let mut start = version.list.content.start;
-    version
-        .list
-        .members
+    labels_of(version.source.text, version.list)
+}
+
+/// The [`Label`] of each member of `list`, a list of the source `text`.
+fn labels_of(text: &str, list: &List) -> Vec<Label> {
+    let mut start = list.content.start;
+    list.members
         .iter()
         .map(|member| {
             let label = Label {
-                lead: masked(&text[start..member.range.start]),
-                whole: masked(&text[start..member.range.end]),
+                lead: spaced(&text[start..member.range.start]),
+                whole: spaced(&text[start..member.range.end]),
             };
             start = member.range.end;
             label
@@ -1011,27 +1099,62 @@ fn labels(version: &Version<'_>) -> Vec<Label> {
         .collect()
 }
 
-/// `text` with its whitespace made one space and each run of digits one `#`.
-fn masked(text: &str) -> String {
-    let mut out = String::new();
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        let mut digits = false;
-        for c in word.chars() {
-            if c.is_ascii_digit() {
-                if !digits {
-                    out.push('#');
-                }
-                digits = true;
-            } else {
-                out.push(c);
-                digits = false;
-            }
-        }
+/// Whether the lists `groups` delimit, one in each of `members`, name their
+/// members alike: each list's members led by the same text, in order. A list
+/// a source does not hold as a list is named by its tokens alone.
+fn named_alike(versions: &[Version<'_>], members: &[(usize, &Member)], groups: &[&Group]) -> bool {
+    let leads = |(version, _): &(usize, &Member), group: &&Group| {
+        let source = versions[*version].source;
+        source.lists.get(&group.content).map(|list| {
+            labels_of(source.text, list)
+                .into_iter()
+                .map(|label| label.lead)
+                .collect::<Vec<String>>()
+        })
+    };
+    let mut named = members
+        .iter()
+        .zip(groups)
+        .map(|(member, group)| leads(member, group));
+    let Some(first) = named.next() else {
+        return true;
+    };
+    named.all(|other| match (&first, &other) {
+        (Some(first), Some(other)) => first == other,
+        _ => true,
+    })
+}
+
+/// Whether the lists `groups` delimit, and every list inside them where they
+/// differ, name their members alike ([`named_alike`]).
+fn named_alike_within(
+    versions: &[Version<'_>],
+    members: &[(usize, &Member)],
+    groups: &[&Group],
+) -> bool {
+    if !named_alike(versions, members, groups) {
+        return false;
     }
-    out
+    let length = groups[0].trees.len();
+    if groups.iter().any(|group| group.trees.len() != length) {
+        return true;
+    }
+    (0..length).all(|at| {
+        let trees: Vec<&Tree> = groups.iter().map(|group| &group.trees[at]).collect();
+        if trees.iter().all(|tree| tree.id == trees[0].id) {
+            return true;
+        }
+        trees
+            .iter()
+            .map(|tree| tree.group.as_ref())
+            .collect::<Option<Vec<&Group>>>()
+            .is_none_or(|inner| named_alike_within(versions, members, &inner))
+    })
+}
+
+/// `text` with its whitespace made one space.
+fn spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
 /// The slots of a gap between two aligned positions: `gap` of the slots so
@@ -1080,7 +1203,7 @@ fn place_gap(
 /// tokens they share at the same place and, with `labels` (when numbers are
 /// folded), in numbers a fold may write; or, with `labels`, in such numbers
 /// alone. Where they differ in numbers, the text that leads them must be alike
-/// but for numbers too, as [`takes`] asks of members it aligns.
+/// too, as [`takes`] asks of the members it aligns.
 fn differs_inside_a_list(
     versions: &[Version<'_>],
     slot: &Slot,

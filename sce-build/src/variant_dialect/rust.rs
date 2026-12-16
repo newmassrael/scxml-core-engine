@@ -588,17 +588,18 @@ mod tests {
     }
 
     /// Rows alike but for numbers are aligned by what the comments over them
-    /// name: the row a gated element adds stands alone under its selector,
-    /// and each other row is written once, though the variants write the
-    /// same tokens for two different rows.
+    /// name (docs/adr/0234): the row a gated element adds stands alone under
+    /// its selector, and each other row is written once, though the variants
+    /// write the same tokens for two different rows.
     #[test]
     fn rows_alike_but_for_numbers_are_aligned_by_the_comment_that_names_them() {
         let table = |rows: &[(&str, u8)]| {
             let rows: String = rows
                 .iter()
-                .enumerate()
-                .map(|(at, (name, id))| {
-                    format!("    // {at}: {name}\n    Row::new(StateId({id}), Kind::Atomic, None, None),\n")
+                .map(|(name, id)| {
+                    format!(
+                        "    // {name}\n    Row::new(StateId({id}), Kind::Atomic, None, None),\n"
+                    )
                 })
                 .collect();
             format!("const ROWS: &[Row] = &[\n{rows}];\n")
@@ -627,6 +628,69 @@ mod tests {
             ),
             "{merged}"
         );
+        // Comments alike but for the digits they hold name two elements: two
+        // transitions written at two places of one state, say. Their rows are
+        // not aligned, though they stand at one place and differ in a number.
+        let replay = table(&[("idle, transition at 29:5", 1), ("closed", 2)]);
+        let mirror = table(&[("idle, transition at 31:5", 2), ("closed", 2)]);
+        let merged = folded(&[(set(&[0]), replay.as_str()), (set(&[1]), mirror.as_str())]);
+        assert_eq!(merged.matches("Row::new(").count(), 3, "{merged}");
+        for (comment, row) in [
+            ("// idle, transition at 29:5", "Row::new(StateId(1),"),
+            ("// idle, transition at 31:5", "Row::new(StateId(2),"),
+        ] {
+            let under = merged
+                .lines()
+                .skip_while(|line| line.trim() != comment)
+                .nth(1)
+                .unwrap_or_else(|| panic!("no `{comment}` in:\n{merged}"));
+            assert!(
+                under.contains("#[cfg(") && under.contains(row),
+                "{row} is under `{comment}`, under its selector, in:\n{merged}"
+            );
+        }
+    }
+
+    /// Rows of three variants are aligned around the variant that holds the
+    /// most of them in their order (docs/adr/0234): two smaller variants that
+    /// each leave out another row of it place those rows in no order of their
+    /// own, so each row is written once. Red if the variants are aligned in
+    /// their own order, where the first two place `b` before `a` and the
+    /// third, `a` before `b`, writes one of them twice.
+    #[test]
+    fn rows_of_many_variants_are_aligned_around_the_one_that_holds_the_most() {
+        let table = |rows: &[(&str, u8)]| {
+            let rows: String = rows
+                .iter()
+                .map(|(name, id)| {
+                    format!(
+                        "    // {name}\n    Row::new(StateId({id}), Kind::Atomic, None, None),\n"
+                    )
+                })
+                .collect();
+            format!("const ROWS: &[Row] = &[\n{rows}];\n")
+        };
+        let without_a = table(&[("b", 1), ("c", 2)]);
+        let without_b = table(&[("a", 1), ("c", 2)]);
+        let every = table(&[("a", 1), ("b", 2), ("c", 3)]);
+        let merged = folded(&[
+            (set(&[0]), without_a.as_str()),
+            (set(&[1]), without_b.as_str()),
+            (set(&[2]), every.as_str()),
+        ]);
+        assert_eq!(merged.matches("Row::new(").count(), 3, "{merged}");
+        for comment in ["// a", "// b", "// c"] {
+            assert_eq!(
+                merged.lines().filter(|line| line.trim() == comment).count(),
+                1,
+                "{comment} once in:\n{merged}"
+            );
+        }
+        let at = |comment: &str| merged.find(comment).expect("written");
+        assert!(
+            at("// a") < at("// b") && at("// b") < at("// c"),
+            "{merged}"
+        );
     }
 
     /// Two variants that write a table with the same tokens, whose comments
@@ -638,9 +702,10 @@ mod tests {
         let table = |rows: &[(&str, u8)]| {
             let rows: String = rows
                 .iter()
-                .enumerate()
-                .map(|(at, (name, id))| {
-                    format!("        // {at}: {name}\n        Row::new({id}, Kind::Atomic, None, None),\n")
+                .map(|(name, id)| {
+                    format!(
+                        "        // {name}\n        Row::new({id}, Kind::Atomic, None, None),\n"
+                    )
                 })
                 .collect();
             format!("const T: Tables = Tables {{\n    rows: &[\n{rows}    ],\n}};\n")
