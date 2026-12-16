@@ -107,7 +107,13 @@
    writers are included below under the machine's trace port. #}
 #include <memory>
 {% endif %}
-{% if static_fields or deployment or model.test_component %}
+{# SCE Accepted Subset §2.15: whether the machine declares types of its own in
+   its unit: those its variables are held in, the deployment's values, a test
+   component's, and the records a typed payload names, which a machine that
+   holds no variable declares too: the records a row of a link it imports
+   carries, its handle and its framer's view (docs/adr/0233, D9 step 3). #}
+{% set declares_types = static_fields or static_type_defs or deployment or model.test_component %}
+{% if declares_types %}
 {% if saved_forms_in_machine %}
 {# docs/adr/0236, D3: a test component reads its module parameters by the saved
    form of their types (docs/SCE_TEST_PROFILE.md §11.5), so its machine's header
@@ -458,7 +464,7 @@ enum class History : uint8_t {
     {% endfor %}
 };
 
-{% if static_fields or deployment or model.test_component %}
+{% if declares_types %}
 {# SCE Accepted Subset §2.15: the types a `sce-static` machine's variables
    are held in, declared in the machine's own unit. `sceLogName` is how a
    `<log>` shows a value: an enum declares one beside its type, which names the

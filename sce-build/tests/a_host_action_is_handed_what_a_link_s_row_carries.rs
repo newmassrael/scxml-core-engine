@@ -367,6 +367,24 @@ fn c11_hands_a_row_s_text_and_byte_string_as_pointers_into_the_lent_record() {
 #[test]
 fn cpp_hands_a_row_s_fields_off_the_record_the_channel_binds() {
     let relay = cpp_of(relay());
+    // The machine holds no variable, and still declares the records the row's
+    // record names, before the record that names them: the handle and the
+    // framer's view.
+    let declared = |name: &str| {
+        relay
+            .find(&format!("struct {name} {{"))
+            .unwrap_or_else(|| panic!("the C++ machine declares {name}:\n{relay}"))
+    };
+    let payload = declared("LinkEventsRelaySessionItemPayload");
+    for record in [
+        "LinkEventsRelaySlotIndexRecord",
+        "LinkEventsRelayLinkEventsFrameViewRecord",
+    ] {
+        assert!(
+            declared(record) < payload,
+            "{record} is declared before the payload that names it:\n{relay}"
+        );
+    }
     for written in [
         "virtual void heard(uint16_t seq, uint8_t msgId) = 0;",
         "if (pendingPayloadTag_ == LinkEventsRelayPayloadTag::SessionItem) { \
