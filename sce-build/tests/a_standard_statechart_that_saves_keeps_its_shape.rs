@@ -105,17 +105,17 @@ fn rust_shape(document: &str) -> Option<String> {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+    // The `first` of the `SavedShape`: the first of the digests the machine
+    // declares on one line (docs/adr/0234).
     const SAVES: &str = "const SHAPE:";
-    const MARKER: &str = "const SHAPE: ::sce_rust_runtime::saved_state::SavedShape = ";
-    const FIRST: &str = "first: \"";
+    const FIRST: &str = "_SAVED_PRINTS: [&str; 4] = [\"";
     if !text.contains(SAVES) {
         return None;
     }
-    let shape = text
-        .find(MARKER)
+    let start = text
+        .find(FIRST)
         .unwrap_or_else(|| panic!("{document}: a SHAPE this reader cannot read"))
-        + MARKER.len();
-    let start = shape + text[shape..].find(FIRST).expect("the shape's first") + FIRST.len();
+        + FIRST.len();
     let len = text[start..].find('"').expect("the shape ends");
     Some(text[start..start + len].to_string())
 }

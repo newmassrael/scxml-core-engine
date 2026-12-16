@@ -234,11 +234,13 @@ fn a_saved_state_holds_a_union_variable_as_its_tag_beside_its_case() {
     // A case's record moves the shape: the same statechart over a union whose
     // `rect` holds the radius record is bound to another shape, though no
     // line of the statechart changed.
+    // The digests of the shape, on the one line the machine declares them on
+    // (docs/adr/0234).
     let shape = |code: &str| -> String {
         let at = code
-            .find("SavedShape {\n        first: \"")
+            .find("_SAVED_PRINTS: [&str; 4] = [")
             .expect("the machine is saved");
-        let end = code[at..].find("\",\n").expect("the first shape ends");
+        let end = code[at..].find("];").expect("the digests end");
         code[at..at + end].to_string()
     };
     let document = statechart(CIRCLE);

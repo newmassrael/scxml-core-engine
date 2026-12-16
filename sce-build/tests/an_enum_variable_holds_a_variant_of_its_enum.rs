@@ -284,18 +284,17 @@ fn an_enum_that_admits_values_no_variant_names_is_refused() {
 
 /// The shape the Rust machine generated from `doc` with `mode` as the `Mode`
 /// enum document binds its saved state to: the `first` of its `SavedShape`
-/// (docs/adr/0044).
+/// (docs/adr/0044), the first of the digests the machine declares on one line
+/// (docs/adr/0234).
 fn shape_of(doc: &str, mode: &str) -> String {
-    const MARKER: &str = "const SHAPE: ::sce_rust_runtime::saved_state::SavedShape = ";
-    const FIRST: &str = "first: \"";
+    const FIRST: &str = "_SAVED_PRINTS: [&str; 4] = [\"";
     let out_dir = tempdir().expect("tempdir");
     let out_arg = out_dir.path().to_str().expect("utf-8 path").to_string();
     let (ok, out, _) = run_with(&["generate", "-l", "rust", "-o", &out_arg], doc, mode);
     assert!(ok, "the machine generates:\n{out}");
     let generated =
         std::fs::read_to_string(out_dir.path().join("probe_sm.rs")).expect("the generated machine");
-    let shape = generated.find(MARKER).expect("a saved-state shape") + MARKER.len();
-    let start = shape + generated[shape..].find(FIRST).expect("the shape's first") + FIRST.len();
+    let start = generated.find(FIRST).expect("a saved-state shape") + FIRST.len();
     let len = generated[start..].find('"').expect("the shape ends");
     generated[start..start + len].to_string()
 }

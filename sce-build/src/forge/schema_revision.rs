@@ -3499,13 +3499,16 @@ mod tests {
         // Per backend: what introduces the format-2 shape, the revised one, and
         // the list of enum keys, with what ends that list. Each marker is the
         // declaration, ` = ` included where the language writes one, so a doc
-        // comment that names the constant is not read as the constant.
+        // comment that names the constant is not read as the constant. A Rust
+        // machine declares the four digests of its shape on one line, format 2's
+        // the third and the fourth (docs/adr/0234): its first two markers are
+        // where that line's list starts and ends.
         type Markers = (&'static str, &'static str, &'static str, &'static str);
         let markers = |language: Language| -> Markers {
             match language {
                 Language::Rust => (
-                    "format2_first: ",
-                    "format2_revised: ",
+                    "_SAVED_PRINTS: [&str; 4] = [",
+                    "];",
                     "enums: &[",
                     "const HISTORIES",
                 ),
@@ -3578,11 +3581,17 @@ mod tests {
                 .filter(|literal| literal.starts_with("enum:"))
                 .collect();
             keys.dedup();
-            let found = (
-                literal_after(&text, first, &name),
-                literal_after(&text, revised, &name),
-                keys,
-            );
+            let (format2_first, format2_revised) = if matches!(language, Language::Rust) {
+                let prints = literals_between(&text, first, revised, &name);
+                assert_eq!(prints.len(), 4, "{name}: the four digests of the shape");
+                (prints[2].clone(), prints[3].clone())
+            } else {
+                (
+                    literal_after(&text, first, &name),
+                    literal_after(&text, revised, &name),
+                )
+            };
+            let found = (format2_first, format2_revised, keys);
             assert_eq!(
                 found, expected,
                 "{name}: the format-2 shape and enum keys are not the generator's text"

@@ -1943,14 +1943,21 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     }
 }
 
+{% set saved_prints_ident = (machine_name | to_snake_case | upper) ~ "_SAVED_PRINTS" %}
+// The digests of the document's saved shape, as `SavedShape` names them:
+// `first`, `revised`, `format2_first` and `format2_revised`. They are one
+// line, which a build of a product line that saves another shape prints as its
+// own, where four fields would be four (docs/adr/0234).
+const {{ saved_prints_ident }}: [&str; 4] = ["{{ static_saved_shape.first }}", "{{ static_saved_shape.revised }}", "{{ static_saved_shape.format2_first }}", "{{ static_saved_shape.format2_revised }}"];
+
 impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_name }}Policy{{ policy_generics_use }}> {
     type Policy = {{ machine_name }}Policy{{ policy_generics_use }};
 
     const SHAPE: ::sce_rust_runtime::saved_state::SavedShape = ::sce_rust_runtime::saved_state::SavedShape {
-        first: "{{ static_saved_shape.first }}",
-        revised: "{{ static_saved_shape.revised }}",
-        format2_first: "{{ static_saved_shape.format2_first }}",
-        format2_revised: "{{ static_saved_shape.format2_revised }}",
+        first: {{ saved_prints_ident }}[0],
+        revised: {{ saved_prints_ident }}[1],
+        format2_first: {{ saved_prints_ident }}[2],
+        format2_revised: {{ saved_prints_ident }}[3],
         legacy: &[{% for digest in static_saved_shape.legacy %}"{{ digest }}"{% if not loop.last %}, {% endif %}{% endfor %}],
         records: &[
 {% for record in static_saved_shape.records %}
