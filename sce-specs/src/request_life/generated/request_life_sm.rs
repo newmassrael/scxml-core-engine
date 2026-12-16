@@ -269,119 +269,119 @@ pub const REQUEST_LIFE_TABLES: ::sce_rust_runtime::DocumentTables<'static> = {
     };
     DocumentTables {
         states: &[
-            // 0: request
+            // request
             StateRow::new(
                 None,
                 StateKind::Compound,
                 StateId(9),
                 Some(TransitionId(34)),
             ),
-            // 1: open
+            // open
             StateRow::new(
                 Some(StateId(0)),
                 StateKind::Compound,
                 StateId(4),
                 Some(TransitionId(35)),
             ),
-            // 2: queued
+            // queued
             StateRow::new(Some(StateId(1)), StateKind::Atomic, StateId(2), None),
-            // 3: running
+            // running
             StateRow::new(Some(StateId(1)), StateKind::Atomic, StateId(3), None),
-            // 4: interrupted
+            // interrupted
             StateRow::new(Some(StateId(1)), StateKind::Atomic, StateId(4), None),
-            // 5: ended
+            // ended
             StateRow::new(
                 Some(StateId(0)),
                 StateKind::Compound,
                 StateId(9),
                 Some(TransitionId(36)),
             ),
-            // 6: completed
+            // completed
             StateRow::new(Some(StateId(5)), StateKind::Atomic, StateId(6), None),
-            // 7: failed
+            // failed
             StateRow::new(Some(StateId(5)), StateKind::Atomic, StateId(7), None),
-            // 8: cancelled
+            // cancelled
             StateRow::new(Some(StateId(5)), StateKind::Atomic, StateId(8), None),
-            // 9: superseded
+            // superseded
             StateRow::new(Some(StateId(5)), StateKind::Atomic, StateId(9), None),
         ],
         histories: &[],
         transitions: &[
-            // 0: request, transition 0
+            // request, transition at 48:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 1: request, transition 1
+            // request, transition at 54:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 2: request, transition 2
+            // request, transition at 57:5
             TransitionRow::new(Some(StateId(0)), Target::state(StateId(3)), true, true),
-            // 3: request, transition 3
+            // request, transition at 63:5
             TransitionRow::new(Some(StateId(0)), Target::state(StateId(3)), true, true),
-            // 4: request, transition 4
+            // request, transition at 69:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 5: request, transition 5
+            // request, transition at 73:5
             TransitionRow::new(Some(StateId(0)), Target::state(StateId(3)), true, true),
-            // 6: request, transition 6
+            // request, transition at 79:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 7: request, transition 7
+            // request, transition at 82:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 8: request, transition 8
+            // request, transition at 85:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 9: request, transition 9
+            // request, transition at 89:5
             TransitionRow::new(Some(StateId(0)), Target::NONE, true, true),
-            // 10: open, transition 0
+            // open, transition at 96:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 11: open, transition 1
+            // open, transition at 99:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 12: open, transition 2
+            // open, transition at 102:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 13: open, transition 3
+            // open, transition at 105:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 14: open, transition 4
+            // open, transition at 108:7
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(8)), false, true),
-            // 15: open, transition 5
+            // open, transition at 111:7
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(9)), false, true),
-            // 16: running, transition 0
+            // running, transition at 118:9
             TransitionRow::new(Some(StateId(3)), Target::NONE, true, true),
-            // 17: running, transition 1
+            // running, transition at 122:9
             TransitionRow::new(Some(StateId(3)), Target::state(StateId(6)), false, true),
-            // 18: running, transition 2
+            // running, transition at 126:9
             TransitionRow::new(Some(StateId(3)), Target::state(StateId(7)), false, true),
-            // 19: running, transition 3
+            // running, transition at 129:9
             TransitionRow::new(Some(StateId(3)), Target::NONE, true, true),
-            // 20: running, transition 4
+            // running, transition at 132:9
             TransitionRow::new(Some(StateId(3)), Target::state(StateId(4)), false, true),
-            // 21: interrupted, transition 0
+            // interrupted, transition at 142:9
             TransitionRow::new(Some(StateId(4)), Target::state(StateId(3)), false, true),
-            // 22: interrupted, transition 1
+            // interrupted, transition at 146:9
             TransitionRow::new(Some(StateId(4)), Target::state(StateId(6)), false, true),
-            // 23: interrupted, transition 2
+            // interrupted, transition at 150:9
             TransitionRow::new(Some(StateId(4)), Target::state(StateId(7)), false, true),
-            // 24: interrupted, transition 3
+            // interrupted, transition at 153:9
             TransitionRow::new(Some(StateId(4)), Target::NONE, true, true),
-            // 25: ended, transition 0
+            // ended, transition at 160:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 26: ended, transition 1
+            // ended, transition at 163:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 27: ended, transition 2
+            // ended, transition at 166:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 28: ended, transition 3
+            // ended, transition at 169:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 29: ended, transition 4
+            // ended, transition at 172:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 30: ended, transition 5
+            // ended, transition at 175:7
             TransitionRow::new(Some(StateId(5)), Target::NONE, true, true),
-            // 31: completed, transition 0
+            // completed, transition at 181:9
             TransitionRow::new(Some(StateId(6)), Target::NONE, true, true),
-            // 32: failed, transition 0
+            // failed, transition at 186:9
             TransitionRow::new(Some(StateId(7)), Target::NONE, true, true),
-            // 33: cancelled, transition 0
+            // cancelled, transition at 191:9
             TransitionRow::new(Some(StateId(8)), Target::NONE, true, true),
-            // 34: request, initial
+            // request, initial
             TransitionRow::new(Some(StateId(0)), Target::state(StateId(1)), false, false),
-            // 35: open, initial
+            // open, initial
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(2)), false, false),
-            // 36: ended, initial
+            // ended, initial
             TransitionRow::new(Some(StateId(5)), Target::state(StateId(6)), false, false),
-            // 37: the document's initial transition
+            // the document's initial transition
             TransitionRow::new(None, Target::state(StateId(0)), false, false),
         ],
         targets: &[],
@@ -391,206 +391,224 @@ pub const REQUEST_LIFE_TABLES: ::sce_rust_runtime::DocumentTables<'static> = {
         error_events: &[],
         walk: &::sce_rust_runtime::ROW_WALK,
         entry_rows: &[
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::at(0),
-            EntryRow::at(0),
-            EntryRow::NONE,
-            EntryRow::at(0),
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::at(3),
-            EntryRow::at(6),
-            EntryRow::NONE,
-            EntryRow::at(9),
-            EntryRow::at(12),
-            EntryRow::NONE,
-            EntryRow::at(15),
-            EntryRow::at(17),
-            EntryRow::at(9),
-            EntryRow::at(12),
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::at(19),
+            /* request, transition at 48:5 */ EntryRow::NONE,
+            /* request, transition at 54:5 */ EntryRow::NONE,
+            /* request, transition at 57:5 */ EntryRow::at(0),
+            /* request, transition at 63:5 */ EntryRow::at(0),
+            /* request, transition at 69:5 */ EntryRow::NONE,
+            /* request, transition at 73:5 */ EntryRow::at(0),
+            /* request, transition at 79:5 */ EntryRow::NONE,
+            /* request, transition at 82:5 */ EntryRow::NONE,
+            /* request, transition at 85:5 */ EntryRow::NONE,
+            /* request, transition at 89:5 */ EntryRow::NONE,
+            /* open, transition at 96:7 */ EntryRow::NONE,
+            /* open, transition at 99:7 */ EntryRow::NONE,
+            /* open, transition at 102:7 */ EntryRow::NONE,
+            /* open, transition at 105:7 */ EntryRow::NONE,
+            /* open, transition at 108:7 */ EntryRow::at(3),
+            /* open, transition at 111:7 */ EntryRow::at(6),
+            /* running, transition at 118:9 */ EntryRow::NONE,
+            /* running, transition at 122:9 */ EntryRow::at(9),
+            /* running, transition at 126:9 */ EntryRow::at(12),
+            /* running, transition at 129:9 */ EntryRow::NONE,
+            /* running, transition at 132:9 */ EntryRow::at(15),
+            /* interrupted, transition at 142:9 */ EntryRow::at(17),
+            /* interrupted, transition at 146:9 */ EntryRow::at(9),
+            /* interrupted, transition at 150:9 */ EntryRow::at(12),
+            /* interrupted, transition at 153:9 */ EntryRow::NONE,
+            /* ended, transition at 160:7 */ EntryRow::NONE,
+            /* ended, transition at 163:7 */ EntryRow::NONE,
+            /* ended, transition at 166:7 */ EntryRow::NONE,
+            /* ended, transition at 169:7 */ EntryRow::NONE,
+            /* ended, transition at 172:7 */ EntryRow::NONE,
+            /* ended, transition at 175:7 */ EntryRow::NONE,
+            /* completed, transition at 181:9 */ EntryRow::NONE,
+            /* failed, transition at 186:9 */ EntryRow::NONE,
+            /* cancelled, transition at 191:9 */ EntryRow::NONE,
+            /* request, initial */ EntryRow::NONE,
+            /* open, initial */ EntryRow::NONE,
+            /* ended, initial */ EntryRow::NONE,
+            /* the document's initial transition */ EntryRow::at(19),
         ],
         entry_paths: &[
-            EntryStep::count(2),
-            EntryStep::new(StateId(1), false),
-            EntryStep::new(StateId(3), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(5), false),
-            EntryStep::new(StateId(8), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(5), false),
-            EntryStep::new(StateId(9), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(5), false),
-            EntryStep::new(StateId(6), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(5), false),
-            EntryStep::new(StateId(7), false),
-            EntryStep::count(1),
-            EntryStep::new(StateId(4), false),
-            EntryStep::count(1),
-            EntryStep::new(StateId(3), false),
-            EntryStep::count(3),
-            EntryStep::new(StateId(0), true),
-            EntryStep::new(StateId(1), true),
-            EntryStep::new(StateId(2), false),
+            /* entering open, running */ EntryStep::count(2),
+            /* open */ EntryStep::new(StateId(1), false),
+            /* running */ EntryStep::new(StateId(3), false),
+            /* entering ended, cancelled */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(5), false),
+            /* cancelled */ EntryStep::new(StateId(8), false),
+            /* entering ended, superseded */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(5), false),
+            /* superseded */ EntryStep::new(StateId(9), false),
+            /* entering ended, completed */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(5), false),
+            /* completed */ EntryStep::new(StateId(6), false),
+            /* entering ended, failed */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(5), false),
+            /* failed */ EntryStep::new(StateId(7), false),
+            /* entering interrupted */ EntryStep::count(1),
+            /* interrupted */ EntryStep::new(StateId(4), false),
+            /* entering running */ EntryStep::count(1),
+            /* running */ EntryStep::new(StateId(3), false),
+            /* entering request, open, queued */ EntryStep::count(3),
+            /* request */ EntryStep::new(StateId(0), true),
+            /* open */ EntryStep::new(StateId(1), true),
+            /* queued */ EntryStep::new(StateId(2), false),
         ],
         history: None,
         parallel: None,
         selection: None,
         candidates: Some(CandidateRows {
-            first_cell: &[0, 0, 0, 8, 16, 24, 24, 32, 40, 48, 56],
+            first_cell: &[
+                /* request */ 0, /* open */ 0, /* queued */ 0, /* running */ 8,
+                /* interrupted */ 16, /* ended */ 24, /* completed */ 24,
+                /* failed */ 32, /* cancelled */ 40, /* superseded */ 48,
+                /* end */ 56,
+            ],
             cells: &[
-                CandidateCell::new(EventId(0), 0),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 12),
-                CandidateCell::new(EventId(3), 14),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 18),
-                CandidateCell::new(EventId(6), 20),
-                CandidateCell::new(EventId(7), 22),
-                CandidateCell::new(EventId(0), 0),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 24),
-                CandidateCell::new(EventId(3), 27),
-                CandidateCell::new(EventId(4), 30),
-                CandidateCell::new(EventId(5), 33),
-                CandidateCell::new(EventId(6), 20),
-                CandidateCell::new(EventId(7), 36),
-                CandidateCell::new(EventId(0), 0),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 39),
-                CandidateCell::new(EventId(3), 42),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 45),
-                CandidateCell::new(EventId(6), 20),
-                CandidateCell::new(EventId(7), 48),
-                CandidateCell::new(EventId(0), 51),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 53),
-                CandidateCell::new(EventId(3), 55),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 57),
-                CandidateCell::new(EventId(6), 60),
-                CandidateCell::new(EventId(7), 62),
-                CandidateCell::new(EventId(0), 51),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 64),
-                CandidateCell::new(EventId(3), 55),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 67),
-                CandidateCell::new(EventId(6), 60),
-                CandidateCell::new(EventId(7), 62),
-                CandidateCell::new(EventId(0), 69),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 53),
-                CandidateCell::new(EventId(3), 55),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 67),
-                CandidateCell::new(EventId(6), 60),
-                CandidateCell::new(EventId(7), 62),
-                CandidateCell::new(EventId(0), 51),
-                CandidateCell::new(EventId(1), 2),
-                CandidateCell::new(EventId(2), 53),
-                CandidateCell::new(EventId(3), 55),
-                CandidateCell::new(EventId(4), 16),
-                CandidateCell::new(EventId(5), 67),
-                CandidateCell::new(EventId(6), 60),
-                CandidateCell::new(EventId(7), 62),
+                /* queued on cancel */ CandidateCell::new(EventId(0), 0),
+                /* queued on claim */ CandidateCell::new(EventId(1), 2),
+                /* queued on fail */ CandidateCell::new(EventId(2), 12),
+                /* queued on heartbeat */ CandidateCell::new(EventId(3), 14),
+                /* queued on normalize */ CandidateCell::new(EventId(4), 16),
+                /* queued on publish */ CandidateCell::new(EventId(5), 18),
+                /* queued on supersede */ CandidateCell::new(EventId(6), 20),
+                /* queued on write */ CandidateCell::new(EventId(7), 22),
+                /* running on cancel */ CandidateCell::new(EventId(0), 0),
+                /* running on claim */ CandidateCell::new(EventId(1), 2),
+                /* running on fail */ CandidateCell::new(EventId(2), 24),
+                /* running on heartbeat */ CandidateCell::new(EventId(3), 27),
+                /* running on normalize */ CandidateCell::new(EventId(4), 30),
+                /* running on publish */ CandidateCell::new(EventId(5), 33),
+                /* running on supersede */ CandidateCell::new(EventId(6), 20),
+                /* running on write */ CandidateCell::new(EventId(7), 36),
+                /* interrupted on cancel */ CandidateCell::new(EventId(0), 0),
+                /* interrupted on claim */ CandidateCell::new(EventId(1), 2),
+                /* interrupted on fail */ CandidateCell::new(EventId(2), 39),
+                /* interrupted on heartbeat */ CandidateCell::new(EventId(3), 42),
+                /* interrupted on normalize */ CandidateCell::new(EventId(4), 16),
+                /* interrupted on publish */ CandidateCell::new(EventId(5), 45),
+                /* interrupted on supersede */ CandidateCell::new(EventId(6), 20),
+                /* interrupted on write */ CandidateCell::new(EventId(7), 48),
+                /* completed on cancel */ CandidateCell::new(EventId(0), 51),
+                /* completed on claim */ CandidateCell::new(EventId(1), 2),
+                /* completed on fail */ CandidateCell::new(EventId(2), 53),
+                /* completed on heartbeat */ CandidateCell::new(EventId(3), 55),
+                /* completed on normalize */ CandidateCell::new(EventId(4), 16),
+                /* completed on publish */ CandidateCell::new(EventId(5), 57),
+                /* completed on supersede */ CandidateCell::new(EventId(6), 60),
+                /* completed on write */ CandidateCell::new(EventId(7), 62),
+                /* failed on cancel */ CandidateCell::new(EventId(0), 51),
+                /* failed on claim */ CandidateCell::new(EventId(1), 2),
+                /* failed on fail */ CandidateCell::new(EventId(2), 64),
+                /* failed on heartbeat */ CandidateCell::new(EventId(3), 55),
+                /* failed on normalize */ CandidateCell::new(EventId(4), 16),
+                /* failed on publish */ CandidateCell::new(EventId(5), 67),
+                /* failed on supersede */ CandidateCell::new(EventId(6), 60),
+                /* failed on write */ CandidateCell::new(EventId(7), 62),
+                /* cancelled on cancel */ CandidateCell::new(EventId(0), 69),
+                /* cancelled on claim */ CandidateCell::new(EventId(1), 2),
+                /* cancelled on fail */ CandidateCell::new(EventId(2), 53),
+                /* cancelled on heartbeat */ CandidateCell::new(EventId(3), 55),
+                /* cancelled on normalize */ CandidateCell::new(EventId(4), 16),
+                /* cancelled on publish */ CandidateCell::new(EventId(5), 67),
+                /* cancelled on supersede */ CandidateCell::new(EventId(6), 60),
+                /* cancelled on write */ CandidateCell::new(EventId(7), 62),
+                /* superseded on cancel */ CandidateCell::new(EventId(0), 51),
+                /* superseded on claim */ CandidateCell::new(EventId(1), 2),
+                /* superseded on fail */ CandidateCell::new(EventId(2), 53),
+                /* superseded on heartbeat */ CandidateCell::new(EventId(3), 55),
+                /* superseded on normalize */ CandidateCell::new(EventId(4), 16),
+                /* superseded on publish */ CandidateCell::new(EventId(5), 67),
+                /* superseded on supersede */ CandidateCell::new(EventId(6), 60),
+                /* superseded on write */ CandidateCell::new(EventId(7), 62),
             ],
             candidates: &[
-                Candidate::count(1),
-                Candidate::new(TransitionId(14)),
+                /* open, transition at 108:7 */ Candidate::count(1),
+                /* open, transition at 108:7 */ Candidate::new(TransitionId(14)),
+                /* request, transition at 48:5; request, transition at 54:5; request, transition at 57:5; request, transition at 63:5; request, transition at 69:5; request, transition at 73:5; request, transition at 79:5; request, transition at 82:5; request, transition at 85:5 */
                 Candidate::count(9),
-                Candidate::new(TransitionId(0)),
-                Candidate::new(TransitionId(1)),
-                Candidate::new(TransitionId(2)),
-                Candidate::new(TransitionId(3)),
-                Candidate::new(TransitionId(4)),
-                Candidate::new(TransitionId(5)),
-                Candidate::new(TransitionId(6)),
-                Candidate::new(TransitionId(7)),
-                Candidate::new(TransitionId(8)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(12)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(10)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(9)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(11)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(15)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(13)),
+                /* request, transition at 48:5 */ Candidate::new(TransitionId(0)),
+                /* request, transition at 54:5 */ Candidate::new(TransitionId(1)),
+                /* request, transition at 57:5 */ Candidate::new(TransitionId(2)),
+                /* request, transition at 63:5 */ Candidate::new(TransitionId(3)),
+                /* request, transition at 69:5 */ Candidate::new(TransitionId(4)),
+                /* request, transition at 73:5 */ Candidate::new(TransitionId(5)),
+                /* request, transition at 79:5 */ Candidate::new(TransitionId(6)),
+                /* request, transition at 82:5 */ Candidate::new(TransitionId(7)),
+                /* request, transition at 85:5 */ Candidate::new(TransitionId(8)),
+                /* open, transition at 102:7 */ Candidate::count(1),
+                /* open, transition at 102:7 */ Candidate::new(TransitionId(12)),
+                /* open, transition at 96:7 */ Candidate::count(1),
+                /* open, transition at 96:7 */ Candidate::new(TransitionId(10)),
+                /* request, transition at 89:5 */ Candidate::count(1),
+                /* request, transition at 89:5 */ Candidate::new(TransitionId(9)),
+                /* open, transition at 99:7 */ Candidate::count(1),
+                /* open, transition at 99:7 */ Candidate::new(TransitionId(11)),
+                /* open, transition at 111:7 */ Candidate::count(1),
+                /* open, transition at 111:7 */ Candidate::new(TransitionId(15)),
+                /* open, transition at 105:7 */ Candidate::count(1),
+                /* open, transition at 105:7 */ Candidate::new(TransitionId(13)),
+                /* running, transition at 126:9; open, transition at 102:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(18)),
-                Candidate::new(TransitionId(12)),
+                /* running, transition at 126:9 */ Candidate::new(TransitionId(18)),
+                /* open, transition at 102:7 */ Candidate::new(TransitionId(12)),
+                /* running, transition at 118:9; open, transition at 96:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(16)),
-                Candidate::new(TransitionId(10)),
+                /* running, transition at 118:9 */ Candidate::new(TransitionId(16)),
+                /* open, transition at 96:7 */ Candidate::new(TransitionId(10)),
+                /* running, transition at 132:9; request, transition at 89:5 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(20)),
-                Candidate::new(TransitionId(9)),
+                /* running, transition at 132:9 */ Candidate::new(TransitionId(20)),
+                /* request, transition at 89:5 */ Candidate::new(TransitionId(9)),
+                /* running, transition at 122:9; open, transition at 99:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(17)),
-                Candidate::new(TransitionId(11)),
+                /* running, transition at 122:9 */ Candidate::new(TransitionId(17)),
+                /* open, transition at 99:7 */ Candidate::new(TransitionId(11)),
+                /* running, transition at 129:9; open, transition at 105:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(19)),
-                Candidate::new(TransitionId(13)),
+                /* running, transition at 129:9 */ Candidate::new(TransitionId(19)),
+                /* open, transition at 105:7 */ Candidate::new(TransitionId(13)),
+                /* interrupted, transition at 150:9; open, transition at 102:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(23)),
-                Candidate::new(TransitionId(12)),
+                /* interrupted, transition at 150:9 */ Candidate::new(TransitionId(23)),
+                /* open, transition at 102:7 */ Candidate::new(TransitionId(12)),
+                /* interrupted, transition at 142:9; open, transition at 96:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(21)),
-                Candidate::new(TransitionId(10)),
+                /* interrupted, transition at 142:9 */ Candidate::new(TransitionId(21)),
+                /* open, transition at 96:7 */ Candidate::new(TransitionId(10)),
+                /* interrupted, transition at 146:9; open, transition at 99:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(22)),
-                Candidate::new(TransitionId(11)),
+                /* interrupted, transition at 146:9 */ Candidate::new(TransitionId(22)),
+                /* open, transition at 99:7 */ Candidate::new(TransitionId(11)),
+                /* interrupted, transition at 153:9; open, transition at 105:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(24)),
-                Candidate::new(TransitionId(13)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(29)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(27)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(25)),
+                /* interrupted, transition at 153:9 */ Candidate::new(TransitionId(24)),
+                /* open, transition at 105:7 */ Candidate::new(TransitionId(13)),
+                /* ended, transition at 172:7 */ Candidate::count(1),
+                /* ended, transition at 172:7 */ Candidate::new(TransitionId(29)),
+                /* ended, transition at 166:7 */ Candidate::count(1),
+                /* ended, transition at 166:7 */ Candidate::new(TransitionId(27)),
+                /* ended, transition at 160:7 */ Candidate::count(1),
+                /* ended, transition at 160:7 */ Candidate::new(TransitionId(25)),
+                /* completed, transition at 181:9; ended, transition at 163:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(31)),
-                Candidate::new(TransitionId(26)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(30)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(28)),
+                /* completed, transition at 181:9 */ Candidate::new(TransitionId(31)),
+                /* ended, transition at 163:7 */ Candidate::new(TransitionId(26)),
+                /* ended, transition at 175:7 */ Candidate::count(1),
+                /* ended, transition at 175:7 */ Candidate::new(TransitionId(30)),
+                /* ended, transition at 169:7 */ Candidate::count(1),
+                /* ended, transition at 169:7 */ Candidate::new(TransitionId(28)),
+                /* failed, transition at 186:9; ended, transition at 166:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(32)),
-                Candidate::new(TransitionId(27)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(26)),
+                /* failed, transition at 186:9 */ Candidate::new(TransitionId(32)),
+                /* ended, transition at 166:7 */ Candidate::new(TransitionId(27)),
+                /* ended, transition at 163:7 */ Candidate::count(1),
+                /* ended, transition at 163:7 */ Candidate::new(TransitionId(26)),
+                /* cancelled, transition at 191:9; ended, transition at 172:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(33)),
-                Candidate::new(TransitionId(29)),
+                /* cancelled, transition at 191:9 */ Candidate::new(TransitionId(33)),
+                /* ended, transition at 172:7 */ Candidate::new(TransitionId(29)),
             ],
         }),
     }
@@ -1357,15 +1375,26 @@ impl RequestLifePolicy {
     }
 }
 
+// The digests of the document's saved shape, as `SavedShape` names them:
+// `first`, `revised`, `format2_first` and `format2_revised`. They are one
+// line, which a build of a product line that saves another shape prints as its
+// own, where four fields would be four (docs/adr/0234).
+const REQUEST_LIFE_SAVED_PRINTS: [&str; 4] = [
+    "84455c6239e18438be241c666d0a110f33e66d48146dbc647fce1326aa0f2c97",
+    "c26511f2edd5fb2aac560d215e79e238e6aaa43fe7e8c70b1dc5f21f7256f86f",
+    "85c3e3bd969a76d99386127835599fc030811f279370bf154d8a8b7414c18845",
+    "a15700090952e6a278de46a5c76aa39074e33c5d6c83fd54079640a2a2948f3c",
+];
+
 impl RequestLifePersist for Engine<RequestLifePolicy> {
     type Policy = RequestLifePolicy;
 
     const SHAPE: ::sce_rust_runtime::saved_state::SavedShape =
         ::sce_rust_runtime::saved_state::SavedShape {
-            first: "84455c6239e18438be241c666d0a110f33e66d48146dbc647fce1326aa0f2c97",
-            revised: "c26511f2edd5fb2aac560d215e79e238e6aaa43fe7e8c70b1dc5f21f7256f86f",
-            format2_first: "85c3e3bd969a76d99386127835599fc030811f279370bf154d8a8b7414c18845",
-            format2_revised: "a15700090952e6a278de46a5c76aa39074e33c5d6c83fd54079640a2a2948f3c",
+            first: REQUEST_LIFE_SAVED_PRINTS[0],
+            revised: REQUEST_LIFE_SAVED_PRINTS[1],
+            format2_first: REQUEST_LIFE_SAVED_PRINTS[2],
+            format2_revised: REQUEST_LIFE_SAVED_PRINTS[3],
             legacy: &[],
             records: &[],
             enums: &[::sce_rust_runtime::saved_state::EnumLineage {
@@ -1951,19 +1980,21 @@ impl StatePolicy for RequestLifePolicy {
     // written with, so the way back is a match of each number to its variant,
     // which the compiler reads as the identity with one bound and not as a
     // read of `STATES`: a comparison of the value against a variant is a
-    // comparison of the number.
+    // comparison of the number. Each number is matched as the constant that
+    // names it (`ID_<variant>`), which is the same pattern to the compiler and
+    // the same text in every build of a product line (docs/adr/0234).
     fn state_of(id: ::sce_rust_runtime::StateId) -> Self::State {
-        match id.0 {
-            0 => RequestLifeState::Request,
-            1 => RequestLifeState::Open,
-            2 => RequestLifeState::Queued,
-            3 => RequestLifeState::Running,
-            4 => RequestLifeState::Interrupted,
-            5 => RequestLifeState::Ended,
-            6 => RequestLifeState::Completed,
-            7 => RequestLifeState::Failed,
-            8 => RequestLifeState::Cancelled,
-            9 => RequestLifeState::Superseded,
+        match id {
+            RequestLifeState::ID_Request => RequestLifeState::Request,
+            RequestLifeState::ID_Open => RequestLifeState::Open,
+            RequestLifeState::ID_Queued => RequestLifeState::Queued,
+            RequestLifeState::ID_Running => RequestLifeState::Running,
+            RequestLifeState::ID_Interrupted => RequestLifeState::Interrupted,
+            RequestLifeState::ID_Ended => RequestLifeState::Ended,
+            RequestLifeState::ID_Completed => RequestLifeState::Completed,
+            RequestLifeState::ID_Failed => RequestLifeState::Failed,
+            RequestLifeState::ID_Cancelled => RequestLifeState::Cancelled,
+            RequestLifeState::ID_Superseded => RequestLifeState::Superseded,
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
     }
@@ -1975,16 +2006,16 @@ impl StatePolicy for RequestLifePolicy {
     }
 
     fn event_of(id: ::sce_rust_runtime::EventId) -> Self::Event {
-        match id.0 {
-            0 => RequestLifeEvent::Cancel,
-            1 => RequestLifeEvent::Claim,
-            2 => RequestLifeEvent::Fail,
-            3 => RequestLifeEvent::Heartbeat,
-            4 => RequestLifeEvent::Normalize,
-            5 => RequestLifeEvent::Publish,
-            6 => RequestLifeEvent::Supersede,
-            7 => RequestLifeEvent::Write,
-            8 => RequestLifeEvent::Null,
+        match id {
+            RequestLifeEvent::ID_Cancel => RequestLifeEvent::Cancel,
+            RequestLifeEvent::ID_Claim => RequestLifeEvent::Claim,
+            RequestLifeEvent::ID_Fail => RequestLifeEvent::Fail,
+            RequestLifeEvent::ID_Heartbeat => RequestLifeEvent::Heartbeat,
+            RequestLifeEvent::ID_Normalize => RequestLifeEvent::Normalize,
+            RequestLifeEvent::ID_Publish => RequestLifeEvent::Publish,
+            RequestLifeEvent::ID_Supersede => RequestLifeEvent::Supersede,
+            RequestLifeEvent::ID_Write => RequestLifeEvent::Write,
+            RequestLifeEvent::ID_Null => RequestLifeEvent::Null,
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
     }

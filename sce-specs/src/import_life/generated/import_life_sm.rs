@@ -247,60 +247,60 @@ pub const IMPORT_LIFE_TABLES: ::sce_rust_runtime::DocumentTables<'static> = {
     };
     DocumentTables {
         states: &[
-            // 0: proposal
+            // proposal
             StateRow::new(
                 None,
                 StateKind::Compound,
                 StateId(5),
                 Some(TransitionId(12)),
             ),
-            // 1: pending
+            // pending
             StateRow::new(Some(StateId(0)), StateKind::Atomic, StateId(1), None),
-            // 2: ended
+            // ended
             StateRow::new(
                 Some(StateId(0)),
                 StateKind::Compound,
                 StateId(5),
                 Some(TransitionId(13)),
             ),
-            // 3: accepted
+            // accepted
             StateRow::new(Some(StateId(2)), StateKind::Atomic, StateId(3), None),
-            // 4: rejected
+            // rejected
             StateRow::new(Some(StateId(2)), StateKind::Atomic, StateId(4), None),
-            // 5: superseded
+            // superseded
             StateRow::new(Some(StateId(2)), StateKind::Atomic, StateId(5), None),
         ],
         histories: &[],
         transitions: &[
-            // 0: pending, transition 0
+            // pending, transition at 35:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 1: pending, transition 1
+            // pending, transition at 38:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 2: pending, transition 2
+            // pending, transition at 41:7
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(3)), false, true),
-            // 3: pending, transition 3
+            // pending, transition at 45:7
             TransitionRow::new(Some(StateId(1)), Target::NONE, true, true),
-            // 4: pending, transition 4
+            // pending, transition at 48:7
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(4)), false, true),
-            // 5: pending, transition 5
+            // pending, transition at 51:7
             TransitionRow::new(Some(StateId(1)), Target::state(StateId(5)), false, true),
-            // 6: ended, transition 0
+            // ended, transition at 58:7
             TransitionRow::new(Some(StateId(2)), Target::NONE, true, true),
-            // 7: ended, transition 1
+            // ended, transition at 61:7
             TransitionRow::new(Some(StateId(2)), Target::NONE, true, true),
-            // 8: ended, transition 2
+            // ended, transition at 64:7
             TransitionRow::new(Some(StateId(2)), Target::NONE, true, true),
-            // 9: ended, transition 3
+            // ended, transition at 67:7
             TransitionRow::new(Some(StateId(2)), Target::NONE, true, true),
-            // 10: accepted, transition 0
+            // accepted, transition at 72:9
             TransitionRow::new(Some(StateId(3)), Target::NONE, true, true),
-            // 11: rejected, transition 0
+            // rejected, transition at 77:9
             TransitionRow::new(Some(StateId(4)), Target::NONE, true, true),
-            // 12: proposal, initial
+            // proposal, initial
             TransitionRow::new(Some(StateId(0)), Target::state(StateId(1)), false, false),
-            // 13: ended, initial
+            // ended, initial
             TransitionRow::new(Some(StateId(2)), Target::state(StateId(3)), false, false),
-            // 14: the document's initial transition
+            // the document's initial transition
             TransitionRow::new(None, Target::state(StateId(0)), false, false),
         ],
         targets: &[],
@@ -310,84 +310,91 @@ pub const IMPORT_LIFE_TABLES: ::sce_rust_runtime::DocumentTables<'static> = {
         error_events: &[],
         walk: &::sce_rust_runtime::ROW_WALK,
         entry_rows: &[
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::at(0),
-            EntryRow::NONE,
-            EntryRow::at(3),
-            EntryRow::at(6),
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::NONE,
-            EntryRow::at(9),
+            /* pending, transition at 35:7 */ EntryRow::NONE,
+            /* pending, transition at 38:7 */ EntryRow::NONE,
+            /* pending, transition at 41:7 */ EntryRow::at(0),
+            /* pending, transition at 45:7 */ EntryRow::NONE,
+            /* pending, transition at 48:7 */ EntryRow::at(3),
+            /* pending, transition at 51:7 */ EntryRow::at(6),
+            /* ended, transition at 58:7 */ EntryRow::NONE,
+            /* ended, transition at 61:7 */ EntryRow::NONE,
+            /* ended, transition at 64:7 */ EntryRow::NONE,
+            /* ended, transition at 67:7 */ EntryRow::NONE,
+            /* accepted, transition at 72:9 */ EntryRow::NONE,
+            /* rejected, transition at 77:9 */ EntryRow::NONE,
+            /* proposal, initial */ EntryRow::NONE,
+            /* ended, initial */ EntryRow::NONE,
+            /* the document's initial transition */ EntryRow::at(9),
         ],
         entry_paths: &[
-            EntryStep::count(2),
-            EntryStep::new(StateId(2), false),
-            EntryStep::new(StateId(3), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(2), false),
-            EntryStep::new(StateId(4), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(2), false),
-            EntryStep::new(StateId(5), false),
-            EntryStep::count(2),
-            EntryStep::new(StateId(0), true),
-            EntryStep::new(StateId(1), false),
+            /* entering ended, accepted */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(2), false),
+            /* accepted */ EntryStep::new(StateId(3), false),
+            /* entering ended, rejected */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(2), false),
+            /* rejected */ EntryStep::new(StateId(4), false),
+            /* entering ended, superseded */ EntryStep::count(2),
+            /* ended */ EntryStep::new(StateId(2), false),
+            /* superseded */ EntryStep::new(StateId(5), false),
+            /* entering proposal, pending */ EntryStep::count(2),
+            /* proposal */ EntryStep::new(StateId(0), true),
+            /* pending */ EntryStep::new(StateId(1), false),
         ],
         history: None,
         parallel: None,
         selection: None,
         candidates: Some(CandidateRows {
-            first_cell: &[0, 0, 4, 4, 8, 12, 16],
+            first_cell: &[
+                /* proposal */ 0, /* pending */ 0, /* ended */ 4,
+                /* accepted */ 4, /* rejected */ 8, /* superseded */ 12,
+                /* end */ 16,
+            ],
             cells: &[
-                CandidateCell::new(EventId(0), 0),
-                CandidateCell::new(EventId(1), 4),
-                CandidateCell::new(EventId(2), 6),
-                CandidateCell::new(EventId(3), 8),
-                CandidateCell::new(EventId(0), 10),
-                CandidateCell::new(EventId(1), 13),
-                CandidateCell::new(EventId(2), 15),
-                CandidateCell::new(EventId(3), 17),
-                CandidateCell::new(EventId(0), 19),
-                CandidateCell::new(EventId(1), 13),
-                CandidateCell::new(EventId(2), 21),
-                CandidateCell::new(EventId(3), 17),
-                CandidateCell::new(EventId(0), 19),
-                CandidateCell::new(EventId(1), 13),
-                CandidateCell::new(EventId(2), 15),
-                CandidateCell::new(EventId(3), 17),
+                /* pending on accept */ CandidateCell::new(EventId(0), 0),
+                /* pending on decide */ CandidateCell::new(EventId(1), 4),
+                /* pending on reject */ CandidateCell::new(EventId(2), 6),
+                /* pending on supersede */ CandidateCell::new(EventId(3), 8),
+                /* accepted on accept */ CandidateCell::new(EventId(0), 10),
+                /* accepted on decide */ CandidateCell::new(EventId(1), 13),
+                /* accepted on reject */ CandidateCell::new(EventId(2), 15),
+                /* accepted on supersede */ CandidateCell::new(EventId(3), 17),
+                /* rejected on accept */ CandidateCell::new(EventId(0), 19),
+                /* rejected on decide */ CandidateCell::new(EventId(1), 13),
+                /* rejected on reject */ CandidateCell::new(EventId(2), 21),
+                /* rejected on supersede */ CandidateCell::new(EventId(3), 17),
+                /* superseded on accept */ CandidateCell::new(EventId(0), 19),
+                /* superseded on decide */ CandidateCell::new(EventId(1), 13),
+                /* superseded on reject */ CandidateCell::new(EventId(2), 15),
+                /* superseded on supersede */ CandidateCell::new(EventId(3), 17),
             ],
             candidates: &[
+                /* pending, transition at 35:7; pending, transition at 38:7; pending, transition at 41:7 */
                 Candidate::count(3),
-                Candidate::new(TransitionId(0)),
-                Candidate::new(TransitionId(1)),
-                Candidate::new(TransitionId(2)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(3)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(4)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(5)),
+                /* pending, transition at 35:7 */ Candidate::new(TransitionId(0)),
+                /* pending, transition at 38:7 */ Candidate::new(TransitionId(1)),
+                /* pending, transition at 41:7 */ Candidate::new(TransitionId(2)),
+                /* pending, transition at 45:7 */ Candidate::count(1),
+                /* pending, transition at 45:7 */ Candidate::new(TransitionId(3)),
+                /* pending, transition at 48:7 */ Candidate::count(1),
+                /* pending, transition at 48:7 */ Candidate::new(TransitionId(4)),
+                /* pending, transition at 51:7 */ Candidate::count(1),
+                /* pending, transition at 51:7 */ Candidate::new(TransitionId(5)),
+                /* accepted, transition at 72:9; ended, transition at 58:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(10)),
-                Candidate::new(TransitionId(6)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(8)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(7)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(9)),
-                Candidate::count(1),
-                Candidate::new(TransitionId(6)),
+                /* accepted, transition at 72:9 */ Candidate::new(TransitionId(10)),
+                /* ended, transition at 58:7 */ Candidate::new(TransitionId(6)),
+                /* ended, transition at 64:7 */ Candidate::count(1),
+                /* ended, transition at 64:7 */ Candidate::new(TransitionId(8)),
+                /* ended, transition at 61:7 */ Candidate::count(1),
+                /* ended, transition at 61:7 */ Candidate::new(TransitionId(7)),
+                /* ended, transition at 67:7 */ Candidate::count(1),
+                /* ended, transition at 67:7 */ Candidate::new(TransitionId(9)),
+                /* ended, transition at 58:7 */ Candidate::count(1),
+                /* ended, transition at 58:7 */ Candidate::new(TransitionId(6)),
+                /* rejected, transition at 77:9; ended, transition at 61:7 */
                 Candidate::count(2),
-                Candidate::new(TransitionId(11)),
-                Candidate::new(TransitionId(7)),
+                /* rejected, transition at 77:9 */ Candidate::new(TransitionId(11)),
+                /* ended, transition at 61:7 */ Candidate::new(TransitionId(7)),
             ],
         }),
     }
@@ -829,15 +836,26 @@ impl ImportLifePolicy {
     }
 }
 
+// The digests of the document's saved shape, as `SavedShape` names them:
+// `first`, `revised`, `format2_first` and `format2_revised`. They are one
+// line, which a build of a product line that saves another shape prints as its
+// own, where four fields would be four (docs/adr/0234).
+const IMPORT_LIFE_SAVED_PRINTS: [&str; 4] = [
+    "9c953033d22f4e52bfa23c651397b7c3dcea5b4a9e8797f1d53da962bcfb727c",
+    "16901aa74a4f002cf5b20ba196a5457bfb12f9f5439947911eb600771ee27bd0",
+    "db28c40e4a829df9a4001a69bf9bdeebe66c8af72227c836c0c4f961624ee217",
+    "81cc5e854b4973a16fd928db3f70e85b475ba3f4a7a214a76a44e8da786367aa",
+];
+
 impl ImportLifePersist for Engine<ImportLifePolicy> {
     type Policy = ImportLifePolicy;
 
     const SHAPE: ::sce_rust_runtime::saved_state::SavedShape =
         ::sce_rust_runtime::saved_state::SavedShape {
-            first: "9c953033d22f4e52bfa23c651397b7c3dcea5b4a9e8797f1d53da962bcfb727c",
-            revised: "16901aa74a4f002cf5b20ba196a5457bfb12f9f5439947911eb600771ee27bd0",
-            format2_first: "db28c40e4a829df9a4001a69bf9bdeebe66c8af72227c836c0c4f961624ee217",
-            format2_revised: "81cc5e854b4973a16fd928db3f70e85b475ba3f4a7a214a76a44e8da786367aa",
+            first: IMPORT_LIFE_SAVED_PRINTS[0],
+            revised: IMPORT_LIFE_SAVED_PRINTS[1],
+            format2_first: IMPORT_LIFE_SAVED_PRINTS[2],
+            format2_revised: IMPORT_LIFE_SAVED_PRINTS[3],
             legacy: &[],
             records: &[],
             enums: &[::sce_rust_runtime::saved_state::EnumLineage {
@@ -1286,15 +1304,17 @@ impl StatePolicy for ImportLifePolicy {
     // written with, so the way back is a match of each number to its variant,
     // which the compiler reads as the identity with one bound and not as a
     // read of `STATES`: a comparison of the value against a variant is a
-    // comparison of the number.
+    // comparison of the number. Each number is matched as the constant that
+    // names it (`ID_<variant>`), which is the same pattern to the compiler and
+    // the same text in every build of a product line (docs/adr/0234).
     fn state_of(id: ::sce_rust_runtime::StateId) -> Self::State {
-        match id.0 {
-            0 => ImportLifeState::Proposal,
-            1 => ImportLifeState::Pending,
-            2 => ImportLifeState::Ended,
-            3 => ImportLifeState::Accepted,
-            4 => ImportLifeState::Rejected,
-            5 => ImportLifeState::Superseded,
+        match id {
+            ImportLifeState::ID_Proposal => ImportLifeState::Proposal,
+            ImportLifeState::ID_Pending => ImportLifeState::Pending,
+            ImportLifeState::ID_Ended => ImportLifeState::Ended,
+            ImportLifeState::ID_Accepted => ImportLifeState::Accepted,
+            ImportLifeState::ID_Rejected => ImportLifeState::Rejected,
+            ImportLifeState::ID_Superseded => ImportLifeState::Superseded,
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
     }
@@ -1306,12 +1326,12 @@ impl StatePolicy for ImportLifePolicy {
     }
 
     fn event_of(id: ::sce_rust_runtime::EventId) -> Self::Event {
-        match id.0 {
-            0 => ImportLifeEvent::Accept,
-            1 => ImportLifeEvent::Decide,
-            2 => ImportLifeEvent::Reject,
-            3 => ImportLifeEvent::Supersede,
-            4 => ImportLifeEvent::Null,
+        match id {
+            ImportLifeEvent::ID_Accept => ImportLifeEvent::Accept,
+            ImportLifeEvent::ID_Decide => ImportLifeEvent::Decide,
+            ImportLifeEvent::ID_Reject => ImportLifeEvent::Reject,
+            ImportLifeEvent::ID_Supersede => ImportLifeEvent::Supersede,
+            ImportLifeEvent::ID_Null => ImportLifeEvent::Null,
             _ => ::sce_rust_runtime::helpers::tables::row_missing(),
         }
     }
@@ -2025,7 +2045,7 @@ impl ImportLifeCompiled {
     /// refused: the document needs no script engine.
     pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
         self.run.start();
-        self.sce_effect_18();
+        self.sce_effect_23512b9c96b6987b();
         Ok(())
     }
 
@@ -2112,31 +2132,31 @@ impl ImportLifeCompiled {
                 ImportLifeEvent::Accept => {
                     if self.policy.sce_guard_0(sce_event_data) {
                         self.run.observe(ImportLifeState::Pending, 0);
-                        self.sce_effect_0();
+                        self.sce_effect_3f8c424b38e924c5();
                         return;
                     }
                     if self.policy.sce_guard_1(sce_event_data) {
                         self.run.observe(ImportLifeState::Pending, 1);
-                        self.sce_effect_1();
+                        self.sce_effect_7999b0b1bee55099();
                         return;
                     }
                     self.run.observe(ImportLifeState::Pending, 2);
-                    self.sce_effect_2();
+                    self.sce_effect_ab7d0fa132ae89f3();
                     return;
                 }
                 ImportLifeEvent::Decide => {
                     self.run.observe(ImportLifeState::Pending, 3);
-                    self.sce_effect_3();
+                    self.sce_effect_c69a37781a47996e();
                     return;
                 }
                 ImportLifeEvent::Reject => {
                     self.run.observe(ImportLifeState::Pending, 4);
-                    self.sce_effect_4();
+                    self.sce_effect_fbdeed5cac48aa19();
                     return;
                 }
                 ImportLifeEvent::Supersede => {
                     self.run.observe(ImportLifeState::Pending, 5);
-                    self.sce_effect_5();
+                    self.sce_effect_891f31b2cc388006();
                     return;
                 }
                 _ => {}
@@ -2144,22 +2164,22 @@ impl ImportLifeCompiled {
             ImportLifeState::Accepted => match event {
                 ImportLifeEvent::Accept => {
                     self.run.observe(ImportLifeState::Accepted, 0);
-                    self.sce_effect_6();
+                    self.sce_effect_764d59fe2582264a();
                     return;
                 }
                 ImportLifeEvent::Decide => {
                     self.run.observe(ImportLifeState::Ended, 2);
-                    self.sce_effect_7();
+                    self.sce_effect_c422f221717d4a88();
                     return;
                 }
                 ImportLifeEvent::Reject => {
                     self.run.observe(ImportLifeState::Ended, 1);
-                    self.sce_effect_8();
+                    self.sce_effect_8aec393ccba260b8();
                     return;
                 }
                 ImportLifeEvent::Supersede => {
                     self.run.observe(ImportLifeState::Ended, 3);
-                    self.sce_effect_9();
+                    self.sce_effect_84a4e04f2006351c();
                     return;
                 }
                 _ => {}
@@ -2167,22 +2187,22 @@ impl ImportLifeCompiled {
             ImportLifeState::Rejected => match event {
                 ImportLifeEvent::Accept => {
                     self.run.observe(ImportLifeState::Ended, 0);
-                    self.sce_effect_10();
+                    self.sce_effect_b03111414f9abef8();
                     return;
                 }
                 ImportLifeEvent::Decide => {
                     self.run.observe(ImportLifeState::Ended, 2);
-                    self.sce_effect_11();
+                    self.sce_effect_a3481965d6bbd738();
                     return;
                 }
                 ImportLifeEvent::Reject => {
                     self.run.observe(ImportLifeState::Rejected, 0);
-                    self.sce_effect_12();
+                    self.sce_effect_5263b353cc84a720();
                     return;
                 }
                 ImportLifeEvent::Supersede => {
                     self.run.observe(ImportLifeState::Ended, 3);
-                    self.sce_effect_13();
+                    self.sce_effect_a0bff157a904d154();
                     return;
                 }
                 _ => {}
@@ -2190,22 +2210,22 @@ impl ImportLifeCompiled {
             ImportLifeState::Superseded => match event {
                 ImportLifeEvent::Accept => {
                     self.run.observe(ImportLifeState::Ended, 0);
-                    self.sce_effect_14();
+                    self.sce_effect_8ced475a76877d64();
                     return;
                 }
                 ImportLifeEvent::Decide => {
                     self.run.observe(ImportLifeState::Ended, 2);
-                    self.sce_effect_15();
+                    self.sce_effect_c77de7849b461d0a();
                     return;
                 }
                 ImportLifeEvent::Reject => {
                     self.run.observe(ImportLifeState::Ended, 1);
-                    self.sce_effect_16();
+                    self.sce_effect_586aed8bd492ddf6();
                     return;
                 }
                 ImportLifeEvent::Supersede => {
                     self.run.observe(ImportLifeState::Ended, 3);
-                    self.sce_effect_17();
+                    self.sce_effect_807de1b4b8855d1e();
                     return;
                 }
                 _ => {}
@@ -2227,98 +2247,117 @@ impl ImportLifeCompiled {
         self.run.exit();
     }
 
-    fn sce_effect_0(&mut self) {
+    // exits [], runs [], enters [], is in pending
+    fn sce_effect_23512b9c96b6987b(&mut self) {
+        self.run.enter(ImportLifeState::Pending);
+    }
+
+    // exits [], runs [pending, transition at 35:7], enters [], is in pending
+    fn sce_effect_3f8c424b38e924c5(&mut self) {
         self.policy.sce_content_0();
         self.run.enter(ImportLifeState::Pending);
     }
 
-    fn sce_effect_1(&mut self) {
-        self.policy.sce_content_1();
-        self.run.enter(ImportLifeState::Pending);
-    }
-
-    fn sce_effect_2(&mut self) {
-        self.policy.sce_content_2();
-        self.run.enter(ImportLifeState::Accepted);
-    }
-
-    fn sce_effect_3(&mut self) {
-        self.policy.sce_content_3();
-        self.run.enter(ImportLifeState::Pending);
-    }
-
-    fn sce_effect_4(&mut self) {
-        self.policy.sce_content_4();
-        self.run.enter(ImportLifeState::Rejected);
-    }
-
-    fn sce_effect_5(&mut self) {
-        self.policy.sce_content_5();
-        self.run.enter(ImportLifeState::Superseded);
-    }
-
-    fn sce_effect_6(&mut self) {
-        self.policy.sce_content_10();
-        self.run.enter(ImportLifeState::Accepted);
-    }
-
-    fn sce_effect_7(&mut self) {
-        self.policy.sce_content_8();
-        self.run.enter(ImportLifeState::Accepted);
-    }
-
-    fn sce_effect_8(&mut self) {
-        self.policy.sce_content_7();
-        self.run.enter(ImportLifeState::Accepted);
-    }
-
-    fn sce_effect_9(&mut self) {
-        self.policy.sce_content_9();
-        self.run.enter(ImportLifeState::Accepted);
-    }
-
-    fn sce_effect_10(&mut self) {
-        self.policy.sce_content_6();
-        self.run.enter(ImportLifeState::Rejected);
-    }
-
-    fn sce_effect_11(&mut self) {
-        self.policy.sce_content_8();
-        self.run.enter(ImportLifeState::Rejected);
-    }
-
-    fn sce_effect_12(&mut self) {
+    // exits [], runs [rejected, transition at 77:9], enters [], is in rejected
+    fn sce_effect_5263b353cc84a720(&mut self) {
         self.policy.sce_content_11();
         self.run.enter(ImportLifeState::Rejected);
     }
 
-    fn sce_effect_13(&mut self) {
-        self.policy.sce_content_9();
-        self.run.enter(ImportLifeState::Rejected);
-    }
-
-    fn sce_effect_14(&mut self) {
-        self.policy.sce_content_6();
-        self.run.enter(ImportLifeState::Superseded);
-    }
-
-    fn sce_effect_15(&mut self) {
-        self.policy.sce_content_8();
-        self.run.enter(ImportLifeState::Superseded);
-    }
-
-    fn sce_effect_16(&mut self) {
+    // exits [], runs [ended, transition at 61:7], enters [], is in superseded
+    fn sce_effect_586aed8bd492ddf6(&mut self) {
         self.policy.sce_content_7();
         self.run.enter(ImportLifeState::Superseded);
     }
 
-    fn sce_effect_17(&mut self) {
+    // exits [], runs [accepted, transition at 72:9], enters [], is in accepted
+    fn sce_effect_764d59fe2582264a(&mut self) {
+        self.policy.sce_content_10();
+        self.run.enter(ImportLifeState::Accepted);
+    }
+
+    // exits [], runs [pending, transition at 38:7], enters [], is in pending
+    fn sce_effect_7999b0b1bee55099(&mut self) {
+        self.policy.sce_content_1();
+        self.run.enter(ImportLifeState::Pending);
+    }
+
+    // exits [], runs [ended, transition at 67:7], enters [], is in superseded
+    fn sce_effect_807de1b4b8855d1e(&mut self) {
         self.policy.sce_content_9();
         self.run.enter(ImportLifeState::Superseded);
     }
 
-    fn sce_effect_18(&mut self) {
+    // exits [], runs [ended, transition at 67:7], enters [], is in accepted
+    fn sce_effect_84a4e04f2006351c(&mut self) {
+        self.policy.sce_content_9();
+        self.run.enter(ImportLifeState::Accepted);
+    }
+
+    // exits [], runs [pending, transition at 51:7], enters [], is in superseded
+    fn sce_effect_891f31b2cc388006(&mut self) {
+        self.policy.sce_content_5();
+        self.run.enter(ImportLifeState::Superseded);
+    }
+
+    // exits [], runs [ended, transition at 61:7], enters [], is in accepted
+    fn sce_effect_8aec393ccba260b8(&mut self) {
+        self.policy.sce_content_7();
+        self.run.enter(ImportLifeState::Accepted);
+    }
+
+    // exits [], runs [ended, transition at 58:7], enters [], is in superseded
+    fn sce_effect_8ced475a76877d64(&mut self) {
+        self.policy.sce_content_6();
+        self.run.enter(ImportLifeState::Superseded);
+    }
+
+    // exits [], runs [ended, transition at 67:7], enters [], is in rejected
+    fn sce_effect_a0bff157a904d154(&mut self) {
+        self.policy.sce_content_9();
+        self.run.enter(ImportLifeState::Rejected);
+    }
+
+    // exits [], runs [ended, transition at 64:7], enters [], is in rejected
+    fn sce_effect_a3481965d6bbd738(&mut self) {
+        self.policy.sce_content_8();
+        self.run.enter(ImportLifeState::Rejected);
+    }
+
+    // exits [], runs [pending, transition at 41:7], enters [], is in accepted
+    fn sce_effect_ab7d0fa132ae89f3(&mut self) {
+        self.policy.sce_content_2();
+        self.run.enter(ImportLifeState::Accepted);
+    }
+
+    // exits [], runs [ended, transition at 58:7], enters [], is in rejected
+    fn sce_effect_b03111414f9abef8(&mut self) {
+        self.policy.sce_content_6();
+        self.run.enter(ImportLifeState::Rejected);
+    }
+
+    // exits [], runs [ended, transition at 64:7], enters [], is in accepted
+    fn sce_effect_c422f221717d4a88(&mut self) {
+        self.policy.sce_content_8();
+        self.run.enter(ImportLifeState::Accepted);
+    }
+
+    // exits [], runs [pending, transition at 45:7], enters [], is in pending
+    fn sce_effect_c69a37781a47996e(&mut self) {
+        self.policy.sce_content_3();
         self.run.enter(ImportLifeState::Pending);
+    }
+
+    // exits [], runs [ended, transition at 64:7], enters [], is in superseded
+    fn sce_effect_c77de7849b461d0a(&mut self) {
+        self.policy.sce_content_8();
+        self.run.enter(ImportLifeState::Superseded);
+    }
+
+    // exits [], runs [pending, transition at 48:7], enters [], is in rejected
+    fn sce_effect_fbdeed5cac48aa19(&mut self) {
+        self.policy.sce_content_4();
+        self.run.enter(ImportLifeState::Rejected);
     }
 }
 

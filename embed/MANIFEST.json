@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "2d51ee4",
+  "embed_version": "6154426",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 875,
+  "symbol_count": 876,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1740,6 +1740,12 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Core::HasInvokeSupportTrait<T>"
+    },
+    {
+      "header": "core/StatePolicyConcepts.h",
+      "kind": "struct",
+      "members": [],
+      "name": "SCE::Core::HasLinkTableTrait<T>"
     },
     {
       "header": "core/StatePolicyConcepts.h",
