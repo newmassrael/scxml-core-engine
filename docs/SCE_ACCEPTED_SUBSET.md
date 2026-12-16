@@ -14794,6 +14794,40 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
+### §2.29 A writer that reads its source where it lies — `sce:source` (ADR 0232)
+
+`sce:source="in-place"` on the root of a positional codec says its Rust writer
+reads a consumer's value where it lies, through the codec's source trait the
+consumer's type implements, and builds no parts; `sce:source="parts"`, the
+default, reads the parts a consumer's value is read into first. A chain whose
+parts are placed by identity is presented, in an `in-place` codec, by a source
+of its own: an accessor per identity it knows, its forwarded entries, and the
+walk of both.
+
+```xml
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="message"
+       sce:source="in-place">
+```
+
+- **Accepted** on the Rust backend: `{Codec}Source` is the unsealed trait every
+  form of the value is written through (`{Codec}Form` its hidden other name),
+  its write provided as the codec's printed body; the entry of each arm takes a
+  source of the fields beside the arm and a source of the arm's body; a chain
+  placed by identity is `{Codec}{Chain}Source`, which `{Codec}{Chain}Placed`
+  implements. The bytes are the bytes the parts write, and `size_of` counts
+  them. `{Codec}Parts::of` is not printed, and the codec is never a table.
+- **Refused by name** on C11, C++, Go, Kotlin, Python and Swift
+  (`has no <Lang> lowering yet`), and every codec or document that holds such
+  a codec, until each backend prints a source a consumer's type implements.
+- **Validation**: a value other than `parts` or `in-place` is refused by the
+  XSD (`xml/schema-validation`), and by the parser where the grammar does not
+  run (`validation/invalid-attribute`); `in-place` on a CBOR, content-line or
+  grammar codec is `validation/invalid-attribute`. The Rust printer refuses an
+  `in-place` codec that holds a codec reading its parts, naming the codec it
+  holds, and one whose chain placed by identity keeps an identity in a field
+  named `entries`.
+
 ## Appendix — `DiagnosticCode` index (755 codes)
 
 This appendix is the **drift-guarded coverage target** for the
