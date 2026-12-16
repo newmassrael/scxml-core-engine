@@ -3867,13 +3867,20 @@ impl HybridInvokeInfo {
         if !self.candidates.is_empty() || child_name.is_empty() {
             return None;
         }
-        Some(format!(
+        Some(Self::stub_document_named(child_name))
+    }
+
+    /// The text of the stub child named `child_name`, as code generation
+    /// writes it ([`Self::stub_document`]): what a reader that asks whether a
+    /// file is one the generator wrote compares the file against.
+    pub fn stub_document_named(child_name: &str) -> String {
+        format!(
             "<?xml version=\"1.0\"?>\n\
              <scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
              name=\"{child_name}\" initial=\"final\" version=\"1.0\">\n\
              \x20 <final id=\"final\"/>\n\
              </scxml>\n"
-        ))
+        )
     }
 }
 

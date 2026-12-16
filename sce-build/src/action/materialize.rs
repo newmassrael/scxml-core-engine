@@ -799,12 +799,10 @@ pub fn is_generated_file(path: &Path) -> io::Result<bool> {
         return Ok(text.contains("\"source_hash\""));
     }
     if let Some(stem) = name.strip_suffix(".scxml") {
-        return Ok(text
-            == format!(
-                "<?xml version=\"1.0\"?>\n<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
-                 name=\"{stem}\" initial=\"final\" version=\"1.0\">\n  <final id=\"final\"/>\n\
-                 </scxml>"
-            ));
+        // The stub as the generator writes it, compared as the shell rule reads
+        // a file (`$(<file)`), with its trailing newlines left off.
+        let stub = crate::model::HybridInvokeInfo::stub_document_named(stem);
+        return Ok(text.trim_end_matches('\n') == stub.trim_end_matches('\n'));
     }
     Ok(false)
 }
@@ -933,9 +931,14 @@ mod tests {
             is_generated_file(&write("sce_sourcemap.json", "{\"source_hash\":\"x\"}")).unwrap()
         );
         assert!(!is_generated_file(&write("other.json", "{\"source_hash\":\"x\"}")).unwrap());
+        // The stub as the generator writes it, ending in a newline, and as the
+        // text reads with that newline left off: both are the generator's.
         let stub = "<?xml version=\"1.0\"?>\n<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
-                    name=\"t_hybrid0\" initial=\"final\" version=\"1.0\">\n  <final id=\"final\"/>\n</scxml>";
+                    name=\"t_hybrid0\" initial=\"final\" version=\"1.0\">\n  <final id=\"final\"/>\n</scxml>\n";
         assert!(is_generated_file(&write("t_hybrid0.scxml", stub)).unwrap());
+        assert!(is_generated_file(&write("t_hybrid0.scxml", stub.trim_end())).unwrap());
         assert!(!is_generated_file(&write("other.scxml", stub)).unwrap());
+        let edited = stub.replace("<final id=\"final\"/>", "<final id=\"done\"/>");
+        assert!(!is_generated_file(&write("t_hybrid0.scxml", &edited)).unwrap());
     }
 }
