@@ -81,17 +81,27 @@ members), and carries a second identity, its *skeleton*, in which every marked n
 members share a skeleton exactly when they are one term but for marked numbers (hash-consing, as §10's members are
 compared).
 
-### D2. Members alike but for numbers are aligned, and written once
+### D2. Members alike but for numbers are aligned by what they are, and written once
 
-The alignment of §9 is kept: members alike are aligned by the longest common subsequence of their tokens. Between two
-aligned members a member of the next version is put beside one of the same skeleton, as it is put beside one it
-differs from only inside a list they share; and the two relations combine, a member that differs from another inside
-one list and in numbers outside it being put beside it too.
+The alignment of §9 is kept for a member that holds no marked number: members alike are aligned by the longest common
+subsequence of their tokens. A member that holds one is an element of the machine, a row of a dense table say, and
+two builds can write the same tokens for rows of two different elements (the row of `audit` in one build and of
+`idle` in another are both `StateRow::new(None, StateKind::Atomic, StateId(0), None)`). So such a member is aligned
+with one of the same skeleton whose leading text, the comment the generator writes over each row naming its element,
+is alike but for its digits; and two members that are the same tokens but whose comments, digits aside, differ are
+two versions of their slot, so that the merge inside them aligns each row by the comment over it in its own build.
+Between two aligned members, a member of the next version is put beside one it differs from only inside a list they
+share, as before, or only in numbers under the same comment, or in both.
 
 A slot whose members share a skeleton is written once, as the member of the version that stands for the most variants
-with each number in which they differ replaced by the expression of D3. A slot whose members differ inside one list
-and in numbers outside it is written as that list merged and those numbers replaced. The member is selected as any
-member is, by the selector of the variants that write it.
+with each number in which they differ replaced by the expression of D3, where that text is no longer than the
+versions under their selectors, which are written otherwise. A slot whose members differ inside one list and in
+numbers outside it is written as that list merged and those numbers replaced. The member is selected as any member
+is, by the selector of the variants that write it.
+
+The comparison of lengths is the choice between two correct encodings by their size. A number folded over rows that
+are one element is a base and a term for each condition before it; one folded over rows aligned by their place,
+where no comment tells them apart, is a sum over many variants, and the alternatives are then the shorter text.
 
 ### D3. The expression is the Möbius expansion over the variants, spelled with `cfg!`
 
@@ -113,6 +123,9 @@ TransitionId(40 + if cfg!(feature = "a") { 1 } else { 0 } + if cfg!(feature = "b
   a constant is Rust 1.46, below every MSRV of the workspace.
 - The constant is written first and carries the number's suffix; a constant of zero is left out (Clippy's
   `identity_op`), and the first term then carries the suffix.
+- A number that begins its member, an element of an array, is written in parentheses: an attribute before an
+  expression governs its first operand alone (`#[cfg(P)] 1 + x` is `(#[cfg(P)] 1) + x` to `syn` and rustc), and
+  the selector of the element must govern all of it.
 - Every addition is written before any subtraction. Every partial sum of the additions is at most the build's value
   plus the subtractions still to come, and every partial sum of the subtractions is at least the build's value, which
   is not negative, so no partial sum leaves the type of an unsigned number.
@@ -124,7 +137,8 @@ C++ and Swift readers mark none, so their output does not change (D6).
 
 §9's check resolves the output for each build the product line tells apart and compares it, token for token, with
 what that build's variant generates alone. Its resolver now also evaluates an expression of D3's shape whose every
-`cfg!` names only the product line's features, and writes the integer it has in the build, with its suffix; an
+`cfg!` names only the product line's features, in parentheses or not, and writes the integer it has in the build,
+with its suffix; an
 expression of any other shape, and a `cfg!` of anything else, are left as written. The predicates of those `cfg!` are
 among the ones whose valuation tells two builds apart, so the check resolves the output for each valuation they give.
 
@@ -163,6 +177,19 @@ move. A later decision may fold there too by handing the merge the order of its 
   machines at build time. The Swift feature-conformance sources do not move (D6).
 - `sce-build/tests/feature_selection.rs` held the number of a gated state written once for each value it has; it now
   holds it written once.
+- A row written once carries the comment of the build that lends its text: in a build whose row stands elsewhere, the
+  index that comment gives is the lender's. The comment is read by no build.
+- What the fold cannot reach stays alternatives, and the measurement below says how much of the output it is:
+  - rows that one comment names alike, the transitions of one state (`idle, transition N`), and the index arrays a
+    Rust machine writes on one line (`entry_rows`, `entry_paths`, `first_cell`, `cells`, `candidates`) are
+    aligned by their place; their numbers fold into sums over many variants, or stay alternatives where those are
+    shorter. The generator owes them a name for each row that no build changes (the element's place in the document
+    before selection, not in the build), which moves the text of every generated Rust machine and is a decision of
+    its own;
+  - the fingerprints of each build's saved form (`SavedShape`'s `first`, `revised` and their `format2_` pair) are
+    strings, one for each build;
+  - the arms of `from_index`, whose numbers are patterns, and the calls of effect methods, whose numbers are part of
+    a name.
 
 ## Acceptance
 
@@ -178,14 +205,37 @@ Fixed before measurement:
 2. **The output is linear in the gated elements.** The machine for every build of the same document is at most as
    many lines as the machine of the build with every feature on, which holds every element, and four lines for each
    condition the document writes
-   (`the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition`).
+   (`the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition`). **Not met**: see the
+   measurement. The test that held it is replaced by
+   `a_state_every_build_holds_is_written_once_its_number_over_the_features`, which holds what is met (a state every
+   build holds is declared once, its number over the features, and the table of states has one row for each state)
+   and prints the measure; the criterion as fixed stands here for the owner's judgement.
 3. **The other dialects do not move.** Every existing test of the merge in the C, C++ and Swift dialects, and the
    committed Swift feature-conformance sources, are unchanged.
 
 ## Measurement
 
-To be recorded when the acceptance has been run: the lines and bytes of the machine for every build of
-`tests/product_line/ledger.scxml` before and after, beside those of its largest variant.
+`tests/product_line/ledger.scxml`, four features, nine conditions, sixteen builds, measured on 2026-12-16 by
+`backends/rust/feature-conformance` (the line the test prints):
+
+| | lines | bytes |
+|---|---:|---:|
+| machine for every build, before (alternatives) | 1,730 | 194,312 |
+| machine for every build, after | 1,582 | 165,995 |
+| largest variant (every feature on) | 1,411 | 69,236 |
+| criterion 2's bound (1,411 + 4 × 9) | 1,447 | |
+| `LEDGER_TABLES` after | 99 | 54,834 |
+| `LEDGER_TABLES` of the largest variant | 73 | 5,311 |
+
+- Criterion 1 holds: all sixteen builds compile the tables they generate alone.
+- Criterion 2 is not met: the output is 1,582 lines against 1,447, 171 over the largest variant. The fingerprints of
+  the saved form alone are 64 lines (sixteen builds, four fields), 60 over the largest variant's four, which is more
+  than the 36 the bound allows; the arms of `from_index` are 44 lines and the calls of effect methods 45. None of
+  these is a number the fold may write (Consequences).
+- In the tables, the states and the enums of states and events are one line for each element, each number a base
+  and a term for each condition before it. The transitions of one state and the one-line index arrays are aligned by
+  their place (Consequences), and `LEDGER_TABLES` is about ten times the largest variant's in bytes. The tables were
+  not measured alone before the change.
 
 ## Alternatives considered
 
