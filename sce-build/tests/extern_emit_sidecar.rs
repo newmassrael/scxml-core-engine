@@ -119,8 +119,9 @@ fn c11_emits_extern_forward_decls() {
         sidecar.contains("extern void sce_atomic_store_release_u32(uint32_t* p0, uint32_t p1);"),
         "expected atomic_store forward decl in C11 sidecar:\n{sidecar}",
     );
-    // Header guard + standard includes per the C11 sidecar template.
-    assert!(sidecar.contains("#ifndef SCE_FORGE_"));
+    // Header guard + standard includes per the C11 sidecar template: a C11
+    // guard, apart from the C++ guard of the same unit.
+    assert!(sidecar.contains("#ifndef SCE_C_GENERATED_"));
     assert!(sidecar.contains("#include <stdint.h>"));
 }
 
