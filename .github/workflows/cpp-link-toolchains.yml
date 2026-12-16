@@ -1,0 +1,284 @@
+name: C++ Link Toolchains
+
+# docs/adr/0233, D3: a generated C++ machine that imports a link, its driver
+# and the engine's compiled base it links compile at C++17 with every warning
+# an error and run to the result the C11 lane's test of the same document
+# holds them to, on the three toolchains a consumer builds them with: GCC 8.3,
+# GCC 9 and clang with libc++. `scripts/gates/cpp-link-toolchains.sh` says
+# what it runs on each and why one test is the measurement; this file says
+# where.
+#
+# The toolchains are the host image's (tools/ci-images/host/Containerfile),
+# which the gate runs in wherever it runs: this lane, a build machine judging
+# an update to main, a workstation.
+#
+# ## Duration
+#
+# STAND-IN: `LANES` in `sce-build/tests/ci_supersession_policy.rs` borrows
+# `targets.yml`'s 8.5 min median, the nearest lane: a build of the generator
+# and one gate after it. Replace it after 25 runs of its own.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs'
+      - 'sce-build/tests/common/**'
+      - 'tests/link_cpp/**'
+      - 'tools/codegen/templates/**'
+      - 'tools/codegen/default.clang-format'
+      - 'tests/forge/conformance/link_events/**'
+      - 'sce/**'
+      - 'backends/cpp/forge-runtime/include/**'
+      - 'backends/c/runtime/include/**'
+      - 'backends/c/forge-runtime/include/**'
+      - 'backends/c/forge-runtime/tests/conformance/sce_atomic_host.c'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
+      - 'tools/ci-images/host/**'
+      # What cargo reads to build sce-build and the generator its test runs
+      # (`builds` of `cpp-link-toolchains` in tools/git-hooks/gate_registry.py,
+      # "What a build reads"; its self-test holds this list to that one).
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/AtMostOnceService.tla'
+      - 'docs/formal/CausalGroup.tla'
+      - 'docs/formal/CausalLayer.cfg'
+      - 'docs/formal/CausalLayer.tla'
+      - 'docs/formal/CausalLayer_live.cfg'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/grandfathered.json'
+      - 'docs/formal/executors.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/CheckpointService.tla'
+      - 'docs/formal/CheckpointWrite.cfg'
+      - 'docs/formal/CheckpointWrite.tla'
+      - 'docs/formal/CheckpointWrite_live.cfg'
+      - 'docs/formal/CheckpointWrite_two_requests.cfg'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/DurableReceipt.cfg'
+      - 'docs/formal/DurableReceipt.tla'
+      - 'docs/formal/DurableReceipt_live.cfg'
+      - 'docs/formal/DurableReceipt_window.cfg'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/EventJournal.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/OpenInstances.tla'
+      - 'docs/formal/OrderService.tla'
+      - 'docs/formal/OrderingBuffer.cfg'
+      - 'docs/formal/OrderingBuffer.tla'
+      - 'docs/formal/OrderingBuffer_durable.cfg'
+      - 'docs/formal/OrderingBuffer_live.cfg'
+      - 'docs/formal/OrderingBuffer_live_durable.cfg'
+      - 'docs/formal/ReceiptService.tla'
+      - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/crypto/**'
+      - 'backends/rust/session-store/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-link-toolchains.sh'
+      - '.github/workflows/cpp-link-toolchains.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/gate-image/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'sce-build/tests/a_cpp_machine_runs_its_links_as_the_c11_machine_does.rs'
+      - 'sce-build/tests/common/**'
+      - 'tests/link_cpp/**'
+      - 'tools/codegen/templates/**'
+      - 'tools/codegen/default.clang-format'
+      - 'tests/forge/conformance/link_events/**'
+      - 'sce/**'
+      - 'backends/cpp/forge-runtime/include/**'
+      - 'backends/c/runtime/include/**'
+      - 'backends/c/forge-runtime/include/**'
+      - 'backends/c/forge-runtime/tests/conformance/sce_atomic_host.c'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
+      - 'tools/ci-images/host/**'
+      # What cargo reads to build sce-build and the generator its test runs
+      # (`builds` of `cpp-link-toolchains` in tools/git-hooks/gate_registry.py,
+      # "What a build reads"; its self-test holds this list to that one).
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/AtMostOnceService.tla'
+      - 'docs/formal/CausalGroup.tla'
+      - 'docs/formal/CausalLayer.cfg'
+      - 'docs/formal/CausalLayer.tla'
+      - 'docs/formal/CausalLayer_live.cfg'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/grandfathered.json'
+      - 'docs/formal/executors.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/CheckpointService.tla'
+      - 'docs/formal/CheckpointWrite.cfg'
+      - 'docs/formal/CheckpointWrite.tla'
+      - 'docs/formal/CheckpointWrite_live.cfg'
+      - 'docs/formal/CheckpointWrite_two_requests.cfg'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/DurableReceipt.cfg'
+      - 'docs/formal/DurableReceipt.tla'
+      - 'docs/formal/DurableReceipt_live.cfg'
+      - 'docs/formal/DurableReceipt_window.cfg'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/EventJournal.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/OpenInstances.tla'
+      - 'docs/formal/OrderService.tla'
+      - 'docs/formal/OrderingBuffer.cfg'
+      - 'docs/formal/OrderingBuffer.tla'
+      - 'docs/formal/OrderingBuffer_durable.cfg'
+      - 'docs/formal/OrderingBuffer_live.cfg'
+      - 'docs/formal/OrderingBuffer_live_durable.cfg'
+      - 'docs/formal/ReceiptService.tla'
+      - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/crypto/**'
+      - 'backends/rust/session-store/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cpp-link-toolchains.sh'
+      - '.github/workflows/cpp-link-toolchains.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/gate-image/**'
+  workflow_dispatch:
+
+# The run in flight is kept and one waiting run holds the newest commit, as on
+# every lane; see `cpp-suite.yml` for the reasoning and the cost.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpp-link-toolchains:
+    name: C++ link machines on GCC 8.3, GCC 9 and clang with libc++
+    runs-on: ubuntu-24.04
+    # A cold build of sce-build's test and three runs of it.
+    timeout-minutes: 60
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # The pinned release, installed on this runner and handed to the image
+    # read-only (`gate_in_container` in scripts/gate): the image carries no
+    # Rust of its own.
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    - name: Compile through the shared compile cache
+      id: compile-cache
+      uses: ./.github/actions/compile-cache
+
+    # The registry's credentials, so the runner pulls the gate's image by the
+    # digest of its build context (.github/actions/gate-image).
+    - name: Pull the gate's image
+      uses: ./.github/actions/gate-image
+
+    - name: Build and run the C++ link machines on each toolchain
+      run: scripts/gate cpp-link-toolchains
+
+    # What the compile cache answered of this job, and what it could not
+    # (.github/actions/compile-cache).
+    - name: Report what the compile cache answered
+      if: always() && steps.compile-cache.outcome == 'success'
+      run: sccache --show-stats

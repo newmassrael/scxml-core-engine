@@ -621,7 +621,11 @@ COST_MEASURED: dict[str, str] = {
 # pin's check left the landing queue's derive for a lane of its own, with the
 # slower of the two runs of the action `capture-cbor-pin` the queue timed that
 # day for its cost and no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 48
+# 48 -> 49 on 2026-12-17, the same direction: `cpp-link-toolchains` arrived as
+# the lane that builds and runs the generated C++ link machines on the three
+# toolchains of docs/adr/0233 D3, with an estimate from its parts for its cost
+# and no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 49
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
