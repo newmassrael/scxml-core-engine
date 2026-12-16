@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The feature model of the product line `ledger.scxml` is written against
+  (docs/adr/0234): four features, none requiring another, so each of the
+  sixteen sets of them is a build.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="ledger_features">
+  <sce:feature name="ledger-audit"/>
+  <sce:feature name="ledger-replay"/>
+  <sce:feature name="ledger-seal"/>
+  <sce:feature name="ledger-mirror"/>
+</scxml>

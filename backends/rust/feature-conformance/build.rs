@@ -20,6 +20,16 @@
 // The tests build the crate under each feature set and ask that `lifted` and
 // the variant of that set are one machine.
 //
+// A second product line, `tests/product_line/ledger.scxml` (docs/adr/0234),
+// has sixteen builds, more than one feature set per build of this crate can
+// cover. Its machine for every build is compiled once for each of them in this
+// one build: `ledger_world_<n>` is that machine with each `feature = "<name>"`
+// it writes made the constant `all()` or `any()` the build gives the feature,
+// so rustc resolves every `#[cfg]` and `cfg!` of it as that build would, and
+// `ledger_alone_<n>` is the machine that build generates alone. `ledger_worlds`
+// hands the tests the tables of both, and the machine for every build and the
+// largest variant are written as text for the tests to measure.
+//
 // Every file is wrapped in a `pub mod` in one generated file, because a
 // generated file opens with inner attributes (`#![allow(...)]`) that `include!`
 // does not accept at a crate's top level but a module body does.
@@ -75,22 +85,120 @@ fn main() {
     push_module(
         &mut machines,
         "lifted",
-        &generate(&template_dir, document, None),
+        &generate(&template_dir, document, "session", None),
     );
     for (module, features) in FEATURE_SETS {
         let features: Vec<String> = features.iter().map(|f| f.to_string()).collect();
         push_module(
             &mut machines,
             module,
-            &generate(&template_dir, document, Some(features)),
+            &generate(&template_dir, document, "session", Some(features)),
         );
     }
+    let ledger = product_line.join("ledger.scxml");
+    let ledger = ledger.to_str().expect("a path of text");
+    push_every_build(&mut machines, &out_dir, &template_dir, ledger, "ledger");
     std::fs::write(out_dir.join("machines.rs"), machines).expect("write machines.rs");
 }
 
-/// The machine of `document`: for every build when `features` is `None`, else
-/// the variant those features select, generated as any document is.
-fn generate(template_dir: &Path, document: &str, features: Option<Vec<String>>) -> String {
+/// Every build of the product line `document`, its machine named `stem`,
+/// compiled in this one build of the crate (docs/adr/0234): for the `n`th
+/// configuration of its model, `<stem>_world_<n>`, the machine for every build
+/// as that build reads it ([`in_build`]), and `<stem>_alone_<n>`, the machine
+/// that build generates alone; `<stem>_worlds()`, the features of each build
+/// with the tables of both, as `{:#?}` prints them; `<STEM>_GATES`, how many
+/// conditions the document writes; and, in `OUT_DIR`, the machine for every
+/// build and the variant with every feature on as text, `<stem>_lifted.txt` and
+/// `<stem>_largest.txt`.
+fn push_every_build(
+    out: &mut String,
+    out_dir: &Path,
+    template_dir: &Path,
+    document: &str,
+    stem: &str,
+) {
+    let model = SCXMLParser::new()
+        .parse_file(document)
+        .unwrap_or_else(|e| panic!("parse {document}: {e:?}"));
+    let line = model
+        .product_line
+        .as_ref()
+        .unwrap_or_else(|| panic!("{document} is written against no feature model"));
+    let builds: Vec<Vec<String>> = line
+        .configurations()
+        .iter()
+        .map(|configuration| {
+            line.model()
+                .names_of(configuration)
+                .map(str::to_string)
+                .collect()
+        })
+        .collect();
+    let features: Vec<String> = builds
+        .iter()
+        .max_by_key(|on| on.len())
+        .cloned()
+        .unwrap_or_default();
+    let lifted = generate(template_dir, document, stem, None);
+    let tables = format!("{}_TABLES", stem.to_uppercase());
+    let mut worlds = String::new();
+    for (n, on) in builds.iter().enumerate() {
+        push_module(
+            out,
+            &format!("{stem}_world_{n}"),
+            &in_build(&lifted, &features, on),
+        );
+        let alone = generate(template_dir, document, stem, Some(on.clone()));
+        if on.len() == features.len() {
+            std::fs::write(out_dir.join(format!("{stem}_largest.txt")), &alone)
+                .expect("write the largest variant");
+        }
+        push_module(out, &format!("{stem}_alone_{n}"), &alone);
+        worlds.push_str(&format!(
+            "        (\n            {:?},\n            format!(\"{{:#?}}\", {stem}_world_{n}::{tables}),\n            \
+             format!(\"{{:#?}}\", {stem}_alone_{n}::{tables}),\n        ),\n",
+            on.join(", ")
+        ));
+    }
+    std::fs::write(out_dir.join(format!("{stem}_lifted.txt")), &lifted)
+        .expect("write the machine for every build");
+    let text = std::fs::read_to_string(document).unwrap_or_else(|e| panic!("read {document}: {e}"));
+    out.push_str(&format!(
+        "/// How many conditions `{stem}.scxml` writes.\n\
+         pub const {}_GATES: usize = {};\n\n\
+         /// Each build of `{stem}.scxml`: the features it turns on, the tables of\n\
+         /// the machine for every build compiled in it, and the tables of the\n\
+         /// machine it generates alone.\n\
+         pub fn {stem}_worlds() -> Vec<(&'static str, String, String)> {{\n    vec![\n{worlds}    ]\n}}\n",
+        stem.to_uppercase(),
+        text.matches("sce:requires=\"").count()
+    ));
+}
+
+/// `lifted`, a machine for every build of a product line whose features are
+/// `features`, as the build that turns on exactly `on` of them reads it: each
+/// `feature = "<name>"` it writes is the constant `all()` where the feature is on
+/// and `any()` where it is off. The predicates around them are left as written,
+/// so rustc resolves each `#[cfg]` and `cfg!` of the machine itself.
+fn in_build(lifted: &str, features: &[String], on: &[String]) -> String {
+    features.iter().fold(lifted.to_string(), |text, feature| {
+        let constant = if on.contains(feature) {
+            "all()"
+        } else {
+            "any()"
+        };
+        text.replace(&format!("feature = \"{feature}\""), constant)
+    })
+}
+
+/// The machine of `document`, named `stem`: for every build when `features` is
+/// `None`, else the variant those features select, generated as any document is.
+fn generate(
+    template_dir: &Path,
+    document: &str,
+    stem: &str,
+    features: Option<Vec<String>>,
+) -> String {
     let parse = |features: Option<&[String]>| {
         let parser = SCXMLParser::new();
         let mut parser = match features {
@@ -119,7 +227,7 @@ fn generate(template_dir: &Path, document: &str, features: Option<Vec<String>>) 
     let output = sce_build::emit_model_artifacts(
         &model,
         template_dir,
-        "session",
+        stem,
         document,
         Language::Rust,
         &ModelEmitOptions {

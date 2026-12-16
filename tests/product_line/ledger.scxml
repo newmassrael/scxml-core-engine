@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A machine written against `ledger_features.scxml` (docs/adr/0234), whose
+  tables number each state, transition, event and cell densely in the build's
+  own order: an element under a condition moves every number after it, so each
+  reference a row holds to a later state, transition or cell is a different
+  number in each of the sixteen builds.
+
+  What it holds:
+    - a gated state before every other (`audit`), so the default state and
+      every state number after it differ by build;
+    - gated transitions before ungated ones of the same state, so the numbers
+      of the ungated ones differ by build;
+    - an event that only gated transitions name (`replay`, `seal`, `mirror`,
+      `audited`) and one that gated and ungated ones name (`done`);
+    - a transition under one condition in a state under another.
+
+  `backends/rust/feature-conformance` compiles the Rust machine for every
+  build once for each of the sixteen builds and holds its tables to those of
+  the machine that build generates alone.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="ledger" datamodel="sce-static">
+  <sce:import kind="feature-model" src="ledger_features.scxml" as="features"/>
+  <state id="audit" sce:requires="ledger-audit">
+    <transition event="audited" target="idle"/>
+  </state>
+  <state id="idle">
+    <transition event="replay" target="replaying" sce:requires="ledger-replay"/>
+    <transition event="seal" target="sealed" sce:requires="ledger-seal"/>
+    <transition event="mirror" target="mirroring" sce:requires="ledger-mirror"/>
+    <transition event="write" target="writing"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="replaying" sce:requires="ledger-replay">
+    <transition event="done" target="idle"/>
+  </state>
+  <state id="writing">
+    <transition event="seal" target="sealed" sce:requires="ledger-seal"/>
+    <transition event="done" target="idle"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="mirroring" sce:requires="ledger-mirror">
+    <transition event="seal" target="sealed" sce:requires="ledger-seal"/>
+    <transition event="done" target="writing"/>
+  </state>
+  <state id="sealed" sce:requires="ledger-seal">
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>
