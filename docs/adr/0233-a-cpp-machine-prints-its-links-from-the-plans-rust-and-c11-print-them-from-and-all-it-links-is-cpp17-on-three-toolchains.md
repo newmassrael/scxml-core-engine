@@ -48,17 +48,22 @@ A generated `sce-static` machine that runs no script engine and invokes no remot
 - one function the deployment defines, the seam `_sce_contract_violation` of `sce/contract.h`, as a C11 deployment
   does (ADR 0111, D3).
 
-No third-party header and no compiled SCE source is reached. A machine with a script engine links the interpreter,
-and one that invokes a remote session reaches the mesh's JSON headers; neither is part of this enumeration, and
-ADR 0059 decision 2 stands for both.
+No third-party header is reached. A consumer's target finds the C link family on the include directories of the C
+runtime's targets (`sce_c_runtime`, `sce_forge_runtime_c`), read without linking them, since they link the compiled
+C engine, which a C++ machine never calls. The engine's compiled base (`sce/sce_base_sources.cmake`), which the
+machine links through `sce_runtime`, is C++17 as the headers are, and the gates of D3 build it with the machine. A
+machine with a script engine links the interpreter, and one that invokes a remote session reaches the mesh's JSON
+headers; neither is part of this enumeration, and ADR 0059 decision 2 stands for both.
 
 ### D2. All of it is C++17 with the standard library alone
 
 Every header D1 names compiles at `-std=c++17` with only the standard library. A library feature an older toolchain
 lacks is reached under the guard ADR 0059 decision 3 allows, the feature-test macro of a C++17 feature, with a C++17
 path beside it (`common/JsonText.h` already guards the floating-point `to_chars` GCC 8 lacks this way). The test
-`a_cpp_machine_runs_its_links_as_the_c11_machine_does` generates the link fixtures in C++, walks the include closure
-of every file it wrote, and holds every header outside SCE's include directories to the C++17 standard library's.
+`a_cpp_machine_runs_its_links_as_the_c11_machine_does` generates the link fixtures in C++, reads the include closure
+of every header it wrote from the compiler (`-M`) with SCE's include directories alone on the search path, and holds
+every header of it outside them to the compiler's own search directories, where its standard library is. It compiles
+each C++ driver of D9 against the generation too.
 
 ### D3. Three toolchains hold it
 
@@ -68,8 +73,10 @@ Three container gates compile the generated link machines and their drivers, and
 - GCC 9 with the same flags;
 - clang with `-std=c++17 -stdlib=libc++`.
 
-Each runs the same test D2 names, which reads the compiler and its flags from `SCE_CXX` and `SCE_CXXFLAGS`. A
-consumer's own RTOS compile is the consumer's.
+Each runs the same test D2 names, which finds its compiler as every compiled check of `sce-build` finds one
+(`toolchain::locate("g++")`, whose override is `SCE_TOOL_GXX`) and reads its flags from `SCE_CXXFLAGS`; with no flags
+given it compiles at `-std=c++17 -Wall -Wextra -Wpedantic -Werror`. Each gate also builds and runs the ctests that
+link the drivers, `link_cpp_keepalive` and `link_cpp_stream`. A consumer's own RTOS compile is the consumer's.
 
 ### D4. One plan, a printer per lane
 
@@ -89,25 +96,32 @@ a link and its stream deframer. There is one implementation of each, and the C++
 lane's tests as well as its own. A C++ link document wraps the C driver (`sce_forge_link_t`) in a class of its
 namespace, and decodes and encodes with the C++ codecs of its rows.
 
-The listener of an instance is kept by the machine's table. A row's record is bound to the policy on the thread that
-owns the machine, after the table has judged the instance held (D6), so the listener is read from the table where it
-is bound; the listening word a C11 poster reads (`sce/link_latch.h`) exists because a C11 record is made by its
-poster, and a C++ machine needs none.
+The listener of an instance is kept by the machine's table, and a row's record is made where the pump hands the row
+on: under the drive by `receive<Link>`, and from another thread by `post<Link>`, which posts the record, owning its
+data, into the engine's inbox with its JSON (ADR 0084). A poster cannot ask the table, which is the owner's, so the
+machine publishes the listener of each instance it opens in the listening word of its entry, with the layout
+`sce/link_latch.h` gives the C11 word, and a poster reads it; a word that stands for another instance answers the post
+`SCE_LINK_POST_STALE`, as the C11 lane answers it. The word is a `std::atomic`, since the C11 header reaches its atomics
+through a compiled C source, which D1 leaves out.
 
 ### D6. The engine admits a row's event by the table, and settles a handle's claim
 
 `StaticExecutionEngine` detects a policy that keeps a link table and asks it, as an external event is admitted, whether
 the instance the event came from is still held: an event of a closed instance is discarded and counted as every
-discarded external event is (ADR 0111, D2). The event a host's open raised is claimed by the transition that takes
-it; one no transition took is closed, its close told to the machine, and reported through the seam as
-`link/unclaimed` (ADR 0111, D1), as in the other lanes.
+discarded external event is (ADR 0111, D2). The event a host's open raised is stamped with a token from the count a
+host-run start's completion takes its token from (`issueEventToken`), by which the engine tells the policy the event it
+takes; the event is claimed by the transition that takes it, and one no transition took, refused at its door or answered
+by the `error.execution` taken in its place included, is closed, its close told to the machine, and reported through
+the seam as `link/unclaimed` (ADR 0111, D1), as in the other lanes. A row's event under the drive is processed through
+the engine's `processCarriedEvent`, which carries its record as the typed payload the overloads of `processEvent` do not
+carry.
 
 ### D7. What the C++ lane refuses by name, until it prints it
 
 A dial (`<invoke type="sce:link-dial">`), a link's transmit or receive pool, the `block` backpressure policy, a
 link that stages or batches its frames, the established-session sibling of a listener, a row's refusal event and its
 backpressure signal are refused on the C++ lane at generation, each by name, until a later step of this decision
-prints it. Lent slots (ADR 0111, D7; ADR 0124) follow D9.
+prints it. A C++ machine that imports a link under a data model other than `sce-static` is refused by name (D1). Lent slots (ADR 0111, D7; ADR 0124) follow D9.
 
 ### D8. A row's data is read in C++ where the other lanes read it
 
@@ -117,10 +131,13 @@ typed payload every C++ event schema already has (ADR 0124, D1), with the record
 ### D9. Order of work
 
 1. This decision, D1 and D2's test, and the table, handles, opened and closed, the listener, the link-close, a keepalive
-   timer's send, the framer and the duty, with the C++ tests of `link_events_keepalive`, `link_events_sessions`
-   and `stream_peer_server`.
-2. Lent slots without a copy, for bodies of about 256 KiB, and the talker conversation recorded by the C++ lane.
-3. `_event.data` of a row read in every place D8 names.
+   timer's send, the framer and the duty that hands a row's event to the machine, with the C++ drivers of
+   `link_events_keepalive` and `link_events_reader` (`tests/link_cpp`), each held to what the C11 lane's test of
+   the same document holds.
+2. Lent slots without a copy, for bodies of about 256 KiB, the talker conversation recorded by the C++ lane, and the
+   C++ driver of `link_events_sessions`, whose rows carry texts and lists.
+3. `_event.data` of a row read in every place D8 names, a host action's argument among them, with the C++ driver of
+   `stream_peer_server`, whose rows hand their fields to its host's duties.
 4. A deployment of several C++ machines joined by `<send>`.
 5. The three gates of D3.
 
@@ -154,5 +171,6 @@ Fixed before measurement:
   own engine's; a machine split over two engines has two queues and no one run to trace.
 - **Hold C++17 by compiling with one toolchain.** ADR 0059 does; it did not find what GCC 8.3 lacks, which a consumer
   meets first (D3).
-- **Publish a listening word in C++ as C11 does.** It answers a poster that makes the record itself; a C++ record is
-  bound where the table is (D5).
+- **Bind the listener where the owner takes a posted row, and publish no listening word.** The record a post queues,
+  and the JSON beside it, would be written without the listener the record names, and a post of an instance closed
+  since would be taken and discarded later instead of answered stale as the C11 lane answers it (D5).
