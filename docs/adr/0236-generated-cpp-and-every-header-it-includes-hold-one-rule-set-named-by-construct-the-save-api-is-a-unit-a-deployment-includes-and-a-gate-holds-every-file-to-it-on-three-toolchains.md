@@ -108,20 +108,26 @@ whose tree a saved state can hold) declares its members in its own header and de
 includes the machine's header, the saved unit of each child it starts and `saved/SavedEngine.h` with the saved-state
 headers under it:
 
-- the machine's `saveAt`, `save`, `judge`, `restoreAt` and `restore`, and its policy's `savedVariables`, its
-  children's saving and resuming (`savedChildren`, `resumeChildren`, `judgeChild`, `invokeStarts`) and, under the
-  trace port (ADR 0156, D17), `traceDatamodel`, which writes the variables as a saved state writes them;
+- the machine's `saveAt`, `save`, `judge`, `restoreAt` and `restore`, and its policy's `savedVariables` and its
+  children's saving and resuming (`savedChildren`, `resumeChildren`, `judgeChild`, `invokeStarts`);
 - `savedShape()` and the migrations it carries;
 - the saved form of each record, enum, union and map the machine declares (`<Type>ToSaved`, `<Type>FromSaved`): the
   C++ target saves apart, as the C11 target does (`StaticTarget::saves_apart`).
 
 The machine's own header names `SCE::Saved` only by declarations of the types its members take and return, so it
-includes no `saved/` header and no JSON model. A machine without a save API writes a saved unit that includes its
+includes no `saved/` header and no JSON model.
+
+What the machine itself calls is never a saved-unit function, since an inline function a unit uses is defined in that
+unit and a unit that runs the machine need not include the saved unit. With the trace port set (ADR 0156, D17), the
+engine asks the policy's `traceDatamodel` for the variables after each step, written as a saved state writes them, so
+under the port's switch the header defines `traceDatamodel`, `savedVariables` and the saved forms of the machine's
+types and includes `saved/SavedValues.h`; the saved unit defines `savedVariables` and the saved forms only with the
+port off. One template text renders `savedVariables` in both places, so the two definitions are one. A machine without a save API writes a saved unit that includes its
 header and declares nothing, so a host includes the saved unit of every machine it saves, by one rule, and a build
 plans the same two files for every machine.
 
-A host that saves, restores or turns the trace port on includes `<stem>_sm_saved.h`; one that does none of these does
-not, and compiles no saved-state code. A call of the save API without the unit is refused by the link, naming the
+A host that saves or restores includes `<stem>_sm_saved.h`; one that does neither does not, and compiles no
+saved-state code unless it sets the trace port. A call of the save API without the unit is refused by the link, naming the
 member, as a C11 deployment's is (ADR 0110, D2). The save API's names, its arguments and the state it writes do not
 change; only where it is defined does. It is not a switch: both programs are built, the core alone by every test that
 does not save and the core with its saved unit by every test that does.

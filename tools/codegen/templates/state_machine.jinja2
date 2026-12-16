@@ -357,9 +357,10 @@
 #ifndef {{ model.name | upper }}_TRACE_PORT
 #define {{ model.name | upper }}_TRACE_PORT SCE_TRACE_PORT
 #endif
-{% if native_actions_trace_calls %}
+{% if native_actions_trace_calls or static_saved_shape %}
 {# docs/adr/0156, D17: with its trace port set, the machine tells each act's
-   arguments in their saved form, which these writers spell. #}
+   arguments, and the variables each step left, in their saved form, which these
+   writers spell. #}
 #if ({{ model.name | upper }}_TRACE_PORT) != 0
 #include "saved/SavedValues.h"
 #endif
@@ -503,6 +504,14 @@ template <typename C> auto sceIndexed(const C &list) {
 {# docs/adr/0236, D3: the saved forms a test component reads its module
    parameters by, which every other machine's saved unit holds. #}
 {{ static_saved_defs }}
+
+{% elif static_saved_shape and static_saved_defs %}
+// docs/adr/0156, D17: with the trace port set, the machine writes its variables in
+// their saved form after each step, so the saved forms of its types are here; with
+// it off, its saved unit holds them (docs/adr/0236, D3).
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+{{ static_saved_defs }}
+#endif
 
 {% endif %}
 {% if deployment %}
@@ -1002,15 +1011,23 @@ struct {{ model.name }}Policy {
     // SCE Accepted Subset §2.15: each `<data>` by its id with its value in the
     // saved form, in declaration order: what a saved state holds of the
     // variables, and what a run trace says of them once a step is over
-    // (docs/adr/0156, D17). Defined in the machine's saved unit,
-    // `{{ saved_filename }}` (docs/adr/0236, D3).
-    inline ::SCE::Saved::JsonObject savedVariables() const;
-
+    // (docs/adr/0156, D17). With the trace port set the engine asks for them
+    // after each step, so the machine itself calls this and it is defined here,
+    // where every unit that runs the machine has it; otherwise only a save asks,
+    // and it is defined in the machine's saved unit, `{{ saved_filename }}`
+    // (docs/adr/0236, D3).
 #if ({{ model.name | upper }}_TRACE_PORT) != 0
+    inline ::SCE::Saved::JsonObject savedVariables() const {
+{{ saved_value.variables_body(static_fields, "        ") }}
+    }
+
     // docs/adr/0156, D17: the variables a run trace says once a step is over,
-    // written as a saved state writes them. Defined in the machine's saved
-    // unit, which a build that sets the trace port includes.
-    inline std::optional<std::string> traceDatamodel() const;
+    // written as a saved state writes them.
+    inline std::optional<std::string> traceDatamodel() const {
+        return ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(savedVariables()));
+    }
+#else
+    inline ::SCE::Saved::JsonObject savedVariables() const;
 #endif
 {% endif %}
 {% if turn_sample %}

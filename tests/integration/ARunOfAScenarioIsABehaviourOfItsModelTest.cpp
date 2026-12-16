@@ -28,6 +28,8 @@
 #include "core/TracePort.h"
 #include "integration/static_scenarios/StaticScenarioReplay.h"
 #include "integration/static_scenarios/hosts/static_host_call.h"
+#include "static_host_call_sm.h"
+#include "static_host_call_sm_saved.h"
 #include "static_overflow_sm.h"
 #include "static_overflow_sm_saved.h"
 #include "static_wrapping_counter_sm.h"

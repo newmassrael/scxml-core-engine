@@ -12,10 +12,12 @@
     declares of saving the machine and restoring it: the machine's save API, the hooks its
     policy answers `SCE::Saved::EngineAccess` by (`saved_policy.jinja2`), the variables in
     their saved form, the shape a saved state is bound to, and the saved form of each type
-    the machine declares. A host that saves or restores the machine, or sets its trace port,
-    includes it; one that does neither never compiles it. Every C++ statechart writes one,
-    one that declares nothing included, so a host includes the saved unit of each machine it
-    saves by one rule.
+    the machine declares. A host that saves or restores the machine includes it; one that
+    does neither never compiles it. What the machine itself calls is not here: with its
+    trace port set, the header defines the variables' saved form, which the engine asks for
+    after each step, and the saved forms of the types they are of. Every C++ statechart
+    writes one, one that declares nothing included, so a host includes the saved unit of
+    each machine it saves by one rule.
 #}
 {# The SCE-MAP marker every emitted file carries (`_macros/sce_map_marker.jinja2`), at
    module level as the machine's header has it. #}
@@ -71,8 +73,16 @@ namespace SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partiti
 
 {% if saved_forms_here %}
 {# SCE Accepted Subset §2.15, docs/adr/0045: the saved form of each record, enum and
-   union the machine declares, two functions each (`<Type>ToSaved`, `<Type>FromSaved`). #}
+   union the machine declares, two functions each (`<Type>ToSaved`, `<Type>FromSaved`).
+   With the trace port set, a machine that saves writes its variables in their saved form
+   itself, and its header holds them (docs/adr/0156, D17). #}
+{% if static_saved_shape %}
+#if ({{ model.name | upper }}_TRACE_PORT) == 0
+{% endif %}
 {{ static_saved_defs }}
+{% if static_saved_shape %}
+#endif
+{% endif %}
 
 {% endif %}
 {% if static_format2_shape %}
@@ -217,22 +227,13 @@ inline ::SCE::Saved::SavedShape savedShape() {
 
 {% endif %}
 {% if static_saved_shape %}
+#if ({{ model.name | upper }}_TRACE_PORT) == 0
 // SCE Accepted Subset §2.15: each `<data>` by its id with its value in the saved form, in
-// declaration order: what a saved state holds of the variables, and what a run trace says
-// of them once a step is over (docs/adr/0156, D17).
+// declaration order: what a saved state holds of the variables. With the trace port set,
+// the machine's header defines it, since the engine asks for it after each step
+// (docs/adr/0156, D17).
 {{ policy_head }}inline auto {{ policy }}::savedVariables() const -> ::SCE::Saved::JsonObject {
-    ::SCE::Saved::JsonObject variables;
-{% for field in static_fields %}
-    variables.set("{{ field.id | escape_cpp }}", {{ saved_value.write(field, '(*this)') }});
-{% endfor %}
-    return variables;
-}
-
-#if ({{ model.name | upper }}_TRACE_PORT) != 0
-// docs/adr/0156, D17: the variables a run trace says once a step is over, written as a
-// saved state writes them.
-{{ policy_head }}inline auto {{ policy }}::traceDatamodel() const -> std::optional<std::string> {
-    return ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(savedVariables()));
+{{ saved_value.variables_body(static_fields, "    ") }}
 }
 #endif
 

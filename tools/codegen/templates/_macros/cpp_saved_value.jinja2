@@ -60,3 +60,15 @@
 ::SCE::Saved::savedRead{{ field.saved_type | capitalize }}({{ raw }}, "{{ field.id | escape_cpp }}")
 {%- endif -%}
 {%- endmacro %}
+
+{#- The statements of the policy's `savedVariables()`, each line opened with `indent`: each
+    `<data>` of `fields` by its id with its value in the saved form, in declaration order. One
+    text wherever the function is defined, in the machine's header or in its saved unit
+    (docs/adr/0236, D3), so the two definitions are the same definition. -#}
+{% macro variables_body(fields, indent) %}
+{{ indent }}::SCE::Saved::JsonObject variables;
+{% for field in fields %}
+{{ indent }}variables.set("{{ field.id | escape_cpp }}", {{ write(field, '(*this)') }});
+{% endfor %}
+{{ indent }}return variables;
+{%- endmacro %}

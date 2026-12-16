@@ -113,6 +113,24 @@ fn includes(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The lines of `text` that are an `#include` a build with the trace port off
+/// compiles, trimmed: those outside each `#if (<NAME>_TRACE_PORT) != 0` block.
+fn untraced_includes(text: &str) -> Vec<&str> {
+    // Each open conditional, whether it is the trace port's.
+    let mut open: Vec<bool> = Vec::new();
+    let mut found = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("#if") {
+            open.push(line.contains("_TRACE_PORT) != 0"));
+        } else if line.starts_with("#endif") {
+            open.pop();
+        } else if line.starts_with("#include") && !open.contains(&true) {
+            found.push(line);
+        }
+    }
+    found
+}
+
 #[test]
 fn a_saving_machines_header_declares_the_save_api_and_its_saved_unit_defines_it() {
     let dir = scratch("form");
@@ -126,8 +144,12 @@ fn a_saving_machines_header_declares_the_save_api_and_its_saved_unit_defines_it(
             "{stem}: the machine's header declares no `saveAt`"
         );
         for runtime in ["\"saved/SavedEngine.h\"", "\"saved/SavedValues.h\""] {
+            // With the trace port set, the machine writes its variables in their
+            // saved form itself (docs/adr/0156, D17); with it off, only a save does.
             assert!(
-                !includes(&header).iter().any(|line| line.contains(runtime)),
+                !untraced_includes(&header)
+                    .iter()
+                    .any(|line| line.contains(runtime)),
                 "{stem}: the machine's header includes {runtime}, which only its saved unit needs"
             );
             assert!(
@@ -249,21 +271,11 @@ const PLAIN: [&str; 1] = ["-std=c++17"];
 /// the host's own code is (docs/adr/0236, D1).
 const STRICT: [&str; 4] = ["-std=c++20", "-Wall", "-Wextra", "-Werror"];
 
-/// `g++ -fsyntax-only` of `source` with `flags`, written to `dir/name`, against
-/// the engine's headers and every directory in `include`, with `defines`.
-fn compiles(
-    gpp: &Path,
-    dir: &Path,
-    name: &str,
-    source: &str,
-    include: &[PathBuf],
-    flags: &[&str],
-    defines: &[&str],
-) {
-    let path = dir.join(name);
-    std::fs::write(&path, source).expect("write the unit");
+/// g++ with `flags` and `defines`, against the engine's headers and every
+/// directory in `include`.
+fn gpp_command(gpp: &Path, include: &[PathBuf], flags: &[&str], defines: &[&str]) -> Command {
     let mut compile = Command::new(gpp);
-    compile.args(flags).arg("-fsyntax-only");
+    compile.args(flags);
     for define in defines {
         compile.arg(format!("-D{define}"));
     }
@@ -277,12 +289,54 @@ fn compiles(
     compile
         .arg("-isystem")
         .arg(common::third_party::third_party_dir("spdlog").join("include"));
+    compile
+}
+
+/// `source`, written to `dir/name`, accepted by `compile`.
+fn accepts(mut compile: Command, dir: &Path, name: &str, source: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, source).expect("write the unit");
     let output = compile.arg(&path).output().expect("run g++");
     assert!(
         output.status.success(),
         "g++ refused {name}:\n{source}\nstderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// `g++ -fsyntax-only` of `source` with `flags`, written to `dir/name`, against
+/// the engine's headers and every directory in `include`, with `defines`.
+fn compiles(
+    gpp: &Path,
+    dir: &Path,
+    name: &str,
+    source: &str,
+    include: &[PathBuf],
+    flags: &[&str],
+    defines: &[&str],
+) {
+    let mut compile = gpp_command(gpp, include, flags, defines);
+    compile.arg("-fsyntax-only");
+    accepts(compile, dir, name, source);
+}
+
+/// [`compiles`], to an object: what g++ says only past its front end is asked
+/// too, among it that each inline function the unit uses is defined in it.
+fn compiles_to_object(
+    gpp: &Path,
+    dir: &Path,
+    name: &str,
+    source: &str,
+    include: &[PathBuf],
+    flags: &[&str],
+    defines: &[&str],
+) {
+    let mut compile = gpp_command(gpp, include, flags, defines);
+    compile
+        .arg("-c")
+        .arg("-o")
+        .arg(dir.join(format!("{name}.o")));
+    accepts(compile, dir, name, source);
 }
 
 /// A `main` after a function per machine of `stems` that calls each member of its
@@ -443,6 +497,47 @@ fn a_saved_unit_compiles_with_every_warning_an_error() {
             &STRICT,
             &[],
         );
+    }
+}
+
+/// A machine whose engine asks its policy for what a step left, with the trace port
+/// set (docs/adr/0156, D17): the variables in their saved form.
+const TRACED: &str = "static_host_call";
+
+/// A unit that includes only the machine's header, and runs the machine there, is
+/// complete with the trace port off and set: a function the machine itself calls is
+/// defined in its header, never in its saved unit (docs/adr/0236, D3), so a host that
+/// neither saves nor restores it includes nothing more to trace it.
+#[test]
+fn a_machine_traces_through_its_header_alone() {
+    let dir = scratch("traced_alone");
+    let out = generate(&dir, TRACED);
+    let header = read(&out, &format!("{TRACED}_sm.h"));
+    // The control: the engine asks this machine's policy for its variables.
+    assert!(
+        header.contains("traceDatamodel() const"),
+        "{TRACED}: the header declares no `traceDatamodel`, so this asks nothing"
+    );
+    let Some(gpp) = toolchain::locate("g++") else {
+        toolchain::skipped("a_machine_traces_through_its_header_alone: g++ not on PATH");
+        return;
+    };
+    let include = directories_under(&out);
+    let source = unit(
+        &[format!("{TRACED}_sm.h")],
+        &format!(
+            "[[maybe_unused]] void run(::SCE::Generated::{TRACED}::{TRACED} &machine) {{\n\
+             \x20   (void)machine.initialize();\n\
+             \x20   machine.step();\n\
+             }}\n\
+             int main() {{ return 0; }}\n"
+        ),
+    );
+    for (name, defines) in [
+        ("alone.cpp", &[] as &[&str]),
+        ("alone_traced.cpp", &["SCE_TRACE_PORT=1"]),
+    ] {
+        compiles_to_object(&gpp, &dir, name, &source, &include, &STRICT, defines);
     }
 }
 
