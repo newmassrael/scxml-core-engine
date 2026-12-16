@@ -333,6 +333,22 @@ impl LinkEvents {
     pub(super) fn receives_over_a_pool(&self) -> bool {
         self.rx_pool.is_some()
     }
+
+    /// What of this plan the C++ lane does not print yet (docs/adr/0233, D7),
+    /// in the words its refusal names it by; none for a plan it prints whole.
+    pub(super) fn cpp_unprinted(&self) -> Option<&'static str> {
+        if self.blocks {
+            Some("the backpressure policy `block`")
+        } else if self.tx_pool.is_some() {
+            Some("a transmit pool (`<sce:tx-pool>`)")
+        } else if self.rx_pool.is_some() {
+            Some("a receive pool (`<sce:rx-pool>`)")
+        } else if self.batching.is_some() {
+            Some("a batching transmit side (`<sce:stages>`)")
+        } else {
+            None
+        }
+    }
 }
 
 /// Resolve the events of `m` for `lang`, or `None` for a link that declares no
@@ -380,7 +396,7 @@ pub(super) fn resolve(
             let field = path.split_once('.').map_or(path.as_str(), |(_, f)| f);
             (
                 path.clone(),
-                format!("{DECODED}.{}", filters::to_snake_case(field.to_string())),
+                format!("{DECODED}.{}", field_read(field, lang)),
             )
         })
         .collect();
@@ -487,6 +503,13 @@ pub(super) fn resolve(
                     super::c11_borrowed_type(&codec.namespace),
                     super::c11_decode_borrowed(&codec.namespace),
                 )
+            } else if matches!(lang, Language::Cpp) {
+                // A C++ codec decodes by the static function of its value's
+                // type, which answers a `Decoded`.
+                (
+                    codec.member_type.clone(),
+                    format!("{}::decode", codec.member_type),
+                )
             } else {
                 (
                     codec.member_type.clone(),
@@ -572,9 +595,7 @@ pub(super) fn resolve(
             name,
             when,
             decode,
-            each: judged
-                .each
-                .map(|field| filters::to_snake_case(field.id.clone())),
+            each: judged.each.map(|field| field_read(&field.id, lang)),
         });
     }
 
@@ -825,6 +846,18 @@ fn transmit_side_is_whole(m: &LinkModel) -> Result<(), ForgeError> {
             ),
         )),
         None => Ok(()),
+    }
+}
+
+/// How a value of a codec is read for its field `id` in `lang`, after the
+/// value: a C++ codec value presents each field through its accessor, named as
+/// the document names the field (docs/adr/0081, step 4); the Rust and the C11
+/// values hold it as a member in snake case.
+fn field_read(id: &str, lang: Language) -> String {
+    if matches!(lang, Language::Cpp) {
+        format!("{id}()")
+    } else {
+        filters::to_snake_case(id.to_string())
     }
 }
 

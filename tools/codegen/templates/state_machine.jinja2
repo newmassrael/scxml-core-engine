@@ -141,6 +141,22 @@
    `validateConfiguration` is what `enterAt` refuses with. Unconditional
    because both halves of the name pair are. #}
 #include "core/ConfigurationHelper.h"
+{% if cpp_links %}
+{# docs/adr/0233, D1 and D5: the table of a link's instances is the C
+   runtime's, header-only and written to compile as C++, and each link the
+   machine sends over or is handed events by is its own header, by the sibling
+   convention. #}
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+#include "sce/link_table.h"
+{% for include in cpp_links.includes %}
+{{ include }}
+{% endfor %}
+{% endif %}
 {% if host_invoker_defs %}
 {# SCE Accepted Subset 2.12: a typed host-run invoke's records spell their
    JSON with the payload channel's writer, and its adapter reads the request
@@ -1072,6 +1088,9 @@ struct {{ model.name }}Policy {
     // Mirrors the Rust policy's `pending_payload` / the C11 `sm->pending_payload`.
 {{ event_payload_policy_members }}
     {% endif %}
+{% if cpp_links %}
+{% include 'link_policy.jinja2' %}
+{% endif %}
     {% if has_native_actions %}
     // W3C SCXML G.7: the host implementation every `<sce:action>` in this
     // document calls directly (`actions_-><op>(…)`) instead of a script
@@ -1475,6 +1494,9 @@ public:
     // ── SCE Accepted Subset 2.12: typed host-run invoke registration and
     // completion ──
 {{ host_invoker_members }}
+{% endif %}
+{% if cpp_links %}
+{% include 'link_machine.jinja2' %}
 {% endif %}
 {# W3C SCXML G.7: a document that declares `<sce:action>`s cannot run without
    a host, and the initial state's `<onentry>` may already perform one — so the

@@ -2550,11 +2550,13 @@ fn reject_lent_beside_a_text_in_c11(model: &SCXMLModel) -> Result<(), GenerateEr
 /// Whether `language`'s machine keeps the tables of the instances of the links
 /// it imports and serves the dials it asks for (docs/adr/0111, D1): the lanes
 /// whose runtime holds the table, Rust's `sce_rust_runtime::link_table` and
-/// C11's `sce/link_table.h`, and whose template writes the table's entries
-/// over it. A lane joins in the change that lands its table and the fixtures
-/// that drive it.
+/// C11's `sce/link_table.h`, which the C++ machine includes as it is
+/// (docs/adr/0233, D5), and whose template writes the table's entries over it.
+/// A lane joins in the change that lands its table and the fixtures that drive
+/// it; what a lane does not print yet it refuses by name
+/// (`crate::forge::link_cpp`, docs/adr/0233, D7).
 pub fn serves_links(language: Language) -> bool {
-    matches!(language, Language::Rust | Language::C11)
+    matches!(language, Language::Rust | Language::Cpp | Language::C11)
 }
 
 /// Refuse, on a backend whose machine keeps no table of a link's instances, a
@@ -2610,8 +2612,8 @@ fn reject_links_in_unsupported_lang(
         format!(
             "<sce:import kind=\"link\" as=\"{}\"> in '{}' imports a link whose instances the \
              machine keeps a table of, and the {} machine keeps no such table (docs/adr/0111, \
-             D1). Generate this machine with `--lang rust` or `--lang c11`, whose runtime \
-             keeps one.",
+             D1). Generate this machine with `--lang rust`, `--lang c11` or `--lang cpp`, \
+             whose runtime keeps one.",
             first.alias,
             model.name,
             language.canonical_name()
@@ -6253,11 +6255,14 @@ fn render_cpp(
     let static_lowering =
         crate::forge::static_lowering::lower_cpp(&mut model_lowered, &native_machine_name)?;
     // The events whose typed payload a lowered expression reads are ones the
-    // payload channel must carry, besides those a native action reads.
+    // payload channel must carry, besides those a native action reads; and
+    // each event a row of a link raises, whose record the coupling of the link
+    // makes in the channel (docs/adr/0233, D5).
     let payload_events: std::collections::BTreeSet<String> = native
         .payload_events
         .iter()
         .chain(static_lowering.payload_events.iter())
+        .chain(model.link_kinds.iter().flat_map(|kind| kind.rows.iter()))
         .cloned()
         .collect();
     let payload = crate::forge::generator::build_cpp_event_payload(
@@ -6265,6 +6270,30 @@ fn render_cpp(
         &payload_events,
         &static_lowering.enums,
     );
+    // docs/adr/0111, D1 to D3; docs/adr/0233, D4 and D5: the links the
+    // document imports, from the plan every lane writes their tables from,
+    // each named in the members a host reaches it by after its alias; none for
+    // a document that imports no link.
+    let links = crate::forge::link_dial::table_context(
+        model,
+        "C++",
+        &static_lowering.enums,
+        crate::forge::link_cpp::kind_name,
+        // The name the enum's declaration answers for a value
+        // (`static_lowering`, `sceLogName`), the empty text for a value no
+        // variant names.
+        |_| "sceLogName(listener)".to_string(),
+        // docs/adr/0111, D3: a link the document sends over is named by the
+        // sibling convention, as its coupling names it.
+        |link| filters::to_pascal_case(link.to_string()),
+    )?;
+    let cpp_links = crate::forge::link_cpp::machine_links(
+        model,
+        &native_machine_name,
+        links,
+        &static_lowering.enums,
+        &payload.record_data,
+    )?;
     // Under `sce-static` the static lowering wrote every guard; the typed
     // guards lowered here would be a second writer of the same slot.
     if model.datamodel != crate::model::Datamodel::SceStatic {
@@ -6318,6 +6347,10 @@ fn render_cpp(
         event_payload_inject_methods => &payload.inject_methods,
         host_invoker_defs => &host_invoker.defs,
         host_invoker_members => &host_invoker.members,
+        // docs/adr/0233, D5: the links the machine imports, as its policy keeps
+        // their tables and its class hands their events on; none for a machine
+        // that imports no link.
+        cpp_links => minijinja::Value::from_serialize(&cpp_links),
         // docs/adr/0170: the entries of the seams the machine imports, declared
         // before its namespace; empty for a machine that imports none.
         seam_entry_decls => &seam_entry_decls,

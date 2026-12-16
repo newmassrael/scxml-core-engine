@@ -1,0 +1,326 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{#
+    The links a C++ machine imports (docs/adr/0111, D1 to D3; docs/adr/0233,
+    D5 and D6), in its policy: the table of each link's instances, which the
+    C runtime's `sce/link_table.h` keeps, the claim of the handle an open
+    hands the machine, the sender and the dialer the host registers, and the
+    send and the close each statement of the document calls
+    (`forge::link_cpp`). Included inside the policy struct, so `Event` is the
+    machine's event enum, and each member a statement or the engine calls is a
+    template over the engine, as every action's is.
+#}
+    // ── docs/adr/0111, D1 to D3: the links this machine imports ──
+    // The handle of an instance a host's open handed the machine, known by the
+    // token the event the open raised is stamped with, until a transition that
+    // takes the event claims it (docs/adr/0233, D6).
+    struct SceLinkClaim {
+        std::uint64_t token;
+        std::uint32_t kind;
+        sce_slot_index_t handle;
+    };
+    // The claims of the handle events the external queue holds, and the one
+    // of the event the engine takes now. `mutable` for the reason every
+    // member the engine's hooks write is: the policy is read through const
+    // methods too.
+    mutable std::vector<SceLinkClaim> sceLinkClaims_;
+    mutable std::optional<SceLinkClaim> sceLinkTaking_;
+{% if cpp_links.dialers %}
+    // The dialer the host registered for each link, by its place among the
+    // links the document imports, and what it is handed back.
+    mutable sce_link_dialer_fn sceLinkDialers_[{{ cpp_links.kinds | length }}] = {};
+    mutable void *sceLinkDialerData_[{{ cpp_links.kinds | length }}] = {};
+{% endif %}
+{% for k in cpp_links.kinds %}
+    // `{{ k.alias }}`: the entries of its table{% if k.listened_rows %}, the listener each
+    // instance came in on by its position counted from one, and the listening
+    // word a poster reads it from{% endif %}{% if k.closes %}, and how the machine asked each
+    // instance closed{% endif %}.
+    mutable sce_link_entry_t sceLink{{ k.name }}Entries_[{{ k.capacity }}] = {};
+{% if k.listened_rows %}
+    mutable std::uint32_t sceLink{{ k.name }}Listeners_[{{ k.capacity }}] = {};
+    mutable std::atomic<std::uint32_t> sceLink{{ k.name }}Listening_[{{ k.capacity }}] = {};
+{% endif %}
+{% if k.closes %}
+    mutable sce_link_close_ask_t sceLink{{ k.name }}Asked_[{{ k.capacity }}] = {};
+{% endif %}
+{% if k.sent %}
+    // The sender the host registered for `{{ k.alias }}`, handed each value a send
+    // of a row hands an instance of it, and what it is handed back.
+    using SceLink{{ k.name }}Sender = {{ k.link }}::SendResult (*)(void *, sce_slot_index_t, const {{ k.link }}::Sent &);
+    mutable SceLink{{ k.name }}Sender sceLink{{ k.name }}Sender_ = nullptr;
+    mutable void *sceLink{{ k.name }}SenderData_ = nullptr;
+{% endif %}
+{% if k.listener and k.listened_rows %}
+
+    // docs/adr/0111, amendment of 2026-12-14: the listener at `position` among
+    // those `{{ k.alias }}` names, counted from one, as the machine's value of it.
+    static {{ k.listener.ty }} sceLinkListener{{ k.name }}(std::uint32_t position) noexcept {
+        switch (position) {
+{% for variant in k.listeners %}
+        case {{ loop.index }}u:
+            return {{ variant }};
+{% endfor %}
+        default:
+            return {{ k.listeners | first }};
+        }
+    }
+{% endif %}
+{% endfor %}
+{% if cpp_links.kinds | selectattr('listened_rows') | list %}
+
+    // The listening word of an entry (the layout `sce/link_latch.h` gives it):
+    // the low sixteen bits of the generation of the instance it stands for
+    // above, and below them the listener the instance came in on, counted from
+    // one. The machine publishes it as it opens the instance, before the host
+    // is handed the handle, and a poster reads it.
+    static constexpr std::uint32_t sceLinkListeningWord(std::uint64_t generation, std::uint32_t listener) noexcept {
+        return (static_cast<std::uint32_t>(generation & 0xFFFFu) << 16) | (listener & 0xFFFFu);
+    }
+{% endif %}
+
+    // The entries of the link at `kind` among the links the document imports,
+    // and how many into `count`; null for a place no link has.
+    sce_link_entry_t *sceLinkEntries(std::uint32_t kind, std::uint32_t &count) const {
+        switch (kind) {
+{% for k in cpp_links.kinds %}
+        case {{ k.index }}u:
+            count = {{ k.capacity }}u;
+            return sceLink{{ k.name }}Entries_;
+{% endfor %}
+        default:
+            count = 0u;
+            return nullptr;
+        }
+    }
+
+    // Queue the `closed` of the link at `kind` for `reason`, where the link
+    // declares one.
+    template <typename Engine>
+    void sceLinkPostClosed(std::uint32_t kind, sce_link_close_reason_t reason, Engine &engine) const {
+{% if cpp_links.kinds | selectattr('closed') | list %}
+        char data[SCE_LINK_RECORD_CAP];
+        if (!sce_link_closed_json(reason, data, sizeof data)) {
+            return;
+        }
+        switch (kind) {
+{% for k in cpp_links.kinds if k.closed %}
+        case {{ k.index }}u: {
+            typename Engine::EventWithMetadata sceRaised(Event::{{ k.closed | to_cpp_event_variant }}, data);
+            engine.raiseExternal(sceRaised);
+            return;
+        }
+{% endfor %}
+        default:
+            return;
+        }
+{% else %}
+        (void)kind;
+        (void)reason;
+        (void)engine;
+{% endif %}
+    }
+
+    // No transition took the handle of `claim`: the instance, if the table
+    // still holds it, is closed, {% if cpp_links.dialers %}its dialer told, {% endif %}its `closed` queued, and
+    // `link/unclaimed` reported through the seam of `sce/contract.h`.
+    template <typename Engine>
+    void sceLinkUnclaim(const SceLinkClaim &claim, Engine &engine) const {
+        std::uint32_t count = 0u;
+        sce_link_entry_t *const entries = sceLinkEntries(claim.kind, count);
+        if (entries == nullptr || !sce_link_close(entries, count, claim.handle)) {
+            return;
+        }
+        _sce_contract_violation(SCE_CONTRACT_LINK_UNCLAIMED, static_cast<std::size_t>(claim.handle.slot));
+{% if cpp_links.dialers %}
+        if (sceLinkDialers_[claim.kind] != nullptr) {
+            sce_link_dialer_event_t told{};
+            told.kind = SCE_LINK_DIALER_CLOSE;
+            told.handle = claim.handle;
+            told.reason = SCE_LINK_CLOSE_UNCLAIMED;
+            sceLinkDialers_[claim.kind](sceLinkDialerData_[claim.kind], &told);
+        }
+{% endif %}
+        sceLinkPostClosed(claim.kind, SCE_LINK_CLOSE_UNCLAIMED, engine);
+    }
+
+    // docs/adr/0233, D6: the external event the engine takes now carries
+    // `token`; the handle event it is, if any, is the one being taken.
+    void sceLinkTake(const std::optional<std::uint64_t> &token) const {
+        sceLinkTaking_.reset();
+        if (!token.has_value()) {
+            return;
+        }
+        for (auto claim = sceLinkClaims_.begin(); claim != sceLinkClaims_.end(); ++claim) {
+            if (claim->token == *token) {
+                sceLinkTaking_ = *claim;
+                sceLinkClaims_.erase(claim);
+                return;
+            }
+        }
+    }
+
+    // docs/adr/0111, D2: whether the link's table still holds the instance
+    // the data of the event being taken came from, where a row of a link
+    // raised it; true of any other event. A handle outlives its instance, and
+    // every read of it is checked.
+    bool sceLinkRowHeld() const {
+{% set rowed = cpp_links.kinds | selectattr('rows') | list %}
+{% if rowed %}
+        switch (pendingPayloadTag_) {
+{% for k in rowed %}
+{% for row in k.rows %}
+        case {{ row.tag }}:
+            return sce_link_holds(sceLink{{ k.name }}Entries_, {{ k.capacity }}u,
+                                  sce_slot_index({{ row.pending }}.link.slot, {{ row.pending }}.link.generation));
+{% endfor %}
+{% endfor %}
+        default:
+            return true;
+        }
+{% else %}
+        return true;
+{% endif %}
+    }
+
+    // docs/adr/0233, D6: the external event the engine took is over: a handle
+    // event a transition took is claimed, and one none took is unclaimed.
+    template <typename Engine>
+    void sceLinkSettle(bool claimed, Engine &engine) const {
+        if (!sceLinkTaking_.has_value()) {
+            return;
+        }
+        const SceLinkClaim taking = *sceLinkTaking_;
+        sceLinkTaking_.reset();
+        if (!claimed) {
+            sceLinkUnclaim(taking, engine);
+        }
+    }
+{% for k in cpp_links.kinds %}
+{% if k.closes %}
+
+    // docs/adr/0111, D3, as amended 2026-12-14: ask the host to close the
+    // instance of `{{ k.alias }}` that `*instance` names, or each instance of it the
+    // machine may use where `instance` is null, how `ask` says: what a
+    // `<sce:link-close>` of the link runs. An instance is asked only while the
+    // machine may use it: the table holds it, the event that carried its handle
+    // was taken (the one being taken counts), and it was asked nothing before.
+    // Each instance asked is marked so, a send over it is refused as one over
+    // a closed instance from then on, and the dialer the host registered for
+    // the link is told `SCE_LINK_DIALER_ASK`. True unless one may be asked and
+    // the host registered no dialer for the link: then nothing is asked, and
+    // `error.execution` is raised, where the document names it.
+    template <typename Engine>
+    bool {{ k.close }}(Engine &engine, const sce_slot_index_t *instance, sce_link_close_ask_t ask) const {
+        (void)engine;
+        sce_slot_index_t asked[{{ k.capacity }}];
+        std::uint32_t count = 0u;
+        for (std::uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
+            const sce_slot_index_t held = sce_slot_index(slot, sceLink{{ k.name }}Entries_[slot].generation);
+            if (instance != nullptr && !sce_slot_index_equal(*instance, held)) {
+                continue;
+            }
+            bool usable = sce_link_holds(sceLink{{ k.name }}Entries_, {{ k.capacity }}u, held) &&
+                          sceLink{{ k.name }}Asked_[slot] == SCE_LINK_UNASKED;
+            for (const SceLinkClaim &claim : sceLinkClaims_) {
+                if (usable && claim.kind == {{ k.index }}u && sce_slot_index_equal(claim.handle, held)) {
+                    usable = false;
+                }
+            }
+            if (usable) {
+                asked[count++] = held;
+            }
+        }
+        if (count == 0u) {
+            return true;
+        }
+        if (sceLinkDialers_[{{ k.index }}] == nullptr) {
+{% if 'error.execution' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.execution' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::ProcessorUnregistered,
+                "{{ k.close_unserved }}"));
+{% endif %}
+            return false;
+        }
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            // The handle event being taken that carries it is claimed.
+            if (sceLinkTaking_.has_value() && sceLinkTaking_->kind == {{ k.index }}u &&
+                sce_slot_index_equal(sceLinkTaking_->handle, asked[i])) {
+                sceLinkTaking_.reset();
+            }
+            sceLink{{ k.name }}Asked_[asked[i].slot] = ask;
+            sce_link_dialer_event_t told{};
+            told.kind = SCE_LINK_DIALER_ASK;
+            told.handle = asked[i];
+            told.reason = sce_link_close_ask_reason(ask);
+            sceLinkDialers_[{{ k.index }}](sceLinkDialerData_[{{ k.index }}], &told);
+        }
+        return true;
+    }
+{% endif %}
+{% for row in k.sent %}
+
+    // docs/adr/0111, D3: hand the instance of `{{ k.alias }}` that `instance` names one
+    // value of the row `{{ row.event }}`, which is what a `<send type="sce:link">` of
+    // the row runs. The machine's table is asked first, so the sender is never
+    // handed a handle the table does not hold; then the sender the host
+    // registered is handed the value with the row's event, and what it answers
+    // is the statement's outcome. True when the value was sent. A send that
+    // was not has raised its error by then, where the document names the
+    // event, under `sendId`: `error.communication` with the reason the outcome
+    // is, and `error.execution` for a send no host serves a sender for.
+    template <typename Engine>
+    bool {{ row.send }}(Engine &engine, const char *sendId, sce_slot_index_t instance,
+                         const {{ row.value }} &value) const {
+        (void)engine;
+        (void)sendId;
+        if (!sce_link_holds(sceLink{{ k.name }}Entries_, {{ k.capacity }}u, instance){% if k.closes %} ||
+            sceLink{{ k.name }}Asked_[instance.slot] != SCE_LINK_UNASKED{% endif %}) {
+{% if 'error.communication' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.communication' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::StaleLink,
+                "{{ row.stale }}", sendId));
+{% endif %}
+            return false;
+        }
+        if (sceLink{{ k.name }}Sender_ == nullptr) {
+{% if 'error.execution' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.execution' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::ProcessorUnregistered,
+                "{{ row.unserved }}", sendId));
+{% endif %}
+            return false;
+        }
+        {{ k.link }}::Sent sent{};
+        sent.event = {{ row.outbound }};
+        sent.value.{{ row.member }} = &value;
+        const {{ k.link }}::SendResult result = sceLink{{ k.name }}Sender_(sceLink{{ k.name }}SenderData_, instance, sent);
+        if (result.codecStatus.has_value()) {
+{% if 'error.communication' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.communication' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::EncodeRefused,
+                "{{ row.encode }}", sendId));
+{% endif %}
+            return false;
+        }
+        if (result.linkStatus == SCE_FORGE_LINK_ERR_BACKPRESSURE) {
+{% if 'error.communication' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.communication' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::BackpressureDrop,
+                "{{ row.backpressure }}", sendId));
+{% endif %}
+            return false;
+        }
+        if (result.linkStatus != SCE_FORGE_LINK_OK) {
+{% if 'error.communication' in model.events %}
+            engine.raise(Engine::EventWithMetadata::platformError(
+                Event::{{ 'error.communication' | to_cpp_event_variant }}, ::SCE::Common::ErrorReason::SendFailed,
+                "{{ row.failed }}", sendId));
+{% endif %}
+            return false;
+        }
+        return true;
+    }
+{% endfor %}
+{% endfor %}

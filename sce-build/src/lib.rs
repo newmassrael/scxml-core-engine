@@ -16588,11 +16588,12 @@ topology:
     }
 
     /// SCE Protocol-Synthesis RFC §synth-5-C / §synth-5-J-4: link is the first
-    /// `KindClass::McuClass` kind. Authoring against cpp/kotlin/go/
-    /// python raises `codegen/mcu-class-kind-on-non-mcu-language` via
-    /// the existing A6 gate at `codegen_matrix::check`. Asserting on
-    /// each non-MCU backend so a future refactor cannot accidentally
-    /// flip a backend into the McuClass match arm.
+    /// `KindClass::McuClass` kind. Authoring against kotlin/go/python
+    /// raises `codegen/mcu-class-kind-on-non-mcu-language` via the
+    /// existing A6 gate at `codegen_matrix::check`; C++ prints a link
+    /// (docs/adr/0233, D4). Asserting on each non-MCU backend so a future
+    /// refactor cannot accidentally flip a backend into the McuClass match
+    /// arm.
     #[test]
     fn link_on_non_mcu_languages_rejects_via_codegen_matrix() {
         use crate::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
@@ -16605,7 +16606,6 @@ topology:
   <sce:backpressure>drop</sce:backpressure>
 </scxml>"##;
         for lang in [
-            generator::Language::Cpp,
             generator::Language::Kotlin,
             generator::Language::Go,
             generator::Language::Python,
@@ -16726,6 +16726,52 @@ topology:
         assert!(
             body.contains("#define UDP_SCOUT_LINK_BACKPRESSURE \"drop\""),
             "backpressure policy must round-trip as a #define; full source:\n{body}",
+        );
+    }
+
+    /// docs/adr/0233, D4: a link a C++ machine imports is printed in C++ over
+    /// the C11 driver handle. The byte endpoint of a link that declares no
+    /// `<sce:events>` row holds `sce_forge_link_t` by value and dispatches
+    /// through its `ops` table, as the C11 link does, in the link's own
+    /// namespace.
+    #[test]
+    fn link_cpp_happy_path_holds_the_c11_driver_handle() {
+        let scxml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="udp_scout" version="1.0">
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="scout_frame_codec"/>
+  <sce:backpressure>drop</sce:backpressure>
+</scxml>"##;
+        let label = DocumentLabel {
+            identifier: "udp_scout",
+            diagnostic_label: "udp_scout.scxml",
+        };
+        let out = compile_forge_from_string(scxml, label, generator::Language::Cpp)
+            .expect("forge cpp codegen must succeed for a well-formed link");
+        assert_eq!(out.files.len(), 1, "link emits a single header");
+        let (_, body) = &out.files[0];
+        for token in [
+            "#ifndef SCE_FORGE_UDP_SCOUT_H",
+            "#include \"sce/c/forge/link.h\"",
+            "namespace SCE::Generated::UdpScout {",
+            "class UdpScout {",
+            "sce_forge_link_t driver_;",
+            "return driver_.ops->rx(driver_.self, &out);",
+            "return driver_.ops->tx(driver_.self, frame);",
+            "inline constexpr const char LINK_CLASS[] = \"udp\";",
+            "inline constexpr const char LINK_BACKPRESSURE[] = \"drop\";",
+        ] {
+            assert!(
+                body.contains(token),
+                "the C++ link must hold `{token}`; full source:\n{body}"
+            );
+        }
+        // A byte endpoint decodes nothing, so it names no codec and no event.
+        assert!(
+            !body.contains("sce/forge/codec.h") && !body.contains("enum class Inbound"),
+            "a link with no events row prints no event surface; full source:\n{body}"
         );
     }
 

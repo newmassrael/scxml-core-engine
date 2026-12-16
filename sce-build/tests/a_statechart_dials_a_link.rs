@@ -553,8 +553,8 @@ fn templates() -> PathBuf {
 }
 
 /// A lane whose machine keeps no table of a link's instances refuses a
-/// document that imports a link, by its alias, at the generator; Rust and C11
-/// keep one.
+/// document that imports a link, by its alias, at the generator; Rust, C++ and
+/// C11 keep one (docs/adr/0233, D4).
 #[test]
 fn a_lane_whose_machine_keeps_no_link_table_refuses_the_import_by_name() {
     use sce_build::forge::error::GenerateError;
@@ -589,7 +589,7 @@ fn a_lane_whose_machine_keeps_no_link_table_refuses_the_import_by_name() {
         .copied()
         .filter(|&language| serves_links(language))
         .collect();
-    assert_eq!(serving, vec![Language::Rust, Language::C11]);
+    assert_eq!(serving, vec![Language::Rust, Language::Cpp, Language::C11]);
 }
 
 /// A lane that keeps the table refuses a dial no entry point declared served,

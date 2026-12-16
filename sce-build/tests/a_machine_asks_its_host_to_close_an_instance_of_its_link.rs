@@ -444,8 +444,9 @@ fn the_c11_lane_asks_the_machine_s_table_to_close() {
 }
 
 /// A lane whose machine keeps no table of a link's instances refuses the
-/// document that closes one by the link it imports, and only Rust and C11
-/// keep one. Red if a lane takes the document and drops the close.
+/// document that closes one by the link it imports, and only Rust, C++ and
+/// C11 keep one (docs/adr/0233, D4). Red if a lane takes the document and
+/// drops the close.
 #[test]
 fn a_lane_with_no_link_table_refuses_the_close_by_its_link() {
     use sce_build::generator::{serves_links, Language};
@@ -479,5 +480,5 @@ fn a_lane_with_no_link_table_refuses_the_close_by_its_link() {
         .copied()
         .filter(|&language| serves_links(language))
         .collect();
-    assert_eq!(serving, vec![Language::Rust, Language::C11]);
+    assert_eq!(serving, vec![Language::Rust, Language::Cpp, Language::C11]);
 }

@@ -1,0 +1,229 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{#
+    The links a C++ machine imports (docs/adr/0111, D1 and D2; docs/adr/0233,
+    D5), in the machine's class: what its host calls to open and close an
+    instance it opened, to register the dialer and the sender of a link, and to
+    hand the machine each event a pump raises, under the drive or from another
+    thread. Each row's event is made in the record the machine's typed channel
+    holds it in, beside its JSON, by the plan every lane makes it by
+    (`forge::link_cpp`).
+#}
+    // ── docs/adr/0111, D1 to D3: the links this machine imports ──
+{% for k in cpp_links.kinds %}
+{% if cpp_links.dialers %}
+
+    /// docs/adr/0111, D3: the dialer the machine tells each instance of
+    /// `{{ k.alias }}` it asks closed or closes because no transition took its
+    /// handle. `userData` is handed back on each call.
+    void registerLinkDialer{{ k.name }}(sce_link_dialer_fn dialer, void *userData) {
+        this->policy_.sceLinkDialers_[{{ k.index }}] = dialer;
+        this->policy_.sceLinkDialerData_[{{ k.index }}] = userData;
+    }
+{% endif %}
+{% if k.sent %}
+
+    /// docs/adr/0111, D3: the sender each send of a row of `{{ k.alias }}` hands its
+    /// value, with the handle of the instance and the row's event.
+    /// `userData` is handed back on each call.
+    void registerLinkSender{{ k.name }}(typename PolicyType::SceLink{{ k.name }}Sender sender, void *userData) {
+        this->policy_.sceLink{{ k.name }}Sender_ = sender;
+        this->policy_.sceLink{{ k.name }}SenderData_ = userData;
+    }
+{% endif %}
+
+    /// docs/adr/0111, D1: the host opened an instance of `{{ k.alias }}` on its own{% if k.listener %},
+    /// accepted on `listener`{% endif %}: the table mints its handle, into `*handle`
+    /// where it is not null{% if k.opened %}, and `{{ k.opened }}` is queued with it, which a
+    /// transition that takes the event claims{% endif %}. `SCE_LINK_FULL` where the table
+    /// holds no free entry{% if k.listener %}, and `SCE_LINK_STALE` for a value the link names
+    /// no listener by{% endif %}. The owner's.
+    sce_link_answer_t openLink{{ k.name }}(const sce_link_opened_t &opened,{% if k.listener %} {{ k.listener.ty }} listener,{% endif %}
+                                    sce_slot_index_t *handle = nullptr) {
+{% if k.listener %}
+        // The name the link declares for the listener, which the event of the
+        // open carries it as.
+        const char *const cameInOnName = {{ k.listener.name }};
+        if (cameInOnName == nullptr || cameInOnName[0] == '\0') {
+            return SCE_LINK_STALE;
+        }
+{% endif %}
+        sce_slot_index_t minted;
+        if (!sce_link_mint(this->policy_.sceLink{{ k.name }}Entries_, {{ k.capacity }}u, &minted)) {
+            return SCE_LINK_FULL;
+        }
+{% if k.listener and k.listened_rows %}
+        // docs/adr/0111, amendment of 2026-12-14: the listener the instance
+        // came in on, by its position among those the link names counted from
+        // one, kept by the table for the records of the link's events and
+        // published in the entry's listening word before the host is handed the
+        // handle, so a post of the handle finds it.
+        std::uint32_t position = 0u;
+{% for variant in k.listeners %}
+        {% if not loop.first %}else {% endif %}if (listener == {{ variant }}) {
+            position = {{ loop.index }}u;
+        }
+{% endfor %}
+        this->policy_.sceLink{{ k.name }}Listeners_[minted.slot] = position;
+        this->policy_.sceLink{{ k.name }}Listening_[minted.slot].store(
+            PolicyType::sceLinkListeningWord(minted.generation, position), std::memory_order_release);
+{% endif %}
+{% if k.opened %}
+        {
+{% if k.listener %}
+            // The record of the open and, after its fields, the longest name the
+            // link gives a listener.
+            char data[SCE_LINK_RECORD_CAP + SCE_LINK_LISTENER_ROOM + {{ k.listener.longest }}u];
+{% else %}
+            char data[SCE_LINK_RECORD_CAP];
+{% endif %}
+            typename PolicyType::SceLinkClaim claim{};
+            claim.token = this->issueEventToken();
+            claim.kind = {{ k.index }}u;
+            claim.handle = minted;
+            if ({% if k.listener %}sce_link_accepted_json(minted, &opened, cameInOnName, data, sizeof data){% else %}sce_link_opened_json(minted, &opened, data, sizeof data){% endif %}) {
+                EventWithMetadata sceRaised(PolicyType::Event::{{ k.opened | to_cpp_event_variant }}, data);
+                sceRaised.hostInvokeToken = claim.token;
+                this->raiseExternal(sceRaised);
+                this->policy_.sceLinkClaims_.push_back(claim);
+            } else {
+                // Nothing was queued, so no transition can take the handle.
+                this->policy_.sceLinkUnclaim(claim, *this);
+            }
+        }
+{% else %}
+        // The link declares no event its host's open posts: the handle is the
+        // host's to make known.
+        (void)opened;
+{% endif %}
+        if (handle != nullptr) {
+            *handle = minted;
+        }
+        return SCE_LINK_OPENED;
+    }
+
+    /// docs/adr/0111, D1: the host closed the instance of `{{ k.alias }}` that `handle`
+    /// names, for `cause`: the table lets its entry go{% if k.closed %}, and `{{ k.closed }}` is queued
+    /// with its reason{% endif %}{% if k.closes %}; an instance the machine asked closed is closed for
+    /// the machine's reason{% endif %}. False for a handle the table does not hold. The
+    /// owner's.
+    bool closeLink{{ k.name }}(sce_slot_index_t handle, sce_link_host_cause_t cause) {
+        if (!sce_link_close(this->policy_.sceLink{{ k.name }}Entries_, {{ k.capacity }}u, handle)) {
+            return false;
+        }
+{% if k.closes %}
+        // docs/adr/0111, D3, as amended 2026-12-14: a close of an instance the
+        // machine asked closed completes the ask, and carries the machine's
+        // reason; the entry forgets the ask.
+        const sce_link_close_ask_t asked = this->policy_.sceLink{{ k.name }}Asked_[handle.slot];
+        this->policy_.sceLink{{ k.name }}Asked_[handle.slot] = SCE_LINK_UNASKED;
+        if (asked != SCE_LINK_UNASKED) {
+            this->policy_.sceLinkPostClosed({{ k.index }}u, sce_link_close_ask_reason(asked), *this);
+            return true;
+        }
+{% endif %}
+        this->policy_.sceLinkPostClosed({{ k.index }}u, cause == SCE_LINK_HOST_PEER ? SCE_LINK_CLOSE_PEER : SCE_LINK_CLOSE_HOST,
+                                        *this);
+        return true;
+    }
+
+    /// Whether the table of `{{ k.alias }}` holds the instance `handle` names.
+    bool linkHolds{{ k.name }}(sce_slot_index_t handle) const {
+        return sce_link_holds(this->policy_.sceLink{{ k.name }}Entries_, {{ k.capacity }}u, handle);
+    }
+{% if k.rows %}
+
+    /// docs/adr/0111, D2: the event the pump of the instance of `{{ k.alias }}` that
+    /// `instance` names raised, `received` with the framer's value `header`, made
+    /// into the record the event carries, which owns its data, and processed
+    /// now, on the owner's thread, as `processEvent` processes a host's event.
+    /// False where the machine took nothing: an instance the table no longer
+    /// holds{% if k.listened_rows %} (its record names the listener the instance came in on){% endif %}, an
+    /// event the link does not declare, and a machine that is not running.
+    bool receive{{ k.name }}(sce_slot_index_t instance, const {{ k.link }}::Received &received,
+                         const {{ k.framer }} &header) {
+{% if k.listened_rows %}
+        if (!sce_link_holds(this->policy_.sceLink{{ k.name }}Entries_, {{ k.capacity }}u, instance)) {
+            return false;
+        }
+        const std::uint32_t cameInOn = this->policy_.sceLink{{ k.name }}Listeners_[instance.slot];
+{% endif %}
+        EventWithMetadata made;
+        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %} received, header, made)) {
+            return false;
+        }
+        return this->processCarriedEvent(made);
+    }
+
+    /// docs/adr/0111, D2; docs/adr/0084: what `receive{{ k.name }}` does under the drive,
+    /// from any other thread: the record is made here and posted into the
+    /// machine's inbox, which the machine applies at its next macrostep
+    /// boundary. `SCE_LINK_POST_TAKEN` where the inbox took it,
+    /// `SCE_LINK_POST_FULL` where it refused it (the run ended, or the heap had no
+    /// room), {% if k.listened_rows %}`SCE_LINK_POST_STALE` where the entry the handle names was opened
+    /// for another instance since, {% endif %}and `SCE_LINK_POST_UNFIT` for an event the link
+    /// does not declare.
+    sce_link_post_t post{{ k.name }}(sce_slot_index_t instance, const {{ k.link }}::Received &received,
+                                 const {{ k.framer }} &header) const {
+{% if k.listened_rows %}
+        // docs/adr/0111, amendment of 2026-12-14: the listener the instance
+        // came in on, from the listening word of its entry.
+        if (instance.slot >= {{ k.capacity }}u) {
+            return SCE_LINK_POST_STALE;
+        }
+        const std::uint32_t word =
+            this->policy_.sceLink{{ k.name }}Listening_[instance.slot].load(std::memory_order_acquire);
+        if ((word & 0xFFFF0000u) != (PolicyType::sceLinkListeningWord(instance.generation, 0u) & 0xFFFF0000u)) {
+            return SCE_LINK_POST_STALE;
+        }
+        const std::uint32_t cameInOn = word & 0x0000FFFFu;
+{% endif %}
+        EventWithMetadata made;
+        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %} received, header, made)) {
+            return SCE_LINK_POST_UNFIT;
+        }
+        using Inboxed = typename ::SCE::Static::StaticExecutionEngine<PolicyType>::InboxExternalEvent;
+        return this->inbox().post(Inboxed{std::move(made)}) ? SCE_LINK_POST_TAKEN : SCE_LINK_POST_FULL;
+    }
+{% endif %}
+{% endfor %}
+{% if cpp_links.kinds | selectattr('rows') | list %}
+
+private:
+{% for k in cpp_links.kinds if k.rows %}
+    /// docs/adr/0111, D2: the event of the row `received` names, with the record
+    /// it carries made of the handle `instance`{% if k.listened_rows %}, the listener `cameInOn`{% endif %}, the
+    /// framer's value `header` and the row's value, into `made`; false for an
+    /// event `{{ k.alias }}` does not declare. The record owns its data, so the event
+    /// outlives the pump's call; its JSON is written beside it, as the typed
+    /// seam of the event writes it.
+    static bool sceLinkRow{{ k.name }}(sce_slot_index_t instance,{% if k.listened_rows %} std::uint32_t cameInOn,{% endif %}
+                                   const {{ k.link }}::Received &received, [[maybe_unused]] const {{ k.framer }} &header,
+                                   EventWithMetadata &made) {
+        switch (received.event) {
+{% for row in k.rows %}
+        case {{ row.inbound }}: {
+{% if row.reads_value %}
+            const auto &value = *received.value.{{ row.member }};
+{% endif %}
+            const {{ row.payload }} scePayload{ {{ row.made }} };
+            made = EventWithMetadata(PolicyType::Event::{{ row.event_enum }});
+            made.data = {{ row.data }};
+            made.typedPayload = scePayload;
+            return true;
+        }
+{% endfor %}
+        default:
+            break;
+        }
+        (void)instance;
+{% if k.listened_rows %}
+        (void)cameInOn;
+{% endif %}
+        return false;
+    }
+{% endfor %}
+
+public:
+{% endif %}

@@ -19295,6 +19295,10 @@ impl CppTarget {
                 // A test component's statements are calls on its runtime context
                 // (docs/SCE_TEST_PROFILE.md §12.3).
                 "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                // A send over a link and a close of one (docs/adr/0111, D3;
+                // docs/adr/0233, D4) are calls of the policy's members for the
+                // link ([`StaticTarget::link_send`], [`StaticTarget::link_close`]).
+                "sce_link_send" | "sce_link_close" => {}
                 // A call of an algorithm that writes a map in place
                 // (docs/adr/0108, D6 item 2), which this lane does not lower yet.
                 "sce_call" => return Some(sce_call_unlowered(action)),
@@ -20606,6 +20610,67 @@ impl StaticTarget for CppTarget {
             "([&]() -> bool {{ SCE::Forge::AlgorithmFailure sce_failure_; {statement} \
              if (sce_failure_.failed()) {{ {failed} return true; }} return false; }})()"
         )
+    }
+    // The policy's member of the row (`link_policy.jinja2`,
+    // [`crate::forge::link_cpp::send_fn`]) asks the machine's table, hands the
+    // value to the sender the host registered, and raises what a failure
+    // raises; it answers whether the value was sent. The value is the struct
+    // the row's codec declares, named by the sibling convention and built by
+    // position in the order the codec declares its fields, in a lambda of the
+    // statement's own that answers whether the send failed, as every
+    // statement that can fail does ([`Self::receiving_statement`]). Where a
+    // field's value can fail, the failure is read before the call, so a
+    // failure sends nothing. A statement that writes no id hands the empty
+    // text, as an error raised with none does.
+    fn link_send(&self, send: &LinkSend<'_>) -> Option<String> {
+        let ty = crate::forge::link_cpp::value_type(send.codec);
+        let made = if send.fields.is_empty() {
+            format!("const {ty} sce_value{{}};")
+        } else {
+            let args: Vec<&str> = send
+                .fields
+                .iter()
+                .map(|(_, value)| value.as_str())
+                .collect();
+            format!("const {ty} sce_value({});", args.join(", "))
+        };
+        let (declared, read) = match send.value_failed {
+            None => (String::new(), String::new()),
+            Some(failed) => (
+                "SCE::Forge::AlgorithmFailure sce_failure_; ".to_string(),
+                format!("if (sce_failure_.failed()) {{ {failed} return true; }} "),
+            ),
+        };
+        Some(format!(
+            "([&]() -> bool {{ {declared}{made} {read}return !{}(engine, \"{}\", sce_slot_index({}, {}), \
+             sce_value); }})()",
+            crate::forge::link_cpp::send_fn(&send.kind.alias, send.event),
+            filters::escape_cpp(send.id.unwrap_or_default().to_string()),
+            send.slot,
+            send.generation
+        ))
+    }
+    // The policy's member of the link (`link_policy.jinja2`,
+    // [`crate::forge::link_cpp::close_fn`]) asks the machine's table, which
+    // marks each instance the machine may use asked and tells the dialer the
+    // host registered, and raises what an ask no host serves raises. It
+    // answers whether the close asked what it could, and the expression is
+    // `true` where it did not. A close of one instance hands the address of
+    // its handle, made in a lambda of the statement's own, and a close of every
+    // instance none.
+    fn link_close(&self, close: &LinkClose<'_>) -> Option<String> {
+        let close_fn = crate::forge::link_cpp::close_fn(&close.kind.alias);
+        let ask = match close.how {
+            crate::forge::link_close::CloseHow::Asked => "SCE_LINK_ASKED",
+            crate::forge::link_close::CloseHow::Discarded => "SCE_LINK_DISCARDED",
+        };
+        Some(match close.instance {
+            Some((slot, generation)) => format!(
+                "([&]() -> bool {{ const sce_slot_index_t sce_instance = sce_slot_index({slot}, \
+                 {generation}); return !{close_fn}(engine, &sce_instance, {ask}); }})()"
+            ),
+            None => format!("(!{close_fn}(engine, nullptr, {ask}))"),
+        })
     }
     fn receiving_write(
         &self,

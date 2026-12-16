@@ -3574,13 +3574,9 @@ pub fn generate_cpp_with_imports_and_externs(
         ForgeDocument::Algorithm(m) => {
             render_algorithm(&env, m, imports, crate::generator::Language::Cpp, options)?
         }
-        // RFC §synth-5-C / §synth-5-J-4: Link is MCU-class — `codegen_matrix::check`
-        // raises `codegen/mcu-class-kind-on-non-mcu-language` before
-        // this match runs on cpp. The arm exists only to keep the
-        // exhaustive match honest; it must remain unreachable.
-        ForgeDocument::Link(_) => {
-            unreachable!("ForgeDocument::Link rejected by codegen_matrix::check on cpp")
-        }
+        // RFC §synth-5-C: a link is printed in C++ from the plan the Rust and
+        // the C11 links print (docs/adr/0233, D4).
+        ForgeDocument::Link(m) => render_link_cpp(&env, m, imports, options)?,
         // RFC §synth-5-E / §synth-5-J-4: BufferPool is MCU-class — same matrix
         // rejection precedes this match on cpp.
         ForgeDocument::BufferPool(_) => {
@@ -12189,6 +12185,11 @@ pub struct CppEventPayload {
     pub policy_members: String,
     pub inject_methods: String,
     pub guard_writes: Vec<NativeGuardWrite>,
+    /// The JSON each event whose schema holds a composition is written as,
+    /// by event: the expression the inject seam writes `data` from, over the
+    /// payload it built, `scePayload`. What the coupling of a link writes
+    /// beside the record of a row it makes (docs/adr/0233, D5).
+    pub record_data: std::collections::BTreeMap<String, String>,
 }
 
 /// The C++ `Event` enum value spelling for an event name — the same filter the
@@ -12571,6 +12572,7 @@ pub fn build_cpp_event_payload(
         policy_members: String::new(),
         inject_methods: String::new(),
         guard_writes: Vec::new(),
+        record_data: std::collections::BTreeMap::new(),
     };
     let machine = filters::to_pascal_case(model.name.clone());
     let tag_type = format!("{machine}PayloadTag");
@@ -12642,6 +12644,7 @@ pendingPayloadTag_ = {TAG}::None;\n",
     .replace("{TAG}", &tag_type);
     let mut lift_cases = String::new();
     let mut inject = String::new();
+    let mut record_data = std::collections::BTreeMap::new();
 
     for event in &guarded_events {
         let variant = filters::to_event_variant(event.clone());
@@ -12701,15 +12704,33 @@ meta.data, {}, {}, {},\n                {});\n            ",
             Some(defaults) => format!("{lifted}, \"{}\", fields", filters::escape_cpp(defaults)),
             None => format!("{lifted}, fields"),
         };
-        lift_cases.push_str(&format!(
-            "        case Event::{event_enum}: {{\n            \
-{opened}::SCE::Common::EventPayloadFields fields;\n            \
-::std::string refusal = ::SCE::Common::EventPayloadFields::decode({decode_args});\n            \
-if (!refusal.empty()) {{\n                return refusal;\n            }}\n            \
-{struct_name} payload{{}};\n{field_reads}            \
-{field} = payload;\n            pendingPayloadTag_ = {tag_type}::{variant};\n            \
-break;\n        }}\n"
-        ));
+        // docs/adr/0086, section 8, item 8: the coupling of a link is the one
+        // producer of the events it raises whose delivery is read, and it posts
+        // or processes the record, so the door lifts no record of such an event
+        // out of text. A delivery under its name that carries none is refused
+        // whole, in the sentence the Rust and the C11 doors say (docs/adr/0233,
+        // D5).
+        if crate::forge::link_coupling::door_lifts(model, event, model.needs_script_engine) {
+            lift_cases.push_str(&format!(
+                "        case Event::{event_enum}: {{\n            \
+    {opened}::SCE::Common::EventPayloadFields fields;\n            \
+    ::std::string refusal = ::SCE::Common::EventPayloadFields::decode({decode_args});\n            \
+    if (!refusal.empty()) {{\n                return refusal;\n            }}\n            \
+    {struct_name} payload{{}};\n{field_reads}            \
+    {field} = payload;\n            pendingPayloadTag_ = {tag_type}::{variant};\n            \
+    break;\n        }}\n"
+            ));
+        } else {
+            lift_cases.push_str(&format!(
+                "        case Event::{event_enum}:\n            return \"{}\";\n",
+                filters::escape_cpp(crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK.to_string())
+            ));
+        }
+        // The JSON of a payload the walks over its type build, written from the
+        // payload the seam holds.
+        if typed_payload == "scePayload" {
+            record_data.insert(event.clone(), data.clone());
+        }
         structs.push_str(&format!(
             "// {struct_name} — typed `_event.data` payload for\n\
 // `{event}`. Consumers inject it via the engine's `raise{variant}` seam.\n\
@@ -12787,6 +12808,7 @@ enum class {tag_type} : ::std::uint8_t {{\n{tag_values}}};\n\n{structs}"
         policy_members: format!("{fields}{populate}"),
         inject_methods: inject,
         guard_writes,
+        record_data,
     }
 }
 
@@ -41674,6 +41696,61 @@ fn render_link_c(
         )))
     })?;
     Ok((rendered, Some((format!("{snake_name}_over.h"), over))))
+}
+
+/// Render a `<sce:kind="link">` document for the C++ backend (docs/adr/0233,
+/// D4 and D5): a class of the link's own namespace that holds the C11 driver
+/// handle (`sce/c/forge/link.h`), reads a stream's frames with the C11 runtime's
+/// deframer (`sce/c/forge/link_stream.h`), and decodes and encodes each row's
+/// value with the C++ codecs the link imports, all from the plan the Rust and the
+/// C11 links print ([`link_events::resolve`]). What of the plan the C++ lane
+/// does not print yet is refused by name (D7).
+fn render_link_cpp(
+    env: &minijinja::Environment<'_>,
+    m: &LinkModel,
+    imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
+) -> Result<String, ForgeError> {
+    let refused = |what: &str| -> ForgeError {
+        GenerateError::unsupported(format!(
+            "link '{}': {what} is not printed by the C++ backend yet (docs/adr/0233, D7)",
+            m.name
+        ))
+        .into()
+    };
+    if m.stage_pool.is_some() {
+        return Err(refused("a stage pool (`<sce:stage-pool>`)"));
+    }
+    if options
+        .listener_links
+        .as_ref()
+        .is_some_and(|links| links.contains(&m.name))
+    {
+        return Err(refused("the established-session sibling of a listener"));
+    }
+    let events = link_events::resolve(m, imports, crate::generator::Language::Cpp, options)?;
+    if let Some(what) = events.as_ref().and_then(|events| events.cpp_unprinted()) {
+        return Err(refused(what));
+    }
+    let tmpl = env.get_template("link.h.jinja2").map_err(|e| {
+        ForgeError::from(GenerateError::TemplateLoad(format!(
+            "link.h.jinja2 (cpp): {e}"
+        )))
+    })?;
+    let ctx = minijinja::context! {
+        name => &m.name,
+        pascal => filters::to_pascal_case(m.name.clone()),
+        guard => header_guard(crate::generator::Language::Cpp, &m.name, ""),
+        class => m.class.to_string(),
+        framer => &m.framer,
+        backpressure => m.backpressure.to_string(),
+        events => events,
+    };
+    tmpl.render(ctx).map_err(|e| {
+        ForgeError::from(GenerateError::TemplateRender(format!(
+            "link.h.jinja2 (cpp): {e}"
+        )))
+    })
 }
 
 /// Item C10 codegen self-check for the §synth-5-C listener-pair Sibling

@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0111, D3, as amended 2026-12-14: ask the host to close an instance
+   of a link, or each. The statement is lowered ahead of the template by
+   `forge::static_lowering` (`CppTarget::link_close`) and stored on
+   `action.native_code`: an expression that is `true` when the close asked
+   nothing it could and has raised its error. #}
+// docs/adr/0111, D3: <sce:link-close>
+{% include 'actions/_native_statement.jinja2' %}

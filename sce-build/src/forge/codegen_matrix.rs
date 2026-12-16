@@ -39,9 +39,10 @@ pub enum KindClass {
     /// Emits on all six backends. Missing template is an SCE bug
     /// (`codegen/generic-kind-backend-emit-missing`).
     Generic,
-    /// Protocol-synthesis primitive whose emitter shape is only
-    /// meaningful on `(rust, c11)`. Authoring against any other
-    /// language is `codegen/mcu-class-kind-on-non-mcu-language`.
+    /// Protocol-synthesis primitive whose emitter shape is meaningful on the
+    /// languages [`serves_mcu_class`] names: Rust and C11 for every one, and C++
+    /// for a link (docs/adr/0233, D4). Authoring against any other language is
+    /// `codegen/mcu-class-kind-on-non-mcu-language`.
     McuClass,
     /// A document read by the documents that import it, with nothing of its
     /// own to emit on any backend: generating one writes no file, and that
@@ -134,10 +135,11 @@ pub const fn kind_class(kind: ForgeKind) -> KindClass {
         | ForgeKind::TestCase
         | ForgeKind::TestSuite => KindClass::Generic,
         // RFC §synth-5-C / §synth-5-J-4: Link is the first MCU-class kind.
-        // Authoring it on cpp/kotlin/go/python raises
+        // Authoring it on kotlin/go/python/swift raises
         // `codegen/mcu-class-kind-on-non-mcu-language`. The (rust, *)
         // and (c11, bare_metal) substrate is in `sce-link-runtime`
-        // (rust trait + per-OS downstream impls) and the c11 lower.
+        // (rust trait + per-OS downstream impls) and the c11 lower; a C++
+        // link wraps the C11 driver (docs/adr/0233, D5).
         ForgeKind::Link => KindClass::McuClass,
         // RFC §synth-5-E / §synth-5-J-4: BufferPool is the second MCU-class kind.
         // Same matrix as Link: `(rust, *)` + `(c11, bare_metal)` only;
@@ -233,18 +235,14 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
             | Language::Python => true,
             Language::Swift => false,
         },
-        // RFC §synth-5-C Link: rust and c11 templates ship.
-        // cpp/kotlin/go/python are MCU-class-rejected by `kind_class`
-        // ahead of this lookup, so their `template_ships` value never
-        // enters the diagnostic flow — `false` here documents "no
-        // shipped template" without falsely claiming emission.
+        // RFC §synth-5-C Link: rust, c11 and cpp templates ship (C++:
+        // docs/adr/0233, D4). kotlin/go/python/swift are MCU-class-rejected
+        // by `kind_class` ahead of this lookup, so their `template_ships`
+        // value never enters the diagnostic flow — `false` here documents
+        // "no shipped template" without falsely claiming emission.
         ForgeKind::Link => match lang {
-            Language::Rust | Language::C11 => true,
-            Language::Cpp
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::Swift => false,
+            Language::Rust | Language::C11 | Language::Cpp => true,
+            Language::Kotlin | Language::Go | Language::Python | Language::Swift => false,
         },
         // RFC §synth-5-E BufferPool: rust and c11 templates ship (c11:
         // `__attribute__((section, aligned))` storage table +
@@ -1089,25 +1087,32 @@ pub fn emitting_in_part(kind: ForgeKind) -> impl Iterator<Item = Language> {
     })
 }
 
+/// Whether `lang` is a language the MCU-class `kind` is printed in: Rust and
+/// C11 print every one, and C++ prints a link, whose C++ machine wraps the C11
+/// driver and reads the plans the other two read (docs/adr/0233, D4 and D5).
+/// A buffer pool and a worker stay the two MCU lanes'.
+pub const fn serves_mcu_class(kind: ForgeKind, lang: Language) -> bool {
+    match lang {
+        Language::Rust | Language::C11 => true,
+        Language::Cpp => matches!(kind, ForgeKind::Link),
+        Language::Kotlin | Language::Go | Language::Python | Language::Swift => false,
+    }
+}
+
 /// Walk the matrix for `(kind, language)`. Returns `EmitOutcome::Emit`
 /// when the template ships and the pair is on-policy; otherwise the
 /// outcome names the §synth-5-J-4 violation.
 pub const fn lookup(kind: ForgeKind, lang: Language) -> EmitOutcome {
     match kind_class(kind) {
-        KindClass::McuClass => match lang {
-            Language::Rust | Language::C11 => {
-                if template_ships(kind, lang) {
-                    EmitOutcome::Emit
-                } else {
-                    EmitOutcome::TemplateMissing
-                }
+        KindClass::McuClass => {
+            if !serves_mcu_class(kind, lang) {
+                EmitOutcome::McuClassOnNonMcuLanguage
+            } else if template_ships(kind, lang) {
+                EmitOutcome::Emit
+            } else {
+                EmitOutcome::TemplateMissing
             }
-            Language::Cpp
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::Swift => EmitOutcome::McuClassOnNonMcuLanguage,
-        },
+        }
         KindClass::Generic => {
             if template_ships(kind, lang) {
                 EmitOutcome::Emit

@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0111, D3: hand an instance of a link one value of a row. The
+   statement is lowered ahead of the template by `forge::static_lowering`
+   (`CppTarget::link_send`) and stored on `action.native_code`: an expression
+   that is `true` when the send failed and has raised its error. #}
+// docs/adr/0111, D3: <send type="sce:link" event="{{ action.event }}">
+{% include 'actions/_native_statement.jinja2' %}

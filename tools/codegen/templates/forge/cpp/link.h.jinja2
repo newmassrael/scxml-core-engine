@@ -1,0 +1,561 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "cpp", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="link")
+// Runtime: sce_forge_runtime (C++) and the C11 runtime's link headers
+// Do not edit — regenerate from the source SCXML file.
+//
+// docs/adr/0233, D4 and D5: the link printed from the plan the Rust and the
+// C11 links are printed from. Its driver is the C11 driver handle
+// (sce/c/forge/link.h), whose separate vtable can live in flash; a stream's
+// frames are read by the C11 runtime's deframer (sce/c/forge/link_stream.h).
+{% if events %}
+// Receive path: `deliver` hands one whole frame to the rows, `pump` gives the
+// driver its tick and hands every frame it has to them; each frame is decoded
+// with the framer `{{ framer }}`, and the event of every `<sce:inbound>` row
+// whose `when` holds for it is handed to the caller's `inject`. Transmit
+// path: one `send<Event>` per `<sce:outbound>` row, and `send` for a value
+// that names its row, encodes the value with its codec into a buffer of the
+// codec's largest encoding and hands the bytes to the driver's `tx`.
+{% else %}
+// The link declares no `<sce:events>` row, so it is a byte endpoint: `rx` and
+// `tx` carry the bytes the framer `{{ framer }}` frames, and no event is
+// decoded or encoded here.
+{% endif %}
+//
+// Generated from document `{{ name }}` with link-class `{{ class }}`, framer
+// ref `{{ framer }}`, backpressure policy `{{ backpressure }}`.
+
+#pragma once
+#ifndef {{ guard }}
+#define {{ guard }}
+
+#include <cstddef>
+#include <cstdint>
+{% if events %}
+#include <optional>
+{% endif %}
+
+#include "sce/c/forge/link.h"
+{% if events %}
+{% if events.stream %}
+#include "sce/c/forge/link_stream.h"
+{% endif %}
+#include "sce/forge/codec.h"
+{{ events.framer_include }}
+{% for line in events.includes %}
+{{ line }}
+{% endfor %}
+{% endif %}
+
+namespace SCE::Generated::{{ pascal }} {
+
+/// Link-class declared in the source SCXML, round-tripped so a host can name
+/// it (e.g. in a diagnostic log).
+inline constexpr const char LINK_CLASS[] = "{{ class }}";
+
+/// Framer codec reference.
+inline constexpr const char LINK_FRAMER_REF[] = "{{ framer }}";
+
+/// Backpressure policy (docs/adr/0111, D2): what becomes of an event of the
+/// receive path its consumer has no room for.
+inline constexpr const char LINK_BACKPRESSURE[] = "{{ backpressure }}";
+{% if events and events.inbound_events %}
+
+/// The events this link injects, one per name its `<sce:inbound>` rows
+/// declare. A frame raises the event of every row whose `when` holds for it.
+enum class Inbound : std::uint8_t {
+{% for e in events.inbound_events %}
+    {{ e.variant }} = {{ loop.index0 }},  // `{{ e.event }}`
+{% endfor %}
+};
+
+/// The SCXML event name the link injects for `event`.
+[[nodiscard]] inline const char *inboundName(Inbound event) noexcept {
+    switch (event) {
+{% for e in events.inbound_events %}
+    case Inbound::{{ e.variant }}:
+        return "{{ e.event }}";
+{% endfor %}
+    }
+    return "";
+}
+
+/// An event the receive path injects with the value its row carries
+/// (docs/adr/0111, D1): the framer's frame, the value of the codec the row
+/// decodes, or an entry of a list of either. `value` points at the member of
+/// `event`, valid for the call only.
+struct Received {
+    Inbound event;
+    union {
+{% for e in events.inbound_events %}
+        const {{ e.value_type }} *{{ e.member }};  // `{{ e.event }}`
+{% endfor %}
+    } value;
+};
+
+/// Where a frame this link received was refused (docs/adr/0111, D2): by a
+/// codec of the link, named after its alias, or by every row.
+enum class RefusalPath : std::uint8_t {
+    /// The framer `{{ events.framer_path.alias }}` refused the frame or its
+    /// header, or the frame is longer than the slot it is read into.
+    {{ events.framer_path.variant }} = 0,
+{% for path in events.row_paths %}
+    /// The codec `{{ path.alias }}` a row decodes its value by refused it.
+    {{ path.variant }} = {{ loop.index }},
+{% endfor %}
+    /// No row's `when` holds for the frame.
+    NoRow = {{ events.row_paths | length + 1 }},
+};
+
+/// Why a frame, or a value a row decodes from it, raised no event
+/// (docs/adr/0111, D2).
+enum class RefusalReason : std::uint8_t {
+    /// The codec's own refusal, `status`.
+    Codec = 0,
+    /// The frame's header states a length past the slot the instance reads
+    /// into, or the slot cannot hold a header (docs/adr/0111, amendment of
+    /// 2026-12-07).
+    Oversize = 1,
+    /// No row's `when` holds for the frame.
+    Unmatched = 2,
+};
+
+/// A frame, or a value of it, this link refused (docs/adr/0111, D2): where,
+/// why (`status` the codec's refusal, none for any other reason), how many of
+/// the frame's bytes were read when it was refused, and the framer's value
+/// where the framer read it (null otherwise), each valid for the call only{% if events.loses_boundary %};
+/// and whether the refusal lost where the stream's frames start, so that
+/// nothing more of it is read and the instance is closed{% endif %}.
+struct Refusal {
+    RefusalPath path;
+    RefusalReason reason;
+    std::optional<::SCE::Forge::CodecError> status;
+    std::size_t offset;
+    const {{ events.framer_type }} *header;
+{% if events.loses_boundary %}
+    bool closes;
+{% endif %}
+};
+{% endif %}
+{% if events and events.outbound %}
+
+/// What a send did: the codec's refusal, none where it wrote the frame, and
+/// the driver's answer where it did.
+struct SendResult {
+    std::optional<::SCE::Forge::CodecError> codecStatus;
+    sce_forge_link_status_t linkStatus;
+};
+
+/// The events this link sends, one per `<sce:outbound>` row.
+enum class Outbound : std::uint8_t {
+{% for row in events.outbound %}
+    {{ row.variant }} = {{ loop.index0 }},  // `{{ row.event }}`
+{% endfor %}
+};
+
+/// One value of a row, with the event it is handed to the link for
+/// (docs/adr/0111, D3): what a machine that imports this link hands the sender
+/// its host registers for each `<send type="sce:link">`. `value` points at
+/// the member of `event`, valid for the call only.
+struct Sent {
+    Outbound event;
+    union {
+{% for row in events.outbound %}
+        const {{ row.codec_type }} *{{ row.member }};  // `{{ row.event }}`
+{% endfor %}
+    } value;
+};
+{% endif %}
+
+/// The link: an `sce_forge_link_t` driver handle, which owns the OS-native I/O
+/// primitive{% if events and events.stream %}, and the reader of the stream's frames{% endif %}.
+class {{ pascal }} {
+public:
+    explicit {{ pascal }}(sce_forge_link_t driver) noexcept : driver_(driver) {
+{% if events and events.stream %}
+        sce_link_deframe_init(&deframe_);
+{% endif %}
+    }
+
+    /// Pull the next received frame from the driver; false when no bytes are
+    /// pending.
+    bool rx(sce_forge_link_rx_frame_t &out) noexcept {
+        return driver_.ops->rx(driver_.self, &out);
+    }
+
+    /// Submit `len` bytes at `bytes` for transmission; the driver's answer
+    /// honors the link's `<sce:backpressure>` policy.
+    sce_forge_link_status_t tx(const std::uint8_t *bytes, std::size_t len) noexcept {
+        sce_forge_link_tx_frame_t frame;
+        frame.data = bytes;
+        frame.len = len;
+        return driver_.ops->tx(driver_.self, frame);
+    }
+
+    /// The driver's tick of `deadline_us`, as the C link's poll gives it.
+    void poll(std::uint32_t deadline_us) noexcept {
+        driver_.ops->poll(driver_.self, deadline_us);
+    }
+{% if events and events.inbound_rows %}
+
+    /// Hand one whole frame, `len` bytes at `data`, to the rows
+    /// (docs/adr/0111, D1 and D2): decode it with the framer, and call
+    /// `inject(received, decoded)` with the event of every `<sce:inbound>` row
+    /// whose `when` holds for it, in document order, with the value the row
+    /// carries. A row that names a codec decodes its value from the bytes after
+    /// {% if events.stream %}the framer's header{% else %}the framer's{% endif %}, and a row that names a list injects its event once
+    /// for each entry. A frame the framer refuses raises no event, a value a
+    /// row's codec refuses raises no event of that row, and a frame no row
+    /// holds for raises none: each is handed to `refused(refusal)`.{% if not events.deliver_refuses %} A whole
+    /// frame of this link can be none of these, so the path takes no `refused`.{% endif %}
+    /// Returns how many events were injected.
+    template <typename Inject{% if events.deliver_refuses %}, typename Refused{% endif %}>
+    static std::size_t deliver(const std::uint8_t *data, std::size_t len, Inject &&inject{% if events.deliver_refuses %}, Refused &&refused{% endif %}) {
+        std::size_t injected = 0;
+{% if not events.every_frame_holds %}
+        bool held = false;
+{% endif %}
+        ::SCE::Forge::SceCursor cursor(data, len);
+{% if events.stream and events.stream.framer_is_header %}
+        // The framer is its header alone, and the stream's reader hands on
+        // only a frame whose header {% if events.stream.framer_judges %}the framer's decode judged{% else %}the framer's decode cannot refuse{% endif %},
+        // so its decode of the frame refuses nothing.
+        const auto framed = {{ events.framer_type }}::decode(cursor);
+        const {{ events.framer_type }} &decoded = *framed;
+{% else %}
+        const auto framed = {{ events.framer_type }}::decode(cursor);
+        if (!framed.has_value()) {
+            refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec, framed.error(),
+                   cursor.position(), nullptr{% if events.loses_boundary %}, false{% endif %});
+            return injected;
+        }
+        const {{ events.framer_type }} &decoded = *framed;
+{% endif %}
+{% for row in events.inbound_rows %}
+{% if row.when %}
+        // `<sce:inbound event="{{ row.event }}">` when it holds.
+        if ({{ row.when }}) {
+{% else %}
+        // `<sce:inbound event="{{ row.event }}">` for every frame.
+        {
+{% endif %}
+            Received received{};
+{% if row.when and not events.every_frame_holds %}
+            held = true;
+{% endif %}
+            received.event = Inbound::{{ row.variant }};
+{% if row.decode %}
+            // Its value, decoded by its codec from the bytes after the
+            // {% if events.stream %}framer's header{% else %}framer's{% endif %}.
+{% if events.stream %}
+            ::SCE::Forge::SceCursor body(data + {{ events.stream.header }}u, len - {{ events.stream.header }}u);
+            const std::size_t behind = {{ events.stream.header }}u;
+{% else %}
+            ::SCE::Forge::SceCursor body = cursor;
+            const std::size_t behind = 0u;
+{% endif %}
+            const auto value = {{ row.decode.decode_fn }}(body{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
+            if (!value.has_value()) {
+                refuse(refused, RefusalPath::{{ row.decode.path.variant }}, RefusalReason::Codec, value.error(),
+                       behind + body.position(), &decoded{% if events.loses_boundary %}, false{% endif %});
+            } else {
+{% if row.each %}
+                for (const auto &entry : (*value).{{ row.each }}) {
+                    received.value.{{ row.member }} = &entry;
+                    inject(static_cast<const Received &>(received), decoded);
+                    ++injected;
+                }
+{% else %}
+                received.value.{{ row.member }} = &*value;
+                inject(static_cast<const Received &>(received), decoded);
+                ++injected;
+{% endif %}
+            }
+{% elif row.each %}
+            for (const auto &entry : decoded.{{ row.each }}) {
+                received.value.{{ row.member }} = &entry;
+                inject(static_cast<const Received &>(received), decoded);
+                ++injected;
+            }
+{% else %}
+            received.value.{{ row.member }} = &decoded;
+            inject(static_cast<const Received &>(received), decoded);
+            ++injected;
+{% endif %}
+        }
+{% endfor %}
+{% if not events.every_frame_holds %}
+        if (!held) {
+            refuse(refused, RefusalPath::NoRow, RefusalReason::Unmatched, std::nullopt, cursor.position(), &decoded{% if events.loses_boundary %},
+                   false{% endif %});
+        }
+{% endif %}
+        return injected;
+    }
+{% if events.stream %}
+{% set stream = events.stream %}
+
+    /// `<sce:framer ref="{{ events.framer_path.alias }}" length-field="{{ stream.field }}">`: where the
+    /// framer's header states the length of its frame (docs/adr/0111,
+    /// amendment of 2026-12-07).
+    [[nodiscard]] static sce_link_header_length_t frameLength() noexcept {
+        sce_link_header_length_t length;
+        length.header = {{ stream.header }}u;
+        length.offset = {{ stream.offset }}u;
+        length.width = {{ stream.width }}u;
+        length.big_endian = {{ "true" if stream.big_endian else "false" }};
+        length.counts = {{ "SCE_LINK_COUNTS_FRAME" if stream.counts_frame else "SCE_LINK_COUNTS_FOLLOWING" }};
+        return length;
+    }
+
+    /// The receive path of a stream its framer's header frames (docs/adr/0111,
+    /// amendment of 2026-12-07): give the driver its tick of `deadline_us`,
+    /// then read what the stream holds into `slot`, `slot_len` bytes of room
+    /// the instance receives into, the most a frame holds. A frame is the
+    /// framer's header and the bytes its field `{{ stream.field }}` states,
+    /// and each whole one is handed to the rows as a datagram is (`deliver`).
+    /// A frame whose header states a length past the slot is read past without
+    /// being stored and refused as oversize, and the frames after it are read
+    /// as any other. A slot that cannot hold the header's {{ stream.header }}
+    /// bytes is refused as oversize before any byte of the stream is read.
+{% if stream.loses %}
+    /// A header refused loses where frames start: its refusal says the
+    /// instance closes, nothing more of the stream is read, and `isLost`
+    /// answers true.
+{% else %}
+    /// No header can be refused, so the stream never loses where its frames
+    /// start.
+{% endif %}
+    /// Returns how many events were injected.
+    template <typename Inject, typename Refused>
+    std::size_t pump(std::uint8_t *slot, std::size_t slot_len, std::uint32_t deadline_us, Inject &&inject,
+                     Refused &&refused) {
+        Reading<Inject, Refused> reading{inject, refused, 0u};
+        const sce_link_header_length_t length = frameLength();
+        sce_forge_link_rx_frame_t piece;
+        driver_.ops->poll(driver_.self, deadline_us);
+        if (slot_len < length.header) {
+            // A slot that cannot hold a header holds no frame, so nothing of
+            // the stream is taken into it.
+            refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Oversize, std::nullopt, 0u,
+                   nullptr{% if stream.loses %}, false{% endif %});
+            return 0u;
+        }
+        while ({% if stream.loses %}!deframe_.lost && {% endif %}driver_.ops->rx(driver_.self, &piece)) {
+            sce_link_deframe_feed(&deframe_, &length, slot, slot_len, piece.data, piece.len,
+                                  {{ "&judgeHeader" if stream.framer_judges else "nullptr" }}, &Reading<Inject, Refused>::read,
+                                  &reading);
+        }
+        return reading.injected;
+    }
+{% if stream.loses %}
+
+    /// The stream lost where its frames start, at a header refused: nothing
+    /// more of it is read, and the instance is closed.
+    [[nodiscard]] bool isLost() const noexcept {
+        return deframe_.lost;
+    }
+{% endif %}
+{% else %}
+
+    /// The receive path, as the C link's: give the driver its tick of
+    /// `deadline_us`, then hand every frame it has to the rows (`deliver`).
+    /// Returns how many events were injected.
+    template <typename Inject, typename Refused>
+    std::size_t pump(std::uint32_t deadline_us, Inject &&inject, Refused &&refused) {
+        std::size_t injected = 0;
+        sce_forge_link_rx_frame_t frame;
+        driver_.ops->poll(driver_.self, deadline_us);
+        while (driver_.ops->rx(driver_.self, &frame)) {
+            injected += deliver(frame.data, frame.len, inject{% if events.deliver_refuses %}, refused{% endif %});
+        }
+{% if not events.deliver_refuses %}
+        (void)refused;
+{% endif %}
+        return injected;
+    }
+{% endif %}
+{% endif %}
+{% for row in events.outbound if events %}
+
+    /// The transmit path of `{{ row.event }}`, as the C link's: encode `value`
+    /// into a buffer of its codec's largest encoding ({{ row.max_bytes }}
+    /// bytes) and hand the bytes to the driver.
+    SendResult send{{ row.variant }}(const {{ row.codec_type }} &value) noexcept {
+        SendResult result{};
+        std::uint8_t buffer[{{ row.max_bytes }}];
+        ::SCE::Forge::SpanSink sink(buffer, sizeof buffer);
+        result.linkStatus = SCE_FORGE_LINK_OK;
+        result.codecStatus = value.encode(sink);
+        if (!result.codecStatus.has_value()) {
+            result.linkStatus = tx(buffer, sink.position());
+        }
+        return result;
+    }
+{% endfor %}
+{% if events and events.outbound %}
+
+    /// The transmit path of the event `sent` names, with the value it holds
+    /// (docs/adr/0111, D3): the one call a sender a host registers with a
+    /// machine makes for whichever row the machine sends. A value that names
+    /// no row sends nothing, and is answered as a frame the driver did not
+    /// send.
+    SendResult send(const Sent &sent) noexcept {
+        switch (sent.event) {
+{% for row in events.outbound %}
+        case Outbound::{{ row.variant }}:
+            return send{{ row.variant }}(*sent.value.{{ row.member }});
+{% endfor %}
+        }
+        SendResult result{};
+        result.linkStatus = SCE_FORGE_LINK_ERR_DRIVER;
+        return result;
+    }
+{% endif %}
+{% if events and events.inbound_rows %}
+
+private:
+{% if events.deliver_refuses or events.stream %}
+    /// Hand `refused` the refusal of a frame or of a value of it.
+    template <typename Refused>
+    static void refuse(Refused &refused, RefusalPath path, RefusalReason reason,
+                       std::optional<::SCE::Forge::CodecError> status, std::size_t offset,
+                       const {{ events.framer_type }} *header{% if events.loses_boundary %}, bool closes{% endif %}) {
+        Refusal refusal{};
+        refusal.path = path;
+        refusal.reason = reason;
+        refusal.status = status;
+        refusal.offset = offset;
+        refusal.header = header;
+{% if events.loses_boundary %}
+        refusal.closes = closes;
+{% endif %}
+        refused(static_cast<const Refusal &>(refusal));
+    }
+{% endif %}
+{% if events.stream %}
+{% set stream = events.stream %}
+{% if stream.framer_judges %}
+
+    /// The framer's judgment of a whole header: the framer is its header
+    /// alone, so its decode of the header's bytes, which its field
+    /// `{{ stream.judged_field }}` can refuse. Zero takes the header, and any
+    /// other value is the refusal's `CodecError`, which the reader hands on
+    /// with the header, so a header is decoded once to judge it.
+    static int judgeHeader(void *, const std::uint8_t *header, std::size_t len) {
+        ::SCE::Forge::SceCursor cursor(header, len);
+        const auto judged = {{ events.framer_type }}::decode(cursor);
+        return judged.has_value() ? 0 : static_cast<int>(judged.error());
+    }
+{% endif %}
+
+    /// Hand `refused` the refusal of a header, `len` bytes at `bytes`, that
+    /// ended a frame's reading: a frame read past because its header states a
+    /// length past the slot, the instance staying open{% if stream.loses %}; or, `lost`, a header
+    /// refused, which loses where the stream's frames start and closes the
+    /// instance{% endif %}{% if stream.framer_judges %}, `judged` the framer's refusal of it, 0 where its judgment
+    /// refused none{% endif %}.
+    template <typename Refused>
+    static void refuseHeader(Refused &refused, const std::uint8_t *bytes, std::size_t len{% if stream.loses %}, bool lost{% endif %}{% if stream.framer_judges %},
+                             int judged{% endif %}) {
+{% if stream.loses %}
+        if (lost) {
+{% if stream.framer_judges and stream.counts_frame %}
+            if (judged != 0) {
+                // The framer's decode refused the header when the reader
+                // judged it, and its status is handed on: the header is
+                // decoded once.
+                refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
+                       static_cast<::SCE::Forge::CodecError>(judged), len, nullptr, true);
+                return;
+            }
+            // The header states a frame shorter than itself, so the judgment
+            // was not asked of it: this is its one decode.
+            ::SCE::Forge::SceCursor cursor(bytes, len);
+            const auto header = {{ events.framer_type }}::decode(cursor);
+            if (header.has_value()) {
+                refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
+                       ::SCE::Forge::CodecError::LengthOutOfRange, len, &*header, true);
+            } else {
+                refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec, header.error(), len,
+                       nullptr, true);
+            }
+{% elif stream.framer_judges %}
+            // The length counts what follows the header, so only the framer's
+            // decode loses one: its status, handed on when the reader judged
+            // the header.
+            (void)bytes;
+            refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
+                   static_cast<::SCE::Forge::CodecError>(judged), len, nullptr, true);
+{% elif stream.framer_is_header %}
+            // The header states a frame shorter than itself; the framer's
+            // decode of a header refuses none.
+            ::SCE::Forge::SceCursor cursor(bytes, len);
+            const auto header = {{ events.framer_type }}::decode(cursor);
+            refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
+                   ::SCE::Forge::CodecError::LengthOutOfRange, len, &*header, true);
+{% else %}
+            // The header states a frame shorter than itself.
+            refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Codec,
+                   ::SCE::Forge::CodecError::LengthOutOfRange, len, nullptr, true);
+{% endif %}
+            return;
+        }
+{% endif %}
+{% if stream.framer_is_header %}
+        // A header that states a frame reads as a value of the framer.
+        ::SCE::Forge::SceCursor cursor(bytes, len);
+        const auto header = {{ events.framer_type }}::decode(cursor);
+        refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Oversize, std::nullopt, len,
+               header.has_value() ? &*header : nullptr{% if stream.loses %}, false{% endif %});
+{% else %}
+        (void)bytes;
+        refuse(refused, RefusalPath::{{ events.framer_path.variant }}, RefusalReason::Oversize, std::nullopt, len,
+               nullptr{% if stream.loses %}, false{% endif %});
+{% endif %}
+{% if stream.framer_judges and not stream.loses %}
+        (void)judged;
+{% endif %}
+    }
+
+    /// What one pump of a stream hands each frame it reads.
+    template <typename Inject, typename Refused>
+    struct Reading {
+        Inject &inject;
+        Refused &refused;
+        std::size_t injected;
+
+        /// A frame the stream's reader ended: a whole one goes to the rows;
+        /// one whose header states a length past the slot was read past, and
+        /// is refused as oversize with the instance staying open{% if stream.loses %}; a header
+        /// refused loses where the stream's frames start, and its refusal
+        /// closes the instance{% endif %}.
+        static void read(void *ctx, const sce_link_read_t *read) {
+            Reading &reading = *static_cast<Reading *>(ctx);
+            if (read->kind == SCE_LINK_READ_FRAME) {
+                reading.injected += deliver(read->bytes, read->len, reading.inject{% if events.deliver_refuses %}, reading.refused{% endif %});
+                return;
+            }
+            refuseHeader(reading.refused, read->bytes, read->len{% if stream.loses %}, read->kind == SCE_LINK_READ_LOST{% endif %}{% if stream.framer_judges %},
+                         read->refused{% endif %});
+        }
+    };
+{% endif %}
+{% endif %}
+
+private:
+    sce_forge_link_t driver_;
+{% if events and events.stream %}
+    /// The reader of the stream's frames: how much of the frame being read the
+    /// slot holds, and whether the stream lost where its frames start.
+    sce_link_deframe_t deframe_{};
+{% endif %}
+};
+
+}  // namespace SCE::Generated::{{ pascal }}
+
+#endif  // {{ guard }}
