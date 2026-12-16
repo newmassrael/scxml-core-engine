@@ -4047,6 +4047,30 @@ fn rows_machine(
         let chain = acting_exits(states);
         (!chain.is_empty()).then(|| pooled(&exit_chains, chain))
     };
+    // What a chain of exits or a path of entries does, by the ids no build of a
+    // product line changes: what the function it is printed as is named by
+    // (docs/adr/0234), as an effect is by what it does.
+    let exits_text = |chain: &[u16]| {
+        chain
+            .iter()
+            .map(|&state| id(state))
+            .collect::<Vec<&str>>()
+            .join(" ")
+    };
+    let entries_text = |path: &[serde_json::Value]| {
+        path.iter()
+            .map(|entry| {
+                format!(
+                    "{} (enter {}, initial {}, invokes {})",
+                    entry["id"].as_str().unwrap_or_default(),
+                    entry["enter"],
+                    entry["initial"],
+                    entry["invokes"]
+                )
+            })
+            .collect::<Vec<String>>()
+            .join(" ")
+    };
     let effect_json = |effect: &Effect| {
         let entries: Vec<serde_json::Value> = effect
             .entries
@@ -4066,15 +4090,34 @@ fn rows_machine(
                 })
             })
             .collect();
+        let entered = entries_text(&entries);
         let entries = (!entries.is_empty()).then(|| pooled(&entry_paths, entries));
         // A run that ends is exited where it ended, as Appendix D's
         // exitInterpreter exits it: the top-level <final>, alone.
-        let end_exits = if effect.ends {
+        let end_chain = if effect.ends {
             plan.state(effect.next)
-                .and_then(|state| exit_chain(&state.stop_exits))
+                .map(|state| acting_exits(&state.stop_exits))
+                .unwrap_or_default()
         } else {
-            None
+            Vec::new()
         };
+        let end_exits = (!end_chain.is_empty()).then(|| pooled(&exit_chains, end_chain.clone()));
+        let content = effect
+            .content
+            .and_then(|transition| tables.transitions.get(usize::from(transition)))
+            .map(|row| rust_transition_name(lowered, tables, row));
+        let description = format!(
+            "exits [{}], runs [{}], enters [{}], is in {}{}",
+            exits_text(&acting_exits(&effect.exits)),
+            content.as_deref().unwrap_or_default(),
+            entered,
+            id(effect.next),
+            if effect.ends {
+                format!(", ends, exits [{}]", exits_text(&end_chain))
+            } else {
+                String::new()
+            }
+        );
         serde_json::json!({
             "exits": exit_chain(&effect.exits),
             "content": effect.content,
@@ -4082,6 +4125,7 @@ fn rows_machine(
             "next": id(effect.next),
             "ends": effect.ends,
             "end_exits": end_exits,
+            "description": description,
         })
     };
     // An effect is printed by the calls it makes, so effects that differ only
@@ -4101,6 +4145,19 @@ fn rows_machine(
     };
     let classes: Vec<usize> = plan.effects.iter().map(&mut class_of).collect();
     let initial_effect = class_of(&plan.initial);
+    // Each effect's function is named by what it does (docs/adr/0234).
+    let descriptions: Vec<String> = effects
+        .iter()
+        .map(|effect| {
+            effect["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    for (effect, name) in effects.iter_mut().zip(rust_identity_names(&descriptions)) {
+        effect["name"] = serde_json::Value::String(name);
+    }
     let candidates_of = |cell: &PlanCell| -> Vec<serde_json::Value> {
         cell.candidates
             .iter()
@@ -4169,6 +4226,46 @@ fn rows_machine(
     let eventless = eventless_candidates.peek().is_some();
     let eventless_guarded = eventless_candidates.any(|candidate| candidate.guarded);
     let functions = acts.functions()?;
+    // The functions of the chains and the paths, each named by what it does,
+    // in the order of their names, which no build of a product line changes
+    // (docs/adr/0234); `exit_chain_names` and `entry_path_names` name each by
+    // its number in its pool.
+    let exit_chains = exit_chains.into_inner();
+    let entry_paths = entry_paths.into_inner();
+    let exit_chain_names = rust_identity_names(
+        &exit_chains
+            .iter()
+            .map(|chain| exits_text(chain.as_slice()))
+            .collect::<Vec<String>>(),
+    );
+    let entry_path_names = rust_identity_names(
+        &entry_paths
+            .iter()
+            .map(|path| entries_text(path.as_slice()))
+            .collect::<Vec<String>>(),
+    );
+    let functions_of = |names: &[String], bodies: Vec<serde_json::Value>| {
+        let by_name: std::collections::BTreeMap<&String, serde_json::Value> =
+            names.iter().zip(bodies).collect();
+        by_name
+            .into_iter()
+            .map(|(name, body)| serde_json::json!({ "name": name, "body": body }))
+            .collect::<Vec<serde_json::Value>>()
+    };
+    let exit_chain_functions = functions_of(
+        &exit_chain_names,
+        exit_chains
+            .iter()
+            .map(|chain| serde_json::json!(chain))
+            .collect(),
+    );
+    let entry_path_functions = functions_of(
+        &entry_path_names,
+        entry_paths
+            .iter()
+            .map(|path| serde_json::json!(path))
+            .collect(),
+    );
     Some(serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
@@ -4185,9 +4282,51 @@ fn rows_machine(
         "initial": functions.initial,
         "guards": functions.guards,
         "contents": functions.contents,
-        "exit_chains": exit_chains.borrow().clone(),
-        "entry_paths": entry_paths.borrow().clone(),
+        "exit_chains": exit_chains,
+        "entry_paths": entry_paths,
+        "exit_chain_names": exit_chain_names,
+        "entry_path_names": entry_path_names,
+        "exit_chain_functions": exit_chain_functions,
+        "entry_path_functions": entry_path_functions,
     }))
+}
+
+/// The name of each function of a compiled machine that `descriptions`
+/// describe, one each, for a Rust machine to print it under (docs/adr/0234):
+/// the first 64 bits of the SHA-256 of its description, in hexadecimal, or the
+/// whole digest for two whose first 64 bits are alike, so the names are
+/// distinct where the descriptions are. A description spells what a function
+/// does by the ids and names no build of a product line changes, so every
+/// build that prints a function names it alike, and the merge of the builds
+/// writes it once.
+fn rust_identity_names(descriptions: &[String]) -> Vec<String> {
+    rust_names_by_digest(descriptions, 16)
+}
+
+/// [`rust_identity_names`] with names of `width` hexadecimal digits of the
+/// digest, where no other description's digest begins alike.
+fn rust_names_by_digest(descriptions: &[String], width: usize) -> Vec<String> {
+    use sha2::{Digest, Sha256};
+
+    let digests: Vec<String> = descriptions
+        .iter()
+        .map(|description| format!("{:x}", Sha256::digest(description.as_bytes())))
+        .collect();
+    let short = |digest: &str| digest[..width].to_string();
+    digests
+        .iter()
+        .map(|digest| {
+            let alike = digests
+                .iter()
+                .filter(|other| short(other) == short(digest))
+                .count();
+            if alike > 1 {
+                digest.clone()
+            } else {
+                short(digest)
+            }
+        })
+        .collect()
 }
 
 /// The machine of a document of the compiled class with a `<parallel>` or a
@@ -12867,6 +13006,123 @@ mod tests {
                 "outer, transition at 3:5",
                 "outer, transition at 3:5"
             ])
+        );
+    }
+
+    /// docs/adr/0234: each function a compiled Rust machine prints an effect, a
+    /// chain of exits or a path of entries as is named by what it does, by the
+    /// ids of the states it exits and enters, and not by its number: a state
+    /// written before them, which a build of a product line may hold or not,
+    /// moves every number and no name. Red if a name is made from a number of
+    /// the build (a class's place in its pool, a state's number).
+    #[test]
+    fn rust_compiled_functions_are_named_by_what_they_do_not_by_their_number() {
+        let machine = |before: &str| {
+            let mut model = parse(&format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
+  {before}
+  <state id="idle">
+    <onexit><log label="out"/></onexit>
+    <transition event="open" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry><log label="in"/></onentry>
+    <transition event="close" target="idle"/>
+  </state>
+</scxml>"#
+            ));
+            crate::analyzer::analyze(&mut model, "");
+            rust_compiled_machine(&model, &model).expect("of the class")
+        };
+        // The effect of the first candidate of a state's cell for an event,
+        // and the names of the chain and the path it calls.
+        let names = |compiled: &serde_json::Value, state: &str, event: &str| {
+            let cell = compiled["states"]
+                .as_array()
+                .expect("states")
+                .iter()
+                .find(|s| s["id"] == state)
+                .and_then(|s| {
+                    s["cells"]
+                        .as_array()
+                        .expect("cells")
+                        .iter()
+                        .find(|c| c["event"] == event)
+                        .cloned()
+                })
+                .unwrap_or_else(|| panic!("no cell of `{state}` for `{event}` in {compiled}"));
+            let class = cell["candidates"][0]["effect"].as_u64().expect("an effect");
+            let effect = &compiled["effects"][usize::try_from(class).expect("an index")];
+            let pooled = |key: &str, pool: &str| match effect[key].as_u64() {
+                Some(number) => compiled[pool][usize::try_from(number).expect("an index")].clone(),
+                None => serde_json::Value::Null,
+            };
+            (
+                effect["name"].clone(),
+                pooled("exits", "exit_chain_names"),
+                pooled("entries", "entry_path_names"),
+            )
+        };
+        let alone = machine("");
+        let after = machine(r#"<state id="audit"><transition event="go" target="idle"/></state>"#);
+        let (open, idle_exits, busy_entries) = names(&alone, "idle", "open");
+        assert_eq!(
+            open.as_str().map(str::len),
+            Some(16),
+            "64 bits of a digest, in hexadecimal: {open}"
+        );
+        assert!(idle_exits.is_string(), "`idle` runs its exit: {alone}");
+        assert!(busy_entries.is_string(), "`busy` runs its entry: {alone}");
+        assert_eq!(
+            names(&after, "idle", "open"),
+            (open.clone(), idle_exits, busy_entries),
+            "a state written before moves no name"
+        );
+        let (close, ..) = names(&alone, "busy", "close");
+        assert_ne!(close, open, "two effects that do two things have two names");
+        assert_eq!(names(&after, "busy", "close").0, close);
+        // Each function is printed in the order of the names.
+        for key in ["exit_chain_functions", "entry_path_functions"] {
+            let printed: Vec<&str> = alone[key]
+                .as_array()
+                .expect("functions")
+                .iter()
+                .map(|function| function["name"].as_str().expect("a name"))
+                .collect();
+            let mut sorted = printed.clone();
+            sorted.sort_unstable();
+            assert_eq!(printed, sorted, "{key}");
+        }
+    }
+
+    /// docs/adr/0234: two descriptions whose digests begin alike are each named
+    /// by the whole digest, so the names are distinct where the descriptions
+    /// are. Seventeen descriptions named by one hexadecimal digit share one at
+    /// least. Red if the names of two such descriptions are cut alike.
+    #[test]
+    fn rust_names_by_digest_are_distinct_where_two_digests_begin_alike() {
+        let descriptions: Vec<String> = (0..17).map(|n| format!("description {n}")).collect();
+        let names = rust_names_by_digest(&descriptions, 1);
+        let distinct: std::collections::BTreeSet<&String> = names.iter().collect();
+        assert_eq!(distinct.len(), descriptions.len(), "{names:?}");
+        assert!(
+            names.iter().any(|name| name.len() == 64),
+            "a shared first digit names by the whole digest: {names:?}"
+        );
+        for name in names.iter().filter(|name| name.len() == 1) {
+            assert_eq!(
+                names
+                    .iter()
+                    .filter(|other| other.starts_with(name.as_str()))
+                    .count(),
+                1,
+                "{name} begins no other name: {names:?}"
+            );
+        }
+        assert_eq!(
+            rust_identity_names(&descriptions[..1])[0].len(),
+            16,
+            "a name that begins no other is 64 bits of its digest"
         );
     }
 
