@@ -640,7 +640,8 @@ SCE_SM_FN static SCE_C_UNUSED bool scratch_reserve({{ csym_prefix }}{{ model.nam
    `out` as it was; the path a member's reader extends starts at the member's
    id, and the refused place is that path written as a pointer. */
 SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const char *text, {{ csym_prefix }}{{ model.name }}_deployment_t *out,
-                                                     char *pointer, size_t pointer_cap, uint32_t *bound) {
+                                                     char *pointer, size_t pointer_cap, uint32_t *bound,
+                                                     uint8_t *code) {
     {{ csym_prefix }}{{ model.name }}_deployment_t sce_read;
     memset(&sce_read, 0, sizeof(sce_read));
     char sce_path[{{ deployment.path_bound + 1 }}u];
@@ -666,6 +667,9 @@ SCE_SM_FN const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const ch
     if (sce_refusal == NULL) {
         *out = sce_read;
     }
+    /* The code of the sentence, read in this unit, whose sentences are the
+       ones the readers above answered with (see the header). */
+    *code = sce_refusal != NULL ? sce_payload_refusal_code(sce_refusal) : 0u;
     return sce_refusal;
 }
 

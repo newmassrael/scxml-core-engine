@@ -3707,7 +3707,8 @@ static void deployment_prepare(void) {
         char pointer[U##_DEPLOYMENT_POINTER_CAP];                                                                      \
         pointer[0] = '\0';                                                                                             \
         uint32_t bound = 0u;                                                                                           \
-        const char *refused = M##_deployment_read(configuration, &VALUES, pointer, sizeof(pointer), &bound);           \
+        uint8_t code = 0u;                                                                                             \
+        const char *refused = M##_deployment_read(configuration, &VALUES, pointer, sizeof(pointer), &bound, &code);    \
         if (refused != NULL) {                                                                                         \
             (void)fprintf(stderr, #M ": the deployment was refused at '%s': %s\n", pointer, refused);                  \
             return false;                                                                                              \
@@ -3931,10 +3932,15 @@ static int a_table_past_its_bound_is_refused_by_the_machines_reader(void) {
     char pointer[STATIC_DEPLOYED_TABLE_DEPLOYMENT_POINTER_CAP];
     pointer[0] = '\0';
     uint32_t bound = 0u;
-    const char *refused = static_deployed_table_deployment_read(text, &untouched, pointer, sizeof(pointer), &bound);
-    if (refused == NULL || sce_payload_refusal_code(refused) != SCE_PAYLOAD_CODE_TOO_MANY) {
-        (void)fprintf(stderr, "static_deployed_table: FAIL - %d rows are %s, want a list past its count\n",
-                      ROWS_BOUND + 1, refused == NULL ? "read" : refused);
+    /* The code comes with the sentence: this unit's own copies of the sentences are not the reader's,
+       so `sce_payload_refusal_code` here would find none for it. */
+    uint8_t code = 0u;
+    const char *refused =
+        static_deployed_table_deployment_read(text, &untouched, pointer, sizeof(pointer), &bound, &code);
+    if (refused == NULL || code != SCE_PAYLOAD_CODE_TOO_MANY) {
+        (void)fprintf(
+            stderr, "static_deployed_table: FAIL - %d rows were answered `%s` (code %u), want a list past its count\n",
+            ROWS_BOUND + 1, refused == NULL ? "read" : refused, (unsigned)code);
         bad = 1;
     }
     if (strcmp(pointer, "/rows") != 0 || bound != (uint32_t)ROWS_BOUND) {
@@ -3946,11 +3952,11 @@ static int a_table_past_its_bound_is_refused_by_the_machines_reader(void) {
     static const char wide[] = "{\"rows\":[{\"chip\":1,\"reg\":2,\"bits\":3,\"wait_ms\":4},"
                                "{\"chip\":1,\"reg\":65536,\"bits\":3,\"wait_ms\":4}]}";
     pointer[0] = '\0';
-    refused = static_deployed_table_deployment_read(wide, &untouched, pointer, sizeof(pointer), &bound);
-    if (refused == NULL || sce_payload_refusal_code(refused) != SCE_PAYLOAD_CODE_OUT_OF_RANGE ||
-        strcmp(pointer, "/rows/1/reg") != 0) {
-        (void)fprintf(stderr, "static_deployed_table: FAIL - a register past sixteen bits is %s at '%s'\n",
-                      refused == NULL ? "read" : refused, pointer);
+    refused = static_deployed_table_deployment_read(wide, &untouched, pointer, sizeof(pointer), &bound, &code);
+    if (refused == NULL || code != SCE_PAYLOAD_CODE_OUT_OF_RANGE || strcmp(pointer, "/rows/1/reg") != 0) {
+        (void)fprintf(
+            stderr, "static_deployed_table: FAIL - a register past sixteen bits was answered `%s` (code %u) at '%s'\n",
+            refused == NULL ? "read" : refused, (unsigned)code, pointer);
         bad = 1;
     }
     if (untouched.v_rows.len != 0u) {
@@ -3988,8 +3994,9 @@ static int a_table_its_deployment_supplies_is_lent_whole_to_an_algorithm(void) {
     char pointer[STATIC_DEPLOYED_LEDGER_DEPLOYMENT_POINTER_CAP];
     pointer[0] = '\0';
     uint32_t bound = 0u;
+    uint8_t code = 0u;
     const char *refused =
-        static_deployed_ledger_deployment_read(configuration, &values, pointer, sizeof(pointer), &bound);
+        static_deployed_ledger_deployment_read(configuration, &values, pointer, sizeof(pointer), &bound, &code);
     if (refused != NULL) {
         (void)fprintf(stderr, "static_deployed_ledger: FAIL - the table was refused at '%s': %s\n", pointer, refused);
         return 1;

@@ -692,11 +692,14 @@ not) on Rust and C++; a scenario that tags in one host and verifies in the other
   supplies (a board's port numbers, an enable flag), and the refusal left it no way to declare them. C11 reads them
   through the one deployment model (`DeploymentValues`) the Rust and C++ readers are printed from, in the shape
   C11 gives every reader: the header declares `<machine>_deployment_t`, a member per value in the type a variable
-  of its type is held in, and `<machine>_deployment_read(text, out, pointer, pointer_cap, bound)`, which reads the
-  configuration's object by the runtime's lift reader (`sce_payload_lift`, ADR 0087 section 2.3) and each member by
-  the reader function a delivery's field of its type is read by, and answers NULL or the refusal's sentence, whose
-  code `sce_payload_refusal_code` gives, with its strict RFC 6901 pointer written into the caller's `pointer`
-  (`<MACHINE>_DEPLOYMENT_POINTER_CAP` bytes) and its bound into `*bound`; a refused read leaves `out` as it was.
+  of its type is held in, and `<machine>_deployment_read(text, out, pointer, pointer_cap, bound, code)`, which reads
+  the configuration's object by the runtime's lift reader (`sce_payload_lift`, ADR 0087 section 2.3) and each member
+  by the reader function a delivery's field of its type is read by, and answers NULL or the refusal's sentence, with
+  its strict RFC 6901 pointer written into the caller's `pointer` (`<MACHINE>_DEPLOYMENT_POINTER_CAP` bytes), its
+  bound into `*bound` and its code into `*code`; a refused read leaves `out` as it was. (Corrected 2026-12-16: the
+  code was first left to the host's `sce_payload_refusal_code`, which knows a sentence by its storage, and
+  `sce/event_payload.h` spells each sentence once in every unit that includes it, so the host's unit found no code
+  for a sentence of the machine's; the reader reads it in the machine's unit and hands it out.)
   C has no allocator and no closure, so the caller holds the pointer's room and the readers of the parts are
   functions of the machine, declared beside its statements before the reader that calls them. Every construction
   (each `_init*`, `_restore`) takes a `const <machine>_deployment_t *` after the map seed and copies it into the

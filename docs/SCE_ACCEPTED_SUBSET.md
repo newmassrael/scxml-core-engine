@@ -9189,12 +9189,14 @@ of the machine takes the `Deployment` (Rust `new(deployment)`,
 a configuration that does not read leaves the host the refusal and no machine. C11 builds
 it the same way (docs/adr/0109, D12 as amended 2026-12-07): the header declares
 `<machine>_deployment_t`, one member per value in the type a variable of its type is
-held in, and `<machine>_deployment_read(text, out, pointer, pointer_cap, bound)`, which
-reads the configuration by the runtime's lift reader (`sce/event_payload.h`), each member
-by the reader function a delivery's field of its type is read by, and answers NULL or the
-refusal's sentence, whose code `sce_payload_refusal_code` gives, its pointer written
-into `pointer` (of `<MACHINE>_DEPLOYMENT_POINTER_CAP` bytes) and its bound into
-`*bound`; every `_init*` and `_restore` takes a `const <machine>_deployment_t *` after
+held in, and `<machine>_deployment_read(text, out, pointer, pointer_cap, bound, code)`,
+which reads the configuration by the runtime's lift reader (`sce/event_payload.h`), each
+member by the reader function a delivery's field of its type is read by, and answers NULL
+or the refusal's sentence, its pointer written into `pointer` (of
+`<MACHINE>_DEPLOYMENT_POINTER_CAP` bytes), its bound into `*bound` and its code into
+`*code`, read in the machine's unit (`sce_payload_refusal_code` knows a sentence by the
+storage each unit that includes the header holds its own copy of); every `_init*` and
+`_restore` takes a `const <machine>_deployment_t *` after
 the map seed and copies it in before any variable takes its initial value. Kotlin,
 Go, Python, Swift and the Interpreter's lowering refuse the `<data>` by name
 (`generate/unsupported-feature`), as does a `--no-std` Rust build, which carries no JSON

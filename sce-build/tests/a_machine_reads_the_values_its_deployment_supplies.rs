@@ -395,7 +395,11 @@ fn c_files(dir: &Path) -> String {
 /// 2026-12-07): the header declares the struct of the values and the reader of the
 /// configuration, which reads the object by the lift's reader and each member by the
 /// reader of its type; every start takes the deployment, and the construction copies
-/// each value in before any variable takes its initial value.
+/// each value in before any variable takes its initial value. The reader hands the
+/// code of a refusal out with its sentence, read in the machine's own unit: the
+/// runtime spells each sentence once per translation unit and knows a sentence's
+/// code by its storage, so a host that asked `sce_payload_refusal_code` in its own
+/// unit found none. Red if the reader writes no `*code`.
 #[test]
 fn c11_builds_the_machine_from_its_deployment() {
     let code = generated_c11(LIMIT_DOC);
@@ -403,6 +407,8 @@ fn c11_builds_the_machine_from_its_deployment() {
         "probe_deployment_t;",
         "_DEPLOYMENT_POINTER_CAP ",
         "probe_deployment_read(const char *text, ",
+        "uint8_t *code)",
+        "*code = sce_refusal != NULL ? sce_payload_refusal_code(sce_refusal) : 0u;",
         "sce_payload_lift(text, ",
         "sce_payload_field(&sce_fields, \"limit\", &sce_at);",
         "sce_refusal = sce_payload_value_u32(sce_at, sce_into);",
