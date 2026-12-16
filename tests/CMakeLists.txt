@@ -1300,7 +1300,9 @@ endif()
 # link_events_gate to test_a_slot_lent_on_reaches_a_second_machine.c, with
 # link_events_wide_lender, whose slots hold a body of 256 KiB, and stream_peer_server
 # to the stream_peer_server case of test_one_event_stays_within_its_stack_bound.c,
-# whose rows hand their fields to its host's duties. The machines of a
+# whose rows hand their fields to its host's duties; and a deployment of two
+# link_events_talker machines in one program, each talking to the other over a
+# wire between them (docs/adr/0233, D9 step 4). The machines of a
 # case, separated by ':', are generated with every document they import, the link
 # and the codecs that frame and decode it among them, in one run
 # (`generate --with-imports`), into a directory of the case's own. What it compiles is SCE's headers and the standard library's (D1): the
@@ -1318,7 +1320,8 @@ foreach(_LINK_CPP_CASE
         "sessions;link_events_sessions;a_machine_receives_the_rows_of_its_links"
         "talker;link_events_talker;a_machine_talks_to_itself_over_a_loopback_link"
         "lent;link_events_lender:link_events_gate:link_events_wide_lender;a_slot_lent_on_reaches_a_second_machine"
-        "server;stream_peer_server;a_machine_hands_its_host_the_fields_of_each_row")
+        "server;stream_peer_server;a_machine_hands_its_host_the_fields_of_each_row"
+        "deployment;link_events_talker;the_machines_of_a_deployment_talk_over_their_links")
     list(GET _LINK_CPP_CASE 0 _LINK_CPP_NAME)
     list(GET _LINK_CPP_CASE 1 _LINK_CPP_MACHINES)
     list(GET _LINK_CPP_CASE 2 _LINK_CPP_DRIVER)
