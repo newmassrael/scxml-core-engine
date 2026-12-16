@@ -154,6 +154,22 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
     env.add_filter("reads_name", reads_name);
     env.add_filter("named_if_read", named_if_read);
     env.add_filter("reads_local", filter_reads_local);
+    env.add_filter("lent_host", lent_host);
+}
+
+/// Rust text a template wrote against the policy's own host, as the body of a
+/// machine lent its host by each call writes it (docs/adr/0235): each reach of
+/// the host through the policy's field
+/// ([`crate::forge::native_action::RUST_HOST_RECEIVER`]) asks the field, a
+/// slot, for the host the call reaches given what the call lends, `sce_lend`:
+/// the slot's own host where the machine owns one, and the host lent where
+/// the slot is empty. One body serves both, so neither form has content of its
+/// own.
+fn lent_host(body: String) -> String {
+    body.replace(
+        crate::forge::native_action::RUST_HOST_RECEIVER,
+        "self.actions.sce_host(sce_lend).",
+    )
 }
 
 /// Whether the Rust expression `text` reads the local `name`: the name as a
@@ -3743,5 +3759,39 @@ mod named_if_read_tests {
         ] {
             assert_eq!(named(body), "_engine", "{body}");
         }
+    }
+}
+
+#[cfg(test)]
+mod lent_host_tests {
+    use super::{lent_host, named_if_read};
+
+    #[test]
+    fn each_reach_of_the_host_asks_the_slot_for_the_host_the_call_lends() {
+        let body = "        self.actions.dial(&self.v_peer);
+        if self.actions.ready() {
+            self.actions.arm_timer();
+        }
+";
+        let lent = lent_host(body.to_string());
+        assert_eq!(
+            lent,
+            "        self.actions.sce_host(sce_lend).dial(&self.v_peer);
+        if self.actions.sce_host(sce_lend).ready() {
+            self.actions.sce_host(sce_lend).arm_timer();
+        }
+"
+        );
+        assert_eq!(named_if_read("sce_lend".to_string(), lent), "sce_lend");
+    }
+
+    #[test]
+    fn a_body_that_reaches_no_host_is_written_as_it_was_and_reads_no_lend() {
+        let body = "        self.v_count += 1;
+        engine.raise(event);
+";
+        let lent = lent_host(body.to_string());
+        assert_eq!(lent, body);
+        assert_eq!(named_if_read("sce_lend".to_string(), lent), "_sce_lend");
     }
 }

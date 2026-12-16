@@ -15,6 +15,12 @@
 // last event of each; and every transition the observer was told
 // (docs/adr/0089).
 //
+// A document whose machine can be lent its host by each call is printed with
+// that run too (`<Machine>Run`, docs/adr/0235), and is driven a third time,
+// as that run beside the host each call lends it, against the engine: the
+// walk and the seeded runs must show what they showed of the machine that
+// owns its host, call for call.
+//
 // The documents: the consumer-shaped session of the class, whose every effect
 // is a host call, the flat and nested lifecycles of integration_resources,
 // which reach the selection rules with no content at all, and two scouting
@@ -111,49 +117,51 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
+use sce_rust_runtime::compiled::LentHost;
 use sce_rust_runtime::{Engine, MachineForm, RangedU64, SceClock, StatePolicy, TransitionTaken};
 use sce_rust_tests::integration::done_chain::{
-    DoneChainActionsCall, DoneChainMachine, DoneChainPolicy, DoneChainState,
+    DoneChainActionsCall, DoneChainMachine, DoneChainPolicy, DoneChainRun, DoneChainState,
     RecordingDoneChainActions, DONE_CHAIN_FORM,
 };
 use sce_rust_tests::integration::done_data_fails::DONE_DATA_FAILS_FORM;
 use sce_rust_tests::integration::done_in_order::{
-    DoneInOrderActionsCall, DoneInOrderMachine, DoneInOrderPolicy, DoneInOrderState,
-    RecordingDoneInOrderActions, DONE_IN_ORDER_FORM,
+    DoneInOrderActionsCall, DoneInOrderMachine, DoneInOrderPolicy, DoneInOrderRun,
+    DoneInOrderState, RecordingDoneInOrderActions, DONE_IN_ORDER_FORM,
 };
 use sce_rust_tests::integration::done_nested_data::{
-    DoneNestedDataActionsCall, DoneNestedDataMachine, DoneNestedDataPolicy, DoneNestedDataState,
-    RecordingDoneNestedDataActions, DONE_NESTED_DATA_FORM,
+    DoneNestedDataActionsCall, DoneNestedDataMachine, DoneNestedDataPolicy, DoneNestedDataRun,
+    DoneNestedDataState, RecordingDoneNestedDataActions, DONE_NESTED_DATA_FORM,
 };
 use sce_rust_tests::integration::done_top_data::{
-    DoneTopDataActionsCall, DoneTopDataMachine, DoneTopDataPolicy, DoneTopDataState,
-    RecordingDoneTopDataActions, DONE_TOP_DATA_FORM,
+    DoneTopDataActionsCall, DoneTopDataMachine, DoneTopDataPolicy, DoneTopDataRun,
+    DoneTopDataState, RecordingDoneTopDataActions, DONE_TOP_DATA_FORM,
 };
 use sce_rust_tests::integration::eventless_after_raise::{
     EventlessAfterRaiseActionsCall, EventlessAfterRaiseMachine, EventlessAfterRaisePolicy,
-    EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions, EVENTLESS_AFTER_RAISE_FORM,
+    EventlessAfterRaiseRun, EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions,
+    EVENTLESS_AFTER_RAISE_FORM,
 };
 use sce_rust_tests::integration::eventless_budget::{
     EventlessBudgetMachine, EventlessBudgetPolicy, EventlessBudgetState, EVENTLESS_BUDGET_FORM,
 };
 use sce_rust_tests::integration::eventless_chain::{
-    EventlessChainActionsCall, EventlessChainMachine, EventlessChainPolicy, EventlessChainState,
-    RecordingEventlessChainActions, EVENTLESS_CHAIN_FORM,
+    EventlessChainActionsCall, EventlessChainMachine, EventlessChainPolicy, EventlessChainRun,
+    EventlessChainState, RecordingEventlessChainActions, EVENTLESS_CHAIN_FORM,
 };
 use sce_rust_tests::integration::eventless_macrostep_is_bounded::EVENTLESS_MACROSTEP_IS_BOUNDED_FORM;
 use sce_rust_tests::integration::eventless_raise::{
-    EventlessRaiseActionsCall, EventlessRaiseMachine, EventlessRaisePolicy, EventlessRaiseState,
-    RecordingEventlessRaiseActions, EVENTLESS_RAISE_FORM,
+    EventlessRaiseActionsCall, EventlessRaiseMachine, EventlessRaisePolicy, EventlessRaiseRun,
+    EventlessRaiseState, RecordingEventlessRaiseActions, EVENTLESS_RAISE_FORM,
 };
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
 };
 use sce_rust_tests::integration::history_in_region::{
-    HistoryInRegionActionsCall, HistoryInRegionMachine, HistoryInRegionPolicy,
+    HistoryInRegionActionsCall, HistoryInRegionMachine, HistoryInRegionPolicy, HistoryInRegionRun,
     HistoryInRegionState, RecordingHistoryInRegionActions, HISTORY_IN_REGION_FORM,
 };
 use sce_rust_tests::integration::history_restores::{
-    HistoryRestoresActionsCall, HistoryRestoresMachine, HistoryRestoresPolicy,
+    HistoryRestoresActionsCall, HistoryRestoresMachine, HistoryRestoresPolicy, HistoryRestoresRun,
     HistoryRestoresState, RecordingHistoryRestoresActions, HISTORY_RESTORES_FORM,
 };
 use sce_rust_tests::integration::invoke_argument_fails::INVOKE_ARGUMENT_FAILS_FORM;
@@ -174,7 +182,7 @@ use sce_rust_tests::integration::invoke_talk::{
     RecordingInvokeTalkActions, INVOKE_TALK_FORM,
 };
 use sce_rust_tests::integration::keep_alive::{
-    KeepAliveActionsCall, KeepAliveMachine, KeepAlivePolicy, KeepAliveState,
+    KeepAliveActionsCall, KeepAliveMachine, KeepAlivePolicy, KeepAliveRun, KeepAliveState,
     RecordingKeepAliveActions, KEEP_ALIVE_FORM,
 };
 use sce_rust_tests::integration::late_tick_honours_cancel::{
@@ -182,10 +190,12 @@ use sce_rust_tests::integration::late_tick_honours_cancel::{
     LATE_TICK_HONOURS_CANCEL_FORM,
 };
 use sce_rust_tests::integration::lease_keeper::{
-    LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperState, LEASE_KEEPER_FORM,
+    LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperRun, LeaseKeeperState,
+    LEASE_KEEPER_FORM,
 };
 use sce_rust_tests::integration::lease_ranged::{
-    LeaseRangedActions, LeaseRangedMachine, LeaseRangedPolicy, LeaseRangedState, LEASE_RANGED_FORM,
+    LeaseRangedActions, LeaseRangedMachine, LeaseRangedPolicy, LeaseRangedRun, LeaseRangedState,
+    LEASE_RANGED_FORM,
 };
 use sce_rust_tests::integration::lease_unproven::LEASE_UNPROVEN_FORM;
 use sce_rust_tests::integration::lease_unranged::LEASE_UNRANGED_FORM;
@@ -194,44 +204,46 @@ use sce_rust_tests::integration::nested_lifecycle::{
 };
 use sce_rust_tests::integration::parallel_completes::{
     ParallelCompletesActionsCall, ParallelCompletesMachine, ParallelCompletesPolicy,
-    ParallelCompletesState, RecordingParallelCompletesActions, PARALLEL_COMPLETES_FORM,
+    ParallelCompletesRun, ParallelCompletesState, RecordingParallelCompletesActions,
+    PARALLEL_COMPLETES_FORM,
 };
 use sce_rust_tests::integration::payload_scout::{
     PayloadScoutActionsCall, PayloadScoutEventData, PayloadScoutInject, PayloadScoutMachine,
-    PayloadScoutPolicy, PayloadScoutScoutStartRef, PayloadScoutState, RecordingPayloadScoutActions,
-    PAYLOAD_SCOUT_FORM,
+    PayloadScoutPolicy, PayloadScoutRun, PayloadScoutScoutStartRef, PayloadScoutState,
+    RecordingPayloadScoutActions, PAYLOAD_SCOUT_FORM,
 };
 use sce_rust_tests::integration::payload_scout_answered::{
     PayloadScoutAnsweredActionsCall, PayloadScoutAnsweredEventData, PayloadScoutAnsweredInject,
-    PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredScoutStartRef,
-    PayloadScoutAnsweredState, RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
+    PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredRun,
+    PayloadScoutAnsweredScoutStartRef, PayloadScoutAnsweredState,
+    RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
 };
 use sce_rust_tests::integration::raise_at_end::{
-    RaiseAtEndActionsCall, RaiseAtEndMachine, RaiseAtEndPolicy, RaiseAtEndState,
+    RaiseAtEndActionsCall, RaiseAtEndMachine, RaiseAtEndPolicy, RaiseAtEndRun, RaiseAtEndState,
     RecordingRaiseAtEndActions, RAISE_AT_END_FORM,
 };
 use sce_rust_tests::integration::raise_in_turn::{
-    RaiseInTurnActionsCall, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnState,
-    RecordingRaiseInTurnActions, RAISE_IN_TURN_FORM,
+    RaiseInTurnActionsCall, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnRun,
+    RaiseInTurnState, RecordingRaiseInTurnActions, RAISE_IN_TURN_FORM,
 };
 use sce_rust_tests::integration::raise_unproven::RAISE_UNPROVEN_FORM;
 use sce_rust_tests::integration::reactive_session::{
-    ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy,
+    ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy, ReactiveSessionRun,
     RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
 };
 use sce_rust_tests::integration::region_preempts_leaving::{
     RecordingRegionPreemptsLeavingActions, RegionPreemptsLeavingActionsCall,
-    RegionPreemptsLeavingMachine, RegionPreemptsLeavingPolicy, RegionPreemptsLeavingState,
-    REGION_PREEMPTS_LEAVING_FORM,
+    RegionPreemptsLeavingMachine, RegionPreemptsLeavingPolicy, RegionPreemptsLeavingRun,
+    RegionPreemptsLeavingState, REGION_PREEMPTS_LEAVING_FORM,
 };
 use sce_rust_tests::integration::regions_step_together::{
     RecordingRegionsStepTogetherActions, RegionsStepTogetherActionsCall,
-    RegionsStepTogetherMachine, RegionsStepTogetherPolicy, RegionsStepTogetherState,
-    REGIONS_STEP_TOGETHER_FORM,
+    RegionsStepTogetherMachine, RegionsStepTogetherPolicy, RegionsStepTogetherRun,
+    RegionsStepTogetherState, REGIONS_STEP_TOGETHER_FORM,
 };
 use sce_rust_tests::integration::settle_timer::{
     RecordingSettleTimerActions, SettleTimerActionsCall, SettleTimerMachine, SettleTimerPolicy,
-    SettleTimerState, SETTLE_TIMER_FORM,
+    SettleTimerRun, SettleTimerState, SETTLE_TIMER_FORM,
 };
 
 /// The seeds each document is driven with.
@@ -335,13 +347,34 @@ macro_rules! form {
         |$t:ident| $time:expr,
         |$a:ident| $active:expr
     ) => {
-        Form::<$machine, _, _, _, _> {
-            build: || $build,
-            initialize: |machine| {
+        form!(
+            $machine,
+            $build,
+            |$m| $calls,
+            $tell,
+            |$t| $time,
+            |$a| $active,
+            |machine| {
                 let Ok(()) = machine.initialize();
             },
+            |machine| machine.stop()
+        )
+    };
+    (
+        $machine:ty,
+        $build:expr,
+        |$m:ident| $calls:expr,
+        $tell:expr,
+        |$t:ident| $time:expr,
+        |$a:ident| $active:expr,
+        $initialize:expr,
+        $stop:expr
+    ) => {
+        Form::<$machine, _, _, _, _> {
+            build: || $build,
+            initialize: $initialize,
             tell: $tell,
-            stop: |machine| machine.stop(),
+            stop: $stop,
             seen: |$m| Seen {
                 calls: $calls,
                 state: $m.get_current_state(),
@@ -367,6 +400,91 @@ macro_rules! form {
                 })
             },
         }
+    };
+}
+
+/// A machine's run lent its host by each call (docs/adr/0235), kept beside
+/// the host a test lends it: the run names no host, and each call borrows the
+/// host for that call alone. It reads as its run reads.
+struct Lent<R, H> {
+    run: R,
+    host: H,
+}
+
+impl<R, H> std::ops::Deref for Lent<R, H> {
+    type Target = R;
+
+    fn deref(&self) -> &R {
+        &self.run
+    }
+}
+
+impl<R, H> std::ops::DerefMut for Lent<R, H> {
+    fn deref_mut(&mut self) -> &mut R {
+        &mut self.run
+    }
+}
+
+/// The run `$run` (`<Machine>Run`) over a policy built by `$policy::new`,
+/// beside `$host`, the host each call lends it.
+macro_rules! lent {
+    ($run:ident, $policy:ident, $host:expr) => {
+        Lent {
+            run: $run::new($policy::new(LentHost)),
+            host: $host,
+        }
+    };
+}
+
+/// The `Form` of `$run`, a machine's run lent `$host` by each call
+/// (docs/adr/0235), built by `$build` and read and told as `form!` reads and
+/// tells a machine, `$m` being the `Lent` that holds both: each call that
+/// runs content is the run's `_in` call, lent the host the `Lent` holds.
+macro_rules! lent_form {
+    ($run:ty, $host:ty, $build:expr, |$m:ident| $calls:expr) => {
+        lent_form!(
+            $run,
+            $host,
+            $build,
+            |$m| $calls,
+            |lent: &mut Lent<$run, $host>, event| lent.run.process_event_in(event, &mut lent.host)
+        )
+    };
+    ($run:ty, $host:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr) => {
+        lent_form!($run, $host, $build, |$m| $calls, $tell, |_untimed| None)
+    };
+    ($run:ty, $host:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr, |$t:ident| $time:expr) => {
+        lent_form!(
+            $run,
+            $host,
+            $build,
+            |$m| $calls,
+            $tell,
+            |$t| $time,
+            |_unconfigured| None
+        )
+    };
+    (
+        $run:ty,
+        $host:ty,
+        $build:expr,
+        |$m:ident| $calls:expr,
+        $tell:expr,
+        |$t:ident| $time:expr,
+        |$a:ident| $active:expr
+    ) => {
+        form!(
+            Lent<$run, $host>,
+            $build,
+            |$m| $calls,
+            $tell,
+            |$t| $time,
+            |$a| $active,
+            |lent| {
+                let Ok(()) = lent.run.initialize_in(&mut lent.host);
+            },
+            |lent| lent.run.stop_in(&mut lent.host)
+        )
     };
 }
 
@@ -464,7 +582,7 @@ where
 }
 
 /// What driving one document showed, summed over its runs.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Driven {
     pairs: usize,
     calls: usize,
@@ -681,6 +799,18 @@ fn a_compiled_session_makes_the_host_calls_its_engine_makes() {
     assert!(driven.host_calls >= 10, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call makes the same calls
+    // of the host it is lent, and shows the same, after every call.
+    let lent = lent_form!(
+        ReactiveSessionRun,
+        Host,
+        lent!(ReactiveSessionRun, ReactiveSessionPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(
+        drive("reactive_session, lent", &engine, &lent, events),
+        driven
+    );
 
     // The order of one run, written out: the default entry of `established`
     // runs its onentry, then its <initial> content, then the child's entry.
@@ -870,6 +1000,43 @@ fn a_compiled_scout_reads_the_payload_its_engine_reads() {
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
     assert_eq!(driven.unhandled, 0, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call reads the payload, and
+    // is answered at the door, as the machine that owns its host is.
+    let lent = lent_form!(
+        PayloadScoutRun,
+        Host,
+        lent!(PayloadScoutRun, PayloadScoutPolicy, Host::default()),
+        |m| m.host.calls().to_vec(),
+        |lent: &mut Lent<PayloadScoutRun, Host>, input: Input| match input {
+            Scout::Bare(event) => lent.run.process_event_in(event, &mut lent.host),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => lent.run.process_scout_start_with_in(
+                PayloadScoutScoutStartRef {
+                    exit_on_first,
+                    peer,
+                },
+                &mut lent.host,
+            ),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => lent.run.process_event_with_in(
+                <PayloadScoutPolicy<Host> as StatePolicy>::get_event_from_name("scout.start")
+                    .expect("the machine numbers scout.start"),
+                PayloadScoutEventData::ScoutStart(PayloadScoutScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+                &mut lent.host,
+            ),
+        }
+    );
+    assert_eq!(
+        drive("payload_scout, lent", &engine, &lent, &inputs),
+        driven
+    );
 
     // One run, written out. A guard that reads the payload splits on it; a
     // delivery the door refuses, with no data or with a peer past its bound,
@@ -978,6 +1145,49 @@ fn a_compiled_scout_answers_a_refused_delivery_as_its_engine_does() {
     assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
     assert!(driven.host_calls >= 2, "{driven:?}");
     assert!(driven.unhandled >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call answers a refused
+    // delivery as the machine that owns its host answers it.
+    let lent = lent_form!(
+        PayloadScoutAnsweredRun,
+        Host,
+        lent!(
+            PayloadScoutAnsweredRun,
+            PayloadScoutAnsweredPolicy,
+            Host::default()
+        ),
+        |m| m.host.calls().to_vec(),
+        |lent: &mut Lent<PayloadScoutAnsweredRun, Host>, input: Input| match input {
+            Scout::Bare(event) => lent.run.process_event_in(event, &mut lent.host),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => lent.run.process_scout_start_with_in(
+                PayloadScoutAnsweredScoutStartRef {
+                    exit_on_first,
+                    peer,
+                },
+                &mut lent.host,
+            ),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => lent.run.process_event_with_in(
+                <PayloadScoutAnsweredPolicy<Host> as StatePolicy>::get_event_from_name(
+                    "scout.start",
+                )
+                .expect("the machine numbers scout.start"),
+                PayloadScoutAnsweredEventData::ScoutStart(PayloadScoutAnsweredScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+                &mut lent.host,
+            ),
+        }
+    );
+    assert_eq!(
+        drive("payload_scout_answered, lent", &engine, &lent, &inputs),
+        driven
+    );
 
     // One run, written out: in `idle` the error taken in the place of a
     // delivery with no data is answered by its targetless transition; in
@@ -1049,6 +1259,21 @@ macro_rules! timed_tell {
     };
 }
 
+/// How a run `$run` lent `$host` by each call (docs/adr/0235) is told a
+/// `Timed` step, `$hold` being what a word `$word` of its row does to the
+/// `Lent` `$m`: each step that runs content is the run's `_in` call, lent
+/// the host the `Lent` holds.
+macro_rules! lent_timed_tell {
+    ($run:ty, $host:ty, |$m:ident, $word:ident| $hold:expr) => {
+        |$m: &mut Lent<$run, $host>, step: Timed<_>| match step {
+            Timed::Event(event) => $m.run.process_event_in(event, &mut $m.host),
+            Timed::Tick => $m.run.tick_in(&mut $m.host),
+            Timed::Advance(ms) => $m.run.advance_time_ms_in(ms, &mut $m.host),
+            Timed::Hold($word) => $hold,
+        }
+    };
+}
+
 /// `$build`, a machine of either form, on a manual clock at 0, as a host that
 /// owns time builds it before it starts it.
 macro_rules! on_manual_clock {
@@ -1102,9 +1327,10 @@ impl LeaseKeeperActions for LeaseRow {
 }
 
 /// What the lease's machine shows of its host and its data: the calls it made
+/// of `host`, the host it owns or the one its run is lent (docs/adr/0235),
 /// and what its published variables hold.
-fn lease_seen(policy: &LeaseKeeperPolicy<LeaseRow>) -> Vec<LeaseCall> {
-    let mut seen = policy.actions().calls.borrow().clone();
+fn lease_seen<A>(policy: &LeaseKeeperPolicy<A>, host: &LeaseRow) -> Vec<LeaseCall> {
+    let mut seen = host.calls.borrow().clone();
     seen.push(LeaseCall::Fields {
         checked_at: policy.checked_at(),
         renewed: policy.renewed(),
@@ -1119,7 +1345,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
     let engine = form!(
         Engine<Policy>,
         on_manual_clock!(Engine::new(LeaseKeeperPolicy::new(LeaseRow::default()))),
-        |m| lease_seen(m.policy()),
+        |m| lease_seen(m.policy(), m.policy().actions()),
         timed_tell!(Engine<Policy>, |machine, word| machine
             .policy()
             .actions()
@@ -1132,7 +1358,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
         on_manual_clock!(LeaseKeeperMachine::new(LeaseKeeperPolicy::new(
             LeaseRow::default()
         ))),
-        |m| lease_seen(m.policy()),
+        |m| lease_seen(m.policy(), m.policy().actions()),
         timed_tell!(LeaseKeeperMachine<LeaseRow>, |machine, word| machine
             .policy()
             .actions()
@@ -1151,6 +1377,24 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
     assert!(driven.host_calls >= 6, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call reads the input of the
+    // host it is lent as each turn opens, and arms the same checks.
+    let lent = lent_form!(
+        LeaseKeeperRun,
+        LeaseRow,
+        on_manual_clock!(lent!(
+            LeaseKeeperRun,
+            LeaseKeeperPolicy,
+            LeaseRow::default()
+        )),
+        |m| lease_seen(m.run.policy(), &m.host),
+        lent_timed_tell!(LeaseKeeperRun, LeaseRow, |lent, word| lent
+            .host
+            .heard
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(drive("lease_keeper, lent", &engine, &lent, &inputs), driven);
 
     // One run, written out. The check is armed for the time the lease has left
     // from the turn's instant, so it comes due one lease after the last receipt
@@ -1314,6 +1558,24 @@ fn a_compiled_ranged_lease_reads_its_inputs_as_its_engine_does() {
     assert!(driven.host_calls >= 6, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call reads both inputs of
+    // the host it is lent, the ranged one in its range.
+    let lent = lent_form!(
+        LeaseRangedRun,
+        RangedLeaseRow,
+        on_manual_clock!(lent!(
+            LeaseRangedRun,
+            LeaseRangedPolicy,
+            RangedLeaseRow::default()
+        )),
+        |m| m.host.calls.borrow().clone(),
+        lent_timed_tell!(LeaseRangedRun, RangedLeaseRow, |lent, word| lent
+            .host
+            .heard
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(drive("lease_ranged, lent", &engine, &lent, &inputs), driven);
 
     // One run, written out. Each turn reads both inputs once, as it opens, in
     // the order the document declares them; a lease the host moves between
@@ -1388,6 +1650,17 @@ fn a_compiled_keep_alive_beats_as_its_engine_does() {
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call beats as the machine
+    // that owns its host beats.
+    let lent = lent_form!(
+        KeepAliveRun,
+        Host,
+        on_manual_clock!(lent!(KeepAliveRun, KeepAlivePolicy, Host::default())),
+        |m| m.host.calls().to_vec(),
+        lent_timed_tell!(KeepAliveRun, Host, |lent, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(drive("keep_alive, lent", &engine, &lent, &inputs), driven);
 
     // One run, written out. A host that wakes three periods late is answered
     // with one beat, re-armed from the turn's instant; traffic re-arms the beat
@@ -1450,6 +1723,17 @@ fn a_compiled_settle_timer_lets_a_cancel_win_the_race_its_engine_lets_win() {
     assert!(driven.host_calls >= 2, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call lets the same cancel
+    // win the same race.
+    let lent = lent_form!(
+        SettleTimerRun,
+        Host,
+        on_manual_clock!(lent!(SettleTimerRun, SettleTimerPolicy, Host::default())),
+        |m| m.host.calls().to_vec(),
+        lent_timed_tell!(SettleTimerRun, Host, |lent, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(drive("settle_timer, lent", &engine, &lent, &inputs), driven);
 
     // One run, written out. A host that wakes after both deadlines holds two
     // due events: `settle`, due first, is taken first, and its transition
@@ -1546,6 +1830,18 @@ fn a_compiled_eventless_chain_runs_to_its_rest_as_its_engine_does() {
     assert!(driven.host_calls >= 6, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call runs the same chain to
+    // the same rest.
+    let lent = lent_form!(
+        EventlessChainRun,
+        Host,
+        lent!(EventlessChainRun, EventlessChainPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(
+        drive("eventless_chain, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. The start takes `boot`'s eventless transition
     // before `initialize` returns; `go` is followed in the same call by the
@@ -1593,6 +1889,15 @@ fn a_compiled_machine_takes_the_events_it_raised_in_the_order_its_engine_does() 
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call takes what it raised in
+    // the same order.
+    let lent = lent_form!(
+        RaiseInTurnRun,
+        Host,
+        lent!(RaiseInTurnRun, RaiseInTurnPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(drive("raise_in_turn, lent", &engine, &lent, events), driven);
 
     // One run, written out. `go` raises `first` and sends `second` to
     // `#_internal`; both are taken in the call that raised them, in the order
@@ -1640,6 +1945,18 @@ fn a_compiled_eventless_transition_raises_as_its_engine_does() {
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call raises in an eventless
+    // transition as the machine that owns its host does.
+    let lent = lent_form!(
+        EventlessRaiseRun,
+        Host,
+        lent!(EventlessRaiseRun, EventlessRaisePolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(
+        drive("eventless_raise, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `busy`'s eventless transition raises `note`,
     // which no transition takes: it is taken off the internal queue and moves
@@ -1678,6 +1995,22 @@ fn a_compiled_eventless_guard_reads_what_a_raised_event_wrote_as_its_engine_does
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call reads what a raised
+    // event wrote as the machine that owns its host does.
+    let lent = lent_form!(
+        EventlessAfterRaiseRun,
+        Host,
+        lent!(
+            EventlessAfterRaiseRun,
+            EventlessAfterRaisePolicy,
+            Host::default()
+        ),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(
+        drive("eventless_after_raise, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `go` enters `waiting` with `arm` raised; no
     // eventless transition is enabled until `arm`'s content sets `ready`, and
@@ -1814,6 +2147,15 @@ fn a_compiled_machine_starts_again_with_none_of_the_events_an_ended_run_raised()
     assert!(driven.host_calls >= 2, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call starts again with none
+    // of what an ended run raised.
+    let lent = lent_form!(
+        RaiseAtEndRun,
+        Host,
+        lent!(RaiseAtEndRun, RaiseAtEndPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(drive("raise_at_end, lent", &engine, &lent, events), driven);
 
     // One run, written out. `finish` raises `leftover` and ends the run in
     // `done` with the event still queued. Started again, the machine rests in
@@ -1857,6 +2199,15 @@ fn a_compiled_final_raises_its_done_event_after_its_entry_as_its_engine_does() {
     assert!(driven.host_calls >= 5, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call raises its done event
+    // after its entry.
+    let lent = lent_form!(
+        DoneInOrderRun,
+        Host,
+        lent!(DoneInOrderRun, DoneInOrderPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(drive("done_in_order, lent", &engine, &lent, events), driven);
 
     // One run, written out. `finish` raises `from_content` in its content and
     // enters `finished`, whose <onentry> raises `from_entry`; the entry of the
@@ -1904,6 +2255,15 @@ fn a_compiled_chain_of_done_events_runs_as_its_engines_does() {
     assert!(driven.pairs >= 3 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 5, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call runs the same chain of
+    // done events.
+    let lent = lent_form!(
+        DoneChainRun,
+        Host,
+        lent!(DoneChainRun, DoneChainPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(drive("done_chain, lent", &engine, &lent, events), driven);
 
     // One run, written out. `finish` enters `inner_done`, whose done event
     // `outer`'s internal transition takes into `outer_done`, whose done event
@@ -1949,6 +2309,18 @@ fn a_compiled_final_below_a_state_carries_its_donedata_as_its_engine_does() {
     assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call carries the same done
+    // data.
+    let lent = lent_form!(
+        DoneNestedDataRun,
+        Host,
+        lent!(DoneNestedDataRun, DoneNestedDataPolicy, Host::default()),
+        |m| m.host.calls().to_vec()
+    );
+    assert_eq!(
+        drive("done_nested_data, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. Each <final> evaluates its <donedata> as it is
     // entered and raises `done.state.job`; the guard of the first transition
@@ -2016,6 +2388,15 @@ fn a_compiled_run_keeps_its_top_level_donedata_as_its_engine_does() {
     assert!(driven.pairs >= 5 * events.len(), "{driven:?}");
     assert!(driven.ended >= 4, "{driven:?}");
     assert!(driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same done
+    // data.
+    let lent = lent_form!(
+        DoneTopDataRun,
+        Host,
+        lent!(DoneTopDataRun, DoneTopDataPolicy, Host::default()),
+        |m| shown(m.host.calls(), m.donedata_at_final())
+    );
+    assert_eq!(drive("done_top_data, lent", &engine, &lent, events), driven);
 
     // One run, written out. `done`'s <donedata> pairs are read from the
     // machine's fields as it is entered, after its <onentry>; a new start and a
@@ -2306,12 +2687,13 @@ fn a_compiled_parent_starts_its_children_in_the_order_its_engine_does() {
     );
 }
 
-/// The two forms of a document with a `<parallel>` or a `<history>`
-/// (docs/adr/0168, stage 3), `Engine<$policy<$host>>` and `$machine<$host>`:
-/// told events with no data, keeping no time, and read for every active state
-/// besides their host calls.
+/// The three forms of a document with a `<parallel>` or a `<history>`
+/// (docs/adr/0168, stage 3), `Engine<$policy<$host>>`, `$machine<$host>` and
+/// `$run`, the run lent its host by each call (docs/adr/0235): told events
+/// with no data, keeping no time, and read for every active state besides
+/// their host calls.
 macro_rules! configured_forms {
-    ($policy:ident, $machine:ident, $host:ty) => {
+    ($policy:ident, $machine:ident, $run:ident, $host:ty) => {
         (
             form!(
                 Engine<$policy<$host>>,
@@ -2329,6 +2711,17 @@ macro_rules! configured_forms {
                 |_untimed| None,
                 |a| Some(a.get_active_states())
             ),
+            lent_form!(
+                $run,
+                $host,
+                lent!($run, $policy, <$host>::default()),
+                |m| m.host.calls().to_vec(),
+                |lent: &mut Lent<$run, $host>, event| lent
+                    .run
+                    .process_event_in(event, &mut lent.host),
+                |_untimed| None,
+                |a| Some(a.get_active_states())
+            ),
         )
     };
 }
@@ -2337,13 +2730,23 @@ macro_rules! configured_forms {
 fn compiled_regions_take_one_event_together_as_their_engine_does() {
     type Host = RecordingRegionsStepTogetherActions;
     type Policy = RegionsStepTogetherPolicy<Host>;
-    let (engine, compiled) =
-        configured_forms!(RegionsStepTogetherPolicy, RegionsStepTogetherMachine, Host);
+    let (engine, compiled, lent) = configured_forms!(
+        RegionsStepTogetherPolicy,
+        RegionsStepTogetherMachine,
+        RegionsStepTogetherRun,
+        Host
+    );
     let events = <Policy as StatePolicy>::EVENTS;
     let driven = drive("regions_step_together", &engine, &compiled, events);
     assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 9, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same
+    // configuration and makes the same calls.
+    assert_eq!(
+        drive("regions_step_together, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `step` in `left_a` and `right_a` takes a
     // transition in each region in one microstep: the two atomic states are
@@ -2390,9 +2793,10 @@ fn compiled_regions_take_one_event_together_as_their_engine_does() {
 fn a_compiled_region_and_a_transition_leaving_its_parallel_conflict_as_in_its_engine() {
     type Host = RecordingRegionPreemptsLeavingActions;
     type Policy = RegionPreemptsLeavingPolicy<Host>;
-    let (engine, compiled) = configured_forms!(
+    let (engine, compiled, lent) = configured_forms!(
         RegionPreemptsLeavingPolicy,
         RegionPreemptsLeavingMachine,
+        RegionPreemptsLeavingRun,
         Host
     );
     let events = <Policy as StatePolicy>::EVENTS;
@@ -2400,6 +2804,12 @@ fn a_compiled_region_and_a_transition_leaving_its_parallel_conflict_as_in_its_en
     assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 4, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same
+    // configuration and makes the same calls.
+    assert_eq!(
+        drive("region_preempts_leaving, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `split`: `left_a`'s own transition, selected
     // first, preempts `both`'s, which `right_a` reached. `quit`: `both`'s,
@@ -2441,14 +2851,24 @@ fn a_compiled_region_and_a_transition_leaving_its_parallel_conflict_as_in_its_en
 fn a_compiled_parallel_completes_as_its_engine_does() {
     type Host = RecordingParallelCompletesActions;
     type Policy = ParallelCompletesPolicy<Host>;
-    let (engine, compiled) =
-        configured_forms!(ParallelCompletesPolicy, ParallelCompletesMachine, Host);
+    let (engine, compiled, lent) = configured_forms!(
+        ParallelCompletesPolicy,
+        ParallelCompletesMachine,
+        ParallelCompletesRun,
+        Host
+    );
     let events = <Policy as StatePolicy>::EVENTS;
     let driven = drive("parallel_completes", &engine, &compiled, events);
     assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 5, "{driven:?}");
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same
+    // configuration and makes the same calls.
+    assert_eq!(
+        drive("parallel_completes, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. `finish_left` enters `left_done`, whose done
     // event `both` notes; `finish_right` enters `right_done`, which
@@ -2490,12 +2910,23 @@ fn a_compiled_parallel_completes_as_its_engine_does() {
 fn a_compiled_history_restores_what_it_recorded_as_its_engine_does() {
     type Host = RecordingHistoryRestoresActions;
     type Policy = HistoryRestoresPolicy<Host>;
-    let (engine, compiled) = configured_forms!(HistoryRestoresPolicy, HistoryRestoresMachine, Host);
+    let (engine, compiled, lent) = configured_forms!(
+        HistoryRestoresPolicy,
+        HistoryRestoresMachine,
+        HistoryRestoresRun,
+        Host
+    );
     let events = <Policy as StatePolicy>::EVENTS;
     let driven = drive("history_restores", &engine, &compiled, events);
     assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same
+    // configuration and makes the same calls.
+    assert_eq!(
+        drive("history_restores, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. Before `work` was exited, `resume_shallow` takes
     // its default transition. Each `pause` records the child of `work` that
@@ -2555,12 +2986,23 @@ fn a_compiled_history_restores_what_it_recorded_as_its_engine_does() {
 fn a_compiled_history_in_a_region_runs_its_default_as_its_engine_does() {
     type Host = RecordingHistoryInRegionActions;
     type Policy = HistoryInRegionPolicy<Host>;
-    let (engine, compiled) = configured_forms!(HistoryInRegionPolicy, HistoryInRegionMachine, Host);
+    let (engine, compiled, lent) = configured_forms!(
+        HistoryInRegionPolicy,
+        HistoryInRegionMachine,
+        HistoryInRegionRun,
+        Host
+    );
     let events = <Policy as StatePolicy>::EVENTS;
     let driven = drive("history_in_region", &engine, &compiled, events);
     assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
     assert!(driven.host_calls >= 3, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    // docs/adr/0235: the run lent its host by each call keeps the same
+    // configuration and makes the same calls.
+    assert_eq!(
+        drive("history_in_region, lent", &engine, &lent, events),
+        driven
+    );
 
     // One run, written out. With nothing recorded, `resume` takes the
     // default transition of `left_memory`, whose content runs after `left`'s

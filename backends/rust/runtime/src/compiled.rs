@@ -71,6 +71,11 @@
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
 //!
+//! The types a run keeps are its policy's own, and none of them depends on the
+//! host of the machine's `<sce:action>`s, so a machine whose policy holds
+//! [`LentHost`] in place of its host is stored apart from any host and is lent
+//! one by each call (docs/adr/0235).
+//!
 //! [`EngineState`]: crate::EngineState
 
 use core::time::Duration;
@@ -123,6 +128,17 @@ pub enum MachineForm {
     /// The machine's own transition body (docs/adr/0159).
     Compiled,
 }
+
+/// The host slot of a machine printed as its own transition body whose host is
+/// lent to each call (docs/adr/0235): the policy holds this, of no size, where
+/// a machine that owns its host holds the host, and each call of the machine
+/// is handed the host it reaches. The generator names such a machine
+/// `<Machine>Run`, and its type names no host, so a host that keeps many
+/// machines, each beside the parts its own host is made of, keeps them in a
+/// type that names no host either, and lends each call a host borrowed from
+/// those parts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LentHost;
 
 /// What the run of a machine printed as its own transition body keeps: the
 /// part of [`EngineState`] such a machine has, read by the

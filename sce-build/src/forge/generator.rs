@@ -7159,6 +7159,11 @@ pub struct RustEventPayload {
     /// child) is outside the compiled class, so no entry here writes a wire.
     /// `""` when no typed channel is active.
     pub compiled_lends: String,
+    /// The same entries on the run of a machine lent its host by each call
+    /// (docs/adr/0235): `process_<event>_with_in`, which takes the host too
+    /// and calls the printed body's `process_event_with_in`. Printed only for
+    /// such a machine; `""` when no typed channel is active.
+    pub compiled_lends_in: String,
     /// The `trace_event_data` override body (docs/adr/0156, D17): the data of
     /// the event being taken, of each event whose data the document's model
     /// gives a type, written in the saved form from the data every reader
@@ -7257,6 +7262,7 @@ pub fn build_rust_event_payload(
         lift: String::new(),
         admit: String::new(),
         compiled_lends: String::new(),
+        compiled_lends_in: String::new(),
         trace_data: String::new(),
         row_wire: String::new(),
         queued_lent: String::new(),
@@ -7331,6 +7337,11 @@ pub fn build_rust_event_payload(
     // docs/adr/0168, stage 2: the same lent entries on the machine printed as
     // its own transition body.
     let mut compiled_lends = String::new();
+    // docs/adr/0235: and on the run of a machine lent its host by each call,
+    // whose host is the interface the document's `<sce:action>`s are.
+    let mut compiled_lends_in = String::new();
+    let host_interface =
+        crate::forge::native_action::interface_name(crate::generator::Language::Rust, machine_name);
     // docs/adr/0124: the variants of `<Machine>EventData`, the arms that read
     // an owned payload as one, and whether any variant borrows.
     let mut data_variant_lines = String::new();
@@ -7709,6 +7720,14 @@ pub fn {lend}(&mut self, event_data: {lent_type}) {{\n        \
 self.process_event_with({machine_name}Event::{variant}, {data_enum}::{variant}(event_data));\n    \
 }}\n"
                 ));
+                compiled_lends_in.push_str(&format!(
+                "\n    /// `{event}` processed now with `event_data`, its data, and `actions`,\n    \
+/// the host, both lent for this call alone, as `{lend}` processes it on\n    \
+/// a machine that owns its host (docs/adr/0235).\n    \
+pub fn {lend}_in<L: {host_interface} + ?Sized>(&mut self, event_data: {lent_type}, actions: &mut L) {{\n        \
+self.process_event_with_in({machine_name}Event::{variant}, {data_enum}::{variant}(event_data), actions);\n    \
+}}\n"
+                ));
             }
         }
     }
@@ -7845,6 +7864,7 @@ matches!(payload, {})\n    }}\n",
         lift,
         admit,
         compiled_lends,
+        compiled_lends_in,
         trace_data,
         row_wire,
         queued_lent,

@@ -5741,6 +5741,16 @@ fn render_rust(
     // other is printed over its tables alone.
     let compiled = rust_compiled_machine(model, &model_lowered);
     model_lowered.into_artifact_coordinates();
+    // docs/adr/0235: a compiled machine whose host has an empty host (no child's
+    // host, seam or duty) is printed with its run apart from its host as well,
+    // which each call lends. A machine that invokes holds children typed by its
+    // host, and one that holds a map over the runs its opener lends carries
+    // their life, so both own their host as before.
+    let lent_form = compiled
+        .as_ref()
+        .is_some_and(|plan| !plan["invokes"].as_bool().unwrap_or(false))
+        && !native.empty_host_def.is_empty()
+        && open_lifetime.is_none();
     // docs/adr/0086, section 16.3: the class the machine is generated for, a
     // deployment's where one places it, which chooses where it keeps its
     // collections.
@@ -5790,6 +5800,7 @@ fn render_rust(
         // gives data, written from the data every reader reads.
         event_payload_trace_data => &payload.trace_data,
         event_payload_compiled_lends => &payload.compiled_lends,
+        event_payload_compiled_lends_in => &payload.compiled_lends_in,
         host_invoker_interface => &host_invoker_interface,
         host_invoke_request_checks => &host_invoke_request_checks,
         seam_call_sites => &seam_call_sites,
@@ -5799,6 +5810,8 @@ fn render_rust(
         native_actions_defs => &native.interface_def,
         native_actions_interface => &native.interface_name,
         native_actions_recording => &native.recording_def,
+        native_actions_empty_host => &native.empty_host_def,
+        lent_form => lent_form,
         policy_generics_decl => &policy_generics_decl,
         policy_generics_use => &policy_generics_use,
         static_datamodel => model.datamodel == crate::model::Datamodel::SceStatic,
