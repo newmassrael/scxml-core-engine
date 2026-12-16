@@ -280,10 +280,10 @@ static inline bool {{ snake_name }}_over_gathered(void *ctx, const sce_link_gath
         reading->frame = gathered->index;
 {% if events.blocks %}
         return {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
-            {% if events.deliver_refuses %}{{ snake_name }}_over_refused, {% endif %}reading, gathered->done, &reading->injected);
+            {{ snake_name ~ '_over_refused, ' if events.deliver_refuses else '' }}reading, gathered->done, &reading->injected);
 {% else %}
         reading->injected += {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
-            {% if events.deliver_refuses %}{{ snake_name }}_over_refused, {% endif %}reading);
+            {{ snake_name ~ '_over_refused, ' if events.deliver_refuses else '' }}reading);
         return true;
 {% endif %}
     }
