@@ -248,6 +248,12 @@ const DRIVEN: &[(&[&str], &str)] = &[
         &["stream_peer_server.scxml"],
         "a_machine_hands_its_host_the_fields_of_each_row.cpp",
     ),
+    // docs/adr/0233, D9 step 4: a deployment of two machines in one program,
+    // each sending to the other over the link both import.
+    (
+        &["link_events_talker.scxml"],
+        "the_machines_of_a_deployment_talk_over_their_links.cpp",
+    ),
 ];
 
 /// D1 and D2: every header the closure of a generated link machine reaches is
