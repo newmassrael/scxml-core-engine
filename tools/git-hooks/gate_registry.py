@@ -673,7 +673,11 @@ COST_MEASURED: dict[str, str] = {
 # landing came to judge the goldens of tests/forge/expected, with the run of
 # the action `regen-forge-goldens` in the landing queue's derive for its cost
 # and no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 52
+# 52 -> 53 on 2026-12-23, the same direction: `cpp-link-toolchains` arrived as
+# the lane that builds and runs the generated C++ link machines on the three
+# toolchains of docs/adr/0233 D3, with an estimate from its parts for its cost
+# and no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 53
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
