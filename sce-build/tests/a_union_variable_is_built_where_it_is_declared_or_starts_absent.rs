@@ -196,10 +196,10 @@ fn a_rust_machine_starts_a_union_variable_at_the_case_it_builds() {
     for line in [
         format!(
             "{}{UNION}::Circle(UnionVarsRadiusRecord {{ radius: ",
-            put_of("shape")
+            put_of("v_shape")
         ),
-        format!("{}{UNION}::Dot);", put_of("mark")),
-        format!("{}None);", put_of("last")),
+        format!("{}{UNION}::Dot);", put_of("v_mark")),
+        format!("{}None);", put_of("v_last")),
         format!("pub enum {UNION} {{"),
         // Lent to a host by reference, as a record that owns a buffer is.
         format!("pub fn shape(&self) -> &{UNION} {{"),

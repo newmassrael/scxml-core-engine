@@ -155,9 +155,9 @@ fn a_union_variable_is_written_where_its_case_is_proven_and_taken_whole() {
         &[
             &format!(
                 "{}{UNION}::Rect(StaticUnionRectRecord {{ width: ",
-                put_of("built")
+                put_of("v_built")
             ),
-            &format!("{}None);", put_of("kept")),
+            &format!("{}None);", put_of("v_kept")),
             "self.v_built.proven_rect_mut().width = ",
             "self.v_built.proven_rect().width",
             "self.v_kept = Some(ev.one.clone());",
