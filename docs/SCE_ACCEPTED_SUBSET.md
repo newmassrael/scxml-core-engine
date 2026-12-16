@@ -7645,8 +7645,9 @@ this list):
   `test_a_composed_text_is_read_as_a_value.c` under
   `backends/c/tests/integration/` drive them.
 
-- `swift`: the tree `tools/codegen/trees/swift-static-datamodel.toml`
-  declares commits the generated machines, and `AComposedPayloadIsReadAtAnyDepthTests.swift` and
+- `swift`: the build of the Swift test package writes the generated machines
+  the tree `tools/codegen/trees/swift-static-datamodel.toml` declares
+  (docs/adr/0097), and `AComposedPayloadIsReadAtAnyDepthTests.swift` and
   `AComposedValueIsSentByItsNameTests.swift` under
   `backends/swift/tests/Tests/StaticDatamodelTests/` drive them.
 
