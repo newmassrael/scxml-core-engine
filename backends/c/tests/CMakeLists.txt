@@ -6129,14 +6129,20 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # a map and takes the record at its key whole into a variable, on a thread of
     # a 128 KiB stack: each crossing between the record's unit type and the
     # machine's writes through a pointer to where the record is held and reads
-    # through a const pointer, never a record taken or returned by value.
+    # through a const pointer, never a record taken or returned by value. The map
+    # holds the record in the type its unit declares (docs/adr/0108, D6 item 4),
+    # whose header the machine's includes, so the schema the machine imports is
+    # generated once beside it, as a called algorithm's header is.
     sce_generate_static_integration_c_test(a_wide_record_crosses_into_a_map_where_it_is_held
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_wide_record_crosses_into_a_map_where_it_is_held/a_wide_record_crosses_into_a_map_where_it_is_held.scxml"
     )
+    sce_c_integration_generation(_WIDE_ENTRY
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_wide_record_crosses_into_a_map_where_it_is_held/wide_entry.scxml")
     add_executable(sce_c_integration_a_wide_record_crosses_into_a_map_where_it_is_held
         integration/test_a_wide_record_crosses_into_a_map_where_it_is_held.c
         ${INTEGRATION_C_TEST_a_wide_record_crosses_into_a_map_where_it_is_held_SOURCES}
+        ${_WIDE_ENTRY_HEADERS}
     )
     sce_c_link_runtime(sce_c_integration_a_wide_record_crosses_into_a_map_where_it_is_held EXCLUDES lua dom)
     # The thread the start and the step run on.
