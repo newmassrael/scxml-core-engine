@@ -120,3 +120,31 @@ fn the_sheet_peer_compiles_optimized_with_every_warning_an_error() {
         panic!("sheet_peer_sm.c compiles as sce_c_integration_static_scalars does:\n{said}");
     }
 }
+
+/// `link_events_gate` (`tests/forge/conformance/link_events`), the second
+/// machine of `sce_c_integration_a_slot_lent_on_reaches_a_second_machine`,
+/// compiles: the call of its duty `deliver` hands the host the view of the
+/// slot its request lends on as the one argument `const sce_lent_bytes_t *`
+/// its actions declare (docs/adr/0111, D7). Red if the call hands the view as
+/// a byte string, its pointer and its length (`c11_host_call_arguments`,
+/// `sce-build/src/forge/static_lowering.rs`).
+#[test]
+fn the_link_events_gate_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = compiler("the_link_events_gate_compiles_optimized_with_every_warning_an_error")
+    else {
+        return;
+    };
+    let fixtures = repo_root().join("tests/forge/conformance/link_events");
+    let out = generate(&fixtures.join("link_events_gate.scxml"), &fixtures, false);
+    if let Some(said) = refused(
+        &cc,
+        out.path(),
+        "link_events_gate_sm.c",
+        &["SCE_MAX_INBOX=8", "SCE_INBOX_ATOMIC_RMW_WIDTH=64"],
+    ) {
+        panic!(
+            "link_events_gate_sm.c compiles as \
+             sce_c_integration_a_slot_lent_on_reaches_a_second_machine does:\n{said}"
+        );
+    }
+}

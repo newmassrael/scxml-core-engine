@@ -734,8 +734,10 @@ fn c11_holds_a_lent_field_as_the_view_that_holds_its_slot() {
     );
     let call = line_holding(&c11, "sm->actions.deliver(");
     assert!(
-        call.contains("&(*sm->event_data.as.gate_request).body"),
-        "the call hands the host the address of the view: {call}"
+        call.contains(", &(*sm->event_data.as.gate_request).body);")
+            && !call.contains("sce_forge_bytes_view_t"),
+        "the call hands the host the address of the view, the one parameter its actions \
+         declare for it, and never the pointer and length of a byte string: {call}"
     );
     // The event's holds end with each holder: the queue's entry, the current
     // event, and an inbox that refuses the post.
@@ -792,8 +794,10 @@ fn c11_lends_a_row_s_byte_string_on_from_the_slot_of_its_frame() {
     );
     let call = line_holding(&c11, "sm->actions.forward(");
     assert!(
-        call.contains("link_events_lender_lent_on_carried_data_user_data(sm)"),
-        "the call hands the host the view of the frame's slot: {call}"
+        call.contains(", link_events_lender_lent_on_carried_data_user_data(sm));")
+            && !call.contains("sce_forge_bytes_view_t"),
+        "the call hands the host the view of the frame's slot, the one parameter its \
+         actions declare for it, and never the pointer and length of a byte string: {call}"
     );
 }
 

@@ -5038,37 +5038,32 @@ pub trait StaticTarget {
     /// right where a failing argument leaves before the call is made. A target
     /// whose failed argument is still a value computes every argument first and
     /// calls only when none failed; one that has to name the type it holds each
-    /// in meanwhile — C has no `auto` — reads `arg_types`, the declared type of
-    /// each argument. A target whose block is left by a statement the call can
-    /// hold — C's `return`, Python's `_ActionAbort` — answers that statement
+    /// in meanwhile — C has no `auto` — reads each argument's declared type
+    /// ([`HostArgument`]). A target whose block is left by a statement the call
+    /// can hold — C's `return`, Python's `_ActionAbort` — answers that statement
     /// with the exit written in its failure arm instead
     /// (`forge::native_action::refusal_is_expression`).
     fn receiving_host_call(
         &self,
         statement: &str,
         _callee: &str,
-        _args: &[String],
-        _arg_types: &[EntryType],
+        _args: &[HostArgument],
         failed: &str,
     ) -> String {
         self.receiving_call(statement, failed)
     }
     /// The host call `callee(args…)`, none of whose arguments can fail, given as
-    /// the finished `statement` and as the parts it was made of, `arg_types` the
-    /// declared type of each argument.
+    /// the finished `statement` and as the parts it was made of, each argument
+    /// with its declared type and whether it lends a byte string on
+    /// ([`HostArgument`]).
     ///
     /// The default is `statement` as it is, which is right where each argument is
-    /// one parameter of the host's method. C11 lends a byte string as two, its
+    /// one parameter of the host's method. C11 hands a byte string as two, its
     /// pointer and its length (`crate::forge::native_action`'s `params_for`),
     /// so a call that hands one holds each argument in a local first, a byte
-    /// string as its view, and hands the method the view's two parts.
-    fn host_call(
-        &self,
-        statement: &str,
-        _callee: &str,
-        _args: &[String],
-        _arg_types: &[EntryType],
-    ) -> String {
+    /// string as its view, and hands the method the view's two parts; a byte
+    /// string lent on is the one parameter that takes the view of its slot.
+    fn host_call(&self, statement: &str, _callee: &str, _args: &[HostArgument]) -> String {
         statement.to_string()
     }
     /// A condition that can fail: its value, or `false` once `failed` has run
@@ -20699,14 +20694,13 @@ impl StaticTarget for CppTarget {
         &self,
         _statement: &str,
         callee: &str,
-        args: &[String],
-        _arg_types: &[EntryType],
+        args: &[HostArgument],
         failed: &str,
     ) -> String {
         let locals: String = args
             .iter()
             .enumerate()
-            .map(|(i, arg)| format!("auto sce_arg{i} = {arg}; "))
+            .map(|(i, arg)| format!("auto sce_arg{i} = {}; ", arg.text))
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sce_arg{i}")).collect();
         format!(
@@ -22472,14 +22466,13 @@ impl StaticTarget for GoTarget<'_> {
         &self,
         _statement: &str,
         callee: &str,
-        args: &[String],
-        _arg_types: &[EntryType],
+        args: &[HostArgument],
         failed: &str,
     ) -> String {
         let locals: String = args
             .iter()
             .enumerate()
-            .map(|(i, arg)| format!("sceArg{i} := {arg}; "))
+            .map(|(i, arg)| format!("sceArg{i} := {}; ", arg.text))
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sceArg{i}")).collect();
         format!(
@@ -23877,8 +23870,7 @@ impl StaticTarget for PythonTarget {
         &self,
         statement: &str,
         _callee: &str,
-        _args: &[String],
-        _arg_types: &[EntryType],
+        _args: &[HostArgument],
         failed: &str,
     ) -> String {
         let raised = if failed.is_empty() {
@@ -29663,11 +29655,10 @@ impl StaticTarget for CTarget {
         &self,
         _statement: &str,
         callee: &str,
-        args: &[String],
-        arg_types: &[EntryType],
+        args: &[HostArgument],
         failed: &str,
     ) -> String {
-        let (locals, names) = c11_host_call_arguments(args, arg_types);
+        let (locals, names) = c11_host_call_arguments(args);
         format!(
             "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {locals}\
              if (sce_failure_.failed) {{ {failed} return; }} {callee}(sm->actions.user_data{names}); }}"
@@ -29675,21 +29666,17 @@ impl StaticTarget for CTarget {
     }
     // A call that hands a byte string holds its arguments first, as a call whose
     // arguments can fail does, and hands the member the view's pointer and length
-    // ([`c11_host_call_arguments`]); any other call is the statement as it is.
-    fn host_call(
-        &self,
-        statement: &str,
-        callee: &str,
-        args: &[String],
-        arg_types: &[EntryType],
-    ) -> String {
-        if !arg_types
+    // ([`c11_host_call_arguments`]); any other call is the statement as it is. A
+    // byte string lent on is no such argument: the member takes the view of its
+    // slot as the one parameter it is (docs/adr/0111, D7).
+    fn host_call(&self, statement: &str, callee: &str, args: &[HostArgument]) -> String {
+        if !args
             .iter()
-            .any(|ty| matches!(ty, EntryType::Scalar(SceType::Bytes)))
+            .any(|arg| !arg.lent && matches!(arg.ty, EntryType::Scalar(SceType::Bytes)))
         {
             return statement.to_string();
         }
-        let (locals, names) = c11_host_call_arguments(args, arg_types);
+        let (locals, names) = c11_host_call_arguments(args);
         format!("{{ {locals}{callee}(sm->actions.user_data{names}); }}")
     }
     // The head of the `if`: the verdict is `false` when the condition failed,
@@ -30852,30 +30839,38 @@ pub(crate) fn c11_optional_type(present: &str) -> Option<String> {
 /// element (docs/adr/0055, step 10), and a byte string in the view of it
 /// (`sce_forge_bytes_view_t`, [`crate::forge::expr::transpile_host_argument`]),
 /// handed as the view's pointer and length, the two parameters the member declares
-/// for it (`crate::forge::native_action`'s `params_for`). A local holds each
+/// for it (`crate::forge::native_action`'s `params_for`). A byte string lent on
+/// is held as the address of the view of its slot (`sce/lent_bytes.h`), the one
+/// parameter the member declares for it (docs/adr/0111, D7). A local holds each
 /// argument once, so an argument is computed once however many parameters it is.
-fn c11_host_call_arguments(args: &[String], arg_types: &[EntryType]) -> (String, String) {
+fn c11_host_call_arguments(args: &[HostArgument]) -> (String, String) {
     let mut locals = String::new();
     let mut handed = String::new();
-    for (i, (arg, ty)) in args.iter().zip(arg_types).enumerate() {
+    for (i, arg) in args.iter().enumerate() {
         let local = format!("sce_arg{i}");
-        let held = match ty {
-            EntryType::Scalar(SceType::Bytes) => {
-                handed.push_str(&format!(", {local}.data, {local}.len"));
-                "sce_forge_bytes_view_t".to_string()
-            }
-            EntryType::Scalar(scalar) => {
-                handed.push_str(&format!(", {local}"));
-                crate::forge::generator::c_type(scalar).to_string()
-            }
-            EntryType::Optional { .. } => {
-                handed.push_str(&format!(", {local}"));
-                crate::forge::generator::host_param_type(Language::C11, ty)
+        let held = if arg.lent {
+            handed.push_str(&format!(", {local}"));
+            format!("const {} *", crate::forge::generator::C11_LENT_BYTES_VIEW)
+        } else {
+            match &arg.ty {
+                EntryType::Scalar(SceType::Bytes) => {
+                    handed.push_str(&format!(", {local}.data, {local}.len"));
+                    "sce_forge_bytes_view_t".to_string()
+                }
+                EntryType::Scalar(scalar) => {
+                    handed.push_str(&format!(", {local}"));
+                    crate::forge::generator::c_type(scalar).to_string()
+                }
+                ty @ EntryType::Optional { .. } => {
+                    handed.push_str(&format!(", {local}"));
+                    crate::forge::generator::host_param_type(Language::C11, ty)
+                }
             }
         };
         locals.push_str(&format!(
-            "{} = {arg}; ",
-            crate::forge::generator::c_declaration(&held, &local)
+            "{} = {}; ",
+            crate::forge::generator::c_declaration(&held, &local),
+            arg.text
         ));
     }
     (locals, handed)
@@ -32211,20 +32206,19 @@ impl StaticTarget for SwiftTarget {
         &self,
         _statement: &str,
         callee: &str,
-        args: &[String],
-        arg_types: &[EntryType],
+        args: &[HostArgument],
         failed: &str,
     ) -> String {
         // Each local takes the type the host method declares for it, so a literal is
         // the integer the parameter is and not an `Int`.
         let locals: String = args
             .iter()
-            .zip(arg_types)
             .enumerate()
-            .map(|(i, (arg, ty))| {
+            .map(|(i, arg)| {
                 format!(
-                    "let sceArg{i}: {} = {arg}; ",
-                    crate::forge::generator::host_param_type(Language::Swift, ty)
+                    "let sceArg{i}: {} = {}; ",
+                    crate::forge::generator::host_param_type(Language::Swift, &arg.ty),
+                    arg.text
                 )
             })
             .collect();
@@ -32725,22 +32719,36 @@ pub(crate) fn held_variable(scope: &StaticScope, id: &str, lang: Language) -> Op
         .find_map(|(name, read)| (name == id).then_some(read))
 }
 
+/// One argument of a host call as a target writes the call
+/// ([`StaticTarget::host_call`], [`StaticTarget::receiving_host_call`]): its
+/// lowered text, the type the host's parameter declares it in, and whether it
+/// lends a byte string on (docs/adr/0111, D7), the view of the slot a pool lent
+/// its bytes in, which the parameter takes as it is in place of the bytes.
+#[derive(Debug, Clone)]
+pub struct HostArgument {
+    /// The argument as the target lowered it.
+    pub text: String,
+    /// The type the host's parameter declares it in.
+    pub ty: EntryType,
+    /// Whether it lends a byte string on, the view of its slot.
+    pub lent: bool,
+}
+
 /// `statement` — a host call none of whose arguments can fail — as `lang`'s
 /// target makes it ([`StaticTarget::host_call`]): the statement as it is, or, on
-/// C11 where an argument is a byte string, the call with its arguments held first
-/// and the byte string handed as its pointer and length. `callee` is the
-/// method's spelling at the receiver, and `args` each argument's lowered text with
-/// the type it is held in, as [`receive_static_statement`] takes them. `None`
-/// for a backend that does not lower the model.
+/// C11 where an argument is a byte string that is not lent on, the call with its
+/// arguments held first and the byte string handed as its pointer and length.
+/// `callee` is the method's spelling at the receiver, and `args` each argument
+/// ([`HostArgument`]), as [`receive_static_statement`] takes them. `None` for
+/// a backend that does not lower the model.
 pub(crate) fn host_call_statement(
     lang: Language,
     statement: &str,
     callee: &str,
-    args: &[(String, EntryType)],
+    args: &[HostArgument],
 ) -> Option<String> {
     let target = target_for(lang)?;
-    let (texts, types): (Vec<String>, Vec<EntryType>) = args.iter().cloned().unzip();
-    Some(target.host_call(statement, callee, &texts, &types))
+    Some(target.host_call(statement, callee, args))
 }
 
 /// `statement` — a host call whose arguments can fail — run where the failure
@@ -32749,21 +32757,20 @@ pub(crate) fn host_call_statement(
 /// expression that is `true` when it was, or, where
 /// [`crate::forge::native_action::refusal_is_expression`] says so, the
 /// statement with the block's exit written in it (docs/adr/0167, D4). `args`
-/// is each argument's lowered text with the type it is held in. `None` for a
-/// backend that does not lower the model.
+/// is each argument ([`HostArgument`]). `None` for a backend that does not
+/// lower the model.
 pub(crate) fn receive_static_statement(
     lang: Language,
     statement: &str,
     callee: &str,
-    args: &[(String, EntryType)],
+    args: &[HostArgument],
     machine: &str,
     raises_error: bool,
     construct: &str,
 ) -> Option<String> {
     let target = target_for(lang)?;
     let failed = argument_failure(lang, machine, raises_error, construct)?;
-    let (texts, types): (Vec<String>, Vec<EntryType>) = args.iter().cloned().unzip();
-    Some(target.receiving_host_call(statement, callee, &texts, &types, &failed))
+    Some(target.receiving_host_call(statement, callee, args, &failed))
 }
 
 /// What `lang`'s machine `machine` runs where an argument of `construct`, a

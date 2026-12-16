@@ -3403,16 +3403,24 @@ impl CallRendering<'_> {
                 params.push(HostParam::of(pname, lowered.ty));
             }
             // The signature keeps the first call site's; the types the arguments
-            // are held in while a failing one is received are this site's own.
-            let typed_args: Vec<(String, EntryType)> = call_args
+            // are held in while a failing one is received are this site's own,
+            // and so is whether each lends a byte string on (docs/adr/0111, D7).
+            let typed_args: Vec<crate::forge::static_lowering::HostArgument> = call_args
                 .iter()
-                .cloned()
-                .zip(params.iter().map(|p| p.ty.clone()))
+                .zip(&params)
+                .map(
+                    |(text, param)| crate::forge::static_lowering::HostArgument {
+                        text: text.clone(),
+                        ty: param.ty.clone(),
+                        lent: param.lent,
+                    },
+                )
                 .collect();
             self.sigs.entry(name.clone()).or_insert(params);
             let callee = format!("{}{}", receiver(lang), method_name(lang, &name));
             // Each argument is one parameter of the method on every target but
-            // C11, which hands a byte string as its pointer and its length.
+            // C11, which hands a byte string as its pointer and its length, and
+            // a byte string lent on as the view of its slot, one parameter.
             let stmt = crate::forge::static_lowering::host_call_statement(
                 lang,
                 &call(lang, &name, &call_args),
