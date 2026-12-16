@@ -1085,17 +1085,25 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # to be inside that step's outputs, or the removal refuses the whole result;
 # `a_regeneration_removes_what_it_no_longer_writes` holds the two lists together.
 #
-# NO `cache = true` YET, on any of them. A cached action runs isolated, twice and traced (RFC 0003
-# section 9), and a traced run of regen-forge-goldens, which builds and runs C11 drivers under
-# AddressSanitizer, fails until bx's trace turns leak detection off (the `trace-sanitizers` branch,
-# RFC 0003 section 9a): measured 2026-11-07, five of 1299 such runs failed only for being traced.
-# Turn it on per action once that bx is installed and `bx-fleet action learn` agrees with the inputs
-# below. Two actions need more first, because a cached action may not read what it writes and its
-# outputs are replaced whole: regen-runtime-rust runs a generator compiled from the tree it writes,
-# and a directory output that also holds hand-written files (the Go `*_test.go` beside the machines)
-# has to name the generated files instead.
+# CACHED (2026-12-16). Every action whose outputs hold only what its generator writes carries
+# `cache = true`: bx keys it by the digest of its declared inputs as they are before it runs, runs
+# it isolated (a copy that holds only those inputs, so a read outside them fails and names the file
+# rather than keying a stale hit) and keeps a result only after a confirming run apart (bx RFC 0003
+# sections 9 to 9d). The conditions this note used to wait for are met by the installed bx: a traced
+# run appends detect_leaks=0 to ASAN_OPTIONS and LSAN_OPTIONS (9a), so regen-forge-goldens's C11
+# drivers under AddressSanitizer no longer fail for being traced; and an action that reads what it
+# writes, as regen-runtime-rust runs a generator compiled from the tree it writes, is keyed by its
+# inputs before it runs (9d). Over-broad inputs only lower the hit rate; `bx --action <name> --learn`
+# tightens them.
+#
+# THREE ACTIONS ARE NOT CACHED YET: regen-kotlin-tests, regen-go-integration and
+# regen-python-integration. Restoring a cached result replaces everything its output patterns
+# cover and removes the files the run did not write, and the directory each of these names also
+# holds hand-written files (the Go `*_test.go` and `doc.go`, the Python tests and `__init__.py`,
+# Kotlin's `package-info.kt`). Their outputs have to name exactly what the generator writes first.
 [actions.regen-runtime-rust]
 run = 'scripts/regen_all_committed_trees.sh runtime-rust'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1197,6 +1205,7 @@ outputs = ["backends/rust/runtime/generated/**"]
 
 [actions.regen-runtime-kotlin]
 run = 'scripts/regen_all_committed_trees.sh runtime-kotlin'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1298,6 +1307,7 @@ outputs = ["backends/kotlin/runtime/src/commonMain/kotlin/generated/**"]
 
 [actions.regen-runtime-go]
 run = 'scripts/regen_all_committed_trees.sh runtime-go'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1399,6 +1409,7 @@ outputs = ["backends/go/runtime/generated/**"]
 
 [actions.regen-runtime-python]
 run = 'scripts/regen_all_committed_trees.sh runtime-python'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1500,6 +1511,7 @@ outputs = ["backends/python/runtime/sce_runtime/generated/**"]
 
 [actions.regen-runtime-swift]
 run = 'scripts/regen_all_committed_trees.sh runtime-swift'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1607,6 +1619,7 @@ outputs = ["backends/swift/runtime/Sources/SceRuntime/Generated/**"]
 # reads none of this output (ADR 0097, amendment of 2026-11-17, "The C11 engine's tree").
 [actions.regen-runtime-c]
 run = 'scripts/regen_all_committed_trees.sh runtime-c'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1712,6 +1725,7 @@ outputs = ["backends/c/runtime/include/sce/generated/**", "backends/c/runtime/se
 # output; the tree is a function of the generator's block, which that action reads already.
 [actions.regen-link-runtime]
 run = 'scripts/regen_all_committed_trees.sh link-runtime'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1817,6 +1831,7 @@ outputs = ["backends/rust/link-runtime/src/generated/**"]
 # Its seam documents are the crate's own (`documents`), which no other action reads.
 [actions.regen-seam-conformance]
 run = 'scripts/regen_all_committed_trees.sh seam-conformance'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2035,6 +2050,7 @@ outputs = [
 
 [actions.regen-kotlin-method-size]
 run = 'scripts/regen_all_committed_trees.sh kotlin-method-size'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2138,6 +2154,7 @@ outputs = ["backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize/**"]
 
 [actions.regen-go-w3c]
 run = 'scripts/regen_all_committed_trees.sh go-w3c'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2347,6 +2364,7 @@ outputs = ["backends/go/tests/integration/**"]
 
 [actions.regen-python-w3c]
 run = 'scripts/regen_all_committed_trees.sh python-w3c'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2555,6 +2573,7 @@ outputs = ["backends/python/tests/integration/**"]
 
 [actions.regen-go-round-trip]
 run = 'scripts/regen_all_committed_trees.sh go-round-trip'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2658,6 +2677,7 @@ outputs = ["backends/go/forge-runtime/round_trip/generated/**"]
 
 [actions.regen-mesh-rust]
 run = 'scripts/regen_all_committed_trees.sh mesh-rust'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2768,6 +2788,7 @@ outputs = [
 
 [actions.regen-mesh-cpp]
 run = 'scripts/regen_all_committed_trees.sh mesh-cpp'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2870,6 +2891,7 @@ outputs = ["sce/src/mesh/generated/**"]
 
 [actions.regen-mesh-kotlin]
 run = 'scripts/regen_all_committed_trees.sh mesh-kotlin'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -2975,6 +2997,7 @@ outputs = [
 
 [actions.regen-mesh-swift]
 run = 'scripts/regen_all_committed_trees.sh mesh-swift'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3077,6 +3100,7 @@ outputs = ["backends/swift/mesh/Sources/SceMesh/Generated/*"]
 
 [actions.regen-mesh-swift-wss]
 run = 'scripts/regen_all_committed_trees.sh mesh-swift-wss'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3179,6 +3203,7 @@ outputs = ["backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/*"]
 
 [actions.regen-specs]
 run = 'scripts/regen_all_committed_trees.sh specs'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3281,6 +3306,7 @@ outputs = ["sce-specs/src/*/generated/**"]
 
 [actions.regen-forge-goldens]
 run = 'scripts/regen_all_committed_trees.sh forge-goldens'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3409,6 +3435,7 @@ outputs = ["tests/forge/expected/*"]
 # fields would change.
 [actions.regen-embed-manifest]
 run = 'scripts/regen_all_committed_trees.sh embed-manifest'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3555,6 +3582,7 @@ outputs = [
 # written by hand and compiled into the generator, are in the generator's block of every action.
 [actions.regen-formal-models]
 run = 'scripts/regen_all_committed_trees.sh formal-models'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3730,6 +3758,7 @@ outputs = [
 # as well as written: the hold reads it.
 [actions.capture-cbor-pin]
 run = 'scripts/capture_cbor_pin.sh'
+cache = true
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -3856,6 +3885,7 @@ outputs = ["tests/forge/cbor_pin/captured.json"]
 # documents of tests/forge/resources, and nothing the generator builds.
 [actions.conformance-cases]
 run = 'python3 tests/forge/conformance/gen_cases.py'
+cache = true
 inputs = [
     "tests/forge/conformance/*.py",
     "tests/forge/conformance/fixtures.json",
@@ -3987,6 +4017,7 @@ derive_message = """chore: Regenerate the committed trees from their inputs
 # regenerated code.
 [actions.regen-mesh-https-corpora]
 run = 'env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through https::fresh_step_corpus'
+cache = true
 deps = ["regen-mesh-rust", "regen-runtime-rust"]
 inputs = [
     ".cargo/**",
