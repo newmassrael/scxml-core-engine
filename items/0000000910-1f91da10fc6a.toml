@@ -6,3 +6,9 @@ commit = "bfe530b359b9ea0278ef91f96d870bda09e50d84"
 base = "400493f60d4e2abf86b6172f321a5f381b2c9d4b"
 machine = "mf977c53d872e"
 at = 1797446634
+
+[return]
+reason = "derive-failed"
+detail = "the actions regen-runtime-rust regen-runtime-kotlin regen-runtime-go regen-runtime-python regen-runtime-swift regen-runtime-c regen-link-runtime regen-seam-conformance regen-kotlin-tests regen-kotlin-method-size regen-go-w3c regen-go-integration regen-python-w3c regen-python-integration regen-swift-tests regen-go-round-trip regen-mesh-rust regen-mesh-cpp regen-mesh-kotlin regen-mesh-swift regen-mesh-swift-wss regen-specs regen-forge-goldens regen-embed-manifest regen-formal-models conformance-cases regen-mesh-https-corpora: the judge ended with status 2"
+report = "mb2af4e1c456c:0000000910-1f91da10fc6a/attempt-1.log"
+at = 1797446854
