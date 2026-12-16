@@ -1628,27 +1628,24 @@ impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> BoundedIter<I, MA
 
 /// The entries of a chain placed by identity (docs/adr/0199, D7), in the order
 /// a codec writes them: the entry of each identity the chain knows that its
-/// parts place, in the order its document states the identities, then the
-/// entries the sender forwards unread.
-#[derive(Debug)]
-pub struct PlacedEntries<'s, T, const K: usize> {
-    known: core::array::IntoIter<Option<&'s T>, K>,
-    forwarded: core::slice::Iter<'s, T>,
+/// source places, in the order its document states the identities, then the
+/// entries the sender forwards unread. Each entry is an `E`, as the source
+/// presents it: a reference to the entry's parts where the parts place it, the
+/// consumer's own form where its value presents the chain (docs/adr/0232).
+#[derive(Debug, Clone)]
+pub struct PlacedWalk<E, F, const K: usize> {
+    known: core::array::IntoIter<Option<E>, K>,
+    forwarded: F,
 }
 
-impl<T, const K: usize> Clone for PlacedEntries<'_, T, K> {
-    fn clone(&self) -> Self {
-        Self {
-            known: self.known.clone(),
-            forwarded: self.forwarded.clone(),
-        }
-    }
-}
+/// [`PlacedWalk`] of a chain's parts, which place each entry as its parts and
+/// hold the forwarded ones in a slice of them.
+pub type PlacedEntries<'s, T, const K: usize> = PlacedWalk<&'s T, core::slice::Iter<'s, T>, K>;
 
-impl<'s, T, const K: usize> Iterator for PlacedEntries<'s, T, K> {
-    type Item = &'s T;
+impl<E, F: Iterator<Item = E>, const K: usize> Iterator for PlacedWalk<E, F, K> {
+    type Item = E;
 
-    fn next(&mut self) -> Option<&'s T> {
+    fn next(&mut self) -> Option<E> {
         match self.known.by_ref().flatten().next() {
             Some(entry) => Some(entry),
             None => self.forwarded.next(),
@@ -1656,17 +1653,31 @@ impl<'s, T, const K: usize> Iterator for PlacedEntries<'s, T, K> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len();
-        (left, Some(left))
+        let placed = self.placed();
+        let (least, most) = self.forwarded.size_hint();
+        (
+            placed.saturating_add(least),
+            most.and_then(|most| most.checked_add(placed)),
+        )
+    }
+}
+
+impl<E, F, const K: usize> PlacedWalk<E, F, K> {
+    /// The places still to walk that hold an entry.
+    fn placed(&self) -> usize {
+        self.known
+            .as_slice()
+            .iter()
+            .filter(|place| place.is_some())
+            .count()
     }
 }
 
 /// The entries left are the places still to walk that hold one and the
 /// forwarded entries still to walk, read from the walk's own state.
-impl<T, const K: usize> ExactSizeIterator for PlacedEntries<'_, T, K> {
+impl<E, F: ExactSizeIterator<Item = E>, const K: usize> ExactSizeIterator for PlacedWalk<E, F, K> {
     fn len(&self) -> usize {
-        let known = self.known.as_slice().iter().flatten().count();
-        known.saturating_add(self.forwarded.len())
+        self.placed().saturating_add(self.forwarded.len())
     }
 }
 
@@ -1681,6 +1692,28 @@ pub fn placed_entries<'s, T, const K: usize, const FORWARDED: usize, const MAX: 
     known: [Option<&'s T>; K],
     forwarded: &Bounded<crate::table::FrameSlice<'s, T>, FORWARDED>,
 ) -> BoundedIter<PlacedEntries<'s, T, K>, MAX> {
+    placed_walk(
+        known,
+        BoundedIter::<_, FORWARDED> {
+            iter: forwarded.inner().as_slice().iter(),
+        },
+    )
+}
+
+/// The entries of a chain placed by identity as any source presents them
+/// (docs/adr/0232): `known`, the entry of each identity the chain knows or
+/// none, in the order its document states them, then `forwarded`, a walk of at
+/// most `FORWARDED` entries. The build checks that a place for each of the
+/// `K` identities and `FORWARDED` more are within the chain's bound `MAX`, so
+/// the walk is inside its bounds whatever the source presents. The one walk a
+/// chain's parts ([`placed_entries`]) and a consumer's own value write.
+pub fn placed_walk<E, F, const K: usize, const FORWARDED: usize, const MAX: usize>(
+    known: [Option<E>; K],
+    forwarded: BoundedIter<F, FORWARDED>,
+) -> BoundedIter<PlacedWalk<E, F, K>, MAX>
+where
+    F: ExactSizeIterator<Item = E>,
+{
     const {
         assert!(
             MAX == usize::MAX || (K <= MAX && FORWARDED <= MAX - K),
@@ -1688,9 +1721,9 @@ pub fn placed_entries<'s, T, const K: usize, const FORWARDED: usize, const MAX: 
         )
     };
     BoundedIter {
-        iter: PlacedEntries {
+        iter: PlacedWalk {
             known: known.into_iter(),
-            forwarded: forwarded.inner().as_slice().iter(),
+            forwarded: forwarded.iter,
         },
     }
 }
@@ -2315,6 +2348,30 @@ mod tests {
         assert_eq!(none.len(), 0);
         assert!(none.clone().next().is_none());
         assert!(none.present::<0>().is_none());
+    }
+
+    /// docs/adr/0232: a chain placed by identity whose source presents its
+    /// entries by value walks as its parts do: the places in their order, an
+    /// empty place skipped, then the forwarded entries, counted once.
+    ///
+    /// Turns red where `PlacedWalk::next` reads the forwarded entries before
+    /// the places, or `PlacedWalk::size_hint` counts an empty place.
+    #[test]
+    fn a_chain_a_source_places_by_value_walks_as_its_parts_do() {
+        let forwarded = BoundedIter::<_, 2>::new([7u8, 8].into_iter()).unwrap();
+        let walk = placed_walk::<_, _, 3, 2, 5>([Some(3u8), None, Some(1)], forwarded);
+        assert_eq!(walk.len(), 4);
+        assert_eq!(walk.size_hint(), (4, Some(4)));
+        assert!(walk.clone().eq([3, 1, 7, 8]));
+        let mut walked = walk;
+        assert_eq!(walked.next(), Some(3));
+        assert_eq!(walked.len(), 3);
+        let none = placed_walk::<u8, _, 2, 2, 4>(
+            [None, None],
+            BoundedIter::<_, 2>::new([0u8; 0].into_iter()).unwrap(),
+        );
+        assert_eq!(none.len(), 0);
+        assert!(none.present::<1>().is_none());
     }
 
     #[test]
