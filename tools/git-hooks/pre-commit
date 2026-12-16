@@ -197,8 +197,25 @@ fi
 # that predates the stamp has no scripts/embed_manifest.py; the stage is
 # skipped there, as Stage 3 is without its gate.
 log_step "Stage 4/5 — embed manifest stamp (scripts/embed_manifest.py check --staged)"
+#
+# Where the landing queue derives the manifest (bx.toml `[land] derive` names
+# regen-embed-manifest, 2026-12-16), the author commits the header alone: the
+# integrator regenerates the manifest on the candidate and commits it, and the
+# push's `embed-manifest-stamp` gate judges that candidate before main moves.
+# Asked here, the stamp would make every author regenerate first, which is the
+# step the derive exists to remove.
 STAMP_TOOL="$REPO_ROOT/scripts/embed_manifest.py"
-if [[ -f "$STAMP_TOOL" ]]; then
+if python3 - "$REPO_ROOT/bx.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as f:
+    derive = tomllib.load(f).get("land", {}).get("derive", [])
+sys.exit(0 if "regen-embed-manifest" in derive else 1)
+PY
+then
+    printf 'pre-commit: the landing queue derives embed/MANIFEST.* (bx.toml [land] derive) — stage skipped.\n' >&2
+elif [[ -f "$STAMP_TOOL" ]]; then
     if ! python3 "$STAMP_TOOL" check --staged; then
         printf '\nERROR pre-commit: Stage 4 (embed manifest stamp) FAILED — commit aborted.\n  Regenerate with `bx --action regen-embed-manifest` and stage embed/MANIFEST.json and embed/MANIFEST.inputs.\n  Bypass with SKIP_PRECOMMIT=1 for genuine emergencies.\n' >&2
         exit 1
