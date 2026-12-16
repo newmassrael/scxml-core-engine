@@ -1536,9 +1536,11 @@ fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
             "the machine writes `{needle}`:\n{tag}"
         );
     }
+    // The functions that fill a buffer from a value stand declared beside the
+    // types they fill (`c_string_storage_def`); no argument is made by one.
     for absent in [
-        "sce_static_string_8_of(",
-        "sce_static_bytes_4_of(",
+        "= sce_static_string_8_of(",
+        "= sce_static_bytes_4_of(",
         "sce_arg_",
     ] {
         assert!(
@@ -1838,13 +1840,18 @@ fn the_rust_machine_builds_a_records_completion_field_by_field() {
 fn the_c11_machine_builds_a_records_completion_field_by_field() {
     let code = generated_c11_beside(&[], MAC_CALLER).expect("the C11 machine is written");
     for needle in [
-        "    MacTaggedPayload_t sce_result;\n",
+        // The answer is held in the machine's scratch, never in a local of the
+        // start (docs/adr/0175, D11).
+        "        struct { sce_static_string_64_t a0; mac_bytes_mac_message_t a1; \
+         MacTaggedPayload_t result; } start_sign;\n",
         "const bool sce_kept = mac_call_tag(sm->actions.mac(sm->actions.user_data), \
-         &sce_arg_0, &sce_arg_1, &sce_result, &sce_fault);",
-        "sce_record.outcome = sce_result.outcome;",
-        "sce_record.tag_len = sce_result.tag.len; memcpy(sce_record.tag, sce_result.tag.data, \
-         sce_result.tag.len < sizeof(sce_record.tag) ? sce_result.tag.len : \
-         sizeof(sce_record.tag));",
+         &sm->scratch.seam_calls.start_sign.a0, &sm->scratch.seam_calls.start_sign.a1, \
+         &(sm->scratch.seam_calls.start_sign.result), &sce_fault);",
+        "sce_record.outcome = sm->scratch.seam_calls.start_sign.result.outcome;",
+        "sce_record.tag_len = sm->scratch.seam_calls.start_sign.result.tag.len; \
+         memcpy(sce_record.tag, sm->scratch.seam_calls.start_sign.result.tag.data, \
+         sm->scratch.seam_calls.start_sign.result.tag.len < sizeof(sce_record.tag) ? \
+         sm->scratch.seam_calls.start_sign.result.tag.len : sizeof(sce_record.tag));",
         "deliver_seam_call_outcome(sm, \"done.invoke.sign\", \"sign\",",
     ] {
         assert!(
@@ -2461,21 +2468,26 @@ fn the_c11_machine_passes_a_value_that_may_be_absent_as_the_struct_it_is() {
     )
     .expect("the C11 machine is written");
     for needle in [
-        "    const sce_optional_uint32_t sce_arg_0 = ",
-        "    const uint16_t sce_arg_1 = ",
-        "    ReadingPayload_t sce_result;\n",
+        // The arguments and the answer are held in the machine's scratch, never
+        // in a local of the start (docs/adr/0175, D11).
+        "        struct { sce_optional_uint32_t a0; uint16_t a1; ReadingPayload_t result; } \
+         start_call;\n",
+        "    sm->scratch.seam_calls.start_call.a0 = sm->policy.v_ceiling;\n",
         "const bool sce_kept = meter_call_read(sm->actions.meter(sm->actions.user_data), \
-         sce_arg_0, sce_arg_1, &sce_result, &sce_fault);",
+         sm->scratch.seam_calls.start_call.a0, sm->scratch.seam_calls.start_call.a1, \
+         &(sm->scratch.seam_calls.start_call.result), &sce_fault);",
         "    sce_optional_int64_t at;\n",
         "    sce_optional_string_16_t unit;\n",
-        "sce_record.at = sce_result.at;",
-        "sce_result.unit.value.data[sizeof(sce_result.unit.value.data) - 1u] = '\\0'; \
-         sce_record.unit = sce_result.unit;",
-        "sce_record.count = sce_result.count;",
+        "sce_record.at = sm->scratch.seam_calls.start_call.result.at;",
+        "sm->scratch.seam_calls.start_call.result.unit.value.data[\
+         sizeof(sm->scratch.seam_calls.start_call.result.unit.value.data) - 1u] = '\\0'; \
+         sce_record.unit = sm->scratch.seam_calls.start_call.result.unit;",
+        "sce_record.count = sm->scratch.seam_calls.start_call.result.count;",
         "#include <sce/c/forge/wire.h>",
-        "{ const sce_optional_uint32_t sce_arg_0 = ",
-        "if (!meter_call_limit_to(sm->actions.meter(sm->actions.user_data), sce_arg_0, \
-         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+        "{ sm->scratch.seam_calls.act_meter_call_limit_to.a0 = sm->policy.v_ceiling; ",
+        "if (!meter_call_limit_to(sm->actions.meter(sm->actions.user_data), \
+         sm->scratch.seam_calls.act_meter_call_limit_to.a0, &sce_fault)) { \
+         raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(
             read.contains(needle),
@@ -2485,11 +2497,12 @@ fn the_c11_machine_passes_a_value_that_may_be_absent_as_the_struct_it_is() {
     let peek = generated_c11_beside(BESIDE_METER, &meter_caller("peek", LIMIT_ONLY, SEEN, ""))
         .expect("the C11 machine is written");
     for needle in [
-        "    sce_optional_uint32_t sce_result;\n",
+        "        struct { sce_optional_uint32_t a0; sce_optional_uint32_t result; } start_call;\n",
         "const bool sce_kept = meter_call_peek(sm->actions.meter(sm->actions.user_data), \
-         sce_arg_0, &sce_result, &sce_fault);",
+         sm->scratch.seam_calls.start_call.a0, &(sm->scratch.seam_calls.start_call.result), \
+         &sce_fault);",
         "    sce_optional_uint32_t result;\n",
-        "sce_record.result = sce_result;",
+        "sce_record.result = sm->scratch.seam_calls.start_call.result;",
     ] {
         assert!(
             peek.contains(needle),
@@ -2780,8 +2793,9 @@ fn the_rust_machine_copies_a_list_into_the_seams_type_and_lends_it() {
 
 /// The amendment for a value that may be absent: the C11 machine fills the
 /// struct the seam's header holds a list in from the list variable, element
-/// by element up to the count the variable holds, a text through the function
-/// that fills its buffer, and passes the struct by its address, an
+/// by element up to the count the variable holds, a text copied into its
+/// buffer up to its bound, where the machine's scratch holds the call's
+/// arguments (docs/adr/0175, D11), and passes the struct by its address, an
 /// invocation's as an action's. Red if the struct is passed by value, which
 /// the seam's function does not take, if the site copies the machine's own
 /// struct, whose members and bound are not the seam's, or if it reads past
@@ -2794,20 +2808,28 @@ fn the_c11_machine_fills_the_seams_list_from_its_variable_and_lends_it() {
     )
     .expect("the C11 machine is written");
     for needle in [
-        "    roster_uint32_list_8_t sce_arg_0 = { .len = 0u }; for (size_t sce_at_0 = 0u; \
-         sce_at_0 < sm->policy.v_ranks.len && sce_at_0 < 8u; ++sce_at_0) { \
-         sce_arg_0.items[sce_at_0] = sm->policy.v_ranks.data[sce_at_0]; \
-         sce_arg_0.len = sce_at_0 + 1u; }",
-        "    roster_string_16_list_4_t sce_arg_1 = { .len = 0u }; for (size_t sce_at_1 = 0u; \
-         sce_at_1 < sm->policy.v_known.len && sce_at_1 < 4u; ++sce_at_1) { \
-         sce_arg_1.items[sce_at_1] = sce_static_string_16_of(sm->policy.v_known.data[sce_at_1].data); \
-         sce_arg_1.len = sce_at_1 + 1u; }",
-        "    const uint16_t sce_arg_2 = ",
+        // Each list is filled where the machine's scratch holds the call's
+        // arguments, never made in a frame and copied (docs/adr/0175, D11).
+        "    memset(&(sm->scratch.seam_calls.start_call.a0), 0, \
+         sizeof(sm->scratch.seam_calls.start_call.a0)); for (size_t sce_item_0 = 0u; \
+         sce_item_0 < sm->policy.v_ranks.len && sce_item_0 < 8u; ++sce_item_0) { \
+         (sm->scratch.seam_calls.start_call.a0).items[sce_item_0] = \
+         sm->policy.v_ranks.data[sce_item_0]; \
+         (sm->scratch.seam_calls.start_call.a0).len = sce_item_0 + 1u; }",
+        "    memset(&(sm->scratch.seam_calls.start_call.a1), 0, \
+         sizeof(sm->scratch.seam_calls.start_call.a1)); for (size_t sce_item_1 = 0u; \
+         sce_item_1 < sm->policy.v_known.len && sce_item_1 < 4u; ++sce_item_1) { \
+         { const char *const sce_text_ = sm->policy.v_known.data[sce_item_1].data; ",
+        "    sm->scratch.seam_calls.start_call.a2 = sm->policy.v_slot;\n",
         "const bool sce_kept = roster_call_admit(sm->actions.roster(sm->actions.user_data), \
-         &sce_arg_0, &sce_arg_1, sce_arg_2, &sce_result, &sce_fault);",
-        "{ roster_string_16_list_4_t sce_arg_0 = { .len = 0u }; for (size_t sce_at_0 = 0u; ",
-        "if (!roster_call_post(sm->actions.roster(sm->actions.user_data), &sce_arg_0, \
-         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+         &sm->scratch.seam_calls.start_call.a0, &sm->scratch.seam_calls.start_call.a1, \
+         sm->scratch.seam_calls.start_call.a2, &(sm->scratch.seam_calls.start_call.result), \
+         &sce_fault);",
+        "{ memset(&(sm->scratch.seam_calls.act_roster_call_post.a0), 0, \
+         sizeof(sm->scratch.seam_calls.act_roster_call_post.a0)); for (size_t sce_item_0 = 0u; ",
+        "if (!roster_call_post(sm->actions.roster(sm->actions.user_data), \
+         &sm->scratch.seam_calls.act_roster_call_post.a0, &sce_fault)) { \
+         raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(
             code.contains(needle),

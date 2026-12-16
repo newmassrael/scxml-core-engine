@@ -5957,7 +5957,11 @@ fn each_lane_holds_a_list_of_texts_in_its_own_type() {
     for held in [
         "sce_static_string_4_list_3_t",
         "sce_static_string_4_t data[3];",
-        "sce_static_string_4_of(sce_forge_bounded_string(&sce_failure_, ",
+        // An appended text is held to its bound and written where the list
+        // holds its next element, never made in a frame and copied
+        // (docs/adr/0175, D11).
+        "{ const char *const sce_text_ = sce_forge_bounded_string(&sce_failure_, ",
+        "(sm->policy.v_names.data[sm->policy.v_names.len]).data[sce_at_] = sce_text_[sce_at_];",
         "sce_saved_read_string_bounded(item, element_what, (element).data, 4u, err)",
     ] {
         assert!(c.contains(held), "C11 holds `{held}`:\n{c}");
