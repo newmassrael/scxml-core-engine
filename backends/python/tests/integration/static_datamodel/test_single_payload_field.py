@@ -20,7 +20,7 @@ from sce_runtime.event_payload import FLOAT32_MAX, Single, TypedPayloadError, as
 
 def _machine():
     """The generated ``static_record_real32`` machine, started."""
-    module = importlib.import_module("integration.static_datamodel.static_record_real32_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_record_real32_sm")
     engine = module.create_engine()
     engine.initialize()
     return module, engine

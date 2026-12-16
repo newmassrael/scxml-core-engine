@@ -25,7 +25,7 @@ from sce_runtime import EventMetadata  # noqa: E402 -- path inserted above
 
 def _machine():
     """A machine whose transport keeps what it was handed."""
-    module = importlib.import_module("integration.static_datamodel.static_send_http_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_send_http_sm")
     engine = module.create_engine()
     posted: list = []
     engine.set_http_send_callback(lambda request: posted.append(request))

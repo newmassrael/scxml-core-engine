@@ -34,7 +34,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 def _started_parent():
     """The parent, started, with its children run and reported."""
-    module = importlib.import_module("integration.static_datamodel.static_invoke_params_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_invoke_params_sm")
     engine = module.create_engine()
     engine.initialize()
     return module, engine

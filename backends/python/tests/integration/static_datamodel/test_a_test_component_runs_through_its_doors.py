@@ -4,8 +4,8 @@
 slice 6), run end to end by the profile's runtime,
 ``sce_runtime.testprofile.TestCaseRun``. The machines are the statecharts
 sce-codegen writes from the fixtures under
-``sce-build/tests/fixtures/test_profile/runtime/`` into a module each beside
-this file, and the records and templates they name into modules of their own
+``sce-build/tests/fixtures/test_profile/runtime/`` into a module each in
+``generated/`` beside this file, and the records and templates they name into modules of their own
 beside them (regen: ``scripts/materialize.sh python-static-datamodel``; the modules
 are not committed), driven only through the doors of §12.3; the
 configuration, the factory of machines and the system adapter are written
@@ -33,7 +33,7 @@ sys.path.insert(0, str(_HERE.parents[1]))
 sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
-from integration.static_datamodel import (  # noqa: E402 -- path inserted above
+from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     answerer_sm,
     asker_sm,
     coordinator_sm,

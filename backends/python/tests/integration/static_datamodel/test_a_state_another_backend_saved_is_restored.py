@@ -67,7 +67,7 @@ def _machine_of(name: str, machines=_MACHINES) -> str:
 def _restored_and_saved_again(stem: str, text: str) -> str:
     """The text a machine of `stem` saves after it restored `text`, at the moment it
     was restored at."""
-    module = importlib.import_module(f"integration.static_datamodel.{stem}_sm")
+    module = importlib.import_module(f"integration.static_datamodel.generated.{stem}_sm")
     engine = module.restore(saved_state_from_json(text), wall_now_ms=_SAVED_AT_MS)
     return module.save_at(engine, _SAVED_AT_MS).to_json()
 

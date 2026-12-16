@@ -39,7 +39,7 @@ from sce_runtime import StateRefusal, saved_state_from_json  # noqa: E402 -- pat
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
-_STATIC_INVOKE = importlib.import_module("integration.static_datamodel.static_invoke_sm")
+_STATIC_INVOKE = importlib.import_module("integration.static_datamodel.generated.static_invoke_sm")
 
 
 def _shared(format1: bool = False) -> str:

@@ -78,7 +78,7 @@ def test_a_traced_static_run_says_its_data() -> None:
     twice, of another step or not at all, an argument is told in another form,
     or the host the machine calls in place of its own does not hand a call on."""
     host = _HandedHost()
-    module = importlib.import_module("integration.static_datamodel.static_host_call_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_host_call_sm")
     engine = module.create_engine(host)
     trace = RunTrace()
     engine.set_trace_port(trace.push)

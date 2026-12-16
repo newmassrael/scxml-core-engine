@@ -13,9 +13,10 @@ each an external event with its payload and what the machine must hold after it
 runs to quiescence: its current state and any of its published variables.
 
 The machines are the ones ``scripts/materialize.sh python-static-datamodel`` generates,
-into this directory and out of version control, with the algorithms they call as
-modules beside them: the directory is a package, and a machine is imported as
-one of its members so that its ``from . import <algorithm>`` resolves. Those
+into ``generated/`` beside this file and out of version control, with the
+algorithms they call as modules beside them: that directory is a package, and a
+machine is imported as one of its members so that its
+``from . import <algorithm>`` resolves. Those
 with no scenario here are generated for their effect: a machine nobody built is
 a machine nobody type-checked.
 
@@ -423,7 +424,7 @@ def replay(
     steps = scenario["steps"]
     assert steps, f"scenario {name} has no steps, which judges nothing"
     module = importlib.import_module(
-        f"integration.static_datamodel.{_machine_stem(machine or scenario['machine'])}_sm"
+        f"integration.static_datamodel.generated.{_machine_stem(machine or scenario['machine'])}_sm"
     )
     # A machine with `<sce:action>`s is built with the host that performs them, and
     # the generated engine says so by taking it: that host is the one that records.
@@ -691,7 +692,7 @@ def test_the_payload_of_an_event_is_carried_on_as_params() -> None:
 # every engine -- the Interpreter fails the expression that reads the field,
 # where a generated machine does not run the block at all -- so it is stated here.
 def test_a_delivery_without_the_payload_sends_nothing() -> None:
-    module = importlib.import_module("integration.static_datamodel.static_payload_relay_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_payload_relay_sm")
     engine = module.create_engine()
     engine.initialize()
     policy = engine.policy
@@ -832,7 +833,7 @@ def test_a_record_holds_a_bytes_field_within_the_bound_its_schema_declares() -> 
 # A record is a frozen dataclass of immutable `bytes`, so what a host is handed is the
 # value itself and cannot be written into, and two records of the same bytes are equal.
 def test_a_record_of_the_same_bytes_is_equal_and_cannot_be_written_into() -> None:
-    module = importlib.import_module("integration.static_datamodel.static_record_bytes_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_record_bytes_sm")
     engine = module.create_engine()
     engine.initialize()
     last = getattr(engine.policy, module.SCE_HOST_NAMES["readers"]["last"])()
@@ -854,7 +855,7 @@ def test_the_payload_of_an_event_carries_bytes_held_within_their_bounds() -> Non
 # A Python `bytes` cannot be written into, so the machine may keep the very object a
 # host raised the event with: the host has no way to change what the machine read.
 def test_a_host_cannot_change_the_bytes_an_event_it_raised_carried() -> None:
-    module = importlib.import_module("integration.static_datamodel.static_payload_bytes_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_payload_bytes_sm")
     engine = module.create_engine()
     engine.initialize()
     carried = b"wxyz"

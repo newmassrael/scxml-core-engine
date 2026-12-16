@@ -32,7 +32,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 from sce_runtime import SavedInvokes, saved_state_from_json  # noqa: E402 -- path inserted above
 
 _SAVED_AT_MS = 1_700_000_000_000
-_HYBRID = importlib.import_module("integration.static_datamodel.static_invoke_hybrid_saved_sm")
+_HYBRID = importlib.import_module("integration.static_datamodel.generated.static_invoke_hybrid_saved_sm")
 
 
 def _started():

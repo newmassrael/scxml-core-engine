@@ -688,7 +688,7 @@ def _drive_until_quiet(engine: Engine) -> None:
 def _ending_order_started() -> Tuple[Engine, _EndingOrderHost]:
     """The fixture's root, built under `_ORDER_ROOT` with the clock served, and
     driven until `worker` has started the clock."""
-    module = importlib.import_module("integration.static_datamodel.static_invoke_ending_order_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_invoke_ending_order_sm")
     host = _EndingOrderHost()
     engine = module.create_engine(host, session_id=_ORDER_ROOT)
     host.engine = engine

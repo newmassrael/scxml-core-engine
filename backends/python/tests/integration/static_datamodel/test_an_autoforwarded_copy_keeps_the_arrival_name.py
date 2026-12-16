@@ -57,7 +57,7 @@ class _InertChild(Invoke):
 def _forwarded(*names: str) -> list[str]:
     """The names the machine asks its policy to forward when each of ``names``
     is delivered to it by name, in turn."""
-    module = importlib.import_module("integration.static_datamodel.static_event_wildcard_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_event_wildcard_sm")
     engine = module.create_engine()
     engine.initialize()
     forwarded: list[str] = []

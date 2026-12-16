@@ -49,7 +49,7 @@ from sce_runtime import (  # noqa: E402 -- path inserted above
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
-_TREE = importlib.import_module("integration.static_datamodel.static_invoke_tree_sm")
+_TREE = importlib.import_module("integration.static_datamodel.generated.static_invoke_tree_sm")
 
 # The session id the shared fixtures give their root.
 _ROOT = "fixture-root"
