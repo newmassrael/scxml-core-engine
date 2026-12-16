@@ -112,6 +112,16 @@ static bool sce_scenario_bytes_put_byte(char *out, size_t cap, size_t *n, const 
            sce_scenario_bytes_put(out, cap, n, (char)(0x80u | (byte & 0x3Fu)));
 }
 
+// The byte `byte` written at `out[*n]` as `sce_scenario_bytes_put_byte` writes the byte its digits
+// spell, an escape in lowercase digits: what a driver writes of a byte string a machine handed its
+// host, so a step's `host_calls` and what the host heard are one spelling of the same bytes. False
+// when it does not fit in `cap` bytes with the terminator.
+static inline bool sce_scenario_bytes_put_value(char *out, size_t cap, size_t *n, unsigned char byte) {
+    static const char digits[] = "0123456789abcdef";
+    const char pair[2] = {digits[byte >> 4u], digits[byte & 0x0Fu]};
+    return sce_scenario_bytes_put_byte(out, cap, n, pair);
+}
+
 // `from` copied into `out` (`cap` bytes, the terminator included), every byte string in it written
 // as the JSON text of its bytes (`sce_scenario_bytes_put_byte`). NULL when the copy is whole, and
 // otherwise what went wrong: a byte string whose digits are not two a byte, which the vocabulary

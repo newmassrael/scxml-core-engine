@@ -3774,13 +3774,13 @@ STATIC_SCENARIO_CORE_DEPLOYED(static_deployment, deployment_states, deployment_v
 // installed here only records, so it says it simulates, and the machine is started through the
 // entry that names a simulated host on a clock the scenario owns, once the scenario's `deployment`
 // is read. What it heard is written as the compact JSON a scenario's `host_calls` states, a frame
-// as the text of its bytes, each byte the `\u00XX` escape of its character, and handed back through
-// the same `host_call_heard`.
+// as the text of its bytes as a JSON writer writes them, the spelling the replay reads the
+// scenario's `{"hex": ...}` into (`sce_scenario_bytes_put_value`, scenario_bytes.h), and handed
+// back through the same `host_call_heard`.
 static static_deployed_frames_deployment_t frames_values;
 
 static void frames_hears_tx_frame(void *user_data, const uint8_t *frame, size_t frame_len) {
     (void)user_data;
-    static const char digits[] = "0123456789abcdef";
     static const char head[] = "{\"action\":\"txFrame\",\"args\":[\"";
 
     /* The machine holds the frame as a bytes[8], so no frame it hands is longer. */
@@ -3794,12 +3794,8 @@ static void frames_hears_tx_frame(void *user_data, const uint8_t *frame, size_t 
     size_t at = sizeof(head) - 1u;
     memcpy(call, head, at);
     for (size_t i = 0; i < frame_len; ++i) {
-        call[at++] = '\\';
-        call[at++] = 'u';
-        call[at++] = '0';
-        call[at++] = '0';
-        call[at++] = digits[frame[i] >> 4];
-        call[at++] = digits[frame[i] & 0x0Fu];
+        /* At most six characters a byte, which the buffer holds for each of FRAME_CAP. */
+        (void)sce_scenario_bytes_put_value(call, sizeof(call), &at, frame[i]);
     }
     memcpy(call + at, "\"]}", 4u);
     host_hears(call);
