@@ -1,0 +1,244 @@
+name: CBOR Pin
+
+# Every backend's CBOR encode still writes the bytes the pin holds
+# (docs/adr/0101, Landing order step 0 and section 8.3): the gate `cbor-pin`,
+# which runs scripts/capture_cbor_pin.sh over the seven backends (Rust, C++,
+# C11, Go, Kotlin, Python, Swift) and fails when a driver fails, when a pinned
+# byte moved, or when the run wrote tests/forge/cbor_pin/captured.json, which
+# it does only for a case cases.json states and nobody pinned
+# (scripts/gates/cbor-pin.sh).
+#
+# Until 2026-12-16 the landing queue ran the same script as the bx action
+# `capture-cbor-pin` in its derive, 14 and 32 minutes measured that day, on
+# every candidate whose change reached it. That action is a check and never a
+# derivation (it rewrites no pinned case), so it left the derive
+# (docs/adr/0097, the amendment of 2026-12-16) and is judged here after
+# landing, as every `ci_only` gate is. The action stays where an author who
+# adds a case runs it to write the pin.
+#
+# The job installs nothing: the gate runs in the host image
+# (tools/ci-images/host/Containerfile, docs/adr/0145), which pins the C and
+# C++ compilers, Go, the JDK, Python and Swift; Rust is the release
+# rust-toolchain.toml pins, mounted into the image.
+#
+# ## Duration
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own yet. The action took 14 and 32 minutes on a build
+# machine, and a hosted runner has four cores and builds the generator, the
+# Rust conformance crate, the Kotlin driver and a Swift release package from a
+# cold cache, so the row reads a 45.0 min median until the lane has 25 runs of
+# its own. That is above a 17.6 min median gap between pushes to `main`, so
+# `cancel-in-progress: false` keeps the run in flight, as on every lane.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      # The action's inputs in bx.toml (`[actions.capture-cbor-pin]`), one for one, so the lane starts
+      # on every change the pin can move with. First the generator's block, which every action that
+      # runs the generator names:
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'backends/rust/*/Cargo.toml'
+      - 'sce-build-wasm/Cargo.toml'
+      - 'sce-revision/Cargo.toml'
+      - 'sce-specs/Cargo.toml'
+      - 'sce-ttcn3-validator/Cargo.toml'
+      - 'sce-build/**'
+      - 'tools/codegen/**'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'kind-examples/**'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/AtMostOnceService.tla'
+      - 'docs/formal/CausalGroup.tla'
+      - 'docs/formal/CausalLayer.cfg'
+      - 'docs/formal/CausalLayer.tla'
+      - 'docs/formal/CausalLayer_live.cfg'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/CheckpointService.tla'
+      - 'docs/formal/CheckpointWrite.cfg'
+      - 'docs/formal/CheckpointWrite.tla'
+      - 'docs/formal/CheckpointWrite_live.cfg'
+      - 'docs/formal/CheckpointWrite_two_requests.cfg'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/DurableReceipt.cfg'
+      - 'docs/formal/DurableReceipt.tla'
+      - 'docs/formal/DurableReceipt_live.cfg'
+      - 'docs/formal/DurableReceipt_window.cfg'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/EventJournal.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/OpenInstances.tla'
+      - 'docs/formal/OrderService.tla'
+      - 'docs/formal/OrderingBuffer.cfg'
+      - 'docs/formal/OrderingBuffer.tla'
+      - 'docs/formal/OrderingBuffer_durable.cfg'
+      - 'docs/formal/OrderingBuffer_live.cfg'
+      - 'docs/formal/OrderingBuffer_live_durable.cfg'
+      - 'docs/formal/ReceiptService.tla'
+      - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
+      - 'sce/include/*.h'
+      - 'sce/include/actions/**'
+      - 'sce/include/backends/**'
+      - 'sce/include/common/**'
+      - 'sce/include/core/**'
+      - 'sce/include/dispatchers/**'
+      - 'sce/include/events/**'
+      - 'sce/include/factory/**'
+      - 'sce/include/host/**'
+      - 'sce/include/mesh/**'
+      - 'sce/include/model/**'
+      - 'sce/include/parsing/**'
+      - 'sce/include/runtime/**'
+      - 'sce/include/saved/**'
+      - 'sce/include/scripting/**'
+      - 'sce/include/static/**'
+      - 'sce/include/test/**'
+      - 'sce/include/wrappers/**'
+      - 'sce/src/parsing/scxml_content_model.json'
+      - 'backends/c/forge-runtime/include/**'
+      - 'backends/rust/runtime/src/**'
+      - 'backends/rust/view-reference/src/**'
+      - 'backends/rust/tensor-graph-reference/src/**'
+      - 'backends/python/runtime/pyproject.toml'
+      - 'backends/python/runtime/sce_runtime/*.py'
+      - 'backends/python/runtime/sce_runtime/scripting/**'
+      - 'backends/python/runtime/sce_runtime/testprofile/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/harness/**'
+      - 'backends/go/tests/go.sum'
+      - 'backends/python/tests/conftest.py'
+      - 'backends/kotlin/test-harness/src/main/**'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'tests/fixtures/**'
+      - 'tests/forge/resources/**'
+      - 'tests/mesh/**'
+      - 'scripts/lib/**'
+      # The pin's own files, the conformance documents it pins, and the script that captures it:
+      - 'tests/forge/conformance/**'
+      - 'tests/forge/cbor_pin/**'
+      - 'scripts/capture_cbor_pin.sh'
+      # What the seven drivers build against: the Gradle build of the Kotlin driver, the hand-written
+      # C runtime headers, each backend's forge runtime, the Rust conformance crate and the crates it
+      # depends on:
+      - 'scripts/gradlew-on-ci-jdk.sh'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradle/**'
+      - 'backends/c/runtime/include/sce/*.h'
+      - 'backends/c/runtime/include/sce/test/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'backends/go/forge-runtime/go.mod'
+      - 'backends/go/forge-runtime/*/*.go'
+      - 'backends/kotlin/forge-runtime/**'
+      - 'backends/python/forge-runtime/**'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/rust/forge-conformance/**'
+      - 'backends/rust/link-runtime/src/*.rs'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'backends/swift/forge-runtime/**'
+      # The gate, the runner and the library it runs through, this file, the Rust release mounted
+      # into the image, the image, and the action that signs the job in to the registry it is pulled
+      # from.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/cbor-pin.sh'
+      - '.github/workflows/cbor-pin.yml'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  workflow_dispatch:
+
+# `false`, as on every lane (ci_supersession_policy.rs): the run in flight is
+# kept and one waiting run holds the newest commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cbor-pin:
+    name: every backend's CBOR encode writes the pinned bytes
+    runs-on: ubuntu-24.04
+    # Twice the stand-in median above ("Duration"), the rule for a job of 20
+    # minutes or more; re-derive it from the lane's own runs.
+    timeout-minutes: 90
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # The pinned release, mounted read-only into the image (`gate_in_container`
+    # in scripts/gate): the image carries no Rust of its own.
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    # The image's cargo keeps a home of its own, whose registry download the
+    # step after restores.
+    - name: Compile through the shared compile cache
+      id: compile-cache
+      uses: ./.github/actions/compile-cache
+      with:
+        registry: false
+
+    - name: Cache the image's cargo registry download
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cache/sce-gate-containers/cbor-pin/cargo/registry/index
+          ~/.cache/sce-gate-containers/cbor-pin/cargo/registry/cache
+          ~/.cache/sce-gate-containers/cbor-pin/cargo/git/db
+        key: host-image-cargo-registry-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+
+    # The image's Gradle home, which the Kotlin driver's Gradle run fills.
+    - name: Cache Gradle
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cache/sce-gate-containers/cbor-pin/home/.gradle/caches
+          ~/.cache/sce-gate-containers/cbor-pin/home/.gradle/wrapper
+        key: ${{ runner.os }}-gradle-cbor-pin-${{ hashFiles('**/*.gradle.kts', '**/gradle-wrapper.properties') }}
+        restore-keys: |
+          ${{ runner.os }}-gradle-cbor-pin-
+          ${{ runner.os }}-gradle-
+
+    # The registry's credentials, so the runner pulls the gate's image by the
+    # digest of its build context and a run on main pushes one it built
+    # (.github/actions/gate-image).
+    - name: Pull the gate's image
+      uses: ./.github/actions/gate-image
+
+    # Delegates to the gate runner rather than restating the capture, which
+    # also builds the generator through the `codegen-build` dependency the
+    # registry records.
+    - name: scripts/gate cbor-pin
+      run: scripts/gate cbor-pin
+
+    # What the compile cache answered of this job, and what it could not
+    # (.github/actions/compile-cache).
+    - name: Report what the compile cache answered
+      if: always() && steps.compile-cache.outcome == 'success'
+      run: sccache --show-stats

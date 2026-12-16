@@ -280,6 +280,13 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // few minutes above 8.5; both are far under the 17.6-minute push gap, so no plausible correction
     // changes the classification. Replace it after 25 runs of its own and delete this paragraph.
     ("c11-mcu.yml", 8.5, 0, 0, 0),
+    // STAND-IN, 2026-12-16, for a lane of no history: it runs the CBOR pin's capture over the seven
+    // backends, which took 14 and 32 minutes on a build machine as the bx action `capture-cbor-pin`,
+    // beside which a hosted runner with four cores builds the generator, the Rust conformance crate,
+    // the Kotlin driver and a Swift release package from a cold cache, so the median is put at 45 and
+    // above the gap. The lane states the figure in its own workflow, as a long lane must. Replace it
+    // after 25 runs of its own and delete this paragraph.
+    ("cbor-pin.yml", 45.0, 0, 0, 0),
     ("clang-format-check.yml", 0.8, 0, 25, 0),
     ("clippy-check.yml", 7.7, 0, 22, 1),
     // ⚠ STAND-IN, borrowed 2026-10-27 for a lane of no history: it configures a scratch tree of the

@@ -735,7 +735,7 @@ version_args = ["version"]
 install = "COSIGN_ROOT={prefix} bash scripts/install_cosign.sh"
 install_inputs = ["scripts/install_cosign.sh"]
 prefix_file = "bin/cosign"
-needed_by = ["authoring-core", "c11-mcu", "clang-format", "codec-no-alloc", "cpp-interface-standard", "cpp-suite", "cpp-suite-wasm", "cpp-thread-safe", "cpp-thread-safe-suites", "drift-suites", "ecma262-lowered-cpp", "ecma262-lowered-swift", "embed-manifest-failfast", "embed-vendor", "example-codegen", "forge-c11", "forge-cpp", "forge-go", "forge-kotlin", "forge-python", "forge-rust", "forge-swift", "formal-isolation", "formal-models", "formal-parse", "formal-proofs", "formal-seams", "formal-symbolic", "formal-theorems", "formal-traces", "generated-diff", "genmc-queue", "install-consumer", "mutation-rounds", "mutation-swift", "regen-reproduces", "release", "swift-backend", "targets", "tree-hygiene", "visualizer-layout", "visualizer-wasm", "w3c-c11", "w3c-cpp", "w3c-go", "w3c-kotlin", "w3c-python", "w3c-python-bindings", "w3c-rust", "w3c-swift", "w3c-wasm", "wasm32-scenarios", "workspace-ignored", "workspace-tests"]
+needed_by = ["authoring-core", "c11-mcu", "cbor-pin", "clang-format", "codec-no-alloc", "cpp-interface-standard", "cpp-suite", "cpp-suite-wasm", "cpp-thread-safe", "cpp-thread-safe-suites", "drift-suites", "ecma262-lowered-cpp", "ecma262-lowered-swift", "embed-manifest-failfast", "embed-vendor", "example-codegen", "forge-c11", "forge-cpp", "forge-go", "forge-kotlin", "forge-python", "forge-rust", "forge-swift", "formal-isolation", "formal-models", "formal-parse", "formal-proofs", "formal-seams", "formal-symbolic", "formal-theorems", "formal-traces", "generated-diff", "genmc-queue", "install-consumer", "mutation-rounds", "mutation-swift", "regen-reproduces", "release", "swift-backend", "targets", "tree-hygiene", "visualizer-layout", "visualizer-wasm", "w3c-c11", "w3c-cpp", "w3c-go", "w3c-kotlin", "w3c-python", "w3c-python-bindings", "w3c-rust", "w3c-swift", "w3c-wasm", "wasm32-scenarios", "workspace-ignored", "workspace-tests"]
 
 # Headless Chrome, pinned as a Chrome for Testing release (`scripts/install_chrome.sh`, which says
 # why and how it is checked). `prefix_link` makes the unpacked archive the store entry, because the
@@ -3823,7 +3823,9 @@ outputs = [
 # case that file already pins is held instead, and a capture whose bytes for it moved on any backend
 # fails and writes nothing (scripts/capture_cbor_pin.sh says how). So its first run writes the pin
 # and every later run checks it, and `bx --actions`, which runs every declared action, checks the pin
-# beside regenerating the trees: a regeneration that moves a pinned byte fails there, not later.
+# beside regenerating the trees: a regeneration that moves a pinned byte fails there, not later. The
+# landing queue does not derive it (`[land]` below says why): an author who adds a case runs it to
+# write the pin, and the gate `cbor-pin` (.github/workflows/cbor-pin.yml) checks it after landing.
 #
 # Its inputs are the generator's block, as every action's that runs the generator, and what the seven
 # drivers build against: the Rust conformance crate and the forge runtime of each backend, the Gradle
@@ -4020,9 +4022,19 @@ cache = true
 # judge.
 #
 # THE QUEUE DERIVES THE COMMITTED TREES (2026-12-16, docs/adr/0097 on the way to
-# committing none): `derive` names every action, and the integrator runs on each
-# candidate the ones whose inputs or outputs the candidate changes (bx RFC 0024
-# sections 4.5 and 4.5d), then commits what they changed with `derive_message`.
+# committing none): `derive` names every action that writes a tree, and the
+# integrator runs on each candidate the ones whose inputs or outputs the
+# candidate changes (bx RFC 0024 sections 4.5 and 4.5d), then commits what they
+# changed with `derive_message`.
+#
+# It leaves out the one action that is a check: `capture-cbor-pin` holds every
+# case tests/forge/cbor_pin/captured.json pins and rewrites none, and writes the
+# file only for a case cases.json gains, which is an author's act (docs/adr/0101).
+# In the derive it took 14 and 32 minutes of the landings its inputs reached
+# (measured 2026-12-16), the longest part of a 68 to 78 minute derive, to write
+# nothing. The pin is checked by the gate `cbor-pin`, which
+# .github/workflows/cbor-pin.yml runs after landing; an author who adds a case
+# runs `bx --action capture-cbor-pin` and commits the pin it writes.
 # A branch is submitted with its authored change alone; nobody regenerates
 # before landing, and a generated file is never a conflict between two items,
 # since the integrator writes it again on the candidate. A generator change still
@@ -4064,7 +4076,6 @@ derive = [
     "regen-forge-goldens",
     "regen-embed-manifest",
     "regen-formal-models",
-    "capture-cbor-pin",
     "conformance-cases",
     "regen-mesh-https-corpora",
 ]

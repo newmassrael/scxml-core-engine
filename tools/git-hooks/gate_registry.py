@@ -617,7 +617,11 @@ COST_MEASURED: dict[str, str] = {
 # with a guess for its cost. Its first run reads it. 46 -> 47 the same day:
 # `workspace-ignored` arrived when the workspace's other ignored tests were
 # bound to a gate, with a guess for its cost.
-UNMEASURED_COST_CEILING = 47
+# 47 -> 48 on 2026-12-16, the same direction: `cbor-pin` arrived when the CBOR
+# pin's check left the landing queue's derive for a lane of its own, with the
+# slower of the two runs of the action `capture-cbor-pin` the queue timed that
+# day for its cost and no timing of its script. Its first run reads it.
+UNMEASURED_COST_CEILING = 48
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -5353,6 +5357,107 @@ def bx_action_tables(repo_root: Path) -> dict[str, dict]:
             if not value.endswith("]"):
                 open_list = key
     return tables
+
+
+# ── An action that checks: judged by a gate, never derived ────────────
+#
+# The landing queue derives the committed trees: `[land] derive` of bx.toml
+# names the actions it runs on each candidate, and it commits what they changed
+# (docs/adr/0097, the amendment of 2026-12-16). An action that writes nothing a
+# change did not ask for is a check, and a check in the derive is time every
+# landing its inputs reach spends writing nothing: measured 2026-12-16,
+# `capture-cbor-pin` took 14 and 32 minutes of a 68 to 78 minute derive. Such
+# an action is named here with the gate that judges it instead, and
+# `check_action_failures` holds each pairing: the action is declared and not
+# derived, the gate's script runs the action's `run`, and a workflow of the
+# gate starts on every input the action declares, so the lane cannot miss a
+# change the action would have seen. `a-check-is-judged-by-a-gate-and-not-derived`
+# in the self-test runs it over the tree and over a table of its own.
+CHECK_ACTIONS: dict[str, str] = {
+    # It holds every case tests/forge/cbor_pin/captured.json pins and writes
+    # only a case cases.json gains, which an author pins by running it
+    # (docs/adr/0101).
+    "capture-cbor-pin": "cbor-pin",
+}
+
+
+def bx_land_derive(repo_root: Path) -> list[str]:
+    """The actions `derive` of bx.toml's `[land]` table names, read by its
+    lines as `bx_action_tables` reads an action's lists; none where bx.toml
+    has no `[land]` table or the table no `derive`."""
+    derive: list[str] = []
+    in_land = False
+    open_list = False
+    for raw in (repo_root / "bx.toml").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if open_list:
+            derive.extend(re.findall(r'"([^"]*)"', line))
+            if line.endswith("]"):
+                open_list = False
+            continue
+        if line.startswith("["):
+            in_land = line == "[land]"
+            continue
+        listed = re.fullmatch(r"derive\s*=\s*(.*)", line) if in_land else None
+        if listed:
+            value = listed.group(1)
+            derive.extend(re.findall(r'"([^"]*)"', value))
+            open_list = not value.endswith("]")
+    return derive
+
+
+def check_action_failures(repo_root: Path, pairs=None, tables=None,
+                          derive=None, gates=None, script_of=None,
+                          paths_of=None) -> list[str]:
+    """What breaks a pairing of `CHECK_ACTIONS` (or `pairs`, action to gate),
+    each failure one sentence. `tables` (`bx_action_tables`), `derive`
+    (`bx_land_derive`), `gates` (`GATES`), `script_of` (a slug's script
+    code, `script_code`) and `paths_of` (a workflow's `paths:` globs,
+    `workflow_paths`) default to the tree's, and the self-test hands its own.
+    """
+    pairs = CHECK_ACTIONS if pairs is None else pairs
+    tables = bx_action_tables(repo_root) if tables is None else tables
+    derive = bx_land_derive(repo_root) if derive is None else derive
+    gates = GATES if gates is None else gates
+    if script_of is None:
+        def script_of(slug):
+            path = gate_script(repo_root, slug)
+            return script_code(path) if path.is_file() else ""
+    if paths_of is None:
+        def paths_of(name):
+            return workflow_paths(repo_root, name)
+    failures = []
+    for action, slug in sorted(pairs.items()):
+        table = tables.get(action)
+        if table is None:
+            failures.append(f"{action} is paired with the gate {slug} and "
+                            f"bx.toml declares no [actions.{action}]")
+            continue
+        if action in derive:
+            failures.append(f"[land] derive names {action}, a check: every "
+                            f"landing its inputs reach would run it to write "
+                            f"nothing, where the gate {slug} judges it")
+        spec = gates.get(slug)
+        if spec is None:
+            failures.append(f"{action} is judged by {slug}, which is no gate")
+            continue
+        if not table["run"] or table["run"] not in script_of(slug):
+            failures.append(f"the script of {slug} does not run "
+                            f"`{table['run']}`, the run of [actions.{action}]")
+        workflows = spec.get("workflows", [])
+        started = {glob for name in workflows for glob in paths_of(name)}
+        if not workflows:
+            failures.append(f"{slug} judges {action} and names no workflow")
+        elif "**" not in started:
+            missed = [glob for glob in table["inputs"] if glob not in started]
+            if missed:
+                failures.append(f"no workflow of {slug} ({workflows}) starts "
+                                f"on {missed}, input(s) of [actions.{action}]: "
+                                f"a change there moves what the action checks "
+                                f"and starts no lane that checks it")
+    return failures
 
 
 def cargo_package_dirs(repo_root: Path) -> dict[str, str]:
@@ -11761,6 +11866,51 @@ def self_test(repo_root: Path) -> int:
             f"the reader missed {missed} and gave {found}")
     failures.extend(f"a-skip-names-what-the-run-lacks: {f}"
                     for f in skip_condition_failures(repo_root))
+
+    # a-check-is-judged-by-a-gate-and-not-derived ("An action that checks"
+    # above). Over the tree, after the reader of `[land]` is shown to read the
+    # derive bx.toml declares, and then over a table of its own: the pairing as
+    # declared passes, and each way it can break is refused for that alone.
+    cases += 1
+    derived = bx_land_derive(repo_root)
+    if len(derived) < 10:
+        failures.append(
+            f"a-check-is-judged-by-a-gate-and-not-derived: [land] derive of "
+            f"bx.toml was read as {derived}, and named 27 actions when this "
+            f"case was written; the reader of [land] reads nothing")
+    failures.extend(f"a-check-is-judged-by-a-gate-and-not-derived: {f}"
+                    for f in check_action_failures(repo_root))
+    probe_tables = {"probe-check": {"run": "scripts/probe.sh",
+                                    "inputs": ["probe/**", "probe.txt"],
+                                    "outputs": ["probe/pin.json"]}}
+    probe_gates = {"probe-gate": {"workflows": ["probe.yml"]}}
+    probe_paths = ["probe/**", "probe.txt", "scripts/gate"]
+    for label, overrides, wanted in (
+            ("as declared", {}, None),
+            ("derived", {"derive": ["regen-x", "probe-check"]}, "[land] derive names"),
+            ("a lane that misses an input",
+             {"paths_of": lambda name: ["probe/**"]}, "'probe.txt'"),
+            ("an unfiltered lane", {"paths_of": lambda name: ["**"]}, None),
+            ("a script that runs another command",
+             {"script_of": lambda slug: "scripts/other.sh\n"}, "does not run"),
+            ("a gate that is not there", {"gates": {}}, "which is no gate"),
+            ("a gate with no workflow",
+             {"gates": {"probe-gate": {"workflows": []}}}, "names no workflow"),
+            ("an action that is not declared", {"tables": {}},
+             "declares no [actions.probe-check]")):
+        given = {"pairs": {"probe-check": "probe-gate"}, "tables": probe_tables,
+                 "derive": ["regen-x"], "gates": probe_gates,
+                 "script_of": lambda slug: "scripts/probe.sh \\\n    || fail\n",
+                 "paths_of": lambda name: probe_paths}
+        given.update(overrides)
+        found = check_action_failures(repo_root, **given)
+        if wanted is None and found:
+            failures.append(f"a-check-is-judged-by-a-gate-and-not-derived: the "
+                            f"pairing {label} was refused: {found}")
+        elif wanted is not None and (len(found) != 1 or wanted not in found[0]):
+            failures.append(f"a-check-is-judged-by-a-gate-and-not-derived: the "
+                            f"pairing {label} gave {found}, not one refusal "
+                            f"naming {wanted!r}")
 
     if failures:
         return print_self_test_failures(failures)
