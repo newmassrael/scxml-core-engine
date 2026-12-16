@@ -987,14 +987,25 @@ before this amendment; an edit to a schema there reaches no key until the genera
 ## Amendment (2026-12-16): the landing queue derives what is still committed
 
 Until every tree is a build output, the trees still committed are derived by the landing queue, not by the author.
-`bx.toml` `[land] derive` names every action, and the integrator runs on each candidate the actions whose inputs
-or outputs it changes (bx RFC 0024, sections 4.5 and 4.5d), then commits what they changed. A branch is submitted with
-its authored change alone. Measured the same day: one regeneration before landing took 1 h 46 min on a stack, and a
-one-header fix waited 66 minutes for all 28 actions. A generated file stops being a conflict between two items, since
-the integrator writes it again on the candidate, which was the cost section "What was measured" names first. What
-this amendment does not change: a generator change still reaches nearly every action, since each reads
+`bx.toml` `[land] derive` names every action that writes a tree, and the integrator runs on each candidate the actions
+whose inputs or outputs it changes (bx RFC 0024, sections 4.5 and 4.5d), then commits what they changed. A branch is
+submitted with its authored change alone. Measured the same day: one regeneration before landing took 1 h 46 min on a
+stack, and a one-header fix waited 66 minutes for all 28 actions. A generated file stops being a conflict between two
+items, since the integrator writes it again on the candidate, which was the cost section "What was measured" names
+first. What this amendment does not change: a generator change still reaches nearly every action, since each reads
 `sce-build/**`; `cache = true` per action, once `bx-fleet action learn` agrees with its inputs, makes an untouched
 action free, and committing no tree at all remains this ADR's decision.
+
+The derive leaves out the one action that is a check. `capture-cbor-pin` (ADR 0101, Landing order step 0) builds the
+seven backends' CBOR drivers and holds every case `tests/forge/cbor_pin/captured.json` pins; it rewrites no pinned
+case and writes the file only for a case `cases.json` gains, which is an author's act. In the derive it was 14 and 32
+minutes of 68 and 78 minute derives measured the same day, on every candidate whose change reached its inputs, to
+commit nothing. A check belongs to verification, not to the step that gates every landing: the gate `cbor-pin` runs
+the same script and fails when the run fails or changes the pin, and `.github/workflows/cbor-pin.yml` runs it after
+landing on every push to main that changes an input of the action (`ci_only`, as a check of that cost is). The author
+who adds a case runs `bx --action capture-cbor-pin` and commits the pin it writes. The registry's `CHECK_ACTIONS`
+holds the pairing: the action stays out of `derive`, the gate's script runs it, and the lane starts on every input it
+declares.
 
 ## References
 

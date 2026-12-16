@@ -827,3 +827,19 @@ each a commit of its own:
   CDDL of section 2.6 follows from it. Emitting CDDL from a codec document is a printer this record does not need.
 - **Give the content-line codec the same type.** RFC 5545 has no image of most constructors (section 1.4): every one
   of them would be refused at the codec, which is the refusal by shape ADR 0086 removed from the language.
+
+## Amendment (2026-12-16): where the pin is checked
+
+The step-0 cases are captured by `scripts/capture_cbor_pin.sh`, the bx action `capture-cbor-pin`. Its first run wrote
+`tests/forge/cbor_pin/captured.json`, and every later run holds each case the file pins and fails, writing nothing,
+when a backend's bytes for it moved; it writes the file again only for a case `cases.json` gains. So a run is a check
+of the pin, and pinning a new case is the one thing it derives, which is an author's act: whoever adds a case runs
+`bx --action capture-cbor-pin` and commits the file beside the case.
+
+From the landing queue's first derive (ADR 0097, the amendment of 2026-12-16) until this amendment, the action was one
+of the actions the queue derived, so every candidate whose change reached its inputs spent 14 to 32 minutes (measured
+that day) checking the pin before it could land. The check is now the gate `cbor-pin`: the same script, failing as
+well when the run changes the pin, which is a case `cases.json` states and nobody pinned. It runs in the host image,
+which holds the seven toolchains, and `.github/workflows/cbor-pin.yml` runs it after landing on every push to main
+that changes an input the action declares (`ci_only`). A step of the landing order above is held to the pin by that
+lane; a red there is repaid by a follow-up commit, as for every check judged after landing.
