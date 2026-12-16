@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "e3f9319",
+  "embed_version": "2d51ee4",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 874,
+  "symbol_count": 875,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -5699,7 +5699,7 @@
       "kind": "struct",
       "members": [
         "field Atomic value",
-        "method void (typename Atomic::value_type) noexcept Padded<Atomic>"
+        "method void (typename AtomicValue<Atomic>::type) noexcept Padded<Atomic>"
       ],
       "name": "SCE::Forge::Queue::detail::Padded<T>"
     },
@@ -5715,6 +5715,12 @@
         "method void (const Node<T> &) Node<T>"
       ],
       "name": "SCE::Forge::Queue::Node<T>"
+    },
+    {
+      "header": "sce/forge/queue.h",
+      "kind": "typedef",
+      "name": "SCE::Forge::Queue::detail::type",
+      "type": "T"
     },
     {
       "header": "sce/forge/queue.h",

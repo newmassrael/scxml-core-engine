@@ -99,10 +99,18 @@ inline constexpr std::size_t kCacheLine = 64;
 #pragma warning(push)
 #pragma warning(disable : 4324)
 #endif
+/// The value an atomic holds, read off its template argument: `std::atomic<T>::value_type`
+/// is a C++17 member that a standard library may still lack, so it is not named.
+template <typename Atomic> struct AtomicValue;
+
+template <typename T> struct AtomicValue<std::atomic<T>> {
+    using type = T;
+};
+
 template <typename Atomic> struct alignas(kCacheLine) Padded {
     Atomic value;
 
-    constexpr explicit Padded(typename Atomic::value_type initial) noexcept : value(initial) {}
+    constexpr explicit Padded(typename AtomicValue<Atomic>::type initial) noexcept : value(initial) {}
 };
 #if defined(_MSC_VER)
 #pragma warning(pop)
