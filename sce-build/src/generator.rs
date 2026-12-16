@@ -3176,10 +3176,26 @@ fn rust_tables(
         TargetRef::State(state) => format!("Target::state(StateId({state}))"),
         TargetRef::History(history) => format!("Target::history(HistoryId({history}))"),
     };
+    // A target's name, for the comment before it: the element it names.
+    let target_name = |target: &TargetRef| match *target {
+        TargetRef::State(state) => rust_comment_text(id_of_state(state)),
+        TargetRef::History(history) => {
+            rust_comment_text(&tables.histories[usize::from(history)].id)
+        }
+    };
+    // What each transition row is, by what no build of a product line changes
+    // (docs/adr/0234): the comment over its row and before each entry of the
+    // other tables that names it.
+    let transition_names: Vec<String> = tables
+        .transitions
+        .iter()
+        .map(|row| rust_comment_text(&rust_transition_name(model, &tables, row)))
+        .collect();
     // The pool of the runtime's tables holds only the lists of transitions with
     // more than one target, each its length followed by its targets; a row holds
     // its only target itself (docs/adr/0067).
     let mut pool: Vec<String> = Vec::new();
+    let mut pool_names: Vec<String> = Vec::new();
     let mut written: std::collections::BTreeMap<&str, Vec<usize>> =
         std::collections::BTreeMap::new();
     let mut transitions: Vec<serde_json::Value> = Vec::with_capacity(tables.transitions.len());
@@ -3191,28 +3207,19 @@ fn rust_tables(
             _ => {
                 let position = pool.len();
                 pool.push(format!("Target::count({})", row_targets.len()));
+                pool_names.push(transition_names[number].clone());
                 pool.extend(row_targets.iter().map(rust_target));
+                pool_names.extend(row_targets.iter().map(target_name));
                 format!("Target::list({position})")
             }
         };
-        // What the row is, for the comment beside it.
-        let origin = match (row.origin, row.source) {
-            (TransitionOrigin::Written { index_in_source }, Some(source)) => {
-                // Rows of one source are numbered in the order they are
-                // written there, so the list grows by its index.
-                written.entry(id_of_state(source)).or_default().push(number);
-                format!("{}, transition {index_in_source}", id_of_state(source))
-            }
-            (TransitionOrigin::Initial, Some(source)) => {
-                format!("{}, initial", id_of_state(source))
-            }
-            (TransitionOrigin::HistoryDefault(history), _) => {
-                format!("{}, default", tables.histories[usize::from(history)].id)
-            }
-            _ => "the document's initial transition".to_string(),
-        };
+        if let (TransitionOrigin::Written { .. }, Some(source)) = (row.origin, row.source) {
+            // Rows of one source are numbered in the order they are written
+            // there, so the list grows by its index.
+            written.entry(id_of_state(source)).or_default().push(number);
+        }
         transitions.push(serde_json::json!({
-            "origin": origin,
+            "origin": transition_names[number],
             "source": rust_optional_id("StateId", row.source),
             "targets": targets,
             "internal": row.internal,
@@ -3236,6 +3243,7 @@ fn rust_tables(
     // field as a list of targets' is.
     let entry_paths = tables.entry_paths();
     let mut entry_pool: Vec<String> = Vec::new();
+    let mut entry_pool_names: Vec<String> = Vec::new();
     let mut entry_rows: Vec<String> = Vec::new();
     if let Some(paths) = &entry_paths {
         let mut positions: std::collections::BTreeMap<&[PathStep], usize> =
@@ -3248,12 +3256,20 @@ fn rust_tables(
             let position = *positions.entry(path.as_slice()).or_insert_with(|| {
                 let position = entry_pool.len();
                 entry_pool.push(format!("EntryStep::count({})", path.len()));
+                // A path is named by the states it enters, as each of its
+                // steps by its own.
+                let states: Vec<&str> = path.iter().map(|step| id_of_state(step.state)).collect();
+                entry_pool_names.push(rust_comment_text(&format!(
+                    "entering {}",
+                    states.join(", ")
+                )));
                 entry_pool.extend(path.iter().map(|step| {
                     format!(
                         "EntryStep::new(StateId({}), {})",
                         step.state, step.by_default
                     )
                 }));
+                entry_pool_names.extend(states.iter().copied().map(rust_comment_text));
                 position
             });
             entry_rows.push(format!("EntryRow::at({position})"));
@@ -3274,12 +3290,25 @@ fn rust_tables(
     // state's ancestors (docs/adr/0135): the template writes the candidate
     // rows for such a document and the selection rows for any other, so its
     // tables carry what its walk's selection reads and nothing else.
-    let (selection, candidates) = rust_selection_rows(model, &tables, &events, row_walk)?;
+    let (selection, candidates) =
+        rust_selection_rows(model, &tables, &events, &transition_names, row_walk)?;
+    // Each entry of the tables that names a state, a transition, an event or a
+    // list carries that name in a comment before it (docs/adr/0234): what no
+    // build of a product line changes, so the merge of the variants aligns the
+    // entries of one element across them.
+    let entry_row_names: Vec<&String> = if entry_rows.is_empty() {
+        Vec::new()
+    } else {
+        transition_names.iter().collect()
+    };
     Ok(serde_json::json!({
         "states": states,
         "histories": histories,
         "transitions": transitions,
         "targets": pool,
+        "target_names": pool_names,
+        "entry_row_names": entry_row_names,
+        "entry_path_names": entry_pool_names,
         "initial": tables.initial,
         "history": tables.uses_history(),
         "parallel": tables.uses_parallel(),
@@ -3314,6 +3343,7 @@ fn rust_selection_rows(
     model: &SCXMLModel,
     tables: &crate::document_tables::DocumentTables,
     events: &[&str],
+    transition_names: &[String],
     row_walk: bool,
 ) -> Result<(serde_json::Value, serde_json::Value), GenerateError> {
     let names: Vec<String> = events
@@ -3324,7 +3354,18 @@ fn rust_selection_rows(
     let selection = tables.selection(model, &names).map_err(|refusal| {
         GenerateError::unsupported(format!("the Rust machine's selection rows: {refusal}"))
     })?;
+    // An event's name for the comment before an entry that names it, the null
+    // event numbered after the named ones.
+    let event_name = |event: u16| {
+        rust_comment_text(
+            events
+                .get(usize::from(event))
+                .copied()
+                .unwrap_or("the null event"),
+        )
+    };
     let mut pool: Vec<String> = Vec::new();
+    let mut pool_names: Vec<String> = Vec::new();
     let mut positions: std::collections::BTreeMap<&[u16], usize> =
         std::collections::BTreeMap::new();
     let triggers: Vec<String> = selection
@@ -3337,10 +3378,13 @@ fn rust_selection_rows(
             let position = *positions.entry(list.as_slice()).or_insert_with(|| {
                 let position = pool.len();
                 pool.push(format!("TriggerEvent::count({})", list.len()));
+                let names: Vec<String> = list.iter().map(|&event| event_name(event)).collect();
+                pool_names.push(names.join(", "));
                 pool.extend(
                     list.iter()
                         .map(|event| format!("TriggerEvent::new(EventId({event}))")),
                 );
+                pool_names.extend(names);
                 position
             });
             format!("TriggerRow::at({position})")
@@ -3363,14 +3407,23 @@ fn rust_selection_rows(
         .collect();
     let rows = serde_json::json!({
         "first_written": first_written,
+        "first_written_names": rust_state_range_names(tables, first_written.len()),
         "triggers": triggers,
+        "trigger_names": transition_names,
         "trigger_events": pool,
+        "trigger_event_names": pool_names,
     });
     // The null event is numbered after the named events, which `rust_tables`
     // has held to a `u16`.
     let candidates = if row_walk {
         let null_event = rust_table_number(events.len(), "events before its null event")?;
-        rust_candidate_rows(tables, &selection, null_event)?
+        rust_candidate_rows(
+            tables,
+            &selection,
+            null_event,
+            &event_name,
+            transition_names,
+        )?
     } else {
         serde_json::Value::Null
     };
@@ -3388,13 +3441,21 @@ fn rust_candidate_rows(
     tables: &crate::document_tables::DocumentTables,
     selection: &crate::document_tables::Selection,
     null_event: u16,
+    event_name: &dyn Fn(u16) -> String,
+    transition_names: &[String],
 ) -> Result<serde_json::Value, GenerateError> {
     let mut first_cell: Vec<usize> = Vec::with_capacity(tables.states.len() + 1);
     let mut cells: Vec<String> = Vec::new();
+    let mut cell_names: Vec<String> = Vec::new();
     let mut pool: Vec<String> = Vec::new();
+    let mut pool_names: Vec<String> = Vec::new();
     let mut positions: std::collections::BTreeMap<Vec<u16>, usize> =
         std::collections::BTreeMap::new();
-    for state_cells in tables.candidates(selection, null_event) {
+    for (state, state_cells) in tables
+        .candidates(selection, null_event)
+        .into_iter()
+        .enumerate()
+    {
         first_cell.push(cells.len());
         for cell in state_cells {
             let position =
@@ -3403,14 +3464,27 @@ fn rust_candidate_rows(
                     .or_insert_with_key(|candidates| {
                         let position = pool.len();
                         pool.push(format!("Candidate::count({})", candidates.len()));
+                        // A list is named by the transitions it holds, as each
+                        // of its entries by its own.
+                        let names: Vec<&str> = candidates
+                            .iter()
+                            .map(|&transition| transition_names[usize::from(transition)].as_str())
+                            .collect();
+                        pool_names.push(names.join("; "));
                         pool.extend(candidates.iter().map(|transition| {
                             format!("Candidate::new(TransitionId({transition}))")
                         }));
+                        pool_names.extend(names.iter().copied().map(String::from));
                         position
                     });
             cells.push(format!(
                 "CandidateCell::new(EventId({}), {position})",
                 cell.event
+            ));
+            cell_names.push(format!(
+                "{} on {}",
+                rust_comment_text(&tables.states[state].id),
+                event_name(cell.event)
             ));
         }
     }
@@ -3431,9 +3505,71 @@ fn rust_candidate_rows(
     }
     Ok(serde_json::json!({
         "first_cell": first_cell,
+        "first_cell_names": rust_state_range_names(tables, first_cell.len()),
         "cells": cells,
+        "cell_names": cell_names,
         "candidates": pool,
+        "candidate_names": pool_names,
     }))
+}
+
+/// The names of the entries of a table indexed by state with one entry past the
+/// last (`first_written`, `first_cell`), for the comment before each: each
+/// state's id, and `end` for the one past the last (docs/adr/0234).
+fn rust_state_range_names(
+    tables: &crate::document_tables::DocumentTables,
+    entries: usize,
+) -> Vec<String> {
+    (0..entries)
+        .map(|entry| {
+            tables
+                .states
+                .get(entry)
+                .map_or_else(|| "end".to_string(), |state| rust_comment_text(&state.id))
+        })
+        .collect()
+}
+
+/// What a transition row of a Rust machine's tables is, by what no build of a
+/// product line changes (docs/adr/0234): a written `<transition>` by its
+/// source and the line and column it is written at, which every variant's
+/// text keeps, since a variant blanks what it leaves out in place
+/// ([`crate::product_line::ProductLine::derive`]); a compound state's initial
+/// transition and a `<history>`'s default by the element they belong to. A
+/// written transition the parser read no position of is named by its index in
+/// its source, which a build may move.
+fn rust_transition_name(
+    model: &SCXMLModel,
+    tables: &crate::document_tables::DocumentTables,
+    row: &crate::document_tables::TransitionRow,
+) -> String {
+    use crate::document_tables::TransitionOrigin;
+    let state = |number: u16| tables.states[usize::from(number)].id.as_str();
+    match (row.origin, row.source) {
+        (TransitionOrigin::Written { index_in_source }, Some(source)) => {
+            let id = state(source);
+            let at = model
+                .states
+                .get(id)
+                .and_then(|written| written.transitions.get(usize::from(index_in_source)))
+                .and_then(|transition| transition.source_location.as_ref())
+                .and_then(|location| location.line.zip(location.col));
+            match at {
+                Some((line, col)) => format!("{id}, transition at {line}:{col}"),
+                None => format!("{id}, transition {index_in_source}"),
+            }
+        }
+        (TransitionOrigin::Initial, Some(source)) => format!("{}, initial", state(source)),
+        (TransitionOrigin::HistoryDefault(history), _) => {
+            format!("{}, default", tables.histories[usize::from(history)].id)
+        }
+        _ => "the document's initial transition".to_string(),
+    }
+}
+
+/// `text` as a Rust comment may hold it: a `*/` would end a block comment.
+fn rust_comment_text(text: &str) -> String {
+    text.replace("*/", "* /")
 }
 
 /// The positions of `lists` in a pool that holds each distinct list once, its
@@ -12425,8 +12561,11 @@ mod tests {
         assert_eq!(tables["written"]["idle"], serde_json::json!([0]));
         assert_eq!(tables["written"]["busy"], serde_json::json!([1, 2]));
         assert_eq!(tables["initial"], 3);
+        // docs/adr/0234: a written transition is named by its source and the
+        // line and column it is written at, which no build of a product line
+        // moves, where its index in the tables and in its source may.
         assert_eq!(
-            tables["transitions"][2]["origin"], "busy, transition 1",
+            tables["transitions"][2]["origin"], "busy, transition at 5:5",
             "a row is named for the comment beside it"
         );
         assert_eq!(
@@ -12458,6 +12597,21 @@ mod tests {
                 "EntryStep::count(1)",
                 "EntryStep::new(StateId(0), false)"
             ])
+        );
+        // Each entry row is named by its transition, and each path by the
+        // states it enters, as each of its steps by its own.
+        assert_eq!(
+            tables["entry_row_names"],
+            serde_json::json!([
+                "idle, transition at 2:20",
+                "busy, transition at 4:5",
+                "busy, transition at 5:5",
+                "the document's initial transition"
+            ])
+        );
+        assert_eq!(
+            tables["entry_path_names"],
+            serde_json::json!(["entering busy", "busy", "entering idle", "idle"])
         );
 
         bounds.entry_walk = usize::from(u16::MAX) + 1;
@@ -12563,6 +12717,39 @@ mod tests {
                 "TriggerEvent::new(EventId(3))"
             ])
         );
+        // docs/adr/0234: each entry is named by what no build moves: a state
+        // by its id (`end` one past the last), a transition by its source and
+        // where it is written, an event by its name, a list by what it holds.
+        assert_eq!(
+            selection["first_written_names"],
+            serde_json::json!(["idle", "busy", "end"])
+        );
+        assert_eq!(
+            selection["trigger_names"],
+            serde_json::json!([
+                "idle, transition at 4:5",
+                "idle, transition at 5:5",
+                "busy, transition at 8:5",
+                "busy, transition at 9:5",
+                "the document's initial transition"
+            ])
+        );
+        assert_eq!(
+            selection["trigger_event_names"],
+            serde_json::json!([
+                "go",
+                "go",
+                "error.platform.x",
+                "error.platform.x",
+                "the null event",
+                "the null event",
+                "alpha, error.platform.x, go, Zeta",
+                "alpha",
+                "error.platform.x",
+                "go",
+                "Zeta"
+            ])
+        );
     }
 
     /// A document with a `<parallel>` does not fix its microsteps' sets, so its
@@ -12648,6 +12835,37 @@ mod tests {
                 "Candidate::new(TransitionId(3))",
                 "Candidate::count(1)",
                 "Candidate::new(TransitionId(0))"
+            ])
+        );
+        // docs/adr/0234: each entry is named by what no build moves: a state
+        // by its id (`end` one past the last), a cell by its state and event,
+        // a list by the transitions it holds, as each of them by its own.
+        assert_eq!(
+            candidates["first_cell_names"],
+            serde_json::json!(["outer", "first", "second", "gone", "end"])
+        );
+        assert_eq!(
+            candidates["cell_names"],
+            serde_json::json!([
+                "first on go",
+                "first on tick",
+                "first on the null event",
+                "second on go",
+                "second on tick"
+            ])
+        );
+        assert_eq!(
+            candidates["candidate_names"],
+            serde_json::json!([
+                "outer, transition at 4:5",
+                "outer, transition at 4:5",
+                "first, transition at 6:7; outer, transition at 3:5",
+                "first, transition at 6:7",
+                "outer, transition at 3:5",
+                "first, transition at 7:7",
+                "first, transition at 7:7",
+                "outer, transition at 3:5",
+                "outer, transition at 3:5"
             ])
         );
     }

@@ -313,23 +313,23 @@ pub const {{ tables_ident }}: ::sce_rust_runtime::DocumentTables<'static> = {
     DocumentTables {
         states: &[
 {% for row in tables.states %}
-            // {{ loop.index0 }}: {{ row.id }}
+            // {{ row.id }}
             StateRow::new({{ row.parent }}, StateKind::{{ row.kind }}, StateId({{ row.last_descendant }}), {{ row.initial }}),
 {% endfor %}
         ],
         histories: &[
 {% for row in tables.histories %}
-            // {{ loop.index0 }}: {{ row.id }}
+            // {{ row.id }}
             HistoryRow::new(StateId({{ row.parent }}), TransitionId({{ row.default }}), {{ 'true' if row.deep else 'false' }}),
 {% endfor %}
         ],
         transitions: &[
 {% for row in tables.transitions %}
-            // {{ loop.index0 }}: {{ row.origin }}
+            // {{ row.origin }}
             TransitionRow::new({{ row.source }}, {{ row.targets }}, {{ 'true' if row.internal else 'false' }}, {{ 'true' if row.has_content else 'false' }}),
 {% endfor %}
         ],
-        targets: &[{% for entry in tables.targets %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+        targets: &[{% for entry in tables.targets %}/* {{ tables.target_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
         initial: TransitionId({{ tables.initial }}),
 {# The state the engine names before it initialises, and the state type's
    `Default`: one computation (`default_state_id`, `<scxml initial>` or the
@@ -345,10 +345,10 @@ pub const {{ tables_ident }}: ::sce_rust_runtime::DocumentTables<'static> = {
    same sorted loop the enum is, so the numbers cannot disagree with it. The
    main loop counts an unanswered one and bounds a chain of them by these
    numbers (docs/adr/0068). #}
-        error_events: &[{% for event_name in tables.events %}{% if event_name is startingwith("error.") %}::sce_rust_runtime::EventId({{ loop.index0 }}),{% endif %}{% endfor %}],
+        error_events: &[{% for event_name in tables.events %}{% if event_name is startingwith("error.") %}/* {{ event_name | replace("*/", "* /") }} */ ::sce_rust_runtime::EventId({{ loop.index0 }}),{% endif %}{% endfor %}],
         walk: &::sce_rust_runtime::{{ tables.walk }},
-        entry_rows: &[{% for row in tables.entry_rows %}{{ row }}{{ ", " if not loop.last }}{% endfor %}],
-        entry_paths: &[{% for entry in tables.entry_paths %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+        entry_rows: &[{% for row in tables.entry_rows %}/* {{ tables.entry_row_names[loop.index0] }} */ {{ row }}{{ ", " if not loop.last }}{% endfor %}],
+        entry_paths: &[{% for entry in tables.entry_paths %}/* {{ tables.entry_path_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
         history: {% if tables.history %}Some(&::sce_rust_runtime::HISTORY){% else %}None{% endif %},
         parallel: {% if tables.parallel %}Some(&::sce_rust_runtime::PARALLEL){% else %}None{% endif %},
 {% if tables.row_walk %}
@@ -357,18 +357,18 @@ pub const {{ tables_ident }}: ::sce_rust_runtime::DocumentTables<'static> = {
    each transition of the atomic state's list in turn. #}
         selection: None,
         candidates: Some(CandidateRows {
-            first_cell: &[{% for entry in tables.candidates.first_cell %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
-            cells: &[{% for cell in tables.candidates.cells %}{{ cell }}{{ ", " if not loop.last }}{% endfor %}],
-            candidates: &[{% for entry in tables.candidates.candidates %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+            first_cell: &[{% for entry in tables.candidates.first_cell %}/* {{ tables.candidates.first_cell_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+            cells: &[{% for cell in tables.candidates.cells %}/* {{ tables.candidates.cell_names[loop.index0] }} */ {{ cell }}{{ ", " if not loop.last }}{% endfor %}],
+            candidates: &[{% for entry in tables.candidates.candidates %}/* {{ tables.candidates.candidate_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
         }),
 {% else %}
 {# docs/adr/0127: what enables each written transition, as numbers of the
    events above, read by the general walk's selection, which asks the policy's
    `guard_holds` only for a transition the event enables. #}
         selection: Some(SelectionRows {
-            first_written: &[{% for entry in tables.selection.first_written %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
-            triggers: &[{% for row in tables.selection.triggers %}{{ row }}{{ ", " if not loop.last }}{% endfor %}],
-            trigger_events: &[{% for entry in tables.selection.trigger_events %}{{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+            first_written: &[{% for entry in tables.selection.first_written %}/* {{ tables.selection.first_written_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
+            triggers: &[{% for row in tables.selection.triggers %}/* {{ tables.selection.trigger_names[loop.index0] }} */ {{ row }}{{ ", " if not loop.last }}{% endfor %}],
+            trigger_events: &[{% for entry in tables.selection.trigger_events %}/* {{ tables.selection.trigger_event_names[loop.index0] }} */ {{ entry }}{{ ", " if not loop.last }}{% endfor %}],
         }),
         candidates: None,
 {% endif %}
