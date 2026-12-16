@@ -301,6 +301,13 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // container, so the true median may sit on either side; the lane states the figure in its own
     // workflow, as a long lane must. Replace it after 25 runs of its own and delete this paragraph.
     ("cpp-interface-standard.yml", 23.7, 0, 0, 0),
+    // STAND-IN, borrowed 2026-12-17 for a lane of no history: it builds sce-build's test with the
+    // generator and then runs `scripts/gate`, as `targets.yml` does (8.5). Its own work is three runs
+    // of that test, each compiling the engine's compiled base and seven C++ drivers, so the true median
+    // may sit a few minutes above 8.5; both are under the 17.6-minute push gap, so no plausible
+    // correction changes the classification. Replace it after 25 runs of its own and delete this
+    // paragraph.
+    ("cpp-link-toolchains.yml", 8.5, 0, 0, 0),
     // 12 of its last 25 cancelled while declaring `false`, and that is the
     // setting WORKING: probed 2026-09-02, its eight newest cancellations
     // killed no job at all -- every one was still entirely pending. Its repair
