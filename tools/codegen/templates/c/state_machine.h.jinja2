@@ -590,14 +590,19 @@ typedef struct {{ csym_prefix }}{{ model.name }}_deployment {
    delivery's field of its type is read by (docs/adr/0086, section 4); a member
    the machine declares no value of is stepped over. Answers NULL when it filled
    `out`. Otherwise it answers the sentence of the refusal of the first place
-   that is no value of its type, whose code `sce_payload_refusal_code` gives;
-   `pointer`, of `pointer_cap` bytes (`..._DEPLOYMENT_POINTER_CAP`), holds the
-   place's strict RFC 6901 pointer, and `*bound` the bound it broke where the
-   code names one (`sce_payload_code_has_bound`). `out` is then left as it
-   was: the machine is not built, and the refusal is what its host is told. */
+   that is no value of its type; `*code` holds its code, `pointer`, of
+   `pointer_cap` bytes (`..._DEPLOYMENT_POINTER_CAP`), the place's strict
+   RFC 6901 pointer, and `*bound` the bound it broke where the code names one
+   (`sce_payload_code_has_bound`). The code is read here, where the sentence is
+   the reader's own: `sce_payload_refusal_code` knows a sentence by its
+   storage, which `sce/event_payload.h` spells once in each translation unit
+   that includes it, so a host's own unit holds other copies and finds no code
+   for this one. `out` is then left as it was: the machine is not built, and
+   the refusal is what its host is told. */
 SCE_WARN_UNUSED
 const char *{{ csym_prefix }}{{ model.name }}_deployment_read(const char *text, {{ csym_prefix }}{{ model.name }}_deployment_t *out,
-                                                     char *pointer, size_t pointer_cap, uint32_t *bound);
+                                                     char *pointer, size_t pointer_cap, uint32_t *bound,
+                                                     uint8_t *code);
 
 {% endif %}
 {% if static_scratch_defs %}
