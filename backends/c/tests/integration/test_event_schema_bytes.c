@@ -155,7 +155,12 @@ int main(void) {
 
     // A lent event the call's budget of external events does not reach stays
     // queued and is taken later as a delivery that carries no data, which the
-    // door refuses.
+    // door refuses (docs/adr/0124, D5). Two events are discarded, one at each
+    // call: the "no" queued ahead of the lent one, which the call takes and no
+    // transition takes (this document has one event, so the event ahead cannot
+    // be one a transition takes without leaving `waiting`), and then the lent
+    // one, refused at its door. Each call is read on its own, so the count
+    // says which call discarded which.
     {
         event_schema_bytes_t sm;
         REQUIRE_STARTED(event_schema_bytes_init(&sm), EVENT_SCHEMA_BYTES_START_OK);
@@ -176,12 +181,20 @@ int main(void) {
             fprintf(stderr, "FAIL: the call took more external events than its budget\n");
             return 1;
         }
+        if (event_schema_bytes_discarded_external_events(&sm) != 1u) {
+            fprintf(stderr, "FAIL: the call did not take the event queued ahead of the lent one alone\n");
+            return 1;
+        }
+        if (sm.lend.tag != EVENT_SCHEMA_BYTES_PAYLOAD_NONE) {
+            fprintf(stderr, "FAIL: the lent struct is still held after the call returned\n");
+            return 1;
+        }
         event_schema_bytes_step(&sm);
         if (!event_schema_bytes_in_state(&sm, EVENT_SCHEMA_BYTES_STATE_WAITING)) {
             fprintf(stderr, "FAIL: a lent event taken after its call returned read the lend\n");
             return 1;
         }
-        if (event_schema_bytes_discarded_external_events(&sm) != 1u) {
+        if (event_schema_bytes_discarded_external_events(&sm) != 2u) {
             fprintf(stderr, "FAIL: a lent event taken after its call returned was not refused as carrying no data\n");
             return 1;
         }
