@@ -31,14 +31,10 @@
 # (`forge-runtime`, the checked arithmetic and bounded values the generated code calls) and
 # holds the units the generator writes for forge documents to the numerical oracle. Neither
 # is run here.
-# `regen-reproduces` judges that the committed Swift machines are what the generator writes;
-# this judges that what the generator writes COMPILES and BEHAVES.
-#
-# `scripts/test_swift_backend.sh` regenerates the machines before it compiles them, so what
-# runs is what the templates write today. A tree that drifted from the generator is
-# `regen-reproduces`' finding and not this gate's, and the two are kept apart on purpose: a
-# gate that regenerated and compared would be a second `regen-reproduces` with a Swift
-# toolchain's cost.
+# The machines of the `tests` package are not committed: its build tool plugin writes them at
+# the start of every build (docs/adr/0097, the amendment of 2026-12-16), so there is no committed
+# tree to drift from the generator, and this judges that what the generator writes today COMPILES
+# and BEHAVES.
 #
 # The verdict is read from the output as well as from the exit status. A package whose test
 # target was not discovered builds, runs nothing and exits 0, which is the shape of a lane

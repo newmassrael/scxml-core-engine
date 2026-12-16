@@ -20,7 +20,8 @@
 # `forge-swift` and `w3c-swift`, and this gate keeps judging the packages that
 # are neither.
 #
-# `deps` is the generator, which the script regenerates the machines with.
+# `deps` is the generator, which the `tests` package's build tool plugin
+# writes the machines with (docs/adr/0097, the amendment of 2026-12-16).
 {
     "workflows": ["swift-backend.yml"],
     "runner_workflow": True,
@@ -69,8 +70,8 @@
               "schemas/sce-test-trace.v1.schema.json",
               # The corpus's suites `ACorpusSuiteReplaysToItsExpectedLogsTests.swift`
               # replays: the traces and expected logs of each, read at run time, and the
-              # documents of orders_suite and nested_suite, which the regeneration
-              # writes into the machines' target.
+              # documents of orders_suite and nested_suite, which the build writes
+              # into the machines' target.
               "sce-build/tests/fixtures/test_profile/runs/**",
               "sce-build/tests/fixtures/ttcn3_export/**"],
     "summary": "Swift backend: runtime, host features and generated machines",

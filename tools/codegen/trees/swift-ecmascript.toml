@@ -5,15 +5,24 @@
 # Lua: every statechart of sce-build/tests/fixtures/swift_ecmascript and four
 # W3C documents, each machine kept flat in the EcmaScriptMachines target of
 # the Swift test package, the one that links the SceLua engine.
+#
+# Not committed: a build output of the Swift test package. Its build plugin
+# (backends/swift/tests/Plugins/MaterializeTree) writes the tree into the
+# plugin's work directory on every build, and the target EcmaScriptMachines
+# compiles the files of its root from there (docs/adr/0097, the amendment of
+# 2026-12-16). No target's directory holds a root, so `scripts/materialize.sh
+# swift-ecmascript` writes a copy into the checkout to be read, ignored there
+# and compiled by nothing.
 
 [tree]
 name = "swift-ecmascript"
-roots = ["backends/swift/tests/Sources/EcmaScriptMachines"]
+roots = ["backends/swift/tests/Generated/Sources/EcmaScriptMachines"]
+committed = false
 
 [[generation]]
 each = { files = "sce-build/tests/fixtures/swift_ecmascript/*.scxml", as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/swift_ecmascript/{machine}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/EcmaScriptMachines"
+place = "backends/swift/tests/Generated/Sources/EcmaScriptMachines"
 keep = ["*_sm.swift"]
 
 # The W3C documents EcmaScriptMachinesTests drives by name, each read where it
@@ -27,7 +36,7 @@ each = { list = [
     "resources/550/test550.scxml",
 ], as = "document" }
 arguments = ["generate", "{document}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/EcmaScriptMachines"
+place = "backends/swift/tests/Generated/Sources/EcmaScriptMachines"
 keep = ["*_sm.swift"]
 
 # The turnstile of the properties judge's fixture (docs/adr/0115, D15), a
@@ -37,5 +46,5 @@ keep = ["*_sm.swift"]
 # the Rust and C11 lanes' tests of the same name.
 [[generation]]
 arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/EcmaScriptMachines"
+place = "backends/swift/tests/Generated/Sources/EcmaScriptMachines"
 keep = ["*_sm.swift"]

@@ -1005,6 +1005,10 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #   - The Rust test trees (tools/codegen/trees/rust-w3c.toml, rust-integration.toml,
 #     rust-static-datamodel.toml) are no step: the crates that compile them write them into OUT_DIR
 #     from their build scripts (docs/adr/0097, landing 1), and no checkout holds them.
+#   - The Swift test trees (tools/codegen/trees/swift-statecharts.toml, swift-static-datamodel.toml,
+#     swift-ecmascript.toml, swift-integration.toml) are no step either: the build tool plugin of
+#     backends/swift/tests writes them at the start of every build of the package (docs/adr/0097,
+#     the amendment of 2026-12-16).
 #   - regen-kotlin-tests: the static datamodel writes its units as packages under
 #     com/sce/generated of backends/kotlin/tests, and its machines are a directory of their own,
 #     com/sce/integration/static_datamodel, beside the integration stems. The W3C tree is the
@@ -1015,9 +1019,9 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     go-static-datamodel.toml) whose stems are a directory each under backends/go/tests/integration,
 #     found at run time, and the static datamodel's directory beside them. The W3C Go tree is a
 #     directory of its own, and a step of its own.
-#   - regen-python-integration, regen-swift-tests: declared trees that each write a directory into
-#     one tree (tools/codegen/trees/python-*.toml, swift-*.toml). The W3C Python tree is a directory
-#     of its own, and a step of its own.
+#   - regen-python-integration: declared trees that each write a directory into one tree
+#     (tools/codegen/trees/python-*.toml). The W3C Python tree is a directory of its own, and a step
+#     of its own.
 #   - The native-action and host-processor scripts each wrote the Rust, Go and Kotlin trees of one
 #     document, and belonged to no step. They were split by language, each run by its language's step;
 #     the Rust, Go and Kotlin halves are now generations of those languages' integration manifests.
@@ -2549,117 +2553,6 @@ inputs = [
 ]
 outputs = ["backends/python/tests/integration/**"]
 
-[actions.regen-swift-tests]
-run = 'scripts/regen_all_committed_trees.sh swift-tests'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "integration_resources/**",
-    "resources/**",
-    "tests/forge/conformance/**",
-    "backends/rust/forge-conformance/fixtures/**",
-]
-outputs = [
-    "backends/swift/tests/Sources/StaticMachines/**",
-    "backends/swift/tests/Sources/StaticDatamodelMachines/**",
-    "backends/swift/tests/Sources/EcmaScriptMachines/**",
-    "backends/swift/tests/Sources/IntegrationMachines/**",
-    "backends/swift/tests/Tests/StaticDatamodelTests/NumericalConformanceTests.swift",
-]
-
 [actions.regen-go-round-trip]
 run = 'scripts/regen_all_committed_trees.sh go-round-trip'
 inputs = [
@@ -4065,7 +3958,6 @@ derive = [
     "regen-go-integration",
     "regen-python-w3c",
     "regen-python-integration",
-    "regen-swift-tests",
     "regen-go-round-trip",
     "regen-mesh-rust",
     "regen-mesh-cpp",

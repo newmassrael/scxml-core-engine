@@ -4,13 +4,22 @@
 # The Swift backend's statechart machines (ADR 0097): every statechart of
 # sce-build/tests/fixtures/swift_statecharts generated for Swift, its machine
 # kept flat in the StaticMachines target of the Swift test package.
+#
+# Not committed: a build output of the Swift test package. Its build plugin
+# (backends/swift/tests/Plugins/MaterializeTree) writes the tree into the
+# plugin's work directory on every build, and the target StaticMachines
+# compiles the files of its root from there (docs/adr/0097, the amendment of
+# 2026-12-16). No target's directory holds a root, so `scripts/materialize.sh
+# swift-statecharts` writes a copy into the checkout to be read, ignored there
+# and compiled by nothing.
 
 [tree]
 name = "swift-statecharts"
-roots = ["backends/swift/tests/Sources/StaticMachines"]
+roots = ["backends/swift/tests/Generated/Sources/StaticMachines"]
+committed = false
 
 [[generation]]
 each = { files = "sce-build/tests/fixtures/swift_statecharts/*.scxml", as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/swift_statecharts/{machine}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticMachines"
+place = "backends/swift/tests/Generated/Sources/StaticMachines"
 keep = ["*_sm.swift"]

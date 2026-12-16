@@ -20,21 +20,29 @@
 # sweep, and a unit it imports that Swift does not lower yet would otherwise
 # take the machine out with it.
 #
-# Regenerate with `scripts/materialize.sh swift-static-datamodel`.
+# Not committed: a build output of the Swift test package. Its build plugin
+# (backends/swift/tests/Plugins/MaterializeTree) writes the tree into the
+# plugin's work directory on every build, and the targets
+# StaticDatamodelMachines and StaticDatamodelTests compile the files of their
+# roots from there (docs/adr/0097, the amendment of 2026-12-16). No target's
+# directory holds a root, so `scripts/materialize.sh swift-static-datamodel`
+# writes a copy into the checkout to be read, ignored there and compiled by
+# nothing.
 
 [tree]
 name = "swift-static-datamodel"
 roots = [
-    "backends/swift/tests/Sources/StaticDatamodelMachines",
-    "backends/swift/tests/Tests/StaticDatamodelTests",
+    "backends/swift/tests/Generated/Sources/StaticDatamodelMachines",
+    "backends/swift/tests/Generated/Tests/StaticDatamodelTests",
 ]
+committed = false
 
 # Every statechart of the fixture directory declared under
 # datamodel="sce-static" that the Swift backend lowers.
 [[generation]]
 each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing = 'datamodel="sce-static"', as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*_sm.swift"]
 skip_unsupported = true
 
@@ -53,7 +61,7 @@ each = { list = [
     "tests/integration/a_static_child_declares_its_data_with_a_handed_value.scxml",
 ], as = "document" }
 arguments = ["generate", "{document}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*_sm.swift"]
 skip_unsupported = true
 
@@ -61,7 +69,7 @@ skip_unsupported = true
 # (`"machine": "sce:std/shared/record_list"`), when Swift lowers it.
 [[generation]]
 arguments = ["generate", "sce:std/shared/record_list.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*_sm.swift"]
 skip_unsupported = true
 
@@ -73,7 +81,7 @@ each = { list = [
     "sce-build/tests/fixtures/union/algorithm_shape_grown.scxml",
 ], as = "document" }
 arguments = ["generate", "{document}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -92,7 +100,7 @@ each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing
     'sce:kind="tensor-graph"',
 ], as = "unit" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{unit}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -109,7 +117,7 @@ each = { paths = "*/*.scxml", under = "stdlib", containing = [
     'sce:kind="tensor-graph"',
 ], excluding = ['<sce:type-param', '<sce:bound-param', '<sce:algorithm-param'], as = "unit" }
 arguments = ["generate", "sce:std/{unit}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -127,7 +135,7 @@ each = { catalog = "tests/forge/conformance/fixtures.json", containing = [
     'sce:kind="tensor-graph"',
 ], as = "unit" }
 arguments = ["generate", "{unit}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -136,7 +144,7 @@ skip_unsupported = true
 # of an open enum.
 [[generation]]
 arguments = ["generate", "tests/forge/conformance/codec_cbor_open_enum/codec_cbor_open_enum.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -149,7 +157,7 @@ each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
 ], as = "unit" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{unit}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -158,7 +166,7 @@ each = { files = "tests/forge/resources/*.scxml", containing = [
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
 ], as = "unit" }
 arguments = ["generate", "tests/forge/resources/{unit}.scxml", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -167,7 +175,7 @@ each = { paths = "*/*.scxml", under = "stdlib", containing = [
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
 ], excluding = ['<sce:type-param', '<sce:bound-param', '<sce:algorithm-param'], as = "unit" }
 arguments = ["generate", "sce:std/{unit}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -180,7 +188,7 @@ each = { catalog = "tests/forge/conformance/fixtures.json", instances = true, co
     'sce:kind="event-schema"', 'sce:kind="enum"', 'sce:kind="union"',
 ], as = "unit" }
 arguments = ["generate", "{unit}", "-l", "swift", "-o", "{out}"]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 skip_unsupported = true
 
@@ -191,7 +199,7 @@ skip_unsupported = true
 [[generation]]
 arguments = ["orchestrate", "--language", "swift", "--output-dir", "{out}"]
 set = { paths = "sce-build/tests/fixtures/static_datamodel/broadcast_log/*.scxml", flag = "--forge" }
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # ... the logs over an element whose codec asks its caller for a flag input
@@ -200,7 +208,7 @@ keep = ["*.swift"]
 [[generation]]
 arguments = ["orchestrate", "--language", "swift", "--output-dir", "{out}"]
 set = { paths = "tests/forge/conformance/broadcast_log_context/*.scxml", flag = "--forge" }
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # The bounded collections (RFC section synth-5-L) and the codec they hold: the
@@ -209,7 +217,7 @@ keep = ["*.swift"]
 [[generation]]
 arguments = ["orchestrate", "--language", "swift", "--output-dir", "{out}"]
 set = { paths = "tests/forge/conformance/bounded_collection/*.scxml", flag = "--forge" }
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # An algorithm that walks the slots of a bounded collection (RFC section
@@ -222,7 +230,7 @@ arguments = [
     "--forge", "tests/forge/resources/local_sub_table.scxml",
     "--forge", "tests/forge/resources/algorithm_bc_iter_minimal.scxml",
 ]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # The queues (RFC section synth-5-P) and the codec they hold, the fixtures
@@ -239,7 +247,7 @@ arguments = [
     "--forge", "tests/forge/resources/queue_conformance_locked.scxml",
     "--forge", "tests/forge/resources/queue_conformance_sequential.scxml",
 ]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
@@ -282,7 +290,7 @@ arguments = [
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "-l", "swift", "-o", "{out}",
 ]
-place = "backends/swift/tests/Sources/StaticDatamodelMachines"
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*.swift"]
 
 # The numerical conformance harness (tests/forge/conformance): the oracle's
@@ -292,5 +300,5 @@ keep = ["*.swift"]
 # wrote, and a refusal by name leaves a fixture out of both.
 [[generation]]
 arguments = ["generate-conformance", "--language", "swift", "--manifest", "tests/forge/conformance/fixtures.json", "--output-dir", "{out}"]
-place = "backends/swift/tests/Tests/StaticDatamodelTests"
+place = "backends/swift/tests/Generated/Tests/StaticDatamodelTests"
 keep = ["NumericalConformanceTests.swift"]

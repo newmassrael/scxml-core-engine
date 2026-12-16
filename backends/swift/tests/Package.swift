@@ -58,7 +58,7 @@ let w3cTargets: [Target] =
 
 // The machines `sce-codegen generate -l swift` writes, compiled against the Swift
 // runtime, and the tests that drive each through its `Engine`. `StaticMachines` and
-// `StaticDatamodelMachines` hold only generated files
+// `StaticDatamodelMachines` compile only generated files
 // (the trees `tools/codegen/trees/swift-statecharts.toml` and `swift-static-datamodel.toml` declare);
 // what drives them is written by hand beside them. The second is the machines of
 // `datamodel="sce-static"` (docs/SCE_ACCEPTED_SUBSET.md §2.15), which the shared
@@ -67,6 +67,15 @@ let w3cTargets: [Target] =
 // `SceLua` engine; it is a target of its own so that a machine that needs no engine does not
 // link Lua. `W3cMachines` and its tests are written, and not committed, by
 // `scripts/regen_swift_w3c.sh` from the W3C documents the backend lowers, as Go's W3C suite is.
+//
+// The declared trees are not committed either: they are build outputs (docs/adr/0097, the
+// amendment of 2026-12-16). Each target that compiles one applies the build tool plugin
+// `MaterializeTree`, whose prebuild command writes the tree with `sce-codegen materialize` into the
+// plugin's work directory at the start of every build, and SwiftPM compiles the files of the
+// target's root there. A target holds one hand-written file that says so, since SwiftPM refuses
+// a target with no sources of its own.
+let materialized: [Target.PluginUsage] = [.plugin(name: "MaterializeTree")]
+
 let package = Package(
     name: "SceSwiftTests",
     platforms: [.macOS(.v15), .iOS(.v18)],
@@ -82,12 +91,19 @@ let package = Package(
         .package(path: "../mesh"),
     ],
     targets: [
+        // The plugin that writes each declared tree a target compiles; the table of the trees is
+        // in its source.
+        .plugin(
+            name: "MaterializeTree",
+            capability: .buildTool()
+        ),
         .target(
             name: "StaticMachines",
             dependencies: [
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceForgeRuntime", package: "forge-runtime"),
-            ]
+            ],
+            plugins: materialized
         ),
         .testTarget(
             name: "StaticMachinesTests",
@@ -106,7 +122,8 @@ let package = Package(
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceForgeRuntime", package: "forge-runtime"),
                 .product(name: "SceTestProfile", package: "runtime"),
-            ]
+            ],
+            plugins: materialized
         ),
         // The runner program of the generated suite `runtime_suite` (docs/SCE_TTCN3_LANE.md §4): a
         // `main.swift` that calls the suite's entry, `RuntimeSuite.main()`. It is a target of this
@@ -120,7 +137,8 @@ let package = Package(
         // (`ATestComponentRunsThroughItsDoorsTests.swift`, docs/SCE_TEST_PROFILE.md §12.3) and the
         // generated suite through its runner (`ATestSuiteRunsThroughItsRunnerTests.swift`, §12.4), and
         // the runner program as a process, which the dependency on its target builds before the tests
-        // run (docs/SCE_TTCN3_LANE.md §4).
+        // run (docs/SCE_TTCN3_LANE.md §4). The numerical conformance harness is a generated file of
+        // the tree `swift-static-datamodel`, so the target compiles that tree's root of its own too.
         .testTarget(
             name: "StaticDatamodelTests",
             dependencies: [
@@ -130,14 +148,16 @@ let package = Package(
                 .product(name: "SceForgeRuntime", package: "forge-runtime"),
                 .product(name: "SceHostFeatures", package: "host-features"),
                 .product(name: "SceTestProfile", package: "runtime"),
-            ]
+            ],
+            plugins: materialized
         ),
         .target(
             name: "EcmaScriptMachines",
             dependencies: [
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceLua", package: "runtime"),
-            ]
+            ],
+            plugins: materialized
         ),
         .testTarget(
             name: "EcmaScriptMachinesTests",
@@ -157,7 +177,8 @@ let package = Package(
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceLua", package: "runtime"),
                 .product(name: "SceForgeRuntime", package: "forge-runtime"),
-            ]
+            ],
+            plugins: materialized
         ),
         .testTarget(
             name: "IntegrationTests",

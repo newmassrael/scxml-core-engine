@@ -154,6 +154,9 @@ sce_generated_tree_clear() {
 #
 # The Rust test trees have no step: they are build outputs of the crates that
 # compile them (`build.rs`, docs/adr/0097 landing 1), and no checkout holds them.
+# Nor have the Swift test trees: the build tool plugin of backends/swift/tests
+# writes them at the start of every build (docs/adr/0097, the amendment of
+# 2026-12-16).
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -170,7 +173,6 @@ sce_regen_steps() {
         go-integration \
         python-w3c \
         python-integration \
-        swift-tests \
         go-round-trip \
         mesh-rust \
         mesh-cpp \
@@ -263,11 +265,6 @@ sce_generated_trees() {
             ;;
         python-w3c)
             printf '%s\n' backends/python/tests/generated
-            ;;
-        swift-tests)
-            printf '%s\n' \
-                backends/swift/tests/Sources/StaticMachines \
-                backends/swift/tests/Sources/EcmaScriptMachines
             ;;
         go-round-trip)
             printf '%s\n' backends/go/forge-runtime/round_trip/generated

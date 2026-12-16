@@ -2738,10 +2738,12 @@ mutation_go_check_selector() {
 # same file whatever the filter and a filter cannot hide a test from the baseline's
 # count.
 #
-# What `swift build` compiles is the COMMITTED generated tree
-# (`backends/swift/tests/Sources/StaticDatamodelMachines/`), as the cargo and Gradle
-# runners compile theirs, so a mutation upstream of it (a template, the Rust lowering)
-# reaches the binary only through a declared `mutation_regen`.
+# The generated machines of `backends/swift/tests` are not committed: the package's build
+# tool plugin writes them at the start of every build (docs/adr/0097, the amendment of
+# 2026-12-16), from templates the generator reads at run time, so a mutated template is in
+# the next build with nothing declared. The generator the plugin runs is resolved before
+# each build (`mutation_swift_generator`), so a case that moves the generator's own sources
+# is built with one of the sources it left and not refused as stale.
 #
 # The tests are run directly with `--skip-build` after a build the round owns, for the
 # reason the Go runner runs its compiled binary: the verdict is read from the run's own
@@ -2772,6 +2774,20 @@ mutation_swift_use_toolchain() {
     fi
     command -v swift >/dev/null 2>&1 \
         && grep -qF "$(sce_swift_pin_tag "$version")" <<<"$(swift --version 2>&1)"
+}
+
+# Export SCE_CODEGEN, the generator a package's build tool plugin writes its machines with,
+# when the package's manifest applies the plugin: `sce_codegen_require` hands back the one
+# a profile holds when it was built from these sources and builds one otherwise, its output
+# going to the build log. A package that applies no plugin needs no generator, and none is
+# built for it.
+mutation_swift_generator() {
+    local dir
+    dir="$(mutation_swift_package_dir)"
+    grep -qF 'MaterializeTree' "$dir/Package.swift" || return 0
+    mutation_source_lib sce_codegen.sh
+    SCE_CODEGEN="$(sce_codegen_require "$SCE_REPO_ROOT" 2>>"$MUTATION_BUILD_LOG")" || return 1
+    export SCE_CODEGEN
 }
 
 mutation_swift_require() {
@@ -2835,6 +2851,7 @@ mutation_swift_resolve() {
     local dir bin artifact
     mutation_swift_require || exit 2
     dir="$(mutation_swift_package_dir)"
+    mutation_swift_generator || true
     ( cd "$dir" && swift build --build-tests ) >>"$MUTATION_BUILD_LOG" 2>&1 || true
     bin="$( cd "$dir" && swift build --build-tests --show-bin-path 2>/dev/null )" || true
 
@@ -2857,6 +2874,7 @@ mutation_swift_build_and_hash() {
     local dir
     dir="$(mutation_swift_package_dir)"
     : >"$MUTATION_BUILD_LOG"
+    mutation_swift_generator || return 1
     ( cd "$dir" && swift build --build-tests ) >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
     mutation_hash_artifacts
 }
@@ -3598,12 +3616,14 @@ mutation_check_template_bridge() {
     # Which runners need the bridge is a property of the runner, not a list:
     # a runner that RUNS THE GENERATION STEP ITSELF reaches a template with
     # nothing declared. `ctest` does — `cmake --build` regenerates — and the
-    # Go and pytest runners call `mutation_regenerate` from their own resolve.
-    # `cargo`, `gradle` and `swift` do neither: all three compile the COMMITTED
-    # generated tree, so a template mutation reaches their binaries only
-    # through a declared regeneration, or not at all.
+    # Go and pytest runners call `mutation_regenerate` from their own resolve,
+    # and `swift`'s build runs the build tool plugin that writes the machines
+    # of the one package that compiles generated ones (`mutation_swift_generator`).
+    # `cargo` and `gradle` do neither: both compile the COMMITTED generated
+    # tree, so a template mutation reaches their binaries only through a
+    # declared regeneration, or not at all.
     case "$MUTATION_RUNNER" in
-        cargo | gradle | swift) ;;
+        cargo | gradle) ;;
         *) return 0 ;;
     esac
     (( ${#MUTATION_REGEN_CMDS[@]} == 0 )) || return 0

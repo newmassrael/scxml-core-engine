@@ -29,14 +29,11 @@ mutation_swift backends/swift/tests --filter AMachineWhoseScriptSessionFailsDoes
 mutation_oracles backends/swift/tests/Tests/IntegrationTests/AMachineWhoseScriptSessionFailsDoesNotStartTests.swift
 mutation_targets backends/swift/runtime/Sources/SceRuntime/Engine.swift backends/swift/runtime/Sources/SceRuntime/Invoke.swift backends/swift/runtime/Sources/SceRuntime/ScriptSession.swift
 
-# The templates reach the tests only through the committed tree the
-# regeneration below writes, so both halves are declared: the generated files
-# are compiled into the tests, and the command is what carries a mutated
-# template into them.
+# The templates reach the tests through the package's build: its build tool
+# plugin writes the machines from them at the start of every build
+# (docs/adr/0097, the amendment of 2026-12-16), so a mutated template is
+# compiled into the tests with no regeneration declared.
 mutation_targets tools/codegen/templates/swift/script_engine.swift.jinja2 tools/codegen/templates/swift/invoke_methods.swift.jinja2
-mutation_targets backends/swift/tests/Sources/IntegrationMachines/a_child_may_send_many_events_in_one_tick_sm.swift
-mutation_targets backends/swift/tests/Sources/IntegrationMachines/a_child_may_send_many_events_in_one_tick__sce_synth_invoke__chatty_sm.swift
-mutation_regen scripts/materialize.sh swift-integration
 
 # ── The start goes on past a session that failed ────────────────────
 #

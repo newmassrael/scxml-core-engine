@@ -32,7 +32,10 @@
 //!   be kept, on its own;
 //! * every committed file of a declared tree (`tools/codegen/trees`) is an
 //!   output of a regen action, so no declared tree is one the regeneration
-//!   never writes.
+//!   never writes;
+//! * the Swift test package commits no generated file and no regeneration
+//!   writes into it: its build tool plugin writes each tree a target compiles,
+//!   declared as a build output (docs/adr/0097, the amendment of 2026-12-16).
 //!
 //! The generated files planted here carry the header the generator renders
 //! (`render_header`) and the stub it writes (`stub_document`), so a rule of the
@@ -775,8 +778,8 @@ const ACTIONS_BESIDE_THE_STEPS: [(&str, &str); 2] = [
 /// its command: a source the steps compile, which nothing a regen action
 /// writes feeds. The forge conformance cases the Python models write
 /// (`tests/forge/conformance/gen_cases.py`) are read by the generator
-/// (`sce-build/src/conformance.rs`) into the goldens, the CBOR pin and the
-/// Swift tests, so those steps run after it wherever both run, as bx orders an
+/// (`sce-build/src/conformance.rs`) into the goldens and the CBOR pin, so
+/// those run after it wherever both run, as bx orders an
 /// action that reads what another writes (bx RFC 0029, section 4.8), with no
 /// `deps` of a step's own; a run of the cases takes more than an hour, which is
 /// why it is an action at all, kept apart from every step.
@@ -1077,5 +1080,278 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
          `sce_regen_steps` and as `[actions.regen-<step>]`, whose outputs hold it:\n  {}",
         uncovered.len(),
         uncovered.join("\n  ")
+    );
+}
+
+/// The Swift test package, whose declared trees its own build writes.
+const SWIFT_TEST_PACKAGE: &str = "backends/swift/tests";
+
+/// The package's build tool plugin, whose table names the tree each target
+/// that applies it compiles.
+const SWIFT_BUILD_PLUGIN: &str =
+    "backends/swift/tests/Plugins/MaterializeTree/MaterializeTree.swift";
+
+/// The directory of the package that holds the roots of its trees, below which
+/// a target's root has the path the target's directory has in the package.
+const SWIFT_GENERATED_ROOT: &str = "Generated";
+
+/// The plugin's table, target to tree: the `"<target>": "<tree>",` lines of
+/// its `static let trees`, read out of its source.
+fn swift_plugin_trees() -> BTreeMap<String, String> {
+    let source = read(&common::repository::root(), SWIFT_BUILD_PLUGIN);
+    let table: BTreeMap<String, String> = source
+        .lines()
+        .skip_while(|line| !line.contains("static let trees: [String: String] = ["))
+        .skip(1)
+        .take_while(|line| line.trim() != "]")
+        .filter_map(|line| match quoted(line).as_slice() {
+            [target, tree] => Some((target.clone(), tree.clone())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        table.len() >= 4,
+        "only {} target(s) were read out of the table of {SWIFT_BUILD_PLUGIN} — the \
+         reading is broken, not the table",
+        table.len()
+    );
+    table
+}
+
+/// The actions `[land] derive` of bx.toml names: the actions the landing
+/// queue runs on a candidate, committing what each writes beside it.
+fn land_derive() -> Vec<String> {
+    let manifest = read(&common::repository::root(), "bx.toml");
+    let mut in_land = false;
+    let mut in_list = false;
+    let mut derived = Vec::new();
+    for raw in manifest.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if in_list {
+            derived.extend(quoted(line));
+            in_list = !line.ends_with(']');
+            continue;
+        }
+        if line.starts_with('[') {
+            in_land = line == "[land]";
+            continue;
+        }
+        let value = line
+            .strip_prefix("derive")
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
+            .map(str::trim);
+        if let (true, Some(value)) = (in_land, value) {
+            derived.extend(quoted(value));
+            in_list = !value.ends_with(']');
+        }
+    }
+    derived
+}
+
+/// The Swift test package commits no generated file: each tree a target of it
+/// compiles is written by its build tool plugin at the start of every build
+/// (docs/adr/0097, the amendment of 2026-12-16), so a generated file in the
+/// package is a copy of a build output that the next template change leaves
+/// stale while it reads as the code under test. Turns red if a tree is placed
+/// back into a target's directory and committed, or if the conformance harness
+/// is committed beside the tests again
+/// (`Tests/StaticDatamodelTests/NumericalConformanceTests.swift`).
+#[test]
+fn the_swift_test_package_commits_no_generated_file() {
+    let root = common::repository::root();
+    let tracked: Vec<String> = common::repository::paths_git_tracks(&[SWIFT_TEST_PACKAGE])
+        .into_iter()
+        .filter(|rel| root.join(rel).is_file())
+        .collect();
+    assert!(
+        tracked.len() >= 50,
+        "only {} committed file(s) were read under {SWIFT_TEST_PACKAGE} — the scan is \
+         broken, not the package",
+        tracked.len()
+    );
+    let generated: Vec<&String> = tracked
+        .iter()
+        .filter(|rel| is_generated_file(&root.join(rel)).expect("a tracked file reads"))
+        .collect();
+    assert!(
+        generated.is_empty(),
+        "{} generated file(s) are committed in {SWIFT_TEST_PACKAGE}, whose build writes \
+         its trees (docs/adr/0097, the amendment of 2026-12-16): remove them from git, and \
+         write a tree into the checkout with `scripts/materialize.sh <tree>`, under \
+         {SWIFT_TEST_PACKAGE}/{SWIFT_GENERATED_ROOT}, which git ignores:\n  {}",
+        generated.len(),
+        generated
+            .iter()
+            .map(|rel| rel.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    );
+}
+
+/// No regeneration writes into the Swift test package: no regen action has an
+/// output there, no step of `regen_all_committed_trees.sh` sets a tree of it
+/// aside, and `[land] derive` names only declared actions, so the landing queue
+/// commits no tree of the package either. The package's build writes them, so
+/// a step that wrote them again would commit a copy of a build output, and its
+/// action cost a landing 18 to 27 minutes (measured 2026-12-16). Turns red if
+/// `[actions.regen-swift-tests]` or its step comes back, under that name or
+/// another, or if the derive list names an action bx.toml no longer declares.
+#[test]
+fn no_regeneration_writes_into_the_swift_test_package() {
+    let actions = bx_actions();
+    let mut writers: Vec<String> = Vec::new();
+    for (name, action) in &actions {
+        for output in &action.outputs {
+            if may_overlap(output, SWIFT_TEST_PACKAGE) {
+                writers.push(format!("[actions.{name}] writes `{output}`"));
+            }
+        }
+    }
+    for step in regen_steps() {
+        for tree in step_trees(&step) {
+            if may_overlap(&tree, SWIFT_TEST_PACKAGE) {
+                writers.push(format!("the step {step} sets {tree} aside"));
+            }
+        }
+    }
+    let derived = land_derive();
+    assert!(
+        derived.len() >= 10,
+        "only {} action(s) were read out of `[land] derive` in bx.toml — the reading is \
+         broken, not the list",
+        derived.len()
+    );
+    for name in &derived {
+        if !actions.contains_key(name) {
+            writers.push(format!(
+                "`[land] derive` names {name}, which bx.toml does not declare"
+            ));
+        }
+    }
+    assert!(
+        writers.is_empty(),
+        "a regeneration writes into {SWIFT_TEST_PACKAGE}, whose build writes its trees \
+         (docs/adr/0097, the amendment of 2026-12-16):\n  {}",
+        writers.join("\n  ")
+    );
+}
+
+/// Each tree the Swift build tool plugin writes is declared as a build output
+/// (`committed = false`) whose roots are exactly the roots of the targets that
+/// compile it, `<package>/Generated/<the target's directory>`; a root lies in no
+/// target's directory, so a copy `scripts/materialize.sh` writes into the
+/// checkout is compiled by nothing, and git ignores it. Every tree with a root
+/// in the package is one the plugin writes, and every target the plugin serves
+/// holds a Swift file written by hand, since SwiftPM refuses a target with no
+/// sources of its own. Turns red if a manifest's root moves back into
+/// `Sources/<target>` (the target would compile a copy beside the plugin's),
+/// if a tree of the table loses `committed = false`, if a target is added to
+/// the table and not to a manifest (or the other way round), or if the
+/// `.gitignore` line for the roots goes.
+#[test]
+fn every_tree_the_swift_build_writes_is_a_build_output_of_its_targets() {
+    let root = common::repository::root();
+    let package = root.join(SWIFT_TEST_PACKAGE);
+    let table = swift_plugin_trees();
+    let manifests = trees(&root).expect("the tree manifests read");
+    let by_hand = |path: &Path| {
+        path.extension()
+            .is_some_and(|extension| extension == "swift")
+            && !is_generated_file(path).expect("a file of the package reads")
+    };
+    let mut problems: Vec<String> = Vec::new();
+    let mut roots_of: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (target, tree) in &table {
+        let directories: Vec<String> = ["Sources", "Tests"]
+            .iter()
+            .map(|kind| format!("{kind}/{target}"))
+            .filter(|directory| package.join(directory).is_dir())
+            .collect();
+        let [directory] = directories.as_slice() else {
+            problems.push(format!(
+                "the target {target} of the plugin's table has {} directories in \
+                 {SWIFT_TEST_PACKAGE} (Sources/{target}, Tests/{target}), not one",
+                directories.len()
+            ));
+            continue;
+        };
+        let holds_one = fs::read_dir(package.join(directory))
+            .expect("a target's directory reads")
+            .filter_map(Result::ok)
+            .any(|entry| by_hand(&entry.path()));
+        if !holds_one {
+            problems.push(format!(
+                "{SWIFT_TEST_PACKAGE}/{directory} holds no Swift file written by hand, and \
+                 SwiftPM refuses a target with no sources of its own"
+            ));
+        }
+        roots_of.entry(tree.as_str()).or_default().insert(format!(
+            "{SWIFT_TEST_PACKAGE}/{SWIFT_GENERATED_ROOT}/{directory}"
+        ));
+    }
+    for manifest in &manifests {
+        let head = &manifest.tree;
+        let in_package = head
+            .roots
+            .iter()
+            .any(|tree_root| may_overlap(tree_root, SWIFT_TEST_PACKAGE));
+        match roots_of.get(head.name.as_str()) {
+            None if in_package => problems.push(format!(
+                "the tree {} has a root in {SWIFT_TEST_PACKAGE}, and no target of the \
+                 table of {SWIFT_BUILD_PLUGIN} compiles it",
+                head.name
+            )),
+            None => {}
+            Some(wanted) => {
+                if head.committed {
+                    problems.push(format!(
+                        "the tree {} is written by the build and does not say \
+                         `committed = false`",
+                        head.name
+                    ));
+                }
+                let declared: BTreeSet<String> = head.roots.iter().cloned().collect();
+                if declared != *wanted {
+                    problems.push(format!(
+                        "the tree {} declares the roots {declared:?}, and the targets \
+                         that compile it compile {wanted:?}",
+                        head.name
+                    ));
+                }
+            }
+        }
+    }
+    for tree in roots_of.keys() {
+        if !manifests.iter().any(|manifest| manifest.tree.name == *tree) {
+            problems.push(format!(
+                "the table of {SWIFT_BUILD_PLUGIN} names the tree {tree}, which \
+                 tools/codegen/trees does not declare"
+            ));
+        }
+    }
+    for wanted in roots_of.values().flatten() {
+        let probe = format!("{wanted}/a_machine_sm.swift");
+        let ignored = Command::new("git")
+            .args(["check-ignore", "-q", "--no-index", probe.as_str()])
+            .current_dir(&root)
+            .status()
+            .expect("run git check-ignore")
+            .success();
+        if !ignored {
+            problems.push(format!(
+                "git does not ignore {probe}, so a copy `scripts/materialize.sh` writes \
+                 could be committed"
+            ));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "the Swift test package's trees are not the build outputs its build tool plugin \
+         writes (docs/adr/0097, the amendment of 2026-12-16):\n  {}",
+        problems.join("\n  ")
     );
 }
