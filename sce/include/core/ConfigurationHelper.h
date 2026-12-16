@@ -165,15 +165,6 @@ template <typename Policy>
                                                 typename Policy::State state) {
     using State = typename Policy::State;
 
-    const auto holds = [&among](State s) {
-        for (const State &member : among) {
-            if (member == s) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     std::size_t children = 0;
     for (const State &candidate : among) {
         const std::optional<State> parent = Policy::getParent(candidate);
@@ -184,6 +175,16 @@ template <typename Policy>
 
     if constexpr (Policy::HAS_PARALLEL_STATES) {
         if (Policy::isParallelState(state)) {
+            // Whether `among` holds `s`: read only where a <parallel> may be, so a document
+            // without one instantiates no unused variable.
+            const auto holds = [&among](State s) {
+                for (const State &member : among) {
+                    if (member == s) {
+                        return true;
+                    }
+                }
+                return false;
+            };
             const std::vector<State> regions = Policy::getParallelRegions(state);
             for (const State &region : regions) {
                 if (!holds(region)) {
