@@ -111,12 +111,15 @@ fn the_rust_backend_writes_one_machine_for_every_build() {
         code.contains(r#"#[cfg(feature = "session-unicast-accept")] Accepting ="#),
         "the gated state is a variant under its presence"
     );
-    // A state's number is its place in the build's own states, so `open` is
-    // written once for each number it has, each under the builds that give it.
+    // A state's number is its place in the build's own states, so `open`'s
+    // differs between the builds that hold it: it is written once, under its
+    // presence, its number one expression over the features (docs/adr/0234).
     let open: Vec<&str> = code.lines().filter(|l| l.contains(" Open = ")).collect();
     assert!(
-        open.len() == 2 && open.iter().all(|l| l.contains("#[cfg(")),
-        "every declaration of the gated state is under its presence: {open:?}"
+        open.len() == 1
+            && open[0].contains(r#"#[cfg(feature = "session-unicast")]"#)
+            && open[0].contains(r#"if cfg!(feature = "session-unicast-accept") { 1 } else { 0 }"#),
+        "the gated state is declared once, under its presence, its number over the features: {open:?}"
     );
     // The machine refuses a build that breaks the model's edge (ADR 0057 §6),
     // since its conditions leave the implied feature out.

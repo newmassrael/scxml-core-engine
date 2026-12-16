@@ -110,6 +110,20 @@ impl Variants {
         &self.variants
     }
 
+    /// Whether every one of the product line's distinct conditions that holds
+    /// in the variant `lower` holds in `upper`: the order of the variants by
+    /// what they hold, over which the merge writes a number that differs
+    /// across them as one expression (docs/adr/0234,
+    /// [`crate::variant_merge::merge_folding`]). Distinct variants hold
+    /// distinct conditions, so it is a partial order.
+    pub fn below(&self, lower: usize, upper: usize) -> bool {
+        self.variants[lower]
+            .valuation
+            .iter()
+            .zip(&self.variants[upper].valuation)
+            .all(|(held, kept)| !held || *kept)
+    }
+
     /// The product line the variants are of.
     pub fn product_line(&self) -> &ProductLine {
         &self.line

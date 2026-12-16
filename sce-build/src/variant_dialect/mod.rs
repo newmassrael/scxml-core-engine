@@ -12,8 +12,10 @@
 //!
 //! - the *reader*: which lists of a source a selector may stand in, and before
 //!   which of their members;
-//! - the *writer*: how a member is written under a selector, and how
-//!   alternatives of one place are;
+//! - the *writer*: how a member is written under a selector, how
+//!   alternatives of one place are, and how a number the variants write
+//!   differently is written as one expression over the builds, where the
+//!   language has one (docs/adr/0234);
 //! - the *resolver*: how a build reads the output, which the check of the
 //!   output against each variant performs;
 //! - the *guard*: how the output refuses a build the feature model does not
@@ -62,6 +64,29 @@ pub trait Dialect {
     /// predicate holds; the predicates hold in disjoint sets of builds. Each
     /// member after the first starts a line at `indent`.
     fn alternatives(&self, alternatives: &[(String, String)], indent: &str) -> String;
+
+    /// A number the versions of a member write differently, as one expression
+    /// of the language over the builds (docs/adr/0234): `constant`, and each
+    /// term's coefficient added in the builds where its predicate holds, the
+    /// predicates spelled as [`Dialect::spell`] spells a selector and no
+    /// coefficient zero. `suffix` is the suffix every version writes the
+    /// number with. In every build the value is not negative, and the
+    /// expression is to be written so that no partial sum it evaluates is.
+    /// `leads` says the number begins the member it stands in, so a selector
+    /// written before that member stands right before the expression.
+    ///
+    /// Asked only of a number the reader marked ([`Interner::number`]); a
+    /// language whose reader marks none answers `None`, and a member that
+    /// differs in numbers is then written as alternatives.
+    fn number(
+        &self,
+        _constant: u128,
+        _suffix: &str,
+        _terms: &[(String, i128)],
+        _leads: bool,
+    ) -> Option<String> {
+        None
+    }
 
     /// The file of the output for every build that a build of the statechart
     /// `stem` cannot leave out, which carries the guard.
