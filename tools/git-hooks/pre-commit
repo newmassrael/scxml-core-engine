@@ -92,18 +92,20 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ident-gate.sh"
 ident_gate_pending "pre-commit" || exit 1
 
 log_step() { printf '\n==> pre-commit: %s\n' "$1" >&2; }
-fail_step() { printf '\nERROR pre-commit: %s FAILED — commit aborted.\n  Run `cargo fmt --all` locally, re-stage the touched files, and retry.\n  Bypass with SKIP_PRECOMMIT=1 for emergencies.\n' "$1" >&2; exit 1; }
+fail_step() { printf '\nERROR pre-commit: %s FAILED — commit aborted.\n  Run `cargo fmt` (or rustfmt on the files named), re-stage them, and retry.\n  Bypass with SKIP_PRECOMMIT=1 for emergencies.\n' "$1" >&2; exit 1; }
 
-# ── Stage 0: cargo fmt --all --check ──────────────────────────────
+# ── Stage 0: rustfmt on the staged Rust files ─────────────────────
 # Mirror CI's `.github/workflows/rust-ci.yml` cargo fmt gate at
 # commit time instead of push time. Reproduces the 2026-05-20 CI
 # fail-mode where 488 files of accumulated rustfmt drift survived
 # past the hook because no previous stage exercised rustfmt; running
 # at commit time means fmt-only fix-up commits never land in local
-# history.
-log_step "Stage 0/5 — cargo fmt --all -- --check (mirrors CI fmt gate)"
-cargo fmt --all -- --check \
-    || fail_step "Stage 0 (cargo fmt --all --check)"
+# history. Scoped to the staged files `cargo fmt` reaches
+# (staged_rustfmt.py): the whole workspace took 118 s a commit
+# (2026-12-16), and a commit breaks the format of what it stages only.
+log_step "Stage 0/5 — rustfmt --check on staged Rust files (mirrors CI fmt gate)"
+python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/staged_rustfmt.py" \
+    || fail_step "Stage 0 (rustfmt on staged files)"
 
 # ── Stage 1: clang-format on staged C/C++ files ───────────────────
 # Mirror CI's clang-format-check.yml at commit time, scoped to the
