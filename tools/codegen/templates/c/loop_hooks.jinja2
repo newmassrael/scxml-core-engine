@@ -87,7 +87,7 @@ SCE_SM_FN static sce_loop_take_t engine_take_internal(void *machine, uint32_t *e
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
     /* docs/adr/0115, D4: the event taken off the internal queue is a step,
        with the microstep it selects or none. */
-    sce_trace_begin(&sm->trace, SCE_TRACE_INTERNAL, trace_port_event_name(&evt));
+    sce_trace_begin(&sm->trace, SCE_TRACE_INTERNAL, trace_port_event_name(&sm->current_internal, &evt));
     sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
 #endif
     *event = (uint32_t)evt.event;
@@ -358,7 +358,7 @@ SCE_SM_FN static sce_loop_take_t engine_take_external(void *machine, uint32_t *e
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
     /* docs/adr/0115, D4: the event taken off the external queue is a step,
        with the microstep it selects or none. */
-    sce_trace_begin(&sm->trace, SCE_TRACE_EXTERNAL, trace_port_event_name(&evt));
+    sce_trace_begin(&sm->trace, SCE_TRACE_EXTERNAL, trace_port_event_name(&sm->current_external, &evt));
     sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
 #endif
 {% if event_payload_active %}

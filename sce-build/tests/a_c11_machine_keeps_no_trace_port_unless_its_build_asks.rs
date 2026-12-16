@@ -276,3 +276,43 @@ fn the_printed_walk_tells_each_state_it_exits_and_enters() {
         );
     }
 }
+
+/// The step of an event taken off a queue names the event by the name it was
+/// taken under, which the recorder keeps until the step ends and hands the
+/// host then. The take reads the event through a view that is a local of the
+/// take and ends when it returns, so the name is read from the event the
+/// machine holds while it processes it (`current_internal`,
+/// `current_external`), whose name the view copied. Red if a step names its
+/// event by the view's own copy (`trace_port_event_name`,
+/// `c/microstep.jinja2`): the host is handed a name read from a frame the take
+/// has left, which other calls have written over by the time the step ends
+/// (`c11_integration_trace_port`).
+#[test]
+fn the_step_of_an_event_names_it_by_the_event_the_machine_holds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, source) = generated(dir.path());
+    for (kind, held) in [
+        ("SCE_TRACE_INTERNAL", "current_internal"),
+        ("SCE_TRACE_EXTERNAL", "current_external"),
+    ] {
+        let opened: Vec<&str> = source
+            .lines()
+            .filter(|line| line.contains("sce_trace_begin(") && line.contains(kind))
+            .collect();
+        assert_eq!(
+            opened.len(),
+            1,
+            "a step of {kind} is opened where its queue's take opens it:\n{source}"
+        );
+        let named = format!("trace_port_event_name(&sm->{held}, &evt)");
+        assert!(
+            opened[0].contains(&named),
+            "a step of {kind} names its event by the event the machine holds, `{named}`: {}",
+            opened[0]
+        );
+    }
+    assert!(
+        source.contains("        return held->name;\n"),
+        "a name a door resolved is read where the machine holds the event:\n{source}"
+    );
+}

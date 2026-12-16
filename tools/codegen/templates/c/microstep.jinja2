@@ -66,10 +66,17 @@ static const char k_event_names[] = ""
 
 /* The name a step names its event by: the name it was taken under
    (§scxml-5.10), which is the member's own unless a door resolved a longer one
-   to it, and then rides in `name`. */
-SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_name(const {{ _t }}_event_with_meta_t *evt) {
+   to it, and then rides in `name`. The recorder keeps the name until the step
+   ends, past the take: `evt`, the view the take reads, is a local of the take
+   that ends when it returns, so a name it holds is read from `held`, the event
+   the machine holds while it processes it (`current_internal`,
+   `current_external`), whose `name` the view copied and which stands until the
+   machine takes its next event. An `error.execution` a door took in the
+   event's place holds no name of its own, and is named by its member. */
+SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_name(const {{ _t }}_queued_event_t *held,
+                                                                const {{ _t }}_event_with_meta_t *evt) {
     if (evt->name[0] != '\0') {
-        return evt->name;
+        return held->name;
     }
     return sce_engine_text_at(k_event_names, {{ engine.events | length + 1 }}u, (uint32_t)evt->event);
 }
