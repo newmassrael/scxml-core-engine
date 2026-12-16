@@ -99,8 +99,10 @@ include(${CMAKE_SOURCE_DIR}/cmake/SCETestWarnings.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/SCEForceInclude.cmake)
 
 function(apply_sce_test_policies target_name)
-    # Force include DisableStdOut.h to all test targets, in the spelling of the
-    # compiler that builds them (cmake/SCEForceInclude.cmake)
+    # Force include DisableStdOut.h, a C++ header, into the C++ sources of all
+    # test targets, in the spelling of the compiler that builds them; a C source
+    # a target compiles beside them is left a C translation unit
+    # (cmake/SCEForceInclude.cmake)
     sce_force_include(${target_name} PRIVATE ${CMAKE_SOURCE_DIR}/sce/include/common/DisableStdOut.h)
 
     # Expose the tests/ root so any target may include shared test-only
