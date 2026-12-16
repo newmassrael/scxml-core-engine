@@ -210,3 +210,26 @@ Acceptance 4 is held by `tests/link_cpp/a_slot_lent_on_reaches_a_second_machine.
 `link_events_wide_rx_pool`, slots of a frame of 262140 bytes of user data: the body reaches the duty that
 forwards it at the address the slot holds it at, and the gate, whose request is bounded at 4096 bytes, refuses a
 request of it by that bound and takes no hold.
+
+## Amendment, 2026-12-17: a row's data read in every place, in C++ (D9 step 3)
+
+`_event.data` of a row's event is read in C++ in every place D8 names: a transition's `cond`
+(`link_events_keepalive`, `link_events_sessions`, `link_events_lender`), an `<assign>` (`link_events_reader`,
+`link_events_sessions`, `link_events_talker`), a `<param>` of a `<send>` (`link_events_talker`) and a duty's
+argument (`link_events_lender` and, by the amendment of step 2, every host action's), each driven by a C++
+driver held to the C11 lane's test of the same document.
+
+- **A machine that holds no variable declares its types.** The C++ machine's header declared the types the
+  static lowering writes (the records a variable or a typed payload names) and the includes they need only where
+  the machine held a variable, a deployment's value or a test component's. A machine that imports a link and
+  holds no variable, `stream_peer_server` among them, names the records of its rows' events in its payload
+  channel all the same (the handle and the framer's view), so its header named types it never declared. The
+  header now declares them, and includes what they need, wherever the lowering wrote one.
+
+Acceptance 1 for `stream_peer_server` is held by `tests/link_cpp/a_machine_hands_its_host_the_fields_of_each_row.cpp`,
+which holds it to the case of it in the C11 lane's `test_one_event_stays_within_its_stack_bound.c`: each of a
+keepalive, a short row, a bulk row of the longest frame and a frame of another type raises its event, under the
+drive, posted and framed from one stream handed on in pieces; the duty `segment` is handed the short row's id and
+segment, and the duty `request` the bulk row's body of 262140 bytes whole; the keepalive and the other frame reach
+no transition; and a row of an instance the host closed reaches no duty. The stack bound the C11 case measures
+is not measured on the C++ lane.
