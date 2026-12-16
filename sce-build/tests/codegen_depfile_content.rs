@@ -1234,9 +1234,12 @@ fn a_sibling_outside_the_closure_is_neither_hashed_nor_declared() {
 /// a route that prints a codec's plan still bakes its byte cases stated as the
 /// interface presents the value, its `sources` and its `refused` (docs/adr/0081
 /// §5: Rust, C++, Kotlin and Python), and C11 still bakes the tolerance and the
-/// per-fixture cases; the others have nothing left to bake. With the `sources`
-/// stripped as well, the `refused` cases alone keep the printing routes reading
-/// it; with those stripped too, only C11 has.
+/// per-fixture cases; a route that judges a chain by the set its reader names
+/// bakes the `admission` verdicts its `sources` rows state (docs/adr/0229),
+/// which keeps Go reading it too; the others have nothing left to bake. With
+/// the `sources` stripped as well, the admission verdicts go with them and the
+/// `refused` cases alone keep the printing routes reading it; with those
+/// stripped too, only C11 has.
 #[test]
 fn the_oracle_is_declared_only_where_it_is_read() {
     /// What a catalog shape strips, and the languages that still read the
@@ -1252,10 +1255,21 @@ fn the_oracle_is_declared_only_where_it_is_read() {
         Language::Kotlin,
         Language::Python,
     ];
+    // The printers, and Go, whose harness reads no printed case but bakes the
+    // admission verdicts of the `sources` rows; the printers other than Rust
+    // bake those verdicts as well.
+    const SOURCE_READERS: &[Language] = &[
+        Language::C11,
+        Language::Rust,
+        Language::Cpp,
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+    ];
     let shapes = [
         Shape {
             strips: &["rejects"],
-            readers: PRINTERS,
+            readers: SOURCE_READERS,
         },
         Shape {
             strips: &["rejects", "sources"],
