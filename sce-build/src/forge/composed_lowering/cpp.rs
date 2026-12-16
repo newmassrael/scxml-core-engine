@@ -388,13 +388,21 @@ fn cpp_bound_check(
 /// hands it, each a parameter of the seam named by the field's id, before it
 /// encodes any of it ([`cpp_bound_check`]): one expression of type
 /// `std::string` per field whose type holds a bound at any depth, in the
-/// schema's order, the path of each the field's id.
+/// schema's order, the path of each the field's id. A field of `lent` is a
+/// byte string held as the view of a slot (docs/adr/0233, D9 step 2), whose
+/// bound the decode of its frame held, and has none.
 pub(crate) fn cpp_raise_checks(
     held: HeldRecord<'_>,
     records: &dyn RecordEnv,
+    lent: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, String> {
     let mut checks = Vec::new();
-    for field in &held.schema.fields {
+    for field in held
+        .schema
+        .fields
+        .iter()
+        .filter(|field| !lent.contains(&field.id))
+    {
         let path = format!(
             "::std::string(\"{}\")",
             crate::filters::escape_cpp(field.id.clone())
@@ -1823,7 +1831,7 @@ mod tests {
         );
         let batch = held.record(None, "Batch").expect("Batch");
         assert_eq!(
-            cpp_raise_checks(batch, &held).expect("checks"),
+            cpp_raise_checks(batch, &held, &std::collections::BTreeSet::new()).expect("checks"),
             Vec::<String>::new(),
             "every bound of the batch is its types'"
         );

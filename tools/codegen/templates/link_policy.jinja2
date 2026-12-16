@@ -45,6 +45,13 @@
 {% if k.closes %}
     mutable sce_link_close_ask_t sceLink{{ k.name }}Asked_[{{ k.capacity }}] = {};
 {% endif %}
+{% if k.frames %}
+    // docs/adr/0233, D9 step 2: the receive pool `{{ k.alias }}` is pumped over, whose
+    // slots the record of a row holds where a byte string of it is lent on, and
+    // the operations a view of one of them holds it through.
+    const sce_slot_lender_t *sceLink{{ k.name }}Lender_ = nullptr;
+    void *sceLink{{ k.name }}Frames_ = nullptr;
+{% endif %}
 {% if k.sent %}
     // The sender the host registered for `{{ k.alias }}`, handed each value a send
     // of a row hands an instance of it, and what it is handed back.

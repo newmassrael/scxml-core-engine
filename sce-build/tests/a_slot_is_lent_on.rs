@@ -625,9 +625,10 @@ fn a_row_s_byte_string_is_lent_on_only_where_its_event_holds_the_frame_s_slot() 
     }
 }
 
-/// Rust and C11 hold a view of a lent slot, and every other lane refuses a
-/// document that is lent one, by name, naming the lanes that hold one. Red if a
-/// lane takes the document and copies the bytes it was asked not to.
+/// Rust, C++ and C11 hold a view of a lent slot (C++ since docs/adr/0233, D9
+/// step 2), and every other lane refuses a document that is lent one, by name,
+/// naming the lanes that hold one. Red if a lane takes the document and copies
+/// the bytes it was asked not to.
 #[test]
 fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
     use sce_build::generator::{serves_lent, Language};
@@ -639,7 +640,7 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
         Some(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
             detail.contains("is lent a slot of a pool")
                 && detail.contains("'link_events_gate'")
-                && detail.contains("`--lang rust` or `--lang c11`"),
+                && detail.contains("`--lang rust` or `--lang cpp` or `--lang c11`"),
             "{detail}"
         ),
         other => panic!("go refuses the lent slot by name, not {other:?}"),
@@ -649,7 +650,7 @@ fn a_lane_that_holds_no_view_of_a_slot_refuses_a_lent_one_by_name() {
         .copied()
         .filter(|&language| serves_lent(language))
         .collect();
-    assert_eq!(serving, [Language::Rust, Language::C11]);
+    assert_eq!(serving, [Language::Rust, Language::Cpp, Language::C11]);
 }
 
 /// The statechart `m`, as the C11 lane writes it from the tree of every

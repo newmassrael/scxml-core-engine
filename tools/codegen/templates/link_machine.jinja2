@@ -32,6 +32,18 @@
         this->policy_.sceLink{{ k.name }}SenderData_ = userData;
     }
 {% endif %}
+{% if k.frames %}
+
+    /// docs/adr/0111, D7; docs/adr/0233, D9 step 2: the receive pool `{{ k.alias }}` is
+    /// pumped over, `pool`, whose slots the record of a row holds where an argument
+    /// lends a byte string of it on: the record holds the view of the slot its
+    /// frame lies in, by a hold of its own, made of the index the pump hands on
+    /// with the row. The pool outlives the machine.
+    void registerLinkFrames{{ k.name }}({{ k.frames.pool }}_over_t &pool) {
+        this->policy_.sceLink{{ k.name }}Lender_ = {{ k.frames.pool }}_over_lender();
+        this->policy_.sceLink{{ k.name }}Frames_ = &pool;
+    }
+{% endif %}
 
     /// docs/adr/0111, D1: the host opened an instance of `{{ k.alias }}` on its own{% if k.listener %},
     /// accepted on `listener`{% endif %}: the table mints its handle, into `*handle`
@@ -138,10 +150,15 @@
     /// `instance` names raised, `received` with the framer's value `header`, made
     /// into the record the event carries, which owns its data, and processed
     /// now, on the owner's thread, as `processEvent` processes a host's event.
+{% if k.frames %}
+    /// `frame` is the index of the slot of the pool registered by
+    /// `registerLinkFrames{{ k.name }}` the frame lies in, as the pump over it hands it on: a
+    /// byte string an argument lends on is held as the view of that slot.
+{% endif %}
     /// False where the machine took nothing: an instance the table no longer
     /// holds{% if k.listened_rows %} (its record names the listener the instance came in on){% endif %}, an
-    /// event the link does not declare, and a machine that is not running.
-    bool receive{{ k.name }}(sce_slot_index_t instance, const {{ k.link }}::Received &received,
+    /// event the link does not declare{% if k.frames %}, a slot the pool no longer holds lent{% endif %}, and a machine that is not running.
+    bool receive{{ k.name }}(sce_slot_index_t instance,{% if k.frames %} sce_slot_index_t frame,{% endif %} const {{ k.link }}::Received &received,
                          const {{ k.framer }} &header) {
 {% if k.listened_rows %}
         if (!sce_link_holds(this->policy_.sceLink{{ k.name }}Entries_, {{ k.capacity }}u, instance)) {
@@ -150,7 +167,7 @@
         const std::uint32_t cameInOn = this->policy_.sceLink{{ k.name }}Listeners_[instance.slot];
 {% endif %}
         EventWithMetadata made;
-        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %} received, header, made)) {
+        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %}{% if k.frames %} frame,{% endif %} received, header, made)) {
             return false;
         }
         return this->processCarriedEvent(made);
@@ -164,7 +181,7 @@
     /// room), {% if k.listened_rows %}`SCE_LINK_POST_STALE` where the entry the handle names was opened
     /// for another instance since, {% endif %}and `SCE_LINK_POST_UNFIT` for an event the link
     /// does not declare.
-    sce_link_post_t post{{ k.name }}(sce_slot_index_t instance, const {{ k.link }}::Received &received,
+    sce_link_post_t post{{ k.name }}(sce_slot_index_t instance,{% if k.frames %} sce_slot_index_t frame,{% endif %} const {{ k.link }}::Received &received,
                                  const {{ k.framer }} &header) const {
 {% if k.listened_rows %}
         // docs/adr/0111, amendment of 2026-12-14: the listener the instance
@@ -180,7 +197,7 @@
         const std::uint32_t cameInOn = word & 0x0000FFFFu;
 {% endif %}
         EventWithMetadata made;
-        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %} received, header, made)) {
+        if (!sceLinkRow{{ k.name }}(instance,{% if k.listened_rows %} cameInOn,{% endif %}{% if k.frames %} frame,{% endif %} received, header, made)) {
             return SCE_LINK_POST_UNFIT;
         }
         using Inboxed = typename ::SCE::Static::StaticExecutionEngine<PolicyType>::InboxExternalEvent;
@@ -198,16 +215,37 @@ private:
     /// event `{{ k.alias }}` does not declare. The record owns its data, so the event
     /// outlives the pump's call; its JSON is written beside it, as the typed
     /// seam of the event writes it.
+{% if k.frames %}
+    /// A byte string an argument lends on is held as the view of the slot `frame`
+    /// of the registered pool, by a hold of its own, and is no copy: false where
+    /// the bytes do not lie in that slot or the pool no longer holds it lent.
+    bool sceLinkRow{{ k.name }}(sce_slot_index_t instance,{% if k.listened_rows %} std::uint32_t cameInOn,{% endif %} sce_slot_index_t frame,
+                            const {{ k.link }}::Received &received, [[maybe_unused]] const {{ k.framer }} &header,
+                            EventWithMetadata &made) const {
+{% else %}
     static bool sceLinkRow{{ k.name }}(sce_slot_index_t instance,{% if k.listened_rows %} std::uint32_t cameInOn,{% endif %}
                                    const {{ k.link }}::Received &received, [[maybe_unused]] const {{ k.framer }} &header,
                                    EventWithMetadata &made) {
+{% endif %}
         switch (received.event) {
 {% for row in k.rows %}
         case {{ row.inbound }}: {
 {% if row.reads_value %}
             const auto &value = *received.value.{{ row.member }};
 {% endif %}
+{% for lent in row.lent %}
+            sce_lent_bytes_t {{ lent.view }} = sce_lent_bytes_none();
+            if (!sce_lent_bytes_view(this->policy_.sceLink{{ k.name }}Lender_, this->policy_.sceLink{{ k.name }}Frames_, frame,
+                                     {{ lent.accessor }}.data(), {{ lent.accessor }}.size(), &{{ lent.view }})) {
+                return false;
+            }
+{% endfor %}
             const {{ row.payload }} scePayload{ {{ row.made }} };
+{% for lent in row.lent %}
+            if (!scePayload.{{ lent.member }}.held()) {
+                return false;
+            }
+{% endfor %}
             made = EventWithMetadata(PolicyType::Event::{{ row.event_enum }});
             made.data = {{ row.data }};
             made.typedPayload = scePayload;
@@ -220,6 +258,9 @@ private:
         (void)instance;
 {% if k.listened_rows %}
         (void)cameInOn;
+{% endif %}
+{% if k.frames %}
+        (void)frame;
 {% endif %}
         return false;
     }

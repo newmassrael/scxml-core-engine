@@ -453,8 +453,9 @@ pub(super) fn resolve(
         })?;
         // docs/adr/0111, amendment of 2026-12-08: a C11 link hands an event's
         // value on as the value that borrows its byte string where every row
-        // of the event decodes by a codec that has that decode.
-        let lent = matches!(lang, Language::C11)
+        // of the event decodes by a codec that has that decode, and a C++ link
+        // likewise (docs/adr/0233, D9 step 2).
+        let lent = matches!(lang, Language::C11 | Language::Cpp)
             && crate::forge::link_rows::c11_value_is_lent(m, &row.event, |alias| {
                 imports
                     .iter()
@@ -496,7 +497,13 @@ pub(super) fn resolve(
                 }
                 row_paths.push(path.clone());
             }
-            let (codec_type, decode_fn) = if lent {
+            let (codec_type, decode_fn) = if lent && matches!(lang, Language::Cpp) {
+                // The value of the C++ codec that borrows, decoded by its own
+                // static function.
+                let borrowed = super::cpp_source::borrowed_type(&codec.member_type);
+                let decode = format!("{borrowed}::decode");
+                (borrowed, decode)
+            } else if lent {
                 (
                     super::c11_borrowed_type(&codec.namespace),
                     super::c11_decode_borrowed(&codec.namespace),
@@ -548,7 +555,9 @@ pub(super) fn resolve(
                 }
             }
             None => RowValue {
-                value_type: if lent {
+                value_type: if lent && matches!(lang, Language::Cpp) {
+                    super::cpp_source::borrowed_type(&codec.member_type)
+                } else if lent {
                     super::c11_borrowed_type(&codec.namespace)
                 } else {
                     codec.member_type.clone()

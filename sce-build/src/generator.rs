@@ -2465,11 +2465,12 @@ fn reject_host_handles_in_unsupported_lang(
 
 /// The lanes whose machine is lent a slot and lends it on (docs/adr/0111, D7):
 /// whose runtime holds a view of a lent slot by a hold of the pool's book (Rust's
-/// `sce_rust_runtime::portable::FrameBytes`, C11's `sce/lent_bytes.h`) and
+/// `sce_rust_runtime::portable::FrameBytes`, C11's `sce/lent_bytes.h`, and
+/// C++'s `SCE::LentBytes` of the same header, docs/adr/0233, D9 step 2) and
 /// whose templates write the member that holds one, the argument that lends it
 /// and the drive that hands a lent-on link's frame to its coupling. A lane joins
 /// in the change that lands those and the fixtures that drive them.
-const LENT_LANES: &[Language] = &[Language::Rust, Language::C11];
+const LENT_LANES: &[Language] = &[Language::Rust, Language::Cpp, Language::C11];
 
 /// Whether `language`'s machine is lent a slot and lends it on ([`LENT_LANES`]).
 pub fn serves_lent(language: Language) -> bool {
@@ -6431,6 +6432,10 @@ fn render_cpp(
         // their tables and its class hands their events on; none for a machine
         // that imports no link.
         cpp_links => minijinja::Value::from_serialize(&cpp_links),
+        // docs/adr/0111, D7; docs/adr/0233, D9 step 2: the machine holds a
+        // byte string lent on, or lends one to its host, as the view of
+        // `sce/lent_bytes.h`.
+        lends => crate::forge::lent::lends(model),
         // docs/adr/0170: the entries of the seams the machine imports, declared
         // before its namespace; empty for a machine that imports none.
         seam_entry_decls => &seam_entry_decls,

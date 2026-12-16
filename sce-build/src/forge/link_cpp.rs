@@ -22,12 +22,13 @@
 //! (`sce/link_latch.h`), held in a `std::atomic`.
 //!
 //! What the C++ lane does not print yet is refused by name (docs/adr/0233,
-//! D7): a dial, a link's refusal event, its backpressure signal, the
-//! backpressure policy `block`, and a row of a link pumped over its receive
-//! pool whose record would view a byte string in the slot its frame is in; a
-//! slot lent on is refused where every lane that holds none refuses it. A link
-//! pumped over its receive pool whose rows' records view nothing of the slot
-//! is printed (docs/adr/0233, D9 step 2).
+//! D7): a dial, a link's refusal event, its backpressure signal and the
+//! backpressure policy `block`. A link pumped over its receive pool is
+//! printed, and a row's byte string an argument lends on is held as the view
+//! that holds the slot its frame lies in (`sce/lent_bytes.h`), made of the
+//! index of the slot the pump hands on with the row; such a row of a link that
+//! hands no frame's slot on is refused as the C11 coupling refuses it
+//! (docs/adr/0233, D9 step 2).
 
 use std::collections::BTreeMap;
 
@@ -133,6 +134,33 @@ pub struct CppLinkKind {
     /// Each row whose event the link raises, in the order the rows first name
     /// them; empty for a link that declares none.
     pub rows: Vec<CppLinkRow>,
+    /// The receive pool the link is pumped over, where a row's byte string is
+    /// lent on as the view of the slot its frame lies in; none for a link no
+    /// row of which lends one.
+    pub frames: Option<CppLinkFrames>,
+}
+
+/// The receive pool a link is pumped over, whose slots the records of its rows
+/// hold where an argument lends a byte string of them on (docs/adr/0111, D7;
+/// docs/adr/0233, D9 step 2).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CppLinkFrames {
+    /// The pool's C name, the prefix of its lending type and operations
+    /// (`<pool>_over_t`, `<pool>_over_lender`).
+    pub pool: String,
+}
+
+/// A byte string of a row's record lent on (docs/adr/0111, D7): held as the
+/// view that holds the slot the row's frame lies in, made of the bytes the
+/// row's value views there.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CppLentField {
+    /// The accessor of the row's value that views the bytes.
+    pub accessor: String,
+    /// The local the view of the slot is made into.
+    pub view: String,
+    /// The member of the record that holds it.
+    pub member: String,
 }
 
 /// One row a C++ machine sends over a link.
@@ -186,6 +214,9 @@ pub struct CppLinkRow {
     pub data: String,
     /// The row's value is read, so the coupling binds it.
     pub reads_value: bool,
+    /// Each byte string of the record lent on, in the record's order; empty
+    /// for a record that holds none.
+    pub lent: Vec<CppLentField>,
 }
 
 /// The C++ machine's spelling of the links `model` imports, the machine
@@ -233,6 +264,20 @@ pub fn machine_links(
         };
         let mut rows = Vec::with_capacity(kind.rows.len());
         for event in &kind.rows {
+            // docs/adr/0111, D7: a byte string an argument lends on is a view of
+            // the frame's slot, which only an event that holds the slot holds.
+            let lent_on = crate::forge::generator::cpp_rows_lent_on(model, event);
+            if !lent_on.is_empty()
+                && crate::forge::link_coupling::c11_frame_held(model, event).is_none()
+            {
+                return Err(unmade(format!(
+                    "an argument lends on a byte string of the record {}, which holds no \
+                     view of its frame's slot: a row's byte string is lent on where its link is \
+                     pumped over an rx-pool, it hands the row's value on as the value that \
+                     borrows, and the machine's own readers read typed data (docs/adr/0111, D7)",
+                    row_alias(event)
+                )));
+            }
             let record_data = data.get(event).ok_or_else(|| {
                 unmade(format!(
                     "the event {event} rides no typed channel of the machine, which the \
@@ -244,6 +289,7 @@ pub fn machine_links(
                     model,
                     kind,
                     event,
+                    &lent_on,
                     &records,
                     &enums,
                     &spelling,
@@ -251,6 +297,21 @@ pub fn machine_links(
                 )
                 .map_err(unmade)?,
             );
+        }
+        // docs/adr/0233, D9 step 2: the pool whose slots the rows' records hold
+        // where a byte string of them is lent on.
+        let frames = kind
+            .frames_pool
+            .as_deref()
+            .filter(|_| rows.iter().any(|row| !row.lent.is_empty()))
+            .map(|pool| CppLinkFrames {
+                pool: crate::filters::to_snake_case(pool.to_string()),
+            });
+        if let Some(frames) = &frames {
+            let include = format!("#include \"{}_over.h\"", frames.pool);
+            if !includes.contains(&include) {
+                includes.push(include);
+            }
         }
         let listeners = context
             .listener
@@ -278,6 +339,7 @@ pub fn machine_links(
             listeners,
             sent: sent_rows,
             rows,
+            frames,
             table: context,
         });
     }
@@ -333,23 +395,6 @@ fn refuse_unprinted(model: &SCXMLModel, table: &LinkTableContext) -> Result<(), 
         }
         if kind.blocks && !kind.rows.is_empty() {
             return Err(refused(&kind.alias, "the backpressure policy `block`"));
-        }
-        // docs/adr/0233, D9: a link pumped over its receive pool is printed,
-        // and a row whose record would view a byte string in the slot its
-        // frame is in, which the post of a C11 machine holds, is not yet.
-        if let Some(pool) = &kind.frames_pool {
-            if let Some(event) = kind
-                .lent_rows
-                .iter()
-                .find(|event| !crate::forge::link_coupling::c11_lent_bytes(model, event).is_empty())
-            {
-                return Err(refused(
-                    &kind.alias,
-                    &format!(
-                        "the byte string of {event}, lent in the slot of its receive pool {pool}"
-                    ),
-                ));
-            }
         }
     }
     Ok(())
@@ -418,10 +463,12 @@ impl Access {
 
 /// The coupling of the row `event` of `kind`: the record its event carries,
 /// made of what the link's pump hands on.
+#[allow(clippy::too_many_arguments)]
 fn row(
     model: &SCXMLModel,
     kind: &LinkKind,
     event: &str,
+    lent_on: &std::collections::BTreeSet<String>,
     records: &composed::StatechartRecords,
     enums: &BTreeMap<String, MachineEnum>,
     spelling: &CppComposed<'_>,
@@ -431,8 +478,28 @@ fn row(
     let held = records.record(None, &alias)?;
     let mut fields = Vec::with_capacity(held.schema.fields.len());
     let mut reads_value = false;
+    let mut lent = Vec::new();
     for field in &held.schema.fields {
         let id = field.id.as_str();
+        let member = crate::forge::generator::event_schema_field_ident(id, Language::Cpp);
+        // docs/adr/0111, D7; docs/adr/0233, D9 step 2: a byte string an
+        // argument lends on is held as the view that holds the slot the frame
+        // lies in, made of the bytes the row's value views there, and nothing
+        // is copied.
+        if lent_on.contains(id) {
+            reads_value = true;
+            let view = format!("sceView_{member}");
+            fields.push((
+                member.clone(),
+                format!("{}({view})", crate::forge::generator::CPP_LENT_BYTES),
+            ));
+            lent.push(CppLentField {
+                accessor: Access::Accessor.of("value", id),
+                view,
+                member,
+            });
+            continue;
+        }
         let made = match id {
             LINK_FIELD => made(
                 &field.sce_type,
@@ -476,10 +543,7 @@ fn row(
             }
         }
         .map_err(|why| format!("the field '{id}' of the record {alias}: {why}"))?;
-        fields.push((
-            crate::forge::generator::event_schema_field_ident(id, Language::Cpp),
-            made,
-        ));
+        fields.push((member, made));
     }
     let variant = crate::filters::to_event_variant(event.to_string());
     let machine = crate::filters::to_pascal_case(model.name.clone());
@@ -499,6 +563,7 @@ fn row(
         made: crate::forge::generator::cpp_positional_init(&fields),
         data,
         reads_value,
+        lent,
     })
 }
 

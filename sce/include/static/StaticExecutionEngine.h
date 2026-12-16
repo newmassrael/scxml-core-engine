@@ -5603,11 +5603,19 @@ private:
      * refused at its door or answered by the `error.execution` taken in its
      * place included, is unclaimed: its instance is closed, its close told and
      * `link/unclaimed` reported. Nothing for a policy that keeps no link's
-     * table, and nothing once the event is settled.
+     * table, and nothing once the event is settled. Each byte string lent on
+     * that the event's data holds is let go of, whatever the policy keeps
+     * (docs/adr/0233, D9 step 2).
      */
     void settleLinkEvent([[maybe_unused]] bool claimed) {
         if constexpr (SCE::Core::HasLinkTableTrait<StatePolicy>::value) {
             policy_.sceLinkSettle(claimed, *this);
+        }
+        // docs/adr/0111, D7; docs/adr/0233, D9 step 2: the byte strings lent on
+        // the event's data holds are let go of where the event ends, so the slot
+        // each holds returns to its pool once no other holder keeps it.
+        if constexpr (SCE::Common::detail::has_releaseLentData<StatePolicy>::value) {
+            policy_.releaseLentData();
         }
     }
 

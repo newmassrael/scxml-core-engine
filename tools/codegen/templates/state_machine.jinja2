@@ -162,6 +162,12 @@
 {{ include }}
 {% endfor %}
 {% endif %}
+{% if lends %}
+{# docs/adr/0111, D7; docs/adr/0233, D9 step 2: a byte string lent on is held
+   as the view that holds the slot a pool lent it in, and handed to a host as
+   that view: the C runtime's, header-only and written to compile as C++. #}
+#include "sce/lent_bytes.h"
+{% endif %}
 {% if host_invoker_defs %}
 {# SCE Accepted Subset 2.12: a typed host-run invoke's records spell their
    JSON with the payload channel's writer, and its adapter reads the request

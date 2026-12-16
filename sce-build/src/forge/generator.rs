@@ -12437,13 +12437,40 @@ fn cpp_entry_payload(
     struct_name: &str,
 ) -> CppPayloadParts {
     let mut field_lines = String::new();
-    let mut params = String::new();
-    let mut struct_inits: Vec<(&str, &str)> = Vec::new();
+    let mut params: Vec<String> = Vec::new();
+    let mut struct_inits: Vec<(&str, String)> = Vec::new();
     // What the lift reads back out of `data`, and what the inject seam
     // writes into it beside the typed carrier: the same fields, named once.
     let mut field_reads = String::new();
-    let mut data_items = String::new();
+    let mut data_items: Vec<String> = Vec::new();
+    let mut prelude = String::new();
     for f in &schema.fields {
+        // docs/adr/0111, D7; docs/adr/0233, D9 step 2: a byte string lent on is
+        // held as the view that holds the slot a pool lent it in, which the seam
+        // takes a hold of its own of before it sends anything, and refuses where
+        // the pool no longer holds the slot lent. It has no form as text, so
+        // nothing lifts it out of a delivery, and the event's JSON leaves it out.
+        if f.lent {
+            let held = cpp_held_lent(&f.id);
+            field_lines.push_str(&format!("    {CPP_LENT_BYTES} {};\n", f.id));
+            params.push(format!("const {C11_LENT_BYTES_VIEW} &{}", f.id));
+            // Held to its field's bound before the hold is taken, as the Rust
+            // and the C11 seams hold it.
+            prelude.push_str(&format!(
+                "        if (::std::string sceRefused = ::SCE::Common::EventPayloadBounds::length(\n                \
+\"{name}\", sce_lent_bytes_len(&{id}), {bound}u);\n            \
+!sceRefused.empty()) {{\n            return sceRefused;\n        }}\n        \
+{CPP_LENT_BYTES} {held}({id});\n        \
+if (!{held}.held()) {{\n            \
+return \"'{name}': {}\";\n        }}\n",
+                filters::escape_cpp(CPP_LENT_STALE.to_string()),
+                id = f.id,
+                name = filters::escape_cpp(f.id.clone()),
+                bound = lift_bytes_bound(f)
+            ));
+            struct_inits.push((f.id.as_str(), format!("::std::move({held})")));
+            continue;
+        }
         // An optional field is held in the one optional type over its
         // present value's (docs/adr/0055).
         let present = l.type_name(f.sce_type.present_type()).into_owned();
@@ -12454,14 +12481,10 @@ fn cpp_entry_payload(
                 .expect("C++ spells an optional value"),
         };
         field_lines.push_str(&format!("    {ty} {};\n", f.id));
-        if !params.is_empty() {
-            params.push_str(", ");
-            data_items.push_str(", ");
-        }
-        params.push_str(&format!("{ty} {}", f.id));
+        params.push(format!("{ty} {}", f.id));
         // By position, in the order `field_lines` declares the struct
         // (docs/adr/0059, section 5).
-        struct_inits.push((f.id.as_str(), f.id.as_str()));
+        struct_inits.push((f.id.as_str(), f.id.clone()));
         field_reads.push_str(&cpp_payload_field_lift(f, &present, static_enums));
         // ⚠ The wire is built by the same header the lift reads it with,
         // and by nothing else: a generated C++ machine LINKS against
@@ -12470,18 +12493,39 @@ fn cpp_entry_payload(
         // that property away. Each field's spelling follows its declared
         // type — a `bytes` field as its byte-exact Latin-1 text, because
         // JSON has no byte string ([`cpp_payload_data_item`]).
-        data_items.push_str(&cpp_payload_data_item(f));
+        data_items.push(cpp_payload_data_item(f));
     }
     CppPayloadParts {
         field_lines,
-        params,
+        params: params.join(", "),
         field_reads,
         defaults: crate::forge::schema_revision::defaults_wire(schema),
-        prelude: String::new(),
+        refuses: !prelude.is_empty(),
+        prelude,
         typed_payload: format!("{struct_name}{{{}}}", cpp_positional_init(&struct_inits)),
-        data: format!("::SCE::Common::EventPayloadFields::wire({{{data_items}}})"),
-        refuses: false,
+        data: format!(
+            "::SCE::Common::EventPayloadFields::wire({{{}}})",
+            data_items.join(", ")
+        ),
     }
+}
+
+/// The type a C++ machine holds a byte string lent on in (docs/adr/0111, D7;
+/// docs/adr/0233, D9 step 2), `sce/lent_bytes.h`: the view of the bytes that
+/// lie in a slot a pool lent, which holds the slot by a hold of its own for as
+/// long as it lives.
+pub(crate) const CPP_LENT_BYTES: &str = "::SCE::LentBytes";
+
+/// What a C++ raise seam answers of a view of a byte string lent on whose slot
+/// the pool no longer holds lent, behind the field's name: the seam takes no
+/// hold of it and raises nothing.
+const CPP_LENT_STALE: &str =
+    "the view names a slot its pool no longer holds lent, and the event is not raised";
+
+/// The local a C++ raise seam holds the lent byte string `id` in, by a hold of
+/// its own, before it builds the payload of it.
+fn cpp_held_lent(id: &str) -> String {
+    format!("sceHeld_{id}")
 }
 
 /// [`CppPayloadParts`] of the payload of `event`, the struct `struct_name`,
@@ -12538,20 +12582,33 @@ fn cpp_composed_payload(
     let held = records
         .record(None, alias)
         .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
-    let members = walked(composed::record_members(alias, &records, &enums, &spelling));
-    let readers = walked(composed::field_readers(held, &records, &enums, &spelling));
+    // docs/adr/0111, D7; docs/adr/0233, D9 step 2: each byte string of a row an
+    // argument lends on is held as the view that holds the slot its frame lies
+    // in, which the coupling of the link makes; it has no form as text, so no
+    // reader lifts it, the event's JSON leaves it out, and the seam holds no
+    // bound of it, whose view the frame's decode held to its bound.
+    let lent_on = cpp_rows_lent_on(model, event);
+    let mut members = walked(composed::record_members(alias, &records, &enums, &spelling));
+    for (id, ty) in &mut members {
+        if lent_on.contains(id) {
+            *ty = CPP_LENT_BYTES.to_string();
+        }
+    }
+    let mut readers = walked(composed::field_readers(held, &records, &enums, &spelling));
+    readers.retain(|(id, _)| !lent_on.contains(id));
     // The inject seam builds the payload once its checks have passed, and
     // writes each field from the value the typed carrier holds. The local is
     // named in the prefix the generator keeps for its own names, so it shadows
     // no parameter of the seam, each of which a field names.
     const PAYLOAD_LOCAL: &str = "scePayload";
-    let writers = walked(composed::field_writers(
+    let mut writers = walked(composed::field_writers(
         held,
         &records,
         &spelling,
         &composed::Held::place(PAYLOAD_LOCAL),
     ));
-    let checks = composed::cpp_raise_checks(held, &records)
+    writers.retain(|(id, _)| !lent_on.contains(id));
+    let checks = composed::cpp_raise_checks(held, &records, &lent_on)
         .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
     // Each member read into the payload by its own reader, a lambda of the
     // value the field's name holds and the member it fills.
@@ -12606,6 +12663,23 @@ return sceRefused;\n        }}\n"
         data: spelling.write_record(&writers),
         refuses: !checks.is_empty(),
     }
+}
+
+/// The byte strings of the record of `event` a C++ machine `model` holds lent
+/// on (docs/adr/0111, D7; docs/adr/0233, D9 step 2): those of a row of a link
+/// it imports an argument lends on ([`crate::forge::lent::rows_lent_on`]),
+/// each held as the view that holds the slot its frame lies in. None for any
+/// other event.
+pub(crate) fn cpp_rows_lent_on(
+    model: &crate::model::SCXMLModel,
+    event: &str,
+) -> std::collections::BTreeSet<String> {
+    if !model.is_link_row(event) {
+        return std::collections::BTreeSet::new();
+    }
+    crate::forge::lent::rows_lent_on(model)
+        .remove(event)
+        .unwrap_or_default()
 }
 
 /// Build the [`CppEventPayload`] for `model`. Same SSOT guard selection
@@ -12695,12 +12769,35 @@ pendingPayloadTag_ = {TAG}::None;\n",
     let mut lift_cases = String::new();
     let mut inject = String::new();
     let mut record_data = std::collections::BTreeMap::new();
+    // docs/adr/0233, D9 step 2: the statements that let go of each byte string
+    // lent on the bound data holds, the hold of its slot released.
+    let mut releases = String::new();
 
     for event in &guarded_events {
         let variant = filters::to_event_variant(event.clone());
         let struct_name = format!("{machine}{variant}Payload");
         let field = format!("pending{variant}Payload_");
         let event_enum = cpp_event_enum_value(event);
+        // docs/adr/0111, D7: the byte strings of the event's data held lent: a
+        // field its schema declares lent, and one of a row of a link an
+        // argument lends on.
+        let lent_fields: Vec<String> = entry_schemas
+            .get(event)
+            .map(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .filter(|f| f.lent)
+                    .map(|f| f.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in lent_fields
+            .iter()
+            .chain(cpp_rows_lent_on(model, event).iter())
+        {
+            releases.push_str(&format!("        {field}.{id} = {CPP_LENT_BYTES}{{}};\n"));
+        }
 
         // The struct's members, the lift's reads, the inject seam's parameters,
         // what it runs before it sends and the carriers it sends, and the
@@ -12760,7 +12857,15 @@ meta.data, {}, {}, {},\n                {});\n            ",
         // out of text. A delivery under its name that carries none is refused
         // whole, in the sentence the Rust and the C11 doors say (docs/adr/0233,
         // D5).
-        if crate::forge::link_coupling::door_lifts(model, event, model.needs_script_engine) {
+        // docs/adr/0111, D7: an event whose schema holds a lent byte string
+        // is made by its host alone, and has no form as text, so a delivery
+        // under its name that carries no payload is refused whole as well.
+        if !lent_fields.is_empty() {
+            lift_cases.push_str(&format!(
+                "        case Event::{event_enum}:\n            return \"{}\";\n",
+                filters::escape_cpp(crate::forge::lent::NO_TEXT_OF_A_LENT_SLOT.to_string())
+            ));
+        } else if crate::forge::link_coupling::door_lifts(model, event, model.needs_script_engine) {
             lift_cases.push_str(&format!(
                 "        case Event::{event_enum}: {{\n            \
     {opened}::SCE::Common::EventPayloadFields fields;\n            \
@@ -12842,6 +12947,18 @@ return {{}};\n        }}\n        switch (meta.event) {{\n"
     populate.push_str(&lift_cases);
     populate
         .push_str("        default:\n            break;\n        }\n        return {};\n    }\n");
+    // docs/adr/0233, D9 step 2: the engine lets go of the byte strings lent on
+    // the data of an event holds where the event ends (`settleLinkEvent`), so
+    // the slot each holds returns to its pool once no other holder keeps it,
+    // and not when the next event's data is bound.
+    if !releases.is_empty() {
+        populate.push_str(&format!(
+            "    // Let go of each byte string lent on the bound `_event.data` holds, the\n    \
+// hold of its slot released (docs/adr/0111, D7): the engine calls this where\n    \
+// the event ends.\n    \
+void releaseLentData() {{\n{releases}    }}\n"
+        ));
+    }
 
     let defs = format!(
         "// EventSchema native lowering: typed `_event.data`\n\

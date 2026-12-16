@@ -1842,7 +1842,15 @@ public:
     }
 
     static std::string bytes(const std::string &path, const std::vector<uint8_t> &value, size_t bound) {
-        return value.size() > bound ? past(path, value.size(), bound) : std::string{};
+        return length(path, value.size(), bound);
+    }
+
+    /**
+     * A byte string of `held` bytes the payload does not hold itself: one lent in the slot a pool
+     * lent it in, which the payload views (docs/adr/0111, D7).
+     */
+    static std::string length(const std::string &path, size_t held, size_t bound) {
+        return held > bound ? past(path, held, bound) : std::string{};
     }
 
     /** `each(path, element)` holds each element to its own type, at the path of its index. */

@@ -1911,11 +1911,13 @@ fn params_for(lang: Language, param: &HostParam) -> Vec<String> {
                 &format!("const {} *", crate::forge::generator::C11_LENT_BYTES_VIEW),
                 &ident,
             )],
-            Language::Cpp
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::Swift => panic!(
+            // docs/adr/0233, D9 step 2: the view the machine's data holds,
+            // by reference.
+            Language::Cpp => vec![format!(
+                "const {} &{ident}",
+                crate::forge::generator::C11_LENT_BYTES_VIEW
+            )],
+            Language::Kotlin | Language::Go | Language::Python | Language::Swift => panic!(
                 "the {} host operation was lent a slot: a lane that holds no view of one \
                  refuses the document before it is rendered (docs/adr/0111, D7)",
                 lang.canonical_name()
@@ -3044,11 +3046,23 @@ fn cpp_trace_calls(
             format!("        tell_(\"{act}\", std::nullopt);\n")
         } else {
             let mut body = "        ::SCE::Saved::JsonObject sceArguments;\n".to_string();
-            for HostParam { name: n, ty: t, .. } in sig {
+            for HostParam {
+                name: n,
+                ty: t,
+                lent,
+            } in sig
+            {
+                let id = param_ident(lang, n);
+                // docs/adr/0111, D7: a byte string lent on is told as the bytes
+                // it names, read through its pool.
+                let told = if *lent {
+                    cpp_told_lent(&id)
+                } else {
+                    cpp_told_argument(&id, t)
+                };
                 body.push_str(&format!(
-                    "        sceArguments.set(\"{}\", {});\n",
+                    "        sceArguments.set(\"{}\", {told});\n",
                     filters::escape_cpp(n.clone()),
-                    cpp_told_argument(&param_ident(lang, n), t)
                 ));
             }
             body.push_str(&format!(
@@ -3122,6 +3136,19 @@ fn cpp_told_argument(id: &str, ty: &EntryType) -> String {
             format!("::SCE::Saved::savedWriteOptional({id}, {})", writer(elem))
         }
     }
+}
+
+/// [`cpp_told_argument`] of a byte string lent on (docs/adr/0111, D7), the view
+/// `id` refers to: told as the bytes it names, which the step reads through the
+/// view's pool while the call it was lent for runs, and as no byte where the
+/// view names none.
+fn cpp_told_lent(id: &str) -> String {
+    format!(
+        "[&]() {{ const std::uint8_t *const sceData = sce_lent_bytes_data(&{id}); \
+         return ::SCE::Saved::savedWriteBytes(sceData != nullptr ? \
+         std::vector<std::uint8_t>(sceData, sceData + sce_lent_bytes_len(&{id})) : \
+         std::vector<std::uint8_t>()); }}()"
+    )
 }
 
 /// One operation of a parent's host interface that answers the host of a child:
@@ -3286,7 +3313,9 @@ impl CallRendering<'_> {
     /// holds its slot. A Rust machine's data holds the view for either field. A
     /// C11 machine's data holds it for a lent field, whose address is lent; a
     /// row's byte string is a view of the frame's bytes there, and the view of
-    /// the slot they lie in is made by the coupling's function for it.
+    /// the slot they lie in is made by the coupling's function for it. A C++
+    /// machine's data holds either as the value that holds the slot, whose
+    /// view is lent (docs/adr/0233, D9 step 2).
     fn lent_argument(&self, event: &str, field: &str) -> String {
         let lent_field = self
             .lent_fields
@@ -3304,6 +3333,7 @@ impl CallRendering<'_> {
                     field
                 )
             ),
+            Language::Cpp => format!("{}.{field}.view()", payload_accessor(self.lang, event)),
             _ => format!("{}.{field}", payload_accessor(self.lang, event)),
         }
     }

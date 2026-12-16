@@ -150,6 +150,77 @@ static inline const uint8_t *sce_lent_bytes_data(const sce_lent_bytes_t *bytes) 
 
 #ifdef __cplusplus
 }  // extern "C"
+
+namespace SCE {
+
+// A view of a lent slot that holds the slot by a hold of its own for as long as
+// it lives (docs/adr/0111, D7; docs/adr/0233, D9): the C++ machine's member of
+// an event's data that holds a byte string lent on, as the Rust runtime's
+// `FrameBytes` holds one. It is made of a view its maker is lent, and takes its
+// hold there; a copy takes one more, a move hands the hold on, and the end of
+// each releases it, the last returning the slot to the pool. A view whose slot
+// the pool no longer holds lent is refused its hold, and the value holds no
+// slot (`held`). The view is handed to a host as it is (`view`), lent for the
+// call; the bytes are read through the pool (`sce_lent_bytes_data`).
+class LentBytes {
+public:
+    // A value that holds no slot.
+    LentBytes() noexcept : view_(sce_lent_bytes_none()) {}
+
+    // A hold of the slot `view` lies in; none where the pool refuses it.
+    explicit LentBytes(const sce_lent_bytes_t &view) noexcept : view_(view) {
+        if (!sce_lent_bytes_hold(&view_)) {
+            view_ = sce_lent_bytes_none();
+        }
+    }
+
+    LentBytes(const LentBytes &other) noexcept : LentBytes(other.view_) {}
+
+    LentBytes(LentBytes &&other) noexcept : view_(other.view_) {
+        other.view_ = sce_lent_bytes_none();
+    }
+
+    LentBytes &operator=(const LentBytes &other) noexcept {
+        if (this != &other) {
+            LentBytes copy(other);
+            swap(copy);
+        }
+        return *this;
+    }
+
+    LentBytes &operator=(LentBytes &&other) noexcept {
+        if (this != &other) {
+            LentBytes moved(static_cast<LentBytes &&>(other));
+            swap(moved);
+        }
+        return *this;
+    }
+
+    ~LentBytes() {
+        (void)sce_lent_bytes_release(&view_);
+    }
+
+    // Whether the value holds a slot.
+    bool held() const noexcept {
+        return view_.lender != nullptr;
+    }
+
+    // The view of the slot, lent for as long as the value lives.
+    const sce_lent_bytes_t &view() const noexcept {
+        return view_;
+    }
+
+private:
+    void swap(LentBytes &other) noexcept {
+        const sce_lent_bytes_t mine = view_;
+        view_ = other.view_;
+        other.view_ = mine;
+    }
+
+    sce_lent_bytes_t view_;
+};
+
+}  // namespace SCE
 #endif
 
 #endif  // SCE_LENT_BYTES_H

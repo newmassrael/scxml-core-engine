@@ -103,6 +103,15 @@ struct has_populateTypedPayload<
     P, M, std::void_t<decltype(std::declval<P &>().populateTypedPayload(std::declval<const M &>()))>> : std::true_type {
 };
 
+// docs/adr/0111, D7; docs/adr/0233, D9 step 2: detect the generated policy's
+// hook that lets go of each byte string lent on the bound typed `_event.data`
+// holds, the hold of the slot a pool lent it in released. Present only on a
+// policy whose events hold one; the engine calls it where an event ends.
+template <typename P, typename = void> struct has_releaseLentData : std::false_type {};
+
+template <typename P>
+struct has_releaseLentData<P, std::void_t<decltype(std::declval<P &>().releaseLentData())>> : std::true_type {};
+
 }  // namespace detail
 
 /**
