@@ -1306,8 +1306,9 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
             // set.
             "{ memset(&(sm->policy.v_pick), 0, sizeof(sm->policy.v_pick)); }",
             "(sm->policy.v_pick).value = sm->policy.v_draft; (sm->policy.v_pick).present = true; }",
-            // A list's element, whole, as a checked index read.
-            "sce_forge_checked_index_from_i(&sce_failure_, (int64_t)(",
+            // A list's element, whole, as a checked index read, tested against
+            // the extent of the array the list is held in beside its length.
+            "sce_forge_checked_held_index_from_i(&sce_failure_, (int64_t)(",
             // A field is read where a test proves the record present, and its text
             // through the buffer that holds it.
             "sm->policy.v_pick.present",

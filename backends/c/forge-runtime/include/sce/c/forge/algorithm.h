@@ -815,6 +815,25 @@ static inline bool sce_forge_checked_index_from_u(sce_forge_algorithm_failure_t 
     return true;
 }
 
+/*
+ * The same test of an index of a collection held in an array of `capacity`
+ * places, whose length `len` never passes it: the index is tested against
+ * the lesser of the two, which is `len`, so the answer is the one above. The
+ * capacity is tested so that a compiler, which knows the array's extent and
+ * not that the length stays within it, sees every index the read after the
+ * test takes inside the array (`inside ? xs.data[i] : 0`), a constant index
+ * past its end included (`-Warray-bounds`).
+ */
+static inline bool sce_forge_checked_held_index_from_i(sce_forge_algorithm_failure_t *f, int64_t i, size_t len,
+                                                       size_t capacity) {
+    return sce_forge_checked_index_from_i(f, i, len < capacity ? len : capacity);
+}
+
+static inline bool sce_forge_checked_held_index_from_u(sce_forge_algorithm_failure_t *f, uint64_t i, size_t len,
+                                                       size_t capacity) {
+    return sce_forge_checked_index_from_u(f, i, len < capacity ? len : capacity);
+}
+
 static inline int64_t sce_forge_checked_narrow_i64_from_u(sce_forge_algorithm_failure_t *f, uint64_t v) {
     if (v > (uint64_t)INT64_MAX) {
         sce_forge_algorithm_fail(f, SCE_FORGE_ALGORITHM_OVERFLOW);

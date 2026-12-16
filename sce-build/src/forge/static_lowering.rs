@@ -29943,12 +29943,19 @@ impl StaticTarget for CTarget {
     // ([`StaticTarget::receiving_write_of`]). The element is the list's own
     // place, so a place takes it with no copy of the record made beside it
     // (docs/adr/0175, D11). The index is read for its range and for the
-    // element, which an expression writes nothing between.
+    // element, which an expression writes nothing between. The list is held in
+    // an array of its bound, whose extent the range is tested against beside
+    // its length ([`crate::forge::expr::c_held_index_test`]).
     fn record_at(&self, list: &str, index: &str) -> Option<String> {
-        Some(format!(
-            "({list}).data[sce_forge_checked_index_from_i(&sce_failure_, (int64_t)({index}), \
-             ({list}).len) ? ({index}) : 0]"
-        ))
+        use crate::forge::expr::c_tree::CExpr;
+        let held = CExpr::atom(format!("({list})"));
+        let inside = crate::forge::expr::c_held_index_test(
+            "i",
+            CExpr::atom(format!("({index})")).cast("int64_t"),
+            held.clone().field("len"),
+            held.field("data"),
+        );
+        Some(format!("({list}).data[{inside} ? ({index}) : 0]"))
     }
     // C has no closure: the present value is mapped under a test of the flag,
     // which reads the value twice, as `??` does (`sce/c/forge/optional.h`).
@@ -40898,12 +40905,15 @@ mod tests {
         );
         // An element of a list, whole, is a checked index read of the list's
         // own place: the first element stands for an index outside the list,
-        // and no record is built beside the list (docs/adr/0175, D11).
+        // and no record is built beside the list (docs/adr/0175, D11). The
+        // index is tested against the extent of the array the list is held in
+        // beside its length, so no read the test guards is outside the array.
         assert_eq!(
             c.record_at("sm->policy.v_items", "1").as_deref(),
             Some(
-                "(sm->policy.v_items).data[sce_forge_checked_index_from_i(&sce_failure_, \
-                 (int64_t)(1), (sm->policy.v_items).len) ? (1) : 0]"
+                "(sm->policy.v_items).data[sce_forge_checked_held_index_from_i(&sce_failure_, \
+                 (int64_t)(1), (sm->policy.v_items).len, sizeof((sm->policy.v_items).data) / \
+                 sizeof((sm->policy.v_items).data[0])) ? (1) : 0]"
             )
         );
     }

@@ -134,6 +134,56 @@ fn c11_holds_a_list_of_records_that_hold_a_list_in_its_own_record() {
     }
 }
 
+/// The C11 machine compiles optimized with every warning an error, as the
+/// integration build compiles it (`sce_c_integration_static_scalars`). `stray`
+/// reads the list of the row at index 2 of a list that holds two, which the
+/// checked read refuses when the machine runs; the optimizer follows the
+/// constant index into the arm that reads the element, and finds it outside
+/// the array only where that arm's test leaves the index unbounded by the
+/// capacity (`-Warray-bounds`). Red if the checked read of an element of a
+/// list the machine holds tests the index against the length alone, which
+/// nothing the compiler sees holds to the capacity.
+#[test]
+fn c11_machine_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = sce_build::toolchain::locate("gcc") else {
+        sce_build::toolchain::skipped(
+            "c11_machine_compiles_optimized_with_every_warning_an_error: gcc not on PATH",
+        );
+        return;
+    };
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path");
+    let (ok, printed) = run(&["generate", "-l", "c11", "-o", out], &fixture());
+    assert!(ok, "c11 generates the statechart:\n{printed}");
+    let root = repo_root();
+    let output = Command::new(&cc)
+        .args([
+            "-x",
+            "c",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Werror",
+            "-O2",
+        ])
+        .arg("-I")
+        .arg(out_dir.path())
+        .arg("-I")
+        .arg(root.join("backends/c/runtime/include"))
+        .arg("-I")
+        .arg(root.join("backends/c/forge-runtime/include"))
+        .arg(out_dir.path().join("static_record_list_rows_sm.c"))
+        .args(["-c", "-o", "/dev/null"])
+        .output()
+        .expect("run the C compiler");
+    assert!(
+        output.status.success(),
+        "the C11 machine does not compile optimized with every warning an error:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Every other generated lane refuses the variable by name, naming the
 /// section that lands a list of such records lane by lane.
 #[test]

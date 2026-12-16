@@ -156,9 +156,12 @@ fn cpp_writes_the_element_only_when_no_failure_was_recorded() {
 #[test]
 fn c11_writes_the_element_only_when_no_failure_was_recorded() {
     let code = machine(Language::C11);
-    let element = "((*sm->event_data.as.shapes_picked).many).data[sce_forge_checked_index_from_i(\
-                   &sce_failure_, (int64_t)((*sm->event_data.as.shapes_picked).at), \
-                   ((*sm->event_data.as.shapes_picked).many).len) ? \
+    let element = "((*sm->event_data.as.shapes_picked).many).data[\
+                   sce_forge_checked_held_index_from_i(&sce_failure_, \
+                   (int64_t)((*sm->event_data.as.shapes_picked).at), \
+                   ((*sm->event_data.as.shapes_picked).many).len, \
+                   sizeof(((*sm->event_data.as.shapes_picked).many).data) / \
+                   sizeof(((*sm->event_data.as.shapes_picked).many).data[0])) ? \
                    ((*sm->event_data.as.shapes_picked).at) : 0]";
     let union = "sm->scratch.made.of_static_union_union_union_shape";
     let optional = "sm->scratch.made.of_sce_optional_record_static_union_union_union_shape";
@@ -290,17 +293,23 @@ fn c11_reads_each_index_in_turn_into_the_statements_failure() {
     holds(
         &machine(Language::C11),
         &[
-            "data[sce_forge_checked_index_from_i(&sce_failure_, \
+            "data[sce_forge_checked_held_index_from_i(&sce_failure_, \
              (int64_t)((*sm->event_data.as.shapes_grouped).inner), ",
-            "((*sm->event_data.as.shapes_grouped).groups).data[sce_forge_checked_index_from_i(\
-             &sce_failure_, (int64_t)((*sm->event_data.as.shapes_grouped).at), \
-             ((*sm->event_data.as.shapes_grouped).groups).len) ? \
+            "((*sm->event_data.as.shapes_grouped).groups).data[\
+             sce_forge_checked_held_index_from_i(&sce_failure_, \
+             (int64_t)((*sm->event_data.as.shapes_grouped).at), \
+             ((*sm->event_data.as.shapes_grouped).groups).len, \
+             sizeof(((*sm->event_data.as.shapes_grouped).groups).data) / \
+             sizeof(((*sm->event_data.as.shapes_grouped).groups).data[0])) ? \
              ((*sm->event_data.as.shapes_grouped).at) : 0]",
-            "data[sce_forge_checked_index_from_i(&sce_failure_, \
+            "data[sce_forge_checked_held_index_from_i(&sce_failure_, \
              (int64_t)((*sm->event_data.as.shapes_rowed).inner), ",
-            "((*sm->event_data.as.shapes_rowed).rows).data[sce_forge_checked_index_from_i(\
-             &sce_failure_, (int64_t)((*sm->event_data.as.shapes_rowed).at), \
-             ((*sm->event_data.as.shapes_rowed).rows).len) ? \
+            "((*sm->event_data.as.shapes_rowed).rows).data[\
+             sce_forge_checked_held_index_from_i(&sce_failure_, \
+             (int64_t)((*sm->event_data.as.shapes_rowed).at), \
+             ((*sm->event_data.as.shapes_rowed).rows).len, \
+             sizeof(((*sm->event_data.as.shapes_rowed).rows).data) / \
+             sizeof(((*sm->event_data.as.shapes_rowed).rows).data[0])) ? \
              ((*sm->event_data.as.shapes_rowed).at) : 0]",
         ],
     );

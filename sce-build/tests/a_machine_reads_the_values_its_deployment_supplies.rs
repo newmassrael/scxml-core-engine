@@ -903,7 +903,7 @@ fn a_deployed_table_within_its_bound_is_built_by_rust_cpp_and_c11() {
             for held in [
                 "sce_payload_list_open_within(sce_value, 0u, 32u,",
                 "record_row_list_32_t",
-                "sce_forge_checked_index_from_",
+                "sce_forge_checked_held_index_from_",
             ] {
                 assert!(
                     built.c.contains(held),

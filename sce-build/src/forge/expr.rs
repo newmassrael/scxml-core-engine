@@ -1366,10 +1366,58 @@ fn resolve_then_rename(
     if !ctx.byte_views.is_empty() {
         lower_byte_views(ast, ctx);
     }
+    // A list the context holds in an array of its bound, read at an index, is
+    // marked so in C, whose checked read then tests the index against the
+    // array's extent too: before rename, which would take the place for a name.
+    if matches!(target, ExprTarget::C) && !ctx.values.is_empty() {
+        hold_c_list_reads(ast, ctx);
+    }
     if !renames.is_empty() {
         rename_identifiers(ast, renames);
     }
     Ok(())
+}
+
+/// The callee a list the context holds in an array of its bound is wrapped in
+/// where an index reads an element of it ([`hold_c_list_reads`]): the list,
+/// read as it is, whose checked read tests the index against the array's
+/// extent beside its length ([`c_held_index_test`]). No C name is spelled so.
+const C11_HELD_LIST: &str = "sce:held-list";
+
+/// Each list `node` reads an element of through an index, where the list is a
+/// place of [`TypeCtx::values`], wrapped in [`C11_HELD_LIST`]. A list a
+/// `sce-static` statechart holds (a variable, a field of a record it holds,
+/// the payload's, the item of a walk) is the struct of its bound in C, its
+/// elements an array of that many places, which its length never passes; a
+/// list an algorithm takes is a view of its caller's elements, of which it
+/// knows the length alone. Before rename, while each place is the path the
+/// author wrote, and the outer read of a nested place first, so the path of
+/// the list it reads through is still a path when the inner read is asked.
+fn hold_c_list_reads(node: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+    if let ExprKind::Index { object, .. } = &mut node.kind {
+        let held = matches!(object.ty, InferredType::List(_))
+            && place_path(object)
+                .and_then(|path| ctx.value_of(&path))
+                .is_some_and(|place| place.list_bound().is_some());
+        if held {
+            let ty = object.ty;
+            wrap_in_call(object, C11_HELD_LIST, ty);
+        }
+    }
+    for child in node.children_mut() {
+        hold_c_list_reads(child, ctx);
+    }
+}
+
+/// The list `node` wraps in [`C11_HELD_LIST`]; `None` for any other node.
+fn held_list(node: &TypedExpr) -> Option<&TypedExpr> {
+    let ExprKind::Call { callee, args, .. } = &node.kind else {
+        return None;
+    };
+    match (&callee.kind, args.as_slice()) {
+        (ExprKind::Raw(name), [list]) if name == C11_HELD_LIST => Some(list),
+        _ => None,
+    }
 }
 
 /// The callee a C11 call of a generated algorithm that may fail is wrapped in
@@ -9046,7 +9094,8 @@ fn export_go_member_properties(ast: &mut TypedExpr) {
 /// bare-`Ident`-only lookup to arbitrary depth without changing the
 /// resolution semantics for any already-registered key shape.
 /// The name of the list `expr` reads one element of by an index — `days` in
-/// `days[i]` — when `expr` is exactly that read and the list holds records.
+/// `days[i]` — when `expr` is exactly that read and the list holds records,
+/// held in an array of its bound ([`C11_HELD_LIST`]) or not.
 fn indexed_list_name(expr: &TypedExpr) -> Option<&str> {
     match &expr.kind {
         ExprKind::Index { object, .. }
@@ -9059,7 +9108,7 @@ fn indexed_list_name(expr: &TypedExpr) -> Option<&str> {
             InferredType::List(elem) | InferredType::ListBuffer(elem) if elem.is_record()
         ) =>
         {
-            match &object.kind {
+            match &held_list(object).unwrap_or(object).kind {
                 ExprKind::Ident(name) => Some(name.as_str()),
                 _ => None,
             }
@@ -18565,13 +18614,16 @@ fn c_failed_part(read: InferredType) -> CFailedRead {
 /// recorded and the read gives `failed` when the index is outside the collection, and
 /// an index that is outside is never read, the collection's emptiness included.
 /// A `bytes` view and a `list<T>` view carry their length; a build-time array's is
-/// its `sizeof`.
+/// its `sizeof`. A list held in an array of its bound ([`C11_HELD_LIST`]) is tested
+/// against the array's extent too ([`c_held_index_test`]).
 fn c_checked_index(
     left: &TypedExpr,
     index: &TypedExpr,
     field: Option<&str>,
     failed: CFailedRead,
 ) -> Result<CExpr, ExprError> {
+    let held = held_list(left);
+    let left = held.unwrap_or(left);
     let object = emit_c(left, InferredType::Unknown)?;
     let idx = emit_c(index, InferredType::Unknown)?;
     let member = c_element_member(left.ty);
@@ -18591,7 +18643,15 @@ fn c_checked_index(
         Some(member) => object.field(member),
         None => object,
     };
-    let element = collection.indexed(idx.clone());
+    let inside = if held.is_some() {
+        c_held_index_test(from, idx.clone(), len, collection.clone())
+    } else {
+        CExpr::path_call(
+            format!("sce_forge_checked_index_from_{from}"),
+            vec![c_failure_slot(), idx.clone(), len],
+        )
+    };
+    let element = collection.indexed(idx);
     let read = match field {
         Some(field) => element.field(field),
         None => element,
@@ -18620,14 +18680,28 @@ fn c_checked_index(
         ),
         CFailedRead::Whole => CExpr::zeroed(read_type()),
     };
-    Ok(CExpr::conditional(
-        CExpr::path_call(
-            format!("sce_forge_checked_index_from_{from}"),
-            vec![c_failure_slot(), idx, len],
-        ),
-        read,
-        failed,
-    ))
+    Ok(CExpr::conditional(inside, read, failed))
+}
+
+/// The test of the checked read of an element of a list held in an array of
+/// its bound ([`C11_HELD_LIST`]): the runtime's
+/// `sce_forge_checked_held_index_from_{i,u}` (`from` names which the index is
+/// read as), handed the list's length `len` and the extent of `elements`, the
+/// array, as `sizeof` measures it. The length never passes the extent, so the
+/// answer is the one the length alone gives; the extent is handed so that a C
+/// compiler, which does not know that, sees the read written after the test
+/// inside the array on every path, a constant index past its end included
+/// (`-Warray-bounds`).
+pub(crate) fn c_held_index_test(from: &str, index: CExpr, len: CExpr, elements: CExpr) -> CExpr {
+    let extent = CExpr::binary(
+        CBinOp::Div,
+        elements.clone().size_of(),
+        elements.indexed(CExpr::atom("0")).size_of(),
+    );
+    CExpr::path_call(
+        format!("sce_forge_checked_held_index_from_{from}"),
+        vec![c_failure_slot(), index, len, extent],
+    )
 }
 
 /// What `len(arg)` reads in C: a string's UTF-8 bytes, which `sce_text_length`
@@ -18973,6 +19047,11 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
                 }
                 if name == C11_ADAPTED {
                     return c_adapted_call(value, *fails);
+                }
+                // A list held in an array of its bound is the list wherever a read
+                // other than a checked one reads it ([`c_checked_index`]).
+                if name == C11_HELD_LIST {
+                    return emit_c(value, InferredType::Unknown);
                 }
             }
             if is_len_builtin(callee, args) {
