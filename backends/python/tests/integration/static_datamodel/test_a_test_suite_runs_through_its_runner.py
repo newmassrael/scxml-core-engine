@@ -4,8 +4,8 @@
 §12.2, §12.6 slice 6), run end to end by the profile's runner,
 ``sce_runtime.testprofile.run_suite``. The suite, its test cases and their
 configurations are the tables sce-codegen writes from the fixtures under
-``sce-build/tests/fixtures/test_profile/runtime/`` into a module each beside
-this file, and the components are the machines it writes from the components
+``sce-build/tests/fixtures/test_profile/runtime/`` into a module each in
+``generated/`` beside this file, and the components are the machines it writes from the components
 there, each the ``<machine>_sm`` module its configuration's table imports
 (regen: ``scripts/materialize.sh python-static-datamodel``; the modules are not
 committed). Only the system adapter, which plays the system under test, is
@@ -47,7 +47,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 # The units are imported as modules and read through them: a test case's unit
 # declares `test_case`, which pytest would collect as a test of this module were
 # it imported by its own name.
-from integration.static_datamodel import (  # noqa: E402 -- path inserted above
+from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     answers_the_job,
     asking_configuration,
     job_reply,
@@ -407,7 +407,7 @@ def test_a_test_case_whose_trace_is_missing_ends_in_error_and_its_log_is_written
 
 def test_the_suites_unit_is_the_runner_program(tmp_path: Path) -> None:
     """§4: the suite's runner is a program: the suite's unit run as a module of
-    its package (``python -m integration.static_datamodel.runtime_suite``), as
+    its package (``python -m integration.static_datamodel.generated.runtime_suite``), as
     its own process, prints the verdict of each case and nothing else on its
     standard output, writes its log and exits with the status the command line
     asks for. The twin of the Kotlin and C++ program cases."""
@@ -421,7 +421,7 @@ def test_the_suites_unit_is_the_runner_program(tmp_path: Path) -> None:
             [
                 sys.executable,
                 "-m",
-                "integration.static_datamodel.runtime_suite",
+                "integration.static_datamodel.generated.runtime_suite",
                 "--trace-dir",
                 str(TRACES_DIR),
                 "--log-dir",

@@ -8,7 +8,7 @@ optional text and integer, a record with a truth value, a byte string),
 job_status (a list of integers, optional integers) and form_extras (an enum of
 an open set, a list of optional elements, a 64-bit integer, a list with a lower
 count, an optional list and a list of lists). The modules are generated from
-``sce-build/tests/fixtures/test_profile/trace_forms/`` beside this file (regen:
+``sce-build/tests/fixtures/test_profile/trace_forms/`` in ``generated/`` beside this file (regen:
 ``scripts/materialize.sh python-static-datamodel``; the modules are not committed).
 
 The twin of ``tests/integration/ARecordReadsBackTheFormItWritesTest.cpp`` and of
@@ -44,7 +44,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 # The units are imported as modules and read through them: a test case's unit
 # declares `test_case`, which pytest would collect as a test of this module were
 # it imported by its own name.
-from integration.static_datamodel import (  # noqa: E402 -- path inserted above
+from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     card_payment,
     form_extras,
     job_status,
@@ -59,8 +59,8 @@ from integration.static_datamodel import (  # noqa: E402 -- path inserted above
     shape_kind_open,
     voucher_payment,
 )
-from integration.static_datamodel import forms_configuration as union_forms  # noqa: E402
-from integration.static_datamodel import unionless_forms_configuration as forms  # noqa: E402
+from integration.static_datamodel.generated import forms_configuration as union_forms  # noqa: E402
+from integration.static_datamodel.generated import unionless_forms_configuration as forms  # noqa: E402
 from sce_runtime.saved_json import parse_json, write_jcs  # noqa: E402
 from sce_runtime.testprofile import (  # noqa: E402
     Execute,

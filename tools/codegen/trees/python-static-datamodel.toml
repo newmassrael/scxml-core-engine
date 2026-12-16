@@ -6,8 +6,13 @@
 # them, whose variables really are attributes of the policy and whose every
 # lowered statement really runs with no datamodel in a script engine. One
 # package: a machine imports what it calls as a sibling module (`from . import
-# x`), so every unit is generated beside the others. The package marker and
-# the tests beside the modules are written by hand.
+# x`), so every unit is generated beside the others, into `generated/`, a
+# namespace package that holds nothing else. The package marker and the tests
+# beside that directory are written by hand, and they are kept out of it so
+# that the output of the action that writes the tree (bx.toml,
+# regen-python-integration) names the modules alone: a cached result replaces
+# what its outputs cover, and a pattern cannot tell a test module from a
+# generated one in one directory.
 #
 # Not committed: the modules are ignored by version control and written by
 # the lane that runs them (scripts/gates/w3c-python.sh).
@@ -43,14 +48,14 @@ each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing
     "static_mesh_relay",
 ], as = "machine" }
 arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "--with-imports", "-l", "python", "-o", "{out}"]
-place = "backends/python/tests/integration/static_datamodel"
+place = "backends/python/tests/integration/static_datamodel/generated"
 keep = ["*.py"]
 skip_unsupported = true
 
 [[generation]]
 each = { files = "tests/integration/*.scxml", containing = 'datamodel="sce-static"', as = "machine" }
 arguments = ["generate", "tests/integration/{machine}.scxml", "--with-imports", "-l", "python", "-o", "{out}"]
-place = "backends/python/tests/integration/static_datamodel"
+place = "backends/python/tests/integration/static_datamodel/generated"
 keep = ["*.py"]
 skip_unsupported = true
 
@@ -58,7 +63,7 @@ skip_unsupported = true
 # (`"machine": "sce:std/shared/record_list"`), a module of its stem.
 [[generation]]
 arguments = ["generate", "sce:std/shared/record_list.scxml", "--with-imports", "-l", "python", "-o", "{out}"]
-place = "backends/python/tests/integration/static_datamodel"
+place = "backends/python/tests/integration/static_datamodel/generated"
 keep = ["*.py"]
 
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
@@ -105,5 +110,5 @@ arguments = [
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",
     "-l", "python", "-o", "{out}",
 ]
-place = "backends/python/tests/integration/static_datamodel"
+place = "backends/python/tests/integration/static_datamodel/generated"
 keep = ["*.py"]

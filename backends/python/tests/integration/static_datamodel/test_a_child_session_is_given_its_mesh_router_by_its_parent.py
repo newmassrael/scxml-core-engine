@@ -59,7 +59,7 @@ class _Recorder:
 def _started(register):
     """The machine, with `register` applied before it starts, and the names of
     what its own router was handed."""
-    module = importlib.import_module("integration.static_datamodel.static_child_mesh_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_child_mesh_sm")
     engine = module.create_engine()
     parent_sends: list = []
 

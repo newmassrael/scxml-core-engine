@@ -45,7 +45,7 @@ def _settled():
     synchronously, and a child that ends during its own `initialize` has reported
     by the time the parent's start returns, so the whole run is over when
     `initialize` is."""
-    module = importlib.import_module("integration.static_datamodel.static_invoke_hybrid_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_invoke_hybrid_sm")
     engine = module.create_engine()
     engine.initialize()
     return engine
@@ -78,7 +78,7 @@ def test_a_hybrid_invoke_of_a_document_with_no_error_event_starts_its_candidate(
     # what the invoke does where it would raise one is to start nothing and say
     # nothing. `static_invoke_hybrid_saved` is such a document: the watcher it
     # starts is handed 7 and waits for an 8 nothing gives it.
-    module = importlib.import_module("integration.static_datamodel.static_invoke_hybrid_saved_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_invoke_hybrid_saved_sm")
     engine = module.create_engine()
     engine.initialize()
     assert engine.policy.completed() == 0

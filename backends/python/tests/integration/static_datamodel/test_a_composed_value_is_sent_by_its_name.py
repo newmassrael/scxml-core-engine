@@ -5,8 +5,8 @@
 (``backends/rust/tests/tests/a_composed_value_is_sent_by_its_name.rs``,
 ``AComposedValueIsSentByItsNameTest.kt``). The machine is generated from
 ``sce-build/tests/fixtures/static_datamodel/static_composed_send.scxml`` by
-``scripts/materialize.sh python-static-datamodel``, into this directory and out of
-version control.
+``scripts/materialize.sh python-static-datamodel``, into ``generated/`` beside this
+file and out of version control.
 
 The first delivery of ``batch.sent`` is forwarded to the machine itself: four
 lists and an optional list named as the parts of the payload they are, and a
@@ -61,7 +61,7 @@ def _batch() -> str:
 
 
 def test_a_delivery_forwarded_by_its_names_comes_back_whole() -> None:
-    module = importlib.import_module("integration.static_datamodel.static_composed_send_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_composed_send_sm")
     engine = module.create_engine()
     engine.initialize()
     policy = engine.policy

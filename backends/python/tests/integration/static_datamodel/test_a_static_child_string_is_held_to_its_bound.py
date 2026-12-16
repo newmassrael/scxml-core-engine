@@ -32,7 +32,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 
 def test_a_string_past_the_childs_bound_is_left_out_and_reported() -> None:
-    module = importlib.import_module("integration.static_datamodel.static_invoke_string_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_invoke_string_sm")
     engine = module.create_engine()
     engine.initialize()
     # 1 (`fits`) + 10 (`over`) + 100 (`wide`): all three ended, so none held a

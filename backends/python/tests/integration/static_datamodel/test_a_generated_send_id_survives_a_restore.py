@@ -35,7 +35,7 @@ from sce_runtime import saved_state_from_json  # noqa: E402 -- path inserted abo
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
-_SEND_ID = importlib.import_module("integration.static_datamodel.static_send_idlocation_sm")
+_SEND_ID = importlib.import_module("integration.static_datamodel.generated.static_send_idlocation_sm")
 
 
 def _shared_armed(format1: bool = False) -> str:

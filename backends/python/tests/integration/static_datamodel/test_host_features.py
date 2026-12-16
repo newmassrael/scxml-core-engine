@@ -12,7 +12,7 @@ what it holds afterwards. The expected values are derived from the specification
 not observed from the host.
 
 The machines are the ones ``scripts/materialize.sh python-static-datamodel`` generates
-beside this file.
+into ``generated/`` beside this file.
 """
 from __future__ import annotations
 
@@ -250,7 +250,7 @@ def replay(machine: str, stem: Optional[str] = None, saved: bool = False) -> Non
     assert scenario["machine"] == machine, f"the scenario {stem} names its machine"
     steps = scenario["steps"]
     assert steps, f"scenario {stem} has no steps, which judges nothing"
-    module = importlib.import_module(f"integration.static_datamodel.{machine}_sm")
+    module = importlib.import_module(f"integration.static_datamodel.generated.{machine}_sm")
     engine = module.create_engine()
     rig = _Rig()
     rig.host.set_answer_schemas(getattr(module, "ANSWER_SCHEMAS", ()))
@@ -312,7 +312,7 @@ def test_a_restored_put_if_is_answered_with_the_first_result_of_its_invocation()
     host answers it with the first result rather than judging the store a second
     time; a start the document makes afterwards takes the next number and is an
     operation of its own."""
-    module = importlib.import_module("integration.static_datamodel.static_host_kv_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_host_kv_sm")
     host = ReferenceHost(ScriptedClock(), _ScriptTransport())
 
     def published(engine) -> dict:
@@ -414,7 +414,7 @@ def _run_sequence(table: dict, sequence: Sequence[int]) -> None:
     publishes after each call to what its class says."""
     classes = table["classes"]
     named = [classes[i]["class"] for i in sequence]
-    module = importlib.import_module("integration.static_datamodel.static_host_model_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_host_model_sm")
     engine = module.create_engine()
     host = ReferenceHost(ScriptedClock(), _ScriptTransport())
     host.set_answer_schemas(module.ANSWER_SCHEMAS)
@@ -455,7 +455,7 @@ def test_every_sequence_of_outcome_classes_is_read_as_its_classes_say() -> None:
     read as its class says, and every refusal code of the library either reached
     by a class or named as deferred with its reason."""
     table = json.loads(_CLASSES.read_text())
-    module = importlib.import_module("integration.static_datamodel.static_host_model_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_host_model_sm")
     assert table["machine"] == "static_host_model"
     assert [s.id for s in module.ANSWER_SCHEMAS][:1] == [table["answer_schema"]]
     count = len(table["classes"])
@@ -503,7 +503,7 @@ def _run_harness(table: dict, sequence: Sequence[int]):
     classes = table["classes"]
     harness = table["harness"]
     assert harness["then"] == "advance", "a held call of the harness is left by its own deadline"
-    module = importlib.import_module("integration.static_datamodel.static_model_harness_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_model_harness_sm")
     engine = module.create_engine()
     rows: List[tuple] = []
 
@@ -548,7 +548,7 @@ def test_every_sequence_of_outcome_classes_takes_every_row_of_the_reference_harn
     prefix of a sequence run here, and none is asked past."""
     table = json.loads(_CLASSES.read_text(encoding="utf-8"))
     harness = table["harness"]
-    module = importlib.import_module("integration.static_datamodel.static_model_harness_sm")
+    module = importlib.import_module("integration.static_datamodel.generated.static_model_harness_sm")
     assert harness["machine"] == "static_model_harness"
     assert [s.id for s in module.ANSWER_SCHEMAS][:1] == [table["answer_schema"]]
     classes = table["classes"]

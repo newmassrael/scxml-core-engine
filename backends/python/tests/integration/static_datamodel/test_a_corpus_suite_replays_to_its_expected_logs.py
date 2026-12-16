@@ -3,7 +3,7 @@
 """docs/SCE_TTCN3_LANE.md §12, §13.1 S2: every trace of a suite of the corpus
 replays, through the suite's runner (``run_runner``, the program of §4 run in
 place), to its expected log, byte for byte. The suites are the ones sce-codegen
-writes into a module each beside this file (regen:
+writes into a module each in ``generated/`` beside this file (regen:
 ``scripts/materialize.sh python-static-datamodel``; the modules are not committed);
 runtime_suite's own traces are replayed by
 ``test_a_test_suite_runs_through_its_runner.py``, beside the rest of what that
@@ -29,7 +29,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 # The suite's unit is imported as a module and read through it, as the runtime
 # suite's test reads its own.
-from integration.static_datamodel import (  # noqa: E402 -- path inserted above
+from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     boundary_suite,
     job_suite,
     nested_suite,

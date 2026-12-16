@@ -57,7 +57,7 @@ class _RecordingHost:
 
 
 def _engine(machine: str, host: _RecordingHost):
-    module = importlib.import_module(f"integration.static_datamodel.{machine}_sm")
+    module = importlib.import_module(f"integration.static_datamodel.generated.{machine}_sm")
     engine = module.create_engine(host)
     engine.initialize()
     return engine

@@ -26,7 +26,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 _HANDED = importlib.import_module(
-    "integration.static_datamodel.a_static_child_declares_its_data_with_a_handed_value_sm"
+    "integration.static_datamodel.generated.a_static_child_declares_its_data_with_a_handed_value_sm"
 )
 
 

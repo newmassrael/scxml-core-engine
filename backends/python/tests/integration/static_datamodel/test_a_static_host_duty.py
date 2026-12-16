@@ -80,7 +80,7 @@ class _NoRealizationHost:
 
 
 def _module(machine: str):
-    return importlib.import_module(f"integration.static_datamodel.{machine}_sm")
+    return importlib.import_module(f"integration.static_datamodel.generated.{machine}_sm")
 
 
 def _raise_external(engine, name: str) -> None:

@@ -5,8 +5,8 @@ section 6), run with no script engine, as the Rust and Kotlin machines do
 (``backends/rust/tests/tests/a_composed_payload_is_read_at_any_depth.rs``,
 ``AComposedPayloadIsReadAtAnyDepthTest.kt``). The machine is generated from
 ``sce-build/tests/fixtures/static_datamodel/static_composed_payload.scxml`` by
-``scripts/materialize.sh python-static-datamodel``, into this directory and out of
-version control.
+``scripts/materialize.sh python-static-datamodel``, into ``generated/`` beside this
+file and out of version control.
 
 A delivery whose every list is full is lifted into the machine's own types, and
 each read at depths 1 to 3 is what a host reads back. A delivery one past a
@@ -36,7 +36,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 from sce_runtime import EventMetadata  # noqa: E402 -- path inserted above
 from sce_runtime.event_payload import BoundError  # noqa: E402 -- path inserted above
 
-_MACHINE = "integration.static_datamodel.static_composed_payload_sm"
+_MACHINE = "integration.static_datamodel.generated.static_composed_payload_sm"
 
 
 def _item(id_: int, tags: int) -> dict:
