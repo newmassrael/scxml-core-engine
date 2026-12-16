@@ -1,0 +1,211 @@
+# ADR 0236 — Generated C++ and every header it includes hold one rule set named by construct, the save API is a unit a deployment includes, and a gate holds every file to it on three toolchains
+
+- Status: Accepted (2026-12-16), under the owner's standing rule: the most long-term correct, textbook structure, cost
+  ignored; decided, not asked. The acceptance below was fixed before anything was changed.
+- Requested by: a downstream consumer, 2026-12-16. It analysed the C++ SCE generates for two of its machines, and every
+  SCE header those include, with GCC 8.3 and libc++ and with GCC 9 and libstdc++ at `-std=c++17`, under a coding
+  standard it does not name, and asked for no finding at all.
+- Amends: ADR 0059 (what a C++ consumer compiles: decision 7's gate is joined by the gate of D6, and the interface is
+  held to the rule set of D1); ADR 0045 (where a C++ machine's save API is declared and where it is defined, D3);
+  ADR 0110 D2 (a saved state is a unit a deployment that persists compiles: the C++ lane now holds it as the C11 lane
+  does, D3).
+- Related: ADR 0233 (D3: the three toolchains a C++ machine is held on, whose images the gate of D6 runs in), ADR 0086
+  section 7.4 (a bounded text and a bounded byte string are each one type), ADR 0156 D17 and ADR 0147 D3 (the trace
+  port and the inbox port, the two build switches a machine has), ADR 0174 (a unit imported by several machines is
+  generated once and named by its path).
+
+## Context
+
+The consumer's findings, unique by class, file and line, were 2,504: 395 in the generated machines' own files, 233 in
+the generated test headers (`*_test.h`) and 1,876 in the SCE headers the machines include. It re-measures each commit
+it is given. Its rule set is unnamed; each finding names a construct, and the classes are the constructs (table of
+D1). Most of the runtime findings are in headers a machine that never saves its state and runs no script engine
+still includes: `saved/SavedState.h` (339), `saved/SavedJson.h` (159), `saved/SavedEngine.h` (82),
+`saved/SavedValues.h` (60), and `scripting/` with `common/ScriptValueJson.h` (about 80). The rest is spread
+over the engine, the payload lift, the queues and the text routines.
+
+Three facts made this so.
+
+- **Saving is not a unit on the C++ lane.** A C11 machine's save and restore are a unit a deployment that persists
+  compiles and one that does not never builds (ADR 0110, D2). A C++ machine declares and defines its save API in its
+  own header, and every record and enum it holds carries its saved form beside its type, so every deployment compiles
+  the saved-state headers and the JSON model under them.
+- **A machine with no script engine includes the script engine's interface.** The machine's `setScriptEngine`, kept
+  so a generic caller can hand any machine an engine, names `IScriptEngine` through its header, and the text a
+  `<param>` is sent as is spelled by a function of `scripting/`.
+- **No rule set holds what SCE prints.** ADR 0059 decision 7 compiles every public header and the generated corpora
+  at C++17 and C++20 with `-Werror` and the default warnings. Nothing holds the constructs a safety-critical
+  consumer's analyser counts: the implicit promotion of a narrow unsigned operand, a literal without `U`, a
+  comparison in a `&&` chain without parentheses, `#pragma once`, a C array, a static local, a function-like macro.
+
+## Decision
+
+### D1. The rule set is SCE's own, named by construct
+
+A file the rule set holds contains none of the constructs below. Each is named by what it is, so the rule set reads
+without the consumer's standard, and each says how it is held: by the printer that writes generated code (P), by a
+rewrite of a runtime header (R), and in every case by the gate of D6, through a compiler flag (F), a clang-tidy
+check (T) or a construct query (Q, D6 item 3).
+
+| Construct (finding class) | The rule | Held by |
+|---|---|---|
+| dynamic allocation | Nothing is allocated once a machine is built: a text, a byte string or a list a document bounds is held in the fixed-capacity type of its bound (ADR 0086 section 7.4); an event's payload and an algorithm's result included | P, R; the allocation count of D6 item 4 |
+| missing parentheses | Every operand of `&&`, `||` and of a bitwise or shift operator that is itself a binary operation is parenthesised | P, R; T `readability-math-missing-parentheses`, Q |
+| char used as number | A `char` is a character: compared with a character literal or converted to `unsigned char` before arithmetic | R; Q |
+| pragma | No `#pragma` | P, R; Q (text) |
+| no include guard | Each header is an include guard from its first line to its last, its comments inside | P, R; Q (text) |
+| non-fixed-width integer | An integer is one of `std::int8_t` to `std::uint64_t`, `std::size_t` or `std::ptrdiff_t`; never `int`, `unsigned`, `long` or `short` by name | P, R; T `google-runtime-int`, Q |
+| discarded return value | A non-void call's value is used or cast to `void` with the reason beside it; `std::fprintf` and kin are not called at all | P, R; T `bugprone-unused-return-value`, Q |
+| use after move | No object is read after it is moved from, a false finding included: the code is written so no move precedes a read | P, R; T `bugprone-use-after-move` |
+| irregular for loop | A `for` loop has one counter, declared, tested and stepped in its head; an endless loop is `while (true)` | P, R; Q |
+| literal without U | An integer literal in an unsigned context carries `U` (`UL`, `ULL` for wider) | P, R; Q |
+| duplicate definition | One definition of each entity in a program: a unit several machines import is generated once (ADR 0174) and guarded by its identity, not by its path | P; Q |
+| signedness or category change, implicit narrowing, signed bitwise operand | No implicit integral conversion that changes width or signedness: each narrow operand is cast to the type the operation is done in, the result is cast to its destination, and a bitwise operand is unsigned | P, R; F `-Wconversion -Wsign-conversion`, T `hicpp-signed-bitwise`, `cppcoreguidelines-narrowing-conversions`, Q |
+| special member signature, special members incomplete, reference return not ref-qualified | A class declares all five special members or none; an assignment operator and a member returning a reference to the object's state are `&`-qualified | P, R; T `cppcoreguidelines-special-member-functions`, Q |
+| name hiding | No declaration hides another of an enclosing scope or class, a member of a nested class included | P, R; F `-Wshadow`, Q |
+| c array | A fixed sequence is `std::array` | P, R; T `cppcoreguidelines-avoid-c-arrays` |
+| static local | No variable of a function has static storage; a constant is a `constexpr` at namespace or class scope | P, R; Q |
+| c-style cast | No C-style or functional cast | P, R; F `-Wold-style-cast`, T `cppcoreguidelines-pro-type-cstyle-cast` |
+| cstdio, cstring, ctype, string-to-number and memory functions | None of `<cstdio>`, `<cstring>`, `<cctype>`, and no `atoi`, `strtod` or kin: SCE's own text routines replace them | R; T `portability-restrict-system-includes`, Q |
+| if chain without else | An `if` ... `else if` chain ends in `else` | P, R; T `hicpp-multiway-paths-covered` (`WarnOnMissingElse`) |
+| recursion | No function calls itself, directly or through others; a walk of a nested value is a loop over an explicit stack of bounded depth | R; T `misc-no-recursion` |
+| function-like macro | No function-like macro; a build switch is an object-like macro tested by `#if` | P, R; T `cppcoreguidelines-macro-usage` |
+| lambda without a parameter list, implicit lambda capture | A lambda writes `()` and names each capture | P, R; Q |
+| base not initialized | A constructor names each base in its initializer list | P, R; Q |
+| missing const | A member function that changes no member is `const` | P, R; T `readability-make-member-function-const` |
+| include after code | No `#include` after a declaration; a file is never included into a class body | P; Q (text) |
+| linkage specification, global namespace declaration, global variable | Nothing is declared in the global namespace; no namespace-scope variable is mutable | P, R; T `cppcoreguidelines-avoid-non-const-global-variables`, Q |
+| the rest of the measured classes (array-to-pointer decay, forwarding without `std::forward`, manual memory management, union, conversion to or from `bool`, comma operator, unused function, parameter or type, commented-out code, body not compound, uninitialised variable, range-for over a temporary, floating-point equality, member binary operator, raw `new` and `delete`, initializer-list constructor, implicit conversion member, block-scope declaration, assignment result used, dead store, invariant condition, mixed member access, smart pointer from a raw pointer) | Each is written out of the file it was found in | R; T `cppcoreguidelines-pro-bounds-array-to-pointer-decay`, `cppcoreguidelines-missing-std-forward`, `cppcoreguidelines-owning-memory`, `cppcoreguidelines-pro-type-union-access`, `readability-implicit-bool-conversion`, `bugprone-assignment-in-if-condition`, `misc-unused-parameters`, `readability-braces-around-statements`, `cppcoreguidelines-init-variables`, `google-explicit-constructor`, `clang-analyzer-deadcode.DeadStores`, `bugprone-branch-clone`, Q |
+
+A finding the analyser makes on code that holds the rule (it read a move that does not happen, a definition that is
+one) is first written away: the code is changed so the construct the analyser misreads is not there. Only a line no
+rewrite can clear is reported back to the consumer with its file, its line and why.
+
+### D2. What the rule set holds
+
+- Every file the generator writes for a C++ statechart or a forge kind: a machine's `_sm.h`, its `_sm.inl` and its
+  saved unit (D3), each imported unit's header, and each generated test header (`*_test.h`), which a consumer's test
+  build compiles with the rest.
+- Every header under `sce/include/` and `backends/cpp/forge-runtime/include/` that any of those files includes,
+  directly or through another. The closure is the compiler's (`-MM` of each generated file), not a list kept by
+  hand, so a new include widens it in the same commit.
+- Nothing else: an SCE source file a consumer never compiles (the interpreter, the CLI) is held by ADR 0059 alone.
+
+### D3. A C++ machine's save API is a unit of its own, which a deployment that persists includes
+
+Every C++ statechart writes `<stem>_sm_saved.h` beside `<stem>_sm.h` and `<stem>_sm.inl`. A machine that has a
+save API (ADR 0045: one whose tree a saved state can hold) declares its members in its own header and defines them in
+the saved unit, which includes the machine's header, the saved unit of each child it starts and `saved/SavedEngine.h`
+with the saved-state headers under it:
+
+- the machine's `saveAt`, `save`, `judge`, `restoreAt` and `restore`, and its policy's `savedVariables`, its
+  children's saving and resuming (`savedChildren`, `resumeChildren`, `judgeChild`, `invokeStarts`) and, under the
+  trace port (ADR 0156, D17), `traceDatamodel`, which writes the variables as a saved state writes them;
+- `savedShape()` and the migrations it carries;
+- the saved form of each record, enum, union and map the machine declares (`<Type>ToSaved`, `<Type>FromSaved`): the
+  C++ target saves apart, as the C11 target does (`StaticTarget::saves_apart`).
+
+The machine's own header names `SCE::Saved` only by declarations of the types its members take and return, so it
+includes no `saved/` header and no JSON model. A machine without a save API writes a saved unit that includes its
+header and declares nothing, so a host includes the saved unit of every machine it saves, by one rule, and a build
+plans the same three files for every machine.
+
+A host that saves, restores or turns the trace port on includes `<stem>_sm_saved.h`; one that does none of these does
+not, and compiles no saved-state code. A call of the save API without the unit is refused by the link, naming the
+member, as a C11 deployment's is (ADR 0110, D2). The save API's names, its arguments and the state it writes do not
+change; only where it is defined does. It is not a switch: both programs are built, the core alone by every test that
+does not save and the core with its saved unit by every test that does.
+
+A test component reads its module parameters with the saved readers (docs/SCE_TEST_PROFILE.md section 11.5); its
+header includes the saved-value readers it uses, as a C11 test component's does (`c11_has_saved_header`).
+
+### D4. A machine that runs no script engine reaches no `scripting/` header
+
+A machine whose datamodel runs no engine names `SCE::IScriptEngine` by a declaration: `setScriptEngine` stays on
+every machine, so a generic caller hands any machine an engine without detecting the member, and the caller that has
+an engine includes its interface. The text a value is sent as by a `<param>` or a host-run `<invoke>` is
+`SCE::ValueText::of` in `common/ValueText.h`, which `ScriptResultUtils::valueText` calls, so the one spelling
+has one definition and a static machine reaches it without `scripting/`.
+
+### D5. The printer holds the rule set where it writes
+
+The C++ printers (`sce-build/src/forge/generator/`, `forge/static_lowering.rs`, `forge/composed_lowering/cpp.rs`)
+and the templates (`tools/codegen/templates/`) write the rule set's constructs and no other. Where a construct
+depends on a type the generator knows (D1's operand casts, a literal's `U`, the type an integer is held in), the
+generator writes it from the type, not from the text of the document. The rules the printer holds are tested where
+they are printed, by the generator's own tests, so a lane that does not run the gate still holds them.
+
+### D6. The gate holds every file of D2 to D1 on the three toolchains of ADR 0233
+
+`scripts/gates/cpp-rule-set.sh`, mirrored by the workflow `cpp-rule-set.yml`, runs in the three images of ADR 0233
+D3 (GCC 8.3 with libstdc++, GCC 9, clang with libc++) and does four things for the corpus:
+
+1. **Generate.** The corpus is the C++ statecharts of `sce-build/tests/fixtures/static_datamodel/` whose scenarios
+   the C++ lane replays, and the forge kinds they import. Each is generated with its saved unit.
+2. **Compile.** Each generated file and each header of D2 is compiled alone, as ADR 0059's gate pairs a header with
+   the flags of a unit that reaches it, at `-std=c++17 -Wall -Wextra -Wpedantic -Werror -Wconversion
+   -Wsign-conversion -Wold-style-cast -Wshadow -Wcast-qual -Wundef`, and the clang image adds `-stdlib=libc++`. The
+   header with its saved unit and without it are two subjects.
+3. **Query.** In the clang image, clang-tidy runs the checks of D1 over every subject, and clang-query runs the
+   construct queries for the classes no check names (a matcher per class, kept in
+   `tools/cpp-rule-set/queries/`, each with a case that must match and one that must not, run first so a matcher
+   that never matches cannot end in a quiet green). The text classes (a `#pragma`, a guard, an include after code)
+   are read from the files.
+4. **Count allocations.** Each corpus machine's scenario runs against a global `operator new` that counts the calls
+   made after the machine is built. A count above zero fails and names the scenario step.
+
+A finding fails the gate and names the file, the line, the class of D1 and the check that found it. Until the last
+step of the order of work, the gate reads `tools/cpp-rule-set/baseline.tsv`, the findings still owed, by file and
+class: a finding not in it fails, and a line of it no run finds fails too, so the baseline can only shrink. The last
+step deletes it.
+
+The gate does not duplicate ADR 0233's: that gate compiles and runs the link machines on the three toolchains at the
+default warnings; this one holds the corpus to the rule set, in the same images.
+
+## Order of work
+
+1. This ADR.
+2. D3 and D4: the saved unit, and no `scripting/` header for a machine without an engine.
+3. D5 for the generated production files: the guard, the casts and suffixes, the parentheses, the final `else`, the
+   names of nested members, `std::array`, no function-like macro, no static local, the special members, the base
+   initializers, `const`, and the payload and result types of a bounded value.
+4. D5 for the generated test headers.
+5. The gate (D6) with its baseline.
+6. One step per runtime header of D2, largest first by the consumer's count, each shrinking the baseline; the last
+   deletes it.
+
+Each step keeps behaviour: every existing test describes the same behaviour after it as before.
+
+## Consequences
+
+- A host that saves a C++ machine includes `<stem>_sm_saved.h`. That is a change a C++ consumer makes
+  (docs/SCE_CODEC_CONSUMER_MIGRATION.md).
+- A deployment that never saves compiles none of the saved-state headers and none of the JSON model under them, as a
+  C11 deployment that does not persist links none of its saved unit.
+- Generated C++ is longer where it casts and parenthesises; it computes the same values.
+- A runtime header that held a recursive walk, a C library routine or a heap container is rewritten, one per step,
+  each with the tests that held it.
+
+## Acceptance
+
+Fixed before any change:
+
+1. A machine generated with no save API and no script engine, and its host that does not save, compile with no
+   `saved/` and no `scripting/` header in the include closure (`-MM`).
+2. A host that saves, includes the saved unit and runs every saved-state test of the C++ lane to the same result as
+   before.
+3. The consumer's re-measurement of each step's commit finds no finding of a class that step closes, in the files it
+   names.
+4. The gate of D6 passes with an empty baseline on the three toolchains.
+
+## Alternatives considered
+
+- **A generator option that leaves the save API out.** Two programs from one document, one of which no test builds
+  unless the option is given; the unit a deployment does not include is never compiled in the first place (ADR 0110,
+  D2).
+- **A preprocessor switch around the save API.** The same two programs, chosen in the consumer's build, which ADR
+  0110 D2 refuses for the same reason.
+- **Suppress the findings in the consumer's analyser.** The consumer asked for none; a suppression is a claim no
+  build checks.
+- **Name the consumer's standard and test against its tool.** The tool is the consumer's and is not run here; the
+  constructs are SCE's to state, and the open checks and queries hold them on every commit.
