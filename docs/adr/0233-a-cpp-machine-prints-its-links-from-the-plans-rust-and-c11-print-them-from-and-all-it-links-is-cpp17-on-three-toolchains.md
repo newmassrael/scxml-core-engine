@@ -249,3 +249,25 @@ with a turn of three left; the turns alternate between the nodes, each answered 
 none left quiets the first. Off the drive each pump posts and the node answers at its next step; under the drive
 the answer is on the wire to the other node before the pump returns. Each way, each wire carries its node's two
 turns in order, each machine counts its half of the conversation, each pool is whole, and no event is discarded.
+
+## Amendment, 2026-12-17: the three toolchains of D3, in one gate (D9 step 5)
+
+D3 is held by one gate, `cpp-link-toolchains` (`scripts/gates/cpp-link-toolchains.sh`, run by the lane
+`cpp-link-toolchains.yml`), not three: the three toolchains are in one image, the host image, so one build of the
+test D2 names runs on each in turn, and the gate names every toolchain on which it fails.
+
+- **The toolchains.** GCC 8.3 is the official `gcc:8.3.0`, named by digest, its prefix copied whole to
+  `/opt/gcc-8.3.0` (`GCC_8_ROOT`), since no package of the image's archive carries it. GCC 9 is the archive's
+  `g++-9`, and clang is `clang-19` with the archive's `libc++-19-dev` and `libc++abi-19-dev`. The image
+  builds and runs a C++17 program with each as it is built.
+- **The test links and runs each driver.** `a_cpp_machine_runs_its_links_as_the_c11_machine_does` compiled each
+  driver of D9 alone; it now builds the engine's compiled base (every source of `SCE_BASE_SOURCES` and the XML
+  reader `sce_base` compiles in) with the compiler and the flags under test, as D1 says the gates of D3 build it,
+  links each driver with it and the hosted atomics, and runs it. A driver ends 0 only when every check it makes
+  holds, so the same result of Acceptance 5 is each driver's 0 on each toolchain. The gate runs this test, not the
+  ctests D3 names: a driver's ctest links `sce_runtime`, which the main tree builds at C++20, a standard GCC 8.3
+  does not hold. The ctests stay the main tree's run of the same drivers.
+- **No diagnostic on any of the three.** GCC 8.3 and GCC 9 compile at the test's own flags, `-std=c++17 -Wall
+  -Wextra -Wpedantic -Werror`; clang compiles at `-std=c++17 -stdlib=libc++` with the same warnings. GCC's
+  `-fkeep-inline-functions`, which the test of the link headers adds so that the optimizer judges every inline
+  function, is given to GCC alone: clang has no such flag and warns that it ignores it.
