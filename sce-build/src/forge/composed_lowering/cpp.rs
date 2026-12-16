@@ -898,8 +898,9 @@ impl ComposedSpelling for CppComposed<'_> {
         }
         Ok(Some(format!(
             "/// `value` as a saved state writes it.\ninline ::SCE::Saved::JsonValue {ty}ToSaved(const \
-             {ty} &value) {{\n    ::SCE::Saved::JsonObject members;\n{writes}    return \
-             ::SCE::Saved::JsonValue(std::move(members));\n}}\n\n/// The value a saved state \
+             {ty} &value) {{\n    ::SCE::Saved::JsonValue saved{{::SCE::Saved::JsonObject{{}}}};\n    \
+             ::SCE::Saved::JsonObject &members = saved.asObject();\n{writes}    return \
+             saved;\n}}\n\n/// The value a saved state \
              holds, refused unless it is one.\ninline {ty} {ty}FromSaved(const \
              ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    return \
              {ty}{{\n{reads}    }};\n}}"
@@ -2115,8 +2116,12 @@ mod tests {
             .expect("spelled")
             .expect("a C++ composed record carries its saved form");
         for fragment in [
+            // docs/adr/0236, D1, "use-after-move": the object is written in place in
+            // the value returned, so no object is moved from and then destroyed.
             "inline ::SCE::Saved::JsonValue MItemRecordToSaved(const MItemRecord &value) {\n    \
-             ::SCE::Saved::JsonObject members;\n",
+             ::SCE::Saved::JsonValue saved{::SCE::Saved::JsonObject{}};\n    \
+             ::SCE::Saved::JsonObject &members = saved.asObject();\n",
+            "    return saved;\n}",
             "    members.set(\"id\", (::SCE::Saved::savedWriteUint32)(value.id));\n",
             "    members.set(\"level\", (MLevelEnumToSaved)(value.level));\n",
             "    members.set(\"due\", ([](const auto &sceSaved0) { return \

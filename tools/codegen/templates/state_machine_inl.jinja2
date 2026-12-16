@@ -53,8 +53,9 @@
 {% endif %}
     }
 
-    // W3C SCXML 3.13: document order, which is also entry order
-    [[nodiscard]] static constexpr int getDocumentOrder([[maybe_unused]] State state) noexcept {
+    // W3C SCXML 3.13: document order, which is also entry order, as a number of a
+    // fixed width (docs/adr/0236, D1)
+    [[nodiscard]] static constexpr std::int32_t getDocumentOrder([[maybe_unused]] State state) noexcept {
         switch (state) {
         {% for state_id, state in model.states | dictsort %}
         case State::{{ state_id | capitalize }}:
@@ -196,7 +197,7 @@ public:
     static inline std::vector<std::string> historyIds();
     static inline std::optional<History> historyFromId(const std::string& id);
     static inline bool historyIsDeep(History history);
-    inline void setHistoryValue(History history, std::vector<State> states) const;
+    inline void setHistoryValue(History history, const std::vector<State> &states) const;
     inline std::vector<::SCE::Saved::SavedChild> savedChildren(std::int64_t wallNowMs) const;
     static inline void judgeChild(const ::SCE::Saved::SavedChild& child);
     template <typename Engine>

@@ -604,6 +604,35 @@ inline constexpr std::array<::SCE::AnswerSchema, {{ answer_schemas | length }}> 
 #endif
 {% endif %}
 
+{# A parent's `<param>` and `namelist` hand values to a child's top-level
+   `<data>` of a scalar type, or of an optional scalar (§scxml-6.4.1,
+   docs/adr/0055). A list, a record, an enum and bytes are not seeded; the
+   static judge refuses a value handed to one. The slot of an optional variable
+   is its own optional type, so an absent slot is a value not handed. The slots
+   are a struct of the namespace, beside the policy and not in it, so a slot
+   named as the variable it seeds hides no member of the policy (docs/adr/0236,
+   D1, "name-hiding"). #}
+{% set ns_seed = namespace(any=false) %}
+{% for field in static_fields %}
+{% if field.seeded %}
+{% set ns_seed.any = true %}
+{% endif %}
+{% endfor %}
+{% if ns_seed.any %}
+/// §scxml-6.4.1: the values a parent's `<param>` and `namelist` give the
+/// variables of {{ model.name }} before it starts. A variable left empty keeps
+/// the value its `<data>` gave it.
+struct {{ model.name }}InvokeParams {
+{% for field in static_fields %}
+{% if field.seeded and field.saved_kind == 'optional' %}
+    {{ field.ty }} {{ field.name }};
+{% elif field.seeded %}
+    std::optional<{{ field.ty }}> {{ field.name }};
+{% endif %}
+{% endfor %}
+};
+
+{% endif %}
 {# Policy class #}
 // State policy for {{ model.name }}
 {% if _has_tpl %}
@@ -738,31 +767,11 @@ struct {{ model.name }}Policy {
     }
 {% endif %}
 {% endfor %}
-{# A parent's `<param>` and `namelist` hand values to a child's top-level
-   `<data>` of a scalar type, or of an optional scalar (§scxml-6.4.1,
-   docs/adr/0055). A list, a record, an enum and bytes are not seeded; the
-   static judge refuses a value handed to one. The slot of an optional variable
-   is its own optional type, so an absent slot is a value not handed. #}
-{% set ns_seed = namespace(any=false) %}
-{% for field in static_fields %}
-{% if field.seeded %}
-{% set ns_seed.any = true %}
-{% endif %}
-{% endfor %}
 {% if ns_seed.any %}
 
     /// §scxml-6.4.1: the values a parent's `<param>` and `namelist` give this
-    /// machine's variables before it starts. A variable left empty keeps the
-    /// value its `<data>` gave it.
-    struct InvokeParams {
-{% for field in static_fields %}
-{% if field.seeded and field.saved_kind == 'optional' %}
-        {{ field.ty }} {{ field.name }};
-{% elif field.seeded %}
-        std::optional<{{ field.ty }}> {{ field.name }};
-{% endif %}
-{% endfor %}
-    };
+    /// machine's variables before it starts ({{ model.name }}InvokeParams).
+    using InvokeParams = {{ model.name }}InvokeParams;
 
     /// §scxml-6.4: give this machine the values `params` carries, each as the
     /// initial value of its variable in place of the one its `<data>` gives,
@@ -1361,6 +1370,9 @@ public:
    them, so the values lead every constructor, as the host of its acts does:
    one built without them is a compile error, not a machine started on values
    no deployment gave. #}
+{# docs/adr/0236, D1, "base-not-initialized": every constructor written here
+   names the engine it is built on in its initializer list, as the base it
+   constructs first. #}
 {% if model.context_objects or model.needs_parent_template %}
     explicit {{ model.name }}(
         {%- if deployment %}const {{ model.name }}Deployment& deployment, {% endif -%}
@@ -1368,7 +1380,7 @@ public:
         {%- for ctx in model.context_objects %}{% if ctx.cpp_type %}{{ ctx.cpp_type }}{% else %}{{ ctx.id | capitalize }}T{% endif %}& {{ ctx.id }}{{ ', ' if not loop.last or model.needs_parent_template }}{% endfor %}
         {%- if model.needs_parent_template %}ParentStateMachine* parent = nullptr, const std::string& invokeId = "", const std::string& childSessionId = ""{% endif -%}
         {%- if takes_simulated_host %}, ::SCE::SimulatedHost simulatedHost = ::SCE::SimulatedHost::Refuse{% endif -%}
-    ) {
+    ) : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
         {% if has_native_duties %}
         // docs/adr/0038: this machine states a duty, so a host that only
         // simulates it is refused here, before the host is stored, unless the
@@ -1398,7 +1410,7 @@ public:
     }
 {% elif model.invokes | scxml or model.invokes | hybrid or model.partition_parallel_roles %}
     {% if has_native_actions %}
-    explicit {{ model.name }}({% if deployment %}const {{ model.name }}Deployment& deployment, {% endif %}{{ native_actions_interface }}& actions{% if takes_simulated_host %}, ::SCE::SimulatedHost simulatedHost = ::SCE::SimulatedHost::Refuse{% endif %}) {
+    explicit {{ model.name }}({% if deployment %}const {{ model.name }}Deployment& deployment, {% endif %}{{ native_actions_interface }}& actions{% if takes_simulated_host %}, ::SCE::SimulatedHost simulatedHost = ::SCE::SimulatedHost::Refuse{% endif %}) : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
         {% if has_native_duties %}
         // docs/adr/0038: refused before the host is stored, unless the caller
         // passed `::SCE::SimulatedHost::Accept`.
@@ -1410,9 +1422,9 @@ public:
         this->policy_.actions_ = &actions;
     {% else %}
     {% if deployment %}
-    explicit {{ model.name }}(const {{ model.name }}Deployment& deployment) {
+    explicit {{ model.name }}(const {{ model.name }}Deployment& deployment) : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
     {% else %}
-    {{ model.name }}() {
+    {{ model.name }}() : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
     {% endif %}
     {% endif %}
         {% if model.invokes | scxml or model.invokes | hybrid %}
@@ -1458,7 +1470,7 @@ public:
 {% endif %}
     }
 {% elif has_native_actions %}
-    explicit {{ model.name }}({% if deployment %}const {{ model.name }}Deployment& deployment, {% endif %}{{ native_actions_interface }}& actions{% if takes_simulated_host %}, ::SCE::SimulatedHost simulatedHost = ::SCE::SimulatedHost::Refuse{% endif %}) {
+    explicit {{ model.name }}({% if deployment %}const {{ model.name }}Deployment& deployment, {% endif %}{{ native_actions_interface }}& actions{% if takes_simulated_host %}, ::SCE::SimulatedHost simulatedHost = ::SCE::SimulatedHost::Refuse{% endif %}) : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
         {% if has_native_duties %}
         // docs/adr/0038: refused before the host is stored, unless the caller
         // passed `::SCE::SimulatedHost::Accept`.
@@ -1470,7 +1482,7 @@ public:
         {% endif %}
     }
 {% elif deployment %}
-    explicit {{ model.name }}(const {{ model.name }}Deployment& deployment) {
+    explicit {{ model.name }}(const {{ model.name }}Deployment& deployment) : ::SCE::Static::StaticExecutionEngine<{{ _pol_inst }}>() {
         this->policy_.acceptDeployment(deployment);
     }
 {% else %}

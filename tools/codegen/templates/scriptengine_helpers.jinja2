@@ -34,8 +34,10 @@
     // docs/adr/0045: the id this session carries on under: a restore binds the id a
     // format-2 saved state names, since every child's id and a peer's address name it,
     // and a host may give the id of the root it starts. A session id is an XML Nmtoken,
-    // so one that is not is refused rather than replaced.
-    void bindSessionId(std::string id) const {
+    // so one that is not is refused rather than replaced. It writes the policy, so it is
+    // no `const` member (docs/adr/0236, D1, "missing-const"): only a machine a caller
+    // holds as its own binds an id.
+    void bindSessionId(std::string id) {
         if (const auto refusal = ::SCE::Saved::SessionId::refusalOf(id)) {
             throw std::invalid_argument(*refusal);
         }

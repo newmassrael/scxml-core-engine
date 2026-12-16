@@ -8175,3 +8175,13 @@ Landing: the commit that adds this section. No value changes; the C++ type that 
   `ANSWER_SCHEMA_GBNF_<i>` a `std::array<char, N>`. A host that reads the table through `std::begin` and `std::end`,
   or by a range-for, changes nothing; one that took `ANSWER_SCHEMAS` as a pointer writes `ANSWER_SCHEMAS.data()`
   and `ANSWER_SCHEMAS.size()`.
+
+## A C++ machine's own files hold the rule set (ADR 0236, D1)
+
+Landing: the commit that adds this section. No value a machine holds, saves or answers changes.
+
+- **`savedShape()` returns the shape by value,** built each time it is called, in place of a reference to a static
+  one. Code that bound it to `const auto &` keeps working; code that kept its address keeps the value instead.
+- **A child's `InvokeParams` is `<Machine>InvokeParams`,** a struct of the machine's namespace that the policy names
+  as `InvokeParams`, so `Policy::InvokeParams` still names it.
+- **A policy's `bindSessionId` is no `const` member,** and its `getDocumentOrder` returns `std::int32_t`.

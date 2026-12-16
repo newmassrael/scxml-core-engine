@@ -323,3 +323,110 @@ fn a_text_and_a_table_are_held_in_a_std_array() {
         "an imported event schema holds its JSON Schema in a std::array"
     );
 }
+
+/// The files `generate` writes for `stem` into `dir`, each with its text.
+fn generated_files(dir: &Path, stem: &str) -> Vec<(PathBuf, String)> {
+    cpp_files(&generate(dir, stem))
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            (path, text)
+        })
+        .collect()
+}
+
+/// `text` with no whitespace, as the formatter the generator runs may lay it out.
+fn packed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+/// The text of the file of `files` whose name is `name`.
+fn named<'a>(files: &'a [(PathBuf, String)], name: &str) -> &'a str {
+    &files
+        .iter()
+        .find(|(path, _)| path.file_name().is_some_and(|file| file == name))
+        .unwrap_or_else(|| panic!("{name} is generated"))
+        .1
+}
+
+/// docs/adr/0236, D1, on a machine's own files: its saved unit builds the shape
+/// in place in a value it returns, with no static local and no lambda, judges a
+/// saved state with no cast to `void` and restores each variable with no object
+/// left moved from; its policy's document order is a fixed-width number and its
+/// `bindSessionId` is no `const` member that writes a `mutable` one.
+///
+/// Turns red where `state_machine_saved.jinja2` holds the shape in a
+/// `static const` built by a lambda again.
+#[test]
+fn a_machines_own_files_hold_the_rule_set() {
+    let dir = scratch("machine");
+    let files = generated_files(&dir, "static_history");
+    let saved = packed(named(&files, "static_history_sm_saved.h"));
+    for absent in [
+        "staticconst::SCE::Saved::SavedShape",
+        "=[]{",
+        "static_cast<void>(::SCE::Saved::",
+        "=std::move(read",
+        "std::move(children)",
+        "std::move(holder)",
+        "std::move(record)",
+        "std::move(members)",
+    ] {
+        assert!(!saved.contains(absent), "the saved unit holds `{absent}`");
+    }
+    for present in [
+        "inline::SCE::Saved::SavedShapesavedShape(){",
+        "[[maybe_unused]]constautojudgedHistory=",
+        "this->policy_.setHistoryValue(recorded,states);",
+    ] {
+        assert!(saved.contains(present), "the saved unit lacks `{present}`");
+    }
+    let inl = packed(named(&files, "static_history_sm.inl"));
+    assert!(
+        inl.contains("staticconstexprstd::int32_tgetDocumentOrder("),
+        "the document order is a fixed-width number"
+    );
+    let machine = packed(named(&files, "static_history_sm.h"));
+    assert!(
+        machine.contains("voidbindSessionId(std::stringid){")
+            && !machine.contains("bindSessionId(std::stringid)const"),
+        "bindSessionId writes the policy and is no const member"
+    );
+}
+
+/// docs/adr/0236, D1, "name-hiding" and "base-not-initialized": the slots a parent
+/// hands a child's variables are a struct of the namespace, so a slot named as the
+/// variable it seeds hides no member of the policy, and every constructor of a
+/// machine names the engine it is built on in its initializer list.
+///
+/// Turns red where `state_machine.jinja2` declares `InvokeParams` inside the
+/// policy again.
+#[test]
+fn a_childs_slots_hide_no_member_and_a_constructor_names_its_base() {
+    let dir = scratch("seeded");
+    let files = generated_files(&dir, "static_invoke_optional");
+    let machines: Vec<String> = files
+        .iter()
+        .filter(|(path, _)| path.to_string_lossy().ends_with("_sm.h"))
+        .map(|(_, text)| packed(text))
+        .collect();
+    assert!(
+        machines
+            .iter()
+            .any(|text| text.contains("InvokeParams{") && text.contains("usingInvokeParams=")),
+        "a seeded child declares its slots at namespace scope and names them in its policy"
+    );
+    for text in &machines {
+        assert!(
+            !text.contains("structInvokeParams{"),
+            "a policy declares a struct of slots inside itself"
+        );
+    }
+    assert!(
+        machines
+            .iter()
+            .any(|text| text.contains(":::SCE::Static::StaticExecutionEngine<")),
+        "a machine with a constructor of its own names its base in it"
+    );
+}

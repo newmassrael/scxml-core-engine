@@ -20114,8 +20114,9 @@ impl StaticTarget for CppTarget {
         Some(format!(
             "/// `value` as a saved state writes it.\n\
              inline ::SCE::Saved::JsonValue {ty}ToSaved(const {ty} &value) {{\n    \
-             ::SCE::Saved::JsonObject members;\n{writes}    \
-             return ::SCE::Saved::JsonValue(std::move(members));\n}}\n\n\
+             ::SCE::Saved::JsonValue saved{{::SCE::Saved::JsonObject{{}}}};\n    \
+             ::SCE::Saved::JsonObject &members = saved.asObject();\n{writes}    \
+             return saved;\n}}\n\n\
              /// The value a saved state holds, refused unless it is one.\n\
              inline {ty} {ty}FromSaved(const ::SCE::Saved::JsonValue &value, const std::string &what) {{\n    \
              return {ty}{{\n{reads}    }};\n}}"
