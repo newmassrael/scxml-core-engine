@@ -10004,6 +10004,7 @@ fn cmd_generate(
                         format!("{input_stem}_sm_saved.h"),
                         format!(
                             "// W3C SCXML 5.8: Document rejected\n\
+                             // {marker}\n\
                              #ifndef {saved_guard}\n\
                              #define {saved_guard}\n\
                              #include \"{input_stem}_sm.h\"\n\
@@ -10088,6 +10089,15 @@ fn cmd_generate(
             let path = out.join(filename);
             write_drift_aware(&path, content, &drift_ctx);
             report.wrote(path, content);
+        }
+        // A stub is held to the traceability contract a rendered machine is held to,
+        // by the same walk, in the run that writes it: returning before the walk let
+        // a stub without its marker pass here and fail every later run that shares
+        // the output directory, each naming a file it did not write.
+        if let Err(err) =
+            crate::forge::sourcemap::validate_emitted_files_have_markers_in(&RunTree, out)
+        {
+            error_format.emit_and_exit(&err, "");
         }
         // The stub stands in for the machine, under the machine's name.
         report.machine = Some(model.name.clone());

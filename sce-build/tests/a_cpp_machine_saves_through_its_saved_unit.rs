@@ -241,36 +241,68 @@ fn unit(headers: &[String], body: &str) -> String {
     text
 }
 
-/// `g++ -std=c++17 -fsyntax-only` of `source`, written to `dir/name`, against the
-/// engine's headers and every directory in `include`, with `defines`.
+/// The standard a host may compile a machine at, with nothing more asked of it.
+const PLAIN: [&str; 1] = ["-std=c++17"];
+
+/// The standard and the warnings the engine's own build compiles its hosts with,
+/// each warning an error: a generated unit a host includes is held to the rule set
+/// the host's own code is (docs/adr/0236, D1).
+const STRICT: [&str; 4] = ["-std=c++20", "-Wall", "-Wextra", "-Werror"];
+
+/// `g++ -fsyntax-only` of `source` with `flags`, written to `dir/name`, against
+/// the engine's headers and every directory in `include`, with `defines`.
 fn compiles(
     gpp: &Path,
     dir: &Path,
     name: &str,
     source: &str,
     include: &[PathBuf],
+    flags: &[&str],
     defines: &[&str],
 ) {
     let path = dir.join(name);
     std::fs::write(&path, source).expect("write the unit");
     let mut compile = Command::new(gpp);
-    compile.args(["-std=c++17", "-fsyntax-only"]);
+    compile.args(flags).arg("-fsyntax-only");
     for define in defines {
         compile.arg(format!("-D{define}"));
     }
     for directory in common::cpp_engine::engine_include_dirs()
         .into_iter()
-        .chain([common::third_party::third_party_dir("spdlog").join("include")])
         .chain(include.iter().cloned())
     {
         compile.arg("-I").arg(directory);
     }
+    // A library the engine uses is held to its own rules, not to the host's.
+    compile
+        .arg("-isystem")
+        .arg(common::third_party::third_party_dir("spdlog").join("include"));
     let output = compile.arg(&path).output().expect("run g++");
     assert!(
         output.status.success(),
         "g++ refused {name}:\n{source}\nstderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A `main` after a function per machine of `stems` that calls each member of its
+/// save API: the saved unit defines all of them, and the policy's hooks they reach.
+fn save_api_calls(stems: &[&str]) -> String {
+    let mut calls = String::new();
+    for (index, stem) in stems.iter().enumerate() {
+        calls.push_str(&format!(
+            "[[maybe_unused]] inline ::SCE::Saved::SavedState probe{index}(\
+             ::SCE::Generated::{stem}::{stem} &machine) {{\n\
+             \x20   ::SCE::Saved::SavedState saved = machine.saveAt(0);\n\
+             \x20   ::SCE::Generated::{stem}::{stem}::judge(saved);\n\
+             \x20   machine.restoreAt(saved, 0);\n\
+             \x20   machine.restore(saved);\n\
+             \x20   return machine.save();\n\
+             }}\n"
+        ));
+    }
+    calls.push_str("int main() { return 0; }\n");
+    calls
 }
 
 #[test]
@@ -291,22 +323,7 @@ fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
         .iter()
         .map(|stem| format!("{stem}_sm_saved.h"))
         .collect();
-    // Each member of the save API, called on each machine: the saved unit defines
-    // all of them, and the policy's hooks they reach.
-    let mut calls = String::new();
-    for (index, stem) in SAVING.iter().enumerate() {
-        calls.push_str(&format!(
-            "[[maybe_unused]] inline ::SCE::Saved::SavedState probe{index}(\
-             ::SCE::Generated::{stem}::{stem} &machine) {{\n\
-             \x20   ::SCE::Saved::SavedState saved = machine.saveAt(0);\n\
-             \x20   ::SCE::Generated::{stem}::{stem}::judge(saved);\n\
-             \x20   machine.restoreAt(saved, 0);\n\
-             \x20   machine.restore(saved);\n\
-             \x20   return machine.save();\n\
-             }}\n"
-        ));
-    }
-    calls.push_str("int main() { return 0; }\n");
+    let calls = save_api_calls(&SAVING);
     // Alone: a host that neither saves nor restores compiles none of it.
     compiles(
         &gpp,
@@ -314,6 +331,7 @@ fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
         "alone.cpp",
         &unit(&cores, "int main() { return 0; }\n"),
         &include,
+        &PLAIN,
         &[],
     );
     // Through the saved units, with the trace port off and on: the variables a run
@@ -324,6 +342,7 @@ fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
         "saved.cpp",
         &unit(&units, &calls),
         &include,
+        &PLAIN,
         &[],
     );
     compiles(
@@ -332,6 +351,86 @@ fn a_machine_compiles_alone_and_saves_through_its_saved_unit() {
         "traced.cpp",
         &unit(&units, &calls),
         &include,
+        &PLAIN,
         &["SCE_TRACE_PORT=1"],
+    );
+}
+
+/// `sce-codegen generate -l cpp` of `document` into `out`, asserted to succeed.
+fn generates(out: &Path, document: &Path) {
+    let output = Command::new(sce_codegen_bin())
+        .env("SCE_WORKSPACE_ROOT", repo_root())
+        .args(["generate", "-l", "cpp", "-o"])
+        .arg(out)
+        .arg(document)
+        .output()
+        .expect("spawn sce-codegen");
+    assert!(
+        output.status.success(),
+        "generate -l cpp {} failed\nstdout: {}\nstderr: {}",
+        document.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+/// A document the generator refuses (W3C SCXML 5.8, `resources/301`) still has a
+/// saved unit, and every file a run writes carries the marker the run's walk asks
+/// of it; the build writes the W3C machines into one directory, so a stub without
+/// one failed every machine generated after it there.
+#[test]
+fn a_rejected_machines_saved_unit_carries_its_marker_and_compiles() {
+    use sce_build::forge::sourcemap::{read_marker, validate_emitted_files_have_markers};
+
+    let dir = scratch("rejected");
+    let out = dir.join("out");
+    generates(&out, &repo_root().join("resources/301/test301.scxml"));
+    let header = read(&out, "test301_sm.h");
+    // The control: the document was refused, so the stub stands in for it.
+    assert!(
+        header.contains("#define SCE_DOCUMENT_REJECTED 1"),
+        "test301 was not refused, so this reads no stub:\n{header}"
+    );
+    let saved = read(&out, "test301_sm_saved.h");
+    assert!(
+        saved
+            .lines()
+            .filter_map(read_marker)
+            .any(|marker| marker.is_ok()),
+        "the rejected machine's saved unit carries no marker that reads back:\n{saved}"
+    );
+    validate_emitted_files_have_markers(&out)
+        .unwrap_or_else(|e| panic!("a file the rejected run wrote carries no marker: {e}"));
+    // A machine generated after it into the same directory, as the build does.
+    let document = dir.join("plain.scxml");
+    std::fs::write(
+        &document,
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="plain"
+       initial="idle" datamodel="null">
+  <state id="idle"><transition event="go" target="done"/></state>
+  <final id="done"/>
+</scxml>
+"#,
+    )
+    .expect("write the document");
+    generates(&out, &document);
+
+    let Some(gpp) = toolchain::locate("g++") else {
+        toolchain::skipped(
+            "a_rejected_machines_saved_unit_carries_its_marker_and_compiles: g++ not on PATH",
+        );
+        return;
+    };
+    compiles(
+        &gpp,
+        &dir,
+        "rejected.cpp",
+        &unit(
+            &["test301_sm_saved.h".to_string()],
+            "int main() { return 0; }\n",
+        ),
+        std::slice::from_ref(&out),
+        &STRICT,
+        &[],
     );
 }
