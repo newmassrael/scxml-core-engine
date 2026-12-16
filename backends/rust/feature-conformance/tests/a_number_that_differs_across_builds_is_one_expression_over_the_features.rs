@@ -52,6 +52,22 @@ fn every_build_compiles_the_tables_its_own_machine_holds() {
     );
 }
 
+/// The machine for every build is at most as many lines as the machine of the
+/// build that turns every feature on, which holds every element, and four for
+/// each condition the document writes (docs/adr/0234, criterion 2): each row,
+/// entry and function is named by what no build changes, so the merge writes
+/// it once, and what differs across the builds is one expression, or one line
+/// for each build.
+#[test]
+fn the_output_for_every_build_is_its_largest_variant_and_a_few_lines_for_each_condition() {
+    let (lifted, largest) = (LIFTED.lines().count(), LARGEST.lines().count());
+    assert!(
+        lifted <= largest + 4 * LEDGER_GATES,
+        "the machine for every build is {lifted} lines, more than the {largest} of the largest \
+         variant and four for each of the {LEDGER_GATES} conditions"
+    );
+}
+
 /// A state every build holds is declared once in the machine's enum of
 /// states, its number one expression over the features, and the table of
 /// states holds a row for each state of the document, as the machine that
