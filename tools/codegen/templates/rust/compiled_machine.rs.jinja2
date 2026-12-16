@@ -120,7 +120,11 @@
 #}
 {% from 'guard_macros.rs.jinja2' import guard_expr %}
 {% set form_ident = (machine_name | to_snake_case | upper) ~ "_FORM" %}
-{% set compiled_policy = machine_name ~ "Policy" ~ policy_generics_use %}
+{# docs/adr/0235: the run of a machine lent its host by each call is spelled in
+   the policy over the empty host, whose types are the ones the policy over any
+   host has, so the run names no host and the machine over a host and the one
+   lent it by each call keep the same run. #}
+{% set compiled_policy = ((machine_name ~ "Policy<::core::convert::Infallible>") if lent_form else (machine_name ~ "Policy" ~ policy_generics_use)) %}
 {% set compiled_event_data = event_data_param_type %}
 {% set timed = compiled and compiled.timed %}
 {% set macrostep = compiled and compiled.macrostep %}
@@ -138,6 +142,23 @@
 {% set hands_run = timed or macrostep or done_data or configured %}
 {% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data or configured) else "") %}
 {% set configured_bits = (configured.bits if configured else "") %}
+{#
+    docs/adr/0235: a machine lent its host by each call (`lent_form`) threads
+    what the call lends, `sce_lend`, through every member of its printed body
+    to the policy's functions, whose reach of the host asks the policy's slot
+    for the host the call reaches (`lent_host`): the slot's own host, the call
+    lending nothing, on a machine that owns its host, and the host lent, on its
+    run. Each member is generic over what is lent (`lend_generics`,
+    `lend_where`), and each is empty for every other machine, which prints as
+    before.
+#}
+{% set host_lend = machine_name ~ "HostLend" %}
+{% set lend_generics = ("<L: ?Sized>" if lent_form else "") %}
+{% set lend_param = (", sce_lend: &mut L" if lent_form else "") %}
+{% set lend_where = ((" where A: " ~ host_lend ~ "<L>") if lent_form else "") %}
+{% set lend_arg = ("sce_lend" if lent_form else "") %}
+{% set lend_first = ("sce_lend, " if lent_form else "") %}
+{% set body_args = lend_arg ~ (", " if (lend_arg and engine_arg) else "") ~ engine_arg %}
 
 // ======================================================================
 // The machine a host names (docs/adr/0159)
@@ -178,7 +199,63 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
     not read it (`named_if_read`), as rust/entry_exit_actions.rs.jinja2 names
     the engine's hooks.
 #}
-impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+{% if lent_form %}
+/// What a call of the machine lends it of its host (docs/adr/0235), asked of
+/// the slot its policy holds the host in: a slot that holds the host answers
+/// it, the call lending nothing (`()`), and `LentHost`, which holds none,
+/// answers the host the call lends, which is no longer than the call.
+pub trait {{ host_lend }}<L: ?Sized> {
+    /// The host the call reaches.
+    type Host: {{ native_actions_interface }} + ?Sized;
+
+    /// The host the call reaches, given `lend`, what the call lends.
+    fn sce_host<'h>(&'h mut self, lend: &'h mut L) -> &'h mut Self::Host;
+}
+
+/// A slot that holds the host answers it.
+impl<A: {{ native_actions_interface }} + 'static> {{ host_lend }}<()> for A {
+    type Host = A;
+
+    #[inline(always)]
+    fn sce_host<'h>(&'h mut self, _lend: &'h mut ()) -> &'h mut A {
+        self
+    }
+}
+
+/// The slot of the run, which holds no host, answers the host the call lends.
+impl<L: {{ native_actions_interface }} + ?Sized> {{ host_lend }}<L> for ::sce_rust_runtime::compiled::LentHost {
+    type Host = L;
+
+    #[inline(always)]
+    fn sce_host<'h>(&'h mut self, lend: &'h mut L) -> &'h mut L {
+        lend
+    }
+}
+
+{% endif %}
+impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+{% if lent_form and turn_sample %}
+    // docs/adr/0172, D2 and D3: the turn's sample, taken once as the turn
+    // opens, from the clock reading every deadline of the turn is judged
+    // against: the instant, and each input as the host the call reaches holds
+    // it now (docs/adr/0235); an input that declares a range is answered in the
+    // runtime's ranged integer, and the sample holds its number (docs/adr/0172,
+    // D1a). The engine's `open_turn` takes it from the host the policy owns.
+    #[inline]
+    fn sce_sample_turn<L: ?Sized>(&mut self, {% if turn_sample.inputs %}sce_lend{% else %}_sce_lend{% endif %}: &mut L, {% if turn_sample.reads_instant %}now_ms{% else %}_now_ms{% endif %}: u64) where A: {{ host_lend }}<L> {
+{% if turn_sample.reads_instant %}
+        self.sce_now_ms = now_ms;
+{% endif %}
+{% if turn_sample.inputs %}
+        self.sce_inputs = {{ machine_name }}Inputs {
+{% for input in turn_sample.inputs %}
+            {{ input.name }}: self.actions.sce_host(sce_lend).{{ input.method }}(){% if input.ranged %}.get(){% endif %},
+{% endfor %}
+        };
+{% endif %}
+    }
+
+{% endif %}
 {% for function in compiled.enter %}
 {% set function_body %}
 {% for block in model.states[function.id].on_entry_blocks %}
@@ -197,7 +274,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% with state = model.states[function.id] %}{% include 'final_entry.rs.jinja2' %}{% endwith %}
 {% endif %}
 {% endset %}
-    fn sce_enter_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_enter_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -214,7 +292,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
         }
 {% endset %}
-    fn sce_initial_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_initial_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -240,7 +319,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
 {% endif %}
 {% endset %}
-    fn sce_exit_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_exit_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -257,7 +337,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
         }
 {% endset %}
-    fn sce_content_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_content_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -265,7 +346,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% set function_body %}
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
 {% endset %}
-    fn sce_guard_{{ function.number }}(&mut self, {{ "sce_event_data" | named_if_read(function_body) }}: {{ event_data_param_type }}) -> bool {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_guard_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}, {{ "sce_event_data" | named_if_read(function_body) }}: {{ event_data_param_type }}) -> bool{{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -283,7 +365,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endwith %}
         }
 {% endset %}
-    fn sce_history_{{ function.number }}(&mut self{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}) {
+{% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
+    fn sce_history_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -349,12 +432,34 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// in one microstep. It answers `get_active_states`, and through `Deref`
 /// `is_active` and `is_state_in_final_state`, as `Engine` answers them.
 {% endif %}
-pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
+{% if lent_form %}
+///
+/// Its host is a slot (docs/adr/0235): over a host, `A`, it owns the host, and
+/// over `LentHost` it is the machine's run, [`{{ machine_name }}Run`], which
+/// holds no host and is lent one by each call.
+{% endif %}
+pub struct {{ machine_name }}Compiled{{ policy_slot_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
     run: {{ compiled_run }},
 }
+{% if lent_form %}
 
-impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
+/// The machine's run apart from its host (docs/adr/0235): the policy's data,
+/// its configuration and what its run keeps, in a type that names no host, so
+/// a host that keeps many machines, each beside the parts its host is made
+/// of, keeps them in a type that names no host either. Each call that runs
+/// content is lent the host it reaches (`initialize_in`, `process_event_in`,
+/// `process_event_with_in`, `stop_in`{% if timed %}, `tick_in`, `advance_time_us_in`,
+/// `advance_time_ms_in`{% endif %}), for that call alone: a host borrowed from the
+/// fields of a row, of no `'static` life. The printed body is the one the
+/// machine that owns its host runs.
+///
+/// Built as the machine that owns its host is built, from its policy over
+/// `LentHost` in place of the host.
+pub type {{ machine_name }}Run = {{ machine_name }}Compiled<::sce_rust_runtime::compiled::LentHost>;
+{% endif %}
+
+impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
 {% if configured %}
     /// Held when a machine is built: the document of a compiled machine that
     /// keeps its configuration is of the compiled class the runtime answers
@@ -433,7 +538,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     pub fn policy(&self) -> &{{ machine_name }}Policy{{ policy_generics_use }} {
         &self.policy
     }
-{% if has_native_actions %}
+{% if has_native_actions and not lent_form %}
 
     /// The host the `<sce:action>` operations are dispatched to.
     pub fn actions(&self) -> &A {
@@ -441,6 +546,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     }
 {% endif %}
 
+{% set initialize_doc %}
     /// Enter the initial configuration: the run starts, and the states the
     /// document's initial transition enters are entered in entry order. A run
     /// whose entry reaches a top-level final ends at once. Its start cannot be
@@ -459,59 +565,202 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// and what their children send is taken before the call returns, as
     /// `Engine::initialize` runs its main event loop.
 {% endif %}
-    pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+{% endset %}
+{% set initialize_body %}
 {% if timed %}
-        self.sce_open_turn();
+        self.sce_open_turn({{ lend_arg }});
 {% endif %}
         self.run.start();
 {% if configured %}
-        self.sce_enter_initial();
+        self.sce_enter_initial({{ lend_arg }});
 {% else %}
-        self.sce_effect_{{ compiled.effects[compiled.initial_effect].name }}();
+        self.sce_effect_{{ compiled.effects[compiled.initial_effect].name }}({{ lend_arg }});
 {% endif %}
 {% if invokes %}
         self.sce_run_loop(::core::option::Option::None);
 {% elif macrostep %}
-        self.sce_complete_macrostep();
+        self.sce_complete_macrostep({{ lend_arg }});
 {% endif %}
 {% if timed %}
         self.sce_close_turn();
 {% endif %}
         Ok(())
-    }
-
+{% endset %}
+{% set process_event_doc %}
     /// Take `event`, which carries no data, as `Engine::process_event` takes
     /// it: through the door every delivery meets, then the first candidate of
     /// the state's cell for it whose guard holds, and its effect. An event no
     /// transition takes is counted as discarded, and one told a machine that
     /// is not running as unseen, as `Engine::process_event` counts them.
-    #[inline(never)]
-    pub fn process_event(&mut self, event: {{ machine_name }}Event) {
-        self.sce_deliver(event, ::core::option::Option::None);
-    }
-
+{% endset %}
+{% set process_event_with_doc %}
     /// Take `event` with `event_data`, its data, lent for this call alone, as
     /// `Engine::process_event_with` takes it (docs/adr/0124): data its door
     /// refuses is answered as the engine answers it, and every guard that
     /// reads `_event.data` reads it in place.
+{% endset %}
+{% if lent_form %}
+}
+
+/// The machine over a host it owns: each call reaches the host its policy
+/// holds, lending nothing (docs/adr/0235).
+impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
+    /// The host the `<sce:action>` operations are dispatched to.
+    pub fn actions(&self) -> &A {
+        self.policy.actions()
+    }
+
+{{ initialize_doc }}    pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+        self.sce_initialize(&mut ())
+    }
+
+{{ process_event_doc }}    #[inline(never)]
+    pub fn process_event(&mut self, event: {{ machine_name }}Event) {
+        self.sce_deliver(&mut (), event, ::core::option::Option::None);
+    }
+
+{{ process_event_with_doc }}    #[inline(never)]
+    pub fn process_event_with(&mut self, event: {{ machine_name }}Event, event_data: {{ compiled_event_data }}) {
+        self.sce_deliver(&mut (), event, ::core::option::Option::Some(event_data));
+    }
+{{ event_payload_compiled_lends }}
+    /// Stop the run: one that has not ended exits every active state, the
+    /// atomic state first, as Appendix D's exitInterpreter exits them, and
+    /// takes no event after. A run that ended was exited when it ended.
+    pub fn stop(&mut self) {
+        self.sce_stop(&mut ());
+    }
+{% if timed %}
+
+    /// Take the delayed events that have come due, as `Engine::tick` takes
+    /// them (`sce_tick`).
+    pub fn tick(&mut self) {
+        self.sce_tick(&mut ());
+    }
+
+    /// Move the machine's host-owned clock forward by `us` microseconds and
+    /// take what that made due, as `Engine::advance_time_us` does.
+    ///
+    /// # Panics
+    ///
+    /// If the machine's clock is not `SceClock::Manual`: the caller believes
+    /// it owns time and it does not.
+    pub fn advance_time_us(&mut self, us: u64) {
+        self.run.advance_clock_us(us);
+        self.tick();
+    }
+
+    /// `advance_time_us` by `ms` milliseconds, a thousand microseconds each,
+    /// as `Engine::advance_time_ms` does.
+    ///
+    /// # Panics
+    ///
+    /// As `advance_time_us` does.
+    pub fn advance_time_ms(&mut self, ms: u64) {
+        self.advance_time_us(ms.saturating_mul(1_000));
+    }
+{% endif %}
+}
+
+/// The machine's run, lent its host by each call (docs/adr/0235): each call
+/// that runs content takes `actions`, the host the document's `<sce:action>`s
+/// reach for that call alone, and does what the same call of the machine
+/// that owns its host does, by the same printed body.
+impl {{ machine_name }}Compiled<::sce_rust_runtime::compiled::LentHost> {
+{{ initialize_doc }}    ///
+    /// The host the entry reaches is `actions`, lent for this call alone.
+    pub fn initialize_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, actions: &mut L) -> Result<(), ::core::convert::Infallible> {
+        self.sce_initialize(actions)
+    }
+
+{{ process_event_doc }}    ///
+    /// The host the transition reaches is `actions`, lent for this call alone.
     #[inline(never)]
+    pub fn process_event_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, event: {{ machine_name }}Event, actions: &mut L) {
+        self.sce_deliver(actions, event, ::core::option::Option::None);
+    }
+
+{{ process_event_with_doc }}    ///
+    /// The host the transition reaches is `actions`, lent for this call alone.
+    #[inline(never)]
+    pub fn process_event_with_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, event: {{ machine_name }}Event, event_data: {{ compiled_event_data }}, actions: &mut L) {
+        self.sce_deliver(actions, event, ::core::option::Option::Some(event_data));
+    }
+{{ event_payload_compiled_lends_in }}
+    /// Stop the run, as `stop` stops the machine that owns its host, the
+    /// host the exits reach being `actions`, lent for this call alone.
+    pub fn stop_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, actions: &mut L) {
+        self.sce_stop(actions);
+    }
+{% if timed %}
+
+    /// Take the delayed events that have come due, as `tick` takes them on
+    /// the machine that owns its host, the host the turn reaches being
+    /// `actions`, lent for this call alone.
+    pub fn tick_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, actions: &mut L) {
+        self.sce_tick(actions);
+    }
+
+    /// Move the host-owned clock forward by `us` microseconds and take what
+    /// that made due, as `advance_time_us` does, the host the turn reaches
+    /// being `actions`, lent for this call alone.
+    ///
+    /// # Panics
+    ///
+    /// As `advance_time_us` does.
+    pub fn advance_time_us_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, us: u64, actions: &mut L) {
+        self.run.advance_clock_us(us);
+        self.tick_in(actions);
+    }
+
+    /// `advance_time_us_in` by `ms` milliseconds, a thousand microseconds
+    /// each.
+    ///
+    /// # Panics
+    ///
+    /// As `advance_time_us` does.
+    pub fn advance_time_ms_in<L: {{ native_actions_interface }} + ?Sized>(&mut self, ms: u64, actions: &mut L) {
+        self.advance_time_us_in(ms.saturating_mul(1_000), actions);
+    }
+{% endif %}
+}
+
+/// The printed body, one for the machine that owns its host and for its run
+/// lent one by each call (docs/adr/0235): each member is handed what the call
+/// lends, `sce_lend`, and hands it on to the policy's functions.
+impl<A> {{ machine_name }}Compiled<A> {
+    /// The body of `initialize` and `initialize_in`.
+    fn sce_initialize<L: ?Sized>(&mut self, {{ "sce_lend" | named_if_read(initialize_body) }}: &mut L) -> Result<(), ::core::convert::Infallible>{{ lend_where }} {
+{{ initialize_body }}    }
+
+{% else %}
+{{ initialize_doc }}    pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+{{ initialize_body }}    }
+
+{{ process_event_doc }}    #[inline(never)]
+    pub fn process_event(&mut self, event: {{ machine_name }}Event) {
+        self.sce_deliver(event, ::core::option::Option::None);
+    }
+
+{{ process_event_with_doc }}    #[inline(never)]
     pub fn process_event_with(&mut self, event: {{ machine_name }}Event, event_data: {{ compiled_event_data }}) {
         self.sce_deliver(event, ::core::option::Option::Some(event_data));
     }
 {{ event_payload_compiled_lends }}
+{% endif %}
     /// The one body of `process_event` and `process_event_with`: the door
     /// the engine holds the delivery to, then the selection for what it
     /// delivers. A delivery it refuses takes no transition: the
     /// `error.execution` taken in its place is selected for, and counted as
     /// unhandled where nothing takes it, or, with none to take, the delivery
     /// is counted as discarded, as the engine counts them.
-    fn sce_deliver(&mut self, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>) {
+    fn sce_deliver{{ lend_generics }}(&mut self{{ lend_param }}, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>){{ lend_where }} {
         if !self.run.is_running() {
             self.run.refuse(event);
             return;
         }
 {% if invokes %}
-        self.sce_open_turn();
+        self.sce_open_turn({{ lend_arg }});
         self.run.clock_mut().note_step();
         // Queued behind what already waits, as `Engine::process_event` and
         // `Engine::process_event_with` queue it, and taken by the main event
@@ -534,7 +783,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     fn sce_run_loop(&mut self, mut lend: ::core::option::Option<(usize, {{ compiled_event_data }})>) {
         let mut sce_taken: u32 = 0;
         loop {
-            self.sce_complete_macrostep();
+            self.sce_complete_macrostep({{ lend_arg }});
             if !self.run.is_running() {
                 self.run.refuse_waiting();
                 return;
@@ -588,12 +837,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 self.policy.do_forward_to_autoforward_children(sce_name, &sce_queued.metadata, &mut self.run);
 {% endif %}
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                self.sce_select(event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
+                self.sce_select({{ lend_first }}event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
             }
             ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
                 self.run.handle_in_place();
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                self.sce_select(error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
+                self.sce_select({{ lend_first }}error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
                 self.run.end_internal();
             }
             ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
@@ -603,10 +852,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% else %}
 {% if timed or macrostep %}
 {% if timed %}
-        self.sce_open_turn();
+        self.sce_open_turn({{ lend_arg }});
         self.run.clock_mut().note_step();
 {% endif %}
-        self.sce_take(event, lent);
+        self.sce_take({{ lend_first }}event, lent);
 {% if timed %}
         self.sce_close_turn();
 {% endif %}
@@ -625,9 +874,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// with `event` never looked at; and the macrostep it begins, its budget
     /// whole again, is completed after it.
 {% endif %}
-    fn sce_take(&mut self, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>) {
+    fn sce_take{{ lend_generics }}(&mut self{{ lend_param }}, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>){{ lend_where }} {
 {% if macrostep %}
-        self.sce_complete_macrostep();
+        self.sce_complete_macrostep({{ lend_arg }});
         if !self.run.is_running() {
             self.run.refuse(event);
             return;
@@ -637,17 +886,17 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         match ::sce_rust_runtime::compiled::door::<{{ compiled_policy }}>(event, lent) {
             ::sce_rust_runtime::compiled::Door::Delivered(held) => {
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                self.sce_select(event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
+                self.sce_select({{ lend_first }}event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
             }
             ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                self.sce_select(error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
+                self.sce_select({{ lend_first }}error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
             }
             ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
         }
 {% if macrostep %}
         self.run.begin_macrostep();
-        self.sce_complete_macrostep();
+        self.sce_complete_macrostep({{ lend_arg }});
 {% endif %}
     }
 {% endif %}
@@ -675,7 +924,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endif %}
 {% set select_body %}
 {% if configured %}
-        let sce_enabled = self.sce_enabled(event, sce_event_data);
+        let sce_enabled = self.sce_enabled({{ lend_first }}event, sce_event_data);
         if sce_enabled.is_empty() {
             self.run.untaken(event, untaken);
             return;
@@ -684,7 +933,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% if macrostep %}
         self.run.count_microstep();
 {% endif %}
-        self.sce_microstep(sce_enabled.as_slice());
+        self.sce_microstep({{ lend_first }}sce_enabled.as_slice());
 {% else %}
         match self.run.get_current_state() {
 {% for state in compiled.states %}
@@ -694,12 +943,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
 {% for candidate in cell.candidates %}
 {% if candidate.guarded %}
-                    if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
+                    if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
 {% if macrostep %}
                         self.run.count_microstep();
 {% endif %}
-                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}();
+                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
                         return;
                     }
 {% else %}
@@ -707,7 +956,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% if macrostep %}
                     self.run.count_microstep();
 {% endif %}
-                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}();
+                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
                     return;
 {% endif %}
 {% endfor %}
@@ -722,22 +971,19 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.run.untaken(event, untaken);
 {% endif %}
 {% endset %}
-    fn sce_select(&mut self, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(select_body) }}: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken) {
+    fn sce_select{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(select_body) }}: &mut L{% endif %}, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(select_body) }}: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken){{ lend_where }} {
 {{ select_body }}    }
 
-    /// Stop the run: one that has not ended exits every active state, the
-    /// atomic state first, as Appendix D's exitInterpreter exits them, and
-    /// takes no event after. A run that ended was exited when it ended.
-    pub fn stop(&mut self) {
+{% set stop_body %}
         if self.run.is_running() {
 {% if configured %}
             let sce_all = self.run.configuration_bits();
-            self.sce_exit_set(sce_all);
+            self.sce_exit_set({{ lend_first }}sce_all);
 {% else %}
             match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.stop_exits is not none %}
-                {{ machine_name }}State::{{ state.id | to_state_variant }} => self.sce_exits_{{ compiled.exit_chain_names[state.stop_exits] }}(),
+                {{ machine_name }}State::{{ state.id | to_state_variant }} => self.sce_exits_{{ compiled.exit_chain_names[state.stop_exits] }}({{ lend_arg }}),
 {% endif %}
 {% endfor %}
                 _ => {}
@@ -745,7 +991,17 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endif %}
         }
         self.run.exit();
-    }
+{% endset %}
+{% if lent_form %}
+    /// The body of `stop` and `stop_in`.
+    fn sce_stop<L: ?Sized>(&mut self, {{ "sce_lend" | named_if_read(stop_body) }}: &mut L){{ lend_where }} {
+{% else %}
+    /// Stop the run: one that has not ended exits every active state, the
+    /// atomic state first, as Appendix D's exitInterpreter exits them, and
+    /// takes no event after. A run that ended was exited when it ended.
+    pub fn stop(&mut self) {
+{% endif %}
+{{ stop_body }}    }
 {% if timed %}
 
     /// Take the delayed events that have come due, as `Engine::tick` takes
@@ -756,8 +1012,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// one before it is taken; until none is due, the run ends, or the budget
     /// of events due at the reading itself is spent. A tick of a machine that
     /// is not running opens its turn and takes nothing.
+{% if lent_form %}
+    fn sce_tick<L: ?Sized>(&mut self, sce_lend: &mut L){{ lend_where }} {
+{% else %}
     pub fn tick(&mut self) {
-        self.sce_open_turn();
+{% endif %}
+        self.sce_open_turn({{ lend_arg }});
         self.run.clock_mut().note_tick();
         if self.run.is_running() {
             let mut sce_due_now: u32 = 0;
@@ -778,7 +1038,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             self.sce_run_loop(::core::option::Option::None);
 {% else %}
             while let ::core::option::Option::Some(event) = self.run.clock_mut().pop_due(&mut sce_due_now) {
-                self.sce_take(event, ::core::option::Option::None);
+                self.sce_take({{ lend_first }}event, ::core::option::Option::None);
                 if !self.run.is_running() {
                     break;
                 }
@@ -787,11 +1047,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% if macrostep and not invokes %}
             // `Engine::tick` ends with `step`, whose main loop completes the
             // macrostep once more before it finds the external queue empty.
-            self.sce_complete_macrostep();
+            self.sce_complete_macrostep({{ lend_arg }});
 {% endif %}
         }
         self.sce_close_turn();
     }
+{% if not lent_form %}
 
     /// Move the machine's host-owned clock forward by `us` microseconds and
     /// take what that made due, as `Engine::advance_time_us` does.
@@ -814,6 +1075,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     pub fn advance_time_ms(&mut self, ms: u64) {
         self.advance_time_us(ms.saturating_mul(1_000));
     }
+{% endif %}
 {% if invokes %}
 
     /// How long, in microseconds, until the earliest delayed send of the
@@ -843,9 +1105,19 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// for everything the turn arms and judges, and the policy's sample of the
     /// turn taken from it (docs/adr/0172, D2 and D3).
     #[inline]
+{% if lent_form and turn_sample %}
+    fn sce_open_turn<L: ?Sized>(&mut self, sce_lend: &mut L){{ lend_where }} {
+        let now_us = self.run.clock_mut().open_turn();
+        self.policy.sce_sample_turn(sce_lend, now_us / 1_000);
+{% elif lent_form %}
+    fn sce_open_turn<L: ?Sized>(&mut self, _sce_lend: &mut L){{ lend_where }} {
+        // The document samples nothing as a turn opens.
+        self.run.clock_mut().open_turn();
+{% else %}
     fn sce_open_turn(&mut self) {
         let now_us = self.run.clock_mut().open_turn();
         <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::open_turn(&mut self.policy, now_us / 1_000);
+{% endif %}
 {% if invokes %}
         // A host-owned clock is a value, so the children hold the
         // reading of the moment they started; they are moved to this turn's
@@ -872,13 +1144,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// macrostep's budget of microsteps is spent. A macrostep stopped at the
     /// budget takes nothing more until an external event begins the next one,
     /// and what it left on the internal queue waits for that one.
-    fn sce_complete_macrostep(&mut self) {
+    fn sce_complete_macrostep{{ lend_generics }}(&mut self{{ lend_param }}){{ lend_where }} {
         loop {
             if !self.run.is_running() || self.run.macrostep_stopped() {
                 return;
             }
 {% if compiled.eventless %}
-            if self.sce_eventless() {
+            if self.sce_eventless({{ lend_arg }}) {
                 continue;
             }
 {% endif %}
@@ -913,10 +1185,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             // lengthen the chain, and is counted as unhandled where nothing
             // takes it, as `Engine` answers it.
             let untaken = self.run.handle_internal(event, untaken);
-            self.sce_select(event, sce_event_data, untaken);
+            self.sce_select({{ lend_first }}event, sce_event_data, untaken);
             self.run.end_internal();
 {% else %}
-            self.sce_select(event, sce_event_data, untaken);
+            self.sce_select({{ lend_first }}event, sce_event_data, untaken);
 {% endif %}
         }
     }
@@ -927,19 +1199,19 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// its microstep unless the macrostep's budget is spent, which stops the
     /// macrostep instead; whether one was enabled. A guard of an eventless
     /// transition reads no event's data.
-    fn sce_eventless(&mut self) -> bool {
+    fn sce_eventless{{ lend_generics }}(&mut self{{ lend_param }}) -> bool{{ lend_where }} {
 {% if configured %}
         let sce_none: ::sce_rust_runtime::CurrentEventData<'_, {{ compiled_policy }}> =
             ::sce_rust_runtime::CurrentEventData::Queued(::core::default::Default::default());
         let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&sce_none);
-        let sce_enabled = self.sce_enabled({{ machine_name }}Event::Null, sce_event_data);
+        let sce_enabled = self.sce_enabled({{ lend_first }}{{ machine_name }}Event::Null, sce_event_data);
         if sce_enabled.is_empty() {
             return false;
         }
         if !self.run.refuse_spent_macrostep() {
             self.sce_observe(sce_enabled.as_slice());
             self.run.count_microstep();
-            self.sce_microstep(sce_enabled.as_slice());
+            self.sce_microstep({{ lend_first }}sce_enabled.as_slice());
         }
         true
     }
@@ -955,11 +1227,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             {{ machine_name }}State::{{ state.id | to_state_variant }} => {
 {% for candidate in state.eventless %}
 {% if candidate.guarded %}
-                if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
+                if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
                     if !self.run.refuse_spent_macrostep() {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                         self.run.count_microstep();
-                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}();
+                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
                     }
                     return true;
                 }
@@ -967,7 +1239,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 if !self.run.refuse_spent_macrostep() {
                     self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                     self.run.count_microstep();
-                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}();
+                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
                 }
                 return true;
 {% endif %}
@@ -991,44 +1263,48 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
    every build that prints one prints it alike and at its place. #}
 {% for effect in compiled.effects | sort(attribute='name', case_sensitive=true) %}
 
-    // {{ effect.description }}
-    fn sce_effect_{{ effect.name }}(&mut self) {
+{% set effect_body %}
 {% if effect.exits is not none %}
-        self.sce_exits_{{ compiled.exit_chain_names[effect.exits] }}();
+        self.sce_exits_{{ compiled.exit_chain_names[effect.exits] }}({{ lend_arg }});
 {% endif %}
 {% if effect.content is not none %}
-        self.policy.sce_content_{{ effect.content }}({{ engine_arg }});
+        self.policy.sce_content_{{ effect.content }}({{ body_args }});
 {% endif %}
 {% if effect.entries is not none %}
-        self.sce_entries_{{ compiled.entry_path_names[effect.entries] }}();
+        self.sce_entries_{{ compiled.entry_path_names[effect.entries] }}({{ lend_arg }});
 {% endif %}
         self.run.enter({{ machine_name }}State::{{ effect.next | to_state_variant }});
 {% if effect.ends %}
         self.run.end_in({{ machine_name }}State::{{ effect.next | to_state_variant }});
 {% if effect.end_exits is not none %}
-        self.sce_exits_{{ compiled.exit_chain_names[effect.end_exits] }}();
+        self.sce_exits_{{ compiled.exit_chain_names[effect.end_exits] }}({{ lend_arg }});
 {% endif %}
         self.run.exit();
 {% endif %}
-    }
+{% endset %}
+    // {{ effect.description }}
+    fn sce_effect_{{ effect.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(effect_body) }}: &mut L{% endif %}){{ lend_where }} {
+{{ effect_body }}    }
 {% endfor %}
 {% for function in compiled.exit_chain_functions %}
 
-    fn sce_exits_{{ function.name }}(&mut self) {
+{% set exits_body %}
 {% for exit in function.body %}
-        self.policy.sce_exit_{{ exit }}({{ engine_arg }});
+        self.policy.sce_exit_{{ exit }}({{ body_args }});
 {% endfor %}
-    }
+{% endset %}
+    fn sce_exits_{{ function.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(exits_body) }}: &mut L{% endif %}){{ lend_where }} {
+{{ exits_body }}    }
 {% endfor %}
 {% for function in compiled.entry_path_functions %}
 
-    fn sce_entries_{{ function.name }}(&mut self) {
+{% set entries_body %}
 {% for entry in function.body %}
 {% if entry.enter %}
-        self.policy.sce_enter_{{ entry.state }}({{ engine_arg }});
+        self.policy.sce_enter_{{ entry.state }}({{ body_args }});
 {% endif %}
 {% if entry.initial %}
-        self.policy.sce_initial_{{ entry.state }}({{ engine_arg }});
+        self.policy.sce_initial_{{ entry.state }}({{ body_args }});
 {% endif %}
 {% if entry.invokes %}
 {% for invoke_info in model.states[entry.id].invokes | scxml %}
@@ -1036,12 +1312,14 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endfor %}
 {% endif %}
 {% endfor %}
-    }
+{% endset %}
+    fn sce_entries_{{ function.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(entries_body) }}: &mut L{% endif %}){{ lend_where }} {
+{{ entries_body }}    }
 {% endfor %}
 {% endif %}
 }
 
-impl{{ policy_generics_decl }} ::core::ops::Deref for {{ machine_name }}Compiled{{ policy_generics_use }} {
+impl{{ policy_slot_decl }} ::core::ops::Deref for {{ machine_name }}Compiled{{ policy_generics_use }} {
     type Target = {{ compiled_run }};
 
     fn deref(&self) -> &Self::Target {
@@ -1049,7 +1327,7 @@ impl{{ policy_generics_decl }} ::core::ops::Deref for {{ machine_name }}Compiled
     }
 }
 
-impl{{ policy_generics_decl }} ::core::ops::DerefMut for {{ machine_name }}Compiled{{ policy_generics_use }} {
+impl{{ policy_slot_decl }} ::core::ops::DerefMut for {{ machine_name }}Compiled{{ policy_generics_use }} {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.run
     }

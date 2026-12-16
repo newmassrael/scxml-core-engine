@@ -34,7 +34,7 @@ impl ::sce_rust_runtime::ConfiguredStates for {{ machine_name }}State {
 }
 {% if static_datamodel %}
 
-impl{{ policy_generics_decl }} {{ machine_name }}Observe for {{ machine_name }}Compiled{{ policy_generics_use }} {
+impl{{ policy_slot_decl }} {{ machine_name }}Observe for {{ machine_name }}Compiled{{ policy_generics_use }} {
     fn snapshot(&self) -> {{ machine_name }}Snapshot {
 {% if static_published %}
         let policy = &self.policy;

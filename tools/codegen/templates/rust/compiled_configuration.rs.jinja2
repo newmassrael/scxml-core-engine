@@ -6,7 +6,9 @@
     rust/compiled_machine.rs.jinja2 inside the machine's `impl`, in place of
     the effects, exit chains and entry paths of a plan of rows, with its names
     (`machine_name`, `compiled_policy`, `compiled_event_data`, `engine_arg`,
-    `macrostep`, `configured_bits`).
+    `macrostep`, `configured_bits`), and what a call lends threaded through
+    each member (`lend_generics`, `lend_param`, `lend_where`, `lend_first`,
+    `body_args`, docs/adr/0235).
 
     `configured` is the plan of the document's configuration
     (`sce_build::effect_plan::ConfiguredPlan`, spelled by
@@ -20,9 +22,9 @@
     /// Enter the initial configuration: what the document's own initial
     /// transition enters, which exits nothing and runs no content, in entry
     /// order, and the state the machine is in afterwards.
-    fn sce_enter_initial(&mut self) {
-        self.sce_enter_set({{ configured.initial.enter }}, {{ configured.initial.by_default or 0 }}, 0);
-        self.sce_settle({{ configured.initial.enter }}, {{ configured.initial.from }});
+    fn sce_enter_initial{{ lend_generics }}(&mut self{{ lend_param }}){{ lend_where }} {
+        self.sce_enter_set({{ lend_first }}{{ configured.initial.enter }}, {{ configured.initial.by_default or 0 }}, 0);
+        self.sce_settle({{ lend_first }}{{ configured.initial.enter }}, {{ configured.initial.from }});
     }
 
 {% set enabled_body %}
@@ -36,7 +38,7 @@
                     'sce_ask: {
 {% for candidate in ask.candidates %}
 {% if candidate.guarded %}
-                        if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
+                        if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
                             sce_enabled.add_once({{ candidate.transition }});
                             break 'sce_ask;
                         }
@@ -64,7 +66,7 @@
     /// each ancestor's, outward, and the first whose guard holds is enabled,
     /// once however many states reach it; then the conflicts are removed, as
     /// removeConflictingTransitions removes them.
-    fn sce_enabled(&mut self, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(enabled_body) }}: {{ compiled_event_data }}) -> ::sce_rust_runtime::compiled::Enabled<{{ configured.capacity }}> {
+    fn sce_enabled{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(enabled_body) }}: &mut L{% endif %}, event: {{ machine_name }}Event, {{ "sce_event_data" | named_if_read(enabled_body) }}: {{ compiled_event_data }}) -> ::sce_rust_runtime::compiled::Enabled<{{ configured.capacity }}>{{ lend_where }} {
 {{ enabled_body }}    }
 {% if configured.conflicts %}
 
@@ -105,7 +107,7 @@
     /// entries, a `<history>` target's read from its record, entered in
     /// document order, then the state the machine is in, read down from the
     /// first effective target of the last transition with targets.
-    fn sce_microstep(&mut self, sce_transitions: &[u16]) {
+    fn sce_microstep{{ lend_generics }}(&mut self{{ lend_param }}, sce_transitions: &[u16]){{ lend_where }} {
         let sce_before = self.run.configuration_bits();
         let mut sce_exit: {{ configured_bits }} = 0;
 {% if configured.scopes %}
@@ -122,12 +124,12 @@
 {% if configured.record %}
         self.sce_record(sce_before, sce_exit);
 {% endif %}
-        self.sce_exit_set(sce_exit);
+        self.sce_exit_set({{ lend_first }}sce_exit);
 {% if configured.contents %}
         for &sce_transition in sce_transitions {
             match sce_transition {
 {% for transition in configured.contents %}
-                {{ transition }} => self.policy.sce_content_{{ transition }}({{ engine_arg }}),
+                {{ transition }} => self.policy.sce_content_{{ transition }}({{ body_args }}),
 {% endfor %}
                 _ => {}
             }
@@ -186,8 +188,8 @@
         }
 {% endif %}
         if sce_enter != 0 {
-            self.sce_enter_set(sce_enter, sce_default, sce_owed);
-            self.sce_settle(sce_enter, sce_from);
+            self.sce_enter_set({{ lend_first }}sce_enter, sce_default, sce_owed);
+            self.sce_settle({{ lend_first }}sce_enter, sce_from);
         }
     }
 {% if configured.record %}
@@ -228,19 +230,21 @@
     /// something to run run while it is still active and every state exited
     /// before it is not, then all of them removed from the configuration, as
     /// Appendix D's exitStates and exitInterpreter remove them.
-    fn sce_exit_set(&mut self, sce_exit: {{ configured_bits }}) {
+{% set exit_set_body %}
 {% for state in configured.exits %}
         if (sce_exit & {{ state.bit }}) != 0 {
 {% if state.after is not none %}
             let sce_active = self.run.configuration_bits() & !(sce_exit & {{ state.after }});
             self.run.set_configuration_bits(sce_active);
 {% endif %}
-            self.policy.sce_exit_{{ state.number }}({{ engine_arg }});
+            self.policy.sce_exit_{{ state.number }}({{ body_args }});
         }
 {% endfor %}
         let sce_active = self.run.configuration_bits() & !sce_exit;
         self.run.set_configuration_bits(sce_active);
-    }
+{% endset %}
+    fn sce_exit_set{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(exit_set_body) }}: &mut L{% endif %}, sce_exit: {{ configured_bits }}){{ lend_where }} {
+{{ exit_set_body }}    }
 
     /// The states of `sce_enter` entered in document order, each with
     /// something to run run once it and every state entered before it are
@@ -254,11 +258,11 @@
             let sce_active = self.run.configuration_bits() | (sce_enter & {{ state.upto }});
             self.run.set_configuration_bits(sce_active);
 {% if state.enter %}
-            self.policy.sce_enter_{{ state.number }}({{ engine_arg }});
+            self.policy.sce_enter_{{ state.number }}({{ body_args }});
 {% endif %}
 {% if state.initial %}
             if (sce_default & {{ state.bit }}) != 0 {
-                self.policy.sce_initial_{{ state.number }}({{ engine_arg }});
+                self.policy.sce_initial_{{ state.number }}({{ body_args }});
             }
 {% endif %}
 {% if state.invokes %}
@@ -268,7 +272,7 @@
 {% endif %}
 {% for history in state.histories %}
             if (sce_owed & {{ history.bit }}) != 0 {
-                self.policy.sce_history_{{ history.number }}({{ engine_arg }});
+                self.policy.sce_history_{{ history.number }}({{ body_args }});
             }
 {% endfor %}
         }
@@ -279,7 +283,7 @@
 {# A document with no `<initial>` content enters nothing by default, and one
    with no `<history>` default content owes none, so the sets that name them
    are read only where the document has such content (`named_if_read`). #}
-    fn sce_enter_set(&mut self, sce_enter: {{ configured_bits }}, {{ "sce_default" | named_if_read(enter_set_body) }}: {{ configured_bits }}, {{ "sce_owed" | named_if_read(enter_set_body) }}: {{ configured_bits }}) {
+    fn sce_enter_set{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(enter_set_body) }}: &mut L{% endif %}, sce_enter: {{ configured_bits }}, {{ "sce_default" | named_if_read(enter_set_body) }}: {{ configured_bits }}, {{ "sce_owed" | named_if_read(enter_set_body) }}: {{ configured_bits }}){{ lend_where }} {
 {{ enter_set_body }}    }
 
     /// The microstep that entered `sce_enter` brought the machine into the
@@ -288,7 +292,7 @@
     /// reads its current state down from that target; a run whose entry
     /// reached a top-level `<final>` ends there, every active state exited as
     /// Appendix D's exitInterpreter exits them.
-    fn sce_settle(&mut self, {{ "sce_enter" if configured.top_finals is not none else "_sce_enter" }}: {{ configured_bits }}, sce_from: {{ configured_bits }}) {
+    fn sce_settle{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" if configured.top_finals is not none else "_sce_lend" }}: &mut L{% endif %}, {{ "sce_enter" if configured.top_finals is not none else "_sce_enter" }}: {{ configured_bits }}, sce_from: {{ configured_bits }}){{ lend_where }} {
         let sce_current = self.run.configuration_bits() & sce_from & {{ configured.atomic }};
         self.run.enter(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_current.trailing_zeros() as usize]);
 {% if configured.top_finals is not none %}
@@ -296,7 +300,7 @@
         if sce_ended != 0 {
             self.run.end_in(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_ended.trailing_zeros() as usize]);
             let sce_all = self.run.configuration_bits();
-            self.sce_exit_set(sce_all);
+            self.sce_exit_set({{ lend_first }}sce_all);
             self.run.exit();
         }
 {% endif %}

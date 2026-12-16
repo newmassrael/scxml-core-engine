@@ -6,6 +6,11 @@
 {%- from 'invoke_macros.rs.jinja2' import child_engine_type, child_persist_trait %}
 {# The constant that holds this document's tables (docs/adr/0064). #}
 {% set tables_ident = (machine_name | to_snake_case | upper) ~ "_TABLES" %}
+{# docs/adr/0235: the policy of a machine lent its host by each call holds its
+   host in a slot of any type: its own host where it owns one, and
+   `LentHost`, which is no host, where each call lends one. Only what reaches
+   the host or runs as the engine's policy asks the slot to be a host. #}
+{% set policy_slot_decl = ("<A>" if lent_form else policy_generics_decl) %}
 
 {% if no_std %}
 // SCE Protocol-Synthesis RFC §synth-5-J-2: no_std variant of the statechart
@@ -2207,6 +2212,9 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
 {% if has_native_actions %}
 // ── W3C SCXML G.7: <sce:action> host-dispatch trait ──
 {{ native_actions_defs }}
+{% if lent_form %}
+{{ native_actions_empty_host }}
+{% endif %}
 {% if native_actions_recording and not no_std %}
 {# The recording host keeps its calls in a `Vec`, so it exists only where
    `alloc` does; a no_std host supplies its own. #}
@@ -2420,7 +2428,7 @@ impl{{ policy_generics_decl }} {{ kind.name }}{{ policy_generics_use }} {
 // Policy struct
 // ======================================================================
 
-pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
+pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
 {% if has_native_actions %}
     // W3C SCXML G.7: host implementation of the `<sce:action>` operations.
     // The generated machine dispatches each native action through this field
@@ -3008,7 +3016,7 @@ Default::default()
 {{ policy_field(form, "test_context", "None") }}
 {% endif %}
 {% endmacro %}
-impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% if model.needs_script_engine %}
 {# Looked up rather than spelled as a ternary chain: a chain's last arm is a
    fallback, so a host type added to the classifier and not to this map would
@@ -3589,6 +3597,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     }
 {% endif %}
 {% endfor %}
+{% if lent_form %}
+}
+
+{# docs/adr/0235: what follows runs as the engine's policy, over a host. #}
+impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+{% endif %}
 
 {% include 'utility_methods.rs.jinja2' %}
 {% include 'scriptengine_helpers.rs.jinja2' %}
@@ -4543,6 +4557,13 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // the instant, and each input as the host holds it now; an input that declares a
     // range is answered in the runtime's ranged integer, and the sample holds its
     // number (docs/adr/0172, D1a).
+{% if lent_form %}
+    // docs/adr/0235: the one sample the printed body takes too, from the host
+    // the policy owns.
+    fn open_turn(&mut self, now_ms: u64) {
+        self.sce_sample_turn(&mut (), now_ms);
+    }
+{% else %}
     fn open_turn(&mut self, {% if turn_sample.reads_instant %}now_ms{% else %}_now_ms{% endif %}: u64) {
 {% if turn_sample.reads_instant %}
         self.sce_now_ms = now_ms;
@@ -4555,6 +4576,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
         };
 {% endif %}
     }
+{% endif %}
 {% endif %}
 {% if model.invokes | scxml or model.invokes | hybrid %}
 

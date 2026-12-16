@@ -1625,6 +1625,13 @@ pub struct NativeActions {
     /// out of [`Self::interface_def`] because it holds its calls in a `Vec`:
     /// the template emits it only for a profile with `alloc`.
     pub recording_def: String,
+    /// Rust's empty host ([`rust_empty_host`]): the interface implemented for
+    /// a type with no value, which the policy a compiled machine's run is
+    /// spelled in holds when the machine is lent its host by each call
+    /// (docs/adr/0235). Empty for every other backend, for a document with no
+    /// native action, and for a host that answers a child's host, a seam or a
+    /// duty, whose machine is not printed in the lent form.
+    pub empty_host_def: String,
     /// What a machine with its trace port on calls in place of its host's own,
     /// so it tells the step that makes each call of the host (docs/adr/0156,
     /// D17): the table of a C11 machine ([`c11_trace_calls`]) and the host of a
@@ -1831,6 +1838,11 @@ fn swift_identifier(ident: String) -> String {
     }
 }
 
+/// How a Rust policy's content reaches its host: the policy's own field. A
+/// machine lent its host by each call reaches it through that field and what
+/// the call lends (docs/adr/0235, `filters::lent_host`).
+pub(crate) const RUST_HOST_RECEIVER: &str = "self.actions.";
+
 /// How the emitted code reaches the host object carrying the operations.
 ///
 /// Every backend already runs its executable content from ONE scope — a policy
@@ -1840,7 +1852,7 @@ fn swift_identifier(ident: String) -> String {
 /// by [`call`], because a function pointer has no receiver to bind it to.
 fn receiver(lang: Language) -> &'static str {
     match lang {
-        Language::Rust => "self.actions.",
+        Language::Rust => RUST_HOST_RECEIVER,
         Language::Go => "p.actions.",
         Language::Cpp => "actions_->",
         Language::Kotlin => "actions.",
@@ -2287,6 +2299,22 @@ fn render_with_options(
     } else {
         String::new()
     };
+    // docs/adr/0235: the host with no value the run of a machine lent its host
+    // is spelled in. A child's host is a type the parent's host chooses, a seam
+    // is answered by a caller the host holds, and a duty is the host's to
+    // perform, so a host that answers any of them has none and its machine
+    // owns its host.
+    let empty_host_def = if any
+        && lang == Language::Rust
+        && seams.is_empty()
+        && seam_member_decls.is_empty()
+        && child_hosts.is_empty()
+        && !has_duty
+    {
+        rust_empty_host(&interface_name, &sigs, &inputs)
+    } else {
+        String::new()
+    };
     // docs/adr/0156, D17: with its trace port on, a machine tells the calls of
     // its host itself, through a host it calls in place of its own (a table on
     // C11), whichever host it was given, so the trace says every call the
@@ -2337,6 +2365,7 @@ fn render_with_options(
         any,
         operation_names,
         recording_def,
+        empty_host_def,
         trace_calls_def,
         has_duty,
         joined: static_scope.as_ref().map_or(0, |scope| scope.joins.held()),
@@ -4582,6 +4611,52 @@ fn kotlin_recording_host(
          val calls: List<Call>\n        get() = sceRecorded.toList()\n\n    \
          /** Forget the calls recorded so far. */\n    \
          fun clear() {{\n        sceRecorded.clear()\n    }}\n\n{held}{overrides}}}\n"
+    )
+}
+
+/// Rust's empty host of a machine lent its host by each call (docs/adr/0235):
+/// `interface_name`, whose acts are `sigs` and whose inputs are `inputs`,
+/// implemented for `core::convert::Infallible`. The type has no value, so no
+/// operation can be asked of it and each is a match on no case; no policy over
+/// it is ever built. What it is for is its types: the run of such a machine
+/// holds what a policy's associated types name, and those are the same for a
+/// policy over any host, so the run names this one and no host of its caller.
+fn rust_empty_host(
+    interface_name: &str,
+    sigs: &BTreeMap<String, Signature>,
+    inputs: &[HostInput],
+) -> String {
+    let lang = Language::Rust;
+    let mut methods = String::new();
+    for (name, sig) in sigs {
+        // Each parameter unbound: a body that matches on no value reads none.
+        let params: Vec<String> = sig
+            .iter()
+            .flat_map(|p| params_for(lang, p))
+            .map(|param| match param.split_once(": ") {
+                Some((_, ty)) => format!("_: {ty}"),
+                None => param,
+            })
+            .collect();
+        let sep = if params.is_empty() { "" } else { ", " };
+        methods.push_str(&format!(
+            "    fn {}(&mut self{sep}{}) {{\n        match *self {{}}\n    }}\n",
+            method_name(lang, name),
+            params.join(", ")
+        ));
+    }
+    for input in inputs {
+        methods.push_str(&format!(
+            "    fn {}(&self) -> {} {{\n        match *self {{}}\n    }}\n",
+            input.method, input.ty
+        ));
+    }
+    format!(
+        "/// The host no value is (docs/adr/0235): the policy over it is never built,\n\
+         /// and its types are the ones the policy over any host has, which the run\n\
+         /// of a machine lent its host by each call is spelled in. No operation can\n\
+         /// be asked of it, so each one matches on no value.\n\
+         impl {interface_name} for ::core::convert::Infallible {{\n{methods}}}\n"
     )
 }
 
