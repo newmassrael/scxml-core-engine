@@ -110,8 +110,8 @@ PY
 # by `a_cpp_default_holds_the_bits_the_document_fixes`.
 mutation_case "a C++ value made by default leaves a carrier's fixed bits clear" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''                _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {''',
-     r'''                _ if !e.optional && e.field.flags.iter().any(|fl| fl.value.is_some()) => {''')
+     r'''        _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {''',
+     r'''        _ if !e.optional && e.field.flags.iter().any(|fl| fl.value.is_some()) => {''')
 PY
 
 # A fixed field of an enum is written through the enum's conversion, handed the

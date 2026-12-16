@@ -10175,9 +10175,15 @@ fn validate_and_enrich_imports(
                 if matches!(language, generator::Language::C11) {
                     ctx.c11_printed =
                         c11_codec_printed_file(&source.path, &[], options)?.unwrap_or(false);
-                    // docs/adr/0111, amendment of 2026-12-08: whether the
-                    // import's header declares the decode that borrows.
-                    ctx.c11_lends_bytes = cm.c11_lent_bytes().is_some();
+                }
+                // docs/adr/0111, amendment of 2026-12-08; docs/adr/0233, D9 step
+                // 2: whether the import's header declares the decode that
+                // borrows, which a C11 and a C++ codec declare.
+                if matches!(
+                    language,
+                    generator::Language::C11 | generator::Language::Cpp
+                ) {
+                    ctx.decode_lends_bytes = cm.c11_lent_bytes().is_some();
                 }
                 // docs/adr/0180, D3: whether the import's Rust value states its
                 // layout in this build, so a parent's table reads it by the

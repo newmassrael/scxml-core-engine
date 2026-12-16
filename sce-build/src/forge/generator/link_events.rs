@@ -458,7 +458,7 @@ pub(super) fn resolve(
             && crate::forge::link_rows::c11_value_is_lent(m, &row.event, |alias| {
                 imports
                     .iter()
-                    .any(|import| import.alias == alias && import.c11_lends_bytes)
+                    .any(|import| import.alias == alias && import.decode_lends_bytes)
             });
         let decode = if row.decode.is_some() {
             let mut inputs = Vec::with_capacity(judged.inputs.len());

@@ -10,8 +10,10 @@
     that type, so the frame does not decode: it is refused as
     `UndeclaredEnumValue`, not read as running out of bytes.
     The statement carries its own indentation because the three call
-    sites below share it. #}
-{% macro decode_field(field) %}
+    sites below share it. `lend`: the decode of the value that borrows the
+    byte string the codec lends (`cpp_borrowed`), which reads it as the view
+    of the frame's bytes. #}
+{% macro decode_field(field, lend=false) %}
 {% if field.bound_guard is defined %}
         {{ field.bound_guard }}
 {% endif %}
@@ -24,6 +26,8 @@
         const auto _enum_{{ field.id }} = {{ field.enum_from_underlying }}({{ field.decode_expr }});
         if (!_enum_{{ field.id }}.has_value()) return ::SCE::Forge::CodecError::UndeclaredEnumValue;
         {{ field.cpp_type }} {{ field.id }} = *_enum_{{ field.id }};
+{%- elif lend and field.cpp_lent_decode is defined %}
+        const ::SCE::Forge::Span<const std::uint8_t> {{ field.id }} = {{ field.cpp_lent_decode }};
 {%- else %}
         {{ field.cpp_type }} {{ field.id }} = {{ field.decode_expr }};
 {%- endif %}
@@ -34,6 +38,41 @@
         {{ field.fixed_check }}
 {%- endif %}
 {% endmacro %}
+{#- The decode of a codec laid out by position with a field of variable length,
+    once its parameters are made unused where it reads none: each field read
+    into a local of its name off the frame, and the value made of them by
+    `decoded`, the codec's own or, with `lend`, the value that borrows the byte
+    string the codec lends. #}
+{% macro variable_decode(decoded, lend) %}
+        std::size_t _frame_len = cursor.remaining();
+{% if min_bytes > 0 %}
+        if (_frame_len < {{ min_bytes }}) return ::SCE::Forge::CodecError::NeedMoreBytes;
+{% endif %}
+        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
+        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+{% for field in fields %}
+{{ decode_field(field, lend) }}
+{% endfor %}
+{{ decoded }}
+{% if has_tail_fields %}
+        // A tail field runs to the end of the frame, so the frame is consumed whole.
+        if (!cursor.advance(_frame_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+{% else %}
+        // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode does): the
+        // end of the last length-ref field, at least the fixed fields' bytes, so that a
+        // codec holding this one as a body, an entry or an arm decodes on after it.
+        std::size_t _consumed = {{ min_bytes }};
+{% for field in fields %}
+{% if field.length_ref_end is defined %}
+        if (static_cast<std::size_t>({{ field.length_ref_end }}) > _consumed) {
+            _consumed = static_cast<std::size_t>({{ field.length_ref_end }});
+        }
+{% endif %}
+{% endfor %}
+        if (!cursor.advance(_consumed)) return ::SCE::Forge::CodecError::NeedMoreBytes;
+{% endif %}
+        return _decoded;
+{%- endmacro %}
 {{ sce_map.source_marker(source_location, "cpp", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
@@ -287,34 +326,7 @@ struct {{ struct_name }} {
 {{ cpp_source.decoded }}
         return _decoded;
 {% elif has_variable_fields %}
-        std::size_t _frame_len = cursor.remaining();
-{% if min_bytes > 0 %}
-        if (_frame_len < {{ min_bytes }}) return ::SCE::Forge::CodecError::NeedMoreBytes;
-{% endif %}
-        const std::uint8_t* raw = cursor.peek_slice(_frame_len);
-        if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
-{% for field in fields %}
-{{ decode_field(field) }}
-{% endfor %}
-{{ cpp_source.decoded }}
-{% if has_tail_fields %}
-        // A tail field runs to the end of the frame, so the frame is consumed whole.
-        if (!cursor.advance(_frame_len)) return ::SCE::Forge::CodecError::NeedMoreBytes;
-{% else %}
-        // The bytes it read and no more (RFC §synth-5-B B3, as the Rust decode does): the
-        // end of the last length-ref field, at least the fixed fields' bytes, so that a
-        // codec holding this one as a body, an entry or an arm decodes on after it.
-        std::size_t _consumed = {{ min_bytes }};
-{% for field in fields %}
-{% if field.length_ref_end is defined %}
-        if (static_cast<std::size_t>({{ field.length_ref_end }}) > _consumed) {
-            _consumed = static_cast<std::size_t>({{ field.length_ref_end }});
-        }
-{% endif %}
-{% endfor %}
-        if (!cursor.advance(_consumed)) return ::SCE::Forge::CodecError::NeedMoreBytes;
-{% endif %}
-        return _decoded;
+{{ variable_decode(cpp_source.decoded, false) }}
 {% else %}
         const std::uint8_t* raw = cursor.peek_slice({{ min_bytes }});
         if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
@@ -523,6 +535,32 @@ struct {{ struct_name }} {
 {# A variant answers its tag, and holds its arm, in `cpp_source`. #}
 {{ cpp_source.private }}
 };
+{% if cpp_borrowed %}
+
+/// A value of `{{ struct_name }}` that owns no bytes (docs/adr/0233, D9 step 2): its
+/// elements, presented by the same accessors, but the byte string is the view
+/// of the bytes it was decoded from, where they lie, and no copy. It is good for
+/// as long as those bytes stand, and is read, neither kept nor encoded:
+/// `{{ struct_name }}` is the value that owns its bytes.
+struct {{ cpp_borrowed.name }} {
+{{ cpp_borrowed.members }}
+
+    /// Decode the next frame from `cursor` as `{{ struct_name }}::decode` does,
+    /// viewing the byte string where it lies in the frame and copying none of
+    /// it: the same frames are refused, each with the same `CodecError`, and
+    /// the cursor is moved by the same bytes.
+    static ::SCE::Forge::Decoded<{{ cpp_borrowed.name }}> decode(::SCE::Forge::SceCursor& cursor{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}) {
+{% if has_parent_flags %}
+        (void)parent_flags;
+{% endif %}
+{% if has_flag_inputs %}
+{{ flag_input_unused_suppress }}
+{% endif %}
+{{ variable_decode(cpp_borrowed.decoded, true) }}
+    }
+{{ cpp_borrowed.private }}
+};
+{% endif %}
 
 }  // namespace SCE::Generated::{{ namespace }}
 

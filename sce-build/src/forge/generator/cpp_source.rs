@@ -1133,6 +1133,39 @@ pub(super) struct CppSource {
     /// statements that make the value `_decoded` from them, refusing a byte
     /// string outside its bound as the cursor's `LengthOutOfRange`.
     pub(super) decoded: String,
+    /// The value of the codec that borrows the byte string its decode reads,
+    /// where the codec has one to lend ([`CodecModel::c11_lent_bytes`]).
+    pub(super) borrowed: Option<CppBorrowed>,
+}
+
+/// The value of a codec that owns no bytes (docs/adr/0233, D9 step 2): the
+/// elements of the codec's value, presented by the same accessors, but the byte
+/// string its decode lends ([`CodecModel::c11_lent_bytes`]) is held as the
+/// view of the bytes it was decoded from, where they lie, and is no copy. It is
+/// good for as long as those bytes stand, and is read, neither kept nor
+/// encoded: the codec's own value is the one that owns its bytes. A link whose
+/// row decodes by the codec hands such a value on where its frame lies in a
+/// slot of its receive pool, which a machine lends on as the slot.
+pub(super) struct CppBorrowed {
+    /// Its name, in the codec's namespace ([`borrowed_type`]).
+    pub(super) name: String,
+    /// Inside its class: its constructors and an accessor for each element.
+    pub(super) members: String,
+    /// At the end of its class: the elements it holds, the byte string as the
+    /// view.
+    pub(super) private: String,
+    /// In its decode, once each field is read into a local of its name, the
+    /// byte string as the view of the frame: the statements that make it
+    /// `_decoded`, as [`CppSource::decoded`] makes the codec's value.
+    pub(super) decoded: String,
+}
+
+/// The name of the value of the C++ codec whose value is `value` that borrows
+/// the byte string its decode reads ([`CppBorrowed`]): beside the codec's
+/// value, in its namespace, so a qualified name of the value is one of it with
+/// the suffix.
+pub(crate) fn borrowed_type(value: &str) -> String {
+    format!("{value}Borrowed")
 }
 
 /// The name the value's class holds the element `id` under.
@@ -5303,8 +5336,9 @@ pub(super) fn render(
             .iter()
             .any(|e| e.bytes || e.body.is_some() || e.list.is_some())
         || groups.iter().any(GroupPart::holds_bytes);
-    let mut members = String::new();
-    members.push_str(&format!("    {struct_name}() = default;\n"));
+    // The constructors, the parameters and the members they fill, which the
+    // value that borrows its byte string declares under its own name.
+    let mut signature: Option<(String, String)> = None;
     if !names.is_empty() {
         let mut params: Vec<String> = parts
             .iter()
@@ -5346,19 +5380,28 @@ pub(super) fn render(
             params.push(format!("{} body", variant.type_name));
             inits.push(format!("{}(std::move(body))", member("body")));
         }
-        let (constexpr, noexcept) = if holds_bytes {
-            ("", "")
-        } else {
-            ("constexpr ", " noexcept")
-        };
-        members.push_str(&format!(
-            "    /// The value of each element it presents, in declaration order (ADR 0059 §5).\n\
-             \x20   {constexpr}{struct_name}({}){noexcept}\n\
-             \x20       : {} {{}}\n",
-            params.join(", "),
-            inits.join(", ")
-        ));
+        signature = Some((params.join(", "), inits.join(", ")));
     }
+    let constructors = |name: &str| {
+        let mut text = format!("    {name}() = default;\n");
+        if let Some((params, inits)) = &signature {
+            let (constexpr, noexcept) = if holds_bytes {
+                ("", "")
+            } else {
+                ("constexpr ", " noexcept")
+            };
+            text.push_str(&format!(
+                "    /// The value of each element it presents, in declaration order (ADR 0059 §5).\n\
+                 \x20   {constexpr}{name}({params}){noexcept}\n\
+                 \x20       : {inits} {{}}\n"
+            ));
+        }
+        text
+    };
+    let mut members = constructors(struct_name);
+    // Where the accessors start, which the value that borrows its byte string
+    // declares as they are.
+    let accessors_at = members.len();
     for part in &parts {
         let e = match part {
             Part::Element(index) => &elements[*index],
@@ -5469,6 +5512,18 @@ pub(super) fn render(
     // a byte string holds the fewest bytes its bound admits, a value of an enum
     // the first value its document declares, and every other element holds its
     // zero.
+    let init_of = |e: &Presented<'_>| match &e.field.sce_type {
+        // A closed set does not hold its carrier's zero unless it declares it,
+        // so a value of an enum starts at the first value its document
+        // declares, which every enum has.
+        SceType::Enum(r) if !e.optional => format!("{{{}}}", l.enum_default_expr(&r.alias)),
+        // The constant of a flag: the value the document fixes it to
+        // (docs/adr/0100 §3) or the one its `value=` seeds.
+        _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {
+            cpp_flag_default_init(e.field)
+        }
+        _ => "{}".to_string(),
+    };
     let mut private = String::new();
     if !names.is_empty() {
         private.push_str("\nprivate:\n");
@@ -5488,19 +5543,12 @@ pub(super) fn render(
                     continue;
                 }
             };
-            let init = match &e.field.sce_type {
-                // A closed set does not hold its carrier's zero unless it
-                // declares it, so a value of an enum starts at the first value
-                // its document declares, which every enum has.
-                SceType::Enum(r) if !e.optional => format!("{{{}}}", l.enum_default_expr(&r.alias)),
-                // The constant of a flag: the value the document fixes it to
-                // (docs/adr/0100 §3) or the one its `value=` seeds.
-                _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {
-                    cpp_flag_default_init(e.field)
-                }
-                _ => "{}".to_string(),
-            };
-            private.push_str(&format!("    {} {}{init};\n", e.holds(), member(&e.name)));
+            private.push_str(&format!(
+                "    {} {}{};\n",
+                e.holds(),
+                member(&e.name),
+                init_of(e)
+            ));
         }
         // A value made by default holds the arm marked `default="true"`, which
         // encodes its own tag; else the first.
@@ -5623,7 +5671,9 @@ pub(super) fn render(
     for g in &groups {
         decoded.push_str(&g.decoded(plan.model, l));
     }
-    decoded.push_str(&format!("        {struct_name} _decoded{{\n"));
+    // The value is made of what was read, by position: the codec's own value
+    // and the value that borrows its byte string alike.
+    let mut made = String::new();
     for part in &parts {
         let e = match part {
             Part::Element(index) => &elements[*index],
@@ -5634,7 +5684,7 @@ pub(super) fn render(
                 } else {
                     format!("_g_{}", g.name)
                 };
-                decoded.push_str(&format!("            /*{name}=*/{value},\n", name = g.name));
+                made.push_str(&format!("            /*{name}=*/{value},\n", name = g.name));
                 continue;
             }
         };
@@ -5646,7 +5696,7 @@ pub(super) fn render(
                 .iter()
                 .map(|content| format!("!{}.has_value()", l.codec_field_id(&content.id)))
                 .collect();
-            decoded.push_str(&format!(
+            made.push_str(&format!(
                 "            /*{name}=*/({}) ? std::optional<{ty}>({name}) : std::optional<{ty}>(),\n",
                 absent.join(" && "),
                 ty = e.view
@@ -5664,13 +5714,39 @@ pub(super) fn render(
             (false, false) if e.list.is_some() => format!("*_b_{name}"),
             (false, _) => name.clone(),
         };
-        decoded.push_str(&format!("            /*{name}=*/{value},\n"));
+        made.push_str(&format!("            /*{name}=*/{value},\n"));
     }
     // The arm the decode read is moved in, last.
     if variant.is_some() {
-        decoded.push_str("            /*body=*/std::move(body),\n");
+        made.push_str("            /*body=*/std::move(body),\n");
     }
-    decoded.push_str("        };\n");
+    made.push_str("        };\n");
+    // The value that borrows the byte string the codec's decode lends: its
+    // constructors and accessors are the value's, its byte string is held as
+    // the view, and its decode makes it of the same locals, the byte string's
+    // a view of the frame.
+    let borrowed = plan.model.c11_lent_bytes().map(|_| {
+        let name = borrowed_type(struct_name);
+        let mut private = String::from("\nprivate:\n");
+        for part in &parts {
+            if let Part::Element(index) = part {
+                let e = &elements[*index];
+                private.push_str(&format!(
+                    "    {} {}{};\n",
+                    e.presented(),
+                    member(&e.name),
+                    init_of(e)
+                ));
+            }
+        }
+        CppBorrowed {
+            members: format!("{}{}", constructors(&name), &members[accessors_at..]),
+            private,
+            decoded: format!("{decoded}        {name} _decoded{{\n{made}"),
+            name,
+        }
+    });
+    decoded.push_str(&format!("        {struct_name} _decoded{{\n{made}"));
 
     // Every refusal the totality analysis names is one the encode writes
     // (docs/adr/0065 §2).
@@ -5684,6 +5760,12 @@ pub(super) fn render(
         members: line(members),
         private: line(private),
         decoded: line(decoded),
+        borrowed: borrowed.map(|b| CppBorrowed {
+            members: line(b.members),
+            private: line(b.private),
+            decoded: line(b.decoded),
+            name: b.name,
+        }),
     }
 }
 

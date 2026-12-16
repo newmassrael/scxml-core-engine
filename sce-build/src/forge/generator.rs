@@ -1342,13 +1342,14 @@ pub struct ImportContext {
     pub codec_may_exceed_capacity: bool,
 
     /// docs/adr/0111, amendment of 2026-12-08: `true` when the generation is
-    /// for C11 and the imported codec has a byte string its decode lends
-    /// ([`CodecModel::c11_lent_bytes`]), so its header declares
-    /// `{codec}_borrowed_t` and `{codec}_decode_borrowed`, which a link decodes
-    /// a row's value by. `false` on every other backend and for non-codec
-    /// imports.
+    /// for C11 or C++ and the imported codec has a byte string its decode lends
+    /// ([`CodecModel::c11_lent_bytes`]), so its header declares the value that
+    /// borrows it and the decode into that value, which a link decodes a row's
+    /// value by: C11's `{codec}_borrowed_t` and `{codec}_decode_borrowed`, and
+    /// C++'s `{Codec}Borrowed` and its `decode` (docs/adr/0233, D9 step 2).
+    /// `false` on every other backend and for non-codec imports.
     #[serde(skip)]
-    pub c11_lends_bytes: bool,
+    pub decode_lends_bytes: bool,
 
     /// ADR 0049: `true` when the imported codec's Rust view (`{Codec}View`)
     /// carries a `<'a>` lifetime — [`Self::codec_is_borrowed`] plus any bounded
@@ -2824,7 +2825,7 @@ fn resolve_single_import(
         kotlin_printed: false,
         c11_printed: false,
         codec_may_exceed_capacity: false,
-        c11_lends_bytes: false,
+        decode_lends_bytes: false,
         codec_view_is_borrowed: false,
         codec_view_reaches_no_chain: false,
         codec_has_source: false,
@@ -18543,6 +18544,14 @@ fn render_codec(
                     )
                     .into(),
                 );
+                // docs/adr/0233, D9 step 2: the byte string a C++ decode lends
+                // is read by the decode of the value that borrows it as the
+                // view of the frame's bytes.
+                if matches!(lang, crate::generator::Language::Cpp)
+                    && m.c11_lent_bytes().is_some_and(|lent| std::ptr::eq(lent, f))
+                {
+                    obj.insert("cpp_lent_decode".into(), cpp_lent_decode(f, &m.fields).into());
+                }
                 // docs/adr/0100 §3: a field the document fixes is read as the
                 // number its frame holds, which the decode then holds to the
                 // one value, and is a member of no form
@@ -20364,6 +20373,19 @@ fn render_codec(
                 "decoded": printed.decoded,
             }),
         );
+        // docs/adr/0233, D9 step 2: a C++ codec that has a byte string to lend
+        // declares the value that borrows it beside its own.
+        if let Some(borrowed) = &printed.borrowed {
+            ctx.insert(
+                "cpp_borrowed".into(),
+                serde_json::json!({
+                    "name": borrowed.name,
+                    "members": borrowed.members,
+                    "private": borrowed.private,
+                    "decoded": borrowed.decoded,
+                }),
+            );
+        }
     }
     if let Some((_, printed)) = &python_printed {
         ctx.insert("python_source".into(), printed.context());
@@ -34553,6 +34575,24 @@ fn generate_decode_expr(
 /// so the language-natural identifier is all this writes. C11 reads the field in
 /// a statement block of its own, Rust through [`rust_length_ref_slice`], and
 /// Swift has no emitter: the three get nothing.
+/// The read of the byte string a C++ codec's decode lends
+/// ([`CodecModel::c11_lent_bytes`]) into the value that borrows it
+/// (docs/adr/0233, D9 step 2): the view of its bytes where they lie in the
+/// frame, as [`generate_decode_expr`] reads them into a copy. A `tail` runs to
+/// the frame's end, and a `length-ref` to the end its length states, which the
+/// decode has held to the frame before it reads the field.
+fn cpp_lent_decode(field: &CodecField, fields: &[CodecField]) -> String {
+    let byte_off = field.byte_offset;
+    let len = match &field.bit_size {
+        BitSize::LengthRef { length_field } => format!(
+            "static_cast<std::size_t>({}) - {byte_off}",
+            length_ref_end(field, length_field, fields, crate::generator::Language::Cpp)
+        ),
+        _ => format!("_frame_len - {byte_off}"),
+    };
+    format!("::SCE::Forge::Span<const std::uint8_t>(raw + {byte_off}, {len})")
+}
+
 fn length_ref_end(
     field: &CodecField,
     length_field: &str,
@@ -66281,7 +66321,7 @@ mod tests {
             kotlin_printed: false,
             c11_printed: false,
             codec_may_exceed_capacity: false,
-            c11_lends_bytes: false,
+            decode_lends_bytes: false,
             codec_view_is_borrowed: false,
             codec_view_reaches_no_chain: false,
             codec_has_source: false,
@@ -67257,7 +67297,7 @@ mod tests {
                 kotlin_printed: false,
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
-                c11_lends_bytes: false,
+                decode_lends_bytes: false,
                 codec_view_is_borrowed: false,
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
@@ -67362,7 +67402,7 @@ mod tests {
                 kotlin_printed: false,
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
-                c11_lends_bytes: false,
+                decode_lends_bytes: false,
                 codec_view_is_borrowed: false,
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
