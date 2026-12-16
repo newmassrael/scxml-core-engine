@@ -2191,8 +2191,11 @@ UNMIRRORED_WORKFLOWS: dict[str, str] = {
     # `clang-format-check.yml` stood beside it until its check needed the
     # host image's clang-format-19, which a lane reaches through a gate
     # (`clang-format`, docs/adr/0145); the commit hook still runs it on the
-    # staged files.
-    "fmt-check.yml": "commit-hook: cargo fmt --all -- --check",
+    # staged files. rustfmt is run the same way (staged_rustfmt.py, 2026-12-16:
+    # the whole workspace cost 118 s a commit): the verdict is the workflow's
+    # by induction, since main is formatted and a commit changes only what it
+    # stages.
+    "fmt-check.yml": "commit-hook: staged_rustfmt.py",
     # The builder of the gate images and its weekly rebuild
     # (tools/git-hooks/gate_image.py): a publication run by hand on main and a
     # check of what was published, with no verdict on a change to reach
