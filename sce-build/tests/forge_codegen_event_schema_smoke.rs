@@ -1895,7 +1895,7 @@ fn statechart_native_lowering_python_emits_engine_free_typed_guard() {
 // over an `std::any`-carried typed payload: a `<Machine>PayloadTag` enum, a
 // `pendingPayloadTag_` + `pending<Event>Payload_` policy channel, a
 // `populateTypedPayload` any_cast hook, a per-event `raise<Event>` inject seam,
-// and a `pendingPayloadTag_ == … && (…)` guard. Beyond the shape assertions
+// and a `(pendingPayloadTag_ == …) && (…)` guard. Beyond the shape assertions
 // this generates the SM and really compiles + runs it (header-only, NO runtime
 // lib — the no-script-engine value path links zero, the C++ analogue of the
 // C11 freestanding gate) to prove the typed inject → native guard → transition
@@ -1959,7 +1959,7 @@ fn statechart_native_lowering_cpp_compiles_and_runs() {
     );
     assert!(
         header.contains(
-            "pendingPayloadTag_ == StatechartMinimalPayloadTag::JobCompleted && \
+            "(pendingPayloadTag_ == StatechartMinimalPayloadTag::JobCompleted) && \
              (pendingJobCompletedPayload_.elapsed_ms == 0U)"
         ),
         "expected the native typed-payload guard; got:\n{header}"

@@ -6259,7 +6259,7 @@ fn render_cpp(
     // `_event.data` payload channel: a tag enum + per-event payload structs,
     // the policy fields / `populateTypedPayload` hook that lift the dequeued
     // event's std::any-carried payload, the per-event `raise<Event>` inject
-    // seams, and the per-transition native guard (`pendingPayloadTag_ == … &&
+    // seams, and the per-transition native guard (`(pendingPayloadTag_ == …) &&
     // (…)`). The per-machine defs ride in the render context; the
     // per-transition guards ride home on the transition's
     // `native_guard` via a single-language clone (same SSOT guard

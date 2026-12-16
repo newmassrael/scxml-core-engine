@@ -12640,7 +12640,8 @@ pub fn build_cpp_event_payload(
         guard_writes.push(NativeGuardWrite {
             state_id: g.state_id,
             transition_index: g.transition_index,
-            guard: format!("pendingPayloadTag_ == {tag_type}::{variant} && ({inner})"),
+            // Each operand of the `&&` in parentheses (docs/adr/0236, D1).
+            guard: format!("(pendingPayloadTag_ == {tag_type}::{variant}) && ({inner})"),
         });
         guarded_events.insert(g.event);
     }

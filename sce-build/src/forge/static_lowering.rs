@@ -20802,10 +20802,10 @@ impl StaticTarget for CppTarget {
     }
     // The tag says which event's payload the channel holds now, so a guard
     // that reads this event's fields holds only for a delivery that carried
-    // them.
+    // them. Each operand of the `&&` is in parentheses (docs/adr/0236, D1).
     fn payload_guard(&self, machine: &str, event: &str, lowered: &str) -> String {
         format!(
-            "pendingPayloadTag_ == {machine}PayloadTag::{} && ({lowered})",
+            "(pendingPayloadTag_ == {machine}PayloadTag::{}) && ({lowered})",
             filters::to_event_variant(event.to_string())
         )
     }
@@ -44830,6 +44830,18 @@ mod tests {
             refusal.contains("a test component is started by the profile's runtime")
                 && refusal.contains("docs/adr/0206, D1"),
             "{refusal}"
+        );
+    }
+
+    /// docs/adr/0236, D1, "missing-parentheses": a C++ guard on a typed payload
+    /// puts each operand of its `&&` in parentheses, the tag's test included.
+    #[test]
+    fn a_cpp_payload_guard_groups_each_operand_of_its_and() {
+        let guard = CppTarget.payload_guard("M", "job.done", "x > 1");
+        assert!(
+            guard.starts_with("(pendingPayloadTag_ == MPayloadTag::")
+                && guard.ends_with(") && (x > 1)"),
+            "{guard}"
         );
     }
 }
