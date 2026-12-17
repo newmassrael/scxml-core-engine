@@ -20,7 +20,7 @@ use super::rows::TableKey;
 use super::walker::{self, SetFlag};
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused};
 use crate::reader::SceReader;
-use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, RefusedEntry};
+use crate::records::{ChainHook, ChainSite, EntryRefused};
 
 /// What a read shows each entry of a chain to, object safe so the one decoder
 /// takes any (docs/adr/0180, D3): the chain's site, the bytes the entry
@@ -28,16 +28,6 @@ use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, RefusedEn
 /// reading [`ShownEntry::as_view`] checks. An `Err` refuses the frame there,
 /// its verdict `ChainEntryRefused`.
 pub trait TableHook<'f> {
-    /// Whether the scan judges the entries of a chain that states its
-    /// admission before this hook is shown them (docs/adr/0173 decision 5),
-    /// of the entries of the type whose table's key is `entry`: true for a
-    /// participant of the traffic, false for an observer of it. A hook of
-    /// several chains answers each entry type as its typed hook of that type
-    /// does.
-    fn admits(&self, _entry: &'static TableKey) -> bool {
-        true
-    }
-
     /// Admit or refuse one entry of the chain `site`.
     fn entry(
         &mut self,
@@ -45,19 +35,6 @@ pub trait TableHook<'f> {
         bytes: &'f [u8],
         entry: ShownEntry<'_, 'f>,
     ) -> Result<(), EntryRefused>;
-
-    /// The set of rules the entries of the chain `site`, of the type whose
-    /// table's key is `entry`, are judged by (docs/adr/0199, D1): what the
-    /// `ChainHook` of that type answers, [`AdmissionSet::DOCUMENT`] unless a
-    /// hook chooses another.
-    fn admission(&self, _entry: &'static TableKey, _site: ChainSite) -> &'static AdmissionSet {
-        &AdmissionSet::DOCUMENT
-    }
-
-    /// The entry of the chain `site`, of the type whose table's key is
-    /// `entry`, its admission refused (docs/adr/0199, D5), handed to the
-    /// `ChainHook` of that type.
-    fn refused(&mut self, _entry: &'static TableKey, _site: ChainSite, _refused: RefusedEntry) {}
 }
 
 /// The hook of a read with none: every entry admitted.
@@ -139,8 +116,7 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// A [`TableHook`] that shows a typed [`ChainHook`] each entry of type `E`:
 /// the hook a read takes from a consumer's typed one, one instance per hook
 /// type and entry type, as a printed read asks one impl of a hook per entry
-/// type it shows. An entry of another type is admitted, as `()` admits it,
-/// and judged by what its chain admits, as a participant's.
+/// type it shows. An entry of another type is admitted, as `()` admits it.
 pub struct ChainHookOf<'h, H, E> {
     hook: &'h mut H,
     entry: PhantomData<fn(&E)>,
@@ -157,24 +133,6 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
 }
 
 impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<'_, H, E> {
-    fn admits(&self, entry: &'static TableKey) -> bool {
-        entry != E::TABLE.key() || H::ADMITS
-    }
-
-    fn admission(&self, entry: &'static TableKey, site: ChainSite) -> &'static AdmissionSet {
-        if entry == E::TABLE.key() {
-            <H as ChainHook<'f, E>>::admission(&*self.hook, site)
-        } else {
-            &AdmissionSet::DOCUMENT
-        }
-    }
-
-    fn refused(&mut self, entry: &'static TableKey, site: ChainSite, refused: RefusedEntry) {
-        if entry == E::TABLE.key() {
-            <H as ChainHook<'f, E>>::refused(&mut *self.hook, site, refused);
-        }
-    }
-
     fn entry(
         &mut self,
         site: ChainSite,

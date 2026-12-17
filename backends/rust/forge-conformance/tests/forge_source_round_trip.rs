@@ -30,29 +30,7 @@
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
 
-use sce_forge_runtime::codec::{
-    ChainHook, ChainSite, CodecError, EntryRefused, Measured, SceCursor, SourceWrite, VecSink,
-};
-
-/// A hook that reads as an observer of the traffic (docs/adr/0173 decision 5):
-/// shown every entry of every chain, whatever the chain admits, and refusing
-/// none. The eager decode reads what the peer sent, as an observer does, so a
-/// view of a codec whose chain states its admission is read with this hook to
-/// be compared with it.
-struct Observer;
-
-impl<'f, E: ?Sized> ChainHook<'f, E> for Observer {
-    const ADMITS: bool = false;
-
-    fn entry(
-        &mut self,
-        _site: ChainSite,
-        _entry: &E,
-        _bytes: &'f [u8],
-    ) -> Result<(), EntryRefused> {
-        Ok(())
-    }
-}
+use sce_forge_runtime::codec::{CodecError, Measured, SceCursor, SourceWrite, VecSink};
 
 /// What an encode answered, as one type whichever codec gave it, so that one
 /// sweep holds every codec to the same laws: a codec whose encode is total
@@ -103,18 +81,18 @@ impl Rng {
 /// it exactly when it decodes to the builder, and the encode of it is the
 /// builder's.
 /// Read `$frame` as the view `$view`, as the party `$party` reads it: a
-/// `participant`, with no hook, for a codec none of whose chains states which
-/// entries it admits, and an `observer` where one does (docs/adr/0173 decision
-/// 5). The eager decode reads what the peer sent, as an observer does, and the
-/// participant's refusals of such a chain are `forge_chain_admission.rs`'s.
+/// `participant` for a codec none of whose chains states which entries it
+/// admits, and an `observer`, whose cursor judges nothing (docs/adr/0229, D2),
+/// where one does. The eager decode reads what the peer sent, as an observer
+/// does, and the participant's refusals of such a chain are
+/// `forge_chain_admission.rs`'s.
 macro_rules! read_view {
     ($view:ty, participant, $frame:expr) => {
         <$view>::decode(&mut SceCursor::new($frame))
     };
-    ($view:ty, observer, $frame:expr) => {{
-        let mut view = <$view>::default();
-        <$view>::decode_with(&mut SceCursor::new($frame), &mut view, &mut Observer).map(|()| view)
-    }};
+    ($view:ty, observer, $frame:expr) => {
+        <$view>::decode(&mut SceCursor::new($frame).observing())
+    };
 }
 
 macro_rules! agree {

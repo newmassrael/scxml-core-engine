@@ -33,8 +33,16 @@
 //! frame that fails: [`SceCursor::read_frame`] runs a decode over a reader
 //! that starts where the cursor stands and moves the cursor past the frame
 //! only when the frame was read whole.
+//!
+//! A reader carries the admission of its read (docs/adr/0229, D2): the set of
+//! rules a participant judges the entries of a chain by, or none for an
+//! observer's read. It is named once, on the cursor or the reader the read
+//! starts from; the reader of a frame read from a cursor and the reader of the
+//! bytes a length names inherit it, and the entry it refused is handed back to
+//! the one they were begun from.
 
 use crate::codec::{read_zint_short, CodecError, SceCursor, FOR_SIZE};
+use crate::records::{AdmissionSet, ChainSite, RefusedEntry};
 
 /// `N` zero bytes that live for the whole program: what a read of a fixed
 /// count of bytes returns once the frame has failed, so that its length is
@@ -100,7 +108,9 @@ impl WireLength for usize {
 pub struct SceReader<'a> {
     /// The reader's place in its input: a cursor, so that a read the cursor
     /// and the reader share is one function that takes the place alone
-    /// (`SceCursor::read_vle_inner`, docs/adr/0138 fifth amendment).
+    /// (`SceCursor::read_vle_inner`, docs/adr/0138 fifth amendment). It holds
+    /// the admission the frame is read by and the entry it refused
+    /// (docs/adr/0229, D2).
     place: SceCursor<'a>,
     fault: Option<CodecError>,
     over: bool,
@@ -114,6 +124,63 @@ impl<'a> SceReader<'a> {
             fault: None,
             over: false,
         }
+    }
+
+    /// This reader, the entries of every chain of the frame judged by `set`
+    /// where the chain states which entries it admits ([`SceCursor::admitting`]).
+    #[must_use]
+    pub const fn admitting(self, set: &'static AdmissionSet) -> Self {
+        Self {
+            place: self.place.admitting(set),
+            ..self
+        }
+    }
+
+    /// This reader, for a read that judges nothing ([`SceCursor::observing`]).
+    #[must_use]
+    pub const fn observing(self) -> Self {
+        Self {
+            place: self.place.observing(),
+            ..self
+        }
+    }
+
+    /// The set the entries of a chain of the frame are judged by, `None` for
+    /// an observer's read, which judges none.
+    pub const fn admission(&self) -> Option<&'static AdmissionSet> {
+        self.place.admission()
+    }
+
+    /// The entry the admission refused, with the chain it is of, where that is
+    /// why the frame was refused (docs/adr/0199, D5).
+    pub const fn refused(&self) -> Option<(ChainSite, RefusedEntry)> {
+        self.place.refused()
+    }
+
+    /// What `read` reads with the entries of every chain judged by `set`, the
+    /// reads after it by the set the reader held: a part of the input read by
+    /// rules of its own.
+    pub(crate) fn judged_by<T>(
+        &mut self,
+        set: &'static AdmissionSet,
+        read: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let held = self.place.set.replace(set);
+        let value = read(self);
+        self.place.set = held;
+        value
+    }
+
+    /// Refuse the frame for `refused`, the entry of the chain `site` its
+    /// admission refused, its verdict `CodecError::ChainEntryRefused`
+    /// (docs/adr/0199, D5). A frame that has failed keeps its refusal.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refuse_entry(&mut self, site: ChainSite, refused: RefusedEntry) {
+        if self.fault.is_none() {
+            self.place.refused = Some((site, refused));
+        }
+        self.fail(CodecError::ChainEntryRefused);
     }
 
     /// The bytes from where the reader stands to the end of its input: zero
@@ -575,7 +642,7 @@ impl<'a> SceReader<'a> {
             }
         };
         let mut inner = SceReader {
-            place: SceCursor::new(bytes),
+            place: self.place.part(bytes),
             fault: self.fault,
             over: false,
         };
@@ -586,12 +653,16 @@ impl<'a> SceReader<'a> {
     }
 
     /// What `inner`, begun by `Self::begin_within`, recorded, made this
-    /// frame's: its refusal, the first of the two counting first, and a value
-    /// past a capacity. One function, out of line, for every codec, as
+    /// frame's: its refusal, the first of the two counting first, with the
+    /// entry an admission refused where that is what it is, and a value past a
+    /// capacity. One function, out of line, for every codec, as
     /// `Self::begin_within` is (docs/adr/0138).
     #[inline(never)]
     fn end_within(&mut self, inner: &SceReader<'a>) {
         if let Some(refused) = inner.fault {
+            if self.fault.is_none() {
+                self.place.refused = inner.place.refused;
+            }
             self.fail(refused);
         }
         self.over |= inner.over;
@@ -599,6 +670,17 @@ impl<'a> SceReader<'a> {
 }
 
 impl<'a> SceCursor<'a> {
+    /// A cursor over `bytes`, a part of this one's input read by itself, by
+    /// the admission this one carries (docs/adr/0229, D2), nothing refused.
+    const fn part(&self, bytes: &'a [u8]) -> Self {
+        Self {
+            buf: bytes,
+            rest: bytes,
+            set: self.set,
+            refused: None,
+        }
+    }
+
     /// Decode one frame through `read`, over a [`SceReader`] that starts where
     /// this cursor stands, and answer what `read` returns under the reader's
     /// verdict: the value a view's read builds, or `()` for a read into a
@@ -625,21 +707,27 @@ impl<'a> SceCursor<'a> {
         self.end_frame(&reader).map(|()| value)
     }
 
-    /// A reader over the bytes from where this cursor stands, with nothing
-    /// recorded: the start of the frame [`Self::read_frame`] reads. Not generic
+    /// A reader over the bytes from where this cursor stands, by the admission
+    /// it carries, with nothing recorded: the start of the frame [`Self::read_frame`] reads. Not generic
     /// over anything a decode reads, so it is one function, out of line, for
     /// every codec, as `Self::end_frame` is (docs/adr/0138).
     #[inline(never)]
     fn begin_frame(&self) -> SceReader<'a> {
-        SceReader::new(self.rest)
+        SceReader {
+            place: self.part(self.rest),
+            fault: None,
+            over: false,
+        }
     }
 
     /// The verdict of the frame `reader` read from where this cursor stands,
     /// and the cursor moved past it where it was read whole
-    /// ([`Self::read_frame`]). Not generic over anything a decode reads, so it
+    /// ([`Self::read_frame`]), holding the entry the frame's admission refused
+    /// where it refused one ([`Self::refused`]). Not generic over anything a decode reads, so it
     /// is one function, out of line, for every codec (docs/adr/0137).
     #[inline(never)]
     fn end_frame(&mut self, reader: &SceReader<'a>) -> Result<(), CodecError> {
+        self.refused = reader.place.refused;
         if let Some(refused) = reader.fault {
             return Err(refused);
         }

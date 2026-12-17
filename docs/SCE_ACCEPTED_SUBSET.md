@@ -13970,7 +13970,8 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   The read is unchanged.
 
 - **Accepted** on the Rust backend, which judges each entry in a view's read
-  before the chain's hook is shown it; the eager decode reads every entry. A
+  before the chain's hook is shown it, by the set the read's cursor carries
+  (ADR 0229, D2); the eager decode reads every entry. A
   view keeps each entry `keep` names as its one scan of the chain reads it.
   The codec's module holds one `pub static ADMISSION_<NAME>` per set, its
   bodies each read by a function of the module, and one

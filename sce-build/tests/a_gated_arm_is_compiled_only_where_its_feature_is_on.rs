@@ -339,9 +339,9 @@ fn a_storage_trait_asks_for_a_gated_arm_where_the_arm_is_compiled() {
 /// without the feature, as the storage trait asks for its storage
 /// (docs/adr/0171). An arm every build compiles is a plain supertrait.
 ///
-/// Each of the two traits declares the answers a table's read asks of a hook
-/// in every build (docs/adr/0180, D2): the one where the arm is compiled hands
-/// them to the arm's hook trait, the one without the feature answers none.
+/// Each of the two traits declares the answer a table's read asks of a hook in
+/// every build (docs/adr/0180, D2): the one where the arm is compiled hands it
+/// to the arm's hook trait, the one without the feature answers none.
 #[test]
 fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
     let code = generate(
@@ -380,7 +380,7 @@ fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
                     .expect("the trait's body ends");
             lines[from..end].join("\n")
         };
-        let asks = format!("<Self as {hook}>::table_admits(self, entry)");
+        let asks = format!("<Self as {hook}>::show_table_entry(self, site, bytes, entry)");
         assert!(
             answers(at).contains(&asks),
             "{helper} does not hand a table's question to {child}'s hook trait"

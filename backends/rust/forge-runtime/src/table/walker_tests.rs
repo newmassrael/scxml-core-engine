@@ -17,9 +17,7 @@ use crate::__private::Sealed;
 use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, Repeat};
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
-use crate::records::{
-    AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry,
-};
+use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry};
 use sce_portable_bytes::{BoundedList, Inline, SceBytes, SceString};
 
 /// The digest the test tables' keys carry.
@@ -1867,7 +1865,6 @@ fn a_typed_hook_is_shown_the_entries_of_its_type() {
     };
     let mut typed = RefuseNine { shown: 0 };
     let mut hook = ChainHookOf::<_, Pair>::new(&mut typed);
-    assert!(hook.admits(<Pair as TableType>::TABLE.key()));
     let admitted = Pair { k: 1, v: 0 };
     let refused_pair = Pair { k: 9, v: 0 };
     let other = Octet { b: 9 };
@@ -2610,15 +2607,12 @@ unsafe impl TableType for Hops<'_> {
 // SAFETY: the chain's run borrows the frame of `'f`.
 unsafe impl<'f> TableLayout<'f> for Hops<'f> {}
 
-/// A typed hook of a view's chain that counts what it is shown; an observer
-/// where `OBSERVES`.
-struct CountHops<const OBSERVES: bool> {
+/// A typed hook of a view's chain that counts what it is shown.
+struct CountHops {
     shown: u8,
 }
 
-impl<'f, const OBSERVES: bool> ChainHook<'f, Hop> for CountHops<OBSERVES> {
-    const ADMITS: bool = !OBSERVES;
-
+impl<'f> ChainHook<'f, Hop> for CountHops {
     fn entry(
         &mut self,
         _site: ChainSite,
@@ -2630,29 +2624,39 @@ impl<'f, const OBSERVES: bool> ChainHook<'f, Hop> for CountHops<OBSERVES> {
     }
 }
 
-/// The view `V` of `frame` read with a hook that counts what it is shown,
-/// its verdict and the count.
-fn hops_read<'f, V: TableLayout<'f>, const OBSERVES: bool>(
-    frame: &'f [u8],
+/// The view `V` read through `reader` with a hook that counts what it is
+/// shown, its verdict and the count.
+fn hops_through<'f, V: TableLayout<'f>>(
+    reader: &mut SceReader<'f>,
 ) -> (V, Result<(), CodecError>, u8) {
-    let mut typed = CountHops::<OBSERVES> { shown: 0 };
+    let mut typed = CountHops { shown: 0 };
     let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
-    let mut reader = SceReader::new(frame);
-    let view: V = read_hooked(&mut reader, &mut hook);
+    let view: V = read_hooked(reader, &mut hook);
     (view, reader.verdict(), typed.shown)
 }
 
-// A view's read judges each entry of a chain by what the chain admits before a
-// participant's hook is shown it: an identity it does not know is read past and
-// counted, unshown; one marked mandatory, or a second of an identity it refuses
-// twice, refuses the frame. An observer's hook is shown every entry.
+/// [`hops_through`] of `frame`, a participant's read by the set every document
+/// states.
+fn hops_read<'f, V: TableLayout<'f>>(frame: &'f [u8]) -> (V, Result<(), CodecError>, u8) {
+    hops_through(&mut SceReader::new(frame))
+}
+
+/// [`hops_read`] for an observer, which judges nothing.
+fn hops_observed<'f, V: TableLayout<'f>>(frame: &'f [u8]) -> (V, Result<(), CodecError>, u8) {
+    hops_through(&mut SceReader::new(frame).observing())
+}
+
+// A view's read judges each entry of a chain by what the chain admits before its
+// hook is shown it: an identity it does not know is read past and counted,
+// unshown; one marked mandatory, or a second of an identity it refuses twice,
+// refuses the frame. The hook of an observer's read is shown every entry.
 #[test]
 fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     assert!(HOPS.decodable(), "a view's chain is read from a frame");
     assert!(!HOPS.owns(), "a view's chain owns nothing");
 
     let frame = [0x81, 0x10, 0x85, 0x20, 0x02, 0x30, 0xAA];
-    let (view, verdict, shown) = hops_read::<Hops<'_>, false>(&frame);
+    let (view, verdict, shown) = hops_read::<Hops<'_>>(&frame);
     assert_eq!(verdict, Ok(()));
     assert_eq!(shown, 2, "the identity 5 is read past, unshown");
     assert_eq!(view.hops.len(), 3);
@@ -2667,15 +2671,15 @@ fn a_view_judges_its_chains_entries_by_what_the_chain_admits() {
     round_trips(&view, &frame);
 
     let mandatory = [0x81, 0x10, 0x45, 0x20, 0xAA];
-    let (view, verdict, shown) = hops_read::<Hops<'_>, false>(&mandatory);
+    let (view, verdict, shown) = hops_read::<Hops<'_>>(&mandatory);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
     assert_eq!((view.hops.len(), shown), (1, 1));
 
     let twice = [0x81, 0x10, 0x01, 0x20, 0xAA];
-    let (_, verdict, _) = hops_read::<Hops<'_>, false>(&twice);
+    let (_, verdict, _) = hops_read::<Hops<'_>>(&twice);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
 
-    let (view, verdict, shown) = hops_read::<Hops<'_>, true>(&mandatory);
+    let (view, verdict, shown) = hops_observed::<Hops<'_>>(&mandatory);
     assert_eq!(verdict, Ok(()));
     assert_eq!((view.hops.len(), shown), (2, 2));
 }
@@ -2686,21 +2690,20 @@ static READ_PAST: AdmissionSet = AdmissionSet {
     ..AdmissionSet::DOCUMENT
 };
 
-// A view's table judges a chain by the set its typed hook chooses, and hands
-// that hook the entry the set refuses (docs/adr/0199, D1 and D5), as a
-// printed scan does.
+// A view's table judges a chain by the set its reader carries, and records the
+// entry the set refuses there with the chain it is of (docs/adr/0229, D2), as a
+// printed scan does. Turns red where the walker judges by another set than the
+// reader's or drops the entry refused.
 #[test]
-fn a_views_table_judges_by_the_set_its_hook_chooses_and_hands_it_the_refusal() {
+fn a_views_table_judges_by_the_set_its_reader_carries_and_records_the_refusal_there() {
     let mandatory = [0x81, 0x10, 0x45, 0x20, 0xAA];
 
-    let mut typed = Admitting::new(&AdmissionSet::DOCUMENT, CountHops::<false> { shown: 0 });
-    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
     let mut reader = SceReader::new(&mandatory);
-    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
-    assert_eq!(reader.verdict(), Err(CodecError::ChainEntryRefused));
+    let (view, verdict, _) = hops_through::<Hops<'_>>(&mut reader);
+    assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
     assert_eq!(view.hops.len(), 1);
     assert_eq!(
-        typed.refusal(),
+        reader.refused(),
         Some((
             EXTS_SITE,
             RefusedEntry {
@@ -2711,18 +2714,16 @@ fn a_views_table_judges_by_the_set_its_hook_chooses_and_hands_it_the_refusal() {
         ))
     );
 
-    let mut typed = Admitting::new(&READ_PAST, CountHops::<false> { shown: 0 });
-    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed);
-    let mut reader = SceReader::new(&mandatory);
-    let view: Hops<'_> = read_hooked(&mut reader, &mut hook);
-    assert_eq!(reader.verdict(), Ok(()));
+    let mut reader = SceReader::new(&mandatory).admitting(&READ_PAST);
+    let (view, verdict, shown) = hops_through::<Hops<'_>>(&mut reader);
+    assert_eq!(verdict, Ok(()));
     assert_eq!(
         view.hops.len(),
         2,
         "the identity 5 is read past and counted"
     );
-    assert_eq!(typed.hook().shown, 1, "and not shown");
-    assert_eq!(typed.refusal(), None);
+    assert_eq!(shown, 1, "and not shown");
+    assert_eq!(reader.refused(), None);
 }
 
 /// A view of the chain of [`Hops`] that keeps the entry of each identity it
@@ -2886,7 +2887,7 @@ const fn hop(header: u8, value: u8) -> Hop {
 #[test]
 fn a_view_keeps_the_last_entry_of_each_identity_its_chain_names() {
     let frame = [0x82, 0x10, 0x81, 0x20, 0x02, 0x30, 0xAA];
-    let (view, verdict, shown) = hops_read::<KeptHops<'_>, false>(&frame);
+    let (view, verdict, shown) = hops_read::<KeptHops<'_>>(&frame);
     assert_eq!(verdict, Ok(()));
     assert_eq!(shown, 3);
     assert_eq!(view.one.as_option(), Some(&hop(0x81, 0x20)));
@@ -2897,7 +2898,7 @@ fn a_view_keeps_the_last_entry_of_each_identity_its_chain_names() {
     // An identity the chain does not hold is kept as none; one it reads past,
     // unknown, is kept nowhere.
     let frame = [0x85, 0x10, 0x02, 0x20, 0xAA];
-    let (view, verdict, _) = hops_read::<KeptHops<'_>, false>(&frame);
+    let (view, verdict, _) = hops_read::<KeptHops<'_>>(&frame);
     assert_eq!(verdict, Ok(()));
     assert_eq!(view.one.as_option(), None);
     assert_eq!(view.two.as_option(), Some(&hop(0x02, 0x20)));
@@ -2905,25 +2906,12 @@ fn a_view_keeps_the_last_entry_of_each_identity_its_chain_names() {
     // An observer reads the second entry of the identity refused twice, and
     // keeps the last.
     let twice = [0x81, 0x10, 0x01, 0x20, 0xAA];
-    let (view, verdict, _) = hops_read::<KeptHops<'_>, true>(&twice);
+    let (view, verdict, _) = hops_observed::<KeptHops<'_>>(&twice);
     assert_eq!(verdict, Ok(()));
     assert_eq!(view.one.as_option(), Some(&hop(0x01, 0x20)));
     assert_eq!(view.two.as_option(), None);
-    let (_, verdict, _) = hops_read::<KeptHops<'_>, false>(&twice);
+    let (_, verdict, _) = hops_read::<KeptHops<'_>>(&twice);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
-}
-
-// The table hook of a typed hook answers what it admits for the entries of
-// its type alone: an entry of another type is judged as a participant's.
-#[test]
-fn a_typed_hook_answers_what_it_admits_for_its_own_entries() {
-    let mut observer = CountHops::<true> { shown: 0 };
-    let observing = ChainHookOf::<_, Hop>::new(&mut observer);
-    assert!(!observing.admits(<Hop as TableType>::TABLE.key()));
-    assert!(observing.admits(<Pair as TableType>::TABLE.key()));
-    let mut participant = CountHops::<false> { shown: 0 };
-    let participating = ChainHookOf::<_, Hop>::new(&mut participant);
-    assert!(participating.admits(<Hop as TableType>::TABLE.key()));
 }
 
 /// A list of one tick or more a view reads, its first held apart.
@@ -3097,7 +3085,7 @@ unsafe impl<'f> TableLayout<'f> for Hopped<'f> {}
 #[test]
 fn a_chain_of_one_entry_or_more_a_view_reads_holds_its_first_apart() {
     let frame = [0, 7, 0x81, 0x10, 0x85, 0x20, 0x02, 0x30, 0xAA];
-    let (view, verdict, shown) = hops_read::<Hopped<'_>, false>(&frame);
+    let (view, verdict, shown) = hops_read::<Hopped<'_>>(&frame);
     assert_eq!(verdict, Ok(()));
     assert_eq!(shown, 2, "the identity 5 is read past, unshown");
     assert_eq!(view.hops.len(), 3);
@@ -3119,17 +3107,17 @@ fn a_chain_of_one_entry_or_more_a_view_reads_holds_its_first_apart() {
     round_trips(&view, &frame);
 
     let single = [0, 7, 0x01, 0x10, 0xAA];
-    let (view, verdict, _) = hops_read::<Hopped<'_>, false>(&single);
+    let (view, verdict, _) = hops_read::<Hopped<'_>>(&single);
     assert_eq!(verdict, Ok(()));
     assert_eq!(view.hops.len(), 1);
     round_trips(&view, &single);
 
     // The first entry, of an identity the chain does not know and marked
     // mandatory, is refused as any entry is.
-    let (_, verdict, shown) = hops_read::<Hopped<'_>, false>(&[0, 7, 0x45, 0x20, 0xAA]);
+    let (_, verdict, shown) = hops_read::<Hopped<'_>>(&[0, 7, 0x45, 0x20, 0xAA]);
     assert_eq!((verdict, shown), (Err(CodecError::ChainEntryRefused), 0));
 
-    let (view, verdict, shown) = hops_read::<Hopped<'_>, false>(&[0]);
+    let (view, verdict, shown) = hops_read::<Hopped<'_>>(&[0]);
     assert_eq!(verdict, Err(CodecError::NeedMoreBytes));
     assert_eq!(shown, 0);
     assert_eq!(view.hops.len(), 1);

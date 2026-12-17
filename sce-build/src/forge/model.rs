@@ -2852,7 +2852,7 @@ pub struct TlvReserved {
 
 /// A set of rules a read may judge the chains that state their admission by
 /// (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a
-/// `static` of the codec's module a read's hook hands its chains. Each rule's default is the
+/// `static` of the codec's module a reader names on the cursor of its read. Each rule's default is the
 /// document's admission of docs/adr/0173 decision 5.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

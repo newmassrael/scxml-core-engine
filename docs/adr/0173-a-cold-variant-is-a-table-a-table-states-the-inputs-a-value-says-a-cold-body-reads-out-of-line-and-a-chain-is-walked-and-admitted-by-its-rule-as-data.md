@@ -128,7 +128,8 @@ the loop that never change, and the compiler copied the whole loop, with the ent
 the rule decides is now made out of the loop, each part one function out of line and generic over nothing, shared by
 every instance: whether another entry is read, the admission, the carry and the flag after an entry, and the guards
 after the loop. An instance is the loop of the entry's read, its carrier and the hook's show. It holds no branch on
-the rule to copy, and a hook that reads as an observer (`ChainHook::ADMITS` false) calls no admission.
+the rule to copy, and a hook that reads as an observer (`ChainHook::ADMITS` false) calls no admission. (ADR 0229 D2,
+amended 2026-12-17, moved that answer from the hook to the read's cursor, `SceCursor::observing`.)
 
 Amended 2026-12-02 (the lane's size request after SR7). The consumer measured `RuleScan` on two Cortex-M images at
 588 B (`admits` 370, `after` 138, `next` 52, `close` 28), linked whole by an image with one or two chains. Read
@@ -185,8 +186,8 @@ hook is shown it: an unknown mandatory entry, or a refused repeat, is the frame'
 (`CodecError::ChainEntryRefused`, ADR 0128); an unknown entry not marked mandatory is read past and not shown. The hook
 keeps entries only.
 
-The rule is the participant's: a hook says whether it reads as one (`ChainHook::ADMITS`, true by default), and a hook
-that reads for an observer of the traffic (an analyzer reporting a mandatory extension nobody implements) sets it false
+The rule is the participant's: a hook says whether it reads as one (`ChainHook::ADMITS`, true by default; since the
+amendment of 2026-12-17 of ADR 0229 D2 the read's cursor says it, `SceCursor::observing`), and a hook that reads for an observer of the traffic (an analyzer reporting a mandatory extension nobody implements) sets it false
 and is shown every entry, as today. The eager decode (`read_chain_into`, `read_chain_table`) reads what the peer sent,
 as today: it is the observer's read. Only the Rust backend shows a chain's entries to a hook (ADR 0130); every other
 backend refuses a document that states admission, by name, until it prints a hook.

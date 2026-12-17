@@ -22,9 +22,12 @@
 //! frame's refusal, [`CodecError::ChainEntryRefused`] (docs/adr/0171).
 //!
 //! A chain that states which entries it admits is judged by the set of rules
-//! its hook hands the read ([`AdmissionSet`], [`ChainHook::admission`]), and an
-//! entry it refuses is handed back to the hook with its identity and why
-//! ([`RefusedEntry`], [`ChainHook::refused`], docs/adr/0199).
+//! its reader names on the cursor, the reader or the records the read starts
+//! from ([`AdmissionSet`], [`crate::codec::SceCursor::admitting`],
+//! docs/adr/0229, D2), and the entry it refused is answered there with its
+//! identity and why ([`RefusedEntry`], [`crate::codec::SceCursor::refused`],
+//! docs/adr/0199). A hook is shown entries and judges its own; what a chain
+//! admits is none of its answers.
 
 use core::marker::PhantomData;
 
@@ -64,8 +67,9 @@ impl From<EntryRefused> for CodecError {
 /// known identity's body leaves unread are, and the codec the set reads a
 /// known identity's body by where it reads one by a codec of its own
 /// (amendment of 2026-12-10). A document names its sets
-/// (`<sce:admission-set>`), each a `static` of the codec's module, and a hook
-/// hands the read the one it chooses ([`ChainHook::admission`]).
+/// (`<sce:admission-set>`), each a `static` of the codec's module, and a
+/// reader names the one its read judges by
+/// ([`crate::codec::SceCursor::admitting`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdmissionSet {
     /// An entry of an identity the chain does not know and marked mandatory
@@ -86,10 +90,10 @@ pub struct AdmissionSet {
 }
 
 impl AdmissionSet {
-    /// The set a read is judged by where its hook chooses none: the rule of
-    /// the document's admission as ADR 0173 decision 5 states it, an unknown
-    /// mandatory entry refused, the reserved value and a body's unread bytes
-    /// read.
+    /// The set a participant's read judges by where its reader names none: the
+    /// rule of the document's admission as ADR 0173 decision 5 states it, an
+    /// unknown mandatory entry refused, the reserved value and a body's unread
+    /// bytes read.
     pub const DOCUMENT: Self = Self {
         refuse_unknown_mandatory: true,
         refuse_reserved: false,
@@ -172,11 +176,11 @@ pub enum Refusal {
     UnreadBody,
 }
 
-/// An entry a chain's admission refused, as the hook is handed it
-/// ([`ChainHook::refused`], docs/adr/0199, D5): its identity as the admission
-/// reads it, whole, the flag that marks it mandatory among its bits
-/// (amendment of 2026-12-10); whether it was marked mandatory; and why it was
-/// refused.
+/// An entry a chain's admission refused, as the cursor of the read answers it
+/// ([`crate::codec::SceCursor::refused`], docs/adr/0199, D5): its identity as
+/// the admission reads it, whole, the flag that marks it mandatory among its
+/// bits (amendment of 2026-12-10); whether it was marked mandatory; and why it
+/// was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefusedEntry {
     /// The entry's identity, whole, its mandatory flag as the entry holds it.
@@ -204,36 +208,15 @@ pub struct RefusedEntry {
 /// entry of an identity it does not know and marked mandatory, or a second
 /// entry of an identity whose repeat it refuses, is the frame's refusal, and
 /// one it does not know and not marked mandatory is read past and not shown.
-/// That is the rule of a participant of the traffic, which a hook reads as by
-/// default ([`Self::ADMITS`]); a hook that reads for an observer of it sets
-/// `ADMITS` false and is shown every entry, as a chain that states nothing.
-///
-/// A participant's hook chooses the set of rules each chain is judged by
-/// ([`Self::admission`]) and is handed the entry the judgement refused
-/// ([`Self::refused`]); both are provided, so a hook that says nothing of them
-/// reads by the document's rule (docs/adr/0199).
+/// That is the rule of a participant of the traffic, which a read is unless its
+/// reader says it observes it ([`crate::codec::SceCursor::observing`]): the
+/// hook of an observer's read is shown every entry, as of a chain that states
+/// nothing. A reader names the set of rules its read judges by
+/// ([`crate::codec::SceCursor::admitting`], docs/adr/0229, D2), and the hook
+/// says nothing of it.
 pub trait ChainHook<'f, E: ?Sized> {
-    /// Whether the scan judges the entries of a chain that states its
-    /// admission before this hook is shown them (docs/adr/0173 decision 5):
-    /// true for a participant of the traffic, false for an observer of it.
-    const ADMITS: bool = true;
-
     /// Admit or refuse one entry of the chain `site`.
     fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>;
-
-    /// The set of rules the entries of the chain `site` are judged by, where
-    /// the chain states which entries it admits (docs/adr/0199, D1):
-    /// [`AdmissionSet::DOCUMENT`] unless the hook chooses another.
-    #[inline(always)]
-    fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
-        &AdmissionSet::DOCUMENT
-    }
-
-    /// The entry of the chain `site` its admission refused, the frame's
-    /// refusal (docs/adr/0199, D5). A failed frame judges nothing more, so a
-    /// read hands a hook at most one.
-    #[inline(always)]
-    fn refused(&mut self, _site: ChainSite, _refused: RefusedEntry) {}
 }
 
 impl<'f, E: ?Sized> ChainHook<'f, E> for () {
@@ -269,66 +252,6 @@ pub fn show_entry<'f, E: ?Sized, H: ChainHook<'f, E>>(
     }
 }
 
-/// The hook `H` read under one set of rules for every chain it is shown
-/// (docs/adr/0199, D1), which keeps the entry its admission refused: a caller
-/// that chooses its rules per read and not per chain wraps its hook, `()`
-/// among them, in this one. Every entry is shown to `H` as `H` is shown it,
-/// and each refusal is handed to `H` too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Admitting<H> {
-    set: &'static AdmissionSet,
-    refusal: Option<(ChainSite, RefusedEntry)>,
-    hook: H,
-}
-
-impl<H> Admitting<H> {
-    /// `hook`, every chain it is shown judged by `set`.
-    pub fn new(set: &'static AdmissionSet, hook: H) -> Self {
-        Self {
-            set,
-            refusal: None,
-            hook,
-        }
-    }
-
-    /// The entry the read's admission refused, with the chain it is of, where
-    /// it refused one: the frame's refusal.
-    pub fn refusal(&self) -> Option<(ChainSite, RefusedEntry)> {
-        self.refusal
-    }
-
-    /// The hook every entry is shown to.
-    pub fn hook(&self) -> &H {
-        &self.hook
-    }
-
-    /// The hook every entry is shown to, and nothing else of the read.
-    pub fn into_hook(self) -> H {
-        self.hook
-    }
-}
-
-impl<'f, E: ?Sized, H: ChainHook<'f, E>> ChainHook<'f, E> for Admitting<H> {
-    const ADMITS: bool = H::ADMITS;
-
-    #[inline(always)]
-    fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused> {
-        self.hook.entry(site, entry, bytes)
-    }
-
-    #[inline(always)]
-    fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
-        self.set
-    }
-
-    fn refused(&mut self, site: ChainSite, refused: RefusedEntry) {
-        if self.refusal.is_none() {
-            self.refusal = Some((site, refused));
-        }
-        self.hook.refused(site, refused);
-    }
-}
-
 /// How a record of one kind is read: the view of that kind, read from where the
 /// record starts, every chain entry admitted.
 pub trait RecordRead {
@@ -347,12 +270,16 @@ pub trait RecordReadWith<'f, H>: RecordRead {
 }
 
 /// Read past one record of the kind `W`, as that kind's view, which is
-/// dropped: the skip of a record handed out as `W` and not read. Out of line,
-/// so the stack of the head that runs it holds no view.
+/// dropped: the skip of a record handed out as `W` and not read. No reader
+/// asked for the record, so its chains are judged by the rules every document
+/// states ([`AdmissionSet::DOCUMENT`]), whatever set the records are read by.
+/// Out of line, so the stack of the head that runs it holds no view.
 #[cold]
 #[inline(never)]
 fn skip_record<W: RecordRead>(reader: &mut SceReader<'_>) {
-    let _ = W::read(reader);
+    reader.judged_by(&AdmissionSet::DOCUMENT, |reader| {
+        let _ = W::read(reader);
+    });
 }
 
 /// How the head reads past a record handed out and not read: the skip of the
@@ -378,6 +305,33 @@ impl<'f> Records<'f> {
             whole: 0,
             unread: None,
         }
+    }
+
+    /// These records, the entries of every chain of each one read judged by
+    /// `set` where the chain states which entries it admits (docs/adr/0199, D1;
+    /// docs/adr/0229, D2).
+    #[must_use]
+    pub const fn admitting(self, set: &'static AdmissionSet) -> Self {
+        Self {
+            reader: self.reader.admitting(set),
+            ..self
+        }
+    }
+
+    /// These records, each one read judging nothing: an observer of the
+    /// traffic reads every entry as its peer sent it (docs/adr/0229, D2).
+    #[must_use]
+    pub const fn observing(self) -> Self {
+        Self {
+            reader: self.reader.observing(),
+            ..self
+        }
+    }
+
+    /// The entry an admission refused, with the chain it is of, where that is
+    /// the sequence's refusal (docs/adr/0199, D5).
+    pub const fn refused(&self) -> Option<(ChainSite, RefusedEntry)> {
+        self.reader.refused()
     }
 
     /// The bytes of the records read whole: where a refused record, or the
@@ -553,6 +507,8 @@ impl<'r, 'f, W: RecordRead> Record<'r, 'f, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chain::{ChainAdmit, Repeat};
+    use crate::table::Span;
 
     /// The chain a [`Counted`] record's body is shown to a hook as.
     const SITE: ChainSite = ChainSite {
@@ -591,6 +547,96 @@ mod tests {
         fn read<'f>(r: &mut SceReader<'f>) -> &'f [u8; 2] {
             r.take_array::<2>()
         }
+    }
+
+    /// What the entry of a [`Tagged`] record is admitted by: the identity 1,
+    /// its bit 4 the mark of an entry marked mandatory.
+    static KNOWS_ONE: ChainAdmit =
+        ChainAdmit::new(&[(1, Repeat::Last)], Span::range(0, 5), Span::range(4, 1));
+
+    /// A record of a tag byte and one entry of a byte, judged by what
+    /// [`KNOWS_ONE`] admits and the set the records are read by.
+    struct Tagged;
+
+    impl RecordRead for Tagged {
+        type View<'f> = u8;
+
+        fn read(r: &mut SceReader<'_>) -> u8 {
+            r.take_array::<1>();
+            let at = r.mark();
+            let entry = r.take_array::<1>()[0];
+            let bytes = r.since(at);
+            KNOWS_ONE.admit(r, SITE, u64::from(entry), bytes, &mut 0);
+            entry
+        }
+    }
+
+    /// The set that reads past an unknown mandatory entry.
+    static READ_PAST: AdmissionSet = AdmissionSet {
+        refuse_unknown_mandatory: false,
+        ..AdmissionSet::DOCUMENT
+    };
+
+    /// The unknown mandatory entry of a [`Tagged`] record.
+    const MARKED: u8 = 0x12;
+
+    /// Every record of a sequence is judged by the one set the records carry,
+    /// and the entry it refused is the sequence's (docs/adr/0229, D2).
+    ///
+    /// Turns red where `Records::admitting` or `Records::observing` leaves the
+    /// reader the set it was begun with, or `Records::refused` answers nothing.
+    #[test]
+    fn records_are_judged_by_the_set_they_carry() {
+        let bytes = [1u8, 0x01, 2, MARKED];
+        let mut records = Records::new(&bytes);
+        while records.head().is_some() {
+            records.record::<Tagged>().read();
+        }
+        assert_eq!(records.verdict(), Err(CodecError::ChainEntryRefused));
+        assert_eq!(
+            records.refused(),
+            Some((
+                SITE,
+                RefusedEntry {
+                    identity: u64::from(MARKED),
+                    mandatory: true,
+                    why: Refusal::UnknownMandatory,
+                }
+            ))
+        );
+        for mut records in [
+            Records::new(&bytes).admitting(&READ_PAST),
+            Records::new(&bytes).observing(),
+        ] {
+            while records.head().is_some() {
+                records.record::<Tagged>().read();
+            }
+            assert_eq!((records.verdict(), records.consumed()), (Ok(()), 4));
+            assert_eq!(records.refused(), None);
+        }
+    }
+
+    /// A record handed out and not read is skipped by the rules every document
+    /// states, whatever set the records carry, and the records after it are
+    /// read by theirs.
+    ///
+    /// Turns red where `skip_record` skips by the set the records carry, or
+    /// `SceReader::judged_by` leaves its set in the reader.
+    #[test]
+    fn a_record_skipped_unread_is_judged_by_the_documents_rules() {
+        let mut records = Records::new(&[1u8, MARKED, 2, 0x01]).observing();
+        assert_eq!(records.head(), Some(1));
+        let _unread = records.record::<Tagged>();
+        assert_eq!(records.head(), None);
+        assert_eq!(records.verdict(), Err(CodecError::ChainEntryRefused));
+        assert_eq!(records.consumed(), 0);
+
+        let mut records = Records::new(&[1u8, 0x01, 2, MARKED]).observing();
+        assert_eq!(records.head(), Some(1));
+        let _unread = records.record::<Tagged>();
+        assert_eq!(records.head(), Some(2));
+        assert_eq!(records.record::<Tagged>().read(), MARKED);
+        assert_eq!((records.verdict(), records.consumed()), (Ok(()), 4));
     }
 
     /// The records of `bytes` whose tag is below 0x10, each read.

@@ -336,7 +336,7 @@ pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListVi
 // from the same path as the cursor it starts from.
 pub use crate::reader::SceReader;
 pub use crate::records::{
-    show_entry, AdmissionSet, Admitting, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
+    show_entry, AdmissionSet, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
     RecordReadWith, Records, Refusal, RefusedEntry, SetBody,
 };
 // The one read of a chain into its list and the one scan of a chain a view
@@ -745,6 +745,14 @@ fn decode_quic_varint(bytes: &[u8]) -> Option<(u64, usize)> {
 /// `peek_array` to bounds-check + read fixed-offset bytes positionally
 /// (`peek_slice` where the count is known only at run time), then `advance`
 /// after the construction succeeds.
+///
+/// A cursor carries the admission of the read made from it (docs/adr/0229, D2):
+/// the set of rules a participant's read judges the entries of a chain that
+/// states which entries it admits by, [`AdmissionSet::DOCUMENT`] unless its
+/// reader names another ([`Self::admitting`]), or none, a read for an observer
+/// of the traffic, which judges nothing ([`Self::observing`]). Every read of a
+/// frame from the cursor, and of each part of it, is made by that admission,
+/// and the entry it refused is answered here ([`Self::refused`]).
 #[derive(Debug, Clone, Copy)]
 pub struct SceCursor<'a> {
     /// The whole input: what a position is counted from.
@@ -754,12 +762,57 @@ pub struct SceCursor<'a> {
     /// count of bytes is one comparison and its refusal one branch
     /// (docs/adr/0143).
     pub(crate) rest: &'a [u8],
+    /// The set a participant's read judges by, `None` for an observer's.
+    pub(crate) set: Option<&'static AdmissionSet>,
+    /// The entry the admission refused, with the chain it is of: of the last
+    /// frame read from this cursor, or of the frame a reader reads.
+    pub(crate) refused: Option<(ChainSite, RefusedEntry)>,
 }
 
 impl<'a> SceCursor<'a> {
-    /// Wrap `buf` with cursor position 0.
+    /// Wrap `buf` with cursor position 0, for a participant's read by the
+    /// rules every document states where its reader names no set
+    /// ([`AdmissionSet::DOCUMENT`]).
     pub const fn new(buf: &'a [u8]) -> Self {
-        Self { buf, rest: buf }
+        Self {
+            buf,
+            rest: buf,
+            set: Some(&AdmissionSet::DOCUMENT),
+            refused: None,
+        }
+    }
+
+    /// This cursor, the entries of every chain a read from it reaches judged
+    /// by `set` where the chain states which entries it admits (docs/adr/0199,
+    /// D1; docs/adr/0229, D2).
+    #[must_use]
+    pub const fn admitting(self, set: &'static AdmissionSet) -> Self {
+        Self {
+            set: Some(set),
+            ..self
+        }
+    }
+
+    /// This cursor, for a read that judges nothing: an observer of the traffic
+    /// reads every entry as its peer sent it, and a hook is shown every one
+    /// (docs/adr/0229, D2).
+    #[must_use]
+    pub const fn observing(self) -> Self {
+        Self { set: None, ..self }
+    }
+
+    /// The set a read from this cursor judges the entries of a chain by,
+    /// `None` for an observer's read, which judges none.
+    pub const fn admission(&self) -> Option<&'static AdmissionSet> {
+        self.set
+    }
+
+    /// The entry the admission of the last frame read from this cursor refused,
+    /// with the chain it is of (docs/adr/0199, D5): the frame's refusal is then
+    /// `CodecError::ChainEntryRefused`. `None` where no frame was read, where
+    /// the last one was not refused, and where something else refused it.
+    pub const fn refused(&self) -> Option<(ChainSite, RefusedEntry)> {
+        self.refused
     }
 
     /// Bytes remaining from current position to end of input.

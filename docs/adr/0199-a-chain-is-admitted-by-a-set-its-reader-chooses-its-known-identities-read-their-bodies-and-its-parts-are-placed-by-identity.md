@@ -10,6 +10,9 @@
   codec (D4; below).
 - Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
   carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
+  Its D2, amended 2026-12-17, carries the Rust backend's set and refusal in the cursor too, so what D1, D5 and D8
+  below say a hook answers (`ChainHook::admission` and `refused`, `Admitting`, `table_admission`,
+  `table_refused`) is withdrawn; what the sets and the refusals are, and the order of the judgement, stand.
 - Related: ADR 0072 (a variant arm may name a build feature), ADR 0128 (one reader per frame, its first refusal the
   frame's), ADR 0130 and ADR 0171 (a chain's entries are shown to a hook at a site), ADR 0195 (a scan is handed
   what it judges by as a value).

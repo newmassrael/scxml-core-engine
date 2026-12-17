@@ -2196,9 +2196,12 @@ read judges each entry before its chain hook is shown it (docs/adr/0130), in
 the chain's scan table (`ChainAdmit` beside the `ChainScanTable`): an unknown
 mandatory entry or a refused repeat is the frame's verdict,
 `CodecError::ChainEntryRefused`; an unknown entry not marked mandatory is read
-past, counted in the list as the walk yields it, and not shown. A hook that
-reads for an observer of the traffic says so (`ChainHook::ADMITS = false`) and
-is shown every entry; a read with no hook reads as a participant. The eager
+past, counted in the list as the walk yields it, and not shown. The read's
+cursor carries the set its chains are judged by (docs/adr/0229, D2): the
+document's own where it names none, another by `SceCursor::admitting`, and none
+for an observer of the traffic, `SceCursor::observing`, whose hook is shown
+every entry. The entry refused is the cursor's to answer,
+`SceCursor::refused`. The eager
 decode reads what the peer sent, every entry, as an observer does. Only the
 Rust backend shows a chain's entries to a hook, so every other backend refuses
 a codec that states admission, and every document that imports one, by name

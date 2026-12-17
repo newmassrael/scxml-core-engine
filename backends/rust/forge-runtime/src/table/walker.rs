@@ -872,10 +872,10 @@ unsafe fn decode_chain<'f>(
 }
 
 /// Read one entry of the chain `link` into `slot` and show it to `hook`,
-/// where the chain's admission, if its document states one, admits it to a
-/// hook that reads as a participant (docs/adr/0173 decision 5): an entry the
-/// admission refuses has its refusal recorded in the reader, and one it reads
-/// past is not shown. An entry read whole of an identity the admission keeps
+/// where the chain's admission, if its document states one, admits it by the
+/// set `reader` carries (docs/adr/0173 decision 5, docs/adr/0229, D2): an
+/// entry the admission refuses has its refusal recorded in the reader, and one
+/// it reads past is not shown. An entry read whole of an identity the admission keeps
 /// is copied into its field of `value`, the view the chain is a field of,
 /// over the one kept before it (docs/adr/0180, D6). Answers the entry's
 /// carrier.
@@ -899,23 +899,14 @@ unsafe fn chain_entry<'f>(
         decode(link.entry, reader, slot, &[], hook);
         link.carrier(slot)
     };
-    // A participant's hook chooses the set of rules the chain is judged by
-    // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
+    // Judged by the set the reader carries, an observer's carrying none
+    // (docs/adr/0229, D2), before the hook is shown it.
     let admitted = match link.admit {
-        Some(admit) if hook.admits(link.entry.key()) => {
-            let key = link.entry.key();
-            let site = *link.site;
-            let set = hook.admission(key, site);
+        Some(admit) => {
             let bytes = reader.since(at);
-            match admit.admit(reader, set, site, carrier, bytes, seen) {
-                Ok(admitted) => admitted.shown,
-                Err(refused) => {
-                    hook.refused(key, site, refused);
-                    false
-                }
-            }
+            admit.admit(reader, *link.site, carrier, bytes, seen).shown
         }
-        _ => true,
+        None => true,
     };
     if admitted {
         // SAFETY: the slot holds a value of the entry's type, read from the

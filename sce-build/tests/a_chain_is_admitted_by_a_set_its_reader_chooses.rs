@@ -884,14 +884,15 @@ fn push_message_dir(xml: &str) -> PathBuf {
 /// constant of the value's table its admission names through `Self`, a kept
 /// entry of a featured identity is under the feature's cfg, the chain's row
 /// names the site's constant, and the hook the table is handed answers the
-/// set and the refusal by the `ChainHook` of the entry's type.
+/// entries it is shown and nothing of what the chain admits, which is judged
+/// by the set the reader carries (docs/adr/0229, D2).
 ///
 /// Turns red where `read_of` of `rust_table.rs` leaves the rules' `at`
 /// unqualified or the kept entry's `cfg` out, where `layout` of
-/// `forge_rust_table.jinja2` prints no rules, or where `hook_item` and
-/// `table_answers` of `rust_view.rs` answer no set.
+/// `forge_rust_table.jinja2` prints no rules, or where `hook_item` or
+/// `table_answers` of `rust_view.rs` answers a set or a refusal.
 #[test]
-fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
+fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     let code = flat_rust_by_tables(&chain(
         SETS,
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
@@ -908,17 +909,18 @@ fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
         ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
         format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
         "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
-        format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::admission(self, site));"),
-        format!("<Self as {RUNTIME}ChainHook<'f, {entry}>>::refused(self, site, refused);"),
-        format!(
-            "<H as PushMessageHook<'f>>::table_admission(self.0, entry, site) \
-             .unwrap_or(&{RUNTIME}AdmissionSet::DOCUMENT)"
-        ),
-        "<H as PushMessageHook<'f>>::table_refused(self.0, entry, site, refused);".to_string(),
+        format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::entry("),
+        "<H as PushMessageHook<'f>>::show_table_entry(self.0, site, bytes, entry)".to_string(),
     ] {
         assert!(
             code.contains(&said),
             "push_message's table does not print `{said}`:\n{code}"
+        );
+    }
+    for unsaid in ["fn admission(", "fn refused(", "fn admits(", "RefusedEntry"] {
+        assert!(
+            !code.contains(unsaid),
+            "push_message's hook answers `{unsaid}`:\n{code}"
         );
     }
 }

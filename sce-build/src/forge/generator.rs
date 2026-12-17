@@ -22674,7 +22674,7 @@ fn render_codec(
             }
         }
         // docs/adr/0199, D1: each admission set the document names is a
-        // `static` of the module, which a hook hands a read, printed where the
+        // `static` of the module, which a reader names on its cursor, printed where the
         // codec is written with its views, the one read a set judges: a body
         // the set reads by a codec of its own is read by that codec's view
         // (amendment of 2026-12-10), as one the document names is.

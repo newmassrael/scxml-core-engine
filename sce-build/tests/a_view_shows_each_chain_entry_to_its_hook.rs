@@ -257,12 +257,11 @@ fn line_of<'c>(code: &'c str, head: &str) -> &'c str {
 /// The bounds of the hook trait of `codec`, as its declaration lists them, and
 /// that its one impl, for every type, asks for the same.
 ///
-/// The trait's items are the four by which it answers the view's table for the
-/// entries the table shows (`table_admits`, `show_table_entry`,
-/// docs/adr/0180, D4; `table_admission`, `table_refused`, docs/adr/0199),
-/// each hidden and with a body of its own, so the trait
-/// asks a hook for its bounds alone and the impl for every type that is them
-/// is one.
+/// The trait's one item is how it answers the view's table for the entries the
+/// table shows (`show_table_entry`, docs/adr/0180, D4), hidden and with a body
+/// of its own, so the trait asks a hook for its bounds alone and the impl for
+/// every type that is them is one. What a chain admits is judged by the set
+/// its reader carries, so the trait answers nothing of it (docs/adr/0229, D2).
 fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
     let head = format!("pub trait {codec}Hook<'f>");
     let declared = line_of(code, &head);
@@ -294,19 +293,14 @@ fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
         .collect();
     assert_eq!(
         named,
-        [
-            "table_admits",
-            "show_table_entry",
-            "table_admission",
-            "table_refused"
-        ],
-        "{codec}Hook declares other items than its table's answers:\n{}",
+        ["show_table_entry"],
+        "{codec}Hook declares other items than its table's answer:\n{}",
         items.join("\n")
     );
     assert_eq!(
         heads.iter().filter(|l| **l == "#[doc(hidden)]").count(),
-        4,
-        "{codec}Hook does not hide its table's answers:\n{}",
+        1,
+        "{codec}Hook does not hide its table's answer:\n{}",
         items.join("\n")
     );
     let impl_head = format!("impl<'f, H: ?Sized> {codec}Hook<'f> for H");

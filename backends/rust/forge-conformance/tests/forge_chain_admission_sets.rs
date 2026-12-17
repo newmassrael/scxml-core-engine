@@ -6,7 +6,8 @@
 
 //! A chain is judged by the set its reader chooses, its known identities read
 //! their bodies by codecs of their own, and the entry its admission refuses is
-//! handed to the hook with its identity and its reason (docs/adr/0199).
+//! answered by the cursor with its chain, its identity and its reason
+//! (docs/adr/0199; docs/adr/0229, D2).
 //!
 //! The catalog's `codec_admission_push` holds a chain of Zenoh extensions
 //! that reserves the value 0b11 of each entry's `enc`, knows the shared
@@ -25,7 +26,7 @@
 //!
 //! Each document vector below is a frame, built entry by entry, and what each
 //! set does with it: the document's own set (`AdmissionSet::DOCUMENT`, the set
-//! a read whose hook chooses none is judged by), `lenient` and `strict`. The
+//! a read whose reader names none is judged by), `lenient` and `strict`. The
 //! eager decode, an observer's read, reads every frame whole whatever the
 //! sets say, so no byte of the wire changes. The default build knows 0x02;
 //! `cargo test -p sce-forge-conformance --no-default-features --features alloc
@@ -80,8 +81,7 @@ use codecs::codec_admission_request::{
 };
 use codecs::codec_zenoh_ext_entry::CodecZenohExtEntryView;
 use sce_forge_runtime::codec::{
-    AdmissionSet, Admitting, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry,
-    SceCursor,
+    AdmissionSet, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry, SceCursor,
 };
 
 /// The flag of an entry's header that says another entry follows it.
@@ -209,19 +209,24 @@ enum Verdict {
 
 /// Read `frame` as `codec_admission_push`'s view, every chain judged by `set`.
 fn read_push(frame: &[u8], set: &'static AdmissionSet) -> Verdict {
-    let mut hook = Admitting::new(set, Shown::default());
+    let mut hook = Shown::default();
     let mut view = CodecAdmissionPushView::default();
-    let mut cursor = SceCursor::new(frame);
+    let mut cursor = SceCursor::new(frame).admitting(set);
     let read = CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut hook);
-    verdict(read, &hook, PUSH)
+    verdict(read, &hook, &cursor, PUSH)
 }
 
-/// What `read` and `hook` say, the refusal held to the chain `site`.
-fn verdict(read: Result<(), CodecError>, hook: &Admitting<Shown>, site: ChainSite) -> Verdict {
-    match (read, hook.refusal()) {
+/// What `read`, `hook` and `cursor` say, the refusal held to the chain
+/// `site`.
+fn verdict(
+    read: Result<(), CodecError>,
+    hook: &Shown,
+    cursor: &SceCursor<'_>,
+    site: ChainSite,
+) -> Verdict {
+    match (read, cursor.refused()) {
         (Ok(()), None) => Verdict::Read(
-            hook.hook()
-                .headers
+            hook.headers
                 .iter()
                 .map(|&(_, header)| header & !MORE)
                 .collect(),
@@ -230,7 +235,7 @@ fn verdict(read: Result<(), CodecError>, hook: &Admitting<Shown>, site: ChainSit
             assert_eq!(at, site, "the refusal is of another chain");
             Verdict::Refused(refused)
         }
-        (read, refusal) => panic!("the read says {read:?} and its hook {refusal:?}"),
+        (read, refusal) => panic!("the read says {read:?} and its cursor {refusal:?}"),
     }
 }
 
@@ -450,13 +455,8 @@ fn where_the_feature_is_off_its_identity_is_unknown() {
         strict: refused(0x12, true, Refusal::UnknownMandatory),
     }]);
     let frame = push_frame(&[SHM_MANDATORY, TIMESTAMP]);
-    let mut hook = Admitting::new(&push::ADMISSION_LENIENT, ());
-    let mut view = CodecAdmissionPushView::default();
-    let mut cursor = SceCursor::new(&frame);
-    assert_eq!(
-        CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut hook),
-        Ok(())
-    );
+    let mut cursor = SceCursor::new(&frame).admitting(&push::ADMISSION_LENIENT);
+    let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
     assert!(view.shm.as_option().is_none(), "an unknown entry is kept");
     assert_eq!(view.timestamp.as_option().map(|e| e.header), Some(0x41));
 }
@@ -479,146 +479,124 @@ fn an_observers_eager_decode_reads_every_frame_whole() {
     assert_eq!(cursor.remaining(), 0);
 }
 
-/// A hook that judges the request's chain by one set and the message's by
-/// another, and keeps every entry its admission refused.
-struct PerChain {
-    request: &'static AdmissionSet,
-    push: &'static AdmissionSet,
-    refused: Vec<(ChainSite, RefusedEntry)>,
+/// Read `frame` as `codec_admission_request`'s view, every chain judged by
+/// `set`: what the read answers and the entry its cursor says was refused.
+fn refusal_of(
+    frame: &[u8],
+    set: &'static AdmissionSet,
+) -> (Result<(), CodecError>, Option<(ChainSite, RefusedEntry)>) {
+    let mut cursor = SceCursor::new(frame).admitting(set);
+    let read = CodecAdmissionRequestView::decode(&mut cursor).map(|_| ());
+    (read, cursor.refused())
 }
 
-impl PerChain {
-    fn new(request: &'static AdmissionSet, push: &'static AdmissionSet) -> Self {
-        Self {
-            request,
-            push,
-            refused: Vec::new(),
-        }
-    }
+/// The set a cursor carries judges every chain its read reaches, those of an
+/// embedded message among them, and the entry refused is answered with the
+/// chain it is of: the first of the frame in the order its chains are read
+/// (docs/adr/0229, D2).
+///
+/// Turns red where a generated read of the embedded message starts a reader of
+/// its own, or `SceReader::refuse_entry` of the runtime's `reader.rs` records
+/// an entry of a frame that has failed.
+#[test]
+fn every_chain_of_a_frame_is_judged_by_the_set_its_cursor_carries() {
+    // The message's chain holds an entry of the reserved value, and the
+    // request's nothing a set refuses.
+    let reserved = request_frame(&[TARGET], &[RESERVED]);
+    assert_eq!(
+        refusal_of(&reserved, &request::ADMISSION_STRICT),
+        (
+            Err(CodecError::ChainEntryRefused),
+            Some((
+                PUSH,
+                RefusedEntry {
+                    identity: 0x61,
+                    mandatory: false,
+                    why: Refusal::Reserved,
+                }
+            ))
+        )
+    );
+    assert_eq!(
+        refusal_of(&reserved, &request::ADMISSION_LENIENT),
+        (Ok(()), None)
+    );
+    // Both chains offend: the request's is read first, and a failed frame
+    // judges nothing more.
+    let both = request_frame(&[UNKNOWN_MANDATORY], &[RESERVED]);
+    assert_eq!(
+        refusal_of(&both, &request::ADMISSION_STRICT),
+        (
+            Err(CodecError::ChainEntryRefused),
+            Some((
+                REQUEST,
+                RefusedEntry {
+                    identity: 0x15,
+                    mandatory: true,
+                    why: Refusal::UnknownMandatory,
+                }
+            ))
+        )
+    );
+    assert_eq!(
+        refusal_of(&both, &request::ADMISSION_LENIENT),
+        (Ok(()), None)
+    );
 }
 
-impl<'f> ChainHook<'f, CodecZenohExtEntryView<'f>> for PerChain {
-    fn entry(
-        &mut self,
-        _site: ChainSite,
-        _entry: &CodecZenohExtEntryView<'f>,
-        _bytes: &'f [u8],
-    ) -> Result<(), EntryRefused> {
-        Ok(())
-    }
-
-    fn admission(&self, site: ChainSite) -> &'static AdmissionSet {
-        if site == REQUEST {
-            self.request
-        } else {
-            self.push
-        }
-    }
-
-    fn refused(&mut self, site: ChainSite, refused: RefusedEntry) {
-        self.refused.push((site, refused));
-    }
-}
-
-/// Read `frame` as `codec_admission_request`'s view with `hook`.
-fn read_request<H>(frame: &[u8], hook: &mut H) -> Result<(), CodecError>
-where
-    H: for<'f> request::CodecAdmissionRequestHook<'f>,
-{
+/// A cursor that observes reads every frame whole, each entry shown and none
+/// judged, whatever a set would refuse (docs/adr/0229, D2).
+///
+/// Turns red where a generated view's read judges an entry of a reader that
+/// carries no set.
+#[test]
+fn an_observers_view_judges_nothing() {
+    let frame = request_frame(
+        &[TARGET_OUTSIDE, UNKNOWN_MANDATORY],
+        &[RESERVED, SOURCE_INFO_UNREAD],
+    );
+    let mut hook = Shown::default();
     let mut view = CodecAdmissionRequestView::default();
-    let mut cursor = SceCursor::new(frame);
-    CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, hook)
-}
-
-#[test]
-fn each_chain_is_judged_by_the_set_its_hook_chooses_for_it() {
-    // The request's chain holds an unknown mandatory entry, the message's an
-    // entry of the reserved value.
-    let frame = request_frame(&[TARGET, UNKNOWN_MANDATORY], &[RESERVED]);
-    let mut lenient_request = PerChain::new(&request::ADMISSION_LENIENT, &push::ADMISSION_STRICT);
+    let mut cursor = SceCursor::new(&frame).observing();
     assert_eq!(
-        read_request(&frame, &mut lenient_request),
-        Err(CodecError::ChainEntryRefused)
+        CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, &mut hook),
+        Ok(())
     );
+    assert_eq!((cursor.remaining(), cursor.refused()), (0, None));
     assert_eq!(
-        lenient_request.refused,
-        vec![(
-            PUSH,
-            RefusedEntry {
-                identity: 0x61,
-                mandatory: false,
-                why: Refusal::Reserved,
-            }
-        )]
-    );
-    // The request's chain is read first, and a failed frame judges nothing
-    // more: the hook is handed its refusal alone.
-    let mut strict_request = PerChain::new(&request::ADMISSION_STRICT, &push::ADMISSION_LENIENT);
-    assert_eq!(
-        read_request(&frame, &mut strict_request),
-        Err(CodecError::ChainEntryRefused)
-    );
-    assert_eq!(
-        strict_request.refused,
-        vec![(
-            REQUEST,
-            RefusedEntry {
-                identity: 0x15,
-                mandatory: true,
-                why: Refusal::UnknownMandatory,
-            }
-        )]
-    );
-    let mut lenient_both = PerChain::new(&request::ADMISSION_LENIENT, &push::ADMISSION_LENIENT);
-    assert_eq!(read_request(&frame, &mut lenient_both), Ok(()));
-    assert!(lenient_both.refused.is_empty());
-}
-
-#[test]
-fn the_first_offender_of_the_frame_is_its_refusal() {
-    let frame = request_frame(&[UNKNOWN_MANDATORY], &[RESERVED]);
-    let mut hook = Admitting::new(&request::ADMISSION_STRICT, ());
-    assert_eq!(
-        read_request(&frame, &mut hook),
-        Err(CodecError::ChainEntryRefused)
-    );
-    assert_eq!(
-        hook.refusal(),
-        Some((
-            REQUEST,
-            RefusedEntry {
-                identity: 0x15,
-                mandatory: true,
-                why: Refusal::UnknownMandatory,
-            }
-        ))
+        hook.headers
+            .iter()
+            .map(|&(site, header)| (site, header & !MORE))
+            .collect::<Vec<_>>(),
+        vec![
+            (REQUEST, TARGET_OUTSIDE[0]),
+            (REQUEST, UNKNOWN_MANDATORY[0]),
+            (PUSH, RESERVED[0]),
+            (PUSH, SOURCE_INFO_UNREAD[0]),
+        ]
     );
 }
 
 #[test]
 fn a_target_outside_its_set_is_refused_and_one_inside_it_read() {
     for set in [&request::ADMISSION_LENIENT, &request::ADMISSION_STRICT] {
-        let mut hook = Admitting::new(set, ());
         let frame = request_frame(&[TARGET_OUTSIDE], &[TIMESTAMP]);
-        assert_eq!(
-            read_request(&frame, &mut hook),
-            Err(CodecError::ChainEntryRefused)
-        );
-        match hook.refusal() {
-            Some((
-                site,
-                RefusedEntry {
-                    identity: 0x34,
-                    mandatory: true,
-                    why: Refusal::MalformedBody(_),
-                },
-            )) => assert_eq!(site, REQUEST),
+        match refusal_of(&frame, set) {
+            (
+                Err(CodecError::ChainEntryRefused),
+                Some((
+                    site,
+                    RefusedEntry {
+                        identity: 0x34,
+                        mandatory: true,
+                        why: Refusal::MalformedBody(_),
+                    },
+                )),
+            ) => assert_eq!(site, REQUEST),
             other => panic!("{set:?}: the target outside its set is not the refusal: {other:?}"),
         }
-        let mut hook = Admitting::new(set, ());
         let frame = request_frame(&[TARGET], &[TIMESTAMP]);
-        assert_eq!(read_request(&frame, &mut hook), Ok(()));
-        assert_eq!(hook.refusal(), None);
+        assert_eq!(refusal_of(&frame, set), (Ok(()), None));
     }
 }
 
@@ -626,12 +604,12 @@ fn a_target_outside_its_set_is_refused_and_one_inside_it_read() {
 /// `set`: what the set does with it, and the header of the target entry the
 /// view keeps, if it keeps one.
 fn read_request_by(frame: &[u8], set: &'static AdmissionSet) -> (Verdict, Option<u8>) {
-    let mut hook = Admitting::new(set, Shown::default());
+    let mut hook = Shown::default();
     let mut view = CodecAdmissionRequestView::default();
-    let mut cursor = SceCursor::new(frame);
+    let mut cursor = SceCursor::new(frame).admitting(set);
     let read = CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, &mut hook);
     let kept = view.target.as_option().map(|entry| entry.header);
-    (verdict(read, &hook, REQUEST), kept)
+    (verdict(read, &hook, &cursor, REQUEST), kept)
 }
 
 /// One document vector of the request's chain: its entries, what the

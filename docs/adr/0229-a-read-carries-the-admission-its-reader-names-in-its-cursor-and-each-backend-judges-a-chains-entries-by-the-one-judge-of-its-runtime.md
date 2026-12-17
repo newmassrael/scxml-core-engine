@@ -11,6 +11,8 @@
   at a downstream MCU consumer's request.
 - Amended: 2026-12-17 (D9: a shared admission prints no read of a body; each body is read by the runtime's one read
   at its codec's walk, ADR 0199 amendment of 2026-12-17), at a downstream consumer's request.
+- Amended: 2026-12-17 (D2: the Rust backend carries a read's admission in its cursor and its reader too, and a hook
+  answers nothing of it), at a downstream consumer's request.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -77,6 +79,36 @@ as the decode always did.
 The cursor is the one value every decode of a frame is handed and hands on, so it is where a fact of the whole read
 belongs: no decode signature changes, and a codec that holds no chain that states its admission reads exactly as
 before.
+
+**Amended 2026-12-17: the Rust backend carries it so.** The Rust view kept the shape ADR 0199 gave it: the hook a
+read was handed chose the set per chain (`ChainHook::admission`), said whether it judged at all
+(`ChainHook::ADMITS`), and was handed the refusal (`ChainHook::refused`). A fact of the whole read was asked of a
+value generic over the codec's entry types, so each generated hook trait printed three answers beside the one that
+shows an entry, each scan's instance carried the questions, and a caller that chose a set wrapped its hook
+(`Admitting`) and so made another instance of every read. The Rust read now has the shape of the others:
+
+- A `SceCursor` carries `Option<&'static AdmissionSet>` and the entry its last frame was refused for. A cursor made
+  by `SceCursor::new` carries `AdmissionSet::DOCUMENT`, as a read whose hook chose no set was judged.
+  `SceCursor::admitting(set)` names the participant's set, `SceCursor::observing()` names none, and
+  `SceCursor::refused()` answers `Option<(ChainSite, RefusedEntry)>`. `SceReader` and `Records` answer the same.
+- The reader of a frame holds a copy of its cursor's, and hands the refusal back with the frame. A reader of a part
+  of the frame (`SceReader::begin_within`, `begin_frame`) is made from the frame's and inherits the set; the entry
+  it refused is the frame's where the frame had not failed, so the first offender is the frame's as it was. The
+  reader records an entry only while it has recorded no fault, and the fault with it, so the two can not disagree.
+- `ChainAdmit::admit` is handed the reader: it reads the set there, and records there what it refuses. A reader that
+  carries no set is judged nothing, its entries shown, each with the rank of its identity.
+- `ChainHook` is `entry` alone, and so is `TableHook`; a generated `{Codec}Hook` answers `show_table_entry` alone.
+  `ChainHook::{ADMITS, admission, refused}`, `TableHook::{admits, admission, refused}`, the hook trait's
+  `table_admits`, `table_admission` and `table_refused`, and `Admitting` are gone.
+- One set judges one read. A hook could answer a set per chain; a cursor can not, on any backend. A frame whose
+  chains of several codecs need rules of their own states them in one set: each rule speaks of what a chain itself
+  states (its mark, its reserved value, its bodies by site), so one set says them for every chain.
+- What was judged by the document's rules whatever the hook said stays so: a record of `Records` skipped unread
+  (`Records` reads past it with no hook), the body an identity names, which its chain's rules read by a reader of its
+  own, and a second reading of a span already admitted (`ListView::iter`). No frame is judged otherwise than it was.
+
+Verdicts and wire bytes are unchanged. A cursor and a reader each grow by one reference and one
+`Option<(ChainSite, RefusedEntry)>`, held on the stack of the read.
 
 ### D3. One judge per runtime, the rules of each chain data of its codec
 

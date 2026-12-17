@@ -962,57 +962,60 @@ impl ChainAdmit {
     }
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
-    /// `carrier` and which occupies `bytes` is shown to a hook that reads as a
-    /// participant, judged by `set`, and the rank of its identity among those
-    /// the chain knows ([`EntryAdmitted`]): every entry of a frame that has failed,
-    /// which a show shows nothing of and no scan keeps, is shown with no rank,
-    /// and otherwise it is what [`Self::judge`] says, its refusal recorded in
-    /// `reader` as the frame's and answered as the entry it refused
-    /// (docs/adr/0199, D5). One function out of line, generic over
-    /// nothing, for every chain that states its admission, and linked by no
-    /// program none of whose chains states one; the walker of a table's chain
-    /// calls it too (docs/adr/0180, D4).
+    /// `carrier` and which occupies `bytes` is shown to the hook of the read,
+    /// and the rank of its identity among those the chain knows
+    /// ([`EntryAdmitted`]), judged by the set `reader` carries (docs/adr/0229,
+    /// D2): a participant's says what [`Self::judge`] says, an entry it refuses
+    /// recorded in `reader` as the frame's refusal (docs/adr/0199, D5) and not
+    /// shown; an observer's reader carries none, so the entry is judged by
+    /// nothing and shown. Every entry of a frame that has failed, which a show
+    /// shows nothing of and no scan keeps, is shown with no rank. One function
+    /// out of line, generic over nothing, for every chain that states its
+    /// admission, and linked by no program none of whose chains states one; the
+    /// walker of a table's chain calls it too (docs/adr/0180, D4).
     #[inline(never)]
     pub(crate) fn admit(
         &self,
         reader: &mut SceReader<'_>,
-        set: &AdmissionSet,
         site: ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<EntryAdmitted, RefusedEntry> {
+    ) -> EntryAdmitted {
         if reader.failed() {
-            return Ok(EntryAdmitted {
+            return EntryAdmitted {
                 shown: true,
                 rank: None,
-            });
+            };
         }
-        let judged = self.judge(set, site, carrier, bytes, seen);
-        judged
-            .map(|rank| EntryAdmitted {
+        let Some(set) = reader.admission() else {
+            return EntryAdmitted {
+                shown: true,
+                rank: self.rank(self.identity(carrier)),
+            };
+        };
+        match self.judge(set, site, carrier, bytes, seen) {
+            Ok(rank) => EntryAdmitted {
                 shown: rank.is_some(),
                 rank,
-            })
-            .map_err(|why| {
-                reader.fail(CodecError::ChainEntryRefused);
+            },
+            Err(why) => {
                 let identity = self.identity(carrier);
-                RefusedEntry {
-                    identity,
-                    mandatory: self.marked(identity),
-                    why,
+                let mandatory = self.marked(identity);
+                reader.refuse_entry(
+                    site,
+                    RefusedEntry {
+                        identity,
+                        mandatory,
+                        why,
+                    },
+                );
+                EntryAdmitted {
+                    shown: false,
+                    rank: None,
                 }
-            })
-    }
-
-    /// The rank of the identity of the entry whose identifier carrier is
-    /// `carrier` among those the chain knows, `None` where it knows none:
-    /// what the scan of a hook that reads for an observer keeps and notes the
-    /// entry by, judging nothing (docs/adr/0225, D2, amendment of
-    /// 2026-12-17). One function out of line, as [`Self::admit`] is.
-    #[inline(never)]
-    pub(crate) fn noted(&self, carrier: u64) -> Option<u32> {
-        self.find(self.identity(carrier)).map(|(rank, _)| rank)
+            }
+        }
     }
 }
 
@@ -1156,33 +1159,27 @@ pub trait Admits: sealed::Sealed + Copy {
     type Seen: Default;
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
-    /// `carrier` and which occupies `bytes` is shown to a hook that reads as a
-    /// participant, judged by `set`, `seen` holding what the scan noted of
-    /// the entries before it, and the rank of its identity among those the
-    /// chain knows ([`EntryAdmitted`]); the entry refused where it is, its refusal
-    /// recorded in `reader` as the frame's (docs/adr/0128, docs/adr/0199).
+    /// `carrier` and which occupies `bytes` is shown to the hook of the read,
+    /// judged by the set `reader` carries (docs/adr/0229, D2), `seen` holding
+    /// what the scan noted of the entries before it, and the rank of its
+    /// identity among those the chain knows ([`EntryAdmitted`]); an entry
+    /// refused is recorded in `reader` as the frame's refusal (docs/adr/0128,
+    /// docs/adr/0199) and not shown.
     fn admits(
         self,
         reader: &mut SceReader<'_>,
-        set: &AdmissionSet,
         site: ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut Self::Seen,
-    ) -> Result<EntryAdmitted, RefusedEntry>;
-
-    /// The rank of the identity of the entry whose identifier carrier is
-    /// `carrier` among those the chain knows, judging nothing: what the scan
-    /// of a hook that reads for an observer keeps and notes the entry by
-    /// ([`Kept`], docs/adr/0225, D2, amendment of 2026-12-17).
-    fn noted(self, carrier: u64) -> Option<u32>;
+    ) -> EntryAdmitted;
 }
 
-/// What the admission of a chain answers of an entry a scan whose hook reads
-/// as a participant has read ([`Admits::admits`]): whether the entry is shown
-/// to the hook, and the rank of its identity among those the chain knows
-/// ([`ChainAdmit::rank`]), by which the scan keeps it ([`Kept`]), `None` for
-/// an identity it does not know (docs/adr/0225, D2, amendment of 2026-12-17).
+/// What the admission of a chain answers of an entry a scan has read
+/// ([`Admits::admits`]): whether the entry is shown to the hook, and the rank
+/// of its identity among those the chain knows ([`ChainAdmit::rank`]), by which
+/// the scan keeps it ([`Kept`]), `None` for an identity it does not know
+/// (docs/adr/0225, D2, amendment of 2026-12-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryAdmitted {
     /// Whether the entry is shown to the hook.
@@ -1210,21 +1207,15 @@ impl Admits for AdmitsEvery {
     fn admits(
         self,
         _reader: &mut SceReader<'_>,
-        _set: &AdmissionSet,
         _site: ChainSite,
         _carrier: u64,
         _bytes: &[u8],
         _seen: &mut (),
-    ) -> Result<EntryAdmitted, RefusedEntry> {
-        Ok(EntryAdmitted {
+    ) -> EntryAdmitted {
+        EntryAdmitted {
             shown: true,
             rank: None,
-        })
-    }
-
-    #[inline(always)]
-    fn noted(self, _carrier: u64) -> Option<u32> {
-        None
+        }
     }
 }
 
@@ -1237,18 +1228,12 @@ impl Admits for &'static ChainAdmit {
     fn admits(
         self,
         reader: &mut SceReader<'_>,
-        set: &AdmissionSet,
         site: ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<EntryAdmitted, RefusedEntry> {
-        ChainAdmit::admit(self, reader, set, site, carrier, bytes, seen)
-    }
-
-    #[inline(always)]
-    fn noted(self, carrier: u64) -> Option<u32> {
-        ChainAdmit::noted(self, carrier)
+    ) -> EntryAdmitted {
+        ChainAdmit::admit(self, reader, site, carrier, bytes, seen)
     }
 }
 
@@ -1433,16 +1418,16 @@ impl RuleScan {
 /// What the chain admits is `admit`, a value beside the rule as the site is
 /// (docs/adr/0225, D3, amendment of 2026-12-17), so chains that admit
 /// differently by one rule share its table. An admission its document states
-/// (`&'static ChainAdmit`) judges each entry before a hook that reads as a participant
-/// ([`ChainHook::ADMITS`]) is shown it (docs/adr/0173 decision 5): an entry of
-/// an identity the chain does not know and marked mandatory, or a second entry
+/// (`&'static ChainAdmit`) judges each entry by the set `reader` carries
+/// (docs/adr/0229, D2) before the hook is shown it (docs/adr/0173 decision 5): an
+/// entry of an identity the chain does not know and marked mandatory, or a second entry
 /// of a known identity whose repeat it refuses, is the frame's refusal,
 /// `CodecError::ChainEntryRefused` recorded in the reader (docs/adr/0128), and
 /// is not counted; an entry of an identity it does not know and not marked
 /// mandatory is read past, carried and counted as the walk of the list yields
-/// it, and not shown. A hook that reads as an observer is shown every entry,
-/// and its instance calls no admission; nor does the instance of a chain whose
-/// document states none, whose admission is [`AdmitsEvery`].
+/// it, and not shown. A reader that observes carries no set, so its hook is
+/// shown every entry. The instance of a chain whose document states none, whose
+/// admission is [`AdmitsEvery`], calls no admission.
 ///
 /// What the rule decides is `RuleScan`'s, one copy for every instance: an
 /// instance is the loop of the entry's read, its carrier, the hook's show and
@@ -1454,8 +1439,8 @@ impl RuleScan {
 /// scanned by one instance whatever each site notes of it (docs/adr/0195).
 ///
 /// Each entry counted of an identity the admission knows is handed to `keep`
-/// by its rank, the rank the admission found as it judged the entry, or
-/// noted it for a hook that reads for an observer, which puts it in its slot
+/// by its rank, the rank the admission found as it judged the entry, or as it
+/// answered it to a reader that observes, which puts it in its slot
 /// and notes where the first entry of each kind a gate asks for stands
 /// ([`Kept`]): the view keeps entries and reads its gates on the chain by the
 /// one reading of each identity (docs/adr/0225, D2, amendment of 2026-12-17).
@@ -1494,29 +1479,10 @@ where
         let at = reader.mark();
         let entry = W::read_with(reader, &args, hook);
         let carrier = entry.carrier(rule.carrier);
-        // The admission is the participant's rule: a hook that reads for an
-        // observer is shown every entry (docs/adr/0173 decision 5). A
-        // participant's hook chooses the set of rules the chain is judged by
-        // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
-        let admitted = if <H as ChainHook<'f, W::Entry<'f>>>::ADMITS {
-            let set = <H as ChainHook<'f, W::Entry<'f>>>::admission(hook, site);
-            let bytes = reader.since(at);
-            match admit.admits(reader, set, site, carrier, bytes, &mut seen) {
-                Ok(admitted) => admitted,
-                Err(refused) => {
-                    <H as ChainHook<'f, W::Entry<'f>>>::refused(hook, site, refused);
-                    EntryAdmitted {
-                        shown: false,
-                        rank: None,
-                    }
-                }
-            }
-        } else {
-            EntryAdmitted {
-                shown: true,
-                rank: admit.noted(carrier),
-            }
-        };
+        // Judged by the set the reader carries, an observer's carrying none
+        // (docs/adr/0229, D2), before the hook is shown it.
+        let bytes = reader.since(at);
+        let admitted = admit.admits(reader, site, carrier, bytes, &mut seen);
         if admitted.shown {
             show_entry(reader, hook, site, &entry, at);
         }
@@ -1548,7 +1514,7 @@ where
 mod tests {
     use super::*;
     use crate::codec::NoKinds;
-    use crate::records::{Admitting, EntryRefused, SetBody};
+    use crate::records::{EntryRefused, SetBody};
     use crate::view::{ListView, ListWalk};
 
     /// An entry of one byte, and one more where its low bit is set; its high
@@ -1874,7 +1840,7 @@ mod tests {
     /// Admits an entry whose head is below `limit`, and keeps what it saw.
     struct Below {
         limit: u8,
-        seen: heapless::Vec<u8, 4>,
+        seen: heapless::Vec<u8, 8>,
     }
 
     impl<'f> ChainHook<'f, Entry> for Below {
@@ -2182,7 +2148,8 @@ mod tests {
         scan_admitting(rule, AdmitsEvery, bytes, hook)
     }
 
-    /// [`scan_by`], each entry judged by `admit`, handed beside the rule.
+    /// [`scan_by`], each entry judged by `admit`, handed beside the rule, and
+    /// the set a participant's reader carries where it names none.
     fn scan_admitting<A: Admits, H: for<'f> ChainHook<'f, Entry>>(
         rule: &'static ChainScanTable,
         admit: A,
@@ -2190,18 +2157,20 @@ mod tests {
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
         let mut r = SceReader::new(bytes);
-        let count = walk_chain_with::<Walk, _, _, 1>(
-            &mut r,
-            rule,
-            admit,
-            SITE,
-            hook,
-            scan(),
-            Kept::nothing(),
-            None,
-        )
-        .count;
+        let count = scan_through(&mut r, rule, admit, hook);
         (count, r.verdict(), r.remaining())
+    }
+
+    /// Scan the chain `r` stands at by the rule `rule` with `hook`, at
+    /// [`SITE`], each entry judged by `admit` and the set `r` carries.
+    fn scan_through<A: Admits, H: for<'f> ChainHook<'f, Entry>>(
+        r: &mut SceReader<'static>,
+        rule: &'static ChainScanTable,
+        admit: A,
+        hook: &mut H,
+    ) -> u32 {
+        walk_chain_with::<Walk, _, _, 1>(r, rule, admit, SITE, hook, scan(), Kept::nothing(), None)
+            .count
     }
 
     #[test]
@@ -2321,26 +2290,6 @@ mod tests {
         crate::table::Span::range(4, 1),
     );
 
-    /// Shown every entry, whatever the chain admits: it reads for an observer
-    /// of the traffic.
-    struct Observer {
-        seen: heapless::Vec<u8, 8>,
-    }
-
-    impl<'f> ChainHook<'f, Entry> for Observer {
-        const ADMITS: bool = false;
-
-        fn entry(
-            &mut self,
-            _site: ChainSite,
-            entry: &Entry,
-            _bytes: &'f [u8],
-        ) -> Result<(), EntryRefused> {
-            let _ = self.seen.push(entry.head);
-            Ok(())
-        }
-    }
-
     fn below_all() -> Below {
         Below {
             limit: 0xFF,
@@ -2390,7 +2339,7 @@ mod tests {
             (1, Err(CodecError::ChainEntryRefused), 0)
         );
         assert_eq!(hook.seen, [0x04]);
-        // A read with no hook reads as a participant too.
+        // A read with no hook is judged as one with a hook is.
         assert_eq!(
             scan_admitting(&FRAME_ANY, &ADMIT, &[0x1C], &mut ()),
             (0, Err(CodecError::ChainEntryRefused), 0)
@@ -2409,18 +2358,10 @@ mod tests {
 
     #[test]
     fn an_observer_is_shown_every_entry_whatever_the_chain_admits() {
-        let mut hook = Observer {
-            seen: heapless::Vec::new(),
-        };
-        assert_eq!(
-            scan_admitting(
-                &FRAME_ANY,
-                &ADMIT,
-                &[0x04, 0x1C, 0x0C, 0x08, 0x08],
-                &mut hook
-            ),
-            (5, Ok(()), 0)
-        );
+        let mut hook = below_all();
+        let mut r = SceReader::new(&[0x04, 0x1C, 0x0C, 0x08, 0x08]).observing();
+        let count = scan_through(&mut r, &FRAME_ANY, &ADMIT, &mut hook);
+        assert_eq!((count, r.verdict(), r.remaining()), (5, Ok(()), 0));
         assert_eq!(hook.seen, [0x04, 0x1C, 0x0C, 0x08, 0x08]);
     }
 
@@ -2673,12 +2614,20 @@ mod tests {
         hook: &mut H,
         slot_of: &[u8],
     ) -> (u32, Result<(), CodecError>, KeptAndNoted) {
+        keeping_through(SceReader::new(bytes), hook, slot_of)
+    }
+
+    /// [`scan_keeping`] of the chain `r` stands at, by the set it carries.
+    fn keeping_through<H: for<'f> ChainHook<'f, Entry>>(
+        mut r: SceReader<'static>,
+        hook: &mut H,
+        slot_of: &[u8],
+    ) -> (u32, Result<(), CodecError>, KeptAndNoted) {
         let mut keeps = KeptAndNoted {
             slots: [Maybe::none(), Maybe::none()],
             first: None,
             kinds: [None; 2],
         };
-        let mut r = SceReader::new(bytes);
         let mut keep_first = KeepFirst::new(&mut keeps.first);
         let count = walk_chain_with::<Walk, _, _, 1>(
             &mut r,
@@ -2779,24 +2728,22 @@ mod tests {
         assert_eq!(keeps.kinds, [None, Some(1)]);
     }
 
-    /// A view whose hook reads for an observer keeps and notes the entries of
-    /// the identities its admission knows as a participant's does, by the rank
+    /// A view read for an observer keeps and notes the entries of the
+    /// identities its admission knows as a participant's read does, by the rank
     /// its admission reads and judging nothing: every entry is shown, a repeat
     /// the participant would refuse among them, and the last of it is kept.
     ///
-    /// Turns red where `walk_chain_with` keeps or notes nothing for a hook
-    /// that reads for an observer (`Admits::noted`).
+    /// Turns red where `ChainAdmit::admit` answers no rank to a reader that
+    /// carries no set.
     #[test]
     fn a_view_read_for_an_observer_keeps_and_notes_what_a_participants_does() {
-        let mut observer = Observer {
-            seen: heapless::Vec::new(),
-        };
-        let frame = &[0x08, 0x24, 0x1C, 0x0C, 0x09, 0x02];
-        let (count, verdict, keeps) = scan_keeping(frame, &mut observer, &KEPT_ONE_TWO);
+        let mut shown = below_all();
+        let observer = SceReader::new(&[0x08, 0x24, 0x1C, 0x0C, 0x09, 0x02]).observing();
+        let (count, verdict, keeps) = keeping_through(observer, &mut shown, &KEPT_ONE_TWO);
         assert_eq!((count, verdict), (5, Ok(())));
         assert_eq!(kept_heads(&keeps.slots), [Some(0x24), Some(0x09)]);
         assert_eq!(keeps.kinds, [None, Some(0)]);
-        assert_eq!(observer.seen, [0x08, 0x24, 0x1C, 0x0C, 0x09]);
+        assert_eq!(shown.seen, [0x08, 0x24, 0x1C, 0x0C, 0x09]);
     }
 
     /// The identity a view keeps by is the whole one its admission reads, its
@@ -3298,20 +3245,21 @@ mod tests {
     type Judged = (
         u32,
         Result<(), CodecError>,
-        heapless::Vec<u8, 4>,
+        heapless::Vec<u8, 8>,
         Option<RefusedEntry>,
     );
 
     /// Scan `bytes` by [`FRAME_ANY`] and [`RULED`] under `set`: the count, the verdict,
     /// the heads shown and the entry refused.
     fn scan_under(set: &'static AdmissionSet, bytes: &'static [u8]) -> Judged {
-        let mut hook = Admitting::new(set, below_all());
-        let (count, verdict, _) = scan_admitting(&FRAME_ANY, &RULED, bytes, &mut hook);
-        let refusal = hook.refusal().map(|(site, refused)| {
+        let mut hook = below_all();
+        let mut r = SceReader::new(bytes).admitting(set);
+        let count = scan_through(&mut r, &FRAME_ANY, &RULED, &mut hook);
+        let refusal = r.refused().map(|(site, refused)| {
             assert_eq!(site, SITE);
             refused
         });
-        (count, verdict, hook.into_hook().seen, refusal)
+        (count, r.verdict(), hook.seen, refusal)
     }
 
     fn refused(identity: u64, mandatory: bool, why: Refusal) -> Option<RefusedEntry> {
@@ -3325,7 +3273,7 @@ mod tests {
     #[test]
     fn the_document_set_reads_as_the_admission_read_before_any_set() {
         assert_eq!(AdmissionSet::default(), AdmissionSet::DOCUMENT);
-        // A hook that chooses no set is judged by the document's: the
+        // A reader that names no set carries the document's: the
         // reserved encoding read, an unknown mandatory entry refused.
         assert_eq!(
             scan_admitting(&FRAME_ANY, &RULED, &[RESERVED | 0x08], &mut ()),
@@ -3582,63 +3530,115 @@ mod tests {
         assert_ne!(EMPTY_BODY, ELSEWHERE);
     }
 
-    /// Counts the refusals it is handed.
-    struct RefusalTally {
-        refusals: u32,
-    }
-
-    impl<'f> ChainHook<'f, Entry> for RefusalTally {
-        fn entry(
-            &mut self,
-            _site: ChainSite,
-            _entry: &Entry,
-            _bytes: &'f [u8],
-        ) -> Result<(), EntryRefused> {
-            Ok(())
-        }
-
-        fn admission(&self, _site: ChainSite) -> &'static AdmissionSet {
-            &STRICT
-        }
-
-        fn refused(&mut self, site: ChainSite, _refused: RefusedEntry) {
-            assert_eq!(site, SITE);
-            self.refusals += 1;
-        }
-    }
-
     #[test]
-    fn the_first_entry_refused_is_the_frames_and_the_only_one_a_hook_is_handed() {
+    fn the_first_entry_refused_is_the_frames() {
         // Both entries offend; the scan stops at the first.
-        let mut hook = RefusalTally { refusals: 0 };
         assert_eq!(
-            scan_admitting(&FRAME_ANY, &RULED, &[0x1C, RESERVED | 0x08], &mut hook),
-            (0, Err(CodecError::ChainEntryRefused), 0)
+            scan_under(&STRICT, &[0x1C, RESERVED | 0x08]),
+            (
+                0,
+                Err(CodecError::ChainEntryRefused),
+                heapless::Vec::new(),
+                refused(7, true, Refusal::UnknownMandatory)
+            )
         );
-        assert_eq!(hook.refusals, 1);
-        let (_, _, _, first) = scan_under(&STRICT, &[0x1C, RESERVED | 0x08]);
-        assert_eq!(first, refused(7, true, Refusal::UnknownMandatory));
     }
 
+    /// An observer's reader carries no set, so nothing is judged: an unknown
+    /// mandatory entry, the reserved value and a body its codec refuses are
+    /// each read and shown, and no entry is refused (docs/adr/0229, D2).
+    ///
+    /// Turns red where `ChainAdmit::admit` judges an entry of a reader that
+    /// carries no set.
     #[test]
     fn an_observer_is_judged_by_no_set() {
-        let mut hook = Admitting::new(
-            &STRICT,
-            Observer {
-                seen: heapless::Vec::new(),
-            },
-        );
+        let mut hook = below_all();
+        let mut r = SceReader::new(&[0x1C, RESERVED | 0x08, 0x05, 0x03])
+            .admitting(&STRICT)
+            .observing();
+        let count = scan_through(&mut r, &FRAME_ANY, &RULED, &mut hook);
+        assert_eq!((count, r.verdict(), r.remaining()), (3, Ok(()), 0));
+        assert_eq!(r.refused(), None);
+        assert_eq!(hook.seen, [0x1C, 0x68, 0x05]);
+    }
+
+    /// A chain in a part of a frame a length names is judged by the set the
+    /// frame's reader carries, and the entry it refuses is the frame's, with
+    /// the chain it is of, where no refusal came before it (docs/adr/0229, D2).
+    ///
+    /// Turns red where `SceReader::begin_within` begins the part by another set
+    /// than the reader's, where `SceReader::end_within` drops the entry the part
+    /// refused, or where `SceReader::refuse_entry` records one on a failed frame.
+    #[test]
+    fn a_part_of_a_frame_is_judged_by_the_frames_set_and_hands_its_refusal_back() {
+        let scan_part = |r: &mut SceReader<'static>, n: u8| {
+            r.within(n, |part| {
+                scan_through(part, &FRAME_ANY, &RULED, &mut below_all())
+            })
+        };
+        // The unknown mandatory entry the document's set refuses.
+        let mut r = SceReader::new(&[0x08, 0x1C, 0x08]);
+        assert_eq!(scan_part(&mut r, 2), 1);
+        assert_eq!(r.verdict(), Err(CodecError::ChainEntryRefused));
         assert_eq!(
-            scan_admitting(
-                &FRAME_ANY,
-                &RULED,
-                &[0x1C, RESERVED | 0x08, 0x05, 0x03],
-                &mut hook
-            ),
-            (3, Ok(()), 0)
+            r.refused(),
+            refused(7, true, Refusal::UnknownMandatory).map(|entry| (SITE, entry))
         );
-        assert_eq!(hook.refusal(), None);
-        assert_eq!(hook.hook().seen, [0x1C, 0x68, 0x05]);
+        // The frame's set is the part's.
+        let mut r = SceReader::new(&[0x08, 0x1C, 0x08]).admitting(&READ_PAST);
+        assert_eq!(scan_part(&mut r, 2), 2);
+        assert_eq!((r.verdict(), r.refused()), (Ok(()), None));
+        assert_eq!(r.remaining(), 1);
+        // A part of an observer's frame is an observer's.
+        let mut r = SceReader::new(&[RESERVED | 0x08, 0x1C]).observing();
+        assert_eq!(scan_part(&mut r, 2), 2);
+        assert_eq!((r.verdict(), r.refused()), (Ok(()), None));
+        // A frame that failed before keeps its refusal, and no entry is it.
+        let mut r = SceReader::new(&[0x1C]);
+        r.fail(CodecError::TooManyElements);
+        assert_eq!(scan_part(&mut r, 1), 0);
+        assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
+        assert_eq!(r.refused(), None);
+        // A part that fails otherwise after no entry was refused hands none.
+        let mut r = SceReader::new(&[0x08, 0x05]);
+        assert_eq!(scan_part(&mut r, 2), 1);
+        assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
+        assert_eq!(r.refused(), None);
+    }
+
+    /// A cursor answers the entry the last frame read from it was refused for,
+    /// and every frame read from it is read by the set it carries
+    /// (docs/adr/0229, D2).
+    ///
+    /// Turns red where `SceCursor::begin_frame` begins the frame by another set
+    /// than the cursor's, or `SceCursor::end_frame` keeps the entry of an
+    /// earlier frame or drops this one's.
+    #[test]
+    fn a_cursor_answers_the_entry_its_last_frame_was_refused_for() {
+        let read = |cursor: &mut crate::codec::SceCursor<'static>| {
+            cursor.read_frame(|r| {
+                r.within(1u8, |entry| {
+                    scan_through(entry, &FRAME_ANY, &RULED, &mut below_all())
+                })
+            })
+        };
+        let mut cursor = crate::codec::SceCursor::new(&[0x08, 0x1C]);
+        assert_eq!(cursor.admission(), Some(&AdmissionSet::DOCUMENT));
+        assert_eq!(read(&mut cursor), Ok(1));
+        assert_eq!(cursor.refused(), None);
+        assert_eq!(read(&mut cursor), Err(CodecError::ChainEntryRefused));
+        assert_eq!(
+            cursor.refused(),
+            refused(7, true, Refusal::UnknownMandatory).map(|entry| (SITE, entry))
+        );
+        // The refused frame is read again from where it starts, by a set that
+        // reads the entry past; the entry refused before is no longer answered.
+        let mut cursor = cursor.admitting(&READ_PAST);
+        assert_eq!(read(&mut cursor), Ok(1));
+        assert_eq!((cursor.remaining(), cursor.refused()), (0, None));
+        // A frame short of its bytes refuses no entry.
+        assert_eq!(read(&mut cursor), Err(CodecError::NeedMoreBytes));
+        assert_eq!(cursor.refused(), None);
     }
 
     #[test]

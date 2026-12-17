@@ -892,8 +892,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {{ layout_table.layout(struct_name ~ "Parts", parts_table_layout, document_digest) }}
 {% endif %}
 {% if admission_set_items is defined %}
-{# docs/adr/0199, D1: the admission sets the document names, which a hook
-   hands a read of a chain that states its admission. #}
+{# docs/adr/0199, D1: the admission sets the document names, which a reader
+   names on the cursor of a read whose chains state their admission. #}
 
 {{ admission_set_items }}
 {% endif %}

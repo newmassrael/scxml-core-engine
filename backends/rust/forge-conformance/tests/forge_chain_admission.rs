@@ -16,11 +16,13 @@
 //! of the page; each frame is read here four ways and held to it:
 //!
 //! - the eager decode, an observer's read, reads every frame whole;
-//! - a view read with a hook that reads as a participant (`ADMITS` true) is
-//!   shown the entries the corpus says, and refuses the frame where it says;
-//! - a view read with no hook reads as a participant too;
-//! - a view read with a hook that reads as an observer (`ADMITS` false) is
-//!   shown every entry and reads every frame whole.
+//! - a view read with a hook, from a cursor that names no set, is a
+//!   participant's: the hook is shown the entries the corpus says, and the
+//!   frame refused where it says;
+//! - a view read with no hook is judged alike;
+//! - a view read from a cursor that observes (`SceCursor::observing`,
+//!   docs/adr/0229, D2) shows its hook every entry and reads every frame
+//!   whole.
 //!
 //! The view keeps the last entry of 0x1 in `ext_one` and the entry of 0x2 in
 //! `ext_two` (`<sce:known keep>`, docs/adr/0180, D6), from the one scan of
@@ -46,36 +48,13 @@ const EXTENSIONS: ChainSite = ChainSite {
     field: "extensions",
 };
 
-/// The header of each entry it is shown, at the chain it is shown at, as a
-/// participant of the traffic.
+/// The header of each entry it is shown, at the chain it is shown at.
 #[derive(Default)]
-struct Participant {
+struct Shown {
     shown: Vec<u8>,
 }
 
-impl<'f> ChainHook<'f, CodecChainAdmitEntryView> for Participant {
-    fn entry(
-        &mut self,
-        site: ChainSite,
-        entry: &CodecChainAdmitEntryView,
-        _bytes: &'f [u8],
-    ) -> Result<(), EntryRefused> {
-        assert_eq!(site, EXTENSIONS);
-        self.shown.push(entry.header);
-        Ok(())
-    }
-}
-
-/// The header of each entry it is shown, as an observer of the traffic, which
-/// is shown every entry whatever the chain admits.
-#[derive(Default)]
-struct Observer {
-    shown: Vec<u8>,
-}
-
-impl<'f> ChainHook<'f, CodecChainAdmitEntryView> for Observer {
-    const ADMITS: bool = false;
-
+impl<'f> ChainHook<'f, CodecChainAdmitEntryView> for Shown {
     fn entry(
         &mut self,
         site: ChainSite,
@@ -206,7 +185,7 @@ fn an_observers_eager_decode_reads_every_frame_whole() {
 #[test]
 fn a_participant_is_shown_what_the_chain_admits_and_refuses_what_it_does_not() {
     for case in cases() {
-        let mut hook = Participant::default();
+        let mut hook = Shown::default();
         let mut view = CodecChainAdmitView::default();
         let mut cursor = SceCursor::new(&case.frame);
         let verdict = CodecChainAdmitView::decode_with(&mut cursor, &mut view, &mut hook);
@@ -238,7 +217,7 @@ fn a_participant_is_shown_what_the_chain_admits_and_refuses_what_it_does_not() {
 fn a_participants_read_keeps_the_last_entry_of_each_kept_identity() {
     let mut kept_both = false;
     for case in cases().into_iter().filter(|case| case.refused.is_none()) {
-        let mut hook = Participant::default();
+        let mut hook = Shown::default();
         let mut view = CodecChainAdmitView::default();
         let mut cursor = SceCursor::new(&case.frame);
         assert_eq!(
@@ -261,9 +240,9 @@ fn a_participants_read_keeps_the_last_entry_of_each_kept_identity() {
 #[test]
 fn an_observers_read_keeps_the_last_entry_of_each_kept_identity_of_every_frame() {
     for case in cases() {
-        let mut hook = Observer::default();
+        let mut hook = Shown::default();
         let mut view = CodecChainAdmitView::default();
-        let mut cursor = SceCursor::new(&case.frame);
+        let mut cursor = SceCursor::new(&case.frame).observing();
         assert_eq!(
             CodecChainAdmitView::decode_with(&mut cursor, &mut view, &mut hook),
             Ok(()),
@@ -290,9 +269,9 @@ fn a_read_with_no_hook_reads_as_a_participant() {
 #[test]
 fn an_observer_is_shown_every_entry_and_reads_every_frame_whole() {
     for case in cases() {
-        let mut hook = Observer::default();
+        let mut hook = Shown::default();
         let mut view = CodecChainAdmitView::default();
-        let mut cursor = SceCursor::new(&case.frame);
+        let mut cursor = SceCursor::new(&case.frame).observing();
         assert_eq!(
             CodecChainAdmitView::decode_with(&mut cursor, &mut view, &mut hook),
             Ok(()),

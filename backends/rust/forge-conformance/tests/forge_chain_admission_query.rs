@@ -53,35 +53,13 @@ use serde_json::Value;
 /// The chain the entries belong to, by its generated name.
 const EXTS: ChainSite = query::CODEC_ADMISSION_QUERY_EXTS_SITE;
 
-/// The header of each entry it is shown, as a participant of the traffic.
+/// The header of each entry it is shown.
 #[derive(Default)]
-struct Participant {
+struct Shown {
     shown: Vec<u8>,
 }
 
-impl<'f> ChainHook<'f, CodecZenohValueEntryView<'f>> for Participant {
-    fn entry(
-        &mut self,
-        site: ChainSite,
-        entry: &CodecZenohValueEntryView<'f>,
-        _bytes: &'f [u8],
-    ) -> Result<(), EntryRefused> {
-        assert_eq!(site, EXTS);
-        self.shown.push(entry.header);
-        Ok(())
-    }
-}
-
-/// The header of each entry it is shown, as an observer of the traffic, which
-/// is shown every entry whatever the chain admits.
-#[derive(Default)]
-struct Observer {
-    shown: Vec<u8>,
-}
-
-impl<'f> ChainHook<'f, CodecZenohValueEntryView<'f>> for Observer {
-    const ADMITS: bool = false;
-
+impl<'f> ChainHook<'f, CodecZenohValueEntryView<'f>> for Shown {
     fn entry(
         &mut self,
         site: ChainSite,
@@ -139,8 +117,8 @@ fn cases() -> Vec<Case> {
         .clone();
     rows.iter()
         .map(|row| {
-            // What the document's own rule answers: the set a read whose hook
-            // chooses none is judged by.
+            // What the document's own rule answers: the set a read whose reader
+            // names none is judged by.
             let document = &row["admission"]["document"];
             Case {
                 frame: row["encoded"]
@@ -214,7 +192,7 @@ fn an_observers_eager_decode_reads_every_frame_whole() {
 fn a_participant_is_shown_what_the_chain_admits_and_keeps_the_entries_it_names() {
     let mut kept_both = false;
     for case in cases() {
-        let mut hook = Participant::default();
+        let mut hook = Shown::default();
         let mut view = CodecAdmissionQueryView::default();
         let mut cursor = SceCursor::new(&case.frame);
         let verdict = CodecAdmissionQueryView::decode_with(&mut cursor, &mut view, &mut hook);
@@ -253,9 +231,9 @@ fn a_read_with_no_hook_reads_as_a_participant() {
 #[test]
 fn an_observer_is_shown_every_entry_and_keeps_the_last_of_each_kept_identity() {
     for case in cases() {
-        let mut hook = Observer::default();
+        let mut hook = Shown::default();
         let mut view = CodecAdmissionQueryView::default();
-        let mut cursor = SceCursor::new(&case.frame);
+        let mut cursor = SceCursor::new(&case.frame).observing();
         assert_eq!(
             CodecAdmissionQueryView::decode_with(&mut cursor, &mut view, &mut hook),
             Ok(()),

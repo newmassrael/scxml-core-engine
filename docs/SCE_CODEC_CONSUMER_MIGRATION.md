@@ -8409,3 +8409,27 @@ otherwise; where a chain's rule is printed and what its scan is handed change.
   document at a time writes `compile_rust_shared_bodies` of the `GeneratedOutput::shared` it collects.
 - **The digest in the name of a shared rule moves,** since the admission is no part of it. No code but the generated
   names one.
+
+## A Rust read's admission is its cursor's, and a hook answers only the entries it is shown (ADR 0229, D2, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no frame is judged
+otherwise; where a reader says what it admits, and where it reads what was refused, change.
+
+- **`ChainHook` is `entry` alone.** `ADMITS`, `admission` and `refused` are gone; an impl deletes them.
+- **A hook whose `ADMITS` was `false`** is read with from `SceCursor::new(frame).observing()`. Its entries are shown
+  as before, and a read with no hook may observe too.
+- **`Admitting::new(&ADMISSION_STRICT, hook)` is gone.** The reader writes
+  `let mut cursor = SceCursor::new(frame).admitting(&ADMISSION_STRICT);`, reads with `&mut hook` itself, and asks
+  `cursor.refused()`, `Option<(ChainSite, RefusedEntry)>`, where it asked `Admitting::refusal`. The answer is that of
+  the last frame the cursor read, `None` where it read it whole.
+- **A hook that implemented `admission`** names the set it answered on the cursor. One that answered a set per chain
+  has no such place: one set judges a read. It writes the one `AdmissionSet` whose rules its sets shared, or reads the
+  frames of each set from a cursor of its own.
+- **A hook that implemented `refused`** reads `cursor.refused()` after the read that answered
+  `CodecError::ChainEntryRefused`. A refusal of the hook's own, `EntryRefused`, is the same verdict and leaves
+  `refused()` `None`.
+- **`Records` and `SceReader` gain `admitting`, `observing` and `refused`,** as the cursor: a run of records read by
+  hand is judged by the set its `Records` names.
+- **`TableHook` is `entry` alone,** and a generated `{Codec}Hook` declares `show_table_entry` alone; both are
+  generated or the runtime's own. `Admits::admits` and `ChainAdmit::admit` take the reader in place of the hook and
+  answer an `EntryAdmitted`; `Admits::noted` is gone.

@@ -455,8 +455,8 @@ pub enum Form {
     /// read while the rule `scan` says another follows, each shown to the
     /// read's hook and kept as `held` says (docs/adr/0180, D4). Where the
     /// document states what the chain admits, a view's read judges each entry
-    /// by `admit` before a hook that reads as a participant is shown it; the
-    /// eager read of an owned value reads what the peer sent, as an observer
+    /// by `admit` and the set its reader carries before the hook is shown it
+    /// (docs/adr/0229, D2); the eager read of an owned value reads what the peer sent, as an observer
     /// does (docs/adr/0173 decision 5). The rule's carrier is the
     /// row of `entry`'s table whose number its ranges are bits of. A chain a
     /// table states carries nothing from one entry to the next and hands its
