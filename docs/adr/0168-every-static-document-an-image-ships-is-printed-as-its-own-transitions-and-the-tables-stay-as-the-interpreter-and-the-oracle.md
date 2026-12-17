@@ -939,6 +939,105 @@ effects be inlined into that `match`. The records already decide both, and nothi
   of a turn. A document with an eventless transition is read beside it as the control. The C11 backend prints the same
   class as one `switch` (section "C11, as built"), and no backend changes.
 
+### The delayed sends of a compiled machine as slots, and `In()` (2026-12-17)
+
+A downstream consumer asked for two things of stage 2's timed machines: a `<send delayexpr>` over words its host
+writes (two `uint64` instants, stored with no event and no timer call), and the machine's earliest pending send as one
+value with one entry that fires what has passed, in place of a scheduler. Every send of its document waits in one state
+and is cancelled as that state is exited, so the instant that comes due next is a function of the state and its data,
+and the queue stage 2 gives the run (`CompiledClock`, over the policy's own `Scheduler`) holds more than such a
+document can use: an identifier for each entry, an event for each, the machinery of a removal by identifier. It also
+asked whether the class admits `In()`.
+
+**What the class admits today**, judged by `EffectPlan::of` over documents of these shapes, each a timer armed as its
+state is entered, armed again by a transition on its own event, and cancelled as the state is exited
+(`sce-build/tests/the_compiled_class_judges_the_timers_a_chart_keeps.rs`):
+
+| shape of the `delayexpr` | verdict | why |
+|---|---|---|
+| `saturatingSub(lease, saturatingSub(_x.now_ms, heard)) + 'ms'`, the lease an input of a declared range | admitted | every value is a time: the range is the lease's (ADR 0172, D1a), up to 9,223,372,036,854,775 ms |
+| the same, the lease a `uint64` of no declared range, or of one past that bound | refused, `Content` | a value past 2^63 - 1 microseconds is no time |
+| `(saturatingSub(lease, ...) + 1) + 'ms'`, the lease an input of a declared range: a lease that expires strictly after it | refused, `Content` | a defect, below |
+| two such timers in one state, or one armed by a compound parent and ended by each child under the opposite guard | as their delays are | nothing in the class is about how many timers a state holds or where they are armed |
+| a `uint32` variable, or an input of a declared range, joined to its unit | admitted | every value of the type, or of the range, is a time |
+| a `uint64` variable the machine or its host writes | refused, `Content` | its type holds values that are no time, and a variable declares no range |
+| `(heard - armed) + 'ms'`, two `uint64` words, behind `heard !== armed` or behind `heard > armed` | refused, `Content` | the difference is judged by the types of what it reads and the conditions of its own expression (ADR 0133, D1), so a guard of the transition proves nothing in its content, and the analysis relates no two words: not under the second guard, and not under `heard > armed ? heard - armed : 0` |
+| `saturatingSub(heard, armed) + 'ms'` | refused, `Content` | it cannot fail, and its range is `uint64`'s |
+| `(lease + 1) + 'ms'` over a `uint64` variable | refused, `Content` | the sum can pass its type, and its values the largest delay |
+| an `<sce:action>` with an `<sce:arg>`, in the content beside the timer | refused, `Content` | an action of the class hands its host no argument (stage 2, step 1) |
+
+So the words a host writes are declared as inputs (ADR 0172), the length of a lease as one of a declared range, and the
+delay as what is left of it. The difference of two words is not the shape to write: nothing in a document can say which
+is the later, and the form that holds both in their types is the saturating one.
+
+**The defect.** The rule that judges an operation reads the expression after the target's names have replaced the
+author's, and looked an input's declared range up by the author's. So an operation over a ranged input was judged at the
+whole range of its type, and `lease + 1` kept its check, though the delay around it was read at the declared range and
+proven. ADR 0172's D1a gives one range to both readings; the lookup is repaired, and the strict lease is of the class
+where its declared range ends one millisecond below the bound.
+
+**The slots.** The pending sends of a document of the class are allocated when it is generated, as a compiler allocates
+registers (Chaitin et al., "Register Allocation via Coloring", Computer Languages 1981):
+
+- **What is allocated** is a send's name: its id, written or given by the parser, and its event. Two `<send>` elements
+  of one id and one event are one name, armed at two places.
+- **Where it waits** is a forward analysis over the plan of rows: for each atomic state, the names that may be waiting
+  when the machine rests in it, from the entry into the initial configuration and through every candidate of every cell,
+  the exits, the content and the entries of its effect in Appendix D's order. A send adds its name, a `<cancel>` takes
+  every name of its id away, and the branches of an `<if>` are joined. An event being taken takes no name away: a host
+  may tell a machine any event of it, the one its timer sends among them, while the timer still waits.
+- **Who shares** is the interference graph: two names that may wait together at any point have two slots, and any other
+  two may have one. A `<cancel>` empties the slots of its id wherever it stands, so every name of its id interferes with
+  each name of another that may be waiting where it runs. The names are coloured in the order the document arms them,
+  each with the lowest slot its neighbours leave.
+- **What the machine holds** is, for each slot, one instant, whether it is armed, and its rank in arming order: no
+  queue, no heap, no identifier and no event. A `<send>` is one store into a slot the generator names, a `<cancel>` one
+  flag cleared, and the event a slot fires is a function the generator prints of the slot and the active atomic state.
+  Two names of one slot never wait in one state, so the function is one.
+- **What the host sees** is ADR 0172's D5 unchanged: `next_ready_at`, the earliest instant of the armed slots or none,
+  with the readings in microseconds and milliseconds made of it, and `tick` (`tick_in` of a machine lent its host),
+  which opens one turn, one reading of the clock and one sample of the inputs, and takes every send whose instant has
+  passed, earliest first and at equal instants in arming order, one at a time through the door and the selection, within
+  the engine's budget of events due at the reading itself. §scxml-6.2 and §scxml-6.3 are the engine's, and the
+  comparison of the two forms is the oracle.
+
+**What keeps the runtime's scheduler.** The choice is the document's and not a send's: the entries of one machine have
+one arming order, and a machine that kept both would link both. A timed document keeps the scheduler, and its printed
+machine says which of these is why:
+
+- a name that may be armed while it is already waiting. An id is not a slot: the second `<send>` is a second entry and
+  both fire (ADR 0132), which one slot would lose. A transition on a timer's own event that arms the timer again is this
+  case, since a host may have told the event with the timer still waiting. Written with a `<cancel>` of the id before
+  the `<send>`, it is not: on the timer's own path the `<cancel>` finds nothing, and on the host's it is what the author
+  means, one timer. It is the one line a document adds to have its sends in slots;
+- a `<cancel sendidexpr>`, or a `<send idlocation>`, whose id is known only as it runs;
+- a document that invokes, whose delayed events are queued with the metadata their send armed them with and handed to
+  its children, and a document with a `<parallel>` or a `<history>`, whose configuration the analysis does not walk.
+
+A send to another target, a delayed one to `#_internal` and one that carries data are refused by the class already
+(`Content`), so their document is `Engine` over its tables, which keeps its scheduler.
+
+**`In()` is a constant of each printed walk.** With no `<parallel>` and no `<history>`, the configuration is the active
+atomic state and its ancestors, and the printed body already chooses its rows by that state:
+
+- **a guard** is asked only while a selection runs, for an event a host told, for an internal one or for none, and each
+  selection of a macrostep is made in the configuration its state names. So `In('s')` is true where `s` is the state of
+  the arm or one of its ancestors, and false elsewhere. A guard whose value that decides is decided when the document is
+  generated: a candidate that can never hold is not printed, and one that always holds ends the candidates of its cell.
+  Any other is printed once for each answer its arms give, with the constants in place of the question;
+- **content** runs in a configuration as fixed: the entry of a state, its initial content and its `<donedata>` with the
+  state and its ancestors active and nothing below it yet; the exit of a state with the same, its descendants having
+  left; the content of a transition with a target with the transition's domain and its ancestors; and that of a
+  transition with none in the atomic state it is taken in, so it is printed once for each answer that state gives.
+
+It holds during a macrostep as between two, and the run is handed to no guard. `In()` in a document with a
+`<parallel>` or a `<history>` stays refused (`InPredicate`), where a state names no configuration, and so does one in a
+document that invokes, whose arguments are read at the end of a macrostep in whichever state it left.
+
+**Backends.** Both are built for the Rust compiled form. The C11 form of a timed document is the walk over the tables'
+own structure and keeps its scheduler, and its walk does not fold `In()`: such a document is outside the C11 compiled
+class, by name.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain
