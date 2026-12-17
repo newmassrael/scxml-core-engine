@@ -537,14 +537,6 @@ impl CodecTlvEntryWire {
 /// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
 pub trait CodecTlvEntryHook<'f> {
-    /// Whether the `ChainHook` of the type of `entry`, an entry the view's table
-    /// reads, judges the entries of a chain by what it admits; `None` for an entry
-    /// of a type no chain the read reaches holds.
-    #[doc(hidden)]
-    fn table_admits(&self, _entry: &'static ::sce_forge_runtime::table::TableKey) -> Option<bool> {
-        None
-    }
-
     /// Show `entry`, an entry of the chain `site` the view's table read, to the
     /// `ChainHook` of its type; `None` for an entry of a type no chain the read
     /// reaches holds.
@@ -557,47 +549,17 @@ pub trait CodecTlvEntryHook<'f> {
     ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
         None
     }
-
-    /// The set of rules the `ChainHook` of the type of `entry` judges the entries
-    /// of the chain `site` by (docs/adr/0199, D1); `None` for an entry of a type no
-    /// chain the read reaches holds.
-    #[doc(hidden)]
-    fn table_admission(
-        &self,
-        _entry: &'static ::sce_forge_runtime::table::TableKey,
-        _site: ::sce_forge_runtime::codec::ChainSite,
-    ) -> Option<&'static ::sce_forge_runtime::codec::AdmissionSet> {
-        None
-    }
-
-    /// Hand `refused`, the entry of the chain `site` its admission refused, to the
-    /// `ChainHook` of the type of `entry` (docs/adr/0199, D5); false for an entry of
-    /// a type no chain the read reaches holds.
-    #[doc(hidden)]
-    fn table_refused(
-        &mut self,
-        _entry: &'static ::sce_forge_runtime::table::TableKey,
-        _site: ::sce_forge_runtime::codec::ChainSite,
-        _refused: ::sce_forge_runtime::codec::RefusedEntry,
-    ) -> bool {
-        false
-    }
 }
 
 impl<'f, H: ?Sized> CodecTlvEntryHook<'f> for H {}
 
 /// A `CodecTlvEntryHook` as the hook the table of `CodecTlvEntryView` shows each chain entry to
 /// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
-/// printed read shows it, and judged by what its chain admits where that hook reads
-/// as a participant.
+/// printed read shows it.
 #[allow(dead_code)]
 pub struct CodecTlvEntryTableHook<'h, H: ?Sized>(pub &'h mut H);
 
 impl<'f, H: ?Sized + CodecTlvEntryHook<'f>> ::sce_forge_runtime::table::TableHook<'f> for CodecTlvEntryTableHook<'_, H> {
-    fn admits(&self, entry: &'static ::sce_forge_runtime::table::TableKey) -> bool {
-        <H as CodecTlvEntryHook<'f>>::table_admits(self.0, entry).unwrap_or(true)
-    }
-
     fn entry(
         &mut self,
         site: ::sce_forge_runtime::codec::ChainSite,
@@ -605,24 +567,6 @@ impl<'f, H: ?Sized + CodecTlvEntryHook<'f>> ::sce_forge_runtime::table::TableHoo
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecTlvEntryHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
-    }
-
-    fn admission(
-        &self,
-        entry: &'static ::sce_forge_runtime::table::TableKey,
-        site: ::sce_forge_runtime::codec::ChainSite,
-    ) -> &'static ::sce_forge_runtime::codec::AdmissionSet {
-        <H as CodecTlvEntryHook<'f>>::table_admission(self.0, entry, site)
-            .unwrap_or(&::sce_forge_runtime::codec::AdmissionSet::DOCUMENT)
-    }
-
-    fn refused(
-        &mut self,
-        entry: &'static ::sce_forge_runtime::table::TableKey,
-        site: ::sce_forge_runtime::codec::ChainSite,
-        refused: ::sce_forge_runtime::codec::RefusedEntry,
-    ) {
-        <H as CodecTlvEntryHook<'f>>::table_refused(self.0, entry, site, refused);
     }
 }
 
