@@ -69,8 +69,14 @@
 # image links did not move after: what moved out of engine/microstep.c then
 # went to units no image of the row walk links, which
 # sce-build/tests/a_c11_image_links_no_engine_procedure_its_machine_never_calls.rs
-# derives from the sources and holds to these lines. The five machines'
-# ENGINE_CODE is unmeasured, since that move changed microstep.c's bytes.
+# derives from the sources and holds to these lines.
+#
+# PINNED 2026-12-17: every figure of the five machines, of the engine and of
+# lent_map_any_above, as the hosted C11 MCU job measured them at 0060d8926d7
+# (CI run 50072687473, with the compiler MEASURED_WITH names). They are the
+# first figures of objects that do not hold their engine (docs/adr/0224), so
+# none is compared with what the same machine weighed when it carried one.
+# codec_cbor_map, the one unit measured before, weighed what it was pinned to.
 
 # The toolchain the figures are measured with, as `arm-none-eabi-gcc --version`
 # prints its first line: Arm's build of the release the install script pins,
@@ -89,49 +95,47 @@ MEASURED_WITH='arm-none-eabi-gcc (Arm GNU Toolchain 13.2.rel1 (Build arm-13.7)) 
 # one instantiation the Rust lane's budget is tuned to catch.
 TOLERANCE_BYTES=64
 
-# Unmeasured: the five machines' objects no longer hold their engine
-# (docs/adr/0224), which was written where no ARM compiler could run, and the
-# engine is a figure of its own. The gate's first run reports these and fails
-# as unmeasured until a commit pins them here and says what was measured.
-SHARED_ENGINE_TEXT=
-SHARED_ENGINE_RODATA=
-SHARED_ENGINE_DATA=
-SHARED_ENGINE_BSS=
+# The engine every machine runs on, weighed once (docs/adr/0224). The five
+# machines' objects below do not hold it.
+SHARED_ENGINE_TEXT=5714
+SHARED_ENGINE_RODATA=767
+SHARED_ENGINE_DATA=0
+SHARED_ENGINE_BSS=0
 
-STATIC_COUNTER_TEXT=
-STATIC_COUNTER_RODATA=
-STATIC_COUNTER_DATA=
-STATIC_COUNTER_BSS=
+STATIC_COUNTER_TEXT=4688
+STATIC_COUNTER_RODATA=426
+STATIC_COUNTER_DATA=0
+STATIC_COUNTER_BSS=4
 STATIC_COUNTER_ENGINE_UNITS='main_loop microstep row_walk texts'
-STATIC_COUNTER_ENGINE_CODE=
+STATIC_COUNTER_ENGINE_CODE=2230
 
-PLAIN_FOOTPRINT_PROBE_TEXT=
-PLAIN_FOOTPRINT_PROBE_RODATA=
-PLAIN_FOOTPRINT_PROBE_DATA=
-PLAIN_FOOTPRINT_PROBE_BSS=
+PLAIN_FOOTPRINT_PROBE_TEXT=6134
+PLAIN_FOOTPRINT_PROBE_RODATA=960
+PLAIN_FOOTPRINT_PROBE_DATA=0
+PLAIN_FOOTPRINT_PROBE_BSS=6
 PLAIN_FOOTPRINT_PROBE_ENGINE_UNITS='main_loop microstep row_walk texts tick'
-PLAIN_FOOTPRINT_PROBE_ENGINE_CODE=
+PLAIN_FOOTPRINT_PROBE_ENGINE_CODE=2635
 
-STATIC_MAP_TEXT=
-STATIC_MAP_RODATA=
-STATIC_MAP_DATA=
-STATIC_MAP_BSS=
+STATIC_MAP_TEXT=11150
+STATIC_MAP_RODATA=1461
+STATIC_MAP_DATA=0
+STATIC_MAP_BSS=4
 STATIC_MAP_ENGINE_UNITS='main_loop microstep row_walk texts'
-STATIC_MAP_ENGINE_CODE=
+STATIC_MAP_ENGINE_CODE=2230
 
-STATIC_MAP_TAKE_TEXT=
-STATIC_MAP_TAKE_RODATA=
-STATIC_MAP_TAKE_DATA=
-STATIC_MAP_TAKE_BSS=
+STATIC_MAP_TAKE_TEXT=10546
+STATIC_MAP_TAKE_RODATA=1319
+STATIC_MAP_TAKE_DATA=0
+STATIC_MAP_TAKE_BSS=4
 STATIC_MAP_TAKE_ENGINE_UNITS='main_loop microstep row_walk texts'
-STATIC_MAP_TAKE_ENGINE_CODE=
+STATIC_MAP_TAKE_ENGINE_CODE=2230
 
-STATIC_STATE_ALGORITHM_TEXT=
-STATIC_STATE_ALGORITHM_RODATA=
-STATIC_STATE_ALGORITHM_DATA=
-STATIC_STATE_ALGORITHM_BSS=
+STATIC_STATE_ALGORITHM_TEXT=8982
+STATIC_STATE_ALGORITHM_RODATA=1491
+STATIC_STATE_ALGORITHM_DATA=0
+STATIC_STATE_ALGORITHM_BSS=4
 STATIC_STATE_ALGORITHM_ENGINE_UNITS='main_loop microstep row_walk texts'
-STATIC_STATE_ALGORITHM_ENGINE_CODE=
+STATIC_STATE_ALGORITHM_ENGINE_CODE=2230
 
 CODEC_CBOR_MAP_TEXT=2334
 CODEC_CBOR_MAP_RODATA=144
@@ -140,12 +144,10 @@ CODEC_CBOR_MAP_BSS=1113
 CODEC_CBOR_MAP_ENGINE_UNITS='none'
 CODEC_CBOR_MAP_ENGINE_CODE=0
 
-# Unmeasured: the unit joined the set with ADR 0154 (2026-12-05), written where
-# no ARM compiler could run. The gate's first run reports its figures and fails
-# as unmeasured until a commit pins them here and says what was measured.
-LENT_MAP_ANY_ABOVE_TEXT=
-LENT_MAP_ANY_ABOVE_RODATA=
-LENT_MAP_ANY_ABOVE_DATA=
-LENT_MAP_ANY_ABOVE_BSS=
+# The lent map (docs/adr/0154), in the set since 2026-12-05.
+LENT_MAP_ANY_ABOVE_TEXT=3214
+LENT_MAP_ANY_ABOVE_RODATA=373
+LENT_MAP_ANY_ABOVE_DATA=0
+LENT_MAP_ANY_ABOVE_BSS=296
 LENT_MAP_ANY_ABOVE_ENGINE_UNITS='none'
 LENT_MAP_ANY_ABOVE_ENGINE_CODE=0
