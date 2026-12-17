@@ -2855,17 +2855,19 @@ rules (one declared integer type, a literal taking it, no operation of
 literals alone) and their lowering are SCE_FORGE.md §3.4.2.
 
 `matches` and `search` take a regular expression written as a string literal,
-an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2). A literal
-that is not one is refused as `expression/invalid-regexp` where the grammar
-stops; one whose Thompson's automaton passes the bound `regexp_nfa_states`
-(1024) is refused as `expression/regexp-too-large`, naming the count and the
-bound; any other second argument is `expression/unsupported-construct`. All
-three are judged on every lane. The Rust lane prints the minimal deterministic
-automaton over bytes when the subset construction stays within `regexp_states`
-(4096), and Thompson's automaton with its classes' ranges otherwise: each test
-takes time linear in the text. `sce-codegen --limit` moves either bound. Every
-other lane and the Interpreter refuse a call of either by name
-(docs/adr/0149, D6).
+an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2), or a
+value of `regexp[N]` a place holds (D3). A literal that is not one is refused
+as `expression/invalid-regexp` where the grammar stops; one whose Thompson's
+automaton passes the bound `regexp_nfa_states` (1024) is refused as
+`expression/regexp-too-large`, naming the count and the bound; a text that is
+neither is `expression/unsupported-construct`. All three are judged on every
+lane. The Rust lane prints the minimal deterministic automaton over bytes when
+the subset construction stays within `regexp_states` (4096), and Thompson's
+automaton with its classes' ranges otherwise: each test takes time linear in
+the text. A test by a value builds Thompson's automaton on the stack of the
+call and is a call that fails, as `regexp(t)` is, for a text a host handed an
+algorithm unchecked. `sce-codegen --limit` moves either bound. Every other lane
+and the Interpreter refuse a call of either by name (docs/adr/0149, D6).
 
 A regular expression supplied at run time is a value of the type `regexp[N]`
 (docs/adr/0149, D3): a text of at most N bytes that is an I-Regexp whose
@@ -2876,9 +2878,13 @@ decode of it checks the text: one that is no I-Regexp is refused with the code
 automaton passes the bound with `regexpTooLarge`, naming the count and the
 bound (`tests/json_text/payload_refusal.json` holds the cases every lane
 replays). A value of it fits a `string[M]` or `regexp[M]` place of M at least
-N, and no text fits a `regexp[M]` place. A statechart's variable, an
-algorithm's parameter, return and local, a map's value, a CBOR codec's entry and
-a grammar's token hold none yet, and each is refused by name.
+N, and no text fits a `regexp[M]` place. A statechart's variable and an
+algorithm's parameter, return and local hold one, alone or `optional`, and take
+only a value of the type, `regexp(t)` or a literal that is one; any other text
+written to one is `expression/unsupported-construct`, and a text read from a
+saved state is checked as a decode's is. A map's key and value, a list's
+element, a module's parameter, a CBOR codec's entry and a grammar's token hold
+none, and each is refused by name.
 
 `nfc`, `is_nfc`, `nfkc`, `is_nfkc` and `is_stabilized` read the Unicode data
 `unicode/pin.toml` names, and a unit that calls one asserts when it is

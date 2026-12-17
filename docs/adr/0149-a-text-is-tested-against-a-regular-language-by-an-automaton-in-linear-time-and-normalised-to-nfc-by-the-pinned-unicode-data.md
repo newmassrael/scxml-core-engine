@@ -502,6 +502,38 @@ by name until it lands (item 6).
 7. **The census of ADR 0092 §12, item 7** names `every_constructor_of_the_type_grammar_is_held_on_every_lane`, which no
    file of the tree defines; it lands with the scenario every lane replays, in the second part.
 
+The second part (2026-12-17) lands what items 6 and 7 left:
+
+8. **A place that holds a value is judged in one walk.** A statechart's variable and an algorithm's parameter, return
+   and local hold `regexp[N]` and `optional<regexp[N]>`, on every lane. Every write of one, an initial value, an
+   assignment, a return, an argument of a call and of an `<invoke>`, goes to one judge, which admits a place of the
+   type whose bound fits, `regexp(t)`, a literal the grammar admits, and a choice between two of them, and refuses any
+   other text by name ("a value no check made a regular expression"), before any backend. A writer that states no
+   expression (an `idlocation`, a `sendid`) is refused on such a variable. A variable starts at a value of the type or
+   is optional, and a local is written with its `init`, since no buffer an append fills is checked. A call of an
+   algorithm that returns one is lowered where a call that returns a text is (docs/adr/0184, D1, Rust), and refused by
+   name on every other lane.
+9. **`regexp(t)` is a call that fails** (ADR 0133) as `invalid-regexp` or `regexp-too-large`, the order and the names
+   of the decode. A statechart raises `error.execution` for it and leaves the place as it was, on every lane; an
+   algorithm hands it on where it declares `may-fail`, on Rust and in the Interpreter, whose runtimes hold the check,
+   and every other lane refuses it there by name. Of a literal it is the literal, judged where it is written. The check
+   reads no Unicode data, so no lane gains any by it. C11's is a header of its own, `sce/iregexp_made.h`, so that a
+   machine that makes none compiles none of it.
+10. **What is saved is checked when it is read.** Each lane's reader of a saved state runs the same check on a variable
+    of the type, and refuses the state where the text is none, as it refuses a text past its bound.
+11. **`matches` and `search` take the value a place holds.** On Rust, the lane that serves the tests (D6), such a test
+    builds Thompson's automaton on the stack of the call, its storage sized by the bound of states and the value's
+    bound of bytes, and simulates it. An algorithm's host can hand a `regexp[N]` parameter a text no check made, since
+    Rust holds it as a string; the test fails by `regexp(t)`'s names there and never panics, so a test by a value is a
+    call that fails. `matches(t, regexp("..."))` is the literal's test, built with the machine. The generated model
+    names a test by a value as untranslated: D6a's functions are of a literal's language.
+12. **No other place holds one.** A map's key and value, a list's element and a module's parameter are refused by name,
+    and a record whose field is of the type is received, sent and written, and started by no variable.
+13. **The scenario and the census.** `static_regexp` is replayed on every lane: a rule received in an event's field, one
+    made of a text, three texts that are none, which leave the rule as it was, and two handed to an algorithm. The
+    census reads the refusal table, the sizes of `sce-build/tests/fixtures/value_type_sizes.json` and the event schemas
+    of the scenarios, and asks the generator whether every lane lowers the machine of one that holds the constructor.
+
 ## Sources
 
 - S. C. Kleene, "Representation of Events in Nerve Nets and Finite Automata", in Automata Studies, Annals of
