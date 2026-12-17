@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The machine the browser node's kit hosts in its page (docs/adr/0117, D11): an instance of the
+  open machine `viewer`, served by `kit` (kit_server.scxml). The page reaches it through the
+  surface this document generates and nothing else.
+
+    look         a page's event: ask the server `service.request.look` with
+                 `<invoke type="sce:mesh-rpc">` and wait for its answer.
+    answered     1 for each answer that came back.
+    failed       1 for each request that ended without one: a fence of the
+                 incarnation it was sent under ends it, its outcome unknown.
+    seen         the value `board` the server publishes, as it was last told:
+                 the machine subscribes to it when it starts.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       initial="watching" datamodel="sce-static" name="kit_page">
+  <sce:import kind="event-schema" src="kit_board.scxml" as="Board"/>
+  <datamodel>
+    <data id="answered" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="failed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="seen" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+
+  <state id="watching" initial="idle">
+    <onentry>
+      <send target="#kit" event="event.subscribe.board"/>
+    </onentry>
+    <transition event="field.notify.board" type="internal">
+      <assign location="seen" expr="_event.data.looked"/>
+    </transition>
+
+    <state id="idle">
+      <transition event="look" target="asking"/>
+    </state>
+
+    <state id="asking">
+      <invoke id="look" type="sce:mesh-rpc" src="#kit">
+        <param name="_mesh_event" expr="'service.request.look'"/>
+      </invoke>
+      <transition event="done.invoke.look" target="idle">
+        <assign location="answered" expr="answered + 1"/>
+      </transition>
+      <transition event="error.invoke.look" target="idle">
+        <assign location="failed" expr="failed + 1"/>
+      </transition>
+    </state>
+  </state>
+</scxml>

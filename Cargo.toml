@@ -46,6 +46,9 @@ members = [
     "backends/rust/mesh",
     # The browser node's module (docs/adr/0117): the HTTPS binding's client core for wasm32.
     "backends/rust/browser-node",
+    # The browser node's kit of the whole chain (docs/adr/0117, D11): the module a page loads,
+    # with the machine its node hosts, and the server it reaches.
+    "backends/rust/browser-node/kit/machine",
     "backends/rust/scenarios",
     "backends/rust/host-features",
     # The network transport of the host features' HTTP operation, with its destination policy

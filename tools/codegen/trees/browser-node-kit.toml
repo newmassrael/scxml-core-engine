@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The generated machines of the browser node's kit (docs/adr/0117, D11): the machine the kit's
+# page hosts (backends/rust/browser-node/kit/machine/documents/kit_page.scxml) and the one its
+# server serves (kit_server.scxml), each with the event schema it imports, in one flat module
+# directory, as rust-server-suite places its machines: a machine names what it imports as
+# `super::<name>`.
+#
+# Not committed: a build output of sce-browser-node-kit, whose build script writes it into its
+# OUT_DIR and declares the module `generated` over the index placed here (docs/adr/0097).
+
+[tree]
+name = "browser-node-kit"
+roots = ["backends/rust/browser-node/kit/machine/src/generated"]
+committed = false
+
+[[generation]]
+each = { list = ["kit_page", "kit_server"], as = "machine" }
+arguments = ["generate", "backends/rust/browser-node/kit/machine/documents/{machine}.scxml", "--with-imports", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/browser-node/kit/machine/src/generated"
+keep = ["*.rs"]
+
+# The module index: every file the actions placed, a public module each.
+[[index]]
+directories = "backends/rust/browser-node/kit/machine/src/generated"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize browser-node-kit)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]

@@ -3938,6 +3938,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-browser-node-kit"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "sce-build",
+ "sce-forge-runtime",
+ "sce-rust-browser-node",
+ "sce-rust-crypto",
+ "sce-rust-mesh",
+ "sce-rust-runtime",
+ "sce-rust-session-store",
+ "serde_json",
+ "tokio",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "sce-build"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The machine the browser node's kit's server serves (docs/adr/0117, D11): `kit`, a keyed pool
+  of one session bound to the instances of the open machine `viewer` (kit_page.scxml). It answers
+  each `service.request.look` at the origin of the instance that asked, and counts the requests
+  it answered in the value `board` it publishes to every instance (docs/adr/0152, D1).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       initial="serving" datamodel="sce-static" name="kit_server">
+  <sce:import kind="event-schema" src="kit_board.scxml" as="Board"/>
+  <datamodel>
+    <data id="board" sce:type="record:Board" sce:direction="out">
+      <sce:set name="looked" expr="0"/>
+    </data>
+  </datamodel>
+
+  <state id="serving">
+    <transition event="service.request.look">
+      <assign location="board.looked" expr="board.looked + 1"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://viewer/{instance}"
+            event="service.response.look"/>
+    </transition>
+  </state>
+</scxml>

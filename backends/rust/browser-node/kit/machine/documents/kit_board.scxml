@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The value `board` the kit's server publishes and the kit's page subscribes to (docs/adr/0152,
+  D6): how many requests `look` the server answered. The event schema of `field.notify.board`,
+  which the page imports to read the value it is told, and the record of the variable the server
+  publishes it from.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       sce:kind="event-schema" name="kit_board" sce:event-name="field.notify.board">
+  <datamodel>
+    <data id="looked" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
