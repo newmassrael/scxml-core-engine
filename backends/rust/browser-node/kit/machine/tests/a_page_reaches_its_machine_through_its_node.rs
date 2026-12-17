@@ -34,17 +34,28 @@ fn settings() -> Value {
 }
 
 fn started(settings: &Value) -> Result<Page<KitPagePolicy>, PageError> {
-    Page::start(
+    started_under(settings, [7; 32]).map(|(page, _)| page)
+}
+
+/// The page's machine, its ids drawn from `seed`, with the session id its build was given.
+fn started_under(
+    settings: &Value,
+    seed: [u8; 32],
+) -> Result<(Page<KitPagePolicy>, String), PageError> {
+    let mut given = String::new();
+    let page = Page::start(
         &VIEWER,
         &settings.to_string(),
-        [7; 32],
+        seed,
         |slot, session_id| {
+            given.push_str(session_id);
             KitPagePolicy::new_with_session_id_in_place(slot, session_id)
                 .map_err(|refusal| refusal.to_string())
         },
         |_| {},
         1_000,
-    )
+    )?;
+    Ok((page, given))
 }
 
 fn effects(answered: &str) -> Vec<Value> {
@@ -259,4 +270,31 @@ fn a_node_whose_settings_subscribe_to_another_value_is_refused() {
         started(&elsewhere),
         Err(PageError::OtherServer { .. })
     ));
+}
+
+/// docs/adr/0117, D11: the machine is built under a session id drawn from the node's seed, a
+/// UUID in the text a session id is written in, the same for one seed and another for another,
+/// and none of the envelopes it sends carries that id as its own. Red if `Page::start` draws the
+/// id from anything but the seed, or hands the endpoint a clock that draws it again.
+#[test]
+fn a_machine_is_built_under_a_session_id_drawn_from_its_seed() {
+    let (mut page, given) = started_under(&settings(), [7; 32]).expect("the page's machine");
+    let (_, again) = started_under(&settings(), [7; 32]).expect("the page's machine");
+    let (_, other) = started_under(&settings(), [8; 32]).expect("the page's machine");
+    assert_eq!(given, again, "one seed draws one id");
+    assert_ne!(given, other, "another seed draws another");
+    let groups: Vec<usize> = given.split('-').map(str::len).collect();
+    assert_eq!(groups, [8, 4, 4, 4, 12], "a UUID's text: {given}");
+
+    page.woken(1_000);
+    let asked = effects(&page.raise("look", "", 1_010));
+    let requests = sent(&asked);
+    let request = Envelope::decode(&mut SceCursor::new(&requests[0])).expect("an envelope");
+    let id: [u8; 16] = request.id.into();
+    let text: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_ne!(
+        text,
+        given.replace('-', ""),
+        "the first envelope carries the session's id"
+    );
 }

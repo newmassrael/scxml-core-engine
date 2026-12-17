@@ -177,6 +177,11 @@ package's, not one per application.
   (`error.communication`, SCE_MESH.md section 16.7 row 20), as a native fence does. The module exports the machine as a class (`Machine`: `raise`, `told`, `woken`,
   `snapshot`), made by `sce_rust_browser_node::host` from the binding and the generated policy; an application's
   module exports its constructor beside the node's classes, built from its own documents.
+- **The machine is built under a session id the host draws from its seed** (2026-12-18). The module has no randomness
+  the runtime reads (docs/adr/0045), so a machine there is built under an id it is given. `Page::start` and `host`
+  draw it from the 32 random bytes the node gives, before any envelope's, and hand it to `build` beside the slot:
+  `|slot, session_id| Policy::new_with_session_id_in_place(slot, session_id)`. A `build` that took the slot alone
+  called a constructor wasm32 does not compile, so no module could be built by it.
 - **The node serves its port.** `node.port()` is the `MachinePort` of D7: `raise` steps the machine, `subscribe`
   hands each snapshot, `subscribeValue` each value the node presents (ADR 0152, D7). The page that speaks (D5) runs
   the machine; a page that does not hands what it raises to that page over the channel and is told each snapshot. The
