@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The class `Client` the page's script holds: [`BrowserClient`] through wasm-bindgen.
+//! The classes the page's script holds through wasm-bindgen: `Client`, [`BrowserClient`], and
+//! `Machine`, a [`PageMachine`] of any document.
 
+use core::mem::MaybeUninit;
 use std::sync::Once;
 
 use sce_rust_mesh::https::browser::{numbered, BrowserClient, BrowserError};
+use sce_rust_mesh::page::{Page, PageError, PageMachine};
+use sce_rust_mesh::peers::Machine as PeerTable;
+use sce_rust_runtime::saved_state::PersistentPolicy;
+use sce_rust_runtime::Engine;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -129,5 +135,75 @@ impl Client {
 
     pub fn stopped(&self) -> bool {
         self.inner.stopped()
+    }
+}
+
+fn page_refused(why: PageError) -> JsError {
+    JsError::new(&why.to_string())
+}
+
+/// The wall clock's reading the page gave, in milliseconds since the Unix epoch: `Date.now()`,
+/// a whole number. One below zero, or none, reads as the epoch.
+fn wall_ms(now_ms: f64) -> u64 {
+    if now_ms.is_finite() && now_ms > 0.0 {
+        // A float cast to an integer saturates: a reading past u64 is u64's last.
+        now_ms as u64
+    } else {
+        0
+    }
+}
+
+/// The machine a page's node hosts (docs/adr/0117, D11), of the document its application's module
+/// made it of ([`host`]). Each method gives it one input and answers the effects of the step as
+/// JSON (`sce_rust_mesh::page`).
+#[wasm_bindgen]
+pub struct Machine {
+    inner: Box<dyn PageMachine>,
+}
+
+/// The machine of `P`'s document, for an application's module to export: bound as `table`, the
+/// peer table of its deployment, binds it, built around the policy `build` writes and served by
+/// the operations `register` registers, with the node's `settings` (JSON), its ids drawn from
+/// `seed` (32 random bytes) and started at the page's `now_ms` (`Date.now()`). Refused, as a
+/// JavaScript `Error` that says why, as `Page::start` refuses it.
+pub fn host<P: PersistentPolicy + 'static>(
+    table: &'static PeerTable,
+    settings: &str,
+    seed: &[u8],
+    now_ms: f64,
+    build: impl FnOnce(&mut MaybeUninit<P>) -> Result<&mut P, String>,
+    register: impl FnOnce(&mut Engine<P>),
+) -> Result<Machine, JsError> {
+    report_panics();
+    let seed: [u8; 32] = seed
+        .try_into()
+        .map_err(|_| JsError::new("the seed is not 32 bytes"))?;
+    Page::start(table, settings, seed, build, register, wall_ms(now_ms))
+        .map(|page| Machine {
+            inner: Box::new(page),
+        })
+        .map_err(page_refused)
+}
+
+#[wasm_bindgen]
+impl Machine {
+    /// Raise the event `name` with `data`, its JSON text, as the page's surface hands it.
+    pub fn raise(&mut self, name: &str, data: &str, now_ms: f64) -> String {
+        self.inner.raise(name, data, wall_ms(now_ms))
+    }
+
+    /// What the node told, `tell`, an object of the JSON its client core tells.
+    pub fn told(&mut self, tell: &str, now_ms: f64) -> Result<String, JsError> {
+        self.inner.told(tell, wall_ms(now_ms)).map_err(page_refused)
+    }
+
+    /// The page's timer came due, or the machine was just made.
+    pub fn woken(&mut self, now_ms: f64) -> String {
+        self.inner.woken(wall_ms(now_ms))
+    }
+
+    /// What the machine publishes now, as the surface's `Snapshot` reads it.
+    pub fn snapshot(&self) -> String {
+        self.inner.snapshot()
     }
 }

@@ -17,7 +17,10 @@ publish = false
 # wasm32-unknown-unknown, and a script (`js/`) of the platform's own parts around it. This crate
 # is the module: the binding's client core, the one the native shell steps (`sce-rust-mesh`,
 # `https::client`), behind the half of the browser shell that runs in it (`https::browser`),
-# exported to the page with wasm-bindgen. It holds no decision and no rule of its own.
+# and the machine the page hosts behind the port the node serves it by (`page`, D11), exported
+# to the page with wasm-bindgen. It holds no decision and no rule of its own. An application's
+# module is a crate that depends on this one and exports the constructor of its machine
+# (`host`); the kit's is `kit/machine`.
 #
 # The kit (`kit/`) holds the shell, in Node and in headless Chrome and Firefox, to the binding's
 # own server; `scripts/gate wasm32-scenarios` builds and runs it.
@@ -29,6 +32,9 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sce-rust-mesh = { path = "../mesh", default-features = false, features = ["browser"] }
+# The machine a page hosts (docs/adr/0117, D11): the engine and the save of a generated machine,
+# which the class `Machine` serves the page by, whatever the document.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std"] }
 # The version `Cargo.lock` holds is the one `wasm-bindgen-cli` must be: the generated glue and the
 # module are only compatible at the same version.
 wasm-bindgen = "0.2"

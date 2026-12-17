@@ -3,15 +3,25 @@
 
 //! The WebAssembly module of a browser node (docs/adr/0117, D2): the HTTPS binding's client
 //! core, behind the half of the browser shell that runs in the module
-//! (`sce_rust_mesh::https::browser`), exported to the page's script as the class `Client`.
+//! (`sce_rust_mesh::https::browser`), exported to the page's script as the class `Client`; and
+//! the machine the page hosts, behind the port the node serves it by
+//! (`sce_rust_mesh::page`, D11), exported as the class `Machine`.
 //!
-//! Every method of `Client` is one of `BrowserClient`'s, and answers what it does: the effects
-//! of the step, as the JSON that module documents. A refusal is thrown as a JavaScript `Error`
-//! whose message says why. The page's script that carries the effects out is `js/node.mjs`.
+//! Every method of `Client` is one of `BrowserClient`'s, and every method of `Machine` one of
+//! `PageMachine`'s, and answers what it does: the effects of the step, as the JSON those modules
+//! document. A refusal is thrown as a JavaScript `Error` whose message says why. The page's
+//! script that carries the effects out is `js/node.mjs`.
+//!
+//! A `Machine` is of one document: an application's module is a crate that depends on this one
+//! and exports a function that makes its machine with [`host`], over the generated machine and
+//! the peer table of its deployment.
 //!
 //! Only the wasm32 build exports anything; on any other target this crate is empty, and the
-//! module's half is built and tested where it is written, in `sce-rust-mesh` under the feature
-//! `browser`.
+//! module's halves are built and tested where they are written, in `sce-rust-mesh` under the
+//! feature `browser`.
 
 #[cfg(target_arch = "wasm32")]
 mod module;
+
+#[cfg(target_arch = "wasm32")]
+pub use module::{host, Machine};
