@@ -566,3 +566,30 @@ took first), so the rule is restated in the printer's terms:
   as an operand needs nothing more. `expr::swift::holds_throwing`, which read that text for a `(try `, is gone: the
   static lowering's optional map is handed whether the body of its closure can fail with the body (`Receiving`), and
   marks the `map` with `try` by that, not by the text.
+
+## Amendment of 2026-12-17: a text may be the rest of its frame
+
+A codec field of `sce:type="string"` was read only where a length before it measured it
+(`sce:bit-size="length-ref"`). A downstream consumer's frame ends in a text whose extent is the rest of
+the bytes its reader is given: a body embedded by `sce:length-from`, which the parent bounds by a size it
+writes before it. So a text may now also be `sce:bit-size="tail"`, within its `sce:max-size` as a tail
+byte string is; a text of a number of bits or a `vle` is still refused (`validation/attribute-rule-violated`
+on `sce:bit-size`).
+
+- **What the decode refuses.** The bytes the frame has left are the text, held to UTF-8 where the decode
+  reads them and refused with `InvalidUtf8` where they are not, the kind a text of a stated length is
+  refused with (the amendment of 2026-11-16). A frame past the text's bound is refused as a tail byte
+  string's is. The encode writes the text's UTF-8 and nothing after it, so the frame ends where the text
+  does. It writes the text its value holds as a text of a stated length is written, so it refuses nothing new.
+- **Who prints it.** The Rust and the C11 printer print a text to the end of its frame; every other backend
+  refuses a codec that holds one by name (`generate/unsupported-feature`, the field named), and a codec or
+  a document that imports one with it, until it reads the text as a text. The Rust read settles the verdict
+  of `core::str::from_utf8` of the bytes it took; the C11 read refuses them by `sce_forge_is_valid_utf8`
+  before it copies them into the text's `char` array, and its encode writes that array as its bytes.
+- **What holds it.** `tests/forge/resources/codec_text_tail.scxml` and
+  `codec_text_tail_parent.scxml`, the second embedding the first by `sce:length-from`, with their frames
+  and reject vectors written by `tests/forge/conformance/binary_model.py`, which refuses a text that is
+  no UTF-8 as `invalid-utf8`; `sce-build/tests/a_text_to_the_end_of_its_frame_is_held_to_utf8.rs` holds
+  the Rust and the C11 reads, a compiled C11 program over both codecs, and the refusal by name.
+
+This is a step of the series docs/adr/0100 names in its amendment of 2026-12-17.

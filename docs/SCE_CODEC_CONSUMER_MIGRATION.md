@@ -8376,3 +8376,19 @@ Landing: the commit that adds this section. No document that narrows no value ch
   name a codec whose plan it does not lower, a rule of an element a gate decides or a group holds among them. Every
   other backend refuses a codec that states one by name (`generate/unsupported-feature`), the field and the
   attribute named, and so is every document that imports it.
+
+## A text may be the rest of its frame: `sce:type="string"` with `sce:bit-size="tail"` (ADR 0099, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No document changes: a text of a stated length is read and written as
+it was, and a text to the end of its frame was refused at the parse before it.
+
+- **A field of `sce:type="string"` may be `sce:bit-size="tail"`,** within its `sce:max-size`: the rest of the
+  bytes its reader is given, a body a parent embeds by `sce:length-from` among them. A text of a number of bits or a
+  `vle` is still `validation/attribute-rule-violated` on `sce:bit-size`, whose rule now names both sizes a text may
+  have.
+- **A decode refuses bytes that are not UTF-8** with the kind a text of a stated length is refused with:
+  `CodecError::InvalidUtf8` on Rust, `SCE_FORGE_CODEC_INVALID_UTF8` on C11, judged before the bytes are copied into
+  the text's `char` array. The value holds the text as it holds a text of a stated length, and the encode writes
+  its UTF-8 and nothing after it.
+- **The Rust and the C11 printer print one.** Every other backend refuses a codec that holds one by name
+  (`generate/unsupported-feature`, the field named), and so is every document that imports it.

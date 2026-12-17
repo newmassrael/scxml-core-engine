@@ -746,7 +746,10 @@ with the xsd, the AST and the review page, the model, the one statement of each 
 analysis counts, the fixture `codec_value_constraints.scxml` with its byte cases, refused sources and reject vectors,
 `ValueOutOfRange` and `BytesAllZero` on the Rust and the C runtime, the two refusal reasons of a link, and the Rust
 and C11 printers. C++, Go, Kotlin, Python and Swift refuse a codec that states a rule by name until their steps, and
-their runtimes declare the two errors then. The literal count of §6 is not of this series.
+their runtimes declare the two errors then. The literal count of §6 is not of this series. The same series lets a
+text be the rest of its frame (`sce:type="string"` with `sce:bit-size="tail"`), bounded by what reads it, as one
+of the consumer's frames ends in one; that is a rule of texts, recorded in docs/adr/0099's amendment of 2026-12-17,
+Rust and C11 first as well.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
