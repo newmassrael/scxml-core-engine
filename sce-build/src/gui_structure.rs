@@ -327,6 +327,7 @@ fn action_object(a: &Action) -> Value {
             put("type", &a.send_type);
             put("typeexpr", &a.typeexpr);
             put("namelist", &a.namelist);
+            put("answers", &a.answers);
         }
         "cancel" => {
             put("sendid", &a.sendid);

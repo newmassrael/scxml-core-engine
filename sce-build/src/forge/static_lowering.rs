@@ -3609,6 +3609,13 @@ pub trait StaticTarget {
     fn event_invokeid(&self) -> Option<&'static str> {
         None
     }
+    /// Whether this target's send carries out the invokeid a `<send sce:answers>` computes
+    /// (docs/adr/0240, D3), in place of the one of the event being processed. A target whose
+    /// send does not refuses a document that writes one, by its name, before it writes the
+    /// send.
+    fn lowers_answers(&self) -> bool {
+        false
+    }
     /// What `_x.principal` and `_x.quoted` read on this target (docs/adr/0116, D3 and D4):
     /// the machine's places that hold the person the event being processed was said for and
     /// the person a machine quoted with it, each an optional record of the declared schema; or
@@ -8106,6 +8113,11 @@ impl StaticTarget for RustTarget {
     // `populate_event_metadata`); empty for an event that carries none.
     fn event_invokeid(&self) -> Option<&'static str> {
         Some("self.pending_event_invokeid.as_str()")
+    }
+    // The host arm of the send template hands the computed invokeid to the
+    // host in `HostSendRequest::invoke_id`.
+    fn lowers_answers(&self) -> bool {
+        true
     }
     // The person the delivering edge told the event with (`StatePolicy::Principal`, beside
     // the event and no field of `_event`), which the machine holds while it processes it, and
@@ -36135,6 +36147,23 @@ fn lower_action(
                         action.native_target_fails = value.can_fail;
                     }
                 }
+            }
+            // docs/adr/0240, D3: the request a reply answers is the string the
+            // document's `sce:answers` computes, which the send carries out as
+            // its invokeid in place of the one of the event being processed; an
+            // operation that fails is an argument that cannot be evaluated.
+            if !action.answers.trim().is_empty() {
+                if !target.lowers_answers() {
+                    return Err(GenerateError::unsupported(format!(
+                        "`sce:answers` of a <send> has no {lang} lowering: its machine carries \
+                         out the invokeid of the event being processed and none a document \
+                         names; generate it with `--lang rust`"
+                    )));
+                }
+                reads_payload |= reads(&action.answers);
+                let value = lower(&action.answers, InferredType::Str)?;
+                action.native_answers = value.text;
+                action.native_answers_fails = value.can_fail;
             }
             // The id the machine generates for the send is written to the
             // variable `idlocation` names before any other argument is read, and

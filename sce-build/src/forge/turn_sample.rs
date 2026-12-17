@@ -484,6 +484,7 @@ fn first_in_actions(actions: &[Action]) -> Option<Option<SourceLocation>> {
                 action.typeexpr.as_str(),
                 action.contentexpr.as_str(),
                 action.sendidexpr.as_str(),
+                action.answers.as_str(),
                 action.array.as_str(),
                 action.key.as_str(),
                 action.lift_text.as_str(),

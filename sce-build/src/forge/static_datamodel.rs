@@ -5995,6 +5995,57 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
+    /// A `<send>`'s `sce:answers` (docs/adr/0240, D1): a string, the `_event.invokeid` of the
+    /// request the reply answers, which the document kept when the request arrived, computed
+    /// from the machine's fields when the send runs. Held to a send of an event its target's
+    /// peer table lists as a reply: a written event of the `service.response` pattern
+    /// (SCE_MESH.md section 8.1) sent to a Mesh peer, since a peer's table lists as replies
+    /// exactly the events of that pattern the machine sends it (`crate::mesh::codegen`). The
+    /// peer is one the document writes (`target="#peer"`), or an instance of an open machine a
+    /// computed target names by the one kind of route that reaches one
+    /// (`sce:targets="mesh://machine/{instance}"`). Any other send has no request to answer, and
+    /// one whose event is computed names no entry of a table, so each is refused where it is
+    /// written.
+    fn answers(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let spelling = action.answers_spelling.as_ref();
+        let reply = action.eventexpr.trim().is_empty()
+            && crate::mesh::pattern::detect_pattern(&action.event)
+                == Some(crate::mesh::pattern::CommunicationPattern::ServiceResponse);
+        let peer = crate::host_processor_analyzer::is_static_mesh_send(action)
+            || crate::host_processor_analyzer::is_static_instance_send(action)
+            || (crate::host_processor_analyzer::may_name_a_mesh_peer(action)
+                && !action.targets.is_empty()
+                && action
+                    .targets
+                    .iter()
+                    .all(|route| crate::host_processor_analyzer::instance_route(route).is_some()));
+        if !(reply && peer) {
+            return Err(self.rule_at(
+                format!("sce:answers=\"{}\"", action.answers),
+                "`sce:answers` names the request a reply answers, so it belongs only on a send \
+                 whose event its target's peer table lists as a reply: a written \
+                 `service.response.*` event sent to a Mesh peer, by a written `target=\"#peer\"` \
+                 or to an instance of an open machine by `sce:targets=\"mesh://machine/{instance}\"`",
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                &action.answers,
+            ));
+        }
+        self.expr(
+            ctx,
+            &action.answers,
+            spelling,
+            Expected::Slot(InferredType::Str),
+        )?;
+        Ok(())
+    }
+
     /// A `<send>`'s `targetexpr`: a string, the target the send is routed to,
     /// computed from the machine's fields when the send runs and chosen among
     /// the values the document declares as `sce:targets`
@@ -8040,6 +8091,9 @@ impl<'a> Judge<'a> {
                 }
                 if !action.idlocation.is_empty() {
                     self.send_idlocation(action, state)?;
+                }
+                if !action.answers.is_empty() {
+                    self.answers(ctx, action, state)?;
                 }
             }
             "cancel" => {

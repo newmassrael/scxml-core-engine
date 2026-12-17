@@ -669,6 +669,7 @@ impl Walk<'_> {
             &action.typeexpr,
             &action.delayexpr,
             &action.contentexpr,
+            &action.answers,
         ]
         .into_iter()
         .fold(Term::zero(), |sum, text| sum.plus(&self.written(text)));

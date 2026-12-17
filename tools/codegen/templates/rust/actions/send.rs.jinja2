@@ -100,11 +100,18 @@
             send_id: send_id.to_string(),
             // W3C SCXML 5.10: the payload computed above, once, for every arm.
             event_data: event_data.to_string(),
+{% if action.native_answers %}
+            // docs/adr/0240, D3: the request the document names as the one
+            // this reply answers, by the invokeid it kept (SCE_MESH.md
+            // §mesh-10.7).
+            invoke_id: _send_answers.clone(),
+{% else %}
             // SCE_MESH.md §mesh-10.7: the invokeid of the event being
             // processed now, carried back out as a W3C child's send to its
             // parent carries it (§scxml-6.4.1). Analysis keeps the field on
             // every machine with a host-served send.
             invoke_id: self.pending_event_invokeid.to_string(),
+{% endif %}
 {% if action.native_message %}
             // docs/SCE_TEST_PROFILE.md §12.3: a test component's message is the
             // value of its specific template, handed to the test-port processor
@@ -259,7 +266,7 @@
    `delayexpr` to the microseconds it computes (`Action::native_delay_us`,
    docs/adr/0134), so each is an argument like the others but needs no engine to
    be read. #}
-{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_us and not action.native_delay_us_total) or action.native_event or action.native_target or action.native_idlocation %}
+{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_us and not action.native_delay_us_total) or action.native_event or action.native_target or action.native_idlocation or action.native_answers %}
 {% if send_prologue %}
 {% if model.needs_script_engine %}
     self.assert_script_session();
@@ -377,6 +384,29 @@
             _send_arg_error = Some((::sce_rust_runtime::ErrorReason::SendTargetInvalid, "<send> targetexpr produced a target this processor cannot address"));
         }
     }
+{% endif %}
+{% if action.native_answers %}
+    // docs/adr/0240, D3: the request this reply answers, a string computed from
+    // the machine's fields now and carried out as the send's invokeid in place
+    // of the one of the event being processed (SCE_MESH.md section 10.7). An
+    // operation that fails cannot be evaluated: the argument error.
+    let _send_answers: String = if _send_arg_error.is_none() {
+{% if action.native_answers_fails %}
+        match (|| -> Result<String, sce_forge_runtime::algorithm::AlgorithmError> {
+            Ok({{ action.native_answers | rust_in_predicate }})
+        })() {
+            Ok(invoke_id) => invoke_id,
+            Err(_) => {
+                _send_arg_error = Some((::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> sce:answers could not be evaluated"));
+                String::new()
+            }
+        }
+{% else %}
+        {{ action.native_answers | rust_in_predicate }}
+{% endif %}
+    } else {
+        String::new()
+    };
 {% endif %}
 {% if action.typeexpr %}
     if _send_arg_error.is_none() {

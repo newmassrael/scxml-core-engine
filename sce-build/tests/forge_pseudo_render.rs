@@ -1962,6 +1962,45 @@ fn a_send_over_a_link_renders_as_its_send_and_reads_back_as_the_statement() {
     );
 }
 
+/// A reply names the request it answers (docs/adr/0240, D1) on its machine's
+/// page, and reads back with it. Red if the renderer drops `sce:answers`, which
+/// leaves the page a reply to the event being processed, or if the reader has no
+/// clause for it.
+#[test]
+fn a_reply_renders_the_request_it_answers_and_reads_back_with_it() {
+    use sce_build::model::{Action, SCXMLModel, State};
+
+    let mut state = State {
+        id: "s0".to_string(),
+        ..Default::default()
+    };
+    state.on_entry_blocks = vec![vec![Action {
+        action_type: "send".to_string(),
+        event: "service.response.take".to_string(),
+        target: "#client".to_string(),
+        answers: "asked".to_string(),
+        ..Default::default()
+    }]];
+    let mut m = SCXMLModel {
+        name: "m".to_string(),
+        initial: "s0".to_string(),
+        ..Default::default()
+    };
+    m.states.insert("s0".to_string(), state);
+
+    let page = render(&ForgeDocument::Statechart(Box::new(m))).unwrap();
+    assert!(
+        page.contains("        answers asked\n"),
+        "the request is a clause of the send; got:\n{page}"
+    );
+    let back = match unpseudo::parse(&page) {
+        Ok(ForgeDocument::Statechart(back)) => back,
+        Ok(_) => panic!("the page reads back as a statechart"),
+        Err(refused) => panic!("line {}: {}", refused.line, refused.why),
+    };
+    assert_eq!(back.states["s0"].on_entry_blocks[0][0].answers, "asked");
+}
+
 /// A page states the bound of every loop and of every parameter of a type with
 /// a length, as the document does (docs/adr/0169, D2): a page that states them
 /// reads back with each, and one that leaves either out is refused on its line,

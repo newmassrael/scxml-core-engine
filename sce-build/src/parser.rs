@@ -2634,6 +2634,51 @@ fn collect_send_targets(
     Ok(out)
 }
 
+/// Read `sce:answers` of a `<send>` (docs/adr/0240, D1): the request a reply answers,
+/// named by the Correlation Identifier it came with, its `_event.invokeid`, as a text
+/// expression of `datamodel="sce-static"`, whose judge holds it to a send of an event the
+/// target's peer table lists as a reply (`crate::forge::static_datamodel`). Refused where it
+/// is written when it is present and blank, and under any other data model, whose script
+/// engine no lane hands the expression to: the reply would carry the invokeid of the event
+/// being processed and say nothing of the one the document named.
+fn read_send_answers(
+    node: &roxmltree::Node,
+    model: &SCXMLModel,
+    source_name: &str,
+) -> Result<String, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    use crate::forge::error::ValidationError;
+
+    let Some(raw) = crate::sce_attr::read(node, "answers") else {
+        return Ok(String::new());
+    };
+    if raw.trim().is_empty() {
+        return Err(crate::forge::parser::located(
+            node,
+            source_name,
+            ValidationError::EmptyValue {
+                element: "<send>".to_string(),
+                attr: "sce:answers".to_string(),
+            },
+        ));
+    }
+    if model.datamodel != Datamodel::SceStatic {
+        return Err(crate::forge::parser::located(
+            node,
+            source_name,
+            ScxmlSemanticError::StaticDatamodelRule {
+                construct: format!("sce:answers=\"{raw}\""),
+                datamodel: model.datamodel.as_str().to_string(),
+                rule: "`sce:answers` names the request a reply answers by a text expression of \
+                       `datamodel=\"sce-static\"`, the one data model whose machines compute it"
+                    .to_string(),
+                state: owning_state(node),
+                observed: Some(raw.to_string()),
+            },
+        ));
+    }
+    Ok(raw.to_string())
+}
+
 /// Read `sce:types` of a `<send typeexpr>` (docs/adr/0005, decision 3): the
 /// Event I/O Processor types the expression can take, each the value it computes
 /// to name that processor. Read under every data model for the reason
@@ -6108,6 +6153,9 @@ impl SCXMLParser {
         action.typeexpr = elem.attribute("typeexpr").unwrap_or("").to_string();
         action.targets = collect_send_targets(elem, action, source_name)?;
         action.types = collect_send_types(elem, action, source_name)?;
+        action.answers = read_send_answers(elem, model, source_name)?;
+        action.answers_spelling =
+            AttributeSpelling::of(elem, Some(crate::forge::model::SCE_NAMESPACE), "answers");
         // docs/adr/0116, D4: a quote of the person the event came for, refused
         // until a deployment lists the machines a machine takes one from.
         crate::forge::principal::refuse_quote(elem, model, source_name)?;
@@ -6380,6 +6428,15 @@ impl SCXMLParser {
                     ),
                 ));
             }
+        }
+        if crate::sce_attr::read(elem, "answers").is_some() {
+            return Err(refused(
+                elem,
+                "sce:answers",
+                "`sce:answers` is written, and it names the request of a Mesh peer a reply \
+                 answers, which a frame sent over a link is not (docs/adr/0240, D1)"
+                    .to_string(),
+            ));
         }
         if let Some(content) = scxml_child(elem, "content") {
             return Err(refused(

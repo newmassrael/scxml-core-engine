@@ -5307,6 +5307,7 @@ line of the element or attribute that breaks it:
 | a `<send idlocation>` that names no string variable the id fits (see **Generated send ids** below) | No typed form: it is evaluated as script-engine text by every backend's templates |
 | a `<send typeexpr>` that declares no `sce:types`, one written beside a `type` or a `targetexpr`, or a `sce:types` that names a type other than the SCXML or BasicHTTP processor, two entries of one type, no entry, or a send with no `typeexpr` | See **A computed type** below. A `typeexpr` is a string expression; the processors it can take are declared, since a machine with no script engine has nothing to learn them from when the send runs. Refused at the attribute as `scxml/static-datamodel-rule` (the missing declaration and the two types or targets) or where `sce:types` is written (`validation/incompatible-attributes`, `validation/empty-value`) |
 | a `<send targetexpr>` that declares no `sce:targets`, one written beside a `target`, or a `sce:targets` that names a route the SCXML Event I/O Processor cannot address, a Mesh peer, two entries of one route, no entry, a send with no `targetexpr`, or a `type` other than the SCXML processor | See **A computed target** below. A `targetexpr` is a string expression; the routes it can take are declared, since a machine with no script engine has nothing to learn them from when the send runs. Refused at the attribute as `scxml/static-datamodel-rule` (the missing declaration and the two targets) or where `sce:targets` is written (`validation/incompatible-attributes`, `validation/empty-value`) |
+| a `<send sce:answers>` whose event is computed or of no `service.response.*` name, or whose target is no Mesh peer the document writes and no instance of an open machine | See **The request a reply answers** below. The attribute names a request the target sent, so it has a meaning only on a send the target's peer table lists as a reply; on any other it would be dropped in silence |
 | a hybrid `<invoke>` that declares no `sce:candidates`, one whose `<content expr>` produces the child's document, a candidate that is not a `sce-static` document this build read, a `srcexpr` that is not a string, or an argument no candidate declares a variable for or of another type than the candidate's variable | See **A hybrid `<invoke>`** under §2.13. Refused at the `<invoke>` (or its `<param>`) as `scxml/static-datamodel-rule`: with no declared set there is no finite list of children to lower, and an argument every candidate would drop is refused as a static invoke's is |
 | `<invoke idlocation>` on a host-run invocation or a Mesh request | Refused: such an invocation is started under the id the build wrote (the `id`, or `<state>.platform_N`), so there is no generated id to keep; a document that must name it writes `id`, which `done.invoke.<id>` and `error.invoke.<id>` already match. On a child session (`type="scxml"`, in-line, by `src` or hybrid) it is admitted: each start is started under `<state>.<start>.<id>` (docs/adr/0045), the id the child's events carry and a saved tree holds as the child's `invokeid`, and `idlocation` names a string variable the document declares whose `sce:capacity` exceeds the longest such id (the start a count of up to twenty digits), or is refused on its line. Every backend that saves writes it |
 | a `<param>` or a `namelist` name of an `<invoke type="scxml">` whose child is not a `sce-static` document this build read, does not declare the name as a top-level `<data>`, declares it as a list, a record, an enum or bytes (or an optional value of an enum, bytes or a record), is handed it twice, is handed a value not of the variable's type, or is a variable of `optional<T>` that starts at a value and is handed a value that may be absent | See **Child sessions** below. Refused at the `<param>` as `scxml/static-datamodel-rule` (a value of the wrong type as the expression's own refusal) rather than accepted and never delivered |
@@ -5676,6 +5677,25 @@ holds the route in a buffer it fills only with an entry the value equals — a v
 entry names leaves it empty, which the one table `sce_classify_send_target` reads as an
 address nobody answers at
 (`a_static_c11_send_target_is_held_to_its_declared_routes_ctest.cases`). A `<send>`'s
+`sce:answers` is **the request a reply answers** (docs/adr/0240, the Correlation
+Identifier of SCE_MESH.md §10.7): a string computed from the machine's fields when the
+send runs, the `_event.invokeid` of the request, which the document kept in a `string`
+of `sce:capacity="36"` when the request arrived
+(`<send target="#client" event="service.response.take" sce:answers="asked"/>`). The send
+carries it out as its invokeid in place of the one of the event being processed, so a
+request is answered in a later macrostep than the one that took it; a send that writes
+none carries the one of the event being processed, as before. It is taken only where the
+target's peer table lists the event as a reply: a written `service.response.*` event sent
+to a Mesh peer the document writes (`target="#peer"`) or to the instances of an open
+machine (`sce:targets="mesh://machine/{instance}"`). On any other send, and under any other
+data model, it is `scxml/static-datamodel-rule` at the attribute; blank, it is
+`validation/empty-value`. An operation that fails in it is the argument error
+(`error.execution`, nothing sent), and an id of no request that peer sent and that is
+still unanswered is `error.communication`, nothing sent (§10.7). The Rust machine prints
+it; every other generated language refuses it by its name
+(`generate/unsupported-feature`), and so does the formal model (`formal/no-translation`)
+(`a_reply_names_the_request_it_answers`; run by `tests/server`'s
+`a_request_is_answered_later_by_the_id_it_came_with`). A `<send>`'s
 `typeexpr` is **a computed type**, for the reason a computed target is: a string
 computed from the machine's fields when the send runs, chosen among the processors the
 document declares as `sce:types="http://www.w3.org/TR/scxml/#SCXMLEventProcessor
@@ -14594,8 +14614,8 @@ to the link's driver before the statement ends.
 - **Refused by name** on every other backend: `generate/unsupported-feature`.
 - **Validation**, each `scxml/static-datamodel-rule`: the statement under any
   other data model; a `target`, an `eventexpr`, a `typeexpr`, a `delay`, a
-  `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types` or
-  a `<content>`; no `event` or no `targetexpr`; a `targetexpr` that is no
+  `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types`, a
+  `sce:answers` or a `<content>`; no `event` or no `targetexpr`; a `targetexpr` that is no
   handle of a link, or the event's handle where the content is run for no
   event, for an event that carries none, or for events of two links; a link
   that batches; a row the link of the handle does not declare, or one whose

@@ -884,6 +884,7 @@ impl<'m> Flows<'m> {
             &action.typeexpr,
             &action.delayexpr,
             &action.contentexpr,
+            &action.answers,
         ] {
             reads.extend(self.reads(text, events));
         }

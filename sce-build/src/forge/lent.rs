@@ -235,6 +235,7 @@ fn read_texts(action: &Action) -> Vec<(String, &str)> {
         ("delayexpr", action.delayexpr.as_str()),
         ("sendidexpr", action.sendidexpr.as_str()),
         ("namelist", action.namelist.as_str()),
+        ("sce:answers", action.answers.as_str()),
     ]
     .into_iter()
     .filter(|(_, text)| !text.trim().is_empty())

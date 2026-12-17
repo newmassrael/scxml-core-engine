@@ -617,6 +617,7 @@ fn check_action_event_fields(action: &Action, model: &mut SCXMLModel) {
         &action.namelist,
         &action.typeexpr,
         &action.idlocation,
+        &action.answers,
     ];
     for field in &fields_to_check {
         check_event_field(field, model);

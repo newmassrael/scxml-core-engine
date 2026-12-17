@@ -1123,6 +1123,7 @@ pub(crate) fn action_reads_event_data(action: &Action) -> bool {
         &action.typeexpr,
         &action.contentexpr,
         &action.sendidexpr,
+        &action.answers,
     ]
     .into_iter()
     .map(String::as_str)

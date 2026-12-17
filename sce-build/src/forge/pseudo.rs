@@ -183,7 +183,7 @@
 //!     send [<event>]:
 //!       eventexpr <e> / to <t> / to-expr <e> / type <t> / type-expr <e>
 //!       after <d> / after-expr <e> / id <i> / id-into <l>
-//!       namelist <n> / content <c> / content-expr <e>
+//!       namelist <n> / content <c> / content-expr <e> / answers <e>
 //!       <param>
 //!
 //!   algorithm <name>(<param>: <type>, ...) [-> <type> [returns-max <n>] [may-fail]] [evaluated-at-build]
@@ -5209,6 +5209,7 @@ fn render_send(a: &crate::model::Action, out: &mut Out<'_>) {
         ("namelist", a.namelist.as_str()),
         ("content", a.content.as_str()),
         ("content-expr", a.contentexpr.as_str()),
+        ("answers", a.answers.as_str()),
         ("test-template", test_template),
         ("template-args", template_args.as_str()),
     ]

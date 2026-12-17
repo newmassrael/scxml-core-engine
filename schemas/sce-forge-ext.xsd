@@ -1024,6 +1024,17 @@
   <xs:attribute name="principal" type="xs:string"/>
   <xs:attribute name="on-behalf" type="xs:string"/>
 
+  <!-- docs/adr/0240, D1: the request a reply answers. `answers` on a `<send>` of
+       a `datamodel="sce-static"` statechart is a text expression that computes the
+       `_event.invokeid` of the request, which the document kept: the Correlation
+       Identifier the reply carries back (SCE_MESH.md section 10.7). `xs:string`:
+       the parser and the build own its refusals (present and blank,
+       `validation/empty-value`; under another data model, or on a send whose
+       event its target's peer table does not list as a reply,
+       `scxml/static-datamodel-rule`; on a lane that does not print it,
+       `generate/unsupported-feature`). -->
+  <xs:attribute name="answers" type="xs:string"/>
+
   <!-- Section 4.7: Validator — data-attribute form (target format) -->
   <xs:attribute name="range-min" type="xs:string"/>
   <xs:attribute name="range-max" type="xs:string"/>

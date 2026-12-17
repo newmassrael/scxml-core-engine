@@ -5941,6 +5941,7 @@ fn parse_scxml_action_body(
                 "namelist" => a.namelist = v,
                 "content" => a.content = v,
                 "content-expr" => a.contentexpr = v,
+                "answers" => a.answers = v,
                 "param" => a.params.push(parse_param(value, &sub, k.number)?),
                 other => {
                     return Err(ParseError {

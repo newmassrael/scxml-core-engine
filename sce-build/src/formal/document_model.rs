@@ -11022,7 +11022,8 @@ fn cancel_timer(id: &str) -> String {
 /// it may compute its event (`eventexpr`), and its target among the values
 /// its `sce:targets` declare (`targetexpr`), each of which is judged as the
 /// target it would be written as; and it may say a fact into the session's
-/// journal (`type="sce:journal"`, D5). A type no processor of the build
+/// journal (`type="sce:journal"`, D5). It names no request it answers
+/// (`sce:answers`, docs/adr/0240, D5). A type no processor of the build
 /// serves is refused as the type it is ([`Construct::UnservedSend`]),
 /// whatever the document's data model.
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
@@ -11054,7 +11055,7 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
     }
     let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
     let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
-    let parts: [(bool, &'static str); 14] = [
+    let parts: [(bool, &'static str); 15] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
@@ -11099,6 +11100,9 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
             XML_CONTENT,
         ),
         (action.target_unsupported, UNADDRESSED_TARGET),
+        // docs/adr/0240, D5: the request a reply answers is a wire id, which no
+        // event of the model carries.
+        (!action.answers.is_empty(), "a sce:answers"),
     ];
     let unserved = action
         .send_type_unsupported
@@ -17015,6 +17019,30 @@ topology:
             let found = refusal(alter);
             assert_eq!(found, [named(part)], "{part}");
         }
+    }
+
+    /// docs/adr/0240, D5: a send that names the request it answers
+    /// (`sce:answers`) is refused by name, since no event of the model carries
+    /// a wire id. Made here on a parsed document, as the facts above are. Turns
+    /// red if the attribute is dropped in silence and the send told as one that
+    /// names no request.
+    #[test]
+    fn a_send_that_names_the_request_it_answers_is_refused_by_name() {
+        let mut model = fixture_text("formal_properties", SAYS);
+        model
+            .states
+            .get_mut("idle")
+            .expect("the state idle")
+            .transitions[0]
+            .actions[0]
+            .answers = "'kept'".to_string();
+        assert_eq!(
+            refused(&model, Options::default()),
+            [format!(
+                "transition 0 of state `idle`: {}",
+                Construct::Send("a sce:answers")
+            )]
+        );
     }
 
     /// An event the environment gives that carries data is refused where the

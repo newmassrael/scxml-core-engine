@@ -4,6 +4,8 @@
   structure, by the textbook, cost ignored, decided without asking, the reasons and the alternatives recorded here).
 - Date: 2026-12-08
 - Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
+- Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
+  document refuses by name.
 - Amends ADR 0156 (it gains the line "Amended by: ADR 0214"): D8 (what a machine is checked alone against, and what
   the product a deployment is judged over is made of) and D17 (the parts of a `<send>` a `sce-static` document's
   model translates). Amends ADR 0190 (the same line): D4, whose "a send out of the session joins a step's calls" is

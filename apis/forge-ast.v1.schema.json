@@ -21,6 +21,10 @@
           },
           "type": "array"
         },
+        "answers": {
+          "description": "`sce:answers` (docs/adr/0240, D1): the request a reply answers, as a text expression of a `datamodel=\"sce-static\"` document that computes the request's `_event.invokeid` the document kept, the Correlation Identifier the reply carries back (SCE_MESH.md section 10.7). Written only on a send of an event its target's peer table lists as a reply; empty for every other send, which carries the invokeid of the event being processed.",
+          "type": "string"
+        },
         "armed": {
           "description": "`<sce:link-close armed>` (docs/adr/0111, D3, as amended 2026-12-14): `discard` where the close asks the instance closed at once, what it armed returned unsent, as written. Empty where the close names none, and the instance is closed once what it armed is taken, and on every other action.",
           "type": "string"

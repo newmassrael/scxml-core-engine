@@ -442,6 +442,15 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
 
+    /// `sce:answers` (docs/adr/0240, D1): the request a reply answers, as a
+    /// text expression of a `datamodel="sce-static"` document that computes the
+    /// request's `_event.invokeid` the document kept, the Correlation Identifier
+    /// the reply carries back (SCE_MESH.md section 10.7). Written only on a send
+    /// of an event its target's peer table lists as a reply; empty for every
+    /// other send, which carries the invokeid of the event being processed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answers: String,
+
     /// `true` when [`Self::send_type`] is a literal naming an Event I/O
     /// Processor this build has no delivery path for, so the emitted
     /// code raises `error.execution` at this site instead of sending
@@ -832,6 +841,21 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_target_fails: bool,
+    /// Codegen-internal: the `sce:answers` of a `<send>` in a `sce-static`
+    /// document, as an owned string expression in the backend's own language,
+    /// read from the machine's fields when the send runs: the invokeid of the
+    /// request the reply answers (docs/adr/0240, D3). Empty for a send that
+    /// writes none, and on a backend that refuses one. Transient and outside the
+    /// AST contract, as [`Self::native_code`] is.
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_answers: String,
+    /// Codegen-internal: whether [`Self::native_answers`] can fail, a checked
+    /// integer operation in the expression. A failure is an argument that cannot
+    /// be evaluated: the message is not sent and the block ends.
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_answers_fails: bool,
     /// Codegen-internal: an id of a `sce-static` document that is computed, as an
     /// owned string expression in the backend's own language, read from the
     /// machine's fields when the action runs — the id of the send a `<cancel>`
@@ -1054,6 +1078,11 @@ pub struct Action {
     /// this element and so not in [`Self::spellings`].
     #[serde(skip)]
     pub contentexpr_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    /// The `sce:answers` of a `<send>`, as written and where: the attribute
+    /// [`Self::answers`] was read from, which carries a namespace and so is not
+    /// in [`Self::spellings`].
+    #[serde(skip)]
+    pub answers_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     /// A `<script>` body as written and where — the element text
     /// [`Self::content`] was read from, so a refusal of a statement in it is
     /// placed on the row that statement sits on rather than at the
@@ -1511,6 +1540,8 @@ impl Action {
                 // A `test-component`'s send names its template
                 // (docs/SCE_TEST_PROFILE.md §11.5).
                 "test_template",
+                // The request a reply answers (docs/adr/0240, D1).
+                "answers",
             ],
             _ => &[],
         }
@@ -7398,7 +7429,7 @@ impl SCXMLModel {
     /// Whether an expression of this document reads the dotted `path`, such as
     /// `_event.origin` ([`reads_path_in`]): a condition of a transition, of an
     /// `<if>` or of an `<elseif>`, or an expression or a location of a
-    /// statement. The one walk a pass asks which
+    /// statement, `<send sce:answers>` included. The one walk a pass asks which
     /// member of `_event` a document reads by, so a lane that holds none of it
     /// refuses exactly the document that reads it.
     pub fn reads_path(&self, path: &str) -> bool {
@@ -7430,6 +7461,7 @@ impl SCXMLModel {
                         a.namelist.as_str(),
                         a.typeexpr.as_str(),
                         a.idlocation.as_str(),
+                        a.answers.as_str(),
                     ];
                     found |= written
                         .into_iter()
