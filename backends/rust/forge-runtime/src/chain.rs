@@ -119,7 +119,7 @@ pub trait ChainRule<'f, E, const K: usize>: ChainEnds {
 /// How a view's scan reads one chain beside its walk ([`walk_chain`]): where
 /// the chain ends, read off the entry as the walk reads it, `E`, and the site
 /// its entries are shown to a hook as. The walk reads each entry and carries
-/// what the chain carries ([`ListWalk`](crate::view::ListWalk)); a generated
+/// what the chain carries ([`ListWalk`]); a generated
 /// codec implements this on the marker type of the chain, beside
 /// [`ChainEnds`].
 pub trait ChainScanRule<E>: ChainEnds {

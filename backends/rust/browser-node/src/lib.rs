@@ -13,7 +13,7 @@
 //! script that carries the effects out is `js/node.mjs`.
 //!
 //! A `Machine` is of one document: an application's module is a crate that depends on this one
-//! and exports a function that makes its machine with [`host`], over the generated machine and
+//! and exports a function that makes its machine with `host`, over the generated machine and
 //! the peer table of its deployment.
 //!
 //! Only the wasm32 build exports anything; on any other target this crate is empty, and the
