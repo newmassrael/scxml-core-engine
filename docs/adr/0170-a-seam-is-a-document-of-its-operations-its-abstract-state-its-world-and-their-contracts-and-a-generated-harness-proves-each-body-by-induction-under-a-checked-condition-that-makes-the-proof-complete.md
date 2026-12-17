@@ -320,8 +320,8 @@ own manifest at the revision it pins, through the runners `formal::kani` and `fo
   refused, each printed as it is reached. The judge leaves through the formal family's codes: a body D5 refuses is
   `formal/seam-harness-incomplete` (stage `formal`, spec `ADR 0170 D5`, exit 1, added to ADR 0146 D1's table and to
   `SCE_ERROR_CONTRACT.md` §6's exit-1 row); a harness that refuses is `formal/verdict` (exit 1); a manifest not as
-  the tree is `formal/declaration`; a tool that cannot run is `formal/tool-unavailable` and one that ran out of
-  memory `formal/tool-out-of-memory` (exit 15).
+  the tree is `formal/declaration`; a tool that cannot run is `formal/tool-unavailable` (exit 15) and one that ran
+  out of memory `formal/tool-out-of-memory` (exit 16).
 - **Recorded verdicts.** As `formal properties` does, the judge records with each verdict the digests of every input
   of the build: the seam document, the crate's or the C sources, `Cargo.lock`, the generated world and harness, and the
   pins. A later run reports the recorded verdict while none of them moved.

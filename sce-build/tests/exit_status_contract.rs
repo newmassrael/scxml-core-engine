@@ -40,10 +40,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use sce_build::forge::diagnostic::ToDiagnostics;
+use sce_build::formal::{FormalError, MemoryLimit};
+
 /// Lower bound on rows parsed out of §6. The table is found by shape;
 /// a heading rename or a reformat that stopped matching would empty the
 /// map and leave every comparison below vacuously true.
-const MIN_TABLE_ROWS: usize = 14;
+const MIN_TABLE_ROWS: usize = 18;
 
 /// Lower bound on invocations actually executed.
 ///
@@ -113,12 +116,22 @@ const ROWS_NOT_PROBED_HERE: &[(&str, &str)] = &[
          argument cannot make so on a machine that holds it: the probe names \
          it absent through `TLA2TOOLS`, an environment this harness does not \
          set per probe. `formal_judge.rs` runs that invocation and asserts \
-         `Some(15)` and the record's code. `formal/tool-out-of-memory` needs \
-         a pinned TLC run that exhausts the memory it was given, which no \
-         argument makes so without the tool; the unit tests of \
-         `formal::tlc` hold its status. `formal/tool-undecided` needs a \
-         pinned tlapm a clock ends, which no argument makes so without the \
-         tool; the unit tests of `formal::tlaps` hold its status",
+         `Some(15)` and the record's code",
+    ),
+    (
+        "16",
+        "`formal/tool-out-of-memory` needs a pinned tool that exhausts the \
+         memory it was given, which no argument makes so without the tool: \
+         `a_judge_that_judged_nothing_says_why_by_its_status` holds the \
+         error's status to this row, and the unit tests of `formal::tlc` \
+         that such a run is that error",
+    ),
+    (
+        "17",
+        "`formal/tool-undecided` needs a pinned tlapm a clock ends, which no \
+         argument makes so without the tool: \
+         `a_judge_that_judged_nothing_says_why_by_its_status` holds the \
+         error's status to this row",
     ),
 ];
 
@@ -1255,6 +1268,59 @@ fn probed_and_declared_rows_partition_the_table() {
         stale.is_empty(),
         "ROWS_NOT_PROBED_HERE names {stale:?}, which §6 no longer documents"
     );
+}
+
+/// The rows no probe reaches without a pinned tool, held by the errors
+/// themselves: each way a formal judge can judge nothing leaves through a row
+/// of its own, which names its code exactly. A gate reads the status and not
+/// the record, so two of them sharing one is a gate telling its reader to
+/// install a tool that ran and lacked memory. Turns red if two share a
+/// status, if an error leaves through another status than §6 gives its code,
+/// or if a row covers two of them by a wildcard.
+#[test]
+fn a_judge_that_judged_nothing_says_why_by_its_status() {
+    let table = documented_table();
+    let mut statuses = BTreeSet::new();
+    for (code, refused) in [
+        (
+            "formal/tool-unavailable",
+            FormalError::ToolUnavailable {
+                tool: "Apalache".to_string(),
+                detail: "not installed".to_string(),
+            },
+        ),
+        (
+            "formal/tool-out-of-memory",
+            FormalError::OutOfMemory {
+                tool: "Apalache".to_string(),
+                limit: MemoryLimit::Heap { heap_mb: 4277 },
+            },
+        ),
+        (
+            "formal/tool-undecided",
+            FormalError::Undecided {
+                manifest: "models.json".to_string(),
+                undecided: vec!["MProof".to_string()],
+            },
+        ),
+    ] {
+        let status = refused.exit_code();
+        assert_eq!(refused.to_diagnostics()[0].code.as_str(), code);
+        assert_eq!(
+            documented_status(&table, code),
+            vec![status],
+            "`{code}` leaves with {status}, and §6 assigns it otherwise"
+        );
+        assert_eq!(
+            table.get(&status),
+            Some(&vec![code.to_string()]),
+            "row `{status}` of §6 names `{code}` and nothing else"
+        );
+        assert!(
+            statuses.insert(status),
+            "`{code}` shares the status {status} with another way to judge nothing"
+        );
+    }
 }
 
 /// `--help` and `--version` are requests that succeeded, not failures.

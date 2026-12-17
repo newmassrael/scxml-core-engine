@@ -28,9 +28,9 @@
 # in the image's home: the judge admits TLC before any run, and TLC's standard
 # modules `Apalache` and `Variants` are the pinned Apalache's. The judge itself
 # never fetches, and never runs the JDK the image carries for the Kotlin lanes.
-# Without the pinned runtime, TLC or Apalache the judge exits 15
-# (`formal/tool-unavailable`), which is "could not run" and no verdict about
-# the models.
+# Without the pinned runtime, TLC or Apalache, or where Apalache runs out of the
+# memory the judge gives it, the judge judged nothing and the gate could not
+# run (`sce_gate_judge_ran` in lib.sh), which is no verdict about the models.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -61,8 +61,5 @@ done
 status=0
 target/debug/sce-codegen formal models --workers 1 --units symbolic \
     --manifest docs/formal/models.json ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"} || status=$?
-case "$status" in
-    0) ;;
-    15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-    *) sce_gate_fail "a symbolic run is not as docs/formal/models.json declares it" ;;
-esac
+sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+(( status == 0 )) || sce_gate_fail "a symbolic run is not as docs/formal/models.json declares it"

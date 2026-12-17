@@ -290,6 +290,31 @@ lib_case "20 in a landing, a suite that fails on its own is the tree's failure (
 lib_case "21 outside a landing, a suite case that skips passes as it always has (0)" 0 \
     "sce_gate_run_suite 'the suite' '$WORK/bin/suite-needs-a-tool'"
 
+# A formal judge that judged nothing says why by its status (SCE_ERROR_CONTRACT.md §6), and the
+# library says it on: a tool that lacked memory, or that a clock ended, is never a tool to install.
+# A case turns red if its status falls through to the gate's own verdict, or if a run that lacked
+# memory or time is reported by the words of a missing tool.
+lib_case "34 a formal judge with no tool is could not run (3)" 3 \
+    "sce_gate_judge_ran 15 'install the tool'; exit 9"
+if grep -q 'install the tool' "$WORK/lib.out"; then
+    pass "35 and says what the gate asks to be installed"
+else
+    fail "35 and says what the gate asks to be installed" "its output:"
+    sed 's/^/      /' "$WORK/lib.out"
+fi
+for judged_nothing in "16 ran out of the memory" "17 a clock ended a tool"; do
+    lib_case "36 a formal judge that left with ${judged_nothing%% *} is could not run (3)" 3 \
+        "sce_gate_judge_ran ${judged_nothing%% *} 'install the tool'; exit 9"
+    if grep -q "${judged_nothing#* }" "$WORK/lib.out" && ! grep -q 'install the tool' "$WORK/lib.out"; then
+        pass "37 and says '${judged_nothing#* }', and asks for no install"
+    else
+        fail "37 and says '${judged_nothing#* }', and asks for no install" "its output:"
+        sed 's/^/      /' "$WORK/lib.out"
+    fi
+done
+lib_case "38 a formal judge's verdict is the gate's to read" 9 \
+    "sce_gate_judge_ran 0 'install the tool'; sce_gate_judge_ran 1 'install the tool'; exit 9"
+
 # A gate that runs a suite also starts services it stops at its own exit (the W3C HTTP fixture
 # server of `workspace-tests`). The library's suite runner must not wait for them: a landing's unit
 # that does never ends, and the machine's idle limit ends it. The service here lives 60 s, and the

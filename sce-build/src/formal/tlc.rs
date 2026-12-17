@@ -2921,7 +2921,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
             Err(refused) => refused,
             Ok(answered) => panic!("an answer of status {}", answered.status),
         };
-        assert_eq!(refused.exit_code(), 15, "{refused:?}");
+        assert_eq!(refused.exit_code(), 16, "{refused:?}");
         match &refused {
             FormalError::OutOfMemory { tool, limit } => {
                 assert_eq!(tool, "TLC");

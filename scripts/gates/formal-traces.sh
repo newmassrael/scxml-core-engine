@@ -30,9 +30,9 @@
 # extends them, and which accepts each run again at the length TLC found it
 # (docs/adr/0156, D17). The judge itself never fetches, and never runs the JDK
 # the image carries for the Kotlin lanes.
-# Without a pinned tool or its runtime the judge exits 15
-# (`formal/tool-unavailable`), which is "could not run" and no verdict about
-# the runs.
+# Without a pinned tool or its runtime, or where a tool runs out of the memory
+# the judge gives it, the judge judged nothing and the gate could not run
+# (`sce_gate_judge_ran` in lib.sh), which is no verdict about the runs.
 #
 # Apalache's validation of each run TLC accepts, not TLC, is the gate's time.
 # Measured 2026-12-06 on build machines (Apalache 0.63.0), one document's run
@@ -89,11 +89,8 @@ status=0
 target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
     --memory 14000 --manifest docs/formal/traces.json \
     ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"} || status=$?
-case "$status" in
-    0) ;;
-    15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-    *) sce_gate_fail "a recorded run is not as docs/formal/traces.json declares it" ;;
-esac
+sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+(( status == 0 )) || sce_gate_fail "a recorded run is not as docs/formal/traces.json declares it"
 
 # The fixture of event runs, whole, by the first part alone: five runs and
 # their altered runs, which TLC judges in seconds. Then, by the same part, the
@@ -107,11 +104,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         status=0
         target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
             --memory 14000 --manifest "$EVENTS_MANIFEST" || status=$?
-        case "$status" in
-            0) ;;
-            15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-            *) sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it" ;;
-        esac
+        sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+        (( status == 0 )) || sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it"
     done
 fi
 

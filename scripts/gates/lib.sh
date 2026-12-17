@@ -77,8 +77,9 @@ sce_gate_error() {
 
 # Exit status for "this check could not run", kept distinct from 1 ("what the
 # gate judges is wrong"). The two are different verdicts about different
-# parties: exit 1 says the author's tree is bad, exit 3 says the gate's own
-# inputs are missing.
+# parties: exit 1 says the author's tree is bad, exit 3 says the gate judged
+# nothing: a tool or an input of its own is missing, or a tool it ran ended
+# before it answered. The message says which.
 #
 # Collapsing them is not a cosmetic loss. `gate_registry_contract` drives
 # `ledger-citations.sh` over a fixture holding a real citation and asserts the
@@ -94,6 +95,23 @@ sce_gate_error() {
 sce_gate_cannot_run() {
     printf '\nERROR gate[%s]: cannot run — %s\n' "$SCE_GATE_SLUG" "$1" >&2
     exit 3
+}
+
+# End the gate as "could not run" where a formal judge judged nothing, saying
+# why: `sce_gate_judge_ran <status> <what a missing tool asks for>`, after
+# every `sce-codegen formal` judge that runs a tool, with the status the judge
+# left with. `SCE_ERROR_CONTRACT.md` §6 gives each way to judge nothing a
+# status of its own, and this is the one place a gate reads them, so none
+# reports a run that lacked memory as a tool to install: until 2026-12-18 the
+# three shared a status and each gate had its own arm for it, and two lanes
+# whose runs of Apalache ran out of memory told their reader to install it. It
+# returns for any other status, which is the gate's to judge.
+sce_gate_judge_ran() {
+    case "$1" in
+        15) sce_gate_cannot_run "$2" ;;
+        16) sce_gate_cannot_run "a tool ran out of the memory the judge gave it, named above. The tool is there and no install changes this: the run needs more memory (--memory, or a machine with more), or a model that asks less" ;;
+        17) sce_gate_cannot_run "a clock ended a tool before it decided, named above. The tool is there and no install changes this: the run needs more time (--guard), or a bound of work it decides within" ;;
+    esac
 }
 
 # ── A landing counts no skip as a pass ─────────────────────────────

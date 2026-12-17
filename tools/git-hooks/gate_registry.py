@@ -928,11 +928,11 @@ UNIT_EXCLUSIVE = "checkout"
 # not installed (`gate_select_rust`), when HEAD is not the commit the plan
 # named or a range's commit is missing, when docker or the image a gate runs in
 # cannot be had, and in a landing for a skip; and every gate script ends 3 for a
-# tool of its own it cannot find (`sce_gate_cannot_run` in
-# scripts/gates/lib.sh). A unit that did not say so had its 3 read as a
-# failure: in the judgment of landing item 828, `embed-manifest-failfast`
-# ended 3 on two build machines that could not build its image, and each was
-# counted against the tree. So the plan does not ask which units can end 3:
+# tool of its own it cannot find, or one that ended before it answered
+# (`sce_gate_cannot_run` and `sce_gate_judge_ran` in scripts/gates/lib.sh). A
+# unit that did not say so had its 3 read as a failure: in the judgment of
+# landing item 828, `embed-manifest-failfast` ended 3 on two build machines
+# that could not build its image, and each was counted against the tree. So the plan does not ask which units can end 3:
 # any of them can.
 UNIT_COULD_NOT_RUN = 3
 
@@ -3886,10 +3886,11 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
                 "broke": f"gate {name} FAILED: its log ends with the smallest "
                          f"command that reproduces each failure, and the whole "
                          f"gate is `scripts/gate {' '.join(own[len(argv):] + [slug])}`",
-                "blind": f"gate {name} COULD NOT RUN on that machine: its own "
-                         f"tools or packages, or the Rust release the plan "
-                         f"named, are missing there. Nothing is claimed about "
-                         f"the tree.",
+                "blind": f"gate {name} COULD NOT RUN on that machine: it "
+                         f"judged nothing, for the reason its log names (a tool, "
+                         f"a package or the Rust release the plan named missing "
+                         f"there, or a tool that ended before it answered). "
+                         f"Nothing is claimed about the tree.",
             }
             if cost > 0:
                 unit["secs"] = float(cost) / count
@@ -5747,6 +5748,37 @@ def generator_action_input_failures(repo_root: Path, tables=None,
                     f"action's result on its inputs, so after an edit of it the "
                     f"action hands back the result of the generator before the "
                     f"edit; name it in the action's generator block")
+    return failures
+
+
+# A formal judge that runs a tool, as a gate's script runs it. `install` puts
+# the tools in place, and `isolation` reads commits and runs none.
+FORMAL_JUDGE = re.compile(r"\bsce-codegen\"?\s+formal\s+(?!install\b|isolation\b)([a-z-]+)")
+# A gate's own arm for a status that says a judge judged nothing
+# (SCE_ERROR_CONTRACT.md §6: no tool, no memory, no time).
+FORMAL_JUDGED_NOTHING_ARM = re.compile(r"(?:^|[\s|(])1[567]\s*(?:\|[^)\n]*)?\)", re.M)
+# The answer of `formal install`, whose 15 is a tool that could not be had.
+FORMAL_INSTALL_CASE = re.compile(r'case "\$install" in.*?^\s*esac\b', re.S | re.M)
+
+
+def formal_judge_status_failures(code: str, where: str) -> list[str]:
+    """What is wrong with how a gate's script, its comments removed, reads the
+    exit status of the formal judges it runs, as sentences.
+
+    Every one is read by `sce_gate_judge_ran` (scripts/gates/lib.sh), which
+    says why a judge judged nothing: a missing tool, a tool out of memory and
+    one a clock ended each have a status. A gate that skips it calls all three
+    a finding about the tree, and one with an arm of its own for one of them
+    reports it by the reason it thought of."""
+    failures = []
+    judges = FORMAL_JUDGE.findall(code)
+    read = len(re.findall(r"^\s*sce_gate_judge_ran ", code, re.M))
+    if len(judges) != read:
+        failures.append(f"{where} runs {len(judges)} formal judge(s) ({', '.join(judges)}) and "
+                        f"reads {read} of their statuses by sce_gate_judge_ran")
+    if judges and FORMAL_JUDGED_NOTHING_ARM.search(FORMAL_INSTALL_CASE.sub("", code)):
+        failures.append(f"{where} reads a formal judge's 15, 16 or 17 by an arm of its own, "
+                        f"where sce_gate_judge_ran says the reason of each")
     return failures
 
 
@@ -11705,6 +11737,40 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"go-toolchain-refuses: the scan for go commands found "
                         f"{sorted(scanned)}, not forge-go and w3c-go, whose scripts "
                         f"run `go test`")
+
+    # a-formal-judge-that-judged-nothing-is-read-in-one-place. Every gate that
+    # runs a judge, and the shapes the check must refuse: a judge whose status
+    # no helper reads, and an arm of the gate's own for one of the statuses.
+    cases += 1
+    formal_gates = []
+    for slug in sorted(GATES):
+        path = gate_script(repo_root, slug)
+        if not path.is_file():
+            continue
+        code = script_code(path)
+        if FORMAL_JUDGE.search(code):
+            formal_gates.append(slug)
+        failures.extend(f"formal-judge-status: {f}"
+                        for f in formal_judge_status_failures(code, f"scripts/gates/{slug}.sh"))
+    if not {"formal-symbolic", "formal-traces", "formal-models"} <= set(formal_gates):
+        failures.append(f"formal-judge-status: the scan for formal judges found "
+                        f"{formal_gates}, not the gates that run them")
+    judged = 'target/debug/sce-codegen formal models || status=$?\n'
+    installed = ('target/debug/sce-codegen formal install --tool java || install=$?\n'
+                 'case "$install" in\n    0) ;;\n    15) sce_gate_cannot_run "x" ;;\nesac\n')
+    helper = 'sce_gate_judge_ran "$status" "x"\n'
+    for label, code, want_refused in (
+            ("read by the helper", installed + judged + helper, False),
+            ("read by nothing", installed + judged, True),
+            ("read by an arm beside the helper",
+             judged + helper + 'case "$status" in\n    15) exit 3 ;;\nesac\n', True),
+            ("read by an arm of several",
+             judged + helper + 'case "$status" in\n    15|16) exit 3 ;;\nesac\n', True),
+            ("of a judge that runs no tool",
+             'target/debug/sce-codegen formal isolation a..b || status=$?\n', False)):
+        if bool(formal_judge_status_failures(code, "f")) != want_refused:
+            failures.append(f"formal-judge-status: a status {label} was "
+                            f"{'passed' if want_refused else 'refused'}")
 
     # the-arm-compiler-is-declared-pinned-and-run-by-its-gate. The table, the
     # install's digests, the gate's PATH, the gate's image and the budget, held

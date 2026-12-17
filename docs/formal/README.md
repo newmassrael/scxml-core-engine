@@ -827,9 +827,10 @@ the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and n
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13): the formal-seams gate runs Kani and CBMC,
 and the formal-theorems gate builds TLAPS in the host image and proves the theorems of `models.json` and the fixture of theorems with it. Exit 1 (`formal/declaration`,
-`formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
-tool ran out of the memory the judge gave it, which `--memory` raises, or `formal/tool-undecided` when a clock ended
-tlapm before it decided) is "could not run". Every virtual machine the
+`formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`: a pinned
+tool or its runtime is missing), 16 (`formal/tool-out-of-memory`: a tool ran out of the memory the judge gave it, which
+`--memory` raises) and 17 (`formal/tool-undecided`: a clock ended tlapm before it decided) are "judged nothing", each
+for its own reason. Every virtual machine the
 judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by default: the cgroup's limit, else the
 memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
@@ -962,7 +963,7 @@ obligation against its bound. A theorem may declare its bound once, `"budget": {
 prints as `USE SMTT("rN"), Zenon` in every module it writes, so it is a part of each module's key (docs/adr/0221,
 D3). The default methods are `smt,zenon`, each ended by a bound of its own; Isabelle is tried where a proof names it. A wall-clock guard
 (`--guard <seconds>`, 4 hours by default) ends a run that never ends, and a run it ends, like an obligation a clock of
-tlapm's own ended, is undecided (`formal/tool-undecided`, exit 15), never a failure of a proof. An obligation not proved, failed or
+tlapm's own ended, is undecided (`formal/tool-undecided`, exit 17), never a failure of a proof. An obligation not proved, failed or
 undecided, is named with every back end tlapm tried, why each gave up, and the time each was given and used; a record
 keeps none of it. A module whose every obligation was
 proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
@@ -1370,7 +1371,9 @@ The judge's exit is its own, and a gate reads it and nothing TLC printed:
 | 1 | `formal/declaration` | the manifest is not as its directory is; no tool was run |
 | 1 | `formal/verdict` | a tool ran, and a run answered otherwise than declared |
 | 1 | `formal/import-unresolved`, `formal/import-undeclared`, `formal/import-clash`, `formal/import-cycle`, `formal/import-changed` | an import is refused before anything is judged (`imports`, below) |
-| 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory`, `formal/tool-undecided` | a tool could not run, or a clock ended it before it decided: nothing was judged, no pass |
+| 15 | `formal/tool-unavailable` | a tool is missing or is not the one pinned: nothing was judged, no pass |
+| 16 | `formal/tool-out-of-memory` | a tool ran out of the memory the judge gave it: nothing was judged, no pass |
+| 17 | `formal/tool-undecided` | a clock ended a tool before it decided: nothing was judged, no pass |
 
 TLC's status is what the judge reads of each run, never what it leaves with: 0 for a run declared to hold, at the
 count of distinct states the run records; 12 naming the invariant for a run that names one; 13 for a run that names a

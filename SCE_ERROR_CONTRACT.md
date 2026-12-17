@@ -1559,6 +1559,14 @@ contains it. **The exact row wins.** Without that rule the table is
 not a function from code to status, and a consumer branching on it
 would have to guess; `cli/query-no-match` is the case that exists.
 
+A formal judge that judged nothing leaves through `15`, `16` or `17`,
+by why it did: a tool is not there, a tool lacked memory, a clock ended
+it. A caller that asks only whether there is a verdict reads the three
+alike; one that says why must not read one for another, since an install
+repairs the first alone. All three left through `15` until 2026-12-18,
+and a run out of memory was reported by this repository's own gates as a
+tool to install.
+
 | Code | Meaning |
 |---|---|
 | `0` | Success. |
@@ -1575,7 +1583,9 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | `12` | `mesh/codegen-*` |
 | `13` | `mesh/io` |
 | `14` | `mesh/external-*` |
-| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned, or TLC cannot read a model that writes a literal past its integers (`formal/tool-unavailable`; docs/adr/0156, D17), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, Apalache as its heap alone, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5), or a clock ended it before it decided: the judge's wall-clock guard ended a run of tlapm, or a clock of tlapm's own ended a back end on an obligation no count of work bounds (`formal/tool-undecided`; docs/adr/0217, D3). No verdict about the manifest. |
+| `15` | `formal/tool-unavailable` — a formal judge could not run for want of a tool: a pinned tool or its runtime is missing, or is not the one pinned (`sce-codegen formal install` fetches and admits each), or TLC cannot read a model that writes a literal past its integers (docs/adr/0146, D1; docs/adr/0156, D17). No verdict about the manifest. |
+| `16` | `formal/tool-out-of-memory` — a tool a formal judge ran is there, and ran out of the memory the judge gave it: no install changes it, and the judge is given more with `--memory` (a Java tool as its heap and the memory off it, Apalache as its heap alone, tlapm as a bound on each process), or is asked less (docs/adr/0146, D1; docs/adr/0179, D5). No verdict about the manifest. |
+| `17` | `formal/tool-undecided` — a clock ended a tool before it decided: the judge's wall-clock guard (`--guard`) ended a run of tlapm, or a clock of tlapm's own ended a back end on an obligation no count of work bounds (docs/adr/0217, D3). No verdict about the manifest. |
 | `20` | `cli/*` (CLI-boundary errors), including `cli/usage` — the command line itself did not parse |
 
 ## 7. Determinism guarantees

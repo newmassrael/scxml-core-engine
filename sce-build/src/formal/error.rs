@@ -429,8 +429,20 @@ impl FormalError {
     /// §6 gives `check-trace`.
     pub const EXIT_ANSWER_NO: i32 = 1;
 
-    /// The judge could not run (`formal/tool-*`, `SCE_ERROR_CONTRACT.md` §6).
+    /// The judge could not run for want of a tool: one is missing, or is not
+    /// the one pinned (`formal/tool-unavailable`, `SCE_ERROR_CONTRACT.md`
+    /// §6). Nothing was judged, as with the two below, and each has a status
+    /// of its own since each asks another thing of who reads it: an install,
+    /// more memory or a smaller question, more time or a bound of work.
     pub const EXIT_TOOL_UNAVAILABLE: i32 = 15;
+
+    /// A tool ran and ran out of the memory the judge gave it
+    /// (`formal/tool-out-of-memory`, `SCE_ERROR_CONTRACT.md` §6).
+    pub const EXIT_TOOL_OUT_OF_MEMORY: i32 = 16;
+
+    /// A tool ran and a clock ended it before it decided
+    /// (`formal/tool-undecided`, `SCE_ERROR_CONTRACT.md` §6).
+    pub const EXIT_TOOL_UNDECIDED: i32 = 17;
 
     /// A document has no model: the class `SCE_ERROR_CONTRACT.md` §6 gives a
     /// generator's refusal of a construct it does not lower (`generate/*`).
@@ -462,9 +474,9 @@ impl ToDiagnostics for FormalError {
             | FormalError::DischargeUnattested { .. }
             | FormalError::DerivationNarrowed { .. }
             | FormalError::ObligationUndischarged { .. } => Self::EXIT_ANSWER_NO,
-            FormalError::ToolUnavailable { .. }
-            | FormalError::OutOfMemory { .. }
-            | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
+            FormalError::ToolUnavailable { .. } => Self::EXIT_TOOL_UNAVAILABLE,
+            FormalError::OutOfMemory { .. } => Self::EXIT_TOOL_OUT_OF_MEMORY,
+            FormalError::Undecided { .. } => Self::EXIT_TOOL_UNDECIDED,
             FormalError::Judged { refusals } => refusals
                 .iter()
                 .map(ToDiagnostics::exit_code)

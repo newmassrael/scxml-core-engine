@@ -1302,8 +1302,8 @@ item 9; "Amended in order step 4", item 7; "Amended in order step 7", item 6):
 
 The judge leaves through the formal family's codes: a body the condition refuses, `formal/seam-harness-incomplete`
 (exit 1); a harness, a cover or a mutant that does not hold, `formal/verdict` (exit 1); a manifest not as the tree,
-`formal/declaration`; a tool that cannot run, `formal/tool-unavailable`, and one out of the memory it was given,
-`formal/tool-out-of-memory` (exit 15, no verdict about the bodies). Every output is kept whole under `formal/kani`,
+`formal/declaration`; a tool that cannot run, `formal/tool-unavailable` (exit 15), and one out of the memory it was
+given, `formal/tool-out-of-memory` (exit 16), neither a verdict about the bodies. Every output is kept whole under `formal/kani`,
 `formal/cbmc` and `formal/verus` of the build's target directory.
 
 **The discharge cache.** A body whose every verdict held is kept under the digests of everything it read (the seam
