@@ -2760,6 +2760,19 @@ def script_code(path: Path) -> str:
     )
 
 
+def shell_functions_reaching(code: str, names: set) -> set:
+    """`names`, and every function of the shell text `code` (`name() {` to the
+    `}` alone at the start of a line) whose body names one of them, through
+    other functions of the text too."""
+    bodies = {found.group(1): set(re.findall(r"\w+", found.group(2)))
+              for found in re.finditer(r"^(\w+)\(\) \{\n(.*?)^\}$", code, re.M | re.S)}
+    reached = set(names)
+    while more := {name for name, words in bodies.items()
+                   if name not in reached and words & reached}:
+        reached |= more
+    return reached
+
+
 SOURCED_GATE_SCRIPT = re.compile(
     r'^\s*source\s+"\$\(dirname\s+"\$\{BASH_SOURCE\[0\]\}"\)/([A-Za-z0-9_-]+)\.sh"')
 
@@ -10110,14 +10123,24 @@ def self_test(repo_root: Path) -> int:
     # the rebuild inside it: `nl-ir-closure`, declared 1.3s, ran 288s on the
     # 2026-09-24 push that changed `sce-build`'s dev profile, and the budget
     # refused a push whose gates had all passed. Derived from the scripts, so
-    # a new gate that calls the helper cannot join without the edge.
+    # a new gate that calls the helper cannot join without the edge. A gate
+    # obtains it through the library too, where a tree's configure asks for it:
+    # `visualizer-wasm` did, named no helper and declared no edge, and its
+    # DOOM part, which asked for none, found no generator when it ran as a job
+    # of its own (2026-11-27 to 2026-12-17). So the library's functions that
+    # reach the helper count as it.
     gates_dir = repo_root / "scripts" / "gates"
+    obtaining = shell_functions_reaching(script_code(gates_dir / "lib.sh"),
+                                         {"sce_gate_codegen", "sce_codegen_require"})
+    if "sce_gate_configure_wasm_web_tree" not in obtaining:
+        failures.append("codegen-build: the emscripten trees' configure in "
+                        "scripts/gates/lib.sh reads as asking for no generator; "
+                        "the reader is broken")
     for script in sorted(gates_dir.glob("*.sh")):
         slug = script.stem
         if slug not in GATES or slug == "codegen-build":
             continue
-        text = script.read_text(encoding="utf-8", errors="replace")
-        if "sce_gate_codegen" not in text and "sce_codegen_require" not in text:
+        if not obtaining & set(re.findall(r"\w+", script_code(script))):
             continue
         if "codegen-build" not in GATES[slug].get("deps", []):
             failures.append(

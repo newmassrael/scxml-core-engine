@@ -24,6 +24,11 @@
                "disagree.",
     "cost_s": 77,
     "summary": "codegen + visualizer + DOOM WASM builds",
+    # The configures of the two emscripten parts run the generator. Each part
+    # is a job of its own, so nothing another part left builds it: the edge
+    # builds it first in each, in the codegen WASM's job too, which does not
+    # run it.
+    "deps": ["codegen-build"],
     # It runs in the host image wherever it runs (ADR 0145): the runner runs
     # `scripts/gate` inside the image its Containerfile addresses, so the
     # hosted lane, a build machine and a workstation judge it in one

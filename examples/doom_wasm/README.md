@@ -117,6 +117,10 @@ SCXML `<cpp>` tags call C++ callbacks directly at compile time (zero vtable over
   source emsdk_env.sh
   ```
 - **CMake** 3.16+
+- **sce-codegen**, built from the repository root
+  ```bash
+  cargo build --bin sce-codegen --features cli -p sce-build
+  ```
 - **Python 3** (for code generation and index.html generation)
 
 ## Building
