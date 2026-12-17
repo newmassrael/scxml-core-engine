@@ -1110,7 +1110,11 @@ def main(argv: list) -> int:
     holder = manifest.get("holder")
     if holder and kind != "transform":
         raise Refused(f"{document.name}: a holder on a {kind}")
-    headers = [pathlib.Path(x["path"]) for x in manifest.get("artifacts") or [] if x["path"].endswith(".h")]
+    written = [pathlib.Path(x["path"]) for x in manifest.get("artifacts") or [] if x["path"].endswith(".h")]
+    # A C++ machine is its header and its saved unit (docs/adr/0236, D3). A host that saves or traces
+    # the machine includes the unit; this library does neither, so it includes the header alone.
+    saved_units = {x.with_name(f"{x.stem}_saved.h") for x in written}
+    headers = [x for x in written if x not in saved_units]
     if len(headers) != 1:
         raise Refused(f"{len(headers)} machine header(s); one is what the library includes")
     header_text = headers[0].read_text(encoding="utf-8")
