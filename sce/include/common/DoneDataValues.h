@@ -42,7 +42,7 @@ protected:
                 json_ << ",";
             }
             first_ = false;
-            // The canonical JSON serializer, so nested
+            // §scxml-5.5 + B.2: the canonical JSON serializer, so nested
             // ScriptObject/ScriptArray param values round-trip through the
             // wire / local JSON-fallback paths identically to typedData.
             json_ << JsonText::quoted(name) << ":" << EventDataHelper::scriptValueToJsonString(value);
@@ -55,7 +55,7 @@ protected:
         void finish(std::string &outEventData, std::optional<ScriptValue> *outTypedData) {
             json_ << "}";
             outEventData = json_.str();
-            // The typed data of the done.state event.
+            // §scxml-5.5: the typed data of the done.state event.
             if (outTypedData && typed_) {
                 *outTypedData = typed_;
             }
@@ -69,9 +69,9 @@ protected:
 
 public:
     /**
-     * @brief Emit a literal `<content>` body as _event.data
+     * @brief Emit a literal `<content>` body as _event.data (§scxml-5.5)
      *
-     * The specification says that when the `<content>` element has no
+     * §scxml-5.5 specifies that when the `<content>` element has no
      * `expr` attribute, "the children are used as the content value".
      * No evaluation happens — the inline text is the value itself.
      *
@@ -81,7 +81,7 @@ public:
      *
      * @param literal Inline text content from `<content>literal</content>`
      * @param outEventData _event.data output as a canonical JSON scalar so the
-     *                     wire path of a Mesh request and the local fallback
+     *                     wire path (mesh §mesh-9.6.2 wire-18) and the local fallback
      *                     parse in `EventRaiserImpl::raiseEventWithPriority` —
      *                     which hydrates `typedData` via
      *                     `EventDataHelper::jsonStringToScriptValue` when typed
@@ -102,11 +102,11 @@ public:
     /**
      * @brief Build the donedata object from values a generated machine computed
      *
-     * The same object `evaluateParams` makes, for a machine whose
+     * §scxml-5.5: the same object `evaluateParams` makes, for a machine whose
      * `<param>`s were lowered to C++ at build time and so need no engine
      * (`datamodel="sce-static"`, SCE Accepted Subset §2.15). The machine passes
-     * only the pairs that could be computed: one that could not is left out,
-     * and the machine raises error.execution itself.
+     * only the pairs that could be computed: §scxml-5.7.1 leaves out one that
+     * could not, and the machine raises error.execution itself.
      *
      * @param values (param name, value) pairs, in document order
      * @param outEventData Output JSON string; `{}` when no pair survived

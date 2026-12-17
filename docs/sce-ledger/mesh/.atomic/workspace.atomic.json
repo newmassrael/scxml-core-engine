@@ -5234,11 +5234,6 @@
       "bindings": [
         {
           "file": "sce/include/common/DoneDataHelper.h",
-          "symbol": "emitContentLiteral",
-          "kind": "references"
-        },
-        {
-          "file": "sce/include/common/DoneDataHelper.h",
           "symbol": "evaluateContent",
           "kind": "references"
         },
@@ -5351,6 +5346,15 @@
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "SCE::Static",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "symbol": "emitContentLiteral",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
           "kind": "references"
         }
       ]
@@ -5822,6 +5826,12 @@
       "target_kind": "section",
       "target_id": "mesh-22.4",
       "reason": "The client's decisions moved to client_core.rs, which carries this section's cites"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "mesh-9.6.2",
+      "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
     }
   ],
   "frames": {},

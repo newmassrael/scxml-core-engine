@@ -25,7 +25,7 @@ namespace SCE::ValueText {
  *
  * A string is itself, a number is its ECMAScript `String(value)`
  * (ARCHITECTURE.md, "JSON Number Text"), a truth value is `true` or `false`, and
- * `undefined` and `null` are the empty string, as a target reads them. An array or an object
+ * `undefined` and `null` are the empty string (§scxml-C-1). An array or an object
  * is no scalar and returns nothing here; `of` writes it as its JSON text.
  *
  * Header-only on purpose. Generated code under `datamodel="sce-static"` carries
@@ -40,7 +40,7 @@ inline std::optional<std::string> scalar(const ScriptValue &value) {
         return std::get<std::string>(value);
     }
     if (std::holds_alternative<double>(value)) {
-        // The data model is ECMAScript, so a number's text is its
+        // §scxml-B-1: the data model is ECMAScript, so a number's text is its
         // `String(value)` -- the one spelling every engine writes. Neither
         // iostream's spelling is it: `oss << nan` writes "nan", and the default
         // precision writes pi as `3.14159`.
@@ -53,7 +53,7 @@ inline std::optional<std::string> scalar(const ScriptValue &value) {
         return std::string(std::get<bool>(value) ? "true" : "false");
     }
     if (std::holds_alternative<ScriptUndefined>(value) || std::holds_alternative<ScriptNull>(value)) {
-        // undefined evaluates to the empty string for target
+        // §scxml-C-1: undefined evaluates to the empty string for target
         // expressions, so isUnreachableTarget() works across every script engine.
         return std::string();
     }

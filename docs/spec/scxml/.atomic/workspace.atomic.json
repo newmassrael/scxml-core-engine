@@ -7244,11 +7244,6 @@
         },
         {
           "file": "sce/include/common/DoneDataHelper.h",
-          "symbol": "emitContentLiteral",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/common/DoneDataHelper.h",
           "symbol": "evaluateContent",
           "kind": "implements"
         },
@@ -7449,11 +7444,6 @@
         },
         {
           "file": "sce/include/common/DoneDataHelper.h",
-          "symbol": "collectParams",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/include/common/DoneDataHelper.h",
           "symbol": "add",
           "kind": "references"
         },
@@ -7481,6 +7471,30 @@
           "file": "backends/rust/runtime/src/engine.rs",
           "symbol": "EngineState",
           "kind": "implements"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "symbol": "emitContentLiteral",
+          "kind": "implements"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "symbol": "collectParams",
+          "kind": "implements"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "symbol": "add",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
+          "symbol": "finish",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -7811,8 +7825,12 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/common/DoneDataHelper.h",
+          "file": "sce/include/common/DoneDataValues.h",
           "symbol": "collectParams",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
           "kind": "references"
         }
       ],
@@ -13238,6 +13256,10 @@
         {
           "file": "sce/include/scripting/ScriptResultUtils.h",
           "kind": "references"
+        },
+        {
+          "file": "sce/include/common/ValueText.h",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -13940,6 +13962,10 @@
         {
           "file": "backends/go/runtime/helpers.go",
           "symbol": "InitializeVariableFromContent",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/common/DoneDataValues.h",
           "kind": "references"
         }
       ],
@@ -15396,6 +15422,10 @@
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "advance_time_us",
           "kind": "implements"
+        },
+        {
+          "file": "sce/include/common/ValueText.h",
+          "kind": "references"
         }
       ],
       "normative_excerpt": {
@@ -23076,6 +23106,24 @@
       "target_kind": "section",
       "target_id": "scxml-6.4",
       "reason": "the cite moved to timeUntilNextScheduledUs, which the millisecond form calls"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.5",
+      "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.5",
+      "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-5.7.1",
+      "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
     }
   ],
   "frames": {},
