@@ -7107,6 +7107,116 @@ impl<'a> Judge<'a> {
         Ok(true)
     }
 
+    /// A value a `<send>` carries into a field of the schema this document
+    /// imports for the event whose type is `regexp[N]`, or an optional one
+    /// (docs/adr/0149, D3), held where it is written, as the receiver's decode
+    /// would hold it where it arrives. A string literal is read by RFC 9485's
+    /// grammar and counted as a value of the field's type is where it is made:
+    /// at most `N` UTF-8 bytes, and an automaton of at most the build's
+    /// `regexp_nfa_states` states. Any other value names a place whose type
+    /// fits the field's (docs/adr/0086, section 5.1), a `regexp[M]` of `M` at
+    /// most `N`: a text is no regular expression, and none crosses into one
+    /// that was not made one. The value is lowered as a text is, by the rules
+    /// that follow ([`Self::wire_param`], [`Self::received`]).
+    fn regexp_param(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        pair: &Param,
+        param: &WireParam<'_>,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::value_path::{scope_at, walk, Place, Step};
+        use crate::forge::value_type::ValueType;
+        let written = param.written;
+        if action.event.is_empty() || param.name.is_empty() || written.trim().is_empty() {
+            return Ok(());
+        }
+        let base = &self.scope.type_scope;
+        // The bound of a field of `regexp[N]`, present or optional.
+        let bound = |ty: &ValueType| match ty {
+            ValueType::Regexp { max } => Some(max.max),
+            ValueType::Optional { elem } => match &**elem {
+                ValueType::Regexp { max } => Some(max.max),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((schema, field, max)) = self
+            .lift_schemas
+            .iter()
+            .find(|(_, schema)| schema.event_name == action.event)
+            .and_then(|(alias, schema)| {
+                let root = Place::of(ValueType::Record {
+                    alias: alias.clone(),
+                });
+                walk(Some(base), &root, &[Step::Field(param.name)]).map(|field| (schema, field))
+            })
+            .and_then(|(schema, field)| bound(&field.ty).map(|max| (schema, field, max)))
+        else {
+            return Ok(());
+        };
+        let (line, col) = match (param.source_location, param.spelling) {
+            (Some(at), _) => (at.line, at.col),
+            (None, Some(spelling)) => (Some(spelling.row()), Some(spelling.col())),
+            (None, None) => (None, None),
+        };
+        let construct = param.construct(&format!("<send event=\"{}\">", action.event));
+        let reader = format!(
+            "the schema `{}` this document declares `{}` by reads it as its field `{}`, a `{}`",
+            schema.name, action.event, param.name, field.ty
+        );
+        let refused =
+            |why: String| self.rule_at(construct.clone(), &why, line, col, state, written);
+        if param.is_static_literal {
+            let text = pair.static_value.as_str();
+            if text.len() > max as usize {
+                return Err(refused(format!(
+                    "{reader}, and the literal is {} UTF-8 bytes, past the {max} its type holds",
+                    text.len()
+                )));
+            }
+            let states = crate::forge::regexp_literal::nfa_state_bound() as usize;
+            // A frame for each byte: as many as the text has is always enough.
+            let mut frames = vec![sce_rust_regexp::Frame::VACANT; text.len()];
+            return match sce_rust_regexp::check(text, states, &mut frames) {
+                Ok(_) => Ok(()),
+                Err(sce_rust_regexp::Error::Invalid { offset, .. }) => Err(refused(format!(
+                    "{reader}, and the literal is no I-Regexp (RFC 9485): its grammar stops at \
+                     byte {offset}"
+                ))),
+                Err(sce_rust_regexp::Error::TooLarge { states, bound }) => Err(refused(format!(
+                    "{reader}, and the literal is a regular expression of {states} states, past \
+                     the {bound} its type holds"
+                ))),
+                Err(sce_rust_regexp::Error::Storage(shortage)) => {
+                    unreachable!("a check over a frame for each byte ran short of {shortage:?}")
+                }
+            };
+        }
+        let Some(place) =
+            crate::forge::expr::written_place(written).and_then(|path| ctx.value_of(&path))
+        else {
+            return Err(refused(format!(
+                "{reader}: a <send> carries a regular expression as a literal the build checks or \
+                 by the name of a place that holds one, and `{}` is neither",
+                written.trim()
+            )));
+        };
+        let names = ScopedNames {
+            from: scope_at(base, &place.scope),
+            to: scope_at(base, &field.scope),
+        };
+        match crate::forge::value_type::fits_but_for_count(&place.ty, &field.ty, &names) {
+            Ok(_) => Ok(()),
+            Err(misfit) => Err(refused(format!(
+                "{reader}, and {}: a delivery of it may not be a regular expression of that \
+                 type, so the send is refused here rather than where it arrives",
+                misfit.sentence(written.trim())
+            ))),
+        }
+    }
+
     /// A value a `<send>` carries under the name `param.name`, held to each field
     /// that reads it where the build knows the reader ([`Receivers`]): the field
     /// of the schema this document imports for the event, and the field of the
@@ -8085,6 +8195,7 @@ impl<'a> Judge<'a> {
                 let pairs = action.payload_pairs(content.as_deref());
                 for pair in &pairs {
                     let wire = WireParam::of_param(pair);
+                    self.regexp_param(ctx, action, pair, &wire, state)?;
                     if self.composed_param(ctx, action, &wire, state)? {
                         continue;
                     }

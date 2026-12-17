@@ -2311,6 +2311,13 @@ name = "a_reserved_name_a_machine_holds_is_refused_where_it_is_declared"
 path = "tests/a_reserved_name_a_machine_holds_is_refused_where_it_is_declared.rs"
 required-features = ["cli"]
 
+# A <send> carries a value into a field of `regexp[N]` only if it is one
+# (docs/adr/0149, D3). It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_regexp_is_sent_only_where_it_is_one"
+path = "tests/a_regexp_is_sent_only_where_it_is_one.rs"
+required-features = ["cli"]
+
 # A statechart sends a composed value by the name of the place that holds it
 # (docs/adr/0086, section 5.2). It runs `sce-codegen`, so it carries the `cli` gate.
 [[test]]
