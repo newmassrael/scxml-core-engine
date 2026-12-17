@@ -23630,6 +23630,99 @@ pub(crate) fn validate_codec_fixed_values_underived(
     )
 }
 
+/// docs/adr/0100 §6: a field whose values the document narrows is one the
+/// value presents. A range of a field another declaration derives, a length,
+/// a count, a variant's tag or a flag of a carrier one of whose flags a
+/// declaration derives, would hold the encode's own number to a rule the
+/// value cannot keep, and a chain that ends on a flag of a carrier whose range
+/// its entry codec states would hold the bit the chain sets to it. Judged from
+/// the codec's roles ([`crate::forge::codec_roles::classify`]) with the
+/// imports resolved, and from the entry codec a chain names.
+pub(crate) fn validate_codec_value_constraints_underived(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::codec_roles::{ElementId, Role};
+    use crate::forge::error::ValidationError;
+
+    let roles = crate::forge::codec_roles::classify(m, imports);
+    let derived = |id: &ElementId| match roles.role_of(id) {
+        Some(Role::Derived(by)) => by.first().map(|d| d.declared_by()),
+        _ => None,
+    };
+    for constraint in crate::forge::codec_constraints::value_constraints(m) {
+        let Some(field) = m.fields.iter().find(|f| f.id == constraint.field) else {
+            continue;
+        };
+        let whole = derived(&ElementId::Field(field.id.clone()));
+        let by = whole.or_else(|| {
+            field.flags.iter().find_map(|flag| {
+                derived(&ElementId::Flag {
+                    field: field.id.clone(),
+                    flag: flag.name.clone(),
+                })
+            })
+        });
+        if let Some(derived_by) = by {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: m.name.clone(),
+                    element: constraint.label(),
+                    declaration: format!(
+                        "{} on field '{}'",
+                        constraint.attribute(&field.range_text),
+                        field.id
+                    ),
+                    derived_by,
+                },
+            ))
+            .at_line(field.line));
+        }
+    }
+    for chain in m.fields.iter().filter(|f| f.is_tlv_chain()) {
+        let BitSize::TlvChain {
+            terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        let Some(entry) = chain
+            .tlv_chain_body_alias
+            .as_deref()
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+        else {
+            continue;
+        };
+        let ranged = entry.codec_fields.iter().find(|carrier| {
+            carrier.range.is_some() && carrier.flags.iter().any(|f| &f.name == flag_name)
+        });
+        if let Some(carrier) = ranged {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: m.name.clone(),
+                    element: format!("the field '{}' of '{}'", carrier.id, entry.document_name),
+                    declaration: format!(
+                        "sce:range=\"{}\" on field '{}' of '{}'",
+                        crate::source_literal::as_written(
+                            &carrier.range_text,
+                            carrier.range.expect("the carrier states a range")
+                        ),
+                        carrier.id,
+                        entry.document_name
+                    ),
+                    derived_by: format!(
+                        "<sce:tlv-chain id='{}' entry-flag-name=\"{flag_name}\">",
+                        chain.id
+                    ),
+                },
+            ))
+            .at_line(chain.line));
+        }
+    }
+    Ok(())
+}
+
 /// docs/adr/0100 §3: a chain that ends on a flag of its entry codec
 /// (`terminate-on="entry-flag"`, `entry-flag-name`) that the entry codec
 /// fixes is refused: the chain sets the flag on every entry but the last, and
@@ -35322,8 +35415,9 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// every backend prints: a writer that reads a consumer's value where it lies
 /// ([`prints_in_place_source`]), identity dispatch ([`prints_identity_dispatch`]), a
 /// chain's admission ([`prints_chain_admission`]), a gated arm under a build
-/// feature ([`prints_feature_group_arm`]) and a fixed value
-/// ([`prints_fixed_value`]). A backend that does not is asked of each codec
+/// feature ([`prints_feature_group_arm`]), a fixed value
+/// ([`prints_fixed_value`]) and a value constraint
+/// ([`prints_value_constraint`]). A backend that does not is asked of each codec
 /// whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_in_place_source(lang)
@@ -35332,6 +35426,7 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_placed_chain(lang)
         && prints_feature_group_arm(lang)
         && prints_fixed_value(lang)
+        && prints_value_constraint(lang)
         && prints_crossed_arm(lang)
 }
 
@@ -35419,6 +35514,47 @@ fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> 
                 fixed.attribute()
             )
         })
+}
+
+/// Whether the backend of `lang` prints a value constraint (docs/adr/0100 §6):
+/// a range of an integer field or a byte string that holds a byte that is not
+/// zero, which the decode refuses a frame for when it reads the field and the
+/// encode refuses a value for before it writes a byte. No printer prints one
+/// yet, so a codec that states one is refused by name on every backend.
+pub(crate) fn prints_value_constraint(lang: crate::generator::Language) -> bool {
+    match lang {
+        crate::generator::Language::Rust
+        | crate::generator::Language::C11
+        | crate::generator::Language::Cpp
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of a field of `m` whose values the document
+/// narrows (docs/adr/0100 §6), the first in wire order
+/// ([`crate::forge::codec_constraints::value_constraints`]).
+fn own_value_constraint_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+) -> Option<String> {
+    let constraint = crate::forge::codec_constraints::value_constraints(m)
+        .into_iter()
+        .next()?;
+    let spelled = m
+        .fields
+        .iter()
+        .find(|f| f.id == constraint.field)
+        .map_or("", |f| f.range_text.as_str());
+    Some(format!(
+        "codec '{}': {} narrows the values a frame holds in it ({}), which has no {lang:?} \
+         lowering yet",
+        m.name,
+        constraint.label(),
+        constraint.attribute(spelled)
+    ))
 }
 
 /// [`codec_construct_refusal`] of an element `m` fixes (docs/adr/0100 §3) on
@@ -35544,6 +35680,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_fixed_value(lang))
                 .then(|| own_fixed_value_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_value_constraint(lang))
+                .then(|| own_value_constraint_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| {

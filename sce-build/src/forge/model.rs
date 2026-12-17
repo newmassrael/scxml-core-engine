@@ -3414,6 +3414,92 @@ pub enum FlagBindSource {
     Input { name: String },
 }
 
+/// The values a frame may hold in an integer field, as `sce:range="min..max"`
+/// states them (docs/adr/0100 §6): each end inclusive, an end left out the
+/// least or the most value the field holds. A decode refuses a value outside
+/// the range (`ValueOutOfRange`), and an encode refuses the same value before
+/// it writes a byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ValueRange {
+    /// The least value the range admits; `None` where it leaves the end out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i128>,
+    /// The most value the range admits; `None` where it leaves the end out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<i128>,
+}
+
+impl ValueRange {
+    /// The range `text` writes: `min..max`, either end left out, each end an
+    /// integer as every `sce:` attribute writes one ([`parse_int_literal`]).
+    /// `None` where `text` is no range; whether it is a range of a field is
+    /// the parser's question.
+    pub fn read(text: &str) -> Option<Self> {
+        let (min, max) = text.trim().split_once("..")?;
+        let end = |written: &str| -> Option<Option<i128>> {
+            let written = written.trim();
+            if written.is_empty() {
+                Some(None)
+            } else {
+                parse_int_literal(written).map(Some)
+            }
+        };
+        Some(Self {
+            min: end(min)?,
+            max: end(max)?,
+        })
+    }
+
+    /// Whether the range admits `value`.
+    pub fn admits(&self, value: i128) -> bool {
+        self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
+    }
+
+    /// The ends a check of a value of `ty` compares with: each end the range
+    /// states that is not the least or the most value of `ty`. Every value of
+    /// the type lies within those already, so a comparison with one is always
+    /// true, which the compilers of the backends say.
+    pub fn checked_ends(&self, ty: &SceType) -> (Option<i128>, Option<i128>) {
+        let (least, most) = ty.int_value_range().unwrap_or((i128::MIN, i128::MAX));
+        (
+            self.min.filter(|&min| min != least),
+            self.max.filter(|&max| max != most),
+        )
+    }
+}
+
+/// The values a frame can hold in an integer field of the type `sce_type`
+/// and the size `bit_size` ([`CodecField::value_domain`]), read before the
+/// field is.
+pub fn value_domain_of(sce_type: &SceType, bit_size: &BitSize) -> Option<(i128, i128)> {
+    let (least, most) = sce_type.int_value_range()?;
+    if !sce_type.is_unsigned() {
+        return Some((least, most));
+    }
+    let bits = match bit_size {
+        BitSize::Fixed { bits } | BitSize::Vle { width_bits: bits } => (*bits).min(64),
+        BitSize::QuicVarint { .. } => 62,
+        _ => return Some((least, most)),
+    };
+    Some((least, most.min((1i128 << bits) - 1)))
+}
+
+/// The range as `sce:range` writes it, in decimal, an end left out written
+/// as nothing.
+impl std::fmt::Display for ValueRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(min) = self.min {
+            write!(f, "{min}")?;
+        }
+        f.write_str("..")?;
+        if let Some(max) = self.max {
+            write!(f, "{max}")?;
+        }
+        Ok(())
+    }
+}
+
 /// A single field in a codec's byte layout.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -3587,6 +3673,24 @@ pub struct CodecField {
     /// computes with, so the document's AST does not carry it.
     #[serde(skip, default)]
     pub fixed_text: String,
+    /// The values a frame may hold in this integer field
+    /// (`sce:range="1..100"`, docs/adr/0100 §6), a `<sce:flags>` carrier
+    /// included: a decode refuses a value outside it and an encode refuses the
+    /// same value before it writes a byte. `None` for a field that states no
+    /// range. Never beside `fixed`, and never on an element the encode derives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<ValueRange>,
+    /// How the author spelled [`Self::range`], as [`Self::fixed_text`] is how
+    /// they spelled `fixed`.
+    #[serde(skip, default)]
+    pub range_text: String,
+    /// Whether the byte string has a byte that is not zero
+    /// (`sce:nonzero="true"`, docs/adr/0100 §6), a `tail` or a `length-ref`
+    /// one: a decode refuses an all-zero or an empty value, and an encode
+    /// refuses the same value before it writes a byte. `false` serializes as
+    /// nothing, so a document that states it of no field keeps its AST.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nonzero: bool,
     /// What a form that stores this field holds where the deployment says:
     /// bytes of a byte or text field, entries of a list (docs/adr/0077 §7).
     /// `None` leaves it to the field's bound. It is no fact of the document,
@@ -3598,6 +3702,15 @@ pub struct CodecField {
 }
 
 impl CodecField {
+    /// The values a frame can hold in this integer field, as mathematical
+    /// integers: its type's, narrowed for an unsigned field to what its size
+    /// holds (a number of bits, a ZInt's width, or a QUIC integer's 62 bits).
+    /// What a range of it is held within (docs/adr/0100 §6). `None` for a
+    /// field that is no integer.
+    pub fn value_domain(&self) -> Option<(i128, i128)> {
+        value_domain_of(&self.sce_type, &self.bit_size)
+    }
+
     /// Effective endianness (field override or document default).
     pub fn effective_endian(&self, default: Endian) -> Endian {
         self.endian.unwrap_or(default)

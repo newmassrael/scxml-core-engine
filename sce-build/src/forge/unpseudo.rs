@@ -48,7 +48,7 @@ use crate::forge::model::{
     PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
     ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, TestVector,
     TestVectorArg, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown,
-    TlvRepeat, TlvTerminateStrategy, VariantArm,
+    TlvRepeat, TlvTerminateStrategy, ValueRange, VariantArm,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -3826,6 +3826,9 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         quantity: None,
         fixed: None,
         fixed_text: String::new(),
+        range: None,
+        range_text: String::new(),
+        nonzero: false,
         capacity: None,
     };
 
@@ -4150,6 +4153,17 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                 f.fixed = Some(value);
                 f.fixed_text = undo(spelled, k.number)?;
             }
+            // docs/adr/0100 §6: the range as the author spelled it, the last
+            // value on its line, read by the grammar the document's is.
+            Some("range") => {
+                let spelled = undo(tail(1), k.number)?;
+                f.range = Some(ValueRange::read(&spelled).ok_or_else(|| ParseError {
+                    line: k.number,
+                    why: format!("`{spelled}` is not a range"),
+                })?);
+                f.range_text = spelled;
+            }
+            Some("nonzero") => f.nonzero = true,
             Some("present-if") => f.present_if = Some(parse_present_if(tail(1), k.number)?),
             Some("feature") => f.feature = Some(undo(tail(1), k.number)?),
             Some("flag") => f.flags.push(parse_flag_def(&kw, k.number)?),

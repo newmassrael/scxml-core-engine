@@ -27,7 +27,7 @@ use sce_build::forge::model::{
     ProcedureTransition, RangeRule, RateOfChangeRule, ReassemblyConfig, SceType, SetBodyDecl,
     TestVector, TestVectorArg, TestVectorValue, ThresholdMonitor, TimerModel, TlvAdmission,
     TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvReserved, TlvTerminateStrategy,
-    TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
+    TransformModel, ValidatorModel, ValidatorRules, ValueRange, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::unpseudo;
@@ -1097,6 +1097,15 @@ fn a_codec_renders_every_field_it_can_carry() {
         // The author's spelling of the one value the frame holds, kept.
         fixed: Some(0x2A),
         fixed_text: "0x2A".to_string(),
+        // The values the frame may hold, in the author's spelling, and the
+        // statement that a byte string holds a byte that is not zero
+        // (docs/adr/0100 §6), each on a line of its own after `fixed`.
+        range: Some(ValueRange {
+            min: Some(1),
+            max: None,
+        }),
+        range_text: "0x1..".to_string(),
+        nonzero: true,
         capacity: None,
     };
 
@@ -1203,6 +1212,8 @@ terminate entry-flag more
     embed-length-from len
     dma-align 16
     fixed 0x2A
+    range 0x1..
+    nonzero
     present-if not input:hdr.ext or local:hdr.alt or not chain:ext has 0x2
     feature wide-arm
     flag more bit 7 width 1 value 0x1
@@ -1482,6 +1493,9 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         quantity: None,
         fixed: None,
         fixed_text: String::new(),
+        range: None,
+        range_text: String::new(),
+        nonzero: false,
         capacity: None,
     };
     let m = CodecModel {

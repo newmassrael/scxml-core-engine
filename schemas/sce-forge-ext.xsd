@@ -905,6 +905,33 @@
        carrier is fixed by the unqualified `fixed` of its `<sce:flag>`. -->
   <xs:attribute name="fixed" type="xs:string"/>
 
+  <!-- docs/adr/0100 §6 value range (sce:range attribute). The values a
+       frame may hold in an integer field, a <sce:flags> carrier
+       included, of any sce:bit-size: "min..max", each end inclusive and
+       either left out ("1.." is at least 1, "..100" at most 100), each
+       an integer in decimal, 0x or 0b, negative on a signed type. Every
+       decode refuses a value outside it (`ValueOutOfRange`) when the
+       field is read, and every encode refuses the same value before the
+       first byte, so a codec that states one states
+       sce:encode-may-fail="true" (codec/undeclared-encode-refusal).
+       sce-build refuses a malformed range, a least end past the most,
+       an end outside the values the field holds, a range that admits
+       every one of them, the attribute on an enum, a bool, a real, a
+       text or a byte string, beside sce:fixed or beside a fixed flag of
+       the carrier (validation/attribute-rule-violated), and on a field
+       another declaration derives (codec/constraint-on-derived-element). -->
+  <xs:attribute name="range" type="xs:string"/>
+
+  <!-- docs/adr/0100 §6 non-zero byte string (sce:nonzero attribute). The
+       byte string has a byte that is not zero, so every decode refuses
+       an all-zero and an empty value (`BytesAllZero`) when the field is
+       read, and every encode refuses the same value before the first
+       byte; a codec that states it states sce:encode-may-fail="true"
+       (codec/undeclared-encode-refusal). On a field of sce:type="bytes"
+       whose sce:bit-size is "tail" or "length-ref"; sce-build refuses it
+       on any other (validation/attribute-rule-violated). -->
+  <xs:attribute name="nonzero" type="xs:boolean"/>
+
   <!-- RFC §synth-5-B — `sce:length-from="<sibling_field_id>"` on
        `<sce:embed>`. Bounds the embedded codec's decode-time cursor
        scope to the named earlier integer field's value. Mirrors
@@ -2441,6 +2468,10 @@
       <xs:attribute ref="sce:offset"/>
       <!-- docs/adr/0100 §3: the one value the frame holds in the field. -->
       <xs:attribute ref="sce:fixed"/>
+      <!-- docs/adr/0100 §6: the values the frame may hold in the field, and
+           a byte string that holds a byte that is not zero. -->
+      <xs:attribute ref="sce:range"/>
+      <xs:attribute ref="sce:nonzero"/>
     </xs:complexType>
   </xs:element>
 
@@ -2671,6 +2702,9 @@
       <xs:attribute ref="sce:bit-size" use="required"/>
       <xs:attribute ref="sce:bit-offset"/>
       <xs:attribute ref="sce:endian"/>
+      <!-- docs/adr/0100 §6: the values the frame may hold in the number the
+           carrier's flags make together. -->
+      <xs:attribute ref="sce:range"/>
     </xs:complexType>
   </xs:element>
 

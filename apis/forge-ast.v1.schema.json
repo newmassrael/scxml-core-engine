@@ -1877,6 +1877,10 @@
             "null"
           ]
         },
+        "nonzero": {
+          "description": "Whether the byte string has a byte that is not zero (`sce:nonzero=\"true\"`, docs/adr/0100 §6), a `tail` or a `length-ref` one: a decode refuses an all-zero or an empty value, and an encode refuses the same value before it writes a byte. `false` serializes as nothing, so a document that states it of no field keeps its AST.",
+          "type": "boolean"
+        },
         "present_if": {
           "anyOf": [
             {
@@ -1898,6 +1902,17 @@
             }
           ],
           "description": "Physical-quantity annotation on codec fields. ARXML COMPU-METHOD blocks map onto this layer: the raw wire-level integer carries a linear `physical = raw * scale + offset` conversion in a named unit. Codegen emits a physical accessor (`<field>_phys()` / `set_<field>_phys()`) alongside the existing raw field. Absent annotation preserves the legacy byte-identical codec emission."
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ValueRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The values a frame may hold in this integer field (`sce:range=\"1..100\"`, docs/adr/0100 §6), a `<sce:flags>` carrier included: a decode refuses a value outside it and an encode refuses the same value before it writes a byte. `None` for a field that states no range. Never beside `fixed`, and never on an element the encode derives."
         },
         "repeat_body_alias": {
           "description": "RFC §synth-5-B B2 repeat primitive — imported codec alias whose decode/encode handles each element. `Some(alias)` only when `bit_size = BitSize::Repeat`. Resolved against `<sce:import>` aliases at codegen time (mirrors variant arm body_alias resolution).",
@@ -12968,6 +12983,28 @@
         "ranges",
         "rate_of_changes"
       ],
+      "type": "object"
+    },
+    "ValueRange": {
+      "description": "The values a frame may hold in an integer field, as `sce:range=\"min..max\"` states them (docs/adr/0100 §6): each end inclusive, an end left out the least or the most value the field holds. A decode refuses a value outside the range (`ValueOutOfRange`), and an encode refuses the same value before it writes a byte.",
+      "properties": {
+        "max": {
+          "description": "The most value the range admits; `None` where it leaves the end out.",
+          "format": "int128",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min": {
+          "description": "The least value the range admits; `None` where it leaves the end out.",
+          "format": "int128",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ValueType": {

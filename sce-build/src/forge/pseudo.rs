@@ -317,6 +317,8 @@
 //!         [feature <name>] [body <alias>] (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       fixed <v>
+//!       range <min>..<max> (either end left out)
+//!       nonzero
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
 //!       feature <name>
 //!       flag <name> bit <n> width <n> [value <v> | fixed <v>]
@@ -5871,6 +5873,17 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
                 "fixed {}",
                 text(&crate::source_literal::as_written(&f.fixed_text, v))
             ));
+        }
+        // docs/adr/0100 §6: the values the frame may hold, as the author
+        // spelled them, and a byte string that holds a byte that is not zero.
+        if let Some(range) = f.range {
+            out.line(&format!(
+                "range {}",
+                text(&crate::source_literal::as_written(&f.range_text, range))
+            ));
+        }
+        if f.nonzero {
+            out.line("nonzero");
         }
         if let Some(p) = &f.present_if {
             out.line(&format!("present-if {}", present_if_words(p)));

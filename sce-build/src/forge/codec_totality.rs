@@ -33,6 +33,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::forge::codec_constraints::ValueRule;
 use crate::forge::codec_roles::{self, CodecRoles, Derivation, ElementId, InputImports, Role};
 use crate::forge::codec_size::{self, Unbounded};
 use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
@@ -80,6 +81,13 @@ pub enum RefusalKind {
     /// language its token reads where it is printed, or a case no alternative
     /// reads (docs/adr/0163, D4).
     NotInLanguage,
+    /// A value outside the range the document narrows an integer field to
+    /// (`sce:range`, docs/adr/0100 §6), refused with the failure a decode
+    /// answers the same value with.
+    ValueOutOfRange,
+    /// A byte string the document states holds a byte that is not zero
+    /// (`sce:nonzero`, docs/adr/0100 §6) that is empty or all zero.
+    BytesAllZero,
     /// A codec this one holds refuses.
     Child,
 }
@@ -99,6 +107,8 @@ impl RefusalKind {
             RefusalKind::LineRequiredMissing => "LineRequiredMissing",
             RefusalKind::LineTooMany => "LineTooMany",
             RefusalKind::NotInLanguage => "NotInLanguage",
+            RefusalKind::ValueOutOfRange => "ValueOutOfRange",
+            RefusalKind::BytesAllZero => "BytesAllZero",
             RefusalKind::Child => return None,
         })
     }
@@ -813,6 +823,30 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
                 ),
             );
         }
+    }
+
+    // docs/adr/0100 §6: a value the document narrows, which the encode holds
+    // to the rule before it writes a byte. No declaration derives an element
+    // a rule narrows (`codec/constraint-on-derived-element`), so the value
+    // presents each.
+    for constraint in crate::forge::codec_constraints::value_constraints(m) {
+        let Some(field) = m.fields.iter().find(|f| f.id == constraint.field) else {
+            continue;
+        };
+        if !presented(&roles, field) {
+            continue;
+        }
+        let (kind, reason) = match constraint.rule {
+            ValueRule::Range(range) => (
+                RefusalKind::ValueOutOfRange,
+                format!("the value may be outside {range}, the values sce:range admits"),
+            ),
+            ValueRule::NonZero => (
+                RefusalKind::BytesAllZero,
+                "the bytes may be empty or every one zero, which sce:nonzero refuses".to_string(),
+            ),
+        };
+        push(out, kind, &field.id, reason);
     }
 
     // A held codec says an input that this one hands it a value of from

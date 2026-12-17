@@ -23,9 +23,12 @@
 //!   ([`DispatchBits`]);
 //! - each element the document fixes, a whole field or a flag of a carrier,
 //!   with the one value every frame holds in it ([`fixed_values`]), and the
-//!   bits of a carrier its fixed flags hold together ([`fixed_flag_bits`]).
+//!   bits of a carrier its fixed flags hold together ([`fixed_flag_bits`]);
+//! - each field whose values the document narrows, an integer to a range or a
+//!   byte string to one that holds a byte that is not zero
+//!   ([`value_constraints`]).
 
-use crate::forge::model::{CodecField, CodecModel, FlagDef, VariantArm};
+use crate::forge::model::{CodecField, CodecModel, FlagDef, ValueRange, VariantArm};
 
 /// The bits `width` wide that start at `bit`, as a mask over the carrier's
 /// integer value: the numbering the flag getters and setters use.
@@ -588,6 +591,73 @@ pub fn fixed_values(model: &CodecModel) -> Vec<FixedValue> {
         }
     }
     fixed
+}
+
+/// What the document narrows the values of a field to (docs/adr/0100 §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueRule {
+    /// The values an integer field, a carrier included, may hold
+    /// (`sce:range`): a value outside is refused as `ValueOutOfRange`.
+    Range(ValueRange),
+    /// A byte string has a byte that is not zero (`sce:nonzero="true"`): an
+    /// all-zero or an empty value is refused as `BytesAllZero`.
+    NonZero,
+}
+
+/// A field whose values the document narrows (docs/adr/0100 §6), and the rule
+/// it narrows them by. A decode refuses a frame whose field breaks the rule
+/// when it reads the field, and an encode refuses a value that breaks it
+/// before it writes a byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueConstraint {
+    /// The field.
+    pub field: String,
+    /// The rule.
+    pub rule: ValueRule,
+}
+
+impl ValueConstraint {
+    /// The field as a refusal names it: `the field 'port'`.
+    pub fn label(&self) -> String {
+        format!("the field '{}'", self.field)
+    }
+
+    /// The attribute that states the rule, written as the document writes
+    /// it, `spelled` the range as its author spelled it where they did.
+    pub fn attribute(&self, spelled: &str) -> String {
+        match self.rule {
+            ValueRule::Range(range) => format!(
+                "sce:range=\"{}\"",
+                crate::source_literal::as_written(spelled, range)
+            ),
+            ValueRule::NonZero => "sce:nonzero=\"true\"".to_string(),
+        }
+    }
+}
+
+/// Every field of `model` whose values the document narrows, in wire order:
+/// a field's range, then whether it holds a byte that is not zero. The one
+/// reading of `sce:range` and `sce:nonzero` (docs/adr/0100 §6, §7): the
+/// roles refuse one on an element the encode derives, the totality counts each
+/// as a refusal of the encode, a backend that prints none refuses the first by
+/// name, and a decode and an encode hold a value to each.
+pub fn value_constraints(model: &CodecModel) -> Vec<ValueConstraint> {
+    let mut constraints = Vec::new();
+    for field in &model.fields {
+        if let Some(range) = field.range {
+            constraints.push(ValueConstraint {
+                field: field.id.clone(),
+                rule: ValueRule::Range(range),
+            });
+        }
+        if field.nonzero {
+            constraints.push(ValueConstraint {
+                field: field.id.clone(),
+                rule: ValueRule::NonZero,
+            });
+        }
+    }
+    constraints
 }
 
 /// The bits of a carrier its fixed flags hold, and what every frame holds in

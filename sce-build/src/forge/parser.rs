@@ -10640,6 +10640,26 @@ pub fn parse_codec_field_from_node(
         .map(|raw| raw.trim().to_string())
         .unwrap_or_default();
 
+    // docs/adr/0100 §6: the values a frame may hold in an integer field, and
+    // a byte string that holds a byte that is not zero.
+    let range_attr = sce_attr(node, "range");
+    let range = match &range_attr {
+        None => None,
+        Some(raw) => Some(read_field_range(
+            node,
+            doc_name,
+            &id,
+            raw,
+            &sce_type,
+            &bit_size,
+            fixed.is_some(),
+        )?),
+    };
+    let range_text = range_attr
+        .map(|raw| raw.trim().to_string())
+        .unwrap_or_default();
+    let nonzero = read_field_nonzero(node, doc_name, &id, &sce_type, &bit_size)?;
+
     Ok(CodecField {
         id,
         line: Some(row_of(node)),
@@ -10670,6 +10690,9 @@ pub fn parse_codec_field_from_node(
         quantity,
         fixed,
         fixed_text,
+        range,
+        range_text,
+        nonzero,
         capacity: None,
     })
 }
@@ -10744,6 +10767,139 @@ fn read_field_fixed(
         ));
     }
     Ok(value)
+}
+
+/// The values `sce:range="<raw>"` admits in the field `id` (docs/adr/0100 §6):
+/// `min..max`, each end inclusive and either left out, each an integer in
+/// decimal, `0x` or `0b`, negative on a signed type. It is stated of an
+/// integer field: an enum's set is closed already, and a `bool`, a real, a text
+/// and a byte string have no order a range states. Each end lies within the
+/// values the field holds ([`CodecField::value_domain`]), the least end is at
+/// most the most, and a range that admits every value the field holds states
+/// nothing, so it is refused. A fixed field holds one value already, so a range
+/// is not stated beside `sce:fixed`.
+fn read_field_range(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    id: &str,
+    raw: &str,
+    sce_type: &SceType,
+    bit_size: &BitSize,
+    fixed: bool,
+) -> Result<ValueRange, Located<ForgeError>> {
+    let refuse = |rule: String| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:range".into(),
+                value: raw.to_string(),
+                rule,
+            },
+        )
+    };
+    if !(sce_type.is_unsigned() || sce_type.is_signed()) {
+        let why = match sce_type {
+            SceType::Enum(_) => "an enum's values are the variants it declares already",
+            SceType::Bool => "a bool holds two values, which no range narrows",
+            SceType::Float32 | SceType::Float64 => "a real has no range a decode holds exactly",
+            _ => "a text or a byte string has no order a range states",
+        };
+        return Err(refuse(format!(
+            "a range is stated of an integer field, not of `{}`: {why}",
+            sce_type.as_attr()
+        )));
+    }
+    if fixed {
+        return Err(refuse(
+            "a fixed field holds one value already; state sce:fixed or sce:range, not both".into(),
+        ));
+    }
+    let range = ValueRange::read(raw).ok_or_else(|| {
+        refuse(
+            "a range is written \"min..max\", each end an integer in decimal, 0x or 0b, either \
+             left out"
+                .into(),
+        )
+    })?;
+    let (least, most) = crate::forge::model::value_domain_of(sce_type, bit_size)
+        .expect("an integer field has a domain");
+    for end in [range.min, range.max].into_iter().flatten() {
+        if end < least || end > most {
+            return Err(refuse(format!(
+                "the end {end} is outside the values the field holds ({least}..{most})"
+            )));
+        }
+    }
+    if let (Some(min), Some(max)) = (range.min, range.max) {
+        if min > max {
+            return Err(refuse(format!(
+                "the least end {min} is past the most end {max}"
+            )));
+        }
+    }
+    if range.min.unwrap_or(least) == least && range.max.unwrap_or(most) == most {
+        return Err(refuse(format!(
+            "the range admits every value the field holds ({least}..{most}), so it states \
+             nothing; narrow an end or leave the attribute out"
+        )));
+    }
+    Ok(range)
+}
+
+/// `sce:nonzero` on the field `id` (docs/adr/0100 §6): whether the byte
+/// string has a byte that is not zero, so an all-zero and an empty value are
+/// refused. Stated of a byte string whose size is `tail` or `length-ref`;
+/// the schema types it `xs:boolean`, whose two spellings of each value are
+/// admitted, and anything else is refused rather than read as `false`.
+fn read_field_nonzero(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    id: &str,
+    sce_type: &SceType,
+    bit_size: &BitSize,
+) -> Result<bool, Located<ForgeError>> {
+    let Some(raw) = sce_attr(node, "nonzero") else {
+        return Ok(false);
+    };
+    let stated = match raw.trim() {
+        "true" | "1" => true,
+        "false" | "0" => false,
+        other => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element: format!("Codec field '{id}'"),
+                    attr: "sce:nonzero".into(),
+                    value: other.to_string(),
+                    allowed: vec!["true".into(), "false".into()],
+                },
+            ))
+        }
+    };
+    let byte_string = matches!(sce_type, SceType::Bytes)
+        && matches!(bit_size, BitSize::Tail | BitSize::LengthRef { .. });
+    if !byte_string {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:nonzero".into(),
+                value: raw.clone(),
+                rule: format!(
+                    "sce:nonzero is stated of a byte string (sce:type=\"bytes\") whose \
+                     sce:bit-size is \"tail\" or \"length-ref\", not of sce:type=\"{}\" \
+                     sce:bit-size=\"{}\"",
+                    sce_type.as_attr(),
+                    bit_size.as_attr()
+                ),
+            },
+        ));
+    }
+    Ok(stated)
 }
 
 /// RFC §synth-5-B present-if predicate grammar (Local / Parent / negated /
@@ -11280,6 +11436,28 @@ fn parse_codec_flags_from_node(
         ));
     }
 
+    // docs/adr/0100 §6: a range of a carrier is a range of the number its
+    // flags make together, and a flag the frame always holds makes part of
+    // that number one value already: state the range or the fixed flag.
+    if let Some(flag) = flag_defs.iter().find(|flag| flag.fixed.is_some()) {
+        if field.range.is_some() {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:flags id='{}'>", field.id),
+                    attr: "sce:range".into(),
+                    value: field.range_text.clone(),
+                    rule: format!(
+                        "the flag '{}' is fixed, so the carrier's number is not stated by the \
+                         value alone; a range is not stated beside a fixed value",
+                        flag.name
+                    ),
+                },
+            ));
+        }
+    }
+
     field.flags = flag_defs;
     Ok(field)
 }
@@ -11471,6 +11649,9 @@ fn parse_codec_repeat_from_node(
         quantity: None,
         fixed: None,
         fixed_text: String::new(),
+        range: None,
+        range_text: String::new(),
+        nonzero: false,
         capacity: None,
     })
 }
@@ -12537,6 +12718,9 @@ fn parse_codec_tlv_chain_from_node(
         quantity: None,
         fixed: None,
         fixed_text: String::new(),
+        range: None,
+        range_text: String::new(),
+        nonzero: false,
         capacity: None,
     })
 }
@@ -12679,6 +12863,9 @@ fn parse_codec_embed_from_node(
         quantity: None,
         fixed: None,
         fixed_text: String::new(),
+        range: None,
+        range_text: String::new(),
+        nonzero: false,
         capacity: None,
     })
 }
@@ -23217,6 +23404,8 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     // `sce:separator` (docs/adr/0014).
     "max-values",
     "monitor",
+    // A byte string that holds a byte that is not zero (docs/adr/0100 §6).
+    "nonzero",
     "offset",
     "on-enter",
     "on-leave",
@@ -23235,6 +23424,8 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "property",
     "provenance",
     "quantity",
+    // The values a frame may hold in an integer field (docs/adr/0100 §6).
+    "range",
     "range-max",
     "range-min",
     // A content-line property that may occur on several lines, whose bound, where
