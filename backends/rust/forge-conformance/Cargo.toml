@@ -36,8 +36,10 @@ alloc = ["sce-forge-runtime/alloc", "sce-forge-runtime/view-maintenance", "sce-p
 gated-arm = []
 # The build feature the identity 0x02 of the catalog's `codec_admission_push`
 # is known under (docs/adr/0199, D3), on by default as `gated-arm` is.
-# `tests/forge_chain_admission_sets.rs` holds each build to what it admits: the
-# default one, and `--no-default-features --features alloc`.
+# `tests/forge_chain_admission_sets.rs` holds each build to what it admits, and
+# `tests/forge_chain_gated_marker.rs` to the one shape it reads the payload of
+# `fixtures/codec_chain_has_gated_marker.scxml` in: the default one, and
+# `--no-default-features --features alloc`.
 gated-known = []
 # The build feature the query arm and the catch-all of
 # `fixtures/codec_crossed_request.scxml` are compiled under, which a build

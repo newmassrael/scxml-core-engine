@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0229, D8, amendment of 2026-12-17): a
+     payload laid out by the marker entry of a chain that states which entries
+     it admits, the marker an identity known only in a build with a feature.
+
+     The payload is laid out as codec_chain_has_marker's: where the chain
+     carries the marker 0x12, a count of slices and the slices; where it does
+     not, a length and that many bytes. The chain knows the marker under the
+     feature gated-known, so a build without it knows no such entry: its
+     participant is refused one by the document's rules, and reads past it by
+     the set lenient. The sender laid the payload out by the marker it wrote,
+     whatever the reader's build knows, so either build reads it in the one
+     shape. Read by tests/forge_chain_gated_marker.rs in both builds.
+
+     Wire shape:
+       byte 0  : header (kind:5 at bit 0, E at bit 7)
+       then    : the entries, where E is set, Z set on each but the last
+       then    : slice_count and the slices, where an entry is 0x12
+       or      : payload_len and the payload, where none is
+
+     Wire oracle:
+       E, the marker and 0x03, no slices   = 0x80 0x92 0x03 0x00
+       E, 0x03, a payload of one byte 0xAA = 0x80 0x03 0x01 0xAA
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_chain_has_gated_marker">
+  <sce:import src="../../../../tests/forge/resources/codec_zenoh_ext_entry.scxml" kind="codec"
+              as="codec_zenoh_ext_entry"/>
+  <sce:import src="../../../../tests/forge/resources/codec_chain_has_marker_slice.scxml" kind="codec"
+              as="codec_chain_has_marker_slice"/>
+  <sce:admission-set name="lenient" unknown-mandatory="read-past"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="5"/>
+      <sce:flag name="E"    bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="1"
+                   max-depth="4" sce:present-if="header.E"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      <sce:known id="0x02" mandatory="true" feature="gated-known"/>
+      <sce:known id="0x03" mandatory="false" keep="third"/>
+    </sce:tlv-chain>
+    <sce:field id="payload_len" sce:type="uint64" sce:byte="2" sce:bit-size="vle"
+               sce:present-if="!extensions.has(0x12)"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="3" sce:bit-size="length-ref"
+               sce:length-field="payload_len" sce:max-size="256"
+               sce:present-if="!extensions.has(0x12)"/>
+    <sce:field id="slice_count" sce:type="uint32" sce:byte="4" sce:bit-size="vle"
+               sce:present-if="extensions.has(0x12)"/>
+    <sce:repeat id="slices" type="codec_chain_has_marker_slice" sce:byte="5"
+                count="slice_count" max-count="4"
+                sce:present-if="extensions.has(0x12)"/>
+  </datamodel>
+</scxml>

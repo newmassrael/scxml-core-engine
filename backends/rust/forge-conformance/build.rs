@@ -428,6 +428,19 @@ fn main() {
         &options,
     );
 
+    // A payload laid out by a marker entry its chain knows only in a build with
+    // a feature (docs/adr/0229, D8, amendment of 2026-12-17), over the
+    // catalog's `codec_zenoh_ext_entry` and `codec_chain_has_marker_slice`
+    // (Step 2). This crate's `gated-known` feature decides whether the chain
+    // knows the marker, and `forge_chain_gated_marker.rs` reads the same
+    // frames in either build.
+    generate_stripped_fixtures(
+        &["codec_chain_has_gated_marker"],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7b''': an arm a build without its feature crosses (docs/adr/0072,
     // amendment of 2026-12-15): the query arm and the catch-all of a request
     // whose put arm every build reads, the query's extensions the catalog's
