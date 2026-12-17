@@ -4046,20 +4046,19 @@ pub enum TopologyError {
     },
 
     /// A request that waits for its reply (`<invoke type="sce:mesh-rpc">`) is reached over a
-    /// binding on `transport: store` (docs/adr/0182, D5). A store binding carries one-way sends:
-    /// the request's correlation would live in a router's memory and end at a restore, beside
-    /// the store's promise that nothing sent is lost. `invoke` is the request's id and `state`
-    /// the state that holds it.
+    /// binding that carries one-way sends (docs/adr/0182, D5): `binding` says which setting makes
+    /// it one, and why no request is held there. `invoke` is the request's id and `state` the
+    /// state that holds it.
     #[error(
         "machine '{machine}': the request `<invoke type=\"sce:mesh-rpc\">` '{invoke}' of state \
-         '{state}' is reached over binding '{target}' (transport: store), which carries one-way \
-         sends: a request held for its reply would end at a restore. Send the command with \
-         `<send>` and take its result as a later send to `_event.origin`, or bind '{target}' \
-         over a transport that carries a request."
+         '{state}' is reached over binding '{target}' ({binding}), which carries one-way sends: \
+         {}. {}, or bind '{target}' {}.",
+        .binding.why(), .binding.by_sends(), .binding.by_request()
     )]
-    RequestOverStoreBinding {
+    RequestOverOneWayBinding {
         machine: String,
         target: super::target::TargetId,
+        binding: OneWayBinding,
         state: String,
         invoke: String,
     },
@@ -4900,6 +4899,61 @@ impl BoundedPoolGap {
             Self::OpenMachine { .. } => "deploy it with no open machine beside it",
             Self::Transport { .. } => "bind it to no Mesh transport: its host hands it every input",
         }
+    }
+}
+
+/// What makes a binding carry one-way sends and hold no request for its reply (docs/adr/0182, D5),
+/// in a [`TopologyError::RequestOverOneWayBinding`]. The `Display` is the setting of the deployment
+/// that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OneWayBinding {
+    /// `transport: store`: what one session sends another is kept in the store.
+    Store,
+    /// `delivery: causal` (docs/adr/0085, section 3.2): the route of a causal group.
+    CausalGroup,
+}
+
+impl OneWayBinding {
+    /// Why no request is held for its reply there.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Store => "a request held for its reply would end at a restore",
+            Self::CausalGroup => {
+                "every member of the group is delivered what is sent to it, and none of them is the \
+                 one that answers"
+            }
+        }
+    }
+
+    /// The repair that keeps the binding: the question and its answer as two sends.
+    fn by_sends(self) -> &'static str {
+        match self {
+            Self::Store => {
+                "Send the command with `<send>` and take its result as a later send to \
+                 `_event.origin`"
+            }
+            Self::CausalGroup => {
+                "Ask the group with `<send>` and take the answer as a later `<send>` of a member to \
+                 the group, naming in the data of both which question it answers"
+            }
+        }
+    }
+
+    /// The repair that keeps the request: how the peer is bound instead.
+    fn by_request(self) -> &'static str {
+        match self {
+            Self::Store => "over a transport that carries a request",
+            Self::CausalGroup => "without `delivery: causal`, as the one machine that answers",
+        }
+    }
+}
+
+impl std::fmt::Display for OneWayBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Store => "transport: store",
+            Self::CausalGroup => "delivery: causal",
+        })
     }
 }
 
@@ -7235,17 +7289,19 @@ fn topology_fields(e: &TopologyError) -> DiagnosticPayload {
                 transport.clone(),
             ],
         },
-        TopologyError::RequestOverStoreBinding {
+        TopologyError::RequestOverOneWayBinding {
             machine,
             target,
+            // The binding has one setting that makes it one-way, so the target names it.
+            binding: _,
             state,
             invoke,
         } => DiagnosticPayload {
-            code: DiagnosticCode::MeshTopologyRequestOverStoreBinding,
+            code: DiagnosticCode::MeshTopologyRequestOverOneWayBinding,
             stage: Stage::MeshTopology,
             // The request refused, by the id it is told back by.
             actual: Some(invoke.clone()),
-            // The command sent with `<send>`, or the peer bound over another transport: two
+            // The question sent with `<send>`, or the peer bound so that it carries a request: two
             // repairs, neither offered as the fix.
             expected: None,
             fix: None,

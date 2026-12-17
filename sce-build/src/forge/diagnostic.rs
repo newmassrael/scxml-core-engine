@@ -4616,10 +4616,11 @@ pub enum DiagnosticCode {
     /// authenticator (docs/adr/0107, D2).
     #[serde(rename = "mesh/topology-binding-without-authenticator")]
     MeshTopologyBindingWithoutAuthenticator,
-    /// A request that waits for its reply is reached over a store binding,
-    /// which carries one-way sends (docs/adr/0182, D5).
-    #[serde(rename = "mesh/topology-request-over-store-binding")]
-    MeshTopologyRequestOverStoreBinding,
+    /// A request that waits for its reply is reached over a binding that
+    /// carries one-way sends, over the store or as the route of a causal
+    /// group (docs/adr/0182, D5).
+    #[serde(rename = "mesh/topology-request-over-one-way-binding")]
+    MeshTopologyRequestOverOneWayBinding,
     #[serde(rename = "mesh/topology-event-binding-unused")]
     MeshTopologyEventBindingUnused,
     #[serde(rename = "mesh/topology-ordering-cannot-be-guaranteed")]
@@ -5838,7 +5839,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0107, D2: a mailbox binding that names no authenticator
         MeshTopologyBindingWithoutAuthenticator,
         // ADR 0182, D5: a request held for its reply over a store binding
-        MeshTopologyRequestOverStoreBinding,
+        MeshTopologyRequestOverOneWayBinding,
         MeshTopologyEventBindingUnused,
         MeshTopologyOrderingCannotBeGuaranteed,
         MeshTopologyPoolParamNameMissing,
@@ -6819,7 +6820,7 @@ impl DiagnosticCode {
 
             // ── The store binding (docs/adr/0182, D1 and D5) ──
             MeshDeployInvalidStoreBinding => Some("ADR 0182 D1"),
-            MeshTopologyRequestOverStoreBinding => Some("ADR 0182 D5"),
+            MeshTopologyRequestOverOneWayBinding => Some("ADR 0182 D5"),
 
             // ── Checkpoint and durable receipt (SCE_MESH.md §10.11) ──
             MeshDeployInvalidReceipt
@@ -7938,7 +7939,7 @@ impl DiagnosticCode {
             | MeshTopologyMissingBindingField
             | MeshTopologyInvalidBindingField
             | MeshTopologyBindingWithoutAuthenticator
-            | MeshTopologyRequestOverStoreBinding
+            | MeshTopologyRequestOverOneWayBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
@@ -8881,7 +8882,7 @@ impl DiagnosticCode {
             MeshTopologyBindingWithoutAuthenticator => {
                 "mesh/topology-binding-without-authenticator"
             }
-            MeshTopologyRequestOverStoreBinding => "mesh/topology-request-over-store-binding",
+            MeshTopologyRequestOverOneWayBinding => "mesh/topology-request-over-one-way-binding",
             MeshTopologyEventBindingUnused => "mesh/topology-event-binding-unused",
             MeshTopologyOrderingCannotBeGuaranteed => "mesh/topology-ordering-cannot-be-guaranteed",
             MeshTopologyPoolParamNameMissing => "mesh/topology-pool-param-name-missing",
@@ -26000,15 +26001,16 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:ab88acfe148a4c4b","code":"mesh/topology-binding-without-authenticator","stage":"mesh-topology","spec":"SCE Mesh §14","message":"machine 'ecu_a': binding '#motor' (transport: https) names no authenticator, so any caller could claim a name and read its mailbox. Add 'authenticator:' with one of bearer, install, mtls to the binding in deploy.yaml.","fix":{"kind":"add_attribute","element":"machines.ecu_a.bindings.#motor","attr":"authenticator"}}"#,
             ),
             (
-                "mesh/topology-request-over-store-binding",
-                TopologyError::RequestOverStoreBinding {
+                "mesh/topology-request-over-one-way-binding",
+                TopologyError::RequestOverOneWayBinding {
                     machine: "rooms".into(),
                     target: TargetId::new("#guest").unwrap(),
+                    binding: crate::mesh::error::OneWayBinding::Store,
                     state: "asking".into(),
                     invoke: "ask".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:e6cc4b1873e183b9","code":"mesh/topology-request-over-store-binding","stage":"mesh-topology","spec":"ADR 0182 D5","message":"machine 'rooms': the request `<invoke type=\"sce:mesh-rpc\">` 'ask' of state 'asking' is reached over binding '#guest' (transport: store), which carries one-way sends: a request held for its reply would end at a restore. Send the command with `<send>` and take its result as a later send to `_event.origin`, or bind '#guest' over a transport that carries a request.","actual":"ask"}"#,
+                r#"{"v":1,"id":"fnv1a:d8b087d30051e2b4","code":"mesh/topology-request-over-one-way-binding","stage":"mesh-topology","spec":"ADR 0182 D5","message":"machine 'rooms': the request `<invoke type=\"sce:mesh-rpc\">` 'ask' of state 'asking' is reached over binding '#guest' (transport: store), which carries one-way sends: a request held for its reply would end at a restore. Send the command with `<send>` and take its result as a later send to `_event.origin`, or bind '#guest' over a transport that carries a request.","actual":"ask"}"#,
             ),
             (
                 "mesh/event-binding-unused",
@@ -28503,7 +28505,7 @@ mod tests {
             // ADR 0107, D2: the fix adds the key; the value is the
             // deployment's choice, named in the message.
             | MeshTopologyBindingWithoutAuthenticator
-            | MeshTopologyRequestOverStoreBinding
+            | MeshTopologyRequestOverOneWayBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
@@ -29566,7 +29568,7 @@ mod tests {
                 | MeshTopologyPatternCapabilityViolation
                 | MeshTopologyMissingBindingField | MeshTopologyInvalidBindingField
                 | MeshTopologyBindingWithoutAuthenticator
-                | MeshTopologyRequestOverStoreBinding
+                | MeshTopologyRequestOverOneWayBinding
                 | MeshTopologyEventBindingUnused | MeshTopologyOrderingCannotBeGuaranteed
                 | MeshTopologyPoolParamNameMissing
                 | MeshTopologyOpenMachineNamedLiterally
@@ -30952,7 +30954,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshTopologyMissingBindingField
             | MeshTopologyInvalidBindingField
             | MeshTopologyBindingWithoutAuthenticator
-            | MeshTopologyRequestOverStoreBinding
+            | MeshTopologyRequestOverOneWayBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing

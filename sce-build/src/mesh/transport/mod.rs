@@ -1553,7 +1553,7 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         // `key_from: data.<field>` reads its key from) among them, and the send that answers
         // one. A request that waits for its reply (`<invoke type="sce:mesh-rpc">`) is not
         // carried, and is refused by a code of its own where the document is checked against
-        // the deployment (`mesh/topology-request-over-store-binding`, D5), not by this row: the
+        // the deployment (`mesh/topology-request-over-one-way-binding`, D5), not by this row: the
         // pattern of a send is read from its event name, and a send named as a request is a
         // command whose result is a later send.
         capabilities: &[FireForget, RequestReply],

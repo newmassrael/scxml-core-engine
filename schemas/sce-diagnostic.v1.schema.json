@@ -711,7 +711,7 @@
         "mesh/topology-missing-binding-field",
         "mesh/topology-invalid-binding-field",
         "mesh/topology-binding-without-authenticator",
-        "mesh/topology-request-over-store-binding",
+        "mesh/topology-request-over-one-way-binding",
         "mesh/topology-event-binding-unused",
         "mesh/topology-ordering-cannot-be-guaranteed",
         "mesh/topology-pool-param-name-missing",

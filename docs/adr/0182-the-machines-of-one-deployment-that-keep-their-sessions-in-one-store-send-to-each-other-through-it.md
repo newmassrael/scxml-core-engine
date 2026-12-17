@@ -8,6 +8,8 @@
   contract, the binding in the deployment, the pool's two sides, the window and the wake, the server suite, the
   world's connector and the documents, are built (2026-12-09), with what their building decided in section "Decided
   while building".
+- Amended 2026-12-18, under the same order: D5's refusal is of every binding that carries one-way sends, the route of
+  a causal group (`delivery: causal`, ADR 0085) among them, under one code.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -205,6 +207,16 @@ against the deployment, with a code of its own and its appendix row. The reasons
   at a restore (SCE_MESH.md section 10.11), and keeping it across one would put a second, weaker promise beside D2's.
 - Client requests are not touched: a client of the `https` binding still asks and is answered at once (requester,
   point 2).
+
+(Amended 2026-12-18.) The rule is of a binding that carries one-way sends, whatever makes it one, and the route of a
+causal group (`delivery: causal`, ADR 0085, section 3.2) is another. Every member of the group is delivered what is
+sent on the route, so none of them is the responder a request waits for; and the route carries the changes its layer
+tags, while every core wrote a request past the layer, so each member refused it on arrival and it was never answered.
+No core could run a document the build accepted. The cause an author is told, and the repairs, are the same: the
+binding holds no request, so ask with a send and take the answer as a later send, or bind the peer so that it carries
+a request. So it is one diagnostic, `mesh/topology-request-over-one-way-binding`, which names the setting that makes
+the binding one-way, and not a second code; the code it replaces named the store alone. It is made in one place, for
+every backend, where the bindings a document reaches are known (`one_way`, `sce-build/src/mesh/topology.rs`).
 
 ### D6. A window bounds a queue, and a queue keeps only what is not yet taken in
 

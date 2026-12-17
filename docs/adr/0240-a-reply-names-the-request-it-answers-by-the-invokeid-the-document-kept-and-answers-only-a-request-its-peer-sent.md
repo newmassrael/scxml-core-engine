@@ -74,6 +74,14 @@ once; which of them does is the documents' to say, as it is for any change of a 
 causal copy can now hold a request of its group, its restore tells of nothing lost from it (§16.7 row 17), as before:
 the route repairs what the copy lacks.
 
+The requester's half over a causal route does not exist, and the build says so (decided 2026-12-18). `<invoke
+type="sce:mesh-rpc">` on such a binding wrote its request past the causal layer in every core, with no tag, so each
+copy refused it on arrival as `ENVELOPE_CORRUPT` and the invocation was never answered; and a reply the route delivers
+is an event and completes no invocation. A group has no one responder, so this is no gap of the cores to close: the
+document is refused when its machine is generated (`mesh/topology-request-over-one-way-binding`, ADR 0182, D5 as
+amended), and it asks the group with a send whose answer is a later send. The responder's half above stays, since a
+request that reaches a copy with its tag and its id is one the machine is told of.
+
 ### D5. The formal model refuses both by name
 
 No event of the model carries a wire id, so a document that reads `_event.invokeid` or writes `sce:answers` is
@@ -100,14 +108,11 @@ No event of the model carries a wire id, so a document that reads `_event.invoke
 | D1 to D4 in a generated machine, over a stop and a restore | `tests/server/tests/a_request_is_answered_later_by_the_id_it_came_with.rs` |
 | D4 | `backends/rust/mesh/src/router.rs`, `inbound.rs` and `pool/tests/queuing.rs` |
 | D4 over a causal route | `a_request_over_a_causal_route_is_answered_once_across_a_restore`, `router.rs` |
+| D4, the refusal and its repairs | `every_backend_refuses_a_request_over_a_causal_route`, `mesh_error_format_json.rs` |
+| D4, the send and its later answer | `a_question_to_a_causal_group_is_answered_by_a_members_later_send`, `router.rs` |
 | D5 | the tests of `formal/static_terms.rs` and `formal/document_model.rs` |
 
 ## Owed
 
-- The requester's half over a causal route, in every core. `<invoke type="sce:mesh-rpc">` on such a binding writes its
-  request past the causal layer, with no tag, so each copy refuses it on arrival as `ENVELOPE_CORRUPT` and the
-  invocation is never answered; and an `RpcReply` the route delivers is an event and completes no invocation. The
-  build refuses a request over a store binding (ADR 0182, D5) and does not refuse this one. A `<send>` of a request
-  by the generated C++ router is tagged, and carries no invokeid, so its reply carries none.
 - D4 in the Kotlin, Swift and C++ host cores, which stamp the id the engine handed them and do not ask whose it is.
 - D1 and D2 in the other lanes, each when its host core has D4.
