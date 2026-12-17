@@ -1288,6 +1288,32 @@ moves. An application that links the crate by a commit compiles the generator fo
 
 *Rollback*: revert.
 
+## Amendment (2026-12-17): what the landing queue still derives, and what moves each
+
+With the Mesh libraries and the specs machines out, `[land] derive` names two actions: `regen-trees`, which runs nine
+steps (the amendment "the landing queue compiles the generator once"), and `regen-embed-manifest`. Section 8 is
+unchanged: the engine runtimes' trees leave. This records why they do not leave with the Mesh libraries, and what has to
+come first, so that the next landing starts from the condition and not from the list. The measured cost of what is left
+is `regen-embed-manifest`, 122 seconds, and one second or less for each runtime; `link-runtime`, `seam-conformance` and
+`formal-models` have no measurement of their own (`REGEN_SECONDS` of `scripts/lib/workspace_shards.py`). Beside that a
+landing pays the generator's compile, once for the nine steps, whether they are nine or one.
+
+| Step | Why it is still derived | What moves it |
+|---|---|---|
+| `runtime-rust` | The generator compiles it: its bootstrap (amendment of 2026-11-17). It stays committed for good. | Nothing. |
+| `runtime-kotlin`, `-go`, `-python`, `-swift`, `-c` | An engine runtime is what every generated machine of its language is built on, so a consumer that takes no Mesh library takes it. No package of `tools/codegen/release.toml` carries one: section 7 has a tree leave a commit once a release carries it. | A release package for each runtime, then the language's hook of section 4. |
+| `runtime-c`, besides | The Bazel trial compares its action's output with the committed bytes (`//:runtime_c_is_the_committed_tree`, ADR 0237). | The step of ADR 0237 that takes the C11 build over. |
+| `link-runtime` | The same as an engine runtime: a library a generated link is built on, which firmware compiles with Rust 1.85. A build script would ask it for the generator and for Rust 1.88. | A release package, as above. |
+| `seam-conformance` | The interfaces `docs/formal/seams.json` names for the proofs of the bodies. The provers compile the crate and read the C11 header where the manifest names them, so a build script would put the generator into what Kani builds. | `sce-codegen formal seams` writing the interface it proves against. |
+| `formal-models` | Modules of `docs/formal` that the hand-written modules and configurations beside them name, and that `docs/formal/models.json` names for the model checkers. | `sce-codegen formal models` writing the module it judges. |
+| `embed-manifest`, an action of its own | The amendment "the landing queue derives no test oracle" says. | ADR 0237, step (b). |
+
+The tests decide the order as much as the packages do. The suites of `sce-build` read the runtimes where they lie:
+`backends/c/runtime` is named in 73 of their files, and the Kotlin, Go and Python runtimes in about thirty to
+forty-five each. Every lane of a language builds its runtime first. A reader that compiles against a runtime has to
+write its tree before, or it fails on a missing file that has nothing to do with what it tests. That is the larger part
+of the work, and it buys a landing a second or less for each tree.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
