@@ -59,6 +59,7 @@ use crate::key::key_in;
 use crate::link::{deliver, LinkEvent};
 use crate::outbound::Attempts;
 use crate::peers::{KeyFrom, Machine, PeerLink, Receipt, Subscribed};
+use crate::rpc::uuid_text;
 use crate::served::{ServedMachine, TICKS_PER_RUN};
 
 /// The most rounds one input takes of what the endpoint tells the machine and the machine sends
@@ -310,16 +311,20 @@ pub struct Page<P: PersistentPolicy> {
 impl<P: PersistentPolicy> Page<P> {
     /// The machine of `P`'s document, bound as `table` binds it, built around the policy
     /// `build` writes and served by the operations `register` registers, started at the wall
-    /// clock's `wall_now_ms` on an endpoint whose ids are drawn from `seed`. `settings` are the
-    /// node's (JSON): its `server`, which must be the one server the table dials over `https`,
-    /// and, for an instance of an open machine, its `instance`, which the router speaks as. The
-    /// values it lists as `subscribed` are the ones the binding lists, each by its record.
+    /// clock's `wall_now_ms` on an endpoint whose ids are drawn from `seed`. `build` is given the
+    /// session's id, drawn from the same seed before any envelope's: a page's module has no
+    /// source of randomness the runtime reads, so a machine there is built under an id its host
+    /// gives (docs/adr/0045), as by the generated `<Machine>Policy::new_with_session_id_in_place`.
+    /// `settings` are the node's (JSON): its `server`, which must be the one server the table
+    /// dials over `https`, and, for an instance of an open machine, its `instance`, which the
+    /// router speaks as. The values it lists as `subscribed` are the ones the binding lists, each
+    /// by its record.
     /// The effects of the start are the first input's ([`Self::woken`]).
     pub fn start(
         table: &'static Machine,
         settings: &str,
         seed: [u8; 32],
-        build: impl FnOnce(&mut MaybeUninit<P>) -> Result<&mut P, String>,
+        build: impl for<'s> FnOnce(&'s mut MaybeUninit<P>, &str) -> Result<&'s mut P, String>,
         register: impl FnOnce(&mut Engine<P>),
         wall_now_ms: u64,
     ) -> Result<Self, PageError> {
@@ -356,22 +361,26 @@ impl<P: PersistentPolicy> Page<P> {
         let out: Outgoing = Arc::default();
         let time = PageTime::default();
         time.set(wall_now_ms);
+        let mut clock = PageClock::new(time.clone(), seed);
+        let session_id = uuid_text(&clock.envelope_id());
         let link = PageLink {
             server,
             subscribed,
             out: Arc::clone(&out),
         };
-        let endpoint: PageEndpoint = Arc::new(Mutex::new(Endpoint::new(
-            router,
-            link,
-            PageClock::new(time.clone(), seed),
-        )));
+        let endpoint: PageEndpoint = Arc::new(Mutex::new(Endpoint::new(router, link, clock)));
         let whom = instance.map_or_else(
             || table.name.to_string(),
             |instance| alloc::format!("{}/{instance}", table.name),
         );
-        let machine = ServedMachine::start(&whom, build, &endpoint, register, wall_now_ms)
-            .map_err(PageError::Start)?;
+        let machine = ServedMachine::start(
+            &whom,
+            |slot| build(slot, &session_id),
+            &endpoint,
+            register,
+            wall_now_ms,
+        )
+        .map_err(PageError::Start)?;
         Ok(Self {
             machine,
             endpoint,
