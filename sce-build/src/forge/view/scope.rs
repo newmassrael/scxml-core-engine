@@ -17,6 +17,8 @@
 //! an optional value, absent where no right row matched, as an outer join's
 //! columns are.
 
+use std::collections::HashMap;
+
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, Refusal, TypedExpr, UnaryOp};
 use crate::forge::int_ranges::{self, ProvenOperations};
 use crate::forge::model::{parse_int_literal, SceType};
@@ -80,7 +82,7 @@ fn typed_total(
 ) -> Result<(TypedExpr, Option<String>), Refusal> {
     let tree = expr::judged(text, ctx, expected)?;
     expr::judge_narrowed_use(text, ctx, expected)?;
-    let proven = int_ranges::proven_operations(&tree, ctx);
+    let proven = int_ranges::proven_operations(&tree, ctx, &HashMap::new());
     let may_fail = first_failure(&tree, &proven, text);
     Ok((tree, may_fail))
 }

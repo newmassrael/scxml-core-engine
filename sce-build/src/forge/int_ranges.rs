@@ -66,7 +66,7 @@
 // bounds no append: it is a build-time fold's budget, and a backend runs the
 // loop as long as its condition holds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
@@ -2695,8 +2695,16 @@ fn operations_by_expression(safe: &BTreeSet<ProvenAt>, found: &[IntHazard]) -> P
 /// list's declared bound holds its length from above and never from below, so
 /// an index can always miss, and a narrowing is judged by the types alone
 /// where the expression is lowered.
-pub(crate) fn proven_operations(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> ProvenOperations {
-    let (mut analysis, env) = statechart_analysis(tree, ctx);
+///
+/// `renames` is how `tree` spells the names `ctx` declares, empty for a tree
+/// as the author wrote it: a range is declared for the author's name and read
+/// off the tree by the target's.
+pub(crate) fn proven_operations(
+    tree: &TypedExpr,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+) -> ProvenOperations {
+    let (mut analysis, env) = statechart_analysis(tree, ctx, renames);
     analysis.eval(tree, "", None, &env);
     operations_by_expression(&analysis.safe, &analysis.found)
         .remove("")
@@ -2708,18 +2716,24 @@ pub(crate) fn proven_operations(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> ProvenOp
 /// range the rule of [`proven_operations`] judges it at, an operation that
 /// wraps or saturates kept to the image its operands' ranges have under it.
 /// `None` for a tree that is no integer, or one with an expression the typed
-/// pipeline refuses, which is not judged.
+/// pipeline refuses, which is not judged. `tree` names what it reads as the
+/// author wrote it.
 pub(crate) fn proven_range(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<(i128, i128)> {
-    let (mut analysis, env) = statechart_analysis(tree, ctx);
+    let (mut analysis, env) = statechart_analysis(tree, ctx, &HashMap::new());
     let range = analysis.eval(tree, "", None, &env)?;
     (!analysis.untyped.get()).then_some((range.lo, range.hi))
 }
 
 /// The analysis a `sce-static` statechart's expression `tree` is judged by
 /// (docs/adr/0133), in `ctx`, and each name `tree` reads at the range its
-/// type holds, or an input at the range it declares (docs/adr/0172, D1a): one
-/// setting for [`proven_operations`] and [`proven_range`].
-fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analysis<'c, 'a>, Env) {
+/// type holds, or an input at the range it declares (docs/adr/0172, D1a), found
+/// by the name `renames` gives it in `tree`: one setting for
+/// [`proven_operations`] and [`proven_range`].
+fn statechart_analysis<'c, 'a>(
+    tree: &TypedExpr,
+    ctx: &'c TypeCtx<'a>,
+    renames: &HashMap<&str, &str>,
+) -> (Analysis<'c, 'a>, Env) {
     let analysis = Analysis {
         ctx,
         ret: None,
@@ -2736,25 +2750,30 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         appends: Vec::new(),
         walks: 0,
     };
+    let narrowed: HashMap<&str, (i128, i128)> = ctx
+        .input_ranges
+        .iter()
+        .map(|(name, range)| (renames.get(name).copied().unwrap_or(name), *range))
+        .collect();
     let mut env = Env::default();
-    declared_ranges(tree, ctx, &mut env);
+    declared_ranges(tree, &narrowed, &mut env);
     (analysis, env)
 }
 
 /// Each name `node` reads, at the range its type holds, into `env`: the start
 /// a condition of the expression narrows from, as a parameter's declared range
-/// is an algorithm's. A name `ctx` declares a narrower range for, an input that
-/// declares one (docs/adr/0172, D1a, [`TypeCtx::input_range`]), is read at that
-/// range, held within its type's.
-fn declared_ranges(node: &TypedExpr, ctx: &TypeCtx<'_>, env: &mut Env) {
+/// is an algorithm's. A name `narrowed` declares a narrower range for, an input
+/// that declares one (docs/adr/0172, D1a, [`TypeCtx::input_ranges`]) by the name
+/// the tree gives it, is read at that range, held within its type's.
+fn declared_ranges(node: &TypedExpr, narrowed: &HashMap<&str, (i128, i128)>, env: &mut Env) {
     if let (Some(key), Some(range)) = (name_of(node), type_range(node.ty)) {
-        let declared = ctx
-            .input_range(&key)
-            .map_or(range, |(lo, hi)| Interval { lo, hi }.clamp(range));
+        let declared = narrowed
+            .get(key.as_str())
+            .map_or(range, |&(lo, hi)| Interval { lo, hi }.clamp(range));
         env.vars.entry(key).or_insert(declared);
     }
     for child in node.children() {
-        declared_ranges(child, ctx, env);
+        declared_ranges(child, narrowed, env);
     }
 }
 
@@ -4228,7 +4247,7 @@ mod tests {
         let mut found = Vec::new();
         operations(&tree, &mut found);
         assert!(!found.is_empty(), "`{written}` holds no integer operation");
-        let proof = proven_operations(&tree, &ctx);
+        let proof = proven_operations(&tree, &ctx, &HashMap::new());
         found.iter().all(|node| proof.holds(node))
     }
 
@@ -4250,6 +4269,35 @@ mod tests {
         assert!(proven(&names, SceType::Uint8, "a / 2 + 1"));
         assert!(proven(&names, SceType::Uint32, "wide % 10"));
         assert!(proven(&names, SceType::Uint32, "wide / 3 * 2"));
+    }
+
+    /// docs/adr/0172, D1a: an operation over an input is judged at the range the
+    /// input declares, in a tree that spells the input as its target does too.
+    /// Red if the range is looked up by the author's name in a renamed tree.
+    #[test]
+    fn an_input_is_read_at_its_declared_range_by_the_name_the_target_gives_it() {
+        let uint64 = InferredType::Int {
+            signed: false,
+            bits: 64,
+        };
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("lease", uint64);
+        ctx.insert_input_range("lease", (1, 1000));
+        let written =
+            judged("lease + 1", &ctx, Expected::Hint(uint64)).expect("the expression types");
+        assert!(proven_operations(&written, &ctx, &HashMap::new()).holds(&written));
+
+        let renames = HashMap::from([("lease", "self.inputs.lease")]);
+        let mut spelled = written.clone();
+        let ExprKind::Binary { left, .. } = &mut spelled.kind else {
+            panic!("a sum");
+        };
+        left.kind = ExprKind::Raw("self.inputs.lease".to_string());
+        assert!(proven_operations(&spelled, &ctx, &renames).holds(&spelled));
+        assert!(
+            !proven_operations(&spelled, &ctx, &HashMap::new()).holds(&spelled),
+            "a name no range is declared for holds any value of its type"
+        );
     }
 
     /// docs/adr/0133: a divisor the declared type lets be 0 is not proven,

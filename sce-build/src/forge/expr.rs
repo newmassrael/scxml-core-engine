@@ -699,7 +699,7 @@ fn rewritten_at(
         // replaces its operators.
         let proven = ctx
             .proves_operations
-            .then(|| crate::forge::int_ranges::proven_operations(&ast, ctx));
+            .then(|| crate::forge::int_ranges::proven_operations(&ast, ctx, renames));
         check_integer_arithmetic(&mut ast, expected, Discharge::AtRun);
         if let Some(proven) = &proven {
             discharge_proven_arithmetic(&mut ast, proven, target);
