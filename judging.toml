@@ -1,7 +1,12 @@
 value = "0f085dd09f43160f01e7a029b1f6650e618c5f9a"
-at = 1797548069
+at = 1797549325
 
 [[prefixes]]
 items = [927]
 verdict = "fail"
 said = "formal-isolation: bx: job 20261217T225225Z-worktree-e90122: bx ended and left processes of its group running; each is given a TERM to end its part"
+
+[[prefixes]]
+items = [927, 928]
+verdict = "fail"
+said = "formal-isolation: bx: job 20261217T231234Z-worktree-2-53bec5: bx ended and left processes of its group running; each is given a TERM to end its part"
