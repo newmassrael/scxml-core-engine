@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0099, amendment of 2026-12-17): a text that
+     is the rest of a body's frame, the body embedded by sce:length-from. The
+     body's frame is the bytes `size` says, so its text ends there and the
+     parent reads `trailer` after it; `size` is derived from the body's
+     encoded bytes and no value holds it.
+
+     Wire shape:
+       size     uint8, the bytes of body
+       body     codec_text_tail, read from `size` bytes
+       trailer  uint8
+
+     Frames:
+       03 01 6F6B 7E   a body of kind 1 and the text "ok", then trailer 0x7E
+       01 03 00        a body of kind 3 and the empty text, then trailer 0 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_text_tail_parent">
+  <sce:import src="codec_text_tail.scxml" kind="codec" as="codec_text_tail"/>
+  <datamodel>
+    <sce:field id="size" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="codec_text_tail" sce:byte="1" sce:length-from="size"/>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

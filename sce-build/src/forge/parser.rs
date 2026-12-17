@@ -10565,10 +10565,12 @@ pub fn parse_codec_field_from_node(
         }
     };
 
-    // RFC §synth-5-B — `sce:type="string"` v1 surface:
-    // requires `sce:bit-size="length-ref"` (UTF-8 text is length-
-    // prefixed; tail / fixed-bit / vle defer until a consumer
-    // surfaces). The present-if ban on string fields is lifted —
+    // RFC §synth-5-B — `sce:type="string"` surface: a text is as long
+    // as a length before it says (`sce:bit-size="length-ref"`) or the rest
+    // of its frame (`sce:bit-size="tail"`, docs/adr/0099, amendment of
+    // 2026-12-17), which a parent bounds where it embeds the codec by
+    // `sce:length-from`; fixed-bit and vle texts defer until a consumer
+    // surfaces. The present-if ban on string fields is lifted —
     // zenoh-pico `_z_wireexpr_encode` (message.c:115-125) gates the
     // suffix UTF-8 string on the caller's per-MID header N flag
     // (`has_suffix` external bool), and `codec_zenoh_wireexpr`
@@ -10579,7 +10581,9 @@ pub fn parse_codec_field_from_node(
     // 5243) already cover the gated-String emit path and dispatch
     // automatically via `field.is_string()`. Mirror zenoh-pico
     // `_z_string_encode/decode` (codec.c:324-343).
-    if matches!(sce_type, SceType::String) && !matches!(bit_size, BitSize::LengthRef { .. }) {
+    if matches!(sce_type, SceType::String)
+        && !matches!(bit_size, BitSize::LengthRef { .. } | BitSize::Tail)
+    {
         return Err(located(
             node,
             doc_name,
@@ -10587,9 +10591,10 @@ pub fn parse_codec_field_from_node(
                 element: format!("Codec field '{id}'"),
                 attr: "sce:bit-size".into(),
                 value: bit_size.as_attr(),
-                rule: "sce:type=\"string\" requires sce:bit-size=\"length-ref\" \
-                           (UTF-8 text is length-prefixed; tail / fixed-bit / vle \
-                           shapes defer until a consumer surfaces)"
+                rule: "sce:type=\"string\" requires sce:bit-size=\"length-ref\" or \
+                           \"tail\" (UTF-8 text is as long as a length says or the \
+                           rest of its frame; fixed-bit and vle shapes defer until a \
+                           consumer surfaces)"
                     .into(),
             },
         ));

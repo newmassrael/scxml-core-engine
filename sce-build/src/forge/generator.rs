@@ -30958,8 +30958,42 @@ fn present_if_decode_tail(
     let guard = tail_bound_stmt(field, fields, "_n", lang, indent);
     // The bytes a Rust body takes, as the site it stands at takes them.
     let take = site.rust_take_slice("_n");
+    // A text is the rest of its frame held to UTF-8 before it is a value, as a
+    // text of a stated length is (docs/adr/0099, amendment of 2026-12-17): the
+    // Rust read settles the verdict of the bytes it took, and the C11 read
+    // refuses them before it holds them.
+    let text = field.is_string();
+    let c11_utf8 = if text {
+        "if (!sce_forge_is_valid_utf8(raw, _n)) return SCE_FORGE_CODEC_INVALID_UTF8;\n        "
+    } else {
+        ""
+    };
+    if text && !prints_text_tail(lang) {
+        unreachable!(
+            "{lang:?} refuses a text to the end of its frame by name (`own_text_tail_refusal`)"
+        );
+    }
     match (lang, &field.present_if) {
         (Language::Swift, _) => no_swift_emitter("present_if_decode_tail"),
+        (Language::Rust, None) if text => format!(
+            "let {id} = {{\n            \
+                 let _n = cursor.remaining();\n            {guard}\
+                 let raw = {take};\n            \
+                 cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))\n        \
+             }};"
+        ),
+        (Language::Rust, Some(p)) if text => {
+            let test = present_if_test_literal(fields, p, lang);
+            format!(
+                "let {id} = if {test} {{\n            \
+                     let _n = cursor.remaining();\n            {guard}\
+                     let raw = {take};\n            \
+                     Some(cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)))\n        \
+                 }} else {{\n            \
+                     None\n        \
+                 }};"
+            )
+        }
         (Language::Rust, None) => format!(
             "let {id} = {{\n            \
                  let _n = cursor.remaining();\n            {guard}\
@@ -31087,7 +31121,7 @@ fn present_if_decode_tail(
                      size_t _n = sce_forge_cursor_remaining(cursor);\n        \
                      {guard}const uint8_t *raw = sce_forge_cursor_peek(cursor, _n);\n        \
                      if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                     {hold}\n        \
+                     {c11_utf8}{hold}\n        \
                      if (!sce_forge_cursor_advance(cursor, _n)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n    \
                  }}"
             )
@@ -31111,7 +31145,7 @@ fn present_if_decode_tail(
                      size_t _n = sce_forge_cursor_remaining(cursor);\n        \
                      {guard}const uint8_t *raw = sce_forge_cursor_peek(cursor, _n);\n        \
                      if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                     {hold}\n        \
+                     {c11_utf8}{hold}\n        \
                      if (!sce_forge_cursor_advance(cursor, _n)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n    \
                  }}"
             )
@@ -31136,7 +31170,7 @@ fn present_if_decode_tail(
                      size_t _n = sce_forge_cursor_remaining(cursor);\n        \
                      {guard}const uint8_t *raw = sce_forge_cursor_peek(cursor, _n);\n        \
                      if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n        \
-                     out->{id_snake} = {none};\n        \
+                     {c11_utf8}out->{id_snake} = {none};\n        \
                      {hold}\n        \
                      out->{id_snake}.present = true;\n        \
                      if (!sce_forge_cursor_advance(cursor, _n)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;\n    \
@@ -32833,8 +32867,15 @@ fn present_if_encode_tail(field: &CodecField, lang: crate::generator::Language) 
         }
         (Language::C11, false) => {
             let id_snake = filters::to_snake_case(id.to_string());
+            // A text's array is of `char`, which the writer takes as its
+            // bytes, as a text of a stated length is written.
+            let cast = if field.is_string() {
+                "(const uint8_t*)"
+            } else {
+                ""
+            };
             format!(
-                "    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_bytes(w, self->{id_snake}, self->{id_snake}_len));"
+                "    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_bytes(w, {cast}self->{id_snake}, self->{id_snake}_len));"
             )
         }
         (Language::C11, true) => {
@@ -35615,9 +35656,9 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// ([`prints_in_place_source`]), identity dispatch ([`prints_identity_dispatch`]), a
 /// chain's admission ([`prints_chain_admission`]), a gated arm under a build
 /// feature ([`prints_feature_group_arm`]), a fixed value
-/// ([`prints_fixed_value`]) and a value constraint
-/// ([`prints_value_constraint`]). A backend that does not is asked of each codec
-/// whether it refuses it ([`codec_construct_refusal`]).
+/// ([`prints_fixed_value`]), a value constraint ([`prints_value_constraint`]) and
+/// a text to the end of its frame ([`prints_text_tail`]). A backend that does not
+/// is asked of each codec whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_in_place_source(lang)
         && prints_identity_dispatch(lang)
@@ -35627,6 +35668,41 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_fixed_value(lang)
         && prints_value_constraint(lang)
         && prints_crossed_arm(lang)
+        && prints_text_tail(lang)
+}
+
+/// Whether the backend of `lang` reads and writes a text that is the rest of
+/// its frame (`sce:type="string"` with `sce:bit-size="tail"`, docs/adr/0099,
+/// amendment of 2026-12-17): its decode holds the bytes to UTF-8 and refuses
+/// them with `InvalidUtf8` where they are not, as it holds a text of a stated
+/// length. The Rust and the C11 printer print one (`present_if_decode_tail`);
+/// every other backend refuses a codec that holds one by name
+/// ([`own_text_tail_refusal`]) until it reads the text as a text.
+pub(crate) fn prints_text_tail(lang: crate::generator::Language) -> bool {
+    match lang {
+        crate::generator::Language::Rust | crate::generator::Language::C11 => true,
+        crate::generator::Language::Cpp
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of a text of `m` that is the rest of its frame
+/// (docs/adr/0099, amendment of 2026-12-17), the first in wire order.
+fn own_text_tail_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.fields
+        .iter()
+        .find(|f| f.is_string() && matches!(f.bit_size, BitSize::Tail))
+        .map(|f| {
+            format!(
+                "codec '{}': the field '{}' is a text to the end of its frame \
+                 (sce:type=\"string\" sce:bit-size=\"tail\"), which has no {lang:?} \
+                 lowering yet",
+                m.name, f.id
+            )
+        })
 }
 
 /// Whether the backend of `lang` reads a codec whose variant a build without
@@ -35863,8 +35939,9 @@ fn own_feature_group_arm_refusal(
 /// its printer does not lower ([`fixed_value_unprinted`]); a field a rule
 /// narrows (docs/adr/0100 §6, [`prints_value_constraint`]), and on C11 such a
 /// field in a codec whose plan its printer does not lower
-/// ([`value_constraint_unprinted`]); and any of these in
-/// a codec it imports, at any depth ([`imported_construct_refusal`]). On
+/// ([`value_constraint_unprinted`]); a text to the end of its frame
+/// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); and any of
+/// these in a codec it imports, at any depth ([`imported_construct_refusal`]). On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
 /// Each is refused by name and never generated wrong; the conformance schedule
@@ -35919,6 +35996,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_crossed_arm(lang))
                 .then(|| own_crossed_arm_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_text_tail(lang))
+                .then(|| own_text_tail_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
@@ -36180,7 +36262,8 @@ fn own_identity_dispatch_refusal(
 /// that the backend refuses for a construct it does not print
 /// ([`codec_construct_refusal`]: identity dispatch, docs/adr/0100 §1.1, §1.2,
 /// a chain's admission, docs/adr/0173 decision 5, a gated arm under a build
-/// feature, docs/adr/0201, or a fixed value, docs/adr/0100 §3): the unit its member, its
+/// feature, docs/adr/0201, a fixed value, docs/adr/0100 §3, or a text to the end of its
+/// frame, docs/adr/0099): the unit its member, its
 /// field, its arm or its list's entry names is not written, so neither is the
 /// document. Each import carries the imported codec's own answer, its imports
 /// read in turn ([`ImportContext::construct_refused`]), so a codec held at any

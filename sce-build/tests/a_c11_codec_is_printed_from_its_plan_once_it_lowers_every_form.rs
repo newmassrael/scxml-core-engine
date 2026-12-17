@@ -1361,6 +1361,10 @@ fn the_c11_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_fixed_tagged",
         // docs/adr/0100 §6: the values a frame holds, narrowed by the document.
         "codec_value_constraints",
+        // docs/adr/0099, amendment of 2026-12-17: a text to the end of its
+        // frame, alone and the rest of a body its parent bounds.
+        "codec_text_tail",
+        "codec_text_tail_parent",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),

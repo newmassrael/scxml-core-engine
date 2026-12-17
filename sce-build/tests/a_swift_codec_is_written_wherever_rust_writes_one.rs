@@ -45,8 +45,10 @@ const CODEC_ROOTS: &[&str] = &[
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
-/// docs/adr/0185, D8); and a codec that narrows the values a frame holds (docs/adr/0100 §6),
-/// which Swift refuses by name until its step of the landing order. Of Rust's own conformance
+/// docs/adr/0185, D8); a codec that narrows the values a frame holds (docs/adr/0100 §6),
+/// which Swift refuses by name until its step of the landing order; and a text to the end of its
+/// frame, with the codec that embeds one (docs/adr/0099, amendment of 2026-12-17), which Swift
+/// refuses by name until it reads the text as a text. Of Rust's own conformance
 /// fixtures, two hold what Rust alone prints and
 /// every other backend refuses by name: a gated arm whose fields name a build feature
 /// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
@@ -87,6 +89,14 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",
         "CodegenMcuClassKindOnNonMcuLanguage",
+    ),
+    (
+        "../tests/forge/resources/codec_text_tail.scxml",
+        "the field 'name' is a text to the end of its frame",
+    ),
+    (
+        "../tests/forge/resources/codec_text_tail_parent.scxml",
+        "the codec `codec_text_tail` it imports is one the Swift backend refuses",
     ),
     (
         "../tests/forge/resources/codec_value_constraints.scxml",

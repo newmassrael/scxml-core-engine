@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0099, amendment of 2026-12-17): a text that
+     is the rest of its frame. The decode reads every byte the frame has left
+     as the text and refuses bytes that are not UTF-8 (invalid-utf8), as it
+     refuses those of a text a length before it measures; the encode writes the
+     text's UTF-8 bytes and nothing after them, so the frame ends where the text
+     does. Where a parent embeds the codec by sce:length-from, the frame is the
+     bytes the parent's length says (codec_text_tail_parent).
+
+     Wire shape:
+       kind   uint8
+       name   the bytes to the end of the frame, at most 16, UTF-8
+
+     Frames:
+       01 6F6B          kind 1, the text "ok"
+       02 68C3A96C6C6F  kind 2, a text of five characters in six bytes
+       03               kind 3, the empty text -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_text_tail">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="name" sce:type="string" sce:byte="1" sce:bit-size="tail" sce:max-size="16"/>
+  </datamodel>
+</scxml>

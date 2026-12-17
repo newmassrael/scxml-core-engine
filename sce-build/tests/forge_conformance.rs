@@ -9665,8 +9665,9 @@ fn forge_codec_zenoh_ext_envelope_python() {
 // trusts the host string invariant — codec API stays infallible
 // (encode-side validate would force `Result<Vec<u8>, EncodeError>` on
 // every String-bearing codec). Parser restricts String fields to
-// non-gated `BitSize::LengthRef` in v1; tail / fixed-bit / vle / gated
-// shapes defer until a consumer surfaces. C11 closure ships
+// `BitSize::LengthRef` and, since docs/adr/0099's amendment of
+// 2026-12-17, `BitSize::Tail` on Rust and C11; fixed-bit and vle shapes
+// defer until a consumer surfaces. C11 closure ships
 // separately (sce_forge_string_t storage shape parallel to
 // sce_forge_bytes_t) — this commit covers the 5 backends with uniform
 // `is_valid_utf8` / UTF-8 codec-helper paths.
@@ -9697,34 +9698,32 @@ fn forge_python_codec_zenoh_locator() {
 }
 
 /// RFC §synth-5-B string-typing parser validation: `sce:type="string"`
-/// must pair with `sce:bit-size="length-ref"`. Tail / fixed-bit / vle
-/// shapes reject with `validation/invalid-attribute` reporting the
-/// legal combination so authors see the repair hint upfront. Mirror
-/// fixture: same SCXML as codec_zenoh_locator but with bit-size
-/// swapped to `tail` — the parser must surface InvalidAttribute
-/// before any codegen runs.
+/// pairs with `sce:bit-size="length-ref"` or `"tail"` (docs/adr/0099,
+/// amendment of 2026-12-17). A text of a number of bits is refused with
+/// `validation/attribute-rule-violated` on `sce:bit-size`, whose rule names
+/// the two sizes a text may have, before any codegen runs.
 #[test]
-fn forge_codec_string_with_tail_bit_size_rejects() {
+fn forge_codec_string_with_fixed_bit_size_rejects() {
     use sce_build::forge::error::{ForgeError, ValidationError};
 
     let scxml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:default-endian="big" name="codec_string_tail_reject">
+       sce:kind="codec" sce:default-endian="big" name="codec_string_fixed_reject">
   <datamodel>
-    <sce:field id="payload" sce:type="string" sce:byte="0" sce:bit-size="tail" sce:max-size="16"/>
+    <sce:field id="payload" sce:type="string" sce:byte="0" sce:bit-size="64" sce:max-size="8"/>
   </datamodel>
 </scxml>"#;
     let result = sce_build::compile_forge_with_imports(
         scxml,
-        sce_build::DocumentLabel::symmetric("codec_string_tail_reject"),
+        sce_build::DocumentLabel::symmetric("codec_string_fixed_reject"),
         sce_build::generator::Language::Rust,
         &resource_dir(),
         &sce_build::ForgeCompileOptions::default(),
     );
     let err = match result {
         Ok(_) => panic!(
-            "sce:type=\"string\" + bit-size=\"tail\" must reject \
+            "sce:type=\"string\" + bit-size=\"64\" must reject \
              with validation/attribute-rule-violated"
         ),
         Err(e) => e,
@@ -9733,9 +9732,15 @@ fn forge_codec_string_with_tail_bit_size_rejects() {
         matches!(
             &err.error,
             ForgeError::Validation(boxed)
-                if matches!(boxed.as_ref(), ValidationError::AttributeRuleViolated { attr, .. } if attr == "sce:bit-size")
+                if matches!(
+                    boxed.as_ref(),
+                    ValidationError::AttributeRuleViolated { attr, rule, .. }
+                        if attr == "sce:bit-size"
+                            && rule.contains("\"length-ref\" or \"tail\"")
+                )
         ),
-        "must surface ValidationError::AttributeRuleViolated on sce:bit-size; got: {:?}",
+        "must surface ValidationError::AttributeRuleViolated on sce:bit-size naming \
+         length-ref and tail; got: {:?}",
         err.error
     );
 }

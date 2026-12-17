@@ -1346,6 +1346,21 @@ const DOCUMENTED_FRAMES: &[(&str, &[&[u8]])] = &[
     // of two bytes of its VLE: a frame holds a value inside four ranges and two
     // byte strings of a byte other than zero, which a random draw seldom makes
     // (docs/adr/0100 §6).
+    // A text to the end of its frame, and the same text the rest of a body a
+    // parent bounds by its size: a random draw seldom makes UTF-8, or a size
+    // that matches the body after it (docs/adr/0099, amendment of 2026-12-17).
+    (
+        "codec_text_tail",
+        &[
+            &[0x01, 0x6F, 0x6B],
+            &[0x02, 0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F],
+            &[0x03],
+        ],
+    ),
+    (
+        "codec_text_tail_parent",
+        &[&[0x03, 0x01, 0x6F, 0x6B, 0x7E], &[0x01, 0x03, 0x00]],
+    ),
     (
         "codec_value_constraints",
         &[

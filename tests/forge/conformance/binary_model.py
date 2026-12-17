@@ -388,10 +388,11 @@ class EncodeRefused(Exception):
 
 #: The refusals a decode answers a frame with that the model names, as a reject
 #: vector names them (`error`): an element the document fixes holds another
-#: value (docs/adr/0100 §3, §8), and an element breaks a rule the document
-#: states of its value (§6).
+#: value (docs/adr/0100 §3, §8), an element breaks a rule the document states
+#: of its value (§6), and the bytes of a text are no UTF-8 (docs/adr/0099).
 FIXED_VALUE_MISMATCH = "fixed-value-mismatch"
-DECODE_REFUSALS = (FIXED_VALUE_MISMATCH, VALUE_OUT_OF_RANGE, BYTES_ALL_ZERO)
+INVALID_UTF8 = "invalid-utf8"
+DECODE_REFUSALS = (FIXED_VALUE_MISMATCH, VALUE_OUT_OF_RANGE, BYTES_ALL_ZERO, INVALID_UTF8)
 
 
 class DecodeRefused(Exception):
@@ -3282,7 +3283,16 @@ def decode_at(
             if f.nonzero and not any(data):
                 raise DecodeRefused(BYTES_ALL_ZERO, f"{codec.name}: `{f.id}` of {n} bytes holds "
                                     "no byte other than zero")
-            raw[f.id] = data.decode("utf-8") if f.sce_type == "string" else list(data)
+            if f.sce_type != "string":
+                raw[f.id] = list(data)
+                continue
+            # A text, of a stated length or to the end of its frame, is held to
+            # UTF-8 where the decode reads it (docs/adr/0099).
+            try:
+                raw[f.id] = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise DecodeRefused(INVALID_UTF8, f"{codec.name}: `{f.id}` of {n} bytes is "
+                                    f"no UTF-8 ({exc.reason})") from None
             continue
         if f.size == "body":
             handed = handed_on(codec, f.binds, carriers, inputs)
@@ -5874,6 +5884,43 @@ FIXTURES = {
              "epoch reads 301, one bit off the fixed 300, ahead of the open arm"),
             ([0x2C, 0x02, 0x03], FIXED_VALUE_MISMATCH,
              "epoch reads 44 in one byte, ahead of the close arm"),
+        ],
+    ),
+    "codec_text_tail": Fixture(
+        [
+            ({"kind": 1, "name": "ok"}, "a text of two bytes, the rest of the frame"),
+            ({"kind": 2, "name": "h\u00e9llo"}, "five characters in six bytes: the frame "
+                                                "ends where the UTF-8 does"),
+            ({"kind": 3, "name": ""}, "the empty text: the frame ends after kind"),
+            ({"kind": 4, "name": "abcdefghijklmnop"}, "a text of sixteen bytes, at its bound"),
+        ],
+        "a text that is the rest of its frame (docs/adr/0099, amendment of 2026-12-17): the "
+        "encode writes its UTF-8 and nothing after it, and the decode reads every byte left "
+        "and refuses bytes that are no UTF-8, as it refuses those of a text a length measures.",
+        rejects=[
+            ([0x01, 0xC3, 0x28], INVALID_UTF8,
+             "the text bytes C3 28 are a lead byte with no continuation"),
+            ([0x01, 0x6F, 0xED, 0xA0, 0x80], INVALID_UTF8,
+             "the text ends in the three bytes of the surrogate U+D800"),
+            ([0x01, 0xC0, 0xAF], INVALID_UTF8,
+             "the text bytes C0 AF spell a slash in two bytes, longer than UTF-8 allows"),
+            ([0x01, 0x6F, 0x6B, 0xE2, 0x82], INVALID_UTF8,
+             "the frame ends inside the three bytes of a character"),
+        ],
+    ),
+    "codec_text_tail_parent": Fixture(
+        [
+            ({"body": {"kind": 1, "name": "ok"}, "trailer": 0x7E},
+             "size 3 bounds the body, whose text ends before the trailer"),
+            ({"body": {"kind": 3, "name": ""}, "trailer": 0},
+             "size 1: a body of kind alone, its text empty"),
+        ],
+        "a text that is the rest of a body's frame, the body embedded by sce:length-from "
+        "(docs/adr/0099, amendment of 2026-12-17): the size the encode derives from the "
+        "body's bytes bounds the text, and the parent reads on after it.",
+        rejects=[
+            ([0x03, 0x01, 0xFF, 0xFE, 0x00], INVALID_UTF8,
+             "the body's text FF FE is no UTF-8, inside the bytes size bounds"),
         ],
     ),
     "codec_value_constraints": Fixture(
