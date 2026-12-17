@@ -70,7 +70,7 @@ fn snapshot(effects: &[Value]) -> Option<Value> {
         .iter()
         .filter_map(|effect| effect.get("snapshot").and_then(Value::as_str))
         .map(|text| serde_json::from_str(text).expect("a snapshot is JSON"))
-        .last()
+        .next_back()
 }
 
 /// The reply `kit` writes to `request`: `service.response.look`, carrying the request's
@@ -181,7 +181,7 @@ fn snapshot_text(effects: &[Value]) -> String {
     effects
         .iter()
         .filter_map(|effect| effect.get("snapshot").and_then(Value::as_str))
-        .last()
+        .next_back()
         .expect("a snapshot")
         .to_string()
 }
