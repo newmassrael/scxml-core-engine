@@ -19352,9 +19352,10 @@ topology:
 
     /// SCE Protocol-Synthesis RFC §synth-5-E / §synth-5-J-4: buffer-pool is the second
     /// `KindClass::McuClass` kind (after Link). Authoring against
-    /// cpp/kotlin/go/python raises `codegen/mcu-class-kind-on-non-mcu-language`
-    /// via the existing MCU-class kind gate. C11 succeeds — the
-    /// c11 template ships (`__attribute__((section, aligned))` storage table +
+    /// kotlin/go/python/swift raises `codegen/mcu-class-kind-on-non-mcu-language`
+    /// via the existing MCU-class kind gate. C++ succeeds: it prints the C11
+    /// pool a link of its machine receives into (docs/adr/0233, D5). C11
+    /// succeeds: the c11 template ships (`__attribute__((section, aligned))` storage table +
     /// sidecar linker fragment); the c11 happy-path emission is
     /// pinned by `buffer_pool_c11_happy_path_emits_storage_struct_and_linker_fragment`.
     #[test]
@@ -19371,10 +19372,10 @@ topology:
   <sce:cache-policy>none</sce:cache-policy>
 </scxml>"##;
         for lang in [
-            generator::Language::Cpp,
             generator::Language::Kotlin,
             generator::Language::Go,
             generator::Language::Python,
+            generator::Language::Swift,
         ] {
             let label = DocumentLabel {
                 identifier: "rx_pool_sram1",
@@ -19413,6 +19414,16 @@ topology:
             out.files.len(),
             3,
             "c11 emits header, the lending form's header (docs/adr/0111 D4) + linker fragment",
+        );
+        let label = DocumentLabel {
+            identifier: "rx_pool_sram1",
+            diagnostic_label: "rx_pool_sram1.scxml",
+        };
+        let cpp = compile_forge_from_string(scxml, label, generator::Language::Cpp)
+            .expect("buffer-pool must emit on cpp");
+        assert!(
+            !cpp.files.is_empty(),
+            "cpp emits the pool its link receives into"
         );
     }
 

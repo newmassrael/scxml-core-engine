@@ -44854,7 +44854,9 @@ mod tests {
             "::sce_rust_runtime::StripedMap<'sce_open, u8, u8, 8, \
              ::sce_rust_runtime::LentIndexed<'sce_open>>"
         );
-        assert_eq!(frames.init, "sce_open_frames");
+        // The opener binds the map by the name of the field that holds it.
+        assert_eq!(frames.init, format!("sce_open_{}", frames.name));
+        assert_eq!(frames.name, "v_frames");
         assert_eq!(frames.saved_kind, "striped");
         let striped = frames.open.as_ref().expect("its values lie in stripes");
         assert_eq!(

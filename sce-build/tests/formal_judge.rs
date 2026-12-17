@@ -3716,13 +3716,14 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
     assert_eq!(record["code"], "formal/premise-unjudged", "{record}");
     let message = record["message"].as_str().expect("a message");
     assert!(
-        message.contains(ACT_PREMISE) && message.contains(INVOCATION_PREMISE),
+        message.contains("2 premise(s) no seam judges and no assumption names")
+            && message.contains(ACT_PREMISE)
+            && message.contains(INVOCATION_PREMISE),
         "{record}"
     );
-    assert!(
-        stdout.contains("FAIL 2 premise(s) no seam judges and no assumption names"),
-        "{stdout}"
-    );
+    // SCE_ERROR_CONTRACT.md §10.2: a judgement that failed answers nothing on
+    // the standard output, and its record carries what it found.
+    assert_eq!(stdout, "", "{record}");
 
     let (status, stdout, record) = judged(
         serde_json::json!([
@@ -3738,12 +3739,7 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
         !message.contains(ACT_PREMISE) && message.contains(INVOCATION_PREMISE),
         "the premise an assumption names is waived, and the other is not: {record}"
     );
-    assert!(
-        stdout.contains(&format!(
-            "--   an assumed premise: {ACT_PREMISE}; assumed: the host logs it"
-        )),
-        "{stdout}"
-    );
+    assert_eq!(stdout, "", "{record}");
 
     let (status, stdout, _) = judged(
         serde_json::json!([
@@ -3762,6 +3758,12 @@ fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
         "{stdout}"
     );
     assert!(!stdout.contains("an unjudged premise"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "--   an assumed premise: {ACT_PREMISE}; assumed: the host logs it"
+        )),
+        "{stdout}"
+    );
 
     let (status, stdout, record) = judged(
         serde_json::json!([
