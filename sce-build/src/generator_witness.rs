@@ -465,25 +465,20 @@ mod tests {
         .unwrap();
         fs::create_dir_all(dir.join("stdlib/time")).unwrap();
         fs::write(dir.join("stdlib/time/a.scxml"), b"<scxml/>\n").unwrap();
-        for file in LINKED_PACKAGE_SOURCES {
-            let path = dir.join(file);
+        for file in a_file_of_each_tree() {
+            let path = dir.join(&file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, format!("// {file}\n")).unwrap();
         }
     }
 
-    /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 9] = [
-        "backends/rust/runtime/src/lib.rs",
-        "backends/rust/runtime/generated/mod.rs",
-        "backends/rust/portable-bytes/src/lib.rs",
-        "backends/rust/decimal/src/lib.rs",
-        "backends/rust/regexp/src/lib.rs",
-        "backends/rust/json-text/src/lib.rs",
-        "backends/rust/contract-observer/src/lib.rs",
-        "backends/rust/view-reference/src/lib.rs",
-        "backends/rust/tensor-graph-reference/src/lib.rs",
-    ];
+    /// One file in each of [`WITNESS_TREES`], read from the list itself so that a tree added to it
+    /// is in the workspace these tests make.
+    fn a_file_of_each_tree() -> impl Iterator<Item = String> {
+        WITNESS_TREES
+            .iter()
+            .map(|tree| format!("{tree}/a_file_of_the_tree.rs"))
+    }
 
     #[test]
     fn a_one_byte_source_edit_moves_the_digest() {
@@ -673,7 +668,8 @@ mod tests {
                 "sce-build/kind-examples/enum.scxml",
                 "stdlib/time/a.scxml",
             ])
-            .chain(LINKED_PACKAGE_SOURCES)
+            .map(str::to_string)
+            .chain(a_file_of_each_tree())
             .map(|p| tmp.path().join(p))
             .collect();
         expected.sort();
