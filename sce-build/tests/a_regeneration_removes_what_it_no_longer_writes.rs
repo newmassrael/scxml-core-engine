@@ -1125,6 +1125,12 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
     );
 }
 
+/// A committed file a derive action writes and will go on writing (the embed manifest's
+/// runtime-cpp header stays derived: ADR 0097, amendment of 2026-12-17), which the scan
+/// reaches when it reads the outputs at all. A count would fall with every tree ADR 0097
+/// stops committing, and a floor under it would only mark how far that has gone.
+const SCAN_ANCHOR: &str = "sce/include/generated/error_reason.h";
+
 /// No file written by hand lies under an output of a derive action.
 ///
 /// An action's outputs are what its generator writes and nothing else: bx
@@ -1163,6 +1169,7 @@ fn no_action_output_covers_a_file_written_by_hand() {
 
     let mut declared = 0usize;
     let mut judged = 0usize;
+    let mut reached_anchor = false;
     let mut by_hand = Vec::new();
     for (name, action) in actions.iter() {
         declared += 1;
@@ -1173,6 +1180,7 @@ fn no_action_output_covers_a_file_written_by_hand() {
         for output in meeting_a_tree {
             for rel in tracked.iter().filter(|rel| covers(output, rel)) {
                 judged += 1;
+                reached_anchor |= rel == SCAN_ANCHOR;
                 let generated = indexes.contains(rel.as_str())
                     || is_generated_file(&root.join(rel)).expect("a tracked file reads");
                 if !generated {
@@ -1187,9 +1195,10 @@ fn no_action_output_covers_a_file_written_by_hand() {
          manifest"
     );
     assert!(
-        judged >= 1000,
-        "only {judged} committed file(s) under the outputs of the actions were \
-         judged — the scan is broken, not the tree"
+        judged >= 1 && reached_anchor,
+        "the scan judged {judged} committed file(s) under the outputs of the actions and \
+         did not reach {SCAN_ANCHOR}, which a derive action still writes — the scan is \
+         broken, not the tree"
     );
     assert!(
         by_hand.is_empty(),
