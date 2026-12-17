@@ -183,7 +183,7 @@
 
          T ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64
              | float32 | float64 | decimal(P, S) | bool | enum:<alias>
-             | string[B] | bytes[B]
+             | string[B] | bytes[B] | regexp[B]
              | optional<T> | record:<alias> | union:<alias> | list<T>[B]
              | list<T>[M..B] | map<K, T>[B] | set<K>[B]
          K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64

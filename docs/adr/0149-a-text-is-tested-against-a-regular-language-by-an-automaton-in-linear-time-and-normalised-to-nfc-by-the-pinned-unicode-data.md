@@ -465,6 +465,43 @@ Each a reading of the record where it left the form open; none changes what a te
     second item, `the_printed_table_and_the_simulation_agree_on_every_short_byte_sequence`, and the walk's half of
     `no_input_makes_matching_super_linear` are the crate's, since they hold its constructions, which the build calls.
 
+## Decided while building step 6
+
+The step lands in two parts. The first, recorded here, is the type, its check on every runtime and its decode on every
+lane; the second is `regexp(t)`, the slots that hold a value, and `matches` and `search` with a value, each refused
+by name until it lands (item 6).
+
+1. **One count on every runtime.** Each runtime reads a text by RFC 9485's grammar and counts Thompson's automaton as
+   `sce-rust-regexp`'s `check` does: a character, a dot and a class one state, a concatenation the sum of its parts,
+   an alternation of k branches the sum and k - 1, `*`, `+` and `?` one more than their operand (none for an
+   operand of none), `{m,n}` its copies times the operand and one per optional copy, and one for the accepting state.
+   A quantifier whose least count passes its most is judged first, on the digits; the count saturates at a ceiling far
+   past any bound, so a text of a million digits counts no further. The reader names the byte where the grammar stops,
+   on every lane, as the Rust crate does. Kotlin, Swift, Go, Python, C++, C11 and the Interpreter's library each hold
+   their reader beside their payload reader (`IRegexp`, `iregexp`, `sce_iregexp_check`); C11's walks frames its
+   caller hands, one per byte of the bound, so it takes no heap.
+2. **Two codes of the standard refusal document**, `invalidRegexp` (22, no bound) and `regexpTooLarge` (23, the
+   bound of states), at revision 4 of `stdlib/lift/refusal_code.scxml`; 20 and 21 stay no code's. A decode refuses in
+   the order wrong kind, NUL, past the bound of bytes, then the check, so a text past its bound is `tooLong` whatever
+   it says. The shared table holds the descriptor `{"regexp": B, "states": S}` and a case per refusal and per edge
+   of the grammar, and every lane's test replays it.
+3. **`regexp[N]` is a constructor of its own** (`TypeOf::Regexp`): read with a bracket in bytes as `string[N]` is,
+   printed `regexp[N]`, written `{"regexp": N}` in the AST, mangled `x`. A value of it fits a `string[M]` and a
+   `regexp[M]` place of M at least N; no text fits a `regexp[M]` place, since only the check makes a value of it.
+4. **A field of the type is read by the reader of its type.** The scalar `string` carries no check, so the type is no
+   entry of the leaf view: an event schema's field of it is read, on every lane, by the composed reader, which gains
+   `read_regexp` and hands the runtime the build's `regexp_nfa_states` as a number. A record a host makes is checked
+   where it is made on the lanes whose records run a check there (Go, Swift, Kotlin, Python and C++), by the same
+   runtime check.
+5. **A codec holds none.** A CBOR codec's entry and a grammar's token run no check, so neither binds a `regexp[N]`;
+   each is refused by name where the codec is read.
+6. **Refused by name until the second part.** A statechart's variable, an algorithm's parameter, return and local, and
+   a value of a map hold the type through `slot_view`, which refuses it citing D6; a call of `matches` or `search`
+   whose regular expression is no literal stays `expression/unsupported-construct`. `regexp(t)` is the second
+   part's, with the slots it stores into.
+7. **The census of ADR 0092 §12, item 7** names `every_constructor_of_the_type_grammar_is_held_on_every_lane`, which no
+   file of the tree defines; it lands with the scenario every lane replays, in the second part.
+
 ## Sources
 
 - S. C. Kleene, "Representation of Events in Nerve Nets and Finite Automata", in Automata Studies, Annals of

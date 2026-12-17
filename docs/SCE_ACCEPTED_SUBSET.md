@@ -2866,6 +2866,19 @@ takes time linear in the text. `sce-codegen --limit` moves either bound. Every
 other lane and the Interpreter refuse a call of either by name
 (docs/adr/0149, D6).
 
+A regular expression supplied at run time is a value of the type `regexp[N]`
+(docs/adr/0149, D3): a text of at most N bytes that is an I-Regexp whose
+Thompson's automaton has at most `regexp_nfa_states` states. A field of an
+event schema may be of the type on every lane and in the Interpreter, and every
+decode of it checks the text: one that is no I-Regexp is refused with the code
+`invalidRegexp`, naming the byte where the grammar stops, and one whose
+automaton passes the bound with `regexpTooLarge`, naming the count and the
+bound (`tests/json_text/payload_refusal.json` holds the cases every lane
+replays). A value of it fits a `string[M]` or `regexp[M]` place of M at least
+N, and no text fits a `regexp[M]` place. A statechart's variable, an
+algorithm's parameter, return and local, a map's value, a CBOR codec's entry and
+a grammar's token hold none yet, and each is refused by name.
+
 `nfc`, `is_nfc`, `nfkc`, `is_nfkc` and `is_stabilized` read the Unicode data
 `unicode/pin.toml` names, and a unit that calls one asserts when it is
 compiled that its runtime holds that version. A normal form of a text is
