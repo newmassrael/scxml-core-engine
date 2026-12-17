@@ -10626,16 +10626,18 @@ def self_test(repo_root: Path) -> int:
     building = sorted(name for name, table in action_tables.items()
                       if builds_the_generator(repo_root, table["run"],
                                               every_tracked, packages))
-    for name in ["regen-trees", "regen-forge-goldens", "capture-cbor-pin"] + sorted(
+    for name in ["regen-trees", "regen-forge-goldens", "capture-cbor-pin",
+                 "regen-mesh-https-corpora"] + sorted(
             name for name, table in action_tables.items()
             if table["run"].startswith("scripts/regen_all_committed_trees.sh ")):
         if name not in building:
             failures.append(
                 f"generator-action-inputs: [actions.{name}] runs "
                 f"scripts/regen_all_committed_trees.sh or capture_cbor_pin.sh, "
-                f"which build the generator, and was not read as building it "
+                f"which build the generator, or tests of a package whose build "
+                f"script links it, and was not read as building it "
                 f"(read as building it: {building})")
-    for name in ("conformance-cases", "regen-mesh-https-corpora"):
+    for name in ("conformance-cases",):
         if name in building:
             failures.append(
                 f"generator-action-inputs: [actions.{name}] builds no generator "

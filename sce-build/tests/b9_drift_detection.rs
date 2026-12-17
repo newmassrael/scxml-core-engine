@@ -979,8 +979,8 @@ fn verify_passes_on_real_committed_mesh_peer_tables() {
     let deploy = input_root.join("deploy.yaml");
     for (target, script) in [
         (
-            workspace.join("backends/rust/mesh/examples/generated"),
-            "backends/rust/mesh/generate.sh",
+            materialized("mesh-rust", "backends/rust/mesh/examples/generated"),
+            "scripts/materialize.sh mesh-rust",
         ),
         (
             workspace.join("backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/client"),
@@ -1017,47 +1017,28 @@ fn verify_passes_on_real_committed_mesh_peer_tables() {
 }
 
 #[test]
-fn verify_passes_on_real_committed_mesh_rust_tree() {
-    let workspace = workspace_root();
-    let target = workspace
-        .join("backends")
-        .join("rust")
-        .join("mesh")
-        .join("src")
-        .join("generated");
-    let input_root = workspace.join("stdlib").join("mesh");
+fn verify_passes_on_the_materialized_mesh_rust_tree() {
+    let target = materialized("mesh-rust", "backends/rust/mesh/src/generated");
+    let input_root = workspace_root().join("stdlib").join("mesh");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Rust Mesh tree. A failure here \
-         means a stdlib/mesh/*.scxml or a Rust forge template changed \
-         without refreshing backends/rust/mesh/src/generated/. Run \
-         `backends/rust/mesh/generate.sh` and commit the result. \
+        "verify must pass on the Rust Mesh tree as its actions write it. \
          stderr:\n{stderr}"
     );
 }
 
 /// The standard rate limiter (`sce:std/rate`) the Rust Mesh crate's HTTPS
-/// edge judges its limits with (docs/adr/0109, D2), committed beside the Mesh
-/// tree. Turns red when a `stdlib/rate/*.scxml` changes and the tree is not
-/// regenerated.
+/// edge judges its limits with (docs/adr/0109, D2), a directory of the Mesh
+/// crate's tree generated from a directory of its own.
 #[test]
-fn verify_passes_on_real_committed_mesh_rate_rust_tree() {
-    let workspace = workspace_root();
-    let target = workspace
-        .join("backends")
-        .join("rust")
-        .join("mesh")
-        .join("src")
-        .join("generated_rate");
-    let input_root = workspace.join("stdlib").join("rate");
+fn verify_passes_on_the_materialized_mesh_rate_rust_tree() {
+    let target = materialized("mesh-rust", "backends/rust/mesh/src/generated_rate");
+    let input_root = workspace_root().join("stdlib").join("rate");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Rust rate tree. A failure here \
-         means a stdlib/rate/*.scxml or a Rust forge template changed \
-         without refreshing backends/rust/mesh/src/generated_rate/. Run \
-         `backends/rust/mesh/generate.sh` and commit the result. \
+        "verify must pass on the Rust rate tree as its actions write it. \
          stderr:\n{stderr}"
     );
 }

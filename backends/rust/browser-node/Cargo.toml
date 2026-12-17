@@ -5,8 +5,8 @@
 name = "sce-rust-browser-node"
 version.workspace = true
 edition.workspace = true
-# The Mesh host core it wraps (`sce-rust-mesh`) declares 1.87.
-rust-version = "1.87"
+# The Mesh host core it wraps (`sce-rust-mesh`) declares 1.88.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

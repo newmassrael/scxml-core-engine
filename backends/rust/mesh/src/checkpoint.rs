@@ -1257,8 +1257,8 @@ fn as_bytes(value: &Value, at: &str) -> Result<Vec<u8>, CheckpointError> {
             "'{at}' is not bytes written as lowercase hexadecimal"
         ))
     };
-    let pairs = written.as_bytes().chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, rest) = written.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return Err(malformed());
     }
     let digit = |d: u8| match d {
@@ -1267,7 +1267,8 @@ fn as_bytes(value: &Value, at: &str) -> Result<Vec<u8>, CheckpointError> {
         _ => None,
     };
     pairs
-        .map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?))
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? << 4) | digit(low)?))
         .collect::<Option<Vec<u8>>>()
         .ok_or_else(malformed)
 }

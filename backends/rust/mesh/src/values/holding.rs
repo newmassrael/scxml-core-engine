@@ -506,12 +506,13 @@ fn as_bytes(value: &Json, at: &str) -> Result<Vec<u8>, String> {
         b'a'..=b'f' => Some(c - b'a' + 10),
         _ => None,
     };
-    let pairs = text.as_bytes().chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return Err(alloc::format!("{at} is not lowercase hexadecimal"));
     }
     pairs
-        .map(|pair| match (digit(pair[0]), digit(pair[1])) {
+        .iter()
+        .map(|&[high, low]| match (digit(high), digit(low)) {
             (Some(high), Some(low)) => Ok((high << 4) | low),
             _ => Err(alloc::format!("{at} is not lowercase hexadecimal")),
         })

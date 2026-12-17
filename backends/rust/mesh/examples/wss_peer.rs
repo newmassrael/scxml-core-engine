@@ -16,8 +16,8 @@
 //! good on.
 //!
 //! Its router is the one `tests/mesh/wss_loopback/deploy.yaml` describes: the
-//! build generates the peer table below from it (SCE_MESH.md §mesh-19,
-//! `backends/rust/mesh/generate.sh`), and the Kotlin side reads its own table
+//! crate's build script generates the peer table below from it (SCE_MESH.md
+//! §mesh-19, the tree `mesh-rust`), and the Kotlin side reads its own table
 //! from the same deployment.
 
 use std::io::Write;
@@ -27,11 +27,12 @@ use sce_rust_mesh::endpoint::{Endpoint, EngineCall, Environment, MESH_PROCESSOR_
 use sce_rust_mesh::peers::PeerLink;
 use sce_rust_mesh::wss::{accept, deliver, LinkEvent, WssTransport, DEFAULT_KEEPALIVE};
 
-#[path = "generated/server_mesh_peers.rs"]
-mod server_mesh_peers;
 use sce_rust_runtime::HostSendRequest;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
+
+// The module `server_mesh_peers`, from the file the tree placed in OUT_DIR.
+include!(concat!(env!("OUT_DIR"), "/peers.rs"));
 
 /// A counting clock and counting ids: this peer's ids need only differ.
 #[derive(Default)]

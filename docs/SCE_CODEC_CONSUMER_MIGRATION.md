@@ -8511,6 +8511,13 @@ Landing: the commits that add to this section. It is the move "A Mesh library is
 commit with the generator" above told a consumer to prepare for. No type, function or file name changes; a consumer of
 a release, or of a release commit, changes nothing.
 
+- **Rust.** `sce-rust-mesh` writes its generated modules in its build script, with `sce-build` (feature `cli`) as a
+  build-dependency, so a build that depends on it by path or by git compiles the generator for the host: it needs the
+  native build tools `sce-build` needs (libxml2 and a C compiler) and Rust 1.88, which `sce-rust-mesh`,
+  `sce-rust-relay`, `sce-rust-trust` and `sce-rust-relay-server` now declare where they declared 1.87. The modules
+  keep their paths (`sce_rust_mesh::generated::envelope::Envelope`). A tool that read
+  `backends/rust/mesh/src/generated` from a checkout runs `scripts/materialize.sh mesh-rust` first;
+  `backends/rust/mesh/generate.sh` is gone.
 - **Swift.** `backends/swift/mesh/Sources/SceMesh/Generated` and
   `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated` are ignored by git. In a checkout of a commit, write the
   core's before the package is built: `sce-codegen materialize mesh-swift --into <checkout> --replace`, or

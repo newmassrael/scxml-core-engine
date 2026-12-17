@@ -13,9 +13,9 @@
 # and its routes (`router::tests`) hold the generated rule to what each
 # branch answers, the three-copy worlds among them.
 #
-# The rule reaches the core only through the committed tree its regeneration
-# writes, so the tree is a declared target and the regeneration is what carries
-# a mutated document into it.
+# The rule reaches the core through the core's build script, which writes the
+# tree `mesh-rust` from the documents as the core is compiled (docs/adr/0097), so
+# a mutated document needs no regeneration.
 #
 # Anchors are literal slices of the documents; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -25,11 +25,6 @@ mutation_targets stdlib/mesh/causal_admit.scxml
 mutation_targets stdlib/mesh/causal_raise.scxml
 mutation_targets stdlib/mesh/causal_lacks.scxml
 mutation_targets stdlib/mesh/causal_cut.scxml
-mutation_targets backends/rust/mesh/src/generated/causal_admit.rs
-mutation_targets backends/rust/mesh/src/generated/causal_raise.rs
-mutation_targets backends/rust/mesh/src/generated/causal_lacks.rs
-mutation_targets backends/rust/mesh/src/generated/causal_cut.rs
-mutation_regen backends/rust/mesh/generate.sh
 mutation_oracles backends/rust/mesh/src/causal.rs backends/rust/mesh/src/router.rs
 
 # ── causal_admit: drop, deliver, hold ──────────────────────────────

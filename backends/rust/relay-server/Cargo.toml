@@ -5,8 +5,8 @@
 name = "sce-rust-relay-server"
 version.workspace = true
 edition.workspace = true
-# The relay it runs (`sce-rust-relay`, through `sce-rust-trust`) declares 1.87.
-rust-version = "1.87"
+# The relay it runs (`sce-rust-relay`, through `sce-rust-trust`) declares 1.88.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

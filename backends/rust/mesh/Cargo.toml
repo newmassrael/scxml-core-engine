@@ -5,9 +5,10 @@
 name = "sce-rust-mesh"
 version.workspace = true
 edition.workspace = true
-# With its default features. The `wss` feature's dependencies need 1.88
-# (measured 2026-10-20 with every feature on).
-rust-version = "1.87"
+# The generator its build script links (`sce-build`) declares 1.88, and a build
+# needs its build-dependencies (docs/adr/0097). The `wss` feature's
+# dependencies need 1.88 too (measured 2026-10-20 with every feature on).
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -178,6 +179,13 @@ sce-rust-crypto = { path = "../crypto", optional = true }
 rcgen = { version = "0.13", optional = true, default-features = false, features = ["crypto", "ring"] }
 # The `browser` feature: what the page's script and the module hand each other, as JSON.
 serde_json = { version = "1", optional = true }
+
+# The generator, with its commands (`cli`): the build script writes the standard
+# Mesh documents, the tree `mesh-rust`, into OUT_DIR as their generator
+# (docs/adr/0097). It runs on the host, so a browser or a device build takes it
+# as any other.
+[build-dependencies]
+sce-build = { path = "../../../sce-build", features = ["cli"] }
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros"] }

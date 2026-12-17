@@ -2,14 +2,23 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # The Rust Mesh library's generated part (ADR 0097): every standard Mesh
-# document (`sce:std/mesh`) generated for Rust into src/generated, the index
-# that names them (src/generated.rs), the standard rate limiter
-# (`sce:std/rate`) in src/generated_rate with its own index, and the loopback
-# server's peer table the examples build against.
+# document (`sce:std/mesh`) generated for Rust into src/generated, the standard
+# rate limiter (`sce:std/rate`) into src/generated_rate, and the loopback
+# server's peer table the crate's example builds its router from.
+#
+# Not committed: the crate's build script writes it into OUT_DIR and declares
+# each directory's modules from what was placed (backends/rust/mesh/build.rs;
+# docs/adr/0097, the amendment of 2026-12-17 on the Mesh libraries). So the tree
+# holds no index file: the crate would read none.
 
 [tree]
 name = "mesh-rust"
-roots = ["backends/rust/mesh/src", "backends/rust/mesh/examples/generated"]
+roots = [
+    "backends/rust/mesh/src/generated",
+    "backends/rust/mesh/src/generated_rate",
+    "backends/rust/mesh/examples/generated",
+]
+committed = false
 
 [[generation]]
 each = { files = "stdlib/mesh/*.scxml", as = "document" }
@@ -36,36 +45,6 @@ arguments = [
 ]
 place = "backends/rust/mesh/examples/generated"
 keep = ["*.rs"]
-
-[[index]]
-directories = "backends/rust/mesh/src/generated"
-file = "{dir}.rs"
-header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
-// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-
-//! The standard Mesh documents (`sce:std/mesh`), generated.
-//!
-//! GENERATED -- DO NOT EDIT (backends/rust/mesh/generate.sh).
-//! Each module is one document; they name one another as siblings
-//! (`super::envelope_id`), which is why they share this parent.
-
-"""
-entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
-
-[[index]]
-directories = "backends/rust/mesh/src/generated_rate"
-file = "{dir}.rs"
-header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
-// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
-
-//! The standard rate limiter (`sce:std/rate`), generated.
-//!
-//! GENERATED -- DO NOT EDIT (backends/rust/mesh/generate.sh).
-//! Each module is one document; they name one another as siblings
-//! (`super::gcra_decision`), which is why they share this parent.
-
-"""
-entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 [[format]]
 tool = "rustfmt"

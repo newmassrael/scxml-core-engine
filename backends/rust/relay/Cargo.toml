@@ -5,7 +5,9 @@
 name = "sce-rust-relay"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.87"
+# The Mesh core it depends on (`sce-rust-mesh`) links the generator in its build
+# script, and the generator declares 1.88 (docs/adr/0097).
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

@@ -49,8 +49,19 @@ pub mod commit;
 pub mod conformance;
 pub mod endpoint;
 pub mod frame;
-pub mod generated;
-pub mod generated_rate;
+/// The standard Mesh documents (`sce:std/mesh`), generated: one module per
+/// document, which name one another as siblings (`super::envelope_id`), so
+/// they share this parent. The tree `mesh-rust`
+/// (`tools/codegen/trees/mesh-rust.toml`), which `build.rs` writes into
+/// `OUT_DIR` and declares there (docs/adr/0097).
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+}
+/// The standard rate limiter (`sce:std/rate`), generated, written and declared
+/// as [`generated`] is: one module per document, siblings of each other.
+pub mod generated_rate {
+    include!(concat!(env!("OUT_DIR"), "/generated_rate.rs"));
+}
 pub mod health;
 #[cfg(any(feature = "https", feature = "browser"))]
 pub mod https;

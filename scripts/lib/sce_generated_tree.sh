@@ -168,7 +168,8 @@ sce_generated_tree_clear() {
 # ./integration`, the same amendment). Nor have the trees of the Swift Mesh
 # packages: scripts/materialize.sh writes them into the packages before they are
 # built, and a release carries them (the same record, the amendment on the Mesh
-# libraries).
+# libraries). Nor has the Rust Mesh crate's tree (mesh-rust.toml): the crate's
+# build script writes it into OUT_DIR, as the Rust test crates' do theirs.
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -182,7 +183,6 @@ sce_regen_steps() {
         go-w3c \
         python-w3c \
         python-integration \
-        mesh-rust \
         mesh-cpp \
         mesh-kotlin \
         specs \
@@ -259,12 +259,6 @@ sce_generated_trees() {
         python-w3c)
             printf '%s\n' backends/python/tests/generated
             ;;
-        mesh-rust)
-            printf '%s\n' \
-                backends/rust/mesh/src/generated \
-                backends/rust/mesh/src/generated_rate \
-                backends/rust/mesh/examples/generated
-            ;;
         mesh-cpp)
             printf '%s\n' sce/src/mesh/generated
             ;;
@@ -293,8 +287,7 @@ sce_generated_trees() {
 
 # What STEP writes, relative to the repository root, one path per line: the
 # trees it sets aside, and what it writes outside them -- the generator's own
-# tree, the module lists beside the Mesh trees, and the files of the steps
-# that own no tree. A bx action of several steps declares their outputs as one
+# tree, and the files of the steps that own no tree. A bx action of several steps declares their outputs as one
 # list, so this is what says which of them each step writes: a shard of
 # `regen-reproduces` that runs some of an action's steps may take from the tree
 # only what those put back (scripts/lib/workspace_shards.py, `regen_outputs`).
@@ -304,10 +297,6 @@ sce_regen_step_writes() {
     case "$1" in
         runtime-rust)
             printf '%s\n' backends/rust/runtime/generated
-            ;;
-        mesh-rust)
-            printf '%s\n' backends/rust/mesh/src/generated.rs \
-                backends/rust/mesh/src/generated_rate.rs
             ;;
         python-integration)
             printf '%s\n' backends/python/tests/integration

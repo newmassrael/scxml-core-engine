@@ -6,8 +6,8 @@ name = "sce-rust-session-store"
 version.workspace = true
 edition.workspace = true
 # `rusqlite` 0.37 and `libsqlite3-sys` 0.35 declare none, and their bindings are written as
-# `unsafe extern "C"` blocks, which need 1.82; 1.87 is the release the other server-side crates of
-# the workspace (`sce-rust-relay`, `sce-rust-mesh`) are already held to.
+# `unsafe extern "C"` blocks, which need 1.82; 1.87 is the release the crypto crate the
+# server-side crates share (`sce-rust-crypto`) is held to.
 rust-version = "1.87"
 license.workspace = true
 repository.workspace = true

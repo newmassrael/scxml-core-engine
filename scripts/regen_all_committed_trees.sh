@@ -267,11 +267,6 @@ step_python_integration() {
 # everything" includes them (measured 2026-09-28: the source-hash fix that
 # stopped folding the whole library into them regenerated every other tree
 # and not these).
-step_mesh_rust() {
-    stage "Mesh Rust tree"
-    backends/rust/mesh/generate.sh
-}
-
 step_mesh_cpp() {
     stage "Mesh C++ envelope tree"
     sce/src/mesh/generate_envelope.sh
@@ -285,7 +280,8 @@ step_mesh_kotlin() {
 # The Swift Mesh packages' trees (tools/codegen/trees/mesh-swift.toml,
 # mesh-swift-wss.toml) have no step: scripts/materialize.sh writes them before the
 # packages are built, and they are not committed (ADR 0097, the amendment of
-# 2026-12-17 on the Mesh libraries).
+# 2026-12-17 on the Mesh libraries). Nor has the Rust Mesh crate's (mesh-rust.toml),
+# which the crate's build script writes into OUT_DIR (the same amendment).
 
 # ── specs: the specs crate's request machines ──────────────────────────
 #

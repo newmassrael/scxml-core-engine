@@ -22,8 +22,10 @@ version = "1.0.0"
 // (backends/rust/mesh/examples/wss_peer.rs): the Rust core decodes what this
 // module's core encodes and the other way round, over one real socket.
 //
-// Built from the current sources whenever cargo is on PATH, the way
-// forge-runtime builds `sce-codegen`; the cargo check is inlined in `onlyIf`
+// Built by cargo at every run, whenever cargo is on PATH: the example's sources
+// are the crate's and, through the crate's build script, the standard
+// documents, the templates and the generator (docs/adr/0097), which cargo
+// watches and Gradle is not told. The check for cargo on PATH is inlined in `onlyIf`
 // because a script-level function is something the configuration cache
 // refuses to serialise. Without cargo the task is skipped and the test fails
 // on the missing binary — a skip would be a cross-language claim nobody made.
@@ -32,13 +34,8 @@ val wssPeer = File(wssPeerTargetDir, "debug/examples/wss_peer")
 val buildWssPeer by tasks.registering(Exec::class) {
     workingDir = rootProject.projectDir
     commandLine("cargo", "build", "-p", "sce-rust-mesh", "--features", "wss", "--example", "wss_peer")
-    inputs.dir(rootProject.layout.projectDirectory.dir("backends/rust/mesh/src"))
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(rootProject.layout.projectDirectory.dir("backends/rust/mesh/examples"))
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(rootProject.layout.projectDirectory.file("backends/rust/mesh/Cargo.toml"))
-        .withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(wssPeer)
+    outputs.upToDateWhen { false }
     onlyIf {
         val path = System.getenv("PATH") ?: return@onlyIf false
         path.split(File.pathSeparator).any { File(it, "cargo").let { c -> c.exists() && c.canExecute() } }

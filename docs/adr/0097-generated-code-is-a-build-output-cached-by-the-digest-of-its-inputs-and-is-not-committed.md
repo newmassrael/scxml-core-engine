@@ -1251,6 +1251,15 @@ goldens: `mesh-swift-wss` 204 s, `mesh-swift` 194 s, `mesh-rust` 133 s, `mesh-ko
   `mesh-swift` and `mesh-swift-wss` are written before the packages are built: by `scripts/test_swift_backend.sh` in
   the lane, which already wrote them first, and by a consumer of a commit as `docs/SCE_CODEC_CONSUMER_MIGRATION.md`
   told it before this landing. The packages' own `generate.sh` scripts, a second spelling of the manifests, are gone.
+- **Rust: the crate's build script, as question 6 decided.** `sce-rust-mesh` takes `sce-build` with `cli` as a
+  build-dependency and writes the tree `mesh-rust` into `OUT_DIR` (`backends/rust/mesh/build.rs`), so no lane and no
+  consumer of a commit writes anything first. The crate, and the relay and trust crates that depend on it, now need the
+  generator's Rust, 1.88, where they declared 1.87. The tree's index files are gone from its manifest: the crate
+  declares the modules of what the build placed and would read none. A release commit builds the crate the same way,
+  from the documents beside it; the files a release carries for it are what a registry publication will compile once the
+  crates the Mesh crate depends on are published (item 17). An edited standard document reaches the crate by its build,
+  so the two mutation casefiles of the causal rules declare no regeneration, and `regen-mesh-https-corpora`, which
+  compiles the crate, reads what the generator compiles in.
 - **What holds it.** `a_tree_that_is_not_committed_is_in_no_commit` reads every manifest that says `committed = false`:
   no file the generator wrote is tracked under its roots, and git ignores what each of its generations and index rules
   writes. It names no tree, so each tree that leaves the repository next is held by it. The drift tests read the trees

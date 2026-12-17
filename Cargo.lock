@@ -4203,6 +4203,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
+ "sce-build",
  "sce-forge-runtime",
  "sce-portable-bytes",
  "sce-rust-crypto",
