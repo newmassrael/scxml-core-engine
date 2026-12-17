@@ -10,6 +10,11 @@
 # Prerequisites:
 #   - Emscripten SDK (emsdk) installed and activated
 #   - CMake 3.16+
+#   - sce-codegen, which the configure generates the state machines with:
+#       cargo build --bin sce-codegen --features cli -p sce-build
+#
+# Arguments are passed to the configure, as `-DSCE_CODEGEN=<path>` names the
+# generator to use.
 #
 
 set -e
@@ -42,7 +47,8 @@ cd "$BUILD_DIR"
 echo "Configuring with CMake..."
 emcmake cmake "$SCRIPT_DIR" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DSCE_ROOT="$PROJECT_ROOT"
+    -DSCE_ROOT="$PROJECT_ROOT" \
+    "$@"
 
 # Build
 echo "Building..."

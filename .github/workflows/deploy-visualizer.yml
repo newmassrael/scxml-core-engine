@@ -203,8 +203,10 @@ jobs:
     # below says why), for the codegen WASM (part 1), and for the emscripten parts emsdk at the
     # release scripts/install_emsdk.sh pins, CMake and Ninja, the libraries the
     # tree links and clang-format 19, which `sce-codegen` formats the C++ it
-    # generates with (docs/SCE_CODEGEN_DETERMINISM.md §9). Each emscripten part
-    # builds the generator itself (`sce_gate_codegen` in scripts/gates/lib.sh).
+    # generates with (docs/SCE_CODEGEN_DETERMINISM.md §9). The generator the
+    # emscripten parts' configures run is built first in every job, by the gate's
+    # dependency `codegen-build`, and each part asks for it
+    # (`sce_gate_codegen` in scripts/gates/lib.sh).
     #
     # The codegen WASM used to be a committed binary under
     # web/visualizer/wasm/ that nothing in the repository could rebuild:

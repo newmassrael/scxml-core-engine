@@ -2628,17 +2628,19 @@ fn shell_words(text: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Each part of visualizer-wasm runs as a job of its own, so a part that builds
-/// with emscripten asks for the Rust its tree links itself
-/// (`sce_gate_prepare_wasm_rust`, in its body or through a configure that
-/// asks): the DOOM part had built on the target the engine's part installed
-/// before it, and failed the first time it ran alone (job 139101350366).
-#[test]
-fn every_emscripten_part_of_the_visualizer_asks_for_its_own_rust() {
+/// The parts of visualizer-wasm that build with emscripten and ask for
+/// `provider`, a function of the gate library, neither in their body nor through
+/// a function either script defines. Each part runs as a job of its own, so what
+/// one part's job was given, no other part has.
+fn emscripten_parts_not_asking(provider: &str) -> Vec<String> {
     let mut functions = shell_functions(&uncommented(&read("scripts/gates/lib.sh")));
     let gate = shell_functions(&uncommented(&read(VISUALIZER_GATE)));
     functions.extend(gate.clone());
-    let mut asking: BTreeSet<String> = BTreeSet::from(["sce_gate_prepare_wasm_rust".to_string()]);
+    assert!(
+        functions.contains_key(provider),
+        "scripts/gates/lib.sh has no `{provider}`, so this reading of it went blind"
+    );
+    let mut asking: BTreeSet<String> = BTreeSet::from([provider.to_string()]);
     loop {
         let more: Vec<String> = functions
             .iter()
@@ -2664,14 +2666,41 @@ fn every_emscripten_part_of_the_visualizer_asks_for_its_own_rust() {
         "{VISUALIZER_GATE} has the emscripten parts {emscripten:?}; the engine and the DOOM \
          example are two, so this reading of the script went blind"
     );
-    for name in emscripten {
-        assert!(
-            asking.contains(name),
-            "{VISUALIZER_GATE}'s `{name}` builds with emscripten and asks for none of the \
-             Rust its tree links (`sce_gate_prepare_wasm_rust`), so run as its own job it \
-             builds on what another part's job installed, which no job has"
-        );
-    }
+    emscripten
+        .into_iter()
+        .filter(|name| !asking.contains(*name))
+        .cloned()
+        .collect()
+}
+
+/// A part of visualizer-wasm that builds with emscripten asks for the Rust its
+/// tree links itself (`sce_gate_prepare_wasm_rust`, in its body or through a
+/// configure that asks): the DOOM part had built on the target the engine's part
+/// installed before it, and failed the first time it ran alone (job 139101350366).
+#[test]
+fn every_emscripten_part_of_the_visualizer_asks_for_its_own_rust() {
+    let without = emscripten_parts_not_asking("sce_gate_prepare_wasm_rust");
+    assert!(
+        without.is_empty(),
+        "{VISUALIZER_GATE}'s {without:?} build with emscripten and ask for none of the Rust \
+         their tree links (`sce_gate_prepare_wasm_rust`), so run as a job of its own each \
+         builds on what another part's job installed, which no job has"
+    );
+}
+
+/// And for the generator its configure runs (`sce_gate_codegen`): the DOOM part
+/// had found the one the engine's part built in `target/`, and every run of it as
+/// a job of its own in the gates' image ended "sce-codegen not found" (job
+/// 154508040976).
+#[test]
+fn every_emscripten_part_of_the_visualizer_asks_for_its_own_generator() {
+    let without = emscripten_parts_not_asking("sce_gate_codegen");
+    assert!(
+        without.is_empty(),
+        "{VISUALIZER_GATE}'s {without:?} build with emscripten and ask for no generator \
+         (`sce_gate_codegen`), so run as a job of its own the configure of each finds none, \
+         or one another checkout left in `target/`"
+    );
 }
 
 // ── Every sharded job lists each of its shards once ─────────────────────────
