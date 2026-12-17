@@ -1100,22 +1100,25 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
     );
 }
 
-/// No file written by hand lies under an output of a cached action.
+/// No file written by hand lies under an output of a derive action.
 ///
-/// bx restores a cached action's result by replacing every file its outputs
-/// cover and removing each one the run did not write (bx RFC 0003, section 12,
+/// An action's outputs are what its generator writes and nothing else: bx
+/// restores a cached result by replacing every file its outputs cover and
+/// removing each one the run did not write (bx RFC 0003, section 12,
 /// `--isolate`), so a test beside the machines of a stem, under an output drawn
-/// over the stem's whole directory, is deleted by the first hit. An output is
+/// over the stem's whole directory, would be deleted by the first hit. The
+/// declaration is held whether or not the action is cached today, so turning
+/// `cache = true` on is never what makes it untrue. An output is
 /// judged where it meets a tree: a root of a declared tree
 /// (`tools/codegen/trees`) or a tree a step sets aside. A committed file it
 /// covers there is the generator's when it says so (`is_generated_file`) or is
 /// the index file a declared tree's `[[index]]` rule writes; any other is
-/// written by hand. Turns red if `cache = true` stands on an action whose output
-/// covers a directory of tests (`backends/go/tests/integration/**`), or if an
+/// written by hand. Turns red if an action's output covers a directory of
+/// tests (`backends/go/tests/integration/**`), or if an
 /// output is widened over a file written by hand (`com/sce/integration/*`
 /// reaches `package-info.kt`).
 #[test]
-fn no_cached_action_covers_a_file_written_by_hand() {
+fn no_action_output_covers_a_file_written_by_hand() {
     let root = common::repository::root();
     let actions = bx_actions();
     let manifests = trees(&root).expect("the tree manifests read");
@@ -1133,11 +1136,11 @@ fn no_cached_action_covers_a_file_written_by_hand() {
         .flat_map(|manifest| index_files(manifest, &tracked))
         .collect();
 
-    let mut cached = 0usize;
+    let mut declared = 0usize;
     let mut judged = 0usize;
     let mut by_hand = Vec::new();
-    for (name, action) in actions.iter().filter(|(_, action)| action.cache) {
-        cached += 1;
+    for (name, action) in actions.iter() {
+        declared += 1;
         let meeting_a_tree = action
             .outputs
             .iter()
@@ -1154,18 +1157,18 @@ fn no_cached_action_covers_a_file_written_by_hand() {
         }
     }
     assert!(
-        cached >= 20,
-        "only {cached} action(s) of bx.toml say `cache = true` — the reading is broken, \
-         not the manifest"
+        declared >= 20,
+        "only {declared} action(s) of bx.toml were read — the reading is broken, not the \
+         manifest"
     );
     assert!(
         judged >= 1000,
-        "only {judged} committed file(s) under the outputs of the cached actions were \
+        "only {judged} committed file(s) under the outputs of the actions were \
          judged — the scan is broken, not the tree"
     );
     assert!(
         by_hand.is_empty(),
-        "{} file(s) written by hand lie under an output of a cached action of bx.toml, and \
+        "{} file(s) written by hand lie under an output of an action of bx.toml, and \
          restoring its result removes every file there the run did not write. Name the \
          generated files alone (a `place` and a `keep` pattern of the tree's manifest), or \
          move the generated files into a directory of their own:\n  {}",
