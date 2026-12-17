@@ -861,6 +861,7 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
     let actions = bx_actions();
     let mut checked = 0usize;
     let mut uncovered = Vec::new();
+    let mut unlisted = Vec::new();
     for step in regen_steps() {
         let Some(action) = actions.get(&format!("regen-{step}")) else {
             panic!("bx.toml declares no [actions.regen-{step}]");
@@ -882,20 +883,40 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
             "sce_generated_tree_files failed for step {step}:\n{}",
             text(&listing.stderr)
         );
-        for file in text(&listing.stdout)
+        let listing = text(&listing.stdout);
+        let listed: BTreeSet<&str> = listing
             .lines()
             .filter(|file| tracked.contains(*file))
-        {
+            .collect();
+        for file in &listed {
             checked += 1;
             if !action.outputs.iter().any(|o| covers(o, file)) {
                 uncovered.push(format!("{file} (step {step})"));
             }
         }
+        for file in tracked
+            .iter()
+            .filter(|file| !listed.contains(file.as_str()))
+        {
+            if is_generated_file(&root.join(file)).expect("a tracked file reads") {
+                unlisted.push(format!("{file} (step {step})"));
+            }
+        }
     }
+    // The steps' trees leave the repository one by one (docs/adr/0097), so
+    // no count of their files holds; the scan is held instead to every
+    // committed file that carries the generated banner in them.
     assert!(
-        checked >= 1000,
-        "only {checked} committed generated file(s) were found in the steps' \
-         trees — the scan is broken, not the tree"
+        unlisted.is_empty(),
+        "{} committed generated file(s) in the steps' trees are not listed by \
+         sce_generated_tree_files — the scan is broken, not the tree:\n  {}",
+        unlisted.len(),
+        unlisted.join("\n  ")
+    );
+    assert!(
+        checked >= 1 || regen_steps().iter().all(|step| step_trees(step).is_empty()),
+        "no committed generated file was found in the steps' trees — the scan \
+         is broken, not the tree"
     );
     assert!(
         uncovered.is_empty(),
