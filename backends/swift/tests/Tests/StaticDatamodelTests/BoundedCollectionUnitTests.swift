@@ -134,7 +134,7 @@ final class BoundedCollectionUnitTests: XCTestCase {
         XCTAssertNil(table.get(first), "the evicted entry's handle is stale")
         XCTAssertEqual(table.get(second), entry(2))
         XCTAssertEqual(table.get(third), entry(3))
-        XCTAssertEqual(table.map(\.callback_id), [3, 2])
+        XCTAssertEqual(table.map(\.callback_id), [2, 3], "a walk is in insertion order, whatever the slots")
     }
 
     // Four inserts into two slots leave the last two: the third evicts the first and the fourth the

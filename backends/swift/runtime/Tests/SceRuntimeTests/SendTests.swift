@@ -69,7 +69,8 @@ import Testing
         let name = try #require(c["name"] as? String)
         let target = try #require(c["target"] as? String)
         let own = try #require(c["own"] as? String)
-        let kind = try #require(kinds[try #require(c["kind"] as? String)], "\(name)")
+        let written = try #require(c["kind"] as? String)
+        let kind = try #require(kinds[written], "\(name)")
         let want = SendTarget(kind: kind, id: c["id"] as? String ?? "")
         #expect(classifyTarget(target, ownSessionID: own) == want, "\(name): \(target.debugDescription)")
     }

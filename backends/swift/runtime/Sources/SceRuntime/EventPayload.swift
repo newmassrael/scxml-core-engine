@@ -24,7 +24,7 @@
 /// The class of a refusal: the enum `sce:std/lift/refusal_code.scxml` declares,
 /// each case named and numbered as that document names and numbers it
 /// (docs/adr/0087, section 2.3).
-public enum RefusalCode: UInt8, CaseIterable, Equatable {
+public enum RefusalCode: UInt8, CaseIterable, Equatable, Sendable {
     /// The text is empty, is not JSON, carries more than one JSON value, or holds
     /// an object that repeats a name.
     case notJson = 1
