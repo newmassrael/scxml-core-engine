@@ -4,25 +4,29 @@
 #ifndef SCE_FORGE_ALGORITHM_CRC16_TEST_H
 #define SCE_FORGE_ALGORITHM_CRC16_TEST_H
 
+#include <array>
 #include <cstdint>
-#include <cstdio>
 #include <sce/forge/span.h>
 #include "algorithm_crc16.h"
 
-static inline int test_vector_algorithm_crc16() {
-    int failures = 0;
+namespace SCE::Generated::TestVectors {
+
+// The rows of algorithm_crc16's `<sce:test-vector>`s: each that fails is handed to
+// `report`, and the count of those is returned.
+template <typename Report> std::uint32_t algorithm_crc16(Report &report) {
+    std::uint32_t failures = 0U;
     {
-        static constexpr std::uint8_t arg0[] = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39 };
-        const uint16_t actual = SCE::Generated::AlgorithmCrc16::algorithm_crc16(SCE::Forge::Span<const std::uint8_t>{arg0});
-        const uint16_t expected = (uint16_t)0x29b1u;
-        if (actual != expected) {
-            std::fprintf(stderr,
-                "FAIL: algorithm_crc16 test_vector @SCXML L47: actual=0x%llx expected=0x%llx\n",
-                static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected));
+        constexpr std::array<std::uint8_t, 9U> arg0{{0x31U, 0x32U, 0x33U, 0x34U, 0x35U, 0x36U, 0x37U, 0x38U, 0x39U}};
+        const uint16_t actual = ::SCE::Generated::AlgorithmCrc16::algorithm_crc16(SCE::Forge::Span<const std::uint8_t>{arg0});
+        const uint16_t expected = static_cast<uint16_t>(0x29b1U);
+        if (static_cast<std::uint32_t>(actual) != static_cast<std::uint32_t>(expected)) {
+            report.differs(47U, actual, expected);
             ++failures;
         }
     }
     return failures;
 }
+
+}  // namespace SCE::Generated::TestVectors
 
 #endif  /* SCE_FORGE_ALGORITHM_CRC16_TEST_H */

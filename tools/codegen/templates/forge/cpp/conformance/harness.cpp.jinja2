@@ -33,10 +33,10 @@
 {% for f in fixtures %}
 #include "{{ f.name }}.h"
 {# RFC §synth-5-B test-vector: per-fixture sidecar header carries
-   `static inline int test_vector_<fixture>()` returning the
-   row-failure count. Folded into `g_failures` from main(); the
-   header guard prevents double-include if the sidecar is reached
-   transitively in the future. #}
+   `SCE::Generated::TestVectors::<fixture>(report)`, which hands each
+   failed row to `report` and returns the row-failure count. Folded into
+   `g_failures` from main(); the header guard prevents double-include if
+   the sidecar is reached transitively in the future. #}
 {% if f.has_test_vectors %}
 #include "{{ f.name }}_test.h"
 {% endif %}
@@ -57,6 +57,36 @@ int g_failures = 0;
             ++g_failures;                              \
         }                                              \
     } while (0)
+
+/// The report of a failed `<sce:test-vector>` row of the algorithm `unit`: the
+/// sidecar runs the rows and writes no text (docs/adr/0236, D5), and the harness
+/// says each failure here, as `FAIL: <unit> test_vector @SCXML L<line>: ...`.
+struct TestVectorReport {
+    const char *unit;
+
+    template <typename T> void differs(std::uint32_t line, const T &actual, const T &expected) const {
+        if constexpr (std::is_same<T, bool>::value) {
+            std::fprintf(stderr, "FAIL: %s test_vector @SCXML L%u: actual=%d expected=%d\n", unit,
+                         static_cast<unsigned>(line), actual ? 1 : 0, expected ? 1 : 0);
+        } else if constexpr (std::is_integral<T>::value && std::is_signed<T>::value) {
+            std::fprintf(stderr, "FAIL: %s test_vector @SCXML L%u: actual=%lld expected=%lld\n", unit,
+                         static_cast<unsigned>(line), static_cast<long long>(actual),
+                         static_cast<long long>(expected));
+        } else if constexpr (std::is_integral<T>::value) {
+            std::fprintf(stderr, "FAIL: %s test_vector @SCXML L%u: actual=0x%llx expected=0x%llx\n", unit,
+                         static_cast<unsigned>(line), static_cast<unsigned long long>(actual),
+                         static_cast<unsigned long long>(expected));
+        } else {
+            std::fprintf(stderr, "FAIL: %s test_vector @SCXML L%u: actual has %zu bytes, expected %zu\n", unit,
+                         static_cast<unsigned>(line), actual.size(), expected.size());
+        }
+    }
+
+    template <typename E> void failed(std::uint32_t line, E error) const {
+        std::fprintf(stderr, "FAIL: %s test_vector @SCXML L%u: failed with %s\n", unit, static_cast<unsigned>(line),
+                     contractName(error));
+    }
+};
 
 /// `text` as a value of `T`, a text field of a schema unit: the `std::string`
 /// itself, or the `SCE::Forge::OwnedText<N>` a field of bound `N` is held in
@@ -155,7 +185,10 @@ int main() {
 {% for f in fixtures %}
     test_{{ f.name }}(ref{% if f.kind == "interpolation" or f.kind == "transform" or f.kind == "filter" or f.kind == "lookup" or f.kind == "algorithm" %}, tol{% endif %});
 {% if f.has_test_vectors %}
-    g_failures += test_vector_{{ f.name }}();
+    {
+        const TestVectorReport report{"{{ f.name }}"};
+        g_failures += static_cast<int>(::SCE::Generated::TestVectors::{{ f.name }}(report));
+    }
 {% endif %}
 {% endfor %}
 

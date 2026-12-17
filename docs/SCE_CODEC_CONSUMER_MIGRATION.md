@@ -8219,3 +8219,17 @@ hold four helpers do.
   of `DoneDataHelper`, so `DoneDataHelper::emitContentLiteral` still names them.
 - **A host that includes a machine's header and neither saves nor traces** compiles no header of `saved/` or
   `scripting/` through it; one that used such a header without including it includes it itself.
+
+## A C++ test-vector sidecar hands each failed row to its caller (ADR 0236, D5)
+
+Landing: the commit that adds this section. Every row is run as before; what a sidecar declares and how a failed row
+is said change.
+
+- **A C++ `<stem>_test.h` declares `template <typename Report> std::uint32_t
+  SCE::Generated::TestVectors::<stem>(Report &report)`** in place of `static inline int test_vector_<stem>()` in the
+  global namespace, and returns the count of rows that failed.
+- **The sidecar writes no text.** A row whose value is not the one it states calls
+  `report.differs(line, actual, expected)`, the two values in the algorithm's return type; a `may-fail` row whose call
+  failed calls `report.failed(line, error)` with the `SCE::Forge` contract it broke; `line` is the row's line in its
+  document. A test build that called `test_vector_<stem>()` passes an object with those two members, which writes the
+  failure as it chooses.

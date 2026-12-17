@@ -196,7 +196,9 @@ default warnings; this one holds the corpus to the rule set, in the same images.
    names of nested members, `std::array`, no static local, the base initializers, `const`, and the policy's
    methods written in its class body, so a machine is its header and its saved unit. The special members are held
    by the rule of zero (D1).
-4. D5 for the generated test headers.
+4. D5 for the generated test headers. A C++ test-vector sidecar is a function template of
+   `SCE::Generated::TestVectors` that hands each failed row to its caller's report and writes no text, so it holds the
+   rule set as a production header does.
 5. One definition of each unit several machines import: a statechart's generation names the units it imports as
    generated elsewhere (the statechart `--extern`, the open item of ADR 0174), so a deployment that generates its
    machines apart generates and defines each shared unit once. This closes the duplicate definition class.

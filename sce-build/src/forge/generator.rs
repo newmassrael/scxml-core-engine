@@ -64375,13 +64375,14 @@ fn render_algorithm_test_vector_sidecar(
 
         // How a failed scalar row writes its two values: the C11 sidecar by
         // the routines of `sce/text.h`, since it compiles where its unit does
-        // and calls no `printf` (docs/adr/0110, D1), the C++ sidecar by a
-        // `printf` format and the cast its argument takes.
-        let (value_text_c, printf_fmt, printf_cast) = match &tv.value {
-            TestVectorValue::Bool(_) => ("bool", "%d", "int"),
-            TestVectorValue::Uint(_) => ("hex", "0x%llx", "unsigned long long"),
-            TestVectorValue::Int(_) => ("signed", "%lld", "long long"),
-            TestVectorValue::Text(_) | TestVectorValue::Bytes(_) => ("", "", ""),
+        // and calls no `printf` (docs/adr/0110, D1). The C++ sidecar writes
+        // nothing: it hands the two values to its caller's report
+        // (docs/adr/0236, D5).
+        let value_text_c = match &tv.value {
+            TestVectorValue::Bool(_) => "bool",
+            TestVectorValue::Uint(_) => "hex",
+            TestVectorValue::Int(_) => "signed",
+            TestVectorValue::Text(_) | TestVectorValue::Bytes(_) => "",
         };
 
         rows.push(serde_json::json!({
@@ -64393,8 +64394,6 @@ fn render_algorithm_test_vector_sidecar(
             "expected_decl": expected.c11_decl,
             "expected_len": expected.len,
             "value_text_c": value_text_c,
-            "printf_fmt": printf_fmt,
-            "printf_cast": printf_cast,
         }));
     }
 
@@ -64406,6 +64405,19 @@ fn render_algorithm_test_vector_sidecar(
     ctx.insert("primary_symbol".into(), primary_symbol.as_str().into());
     ctx.insert("return_type".into(), return_type_native.into());
     ctx.insert("return_kind".into(), return_kind.into());
+    // docs/adr/0236, D1: a C++ row compares two values of a type narrower than
+    // `int` in the type of the same signedness the comparison is done in, so no
+    // operand is promoted to another signedness; empty where the type is one
+    // the comparison is done in already.
+    ctx.insert(
+        "compared_as".into(),
+        match returned {
+            SceType::Uint8 | SceType::Uint16 => "std::uint32_t",
+            SceType::Int8 | SceType::Int16 => "std::int32_t",
+            _ => "",
+        }
+        .into(),
+    );
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
     // through the failure channel, and a vector's row expects a value.
     ctx.insert("may_fail".into(), m.signature.may_fail.into());
@@ -64564,7 +64576,13 @@ fn vector_scalar_literal(
             }
             match l.lang {
                 Language::Rust => format!("0x{u:x}{native}"),
-                Language::C11 | Language::Cpp => format!("({native})0x{u:x}u"),
+                Language::C11 => format!("({native})0x{u:x}u"),
+                // docs/adr/0236, D1: a named cast of a literal that carries its
+                // `U`, `ULL` for a 64-bit value.
+                Language::Cpp => format!(
+                    "static_cast<{native}>(0x{u:x}{})",
+                    if *ty == SceType::Uint64 { "ULL" } else { "U" }
+                ),
                 // An unsigned literal of Kotlin (`u`, `uL` past 32 bits) holds
                 // every value of the type, as a signed base literal does not.
                 Language::Kotlin => match ty {
@@ -64588,7 +64606,9 @@ fn vector_scalar_literal(
                 // The least 64-bit value is no literal of C: its magnitude is
                 // past every signed type, so the header's constant names it.
                 Language::C11 | Language::Cpp if *i == i64::MIN => "INT64_MIN".to_string(),
-                Language::C11 | Language::Cpp => format!("({native})({i})"),
+                Language::C11 => format!("({native})({i})"),
+                // docs/adr/0236, D1: a named cast, no C-style one.
+                Language::Cpp => format!("static_cast<{native}>({i})"),
                 Language::Kotlin if *i == i64::MIN => "Long.MIN_VALUE".to_string(),
                 Language::Kotlin if *ty == SceType::Int64 => format!("{i}L"),
                 Language::Kotlin => format!("({i}).to{native}()"),
@@ -64661,11 +64681,15 @@ fn vector_argument(
             Language::Cpp if bytes.is_empty() => {
                 (format!("{}<const std::uint8_t>{{}}", expr::CPP_SPAN), None)
             }
+            // docs/adr/0236, D1: a fixed sequence is a `std::array`, a constant of
+            // the row's block and of no static storage, and each element an
+            // unsigned literal that carries its `U`.
             Language::Cpp => (
                 format!("{}<const std::uint8_t>{{{name}}}", expr::CPP_SPAN),
                 Some(format!(
-                    "static constexpr std::uint8_t {name}[] = {{ {} }};",
-                    vector_byte_elements(bytes, "")
+                    "constexpr std::array<std::uint8_t, {}U> {name}{{{{{}}}}};",
+                    bytes.len(),
+                    vector_byte_elements(bytes, "U")
                 )),
             ),
             // `byteArrayOf(vararg Byte)` refuses an integer literal past 127,
@@ -64732,7 +64756,7 @@ fn vector_expected(
         }
         TestVectorValue::Bytes(bytes) => {
             let literal = match l.lang {
-                Language::Cpp => format!("{{{}}}", vector_byte_elements(bytes, "")),
+                Language::Cpp => format!("{{{}}}", vector_byte_elements(bytes, "U")),
                 Language::Rust
                 | Language::C11
                 | Language::Kotlin

@@ -460,3 +460,159 @@ fn a_childs_slots_hide_no_member_and_a_constructor_names_its_base() {
         "a machine with a constructor of its own names its base in it"
     );
 }
+
+/// An algorithm over a `uint8` and a byte string, `may-fail`, whose rows hold
+/// one that passes, one whose stated value is not the one computed, and one
+/// whose call fails (the subtraction leaves the type).
+const VECTORED_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_vectors" version="1.0">
+  <sce:signature>
+    <sce:param name="m" type="uint8"/>
+    <sce:param name="data" type="bytes[8]"/>
+    <sce:return type="uint8" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="r" type="uint8" init="m - 1"/>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="r" expr="r ^ b"/>
+    </sce:foreach>
+    <sce:return expr="r"/>
+  </sce:body>
+  <sce:test-vector value="0x04">
+    <sce:given param="m" value="0x05"/>
+    <sce:given param="data" value="0000"/>
+  </sce:test-vector>
+  <sce:test-vector value="0x09">
+    <sce:given param="m" value="0x03"/>
+    <sce:given param="data" value="01"/>
+  </sce:test-vector>
+  <sce:test-vector value="0x00">
+    <sce:given param="m" value="0x00"/>
+    <sce:given param="data" value="00"/>
+  </sce:test-vector>
+</scxml>
+"#;
+
+/// docs/adr/0236, D5 for the generated test headers: a C++ test-vector sidecar
+/// declares nothing in the global namespace, holds no static local and no C
+/// array, casts by name, compares a narrow value in the type the comparison is
+/// done in, and writes no text: each failed row is handed to its caller's report.
+/// Where g++ is on the path, the sidecar compiles with the conversions and the
+/// old-style casts as errors, and its rows reach the report a host hands it.
+///
+/// Turns red where `forge/cpp/algorithm_test.h.jinja2` calls `std::fprintf`
+/// again, or `vector_argument` declares a row's bytes as a static C array.
+#[test]
+fn a_test_vector_sidecar_holds_the_rule_set_and_reports_through_its_caller() {
+    let dir = scratch("sidecar");
+    let document = dir.join("probe_vectors.scxml");
+    std::fs::write(&document, VECTORED_ALGORITHM).expect("write the document");
+    let out = sce_build::compile_forge_file(
+        &document,
+        sce_build::generator::Language::Cpp,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("the algorithm generates in C++: {e}"));
+    for (name, text) in &out.files {
+        std::fs::write(dir.join(name), text).expect("write a generated file");
+    }
+    let sidecar = &out
+        .files
+        .iter()
+        .find(|(name, _)| name == "probe_vectors_test.h")
+        .expect("the sidecar is generated")
+        .1;
+    for needle in [
+        "namespace SCE::Generated::TestVectors {",
+        "template <typename Report> std::uint32_t probe_vectors(Report &report) {",
+        "constexpr std::array<std::uint8_t, 2U> arg1{{0x00U, 0x00U}};",
+        "static_cast<std::uint32_t>(actual) != static_cast<std::uint32_t>(expected)",
+        "report.differs(",
+        "report.failed(",
+    ] {
+        assert!(sidecar.contains(needle), "missing `{needle}`:\n{sidecar}");
+    }
+    for refused in [
+        "fprintf",
+        "static ",
+        "(uint8_t)",
+        "int failures",
+        "unsigned long long",
+    ] {
+        assert!(
+            !sidecar.contains(refused),
+            "the sidecar holds `{refused}`:\n{sidecar}"
+        );
+    }
+
+    let Some(gpp) = sce_build::toolchain::locate("g++") else {
+        sce_build::toolchain::skipped(
+            "a_test_vector_sidecar_holds_the_rule_set_and_reports_through_its_caller: g++ not on PATH",
+        );
+        return;
+    };
+    let host = dir.join("host.cpp");
+    std::fs::write(
+        &host,
+        r#"#include "probe_vectors_test.h"
+
+namespace {
+
+struct Report {
+    std::uint32_t differed = 0U;
+    std::uint32_t failedRows = 0U;
+    std::uint32_t differedAt = 0U;
+
+    template <typename T> void differs(std::uint32_t line, const T &, const T &) {
+        ++differed;
+        differedAt = line;
+    }
+
+    template <typename E> void failed(std::uint32_t, E) { ++failedRows; }
+};
+
+}  // namespace
+
+int main() {
+    Report report;
+    const std::uint32_t failures = ::SCE::Generated::TestVectors::probe_vectors(report);
+    const bool held = (failures == 2U) && (report.differed == 1U) && (report.failedRows == 1U) &&
+                      (report.differedAt != 0U);
+    return held ? 0 : 1;
+}
+"#,
+    )
+    .expect("write the host");
+    let program = dir.join("host");
+    let mut compile = Command::new(&gpp);
+    compile.args([
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wconversion",
+        "-Wsign-conversion",
+        "-Wold-style-cast",
+        "-Wshadow",
+    ]);
+    compile
+        .arg("-I")
+        .arg(repo_root().join("backends/cpp/forge-runtime/include"))
+        .arg("-I")
+        .arg(&dir)
+        .arg(&host)
+        .arg("-o")
+        .arg(&program);
+    let compiled = compile.output().expect("run g++");
+    assert!(
+        compiled.status.success(),
+        "g++ refused the sidecar:\n{sidecar}\nstderr: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(&program).output().expect("run the host");
+    assert!(
+        ran.status.success(),
+        "the rows did not reach the report as they fail: one differs, one fails, one holds"
+    );
+}
