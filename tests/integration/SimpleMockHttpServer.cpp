@@ -101,19 +101,23 @@ void SimpleMockHttpServer::stop() {
         return;
     }
 
+    // The socket is non-blocking and the accept loop polls it, so the loop
+    // sees the flag within one poll.
     running_ = false;
-
-    // Close server socket to break accept() call
-    if (serverSocket_ >= 0) {
-        close(serverSocket_);
-        serverSocket_ = -1;
-    }
 
     // Wait for server thread to finish
     if (serverThread_ && serverThread_->joinable()) {
         serverThread_->join();
     }
     serverThread_.reset();
+
+    // Closed once the loop that reads the descriptor has ended: closed before,
+    // the loop read it while it was written, and could accept on whatever file
+    // the process opened under the same number in between.
+    if (serverSocket_ >= 0) {
+        close(serverSocket_);
+        serverSocket_ = -1;
+    }
 
     Logger::debug("SimpleMockHttpServer: Stopped");
 }
