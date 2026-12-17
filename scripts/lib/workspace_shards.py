@@ -172,8 +172,6 @@ REGEN_SECONDS: dict[str, float] = {
     "runtime-python": 0,
     "runtime-swift": 0,
     "runtime-c": 1,
-    "kotlin-tests": 63,
-    "kotlin-method-size": 152,
     "go-w3c": 4,
     "go-integration": 34,
     "python-w3c": 4,

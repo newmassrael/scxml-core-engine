@@ -10,9 +10,8 @@
 // compiles every generated integration machine and forge helper (about 190 directories);
 // a world test needs one machine, and the JVM it starts is
 // paid for once per actor per test, so what it loads is what it waits for. The machines
-// compiled here are the committed generated ones, read from that module's tree and not
-// copied: a machine regenerated there is the machine this module hosts, and there is no
-// second tree to drift.
+// compiled here are the generated ones of that module's tree, written by the same actions
+// (see `selectHostedMachines` below).
 //
 // A copy of the standard shared record list may be a device that holds the list through the
 // peer core (ADR 0079): the server then runs the core beside the machine, through the Kotlin
@@ -20,6 +19,16 @@
 //
 // Built with `./gradlew :sce-kotlin-world:installDist`; the world tests read the
 // distribution's `lib/` directory.
+
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.UntrackedTask
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -47,51 +56,116 @@ dependencies {
 // does not compile.
 val hostedMachines = listOf("todo_peer", "record_list")
 
-val generatedTree = rootProject.file("backends/kotlin/tests/src/main/kotlin/com/sce")
+// The machines are the kotlin-static-datamodel tree's
+// (tools/codegen/trees/kotlin-static-datamodel.toml), which is not committed
+// (docs/adr/0097, the amendment of 2026-12-17): this module writes the tree into its own
+// build directory, from its actions, and compiles the part of it the hosted machines need.
+// The tree is the one `:sce-kotlin-tests` compiles, written by the same actions, so a
+// machine regenerated there is the machine this module hosts, and there is no second tree
+// to drift.
+apply(from = rootProject.file("gradle/sce-codegen.gradle.kts"))
+val sceCodegenAbsoluteOrNull: String? by rootProject.extra
+val sceCodegenBuiltRelative: String by rootProject.extra
+val checkout: String = rootProject.projectDir.absolutePath
+val codegen: String = sceCodegenAbsoluteOrNull ?: File(checkout, sceCodegenBuiltRelative).absolutePath
+val hostedTree = layout.buildDirectory.dir("sce-tree")
 
-// Where the kotlin-static-datamodel tree (tools/codegen/trees/kotlin-static-datamodel.toml)
-// writes each machine: a directory of its
-// own, apart from the integration stems that share `com/sce/integration`.
-val machineTree = File(generatedTree, "integration/static_datamodel")
+// Every build writes the tree, as the suites' builds write theirs
+// (gradle/sce-generated-trees.gradle.kts says why); an action whose inputs did not move is
+// answered by the action cache without running the generator.
+val materializeHostedTree by tasks.registering(Exec::class) {
+    group = "code generation"
+    description = "Write the kotlin-static-datamodel tree into this module's build directory"
+    dependsOn(":verifySceCodegen")
+    val program = codegen
+    val into = hostedTree.get().asFile.absolutePath
+    workingDir = File(checkout)
+    commandLine(
+        program, "--workspace-root", checkout,
+        "materialize", "kotlin-static-datamodel", "--into", into, "--replace",
+    )
+    doFirst {
+        if (!File(program).canExecute()) {
+            throw GradleException(
+                "no sce-codegen at $program to write the hosted machines with, and they are " +
+                    "not committed (docs/adr/0097). Build the generator of this checkout: " +
+                    "`cargo build --bin sce-codegen --features cli -p sce-build`",
+            )
+        }
+    }
+}
 
+// The hosted machines and the algorithms they call, copied out of the tree into one
+// directory this module compiles, so a machine it does not host is not compiled with the
+// ones it does.
+//
 // A generated machine imports the algorithms it calls as `com.sce.generated.<name>.*`, and
 // an algorithm imports the record schemas and algorithms it is built on the same way. The
-// closure of those imports is read off the sources, so a machine that gains an algorithm
-// is compiled with it the day it is regenerated, and no list here is one more place to
-// remember.
-fun importedAlgorithms(directory: File): Set<String> {
-    require(directory.isDirectory) {
-        "no generated source at $directory: regenerate it with " +
-            "scripts/materialize.sh kotlin-static-datamodel, or remove it from hostedMachines"
+// closure of those imports is read off the sources the tree holds, after it is written, so
+// a machine that gains an algorithm is compiled with it the day it is regenerated, and no
+// list here is one more place to remember.
+@UntrackedTask(because = "it reads a tree its task before it writes on every build")
+abstract class SelectHostedMachines : DefaultTask() {
+    @get:Input
+    abstract val machines: ListProperty<String>
+
+    // The package root `com/sce` of the written tree.
+    @get:Internal
+    abstract val packages: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val into: DirectoryProperty
+
+    @TaskAction
+    fun select() {
+        val root = packages.get().asFile
+        val machineTree = File(root, "integration/static_datamodel")
+        val out = into.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val pattern = Regex("""^import com\.sce\.generated\.(\w+)\.\*""")
+        fun importedAlgorithms(directory: File): Set<String> {
+            if (!directory.isDirectory) {
+                throw GradleException(
+                    "the kotlin-static-datamodel tree holds no machine at $directory: name a " +
+                        "machine it writes in hostedMachines, or remove the name",
+                )
+            }
+            return directory.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .flatMap { it.readLines().asSequence() }
+                .mapNotNull { pattern.find(it)?.groupValues?.get(1) }
+                .toSet()
+        }
+        val found = sortedSetOf<String>()
+        var frontier: Set<String> =
+            machines.get().flatMap { importedAlgorithms(File(machineTree, it)) }.toSet()
+        while (frontier.isNotEmpty()) {
+            found += frontier
+            frontier = frontier
+                .flatMap { importedAlgorithms(File(root, "generated/$it")) }
+                .filter { it !in found }
+                .toSet()
+        }
+        for (machine in machines.get()) {
+            File(machineTree, machine)
+                .copyRecursively(File(out, "integration/static_datamodel/$machine"), overwrite = true)
+        }
+        for (algorithm in found) {
+            File(root, "generated/$algorithm")
+                .copyRecursively(File(out, "generated/$algorithm"), overwrite = true)
+        }
     }
-    val pattern = Regex("""^import com\.sce\.generated\.(\w+)\.\*""")
-    return directory.walkTopDown()
-        .filter { it.isFile && it.extension == "kt" }
-        .flatMap { it.readLines().asSequence() }
-        .mapNotNull { pattern.find(it)?.groupValues?.get(1) }
-        .toSet()
 }
 
-val hostedAlgorithms: Set<String> = run {
-    val found = sortedSetOf<String>()
-    var frontier: Set<String> =
-        hostedMachines.flatMap { importedAlgorithms(File(machineTree, it)) }.toSet()
-    while (frontier.isNotEmpty()) {
-        found += frontier
-        frontier = frontier
-            .flatMap { importedAlgorithms(File(generatedTree, "generated/$it")) }
-            .filter { it !in found }
-            .toSet()
-    }
-    found
+val selectHostedMachines by tasks.registering(SelectHostedMachines::class) {
+    dependsOn(materializeHostedTree)
+    machines.set(hostedMachines)
+    packages.set(hostedTree.map { it.dir("backends/kotlin/tests/src/main/kotlin/com/sce") })
+    into.set(layout.buildDirectory.dir("generated/hosted"))
 }
 
-// Each directory is added at its own path rather than at the shared root, so a machine
-// this module does not host is not compiled with the ones it does.
-sourceSets["main"].kotlin.srcDirs(
-    hostedMachines.map { File(machineTree, it) } +
-        hostedAlgorithms.map { File(generatedTree, "generated/$it") },
-)
+sourceSets["main"].kotlin.srcDir(selectHostedMachines.map { it.into })
 
 application {
     mainClass.set("com.sce.world.MainKt")

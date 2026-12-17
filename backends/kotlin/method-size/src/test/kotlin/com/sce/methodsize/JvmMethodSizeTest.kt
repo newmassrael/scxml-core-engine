@@ -27,8 +27,9 @@
 // compiles once rather than in every compile of `:sce-kotlin-tests`
 // (backends/kotlin/method-size/build.gradle.kts says why).
 //
-// Regeneration (after fixture or template edit):
-//   scripts/regen_jvm_method_size_kotlin.sh
+// The machine is not committed: the module's build writes it from its tree
+// (tools/codegen/trees/kotlin-method-size.toml) before it compiles, so a fixture
+// or template edit reaches it on the next build.
 
 package com.sce.methodsize
 

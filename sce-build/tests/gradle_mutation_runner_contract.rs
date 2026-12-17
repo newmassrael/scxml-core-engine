@@ -243,6 +243,42 @@ printf '<testsuite name="g8.Subject" tests="1" skipped="0" failures="%s" errors=
 [ "$failures" = 0 ]
 "#;
 
+/// [`SLOW_GRADLEW`] with a build that takes no time, which records each
+/// invocation in `invocations.log`: `held` for one that holds the module's
+/// tree writes off (`-Psce.trees.materialize=false`), `trees` for one that
+/// lets the build write its trees.
+const RECORDING_GRADLEW: &str = r#"#!/bin/sh
+here="$(cd "$(dirname "$0")" && pwd)"
+compile=0
+trees=trees
+artifacts=
+reports=
+for arg in "$@"; do
+    case "$arg" in
+        -Dsce.mutation.compileOnly=true) compile=1 ;;
+        -Dsce.mutation.artifacts=*) artifacts="${arg#*=}" ;;
+        -Dsce.mutation.reports=*) reports="${arg#*=}" ;;
+        -Psce.trees.materialize=false) trees=held ;;
+    esac
+done
+printf '%s\n' "$trees" >> "$here/invocations.log"
+mkdir -p "$here/build"
+cp "$here/subject.txt" "$here/build/artifact.bin"
+[ "$compile" = 1 ] && exit 0
+mkdir -p "$artifacts" "$reports"
+printf '%s\n' "$here/build/artifact.bin" > "$artifacts/g9.txt"
+if grep -q good "$here/build/artifact.bin"; then
+    failures=0
+    case_xml='<testcase classname="g9.Subject" name="isGood"/>'
+else
+    failures=1
+    case_xml='<testcase classname="g9.Subject" name="isGood"><failure message="the subject is bad"/></testcase>'
+fi
+printf '<testsuite name="g9.Subject" tests="1" skipped="0" failures="%s" errors="0">%s</testsuite>\n' \
+    "$failures" "$case_xml" > "$reports/TEST-g9.Subject.xml"
+[ "$failures" = 0 ]
+"#;
+
 /// A Gradle project inside the repository, under the gitignored `tmp/`, for
 /// the reason `a_mutation_round_rebuilds_only_what_its_tests_run` gives: the
 /// runner keeps only classpath entries inside the repository.
@@ -318,5 +354,89 @@ fn a_build_is_not_held_to_the_clock_a_test_run_is() {
     assert!(
         output.contains("CAUGHT        the subject goes bad"),
         "the case was not judged by the test it reaches:\n{output}"
+    );
+}
+
+/// A round lets the modules' builds write their trees on its first Gradle
+/// invocation and holds them off on every later one.
+///
+/// A Kotlin module writes the generated trees it compiles into its own sources
+/// when it builds (`gradle/sce-generated-trees.gradle.kts`; docs/adr/0097, the
+/// amendment of 2026-12-17). The round's first invocation lets it, so the
+/// baseline compiles what this checkout's generator writes; a later one that
+/// let it would write over a case that edits a generated file, or over the
+/// regeneration a case declares, and the round would judge the tree the build
+/// wrote rather than the mutation. Turns red if `mutation_gradle_invoke` stops
+/// passing `-Psce.trees.materialize=false`, or if `mutation_gradle_resolve`
+/// sets `MUTATION_GRADLE_TREES_WRITTEN` before its first invocation or not at
+/// all.
+#[test]
+fn a_round_writes_the_trees_once_and_then_holds_them() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let root = repo_root().join("tmp").join("g9-gradle-trees");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("create the fixture directory");
+    let project = GradleProject { root: root.clone() };
+
+    let gradlew = project.root.join("gradlew");
+    fs::write(&gradlew, RECORDING_GRADLEW).expect("write gradlew");
+    fs::set_permissions(&gradlew, fs::Permissions::from_mode(0o755)).expect("chmod gradlew");
+    fs::write(
+        project.root.join("settings.gradle.kts"),
+        "include(\":g9\")\n",
+    )
+    .expect("write settings.gradle.kts");
+    fs::write(project.root.join("subject.txt"), "good\n").expect("write subject.txt");
+    let casefile = project.root.join("fixture.cases");
+    fs::write(
+        &casefile,
+        "mutation_gradle tmp/g9-gradle-trees :g9:test\n\
+         mutation_targets tmp/g9-gradle-trees/subject.txt\n\
+         mutation_oracles tmp/g9-gradle-trees/gradlew\n\
+         \n\
+         mutation_case \"the subject goes bad\" <<'PY'\n\
+         edit(\"tmp/g9-gradle-trees/subject.txt\", \"good\", \"bad\")\n\
+         PY\n",
+    )
+    .expect("write the casefile");
+
+    let ledger = tempfile::tempdir().expect("temp ledger");
+    let home = tempfile::tempdir().expect("temp home");
+    let out = Command::new(repo_root().join(HARNESS))
+        .arg(&casefile)
+        .current_dir(repo_root())
+        .env("HOME", home.path())
+        .env("SCE_MUTATION_LEDGER_DIR", ledger.path())
+        .output()
+        .expect("run scripts/mutate");
+    let mut output = String::from_utf8_lossy(&out.stdout).into_owned();
+    output.push_str(&String::from_utf8_lossy(&out.stderr));
+    assert!(
+        output.contains("CAUGHT        the subject goes bad"),
+        "the case was not judged by the test it reaches:\n{output}"
+    );
+
+    let log = fs::read_to_string(project.root.join("invocations.log"))
+        .expect("the stand-in Gradle recorded its invocations");
+    let invocations: Vec<&str> = log.lines().collect();
+    assert!(
+        invocations.len() >= 4,
+        "the round invoked Gradle {} time(s), fewer than the baseline's build and run \
+         and the case's build and run:\n{output}",
+        invocations.len()
+    );
+    assert_eq!(
+        invocations[0], "trees",
+        "the round's first invocation held the modules' tree writes off, so its baseline \
+         compiles whatever trees the checkout happens to hold: {invocations:?}"
+    );
+    assert!(
+        invocations[1..]
+            .iter()
+            .all(|invocation| *invocation == "held"),
+        "an invocation after the first let the modules' builds write their trees, which \
+         writes over what a case edited: {invocations:?}"
     );
 }

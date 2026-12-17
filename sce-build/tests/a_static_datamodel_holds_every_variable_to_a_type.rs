@@ -6501,9 +6501,10 @@ const NOT_YET_LOWERED: &[(&str, &str, &str)] = &[];
 
 /// Where each backend's static datamodel tree places a machine: the file that
 /// exists only if it did. A tree the checkout commits is read in the
-/// checkout; one it does not (the Rust tree, a build output of its crate, and
-/// the Swift tree, a build output of its package's build tool plugin,
-/// docs/adr/0097) is read where `sce-codegen materialize` writes it.
+/// checkout; one it does not (the Rust tree, a build output of its crate, the
+/// Kotlin tree, a build output of its module, and the Swift tree, a build
+/// output of its package's build tool plugin, docs/adr/0097) is read where
+/// `sce-codegen materialize` writes it.
 const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     (
         "rust",
@@ -6512,7 +6513,7 @@ const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     ),
     (
         "kotlin",
-        Placed::Committed,
+        Placed::Materialized("kotlin-static-datamodel"),
         "backends/kotlin/tests/src/main/kotlin/com/sce/integration/static_datamodel/{m}/{m}Sm.kt",
     ),
     (

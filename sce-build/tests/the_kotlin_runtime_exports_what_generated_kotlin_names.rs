@@ -17,11 +17,14 @@
 //!
 //! The names are read from what generated Kotlin is made of: the Kotlin templates of
 //! the statechart and of the forge kinds (the conformance harness and the test
-//! templates aside, which render test code into a test source set), and the committed
-//! generated trees, which hold what the lowering writes in Rust code rather than in a
-//! template. Each package a name is in is mapped to the library that provides it; a
+//! templates aside, which render test code into a test source set), and the generated
+//! trees of the test modules, which hold what the lowering writes in Rust code rather
+//! than in a template. Those trees are build outputs (docs/adr/0097), so they are read
+//! as their actions write them. Each package a name is in is mapped to the library that provides it; a
 //! package this test does not know fails, so a template that starts naming a new
 //! library is held here the day it does.
+
+mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -116,6 +119,23 @@ fn provider(name: &str) -> Option<Provider> {
         .map(|(_, provider)| *provider)
 }
 
+/// The generated trees read, each with the directory of it that holds the
+/// machines.
+const GENERATED: [(&str, &str); 3] = [
+    (
+        "kotlin-w3c",
+        "backends/kotlin/w3c/src/main/kotlin/com/sce/generated",
+    ),
+    (
+        "kotlin-integration",
+        "backends/kotlin/tests/src/main/kotlin/com/sce/integration",
+    ),
+    (
+        "kotlin-static-datamodel",
+        "backends/kotlin/tests/src/main/kotlin/com/sce/generated",
+    ),
+];
+
 /// The files generated Kotlin is made of.
 fn sources() -> Vec<PathBuf> {
     let root = repo_root();
@@ -134,12 +154,9 @@ fn sources() -> Vec<PathBuf> {
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.contains("_test."))
     });
-    for generated in [
-        "backends/kotlin/w3c/src/main/kotlin/com/sce/generated",
-        "backends/kotlin/tests/src/main/kotlin/com/sce/integration",
-        "backends/kotlin/tests/src/main/kotlin/com/sce/generated",
-    ] {
-        files(&root.join(generated), &[], &mut found);
+    for (tree, generated) in GENERATED {
+        let dir = common::materialized::file(env!("CARGO_BIN_EXE_sce-codegen"), tree, generated);
+        files(&dir, &[], &mut found);
     }
     found
 }

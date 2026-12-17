@@ -95,6 +95,25 @@ PY
 
 mutation_case "the selection is resolved by a run that builds under the clock" <<'PY'
 edit("scripts/mutate",
-     '    mutation_gradle_invoke compile "$MUTATION_BUILD_LOG" || true\n    mutation_gradle_invoke run "$MUTATION_BUILD_LOG" || rc=$?',
-     '    mutation_gradle_invoke run "$MUTATION_BUILD_LOG" || rc=$?')
+     '    mutation_gradle_invoke compile "$MUTATION_BUILD_LOG" || true\n    MUTATION_GRADLE_TREES_WRITTEN=1\n    mutation_gradle_invoke run "$MUTATION_BUILD_LOG" || rc=$?',
+     '    mutation_gradle_invoke run "$MUTATION_BUILD_LOG" || rc=$?\n    MUTATION_GRADLE_TREES_WRITTEN=1')
+PY
+
+# ── The modules' trees are written over a case ─────────────────────
+#
+# A Kotlin module writes the generated trees it compiles into its sources when
+# it builds (docs/adr/0097, the amendment of 2026-12-17). A round lets its
+# first invocation do so and holds every later one off, or a case that edits a
+# generated file is compiled as the build wrote it, not as the case left it.
+# Either way back: no invocation is held, or the first one is.
+mutation_case "every invocation of a round writes the trees" <<'PY'
+edit("scripts/mutate",
+     '    [[ -z "$MUTATION_GRADLE_TREES_WRITTEN" ]] || props+=("-Psce.trees.materialize=false")\n',
+     '')
+PY
+
+mutation_case "the round holds the trees from its first invocation" <<'PY'
+edit("scripts/mutate",
+     '    rm -rf "$MUTATION_GRADLE_CLASSPATH_DIR" "$MUTATION_GRADLE_REPORT_DIR"\n',
+     '    rm -rf "$MUTATION_GRADLE_CLASSPATH_DIR" "$MUTATION_GRADLE_REPORT_DIR"\n    MUTATION_GRADLE_TREES_WRITTEN=1\n')
 PY

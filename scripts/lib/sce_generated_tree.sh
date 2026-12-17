@@ -156,7 +156,10 @@ sce_generated_tree_clear() {
 # compile them (`build.rs`, docs/adr/0097 landing 1), and no checkout holds them.
 # Nor have the Swift test trees: the build tool plugin of backends/swift/tests
 # writes them at the start of every build (docs/adr/0097, the amendment of
-# 2026-12-16).
+# 2026-12-16). Nor have the Kotlin test trees: the build of each module that
+# compiles one writes it into the module's sources before it compiles
+# (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of
+# 2026-12-17).
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -167,8 +170,6 @@ sce_regen_steps() {
         runtime-c \
         link-runtime \
         seam-conformance \
-        kotlin-tests \
-        kotlin-method-size \
         go-w3c \
         go-integration \
         python-w3c \
@@ -246,16 +247,6 @@ sce_generated_trees() {
         seam-conformance)
             printf '%s\n' backends/rust/seam-conformance/src/generated \
                 backends/rust/seam-conformance/c11/generated
-            ;;
-        kotlin-tests)
-            printf '%s\n' \
-                backends/kotlin/w3c/src/main/kotlin/com/sce/generated \
-                backends/kotlin/w3c/src/test/kotlin/com/sce/w3c \
-                backends/kotlin/tests/src/main/kotlin/com/sce/generated \
-                backends/kotlin/tests/src/main/kotlin/com/sce/integration
-            ;;
-        kotlin-method-size)
-            printf '%s\n' backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize
             ;;
         go-w3c)
             printf '%s\n' backends/go/tests/generated

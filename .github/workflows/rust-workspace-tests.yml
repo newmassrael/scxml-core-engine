@@ -65,14 +65,17 @@ on:
       - 'backends/rust/**'
       # What the world simulation hosts a generated Kotlin copy with
       # (`backends/rust/world`, `a_kotlin_copy_shares_the_todo_list_with_rust_copies`):
-      # the step server, the runtimes it runs on, and the generated machines it compiles,
-      # which are the Kotlin tests' tree. Not `backends/kotlin/**`: the other Kotlin
+      # the step server, the runtimes it runs on, and what the generated machines it
+      # compiles are written from: the module's build writes them from the tree
+      # kotlin-static-datamodel (docs/adr/0097), whose manifest, script and
+      # documents are listed here. Not `backends/kotlin/**`: the other Kotlin
       # modules are no input of that test.
       - 'backends/kotlin/world/**'
       - 'backends/kotlin/runtime/**'
       - 'backends/kotlin/forge-runtime/**'
-      - 'backends/kotlin/tests/src/main/kotlin/com/sce/integration/**'
-      - 'backends/kotlin/tests/src/main/kotlin/com/sce/generated/**'
+      - 'tools/codegen/trees/kotlin-static-datamodel.toml'
+      - 'gradle/sce-generated-trees.gradle.kts'
+      - 'gradle/sce-codegen.gradle.kts'
       # The Kotlin replays of the two C ABIs (group key agreement, peer core),
       # which this lane builds and runs under `SCE_REQUIRE_TOOLS`: an edit of
       # one alone has to start the suite that runs it.
@@ -348,14 +351,17 @@ on:
       - 'backends/rust/**'
       # What the world simulation hosts a generated Kotlin copy with
       # (`backends/rust/world`, `a_kotlin_copy_shares_the_todo_list_with_rust_copies`):
-      # the step server, the runtimes it runs on, and the generated machines it compiles,
-      # which are the Kotlin tests' tree. Not `backends/kotlin/**`: the other Kotlin
+      # the step server, the runtimes it runs on, and what the generated machines it
+      # compiles are written from: the module's build writes them from the tree
+      # kotlin-static-datamodel (docs/adr/0097), whose manifest, script and
+      # documents are listed here. Not `backends/kotlin/**`: the other Kotlin
       # modules are no input of that test.
       - 'backends/kotlin/world/**'
       - 'backends/kotlin/runtime/**'
       - 'backends/kotlin/forge-runtime/**'
-      - 'backends/kotlin/tests/src/main/kotlin/com/sce/integration/**'
-      - 'backends/kotlin/tests/src/main/kotlin/com/sce/generated/**'
+      - 'tools/codegen/trees/kotlin-static-datamodel.toml'
+      - 'gradle/sce-generated-trees.gradle.kts'
+      - 'gradle/sce-codegen.gradle.kts'
       # The Kotlin replays of the two C ABIs (group key agreement, peer core),
       # which this lane builds and runs under `SCE_REQUIRE_TOOLS`: an edit of
       # one alone has to start the suite that runs it.

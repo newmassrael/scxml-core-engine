@@ -432,6 +432,12 @@ fn clearing_a_directory_takes_only_what_the_generator_wrote() {
     );
 }
 
+/// The tree that stays committed because the generator is compiled from it
+/// (`tools/codegen/trees/runtime-rust.toml`; docs/adr/0097, the amendment of
+/// 2026-11-17): a declared tree whose committed files a scan reads whatever
+/// else becomes a build output.
+const BOOTSTRAP_TREE: &str = "runtime-rust";
+
 /// The trees `regen_all_committed_trees.sh` sets aside, as the helper names
 /// them, relative to the repository root.
 fn swept_trees() -> Vec<String> {
@@ -451,8 +457,7 @@ fn swept_trees() -> Vec<String> {
 }
 
 /// Every committed file of the swept trees is recognised as generated or was
-/// written by hand, and the W3C trees, which hold nothing written by hand, are
-/// recognised whole.
+/// written by hand.
 ///
 /// A file the rules do not recognise is one the regeneration neither sets aside
 /// nor removes: the stale-file shape this suite exists for, coming back
@@ -510,42 +515,36 @@ fn every_file_of_a_swept_tree_is_generated_or_written_by_hand() {
         unaccounted.join("\n  ")
     );
 
-    // The W3C trees hold generator output only, so every committed file there
-    // must be recognised, and each kind must be seen at least once: an arm of
-    // the rules that matched nothing would otherwise pass unseen. The Rust W3C
-    // tree is no longer committed (docs/adr/0097), and with it went the one
-    // committed module index; the arm that recognises an index by its first
-    // line is held by the planted repositories above (`module_index`).
-    let w3c: Vec<&String> = tracked
+    // Each kind of generated file is held by the planted repositories above
+    // (`clearing_a_directory_takes_only_what_the_generator_wrote`): the W3C
+    // trees that held the last committed sourcemaps and hybrid stubs are build
+    // outputs now (docs/adr/0097, the amendments of 2026-11-17 and
+    // 2026-12-17). What the committed trees still hold is held to the banner
+    // rule here, read apart from the helper: every committed file that opens
+    // with the banner is one it recognises, and there is one.
+    let bannered: Vec<&String> = tracked
         .iter()
         .filter(|rel| {
-            rel.starts_with("backends/kotlin/w3c/src/main/kotlin/com/sce/generated/test")
-                || rel.starts_with("backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/Test")
+            read(&root, rel)
+                .lines()
+                .next()
+                .is_some_and(|first| first.contains("SCE-GENERATED "))
         })
         .collect();
     assert!(
-        w3c.len() >= 600,
-        "only {} committed W3C file(s) were read — the scan is broken, not the tree",
-        w3c.len()
+        !bannered.is_empty(),
+        "no committed file of the swept trees opens with the drift banner — the scan \
+         is broken, not the tree"
     );
-    let missed: Vec<&&String> = w3c
+    let missed: Vec<&&String> = bannered
         .iter()
         .filter(|rel| !recognised.contains(**rel))
         .collect();
     assert!(
         missed.is_empty(),
-        "committed W3C file(s) the helper does not recognise as generated: {missed:#?}"
+        "committed file(s) that open with the drift banner and that the helper does not \
+         recognise as generated: {missed:#?}"
     );
-    for (kind, suffix) in [
-        ("hybrid stub", ".scxml"),
-        ("sourcemap", "/sce_sourcemap.json"),
-        ("generated test", ".kt"),
-    ] {
-        assert!(
-            w3c.iter().any(|rel| rel.ends_with(suffix)),
-            "no committed W3C {kind} was read, so its rule went unexercised"
-        );
-    }
     assert!(
         by_hand >= 1,
         "no hand-written file was found in the swept trees — the split read nothing"
@@ -1064,7 +1063,7 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
         .filter(|rel| root.join(rel).is_file())
         .collect();
 
-    let mut checked = 0usize;
+    let mut bootstrap = 0usize;
     let mut uncovered = Vec::new();
     for manifest in &manifests {
         let head = &manifest.tree;
@@ -1078,16 +1077,21 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
         }
         files.extend(index_files(manifest, &tracked));
         for file in files {
-            checked += 1;
+            if head.name == BOOTSTRAP_TREE {
+                bootstrap += 1;
+            }
             if !outputs.iter().any(|output| covers(output, file)) {
                 uncovered.push(format!("{file} (tree {})", head.name));
             }
         }
     }
+    // Most declared trees are build outputs and commit nothing to check
+    // (docs/adr/0097), so the floor is the one tree that stays committed:
+    // none of its files found means the scan read nothing.
     assert!(
-        checked >= 1000,
-        "only {checked} committed file(s) of the declared trees were found — \
-         the scan is broken, not the tree"
+        bootstrap >= 1,
+        "no committed file of the tree {BOOTSTRAP_TREE} was found — the scan is broken, \
+         not the tree"
     );
     assert!(
         uncovered.is_empty(),
@@ -1246,6 +1250,50 @@ fn land_derive() -> Vec<String> {
     derived
 }
 
+/// How many files git tracks under `directories`, and those of them that are
+/// generator output (`is_generated_file`), repository-relative.
+fn committed_files(directories: &[&str]) -> (usize, Vec<String>) {
+    let root = common::repository::root();
+    let tracked: Vec<String> = common::repository::paths_git_tracks(directories)
+        .into_iter()
+        .filter(|rel| root.join(rel).is_file())
+        .collect();
+    let generated = tracked
+        .iter()
+        .filter(|rel| is_generated_file(&root.join(rel)).expect("a tracked file reads"))
+        .cloned()
+        .collect();
+    (tracked.len(), generated)
+}
+
+/// What writes into one of `directories` when the trees are regenerated: a
+/// regen action with an output there, or a step of
+/// `regen_all_committed_trees.sh` that sets a tree there aside.
+fn regeneration_writers(actions: &BTreeMap<String, BxAction>, directories: &[&str]) -> Vec<String> {
+    let mut writers: Vec<String> = Vec::new();
+    for (name, action) in actions {
+        for output in &action.outputs {
+            if directories
+                .iter()
+                .any(|directory| may_overlap(output, directory))
+            {
+                writers.push(format!("[actions.{name}] writes `{output}`"));
+            }
+        }
+    }
+    for step in regen_steps() {
+        for tree in step_trees(&step) {
+            if directories
+                .iter()
+                .any(|directory| may_overlap(&tree, directory))
+            {
+                writers.push(format!("the step {step} sets {tree} aside"));
+            }
+        }
+    }
+    writers
+}
+
 /// The Swift test package commits no generated file: each tree a target of it
 /// compiles is written by its build tool plugin at the start of every build
 /// (docs/adr/0097, the amendment of 2026-12-16), so a generated file in the
@@ -1256,21 +1304,12 @@ fn land_derive() -> Vec<String> {
 /// (`Tests/StaticDatamodelTests/NumericalConformanceTests.swift`).
 #[test]
 fn the_swift_test_package_commits_no_generated_file() {
-    let root = common::repository::root();
-    let tracked: Vec<String> = common::repository::paths_git_tracks(&[SWIFT_TEST_PACKAGE])
-        .into_iter()
-        .filter(|rel| root.join(rel).is_file())
-        .collect();
+    let (tracked, generated) = committed_files(&[SWIFT_TEST_PACKAGE]);
     assert!(
-        tracked.len() >= 50,
-        "only {} committed file(s) were read under {SWIFT_TEST_PACKAGE} — the scan is \
-         broken, not the package",
-        tracked.len()
+        tracked >= 50,
+        "only {tracked} committed file(s) were read under {SWIFT_TEST_PACKAGE} — the scan \
+         is broken, not the package"
     );
-    let generated: Vec<&String> = tracked
-        .iter()
-        .filter(|rel| is_generated_file(&root.join(rel)).expect("a tracked file reads"))
-        .collect();
     assert!(
         generated.is_empty(),
         "{} generated file(s) are committed in {SWIFT_TEST_PACKAGE}, whose build writes \
@@ -1278,11 +1317,7 @@ fn the_swift_test_package_commits_no_generated_file() {
          write a tree into the checkout with `scripts/materialize.sh <tree>`, under \
          {SWIFT_TEST_PACKAGE}/{SWIFT_GENERATED_ROOT}, which git ignores:\n  {}",
         generated.len(),
-        generated
-            .iter()
-            .map(|rel| rel.as_str())
-            .collect::<Vec<_>>()
-            .join("\n  ")
+        generated.join("\n  ")
     );
 }
 
@@ -1297,21 +1332,7 @@ fn the_swift_test_package_commits_no_generated_file() {
 #[test]
 fn no_regeneration_writes_into_the_swift_test_package() {
     let actions = bx_actions();
-    let mut writers: Vec<String> = Vec::new();
-    for (name, action) in &actions {
-        for output in &action.outputs {
-            if may_overlap(output, SWIFT_TEST_PACKAGE) {
-                writers.push(format!("[actions.{name}] writes `{output}`"));
-            }
-        }
-    }
-    for step in regen_steps() {
-        for tree in step_trees(&step) {
-            if may_overlap(&tree, SWIFT_TEST_PACKAGE) {
-                writers.push(format!("the step {step} sets {tree} aside"));
-            }
-        }
-    }
+    let mut writers = regeneration_writers(&actions, &[SWIFT_TEST_PACKAGE]);
     let derived = land_derive();
     assert!(
         derived.len() >= 10,
@@ -1446,6 +1467,163 @@ fn every_tree_the_swift_build_writes_is_a_build_output_of_its_targets() {
         problems.is_empty(),
         "the Swift test package's trees are not the build outputs its build tool plugin \
          writes (docs/adr/0097, the amendment of 2026-12-16):\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+/// The Kotlin modules whose build writes the trees they compile, each naming
+/// them in its build file (`extra["sceTrees"]`, which
+/// `gradle/sce-generated-trees.gradle.kts` reads).
+const KOTLIN_TREE_MODULES: [&str; 3] = [
+    "backends/kotlin/w3c",
+    "backends/kotlin/tests",
+    "backends/kotlin/method-size",
+];
+
+/// The trees a Kotlin module's build writes: the names of the
+/// `extra["sceTrees"] = listOf(...)` line of its build file.
+fn kotlin_module_trees(module: &str) -> Vec<String> {
+    let source = read(
+        &common::repository::root(),
+        &format!("{module}/build.gradle.kts"),
+    );
+    let names: Vec<String> = source
+        .lines()
+        .filter(|line| line.trim_start().starts_with("extra[\"sceTrees\"]"))
+        .flat_map(quoted)
+        .filter(|name| name != "sceTrees")
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "{module}/build.gradle.kts names no tree in `extra[\"sceTrees\"]` — the reading is \
+         broken, or the module stopped writing the trees it compiles"
+    );
+    names
+}
+
+/// The Kotlin modules that compile generated machines commit no generated
+/// file: each writes its trees into its own sources when it builds
+/// (`gradle/sce-generated-trees.gradle.kts`; docs/adr/0097, the amendment of
+/// 2026-12-17), so a generated file committed there is a copy of a build
+/// output that the next template change leaves stale while it reads as the
+/// code under test. Turns red if a tree of one of them is committed again
+/// (`git add -f backends/kotlin/w3c/src/main/kotlin/com/sce/generated`).
+#[test]
+fn the_kotlin_modules_commit_no_generated_file() {
+    let (tracked, generated) = committed_files(&KOTLIN_TREE_MODULES);
+    assert!(
+        tracked >= 100,
+        "only {tracked} committed file(s) were read under {KOTLIN_TREE_MODULES:?} — the \
+         scan is broken, not the modules"
+    );
+    assert!(
+        generated.is_empty(),
+        "{} generated file(s) are committed in the Kotlin modules whose build writes their \
+         trees (docs/adr/0097, the amendment of 2026-12-17): remove them from git; \
+         `scripts/materialize.sh <tree>` or the module's build writes a tree into the \
+         checkout, where git ignores it:\n  {}",
+        generated.len(),
+        generated.join("\n  ")
+    );
+}
+
+/// No regeneration writes into the Kotlin modules whose build writes their
+/// trees: no regen action has an output there and no step of
+/// `regen_all_committed_trees.sh` sets a tree of them aside, so the landing
+/// queue commits no copy of their build outputs. Turns red if
+/// `[actions.regen-kotlin-tests]` or `[actions.regen-kotlin-method-size]`, or a
+/// step of either, comes back under any name.
+#[test]
+fn no_regeneration_writes_into_the_kotlin_modules() {
+    let writers = regeneration_writers(&bx_actions(), &KOTLIN_TREE_MODULES);
+    assert!(
+        writers.is_empty(),
+        "a regeneration writes into a Kotlin module whose build writes its trees \
+         (docs/adr/0097, the amendment of 2026-12-17):\n  {}",
+        writers.join("\n  ")
+    );
+}
+
+/// Each tree a Kotlin module's build writes is declared as a build output
+/// (`committed = false`), every root of it lies in that module, git ignores
+/// what it writes there, and every tree with a root in one of the modules is
+/// one that module's build writes. Turns red if a manifest named by a module
+/// loses `committed = false`, if a module names a tree no manifest declares or
+/// whose root lies outside it, if a manifest gains a root in a module that does
+/// not name it, or if a `.gitignore` line for the roots goes.
+#[test]
+fn every_tree_a_kotlin_module_builds_is_a_build_output_of_it() {
+    let root = common::repository::root();
+    let manifests = trees(&root).expect("the tree manifests read");
+    let mut problems: Vec<String> = Vec::new();
+    let mut written: BTreeSet<String> = BTreeSet::new();
+    for module in KOTLIN_TREE_MODULES {
+        let inside = format!("{module}/");
+        for name in kotlin_module_trees(module) {
+            let Some(manifest) = manifests.iter().find(|manifest| manifest.tree.name == name)
+            else {
+                problems.push(format!(
+                    "{module} names the tree {name}, which tools/codegen/trees does not declare"
+                ));
+                continue;
+            };
+            let head = &manifest.tree;
+            if head.committed {
+                problems.push(format!(
+                    "the tree {name} is written by the build of {module} and does not say \
+                     `committed = false`"
+                ));
+            }
+            for tree_root in &head.roots {
+                if !tree_root.starts_with(&inside) {
+                    problems.push(format!(
+                        "the tree {name} has the root {tree_root}, outside {module}, whose build \
+                         writes it"
+                    ));
+                    continue;
+                }
+                let probe = format!("{}/AMachineSm.kt", tree_root.replace('*', "a_machine"));
+                let ignored = Command::new("git")
+                    .args(["check-ignore", "-q", "--no-index", probe.as_str()])
+                    .current_dir(&root)
+                    .status()
+                    .expect("run git check-ignore")
+                    .success();
+                if !ignored {
+                    problems.push(format!(
+                        "git does not ignore {probe}, so a file the build of {module} writes \
+                         could be committed"
+                    ));
+                }
+            }
+            written.insert(name);
+        }
+    }
+    for manifest in &manifests {
+        let head = &manifest.tree;
+        let in_a_module = head.roots.iter().any(|tree_root| {
+            KOTLIN_TREE_MODULES
+                .iter()
+                .any(|module| may_overlap(tree_root, module))
+        });
+        if in_a_module && !written.contains(&head.name) {
+            problems.push(format!(
+                "the tree {} has a root in a Kotlin module whose build writes its trees, and \
+                 no module names it in `extra[\"sceTrees\"]`",
+                head.name
+            ));
+        }
+    }
+    assert!(
+        written.len() >= 4,
+        "only {} tree(s) were read out of the build files of {KOTLIN_TREE_MODULES:?} — the \
+         reading is broken, not the modules",
+        written.len()
+    );
+    assert!(
+        problems.is_empty(),
+        "the Kotlin modules' trees are not the build outputs their builds write \
+         (docs/adr/0097, the amendment of 2026-12-17):\n  {}",
         problems.join("\n  ")
     );
 }

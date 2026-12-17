@@ -189,37 +189,11 @@ step_seam_conformance() {
 # rust-static-datamodel.toml) have no step: the build scripts of the crates
 # that compile them write them into OUT_DIR (ADR 0097, landing 1).
 
-# ── kotlin-tests: the committed trees of the Kotlin test modules ────────
-#
-# The W3C suite is a module of its own, backends/kotlin/w3c, which nothing else
-# writes into. The static datamodel's algorithms are packages under
-# com/sce/generated of backends/kotlin/tests, and its machines have their own
-# directory, com/sce/integration/static_datamodel, beside the integration stems.
-#
-# Every tree of the step is declared (ADR 0097): every document, flag and
-# package of them is in tools/codegen/trees/kotlin-w3c.toml,
-# kotlin-integration.toml and kotlin-static-datamodel.toml, and `materialize`
-# writes each as its actions produce it, removing a generated file no action
-# produces any more.
-step_kotlin_tests() {
-    require_codegen
-
-    stage "W3C, integration and static datamodel Kotlin trees"
-    "$CODEGEN" materialize kotlin-w3c --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize kotlin-integration --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize kotlin-static-datamodel --into "$REPO_ROOT" --replace
-}
-
-# ── kotlin-method-size: the module of the JVM method-size document ──────
-#
-# The document whose transition content, written as one method, passes the
-# 65,535 bytes of code one JVM method holds sits beside the long-text documents
-# for the same reason: the limit it reaches is the class file's. It lives in a
-# module of its own (backends/kotlin/method-size), so it is a step of its own.
-step_kotlin_method_size() {
-    stage "Method-size document Kotlin tree"
-    scripts/regen_jvm_method_size_kotlin.sh
-}
+# The Kotlin test trees (tools/codegen/trees/kotlin-w3c.toml,
+# kotlin-integration.toml, kotlin-static-datamodel.toml, kotlin-method-size.toml)
+# have no step: the build of each module that compiles one writes it into the
+# module's sources before it compiles (gradle/sce-generated-trees.gradle.kts,
+# ADR 0097, the amendment of 2026-12-17).
 
 # ── go-w3c / python-w3c: the gitignored W3C trees ──────────────────────
 #

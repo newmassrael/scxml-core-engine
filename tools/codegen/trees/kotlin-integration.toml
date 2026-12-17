@@ -8,14 +8,18 @@
 # its own. The tests that drive the machines, and the integration package's
 # package-info.kt, are written by hand.
 #
-# Regenerate with `scripts/materialize.sh kotlin-integration`. The w3c-kotlin
-# gate writes the same tree for each script-engine language it runs
+# Not committed: a build output of :sce-kotlin-tests, whose build writes the
+# tree into its sources before it compiles (gradle/sce-generated-trees.gradle.kts,
+# docs/adr/0097, the amendment of 2026-12-17); git ignores each stem's
+# directory. `scripts/materialize.sh kotlin-integration` writes the same tree.
+# The w3c-kotlin gate writes it for each script-engine language it runs
 # (`materialize kotlin-integration --script-engine <language>`).
 
 [tree]
 name = "kotlin-integration"
 roots = ["backends/kotlin/tests/src/main/kotlin/com/sce/integration/*"]
 except = ["backends/kotlin/tests/src/main/kotlin/com/sce/integration/static_datamodel"]
+committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
 # its name. A document whose transitions compile to a function writes it

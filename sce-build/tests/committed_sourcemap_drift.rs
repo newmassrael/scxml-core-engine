@@ -46,8 +46,6 @@ fn repo_root() -> PathBuf {
 
 /// Trees holding committed backend output.
 const COMMITTED_TREES: &[&str] = &[
-    "backends/kotlin/w3c/src/main/kotlin/com/sce/generated",
-    "backends/kotlin/tests/src/main/kotlin/com/sce/generated",
     "backends/go/tests/generated",
     "backends/python/tests/integration",
 ];
@@ -101,7 +99,13 @@ const MIN_SIDECARS: usize = 400;
 /// Trees the checkout does not commit whose sidecars this gate reads as
 /// their actions write them (docs/adr/0097): each tree, and the root under
 /// it the sidecars lie in.
-const MATERIALIZED_TREES: &[(&str, &str)] = &[("rust-w3c", "backends/rust/tests/src/generated")];
+const MATERIALIZED_TREES: &[(&str, &str)] = &[
+    ("rust-w3c", "backends/rust/tests/src/generated"),
+    (
+        "kotlin-w3c",
+        "backends/kotlin/w3c/src/main/kotlin/com/sce/generated",
+    ),
+];
 
 /// The sidecars of the trees: those git tracks under [`COMMITTED_TREES`],
 /// then those of [`MATERIALIZED_TREES`] as `sce-codegen materialize` writes

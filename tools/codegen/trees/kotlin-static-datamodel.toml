@@ -19,9 +19,13 @@
 # packages, `test<id>`, are a module of their own, backends/kotlin/w3c
 # (tools/codegen/trees/kotlin-w3c.toml).
 #
-# Regenerate with `scripts/materialize.sh kotlin-static-datamodel`. The
-# w3c-kotlin gate writes the same tree for each script-engine language it runs
-# (`materialize kotlin-static-datamodel --script-engine <language>`).
+# Not committed: a build output of :sce-kotlin-tests, whose build writes the
+# tree into its sources before it compiles (gradle/sce-generated-trees.gradle.kts,
+# docs/adr/0097, the amendment of 2026-12-17), and of :sce-kotlin-world, which
+# writes it into its build directory and compiles the machines it hosts; git
+# ignores both roots. `scripts/materialize.sh kotlin-static-datamodel` writes
+# the same tree. The w3c-kotlin gate writes it for each script-engine language
+# it runs (`materialize kotlin-static-datamodel --script-engine <language>`).
 
 [tree]
 name = "kotlin-static-datamodel"
@@ -29,6 +33,7 @@ roots = [
     "backends/kotlin/tests/src/main/kotlin/com/sce/integration/static_datamodel",
     "backends/kotlin/tests/src/main/kotlin/com/sce/generated/*",
 ]
+committed = false
 
 # Every statechart of the fixture directory declared under
 # datamodel="sce-static" that the Kotlin backend lowers. A refusal by name

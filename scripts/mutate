@@ -795,8 +795,11 @@ mutation_regen() { MUTATION_REGEN_CMDS+=("$*"); }
 #     `<OUT_DIR>/sce-trees/<path>` of every package of that build that holds
 #     it (`sce_build::action::build_script`). Each copy is edited, hashed,
 #     snapshotted and restored as one target;
-#   - any other runner reads a tree where `scripts/materialize.sh` and the
-#     lanes write it, at `<path>` in the checkout;
+#   - any other runner compiles a tree where its build or its lane writes it,
+#     at `<path>` in the checkout, so the round writes the tree there first
+#     (`sce-codegen materialize --replace`), as `scripts/materialize.sh` and
+#     the lanes do; the Gradle runner then keeps its build from writing over it
+#     (`mutation_gradle_invoke`);
 #   - `--check` builds nothing, so it materializes the tree into its scratch
 #     (`sce-codegen materialize`) and applies each case to that copy, which
 #     holds the bytes the build compiles because both come from the actions.
@@ -872,12 +875,23 @@ for line in sys.stdin:
                 copies+="${copies:+$'\n'}$out_dir/sce-trees/$path"
             done
         else
+            if [[ -z "${materialized[$tree]+set}" ]]; then
+                mutation_source_lib sce_codegen.sh
+                codegen="$(sce_codegen_require "$SCE_REPO_ROOT")" || return 1
+                if ! "$codegen" materialize "$tree" --into "$SCE_REPO_ROOT" --replace \
+                        >"$WORK/materialize.log" 2>&1; then
+                    red "sce-codegen materialize $tree failed, so $declared cannot be resolved:"
+                    tail -20 "$WORK/materialize.log" >&2
+                    return 1
+                fi
+                materialized[$tree]=1
+            fi
             [[ -f "$path" ]] && copies="$path"
         fi
         if [[ -z "$copies" ]]; then
             red "$declared names no file the round compiles: tree '$tree' places nothing at $path"
             red "(in a cargo round, no build script of the selector's build wrote it into"
-            red "its OUT_DIR; with --check, the tree's materialization does not hold it)"
+            red "its OUT_DIR; otherwise, the tree's materialization does not hold it)"
             return 1
         fi
         MUTATION_TREE_PATHS[$declared]="$copies"
@@ -3138,6 +3152,15 @@ MUTATION_GRADLE_INIT="$SCE_REPO_ROOT/scripts/lib/mutation-gradle-init.gradle"
 MUTATION_GRADLE_CLASSPATH_DIR="$WORK/gradle-classpath"
 MUTATION_GRADLE_REPORT_DIR="$WORK/gradle-reports"
 
+# Whether this round's first invocation has run. A module's build writes its
+# declared trees into its own sources (gradle/sce-generated-trees.gradle.kts,
+# docs/adr/0097, the amendment of 2026-12-17). The first invocation of a round
+# lets it, so the round starts from what this checkout's generator writes;
+# every later one holds the writes off (`-Psce.trees.materialize=false`), so a
+# case that edits a generated file, or a regeneration it declares, is compiled
+# as the case left it rather than written over by the build.
+MUTATION_GRADLE_TREES_WRITTEN=""
+
 # The project directory a Gradle selector names, and the arguments after it.
 mutation_gradle_project_dir() { printf '%s\n' "${MUTATION_RUNNER_ARGS[0]:-}"; }
 
@@ -3163,6 +3186,7 @@ mutation_gradle_invoke() {
         "-Dsce.mutation.artifacts=$MUTATION_GRADLE_CLASSPATH_DIR"
         "-Dsce.mutation.reports=$MUTATION_GRADLE_REPORT_DIR"
     )
+    [[ -z "$MUTATION_GRADLE_TREES_WRITTEN" ]] || props+=("-Psce.trees.materialize=false")
     local -a clock=()
     if [[ "$mode" == compile ]]; then
         props+=("-Dsce.mutation.compileOnly=true")
@@ -3207,6 +3231,7 @@ mutation_gradle_resolve() {
     # resolve takes of a compile failure.
     local rc=0
     mutation_gradle_invoke compile "$MUTATION_BUILD_LOG" || true
+    MUTATION_GRADLE_TREES_WRITTEN=1
     mutation_gradle_invoke run "$MUTATION_BUILD_LOG" || rc=$?
 
     MUTATION_ARTIFACTS=()
@@ -3619,9 +3644,10 @@ mutation_check_template_bridge() {
     # Go and pytest runners call `mutation_regenerate` from their own resolve,
     # and `swift`'s build runs the build tool plugin that writes the machines
     # of the one package that compiles generated ones (`mutation_swift_generator`).
-    # `cargo` and `gradle` do neither: both compile the COMMITTED generated
-    # tree, so a template mutation reaches their binaries only through a
-    # declared regeneration, or not at all.
+    # `cargo` and `gradle` are held to declare one. A Gradle round holds its
+    # modules' tree writes off after its first invocation
+    # (`MUTATION_GRADLE_TREES_WRITTEN`), so a template mutation reaches its
+    # binaries only through a declared regeneration, or not at all.
     case "$MUTATION_RUNNER" in
         cargo | gradle) ;;
         *) return 0 ;;

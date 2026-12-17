@@ -38,7 +38,7 @@
 
 mutation_gradle . :sce-kotlin-tests:test --tests 'com.sce.integration.AnEventKeepsTheNameItWasSentUnderTest'
 mutation_oracles backends/kotlin/tests/src/test/kotlin/com/sce/integration/AnEventKeepsTheNameItWasSentUnderTest.kt
-mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt backends/kotlin/tests/src/main/kotlin/com/sce/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listenerSm.kt
+mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listenerSm.kt
 
 mutation_case "no name is ever recorded as the one an event arrived under" <<'PY'
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -59,7 +59,7 @@ edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachine
 PY
 
 mutation_case "the generated binding reads the member's name before the arrival name" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listenerSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listenerSm.kt",
      "        val eventName = meta.name.ifEmpty { eventNameOf(event) ?: return }",
      "        val eventName = eventNameOf(event) ?: return")
 PY

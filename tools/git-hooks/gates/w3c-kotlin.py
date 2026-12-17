@@ -21,6 +21,20 @@
               # overlay, applied by each (it was the tests module's own
               # build file until the W3C suite became a module).
               "gradle/sce-kotlin-suite.gradle.kts",
+              # The generated trees the modules compile are written by
+              # their builds (docs/adr/0097, the amendment of 2026-12-17):
+              # the script that writes them, the manifests that declare
+              # them, and what the manifests generate from.
+              "gradle/sce-generated-trees.gradle.kts",
+              "gradle/sce-codegen.gradle.kts",
+              "tools/codegen/trees/kotlin-*.toml",
+              "resources/**", "integration_resources/**",
+              "tests/integration/**", "stdlib/**",
+              "sce-build/tests/fixtures/static_datamodel/**",
+              "sce-build/tests/fixtures/formal_properties/**",
+              "sce-build/tests/fixtures/test_profile/**",
+              "sce-build/tests/fixtures/ttcn3_export/**",
+              "examples/ai_loop/**",
               # The shared Lua the Lua engine copies in at build time, and
               # the shared tables its readers ask.
               "sce/include/scripting/*.lua", "tests/ecmascript/**",

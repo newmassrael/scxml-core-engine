@@ -9,13 +9,14 @@
 # datamodel on the JVM.
 #
 # This lane was CI-only until now, and the reason was mechanical rather than
-# principled: `generateScxml` regenerates the committed tree, and while the
-# header carried a wall-clock `generated-at` stamp, simply running the suite
-# rewrote all 449 committed Kotlin files. A developer could not run it without
+# principled: the build regenerated the committed tree, and while the header
+# carried a wall-clock `generated-at` stamp, simply running the suite rewrote
+# all 449 committed Kotlin files. A developer could not run it without
 # dirtying the tree, so nobody did, and the Kotlin backend's only check lived
 # in a lane that — until the same round that added this gate — could not
-# report a failure at all. The header carries no timestamp now, and the gate
-# still checks, at its end, that the run left the tree as it found it.
+# report a failure at all. The trees are not committed any more (docs/adr/0097,
+# the amendment of 2026-12-17): each suite module's build writes its own, and
+# the gate checks, at its end, that the run left them as it found them.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -59,6 +60,23 @@ suite_tasks() {
         printf '%s\n' "${suite%%=*}:$1"
         [ -z "${2:-}" ] || printf '%s\n' "$2"
     done
+}
+
+# ── The trees every row compiles ───────────────────────────────────
+#
+# The suites' machines are not committed (docs/adr/0097, the amendment of
+# 2026-12-17): each suite module's build writes its trees into its own sources
+# before it compiles (gradle/sce-generated-trees.gradle.kts), for the
+# generator's default language. They are written here first, by the same
+# tasks, so that what the checks below read in the modules (the machines a
+# language's overlay is compared with, the sources it must cover, the hash of
+# the tree) is what every row of the default language compiles, and the hash
+# at the end asks whether the rows' own writes reproduced it. A JVM of its own
+# (`--no-daemon`), so no daemon outside the rows' measured ones stays up.
+sce_gate_step "writing the Kotlin suites' trees into their modules (materializeSceTrees)"
+./gradlew --console=plain --no-daemon materializeSceTrees >"$LOG/materialize.log" 2>&1 || {
+    tail -n 40 "$LOG/materialize.log" >&2
+    sce_gate_fail "the Kotlin suites' trees could not be written into their modules (gradle/sce-generated-trees.gradle.kts) — the reason is above"
 }
 
 # What this gate can honestly claim about the timestamp pin is that THIS RUN
@@ -235,6 +253,11 @@ done < <(suite_dirs)
 
 # ── Which language the committed machines are emitted for ─────────
 #
+# "Committed" in this gate's names and messages is the tree the suite modules
+# hold, which their builds write in the generator's default language and which
+# was committed until docs/adr/0097's amendment of 2026-12-17; the names stay,
+# since the gate's tests and casefiles read them.
+#
 # Asked of the GENERATOR, never declared here. This backend emits for two
 # languages and the committed tree holds one of them; writing down which would
 # be a constant that is correct until the day it matters most — the day the
@@ -250,18 +273,18 @@ done < <(suite_dirs)
 # expression, and telling those apart by grep is a parse of Kotlin. The
 # manifest already answers the question exactly.
 #
-# The step from "the generator's default" to "what the committed tree holds"
-# is not assumed either: `generateScxml` regenerates that tree in place on
-# every row whose language is this one, and the tree-hash comparison at the
-# bottom of this gate fails if the result differs from what is committed. So
-# the committed tree IS the default-target output, checked on this run, not
-# claimed.
+# The step from "the generator's default" to "what the module's tree holds"
+# is not assumed either: the suites' builds write that tree in place on every
+# row whose language is this one, and the tree-hash comparison at the bottom
+# of this gate fails if the result differs from what was written before the
+# rows. So the tree the rows compile IS the default-target output, checked on
+# this run, not claimed.
 # The committed W3C machines: what `generate-w3c` writes, and so what the "did
 # the selection reach the templates" check below compares a generated tree
 # against.
 COMMITTED_MACHINES="backends/kotlin/w3c/src/main/kotlin/com/sce/generated"
 [ -d "$COMMITTED_MACHINES" ] \
-    || sce_gate_fail "$COMMITTED_MACHINES is missing — there are no committed Kotlin machines for the rows below to run or to compare a generated tree against."
+    || sce_gate_fail "$COMMITTED_MACHINES is missing — the W3C suite's tree was not written into its module above, so there are no Kotlin machines for the rows below to run or to compare a generated tree against."
 
 PROBE_DOC="resources/150/test150.scxml"
 [ -f "$PROBE_DOC" ] \
@@ -1065,15 +1088,15 @@ sce_gate_step "KotlinLowering census: frontend=$frontend_hits refused=$refused_h
 
 # A run that leaves the tree as it found it is the reason this gate can exist
 # locally at all, so it is checked rather than assumed: a run that rewrites the
-# tree it was handed means the committed tree is not what the generator
-# produces — stale, or generated nondeterministically — and the next gate
-# would be the one to discover it.
+# tree it was handed means two writes of the same trees by the same generator
+# differ — generated nondeterministically, or a row's own language written in
+# place — and the next gate would be the one to discover it.
 if [[ "$(kotlin_tree_hashes)" != "$TREE_BEFORE" ]]; then
     diff <(printf '%s\n' "$TREE_BEFORE") <(kotlin_tree_hashes) | sed -n '1,10p' >&2 || true
-    sce_gate_fail "the suite rewrote the Kotlin tree it was handed — the committed tree is not what the generator produces (regenerate it with scripts/regen_all_committed_trees.sh)"
+    sce_gate_fail "the suite rewrote the Kotlin tree it was handed — the suites' builds wrote other files than the same trees written before the rows (gradle/sce-generated-trees.gradle.kts)"
 fi
 
-sce_gate_step "committed tree unchanged after ${#KOTLIN_ENGINE_PAIRS[@]} engine/language pair(s)"
+sce_gate_step "the trees the rows compiled are unchanged after ${#KOTLIN_ENGINE_PAIRS[@]} engine/language pair(s)"
 
 # ── The compile daemon's headroom, measured by compiling with less ──
 #

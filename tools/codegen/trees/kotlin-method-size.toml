@@ -4,10 +4,16 @@
 # The JVM method-size document's Kotlin machine (ADR 0097): a document whose
 # transition content, written as one method, passes the 65,535 bytes of code
 # one JVM method holds, generated into the module of its own that compiles it.
+#
+# Not committed: a build output of :sce-kotlin-method-size, whose build writes
+# the tree into its sources before it compiles
+# (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of
+# 2026-12-17). Git ignores the directory.
 
 [tree]
 name = "kotlin-method-size"
 roots = ["backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize"]
+committed = false
 
 [[generation]]
 arguments = [

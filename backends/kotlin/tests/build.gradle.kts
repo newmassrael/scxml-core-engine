@@ -2,9 +2,11 @@
 // (`src/main/kotlin/com/sce/integration/`), the static datamodel's algorithms
 // and the test profile's machines generated under `com.sce.generated`, and the
 // tests that hold them to the scenarios, tables and specifications every
-// backend shares. The integration machines are a declared tree
-// (tools/codegen/trees/kotlin-integration.toml, ADR 0097), the static
-// datamodel's are written by its script, and both are committed.
+// backend shares. The integration machines and the static datamodel's are
+// declared trees (tools/codegen/trees/kotlin-integration.toml,
+// kotlin-static-datamodel.toml), which this module's build writes into its
+// sources before it compiles (gradle/sce-generated-trees.gradle.kts, docs/adr/0097,
+// the amendment of 2026-12-17): git ignores them, and nothing commits a copy.
 //
 // The W3C conformance machines left this module on 2026-11-07 for
 // `:sce-kotlin-w3c` (backends/kotlin/w3c/build.gradle.kts says why), and the
@@ -53,6 +55,9 @@ dependencies {
     // thing that reads what the language is supposed to answer.
     testImplementation(libs.kotlinx.serialization.json)
 }
+
+extra["sceTrees"] = listOf("kotlin-integration", "kotlin-static-datamodel")
+apply(from = rootProject.file("gradle/sce-generated-trees.gradle.kts"))
 
 // How a row replaces these machines with the other language's, and how the
 // suite's tests run: shared with `:sce-kotlin-w3c`.

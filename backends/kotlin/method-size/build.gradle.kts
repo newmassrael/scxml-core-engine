@@ -40,6 +40,14 @@ plugins {
 group = "com.sce"
 version = "1.0.0"
 
+// The machine is the tree kotlin-method-size
+// (tools/codegen/trees/kotlin-method-size.toml), which this module's build writes
+// into its sources before it compiles (gradle/sce-generated-trees.gradle.kts,
+// docs/adr/0097, the amendment of 2026-12-17): git ignores it, and nothing commits
+// a copy.
+extra["sceTrees"] = listOf("kotlin-method-size")
+apply(from = rootProject.file("gradle/sce-generated-trees.gradle.kts"))
+
 dependencies {
     // The machine compiles against what the runtime exports and nothing more,
     // as a project outside this repository that depends on the runtime alone.

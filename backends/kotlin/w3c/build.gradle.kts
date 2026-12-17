@@ -1,7 +1,8 @@
 // The W3C SCXML conformance suite in Kotlin: one machine per registered W3C
 // document (`src/main/kotlin/com/sce/generated/test<N>/`) and its JUnit class
 // (`src/test/kotlin/com/sce/w3c/Test<N>.kt`), both written by
-// `sce-codegen generate-w3c -l kotlin` and committed.
+// `sce-codegen generate-w3c -l kotlin` when this module builds, and not
+// committed.
 //
 // ── Why this is a module of its own ────────────────────────────────
 //
@@ -62,73 +63,17 @@ dependencies {
     testImplementation(libs.junit.jupiter)
 }
 
-// ---------------------------------------------------------------------------
-// SCXML Code Generation (CMake parity)
-//
-// Uses sce-codegen (Rust binary) to generate:
-//   - src/main/kotlin/com/sce/generated/testXXX/  (state machine code)
-//   - src/test/kotlin/com/sce/w3c/TestXXX.kt      (JUnit5 test classes)
-//
-// Build sce-codegen: cargo build --bin sce-codegen --features cli -p sce-build
-// Incremental: only runs when SCXML files, templates, or test registry change.
-// Generated files are kept in git so builds work without sce-codegen.
-// ---------------------------------------------------------------------------
-
-// Configuration-cache-safe codegen binary resolution.  The search order —
-// and the fact that this build names no profile — lives in
-// gradle/sce-codegen.gradle.kts; the value it hands back is a plain string
-// evaluated eagerly, so no Gradle script object leaks into task state.
-apply(from = rootProject.file("gradle/sce-codegen.gradle.kts"))
+// The two generated directories are the tree kotlin-w3c
+// (tools/codegen/trees/kotlin-w3c.toml), which this module's build writes before
+// it compiles (gradle/sce-generated-trees.gradle.kts, docs/adr/0097): git
+// ignores them, and nothing commits a copy.
+extra["sceTrees"] = listOf("kotlin-w3c")
+apply(from = rootProject.file("gradle/sce-generated-trees.gradle.kts"))
 val rootDir: String = rootProject.projectDir.absolutePath
-val sceCodegenAbsoluteOrNull: String? by rootProject.extra
-val sceCodegenBinary: String? = sceCodegenAbsoluteOrNull
-val hasCodegen: Boolean = sceCodegenBinary != null
 
 // How a row replaces these machines with the other language's, and how the
 // suite's tests run: shared with `:sce-kotlin-tests`.
 apply(from = rootProject.file("gradle/sce-kotlin-suite.gradle.kts"))
-val generatedOverlay: String? = providers.gradleProperty("sce.generated.overlay").orNull
-
-val generateScxml by tasks.registering(Exec::class) {
-    group = "code generation"
-    description = "Generate Kotlin state machines and test classes from W3C SCXML tests"
-
-    // An overlay run compiles machines the caller generated, so regenerating
-    // the committed ones would be work whose output nothing reads.
-    enabled = hasCodegen && generatedOverlay == null
-    // The committed machines are regenerated in place, so the generator must
-    // be the one these sources build — never an older binary that happens to
-    // be lying around (gradle/sce-codegen.gradle.kts states the measurement).
-    dependsOn(":verifySceCodegen")
-
-    workingDir = File(rootDir)
-    commandLine(sceCodegenBinary ?: "sce-codegen", "generate-w3c", "-l", "kotlin")
-
-    // Inputs: SCXML sources + codegen infrastructure + test registry
-    inputs.dir(File(rootDir, "resources"))
-        .withPropertyName("scxmlResources")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(File(rootDir, "tools/codegen/templates"))
-        .withPropertyName("codegenTemplates")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(File(rootDir, "tests/CMakeLists.txt"))
-        .withPropertyName("testRegistry")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-
-    // Outputs: what `generate-w3c` writes, and since this module holds nothing
-    // else, all of its sources.
-    outputs.dir("src/main/kotlin/com/sce/generated")
-        .withPropertyName("generatedSources")
-    outputs.dir("src/test/kotlin/com/sce/w3c")
-        .withPropertyName("generatedTests")
-
-    // Skip if sce-codegen is not available (use existing generated files)
-    isIgnoreExitValue = false
-}
-
-tasks.named("compileKotlin") {
-    dependsOn(generateScxml)
-}
 
 // `ARunIsABehaviourOfItsModelTest` reads the recorded runs of this lane at RUN
 // time, by a path relative to the repository root (the suite's `workingDir`),

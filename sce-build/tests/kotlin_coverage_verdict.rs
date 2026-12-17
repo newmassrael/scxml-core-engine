@@ -48,6 +48,8 @@
 //! crashing verdict as a working one — which is the same defect, in the
 //! exit-status alphabet, as reading a quiet zero as an answer.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -828,9 +830,17 @@ fn the_derivation_refuses_a_tree_it_could_not_read() {
 #[test]
 fn the_derivation_names_the_two_classes_the_gates_header_calls_actionable() {
     // The gate's own form: both suites' test sources, and the harness read
-    // for its supertypes only.
+    // for its supertypes only. The W3C suite's generated classes are written
+    // into its sources when the module builds, before the gate derives
+    // (docs/adr/0097, the amendment of 2026-12-17); here they are read as the
+    // tree's actions write them, beside the classes written by hand.
     let suites = [
         repo_root().join("backends/kotlin/w3c/src/test/kotlin"),
+        common::materialized::file(
+            env!("CARGO_BIN_EXE_sce-codegen"),
+            "kotlin-w3c",
+            "backends/kotlin/w3c/src/test/kotlin/com/sce/w3c",
+        ),
         repo_root().join("backends/kotlin/tests/src/test/kotlin"),
     ];
     let harness = repo_root().join("backends/kotlin/test-harness/src/main/kotlin");

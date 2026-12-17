@@ -197,12 +197,21 @@ local.properties
 .kotlin/
 
 # Go W3C test code regenerates at test time via sce-codegen and is
-# deliberately not tracked. The Kotlin counterpart is tracked (see
-# backends/kotlin/w3c/build.gradle.kts: "Generated files are kept in
-# git so builds work without sce-codegen") so it is intentionally
-# absent from this ignore list. Drift against the templates is caught
-# by running `sce-codegen generate-w3c` and inspecting `git status`.
+# deliberately not tracked.
 backends/go/tests/generated/
+
+# The Kotlin test trees (`kotlin-w3c`, `kotlin-integration`,
+# `kotlin-static-datamodel`, `kotlin-method-size`, `committed = false`) are
+# build outputs of the modules that compile them: each module's build writes
+# its trees into its own sources before it compiles
+# (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of
+# 2026-12-17). The directories are wholly generated; the one file written by
+# hand beside them, `com/sce/integration/package-info.kt`, stays tracked.
+backends/kotlin/w3c/src/main/kotlin/com/sce/generated/
+backends/kotlin/w3c/src/test/kotlin/com/sce/w3c/
+backends/kotlin/tests/src/main/kotlin/com/sce/generated/
+backends/kotlin/tests/src/main/kotlin/com/sce/integration/*/
+backends/kotlin/method-size/src/main/kotlin/com/sce/methodsize/
 
 # The Rust test trees (`rust-w3c`, `rust-integration`, `rust-static-datamodel`,
 # `committed = false`) are build outputs of the crates that compile them, written

@@ -33,7 +33,11 @@ mutation_oracles backends/kotlin/tests/src/test/kotlin/com/sce/integration/AChil
 mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt
 mutation_targets backends/kotlin/rhino/src/main/kotlin/com/sce/scripting/RhinoScriptEngine.kt
 mutation_targets tools/codegen/templates/kotlin/scriptengine_helpers.kt.jinja2
-mutation_targets_glob 'backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/*Sm.kt'
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_dataSm.kt
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data__sce_synth_invoke__by_namelistSm.kt
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data__sce_synth_invoke__by_paramSm.kt
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data__sce_synth_invoke__first_macrostepSm.kt
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data__sce_synth_invoke__late_boundSm.kt
 mutation_regen scripts/materialize.sh kotlin-integration
 
 # ── The <data>'s own value is evaluated after the handed one ────────

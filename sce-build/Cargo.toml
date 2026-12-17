@@ -479,6 +479,18 @@ name = "committed_sourcemap_drift"
 path = "tests/committed_sourcemap_drift.rs"
 required-features = ["cli"]
 
+# Both read a Kotlin tree the module builds write (docs/adr/0097) as
+# `sce-codegen materialize` writes it.
+[[test]]
+name = "kotlin_coverage_verdict"
+path = "tests/kotlin_coverage_verdict.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "the_kotlin_runtime_exports_what_generated_kotlin_names"
+path = "tests/the_kotlin_runtime_exports_what_generated_kotlin_names.rs"
+required-features = ["cli"]
+
 # End-to-end contract test for `sce-codegen check`. Drives the real
 # binary because the two claims under test — that `check` reaches the
 # same verdict as `generate`, and that it writes nothing — are process

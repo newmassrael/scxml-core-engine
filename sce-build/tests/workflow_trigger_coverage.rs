@@ -3204,14 +3204,16 @@ fn debug_only_codegen_builds_drop_the_stale_release_binary() {
     );
 }
 
-/// The floor under the committed-artefact population, so a probe that
+/// The tree the committed-artefact population cannot lose, so a probe that
 /// stops finding artefacts fails instead of certifying an empty sweep.
 ///
-/// Measured 2026-08-30: 1303 tracked files carry a §synth-6.2.6 drift
-/// header. The floor sits below that rather than at it — trees do get
-/// retired, and this number exists to catch a BROKEN probe, not to pin a
-/// corpus size some other gate owns.
-const MIN_COMMITTED_ARTEFACTS: usize = 1000;
+/// Measured 2026-08-30: 1303 tracked files carried a §synth-6.2.6 drift
+/// header, and a floor of 1000 stood under them. The trees became build
+/// outputs one by one (docs/adr/0097), so a count only says how many are
+/// still committed; the Rust runtime's engine tree stays committed, because
+/// the generator is compiled from it, and a probe that finds none of its
+/// files is a BROKEN probe.
+const BOOTSTRAP_TREE: &str = "backends/rust/runtime/generated/";
 
 /// Whether a tracked file is a committed §synth-6.2.6 artefact.
 ///
@@ -3389,11 +3391,11 @@ fn the_regen_lane_is_started_by_every_artefact_it_reproduces() {
     // A sweep that found nothing would pass every assertion below while
     // measuring nothing at all.
     assert!(
-        artefacts.len() >= MIN_COMMITTED_ARTEFACTS,
-        "found only {} tracked file(s) carrying a §synth-6.2.6 drift \
-         header; expected at least {MIN_COMMITTED_ARTEFACTS}. Either the \
-         committed trees are gone or this probe stopped recognising them \
-         — and a probe that matches nothing certifies nothing.",
+        artefacts.iter().any(|a| a.starts_with(BOOTSTRAP_TREE)),
+        "found {} tracked file(s) carrying a §synth-6.2.6 drift header, and \
+         none of them under {BOOTSTRAP_TREE}, which stays committed. This \
+         probe stopped recognising them — and a probe that matches nothing \
+         certifies nothing.",
         artefacts.len(),
     );
 

@@ -21,60 +21,61 @@
 # document does not write, told whole, over each queue and each wait, tells them
 # apart.
 #
-# The machine under test is the committed generated one, so the casefile edits it
-# the way the template would have emitted it.
+# The machine under test is the generated one, as the module's build writes it
+# (the tree kotlin-integration, docs/adr/0097), so the casefile names it by its
+# tree and edits it the way the template would have emitted it.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_gradle . :sce-kotlin-tests:test --tests 'com.sce.integration.AComputedEventNameIsMatchedLikeAnyOtherTest'
 mutation_oracles backends/kotlin/tests/src/test/kotlin/com/sce/integration/AComputedEventNameIsMatchedLikeAnyOtherTest.kt
-mutation_targets backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt
+mutation_targets kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt
 
 mutation_case "an external computed name is looked up in the exact table again" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "            val sendEvent = resolveArrivingEvent(sendEventName)\n            // W3C SCXML 6.2: send to this session's external queue\n",
      "            val sendEvent = resolveEventByName(sendEventName)\n            // W3C SCXML 6.2: send to this session's external queue\n")
 PY
 
 mutation_case "a delayed external computed name is looked up in the exact table again" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "            val sendEvent = resolveArrivingEvent(sendEventName)\n            // W3C SCXML 6.2: Delayed send\n",
      "            val sendEvent = resolveEventByName(sendEventName)\n            // W3C SCXML 6.2: Delayed send\n")
 PY
 
 mutation_case "an internal computed name is looked up in the exact table again" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "            val sendEvent = resolveArrivingEvent(sendEventName)\n            // W3C SCXML 5.10: an internal send carries `_event.data` just as an\n            // external one does.\n            if (sendEvent != null) raiseInternal(",
      "            val sendEvent = resolveEventByName(sendEventName)\n            // W3C SCXML 5.10: an internal send carries `_event.data` just as an\n            // external one does.\n            if (sendEvent != null) raiseInternal(")
 PY
 
 mutation_case "a delayed internal computed name is looked up in the exact table again" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "            val sendEvent = resolveArrivingEvent(sendEventName)\n            // W3C SCXML 5.10: an internal send carries `_event.data` just as an\n            // external one does.\n            // W3C SCXML 6.2.4: a delay postpones",
      "            val sendEvent = resolveEventByName(sendEventName)\n            // W3C SCXML 5.10: an internal send carries `_event.data` just as an\n            // external one does.\n            // W3C SCXML 6.2.4: a delay postpones")
 PY
 
 mutation_case "an immediate external send does not carry the name it was sent under" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "if (sendEvent != null) send(sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_0\", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
      "if (sendEvent != null) send(sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_0\", data = sendData))")
 PY
 
 mutation_case "a delayed external send waits without the name it was sent under" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "if (sendEvent != null) scheduleSend(\"__send_1\", 20000L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
      "if (sendEvent != null) scheduleSend(\"__send_1\", 20000L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData))")
 PY
 
 mutation_case "an immediate internal send does not carry the name it was sent under" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "if (sendEvent != null) raiseInternal(sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
      "if (sendEvent != null) raiseInternal(sendEvent, EventMetadata.internal(sendData))")
 PY
 
 mutation_case "a delayed internal send waits without the name it was sent under" <<'PY'
-edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
+edit("kotlin-integration:backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
      "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20000L, sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
      "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20000L, sendEvent, EventMetadata.internal(sendData))")
 PY
