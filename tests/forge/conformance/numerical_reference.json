@@ -53598,6 +53598,40 @@
         {"source": {"header": 131, "extensions": {"ext_three": null, "ext_one": null, "ext_two": null, "forwarded": [{"header": 5, "value": 5}]}, "trailer": 9}, "admission": {"document": {"refused": null, "shown": {"extensions": []}, "kept": {"extensions": {"ext_three": null, "ext_one": null, "ext_two": null}}}}, "encoded": [131, 5, 5, 9], "note": "no place, an entry forwarded"},
         {"source": {"header": 3, "extensions": null, "trailer": 9}, "admission": {"document": {"refused": null, "shown": {"extensions": []}, "kept": {"extensions": {"ext_three": null, "ext_one": null, "ext_two": null}}}}, "encoded": [3, 9], "note": "nothing placed or forwarded: no chain, and the header's Z clear"}
       ]
+    },
+    "codec_value_constraints": {
+      "fixture": "CodecValueConstraints",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the values a frame holds, narrowed by the document (docs/adr/0100 \u00a76): a range on a carrier, on a number of bits and on a VLE, either end left out, and two byte strings that hold a byte other than zero. The encode refuses a value that breaks a rule before its first byte, and the decode a frame that holds one where it reads the element.",
+      "sources": [
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}, "encoded": [1, 0, 1, 0, 1, 1, 1, 0, 0, 1], "note": "the least end of each range, and a byte string whose last byte alone is not zero"},
+        {"source": {"header": 127, "port": 65520, "level": 100, "count": 4294967295, "key": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128], "token": [255]}, "encoded": [127, 255, 240, 100, 16, 255, 255, 255, 255, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 255], "note": "the most end of each range, and a key of sixteen bytes whose last alone is not zero"},
+        {"source": {"header": 37, "port": 4660, "level": 50, "count": 300, "key": [0, 7], "token": [9, 0]}, "encoded": [37, 18, 52, 50, 2, 172, 2, 0, 7, 9, 0], "note": "a value inside each range, the count in two bytes of its VLE"}
+      ],
+      "refused": [
+        {"source": {"header": 0, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "header 0, below the least end 1: kind and prio both zero"},
+        {"source": {"header": 128, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "header 0x80, one past the most end 0x7F: the bit no flag holds set"},
+        {"source": {"header": 1, "port": 0, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "port 0, below the least end 1"},
+        {"source": {"header": 1, "port": 65521, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "port 0xFFF1, one past the most end 0xFFF0"},
+        {"source": {"header": 1, "port": 1, "level": 101, "count": 1, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "level 101, one past a range with no least end"},
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 0, "key": [1], "token": [0, 0, 1]}, "error": "value-out-of-range", "note": "count 0, below a range with no most end"},
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 1, "key": [0, 0, 0], "token": [0, 0, 1]}, "error": "bytes-all-zero", "note": "a key of three zeros"},
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 1, "key": [], "token": [0, 0, 1]}, "error": "bytes-all-zero", "note": "an empty key"},
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0]}, "error": "bytes-all-zero", "note": "a token of one zero"},
+        {"source": {"header": 1, "port": 1, "level": 0, "count": 1, "key": [1], "token": []}, "error": "bytes-all-zero", "note": "an empty token"}
+      ],
+      "rejects": [
+        {"why": "header reads 0, below the least end 1", "encoded": [0, 0, 1, 0, 1, 1, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "header reads 0x80, one past the most end 0x7F", "encoded": [128, 0, 1, 0, 1, 1, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "port reads 0, below the least end 1", "encoded": [1, 0, 0, 0, 1, 1, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "port reads 0xFFF1, one past the most end 0xFFF0", "encoded": [1, 255, 241, 0, 1, 1, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "level reads 101, one past a range with no least end", "encoded": [1, 0, 1, 101, 1, 1, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "count reads 0, below a range with no most end", "encoded": [1, 0, 1, 0, 1, 0, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "count reads 0 in two bytes of its VLE, held by its value", "encoded": [1, 0, 1, 0, 1, 128, 0, 1, 0, 0, 1], "error": "value-out-of-range"},
+        {"why": "key reads one byte, a zero", "encoded": [1, 0, 1, 0, 1, 1, 0, 0, 0, 1], "error": "bytes-all-zero"},
+        {"why": "key_len reads 0, so the key is empty", "encoded": [1, 0, 1, 0, 0, 1, 0, 0, 1], "error": "bytes-all-zero"},
+        {"why": "token reads three zeros to the end of the frame", "encoded": [1, 0, 1, 0, 1, 1, 1, 0, 0, 0], "error": "bytes-all-zero"},
+        {"why": "the frame ends after the key, so the token is empty", "encoded": [1, 0, 1, 0, 1, 1, 1], "error": "bytes-all-zero"}
+      ]
     }
   },
   "string_lookups": {

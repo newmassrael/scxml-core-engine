@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §6): the values a frame holds,
+     narrowed by the document. Every frame holds a header of 1 to 0x7F, a port
+     of 1 to 0xFFF0, a level of at most 100, a count of at least 1, and a key
+     and a token that each hold a byte other than zero. The encode refuses a
+     value that breaks a rule before its first byte (value-out-of-range,
+     bytes-all-zero), and the decode refuses a frame that holds one where it
+     reads the element.
+
+     Wire shape:
+       header   uint8 carrier: kind bits 0..3, prio bits 4..6; 1..0x7F
+       port     uint16, most significant byte first; 1..0xFFF0
+       level    uint8; ..100
+       key_len  uint8, the length of key
+       count    VLE u32; 1..
+       key      key_len bytes, at most 16, not all zero
+       token    the bytes to the end of the frame, at most 8, not all zero -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_value_constraints">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:range="1..0x7F">
+      <sce:flag name="kind" bit="0" width="4"/>
+      <sce:flag name="prio" bit="4" width="3"/>
+    </sce:flags>
+    <sce:field id="port" sce:type="uint16" sce:byte="1" sce:bit-size="16" sce:range="1..0xFFF0"/>
+    <sce:field id="level" sce:type="uint8" sce:byte="3" sce:bit-size="8" sce:range="..100"/>
+    <sce:field id="key_len" sce:type="uint8" sce:byte="4" sce:bit-size="8"/>
+    <sce:field id="count" sce:type="uint32" sce:byte="5" sce:bit-size="vle" sce:range="1.."/>
+    <sce:field id="key" sce:type="bytes" sce:byte="6" sce:bit-size="length-ref"
+               sce:length-field="key_len" sce:max-size="16" sce:nonzero="true"/>
+    <sce:field id="token" sce:type="bytes" sce:byte="7" sce:bit-size="tail"
+               sce:max-size="8" sce:nonzero="true"/>
+  </datamodel>
+</scxml>

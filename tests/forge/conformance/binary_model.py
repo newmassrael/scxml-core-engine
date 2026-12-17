@@ -186,6 +186,17 @@ What the model reads so far, and refuses by name past it:
   derives takes none and no gate reads a fixed flag, so a document that says
   either is refused ([`Refused`]); a fixed field under a gate and a fixed flag
   an import is bound to are not read yet;
+* a value constraint (docs/adr/0100 §6): `sce:range="min..max"` on an unsigned
+  field or carrier, a number of bits, a VLE or a QUIC integer, each end
+  inclusive and either left out, states the values a frame holds in it, and
+  `sce:nonzero="true"` on a byte string (`length-ref`, `tail`) states that it
+  holds a byte other than zero. The encode refuses a value that breaks either
+  before its first byte ([`EncodeRefused`], `value-out-of-range`,
+  `bytes-all-zero`), and the decode refuses a frame that holds one where it
+  reads the element ([`DecodeRefused`]). A range beside a fixed value, on an
+  element something else derives or on a carrier a flag of which something
+  else derives, an end outside what the element holds, and a range of every
+  value it holds are refused ([`Refused`]);
 * a gate the encode cannot derive a flag from: no group (R4c, R6) but a
   check (`codec_roles::source_checks`). It is a disjunction of the codec's own
   flags one of whose flags another gate reads, a disjunction that reads a flag
@@ -262,6 +273,8 @@ READ_ATTRIBUTES = {
         f"{SCE}max-size",
         f"{SCE}dma-burst-align",
         f"{SCE}fixed",
+        f"{SCE}range",
+        f"{SCE}nonzero",
     },
     "embed": {"id", "type", f"{SCE}byte", f"{SCE}present-if", f"{SCE}length-from"},
     "repeat": {"id", "type", f"{SCE}byte", "count", "until-eof", "max-count", f"{SCE}present-if"},
@@ -338,7 +351,18 @@ LENGTH_OUT_OF_RANGE = "length-out-of-range"
 PRESENT_IF_MISMATCH = "present-if-mismatch"
 INCONSISTENT_SOURCE = "inconsistent-source"
 VLE_WIDTH_OVERFLOW = "vle-width-overflow"
-REFUSALS = (LENGTH_OUT_OF_RANGE, PRESENT_IF_MISMATCH, INCONSISTENT_SOURCE, VLE_WIDTH_OVERFLOW)
+#: The refusals of a value constraint (docs/adr/0100 §6): the encode answers a
+#: value that breaks the rule with one, and the decode a frame that holds it.
+VALUE_OUT_OF_RANGE = "value-out-of-range"
+BYTES_ALL_ZERO = "bytes-all-zero"
+REFUSALS = (
+    LENGTH_OUT_OF_RANGE,
+    PRESENT_IF_MISMATCH,
+    INCONSISTENT_SOURCE,
+    VLE_WIDTH_OVERFLOW,
+    VALUE_OUT_OF_RANGE,
+    BYTES_ALL_ZERO,
+)
 
 #: The bits a QUIC variable-length integer holds (RFC 9000 §16): its first
 #: byte's two highest name its length, so eight bytes hold 62.
@@ -364,9 +388,10 @@ class EncodeRefused(Exception):
 
 #: The refusals a decode answers a frame with that the model names, as a reject
 #: vector names them (`error`): an element the document fixes holds another
-#: value (docs/adr/0100 §3, §8).
+#: value (docs/adr/0100 §3, §8), and an element breaks a rule the document
+#: states of its value (§6).
 FIXED_VALUE_MISMATCH = "fixed-value-mismatch"
-DECODE_REFUSALS = (FIXED_VALUE_MISMATCH,)
+DECODE_REFUSALS = (FIXED_VALUE_MISMATCH, VALUE_OUT_OF_RANGE, BYTES_ALL_ZERO)
 
 
 class DecodeRefused(Exception):
@@ -382,6 +407,25 @@ class DecodeRefused(Exception):
         assert kind in DECODE_REFUSALS, kind
         super().__init__(f"{kind}: {why}")
         self.kind = kind
+
+
+@dataclass(frozen=True)
+class Range:
+    """The values `sce:range` states a frame holds in a number (docs/adr/0100
+    §6): each end inclusive, `None` for an end left out."""
+
+    least: int | None
+    most: int | None
+
+    def admits(self, value: int) -> bool:
+        """Whether `value` lies within the range."""
+        return ((self.least is None or value >= self.least)
+                and (self.most is None or value <= self.most))
+
+    def __str__(self) -> str:
+        least = "" if self.least is None else f"{self.least:#x}"
+        most = "" if self.most is None else f"{self.most:#x}"
+        return f"{least}..{most}"
 
 
 @dataclass
@@ -650,6 +694,12 @@ class Field:
     #: enum; `None` where the document fixes none. No value states such a
     #: field ([`Codec.presented`]).
     fixed_to: int | None = None
+    #: The values a frame holds in the number (`sce:range`, docs/adr/0100 §6);
+    #: `None` where the document narrows none.
+    range: Range | None = None
+    #: Whether the byte string holds a byte other than zero (`sce:nonzero`,
+    #: docs/adr/0100 §6).
+    nonzero: bool = False
 
     def law(self) -> list[str]:
         """The inputs of this list's entries its law runs over (docs/adr/0065
@@ -1251,12 +1301,51 @@ class Codec:
                 raise Refused(f"{self.name}: `{f.id}` ends on "
                               f"`{f.end_flag[0]}.{f.end_flag[1]}`, which its entry fixes")
 
+    def check_value_rules(self) -> None:
+        """Refuse what the page refuses of a value constraint (docs/adr/0100
+        §6, `codec/constraint-on-derived-element`): a range on an element
+        another declaration derives, a measure or the tag of the variant, or on
+        a carrier a flag of which another declaration derives, a measure, the
+        tag of the variant or of a body, a gate's flag, a bound input's; and a
+        range on the carrier of the flag a chain's entries end on, which the
+        chain derives in each."""
+        variant = self.variant()
+        # A peeked byte is the arm's own and no element of this codec.
+        tag_ref = variant.tag_ref if variant is not None and variant.peek is None else None
+        derived = set(self.dispatched()) | set(self.decided())
+        bound = {source for f in self.fields for source in f.binds.values()}
+        if variant is not None:
+            for a in [*variant.arms, variant.default_arm]:
+                if a is None:
+                    continue
+                bound |= set(a.binds.values())
+                if a.dispatch is not None:
+                    carrier, _, name = a.dispatch.partition(".")
+                    derived.add((carrier, name))
+        for f in self.fields:
+            if f.end_flag is not None and f.child.field(f.end_flag[0]).range is not None:
+                raise Refused(f"{self.name}: `{f.id}` ends on "
+                              f"`{f.end_flag[0]}.{f.end_flag[1]}`, whose carrier its entry "
+                              "narrows")
+            if f.range is None:
+                continue
+            if f.id in self.measured() or tag_ref == f.id:
+                raise Refused(f"{self.name}: `{f.id}` states sce:range, and a measure or the "
+                              "tag of the variant is derived")
+            for flag in f.flags:
+                name = f"{f.id}.{flag.name}"
+                if (name in self.measured() or tag_ref == name or (f.id, flag.name) in derived
+                        or name in bound):
+                    raise Refused(f"{self.name}: `{f.id}` states sce:range, and its flag "
+                                  f"`{flag.name}` is derived")
+
     def check(self) -> None:
         """Refuse what the model does not read among the relations of fields,
         and what the page refuses of where their bits lie and of what a fixed
-        value is stated on."""
+        value or a value constraint is stated on."""
         self.check_bits()
         self.check_fixed()
+        self.check_value_rules()
         for (carrier, name), decided in self.decided().items():
             if carrier and self.flag(carrier, name).width != 1:
                 raise Unread(f"{self.name}: a gate on the {name} flag, wider than one bit")
@@ -1476,6 +1565,54 @@ def fixed_number(stem: str, what: str, text: str, bits: int) -> int:
     if not 0 <= value < 1 << bits:
         raise Refused(f"{stem}: {what} is fixed to {value:#x}, past its {bits} bits")
     return value
+
+
+#: An end of a range as the page writes it: a decimal, `0x` hex or `0b` binary
+#: number, signed or not.
+RANGE_END = re.compile(r"-?(0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)")
+
+
+def read_range(stem: str, what: str, text: str, bits: int) -> Range:
+    """The values `sce:range` states for `what`, a number of `bits` unsigned
+    bits (docs/adr/0100 §6): `min..max`, either end left out, each one a
+    number of [`RANGE_END`]'s form that the element holds; the least end not
+    past the most, and the two not every value the element holds, which
+    states nothing."""
+    least_text, dots, most_text = text.strip().partition("..")
+    if not dots:
+        raise Refused(f"{stem}: {what} states the range {text!r}, no `min..max`")
+    most_held = (1 << bits) - 1
+
+    def end(written: str) -> int | None:
+        written = written.strip()
+        if not written:
+            return None
+        if RANGE_END.fullmatch(written) is None:
+            raise Refused(f"{stem}: {what} states the range {text!r}, whose end {written!r} is "
+                          "no number")
+        value = int(written, 0)
+        if not 0 <= value <= most_held:
+            raise Refused(f"{stem}: {what} states the range {text!r}, whose end {written} is "
+                          f"outside the {bits} bits it holds")
+        return value
+
+    least, most = end(least_text), end(most_text)
+    if least is not None and most is not None and least > most:
+        raise Refused(f"{stem}: {what} states the range {text!r}, its least end past its most")
+    if least in (None, 0) and most in (None, most_held):
+        raise Refused(f"{stem}: {what} states the range {text!r}, every value it holds")
+    return Range(least, most)
+
+
+def read_nonzero(stem: str, what: str, text: str | None) -> bool:
+    """Whether `sce:nonzero` states that `what` holds a byte other than zero
+    (docs/adr/0100 §6): a boolean of XML Schema, absent for false."""
+    if text is None:
+        return False
+    written = text.strip()
+    if written not in ("true", "1", "false", "0"):
+        raise Refused(f"{stem}: {what} states sce:nonzero={text!r}, no boolean")
+    return written in ("true", "1")
 
 
 def read_flags(stem: str, what: str, node, peeked: bool = False) -> list[Flag]:
@@ -2012,6 +2149,19 @@ def read_document(path: Path) -> Codec:
             if enum is not None and fixed_to not in enum.variants.values():
                 raise Refused(f"{stem}: `{id}` is fixed to {fixed_to}, which no variant of "
                               f"{enum.name} declares")
+        value_range = None
+        if node.get(f"{SCE}range") is not None:
+            # docs/adr/0100 §6: a number the field or the carrier holds itself,
+            # never one the document fixes, whole or in a flag.
+            if enum is not None or sce_type in SEQUENCE:
+                raise Refused(f"{stem}: `{id}` states sce:range, and is no integer")
+            if fixed_to is not None or any(flag.fixed_to is not None for flag in flags):
+                raise Refused(f"{stem}: `{id}` states sce:range beside a fixed value")
+            held = min(bits, QUIC_VARINT_BITS) if size == "quic" else bits
+            value_range = read_range(stem, f"`{id}`", node.get(f"{SCE}range"), held)
+        nonzero = read_nonzero(stem, f"`{id}`", node.get(f"{SCE}nonzero"))
+        if nonzero and sce_type != "bytes":
+            raise Refused(f"{stem}: `{id}` states sce:nonzero, and is no byte string")
         length_field = node.get(f"{SCE}length-field")
         if (size == "length-ref") != (length_field is not None):
             raise Unread(f"{stem}: `{id}` pairs length-ref and length-field otherwise")
@@ -2036,6 +2186,8 @@ def read_document(path: Path) -> Codec:
                 aligned_at=aligned_at(stem, node),
                 enum=enum,
                 fixed_to=fixed_to,
+                range=value_range,
+                nonzero=nonzero,
             )
         )
     may_fail = root.get(f"{SCE}encode-may-fail", "false").strip() in ("true", "1")
@@ -2794,6 +2946,23 @@ def past_measure(codec: Codec, name: str, wire: int, bits: int) -> None:
     raise ValueError(f"{codec.name}: {wire} is past the {bits} bits of `{name}`")
 
 
+def refuse_broken_rules(codec: Codec, source: dict) -> None:
+    """Refuse a value an element of which breaks a rule the document states of
+    it (docs/adr/0100 §6): a number outside its `sce:range`
+    ([`VALUE_OUT_OF_RANGE`]), a byte string empty or all zeros where it is
+    `sce:nonzero` ([`BYTES_ALL_ZERO`]). An element the value leaves out is
+    held to neither. The elements are judged in the order the document
+    declares them, before the encode writes a byte."""
+    for f in codec.fields:
+        value = source.get(f.id)
+        if f.range is not None and isinstance(value, int) and not f.range.admits(value):
+            raise EncodeRefused(VALUE_OUT_OF_RANGE, f"{codec.name}: `{f.id}` = {value:#x} is "
+                                f"outside {f.range}")
+        if f.nonzero and isinstance(value, list) and not any(value):
+            raise EncodeRefused(BYTES_ALL_ZERO, f"{codec.name}: `{f.id}` holds no byte other "
+                                "than zero")
+
+
 def handed(codec: Codec, inputs: dict | None) -> dict[str, int]:
     """The flag inputs a parent hands `codec`, each one bit, every one named."""
     inputs = inputs or {}
@@ -2846,6 +3015,9 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             for clause, value in zip(group.clauses, values):
                 if not clause.is_member():
                     forced[(clause.carrier, clause.flag)] = value
+    # A value that breaks a rule the document states of an element is refused
+    # before the first byte (docs/adr/0100 §6).
+    refuse_broken_rules(codec, source)
     contents = {
         f.id: held(
             f,
@@ -3105,6 +3277,11 @@ def decode_at(
             within(n, f.id)
             data = frame[at : at + n]
             at += n
+            # A byte string the document states holds a byte other than zero is
+            # held to it where the decode reads it (docs/adr/0100 §6).
+            if f.nonzero and not any(data):
+                raise DecodeRefused(BYTES_ALL_ZERO, f"{codec.name}: `{f.id}` of {n} bytes holds "
+                                    "no byte other than zero")
             raw[f.id] = data.decode("utf-8") if f.sce_type == "string" else list(data)
             continue
         if f.size == "body":
@@ -3228,6 +3405,11 @@ def decode_at(
             if flag.fixed_to is not None and read != flag.fixed_to:
                 raise DecodeRefused(FIXED_VALUE_MISMATCH, f"{codec.name}: `{f.id}.{flag.name}` "
                                     f"holds {read:#x}, not {flag.fixed_to:#x}")
+        # A number the document narrows is held to its range where the decode
+        # reads it, a VLE by its value (docs/adr/0100 §6).
+        if f.range is not None and not f.range.admits(value):
+            raise DecodeRefused(VALUE_OUT_OF_RANGE, f"{codec.name}: `{f.id}` holds {value:#x}, "
+                                f"outside {f.range}")
         raw[f.id] = value
         if f.carrier:
             carriers[f.id] = value
@@ -3459,6 +3641,12 @@ def ext_reserved(ext_id: int, more: bool) -> dict:
 #: A push `codec_admission_request` carries whose chain every set admits: one
 #: timestamp, its body read whole.
 PUSH_ADMITTED = {"kind": 2, "extensions": [ext_zbuf(0x01, [0, 0], False)], "trailer": 9}
+
+
+#: A value of `codec_value_constraints` at the least edge of each of its rules:
+#: the least header, port and count, a level of 0, a key of one byte other than
+#: zero and a token whose last byte alone is.
+VALUE_LEAST = {"header": 0x01, "port": 1, "level": 0, "count": 1, "key": [1], "token": [0, 0, 1]}
 
 
 #: Each fixture this model writes, with its hand-chosen sources: every edge of
@@ -5686,6 +5874,65 @@ FIXTURES = {
              "epoch reads 301, one bit off the fixed 300, ahead of the open arm"),
             ([0x2C, 0x02, 0x03], FIXED_VALUE_MISMATCH,
              "epoch reads 44 in one byte, ahead of the close arm"),
+        ],
+    ),
+    "codec_value_constraints": Fixture(
+        [
+            (VALUE_LEAST, "the least end of each range, and a byte string whose last byte "
+                          "alone is not zero"),
+            ({"header": 0x7F, "port": 0xFFF0, "level": 100, "count": 0xFFFFFFFF,
+              "key": [0] * 15 + [0x80], "token": [0xFF]},
+             "the most end of each range, and a key of sixteen bytes whose last alone is not "
+             "zero"),
+            ({"header": 0x25, "port": 0x1234, "level": 50, "count": 300, "key": [0, 7],
+              "token": [9, 0]},
+             "a value inside each range, the count in two bytes of its VLE"),
+        ],
+        "the values a frame holds, narrowed by the document (docs/adr/0100 §6): a range on a "
+        "carrier, on a number of bits and on a VLE, either end left out, and two byte strings "
+        "that hold a byte other than zero. The encode refuses a value that breaks a rule "
+        "before its first byte, and the decode a frame that holds one where it reads the "
+        "element.",
+        refused=[
+            (VALUE_LEAST | {"header": 0x00}, VALUE_OUT_OF_RANGE,
+             "header 0, below the least end 1: kind and prio both zero"),
+            (VALUE_LEAST | {"header": 0x80}, VALUE_OUT_OF_RANGE,
+             "header 0x80, one past the most end 0x7F: the bit no flag holds set"),
+            (VALUE_LEAST | {"port": 0}, VALUE_OUT_OF_RANGE, "port 0, below the least end 1"),
+            (VALUE_LEAST | {"port": 0xFFF1}, VALUE_OUT_OF_RANGE,
+             "port 0xFFF1, one past the most end 0xFFF0"),
+            (VALUE_LEAST | {"level": 101}, VALUE_OUT_OF_RANGE,
+             "level 101, one past a range with no least end"),
+            (VALUE_LEAST | {"count": 0}, VALUE_OUT_OF_RANGE,
+             "count 0, below a range with no most end"),
+            (VALUE_LEAST | {"key": [0, 0, 0]}, BYTES_ALL_ZERO, "a key of three zeros"),
+            (VALUE_LEAST | {"key": []}, BYTES_ALL_ZERO, "an empty key"),
+            (VALUE_LEAST | {"token": [0]}, BYTES_ALL_ZERO, "a token of one zero"),
+            (VALUE_LEAST | {"token": []}, BYTES_ALL_ZERO, "an empty token"),
+        ],
+        rejects=[
+            ([0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "header reads 0, below the least end 1"),
+            ([0x80, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "header reads 0x80, one past the most end 0x7F"),
+            ([0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "port reads 0, below the least end 1"),
+            ([0x01, 0xFF, 0xF1, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "port reads 0xFFF1, one past the most end 0xFFF0"),
+            ([0x01, 0x00, 0x01, 0x65, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "level reads 101, one past a range with no least end"),
+            ([0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01], VALUE_OUT_OF_RANGE,
+             "count reads 0, below a range with no most end"),
+            ([0x01, 0x00, 0x01, 0x00, 0x01, 0x80, 0x00, 0x01, 0x00, 0x00, 0x01],
+             VALUE_OUT_OF_RANGE, "count reads 0 in two bytes of its VLE, held by its value"),
+            ([0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01], BYTES_ALL_ZERO,
+             "key reads one byte, a zero"),
+            ([0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01], BYTES_ALL_ZERO,
+             "key_len reads 0, so the key is empty"),
+            ([0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00], BYTES_ALL_ZERO,
+             "token reads three zeros to the end of the frame"),
+            ([0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01], BYTES_ALL_ZERO,
+             "the frame ends after the key, so the token is empty"),
         ],
     ),
 }
