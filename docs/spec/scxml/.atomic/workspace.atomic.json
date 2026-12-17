@@ -13254,10 +13254,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/scripting/ScriptResultUtils.h",
-          "kind": "references"
-        },
-        {
           "file": "sce/include/common/ValueText.h",
           "kind": "references"
         }
@@ -15407,10 +15403,6 @@
         {
           "file": "backends/python/runtime/sce_runtime/engine.py",
           "symbol": "send_to_target",
-          "kind": "references"
-        },
-        {
-          "file": "sce/include/scripting/ScriptResultUtils.h",
           "kind": "references"
         },
         {
@@ -23124,6 +23116,18 @@
       "target_kind": "section",
       "target_id": "scxml-5.7.1",
       "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-B-1",
+      "reason": "docs/adr/0236 moved the value text it cited to sce/include/common/ValueText.h, which is bound to the section"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-C-1",
+      "reason": "docs/adr/0236 moved the value text it cited to sce/include/common/ValueText.h, which is bound to the section"
     }
   ],
   "frames": {},
