@@ -1255,17 +1255,11 @@ fn the_oracle_is_declared_only_where_it_is_read() {
         Language::Kotlin,
         Language::Python,
     ];
-    // The printers, and Go, whose harness reads no printed case but bakes the
-    // admission verdicts of the `sources` rows; the printers other than Rust
-    // bake those verdicts as well.
-    const SOURCE_READERS: &[Language] = &[
-        Language::C11,
-        Language::Rust,
-        Language::Cpp,
-        Language::Go,
-        Language::Kotlin,
-        Language::Python,
-    ];
+    // Every backend: Rust prints the cases of a codec's plan, and each of the
+    // others bakes the admission verdicts of the `sources` rows, Go reading no
+    // printed case beside them. (Swift writes a statechart in part, so it is
+    // not among the languages probed here.)
+    const SOURCE_READERS: &[Language] = Language::ALL;
     let shapes = [
         Shape {
             strips: &["rejects"],

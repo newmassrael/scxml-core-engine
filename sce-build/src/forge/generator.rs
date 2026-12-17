@@ -21450,11 +21450,17 @@ fn render_codec(
         };
         // Section H of the amendment: a Rust unit's crossing is printed or its
         // program's words, as the build chooses.
-        let rust_crossing_form = match (&crossing, lang) {
-            (Some(c), crate::generator::Language::Rust) => {
-                Some(rust_crossing_form(m, c, options.cross_lowering)?)
-            }
-            _ => None,
+        let rust_crossing_form = match lang {
+            crate::generator::Language::Rust => crossing
+                .as_ref()
+                .map(|c| rust_crossing_form(m, c, options.cross_lowering))
+                .transpose()?,
+            crate::generator::Language::Cpp
+            | crate::generator::Language::Kotlin
+            | crate::generator::Language::Go
+            | crate::generator::Language::Python
+            | crate::generator::Language::C11
+            | crate::generator::Language::Swift => None,
         };
         let printed_crossing = rust_crossing_form
             .as_ref()
@@ -21922,7 +21928,22 @@ fn render_codec(
                     c11_crossing_ctx(m, v, crossing, &tag_native)?.into(),
                 );
             }
-            _ => {}
+            // A Rust or a C11 variant whose every build holds every arm has
+            // no crossing to print; the Go, the Kotlin and the Python printer
+            // read every arm in every build; and a codec that crosses an arm
+            // is refused by name before it is printed on C++ and Swift
+            // (`prints_crossed_arm`).
+            (
+                crate::generator::Language::Rust
+                | crate::generator::Language::Cpp
+                | crate::generator::Language::Kotlin
+                | crate::generator::Language::Go
+                | crate::generator::Language::Python
+                | crate::generator::Language::C11
+                | crate::generator::Language::Swift,
+                _,
+                _,
+            ) => {}
         }
         // RFC §synth-5-B multi-bit-flag dispatch: `tag_match_expr` / `tag_store_expr` factor the
         // dispatch and default-arm-tag-storage expressions out of the

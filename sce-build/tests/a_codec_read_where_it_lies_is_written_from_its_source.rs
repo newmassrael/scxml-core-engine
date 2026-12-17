@@ -155,14 +155,11 @@ fn the_rust_of_a_codec_read_where_it_lies_has_an_unsealed_source() {
 #[test]
 fn a_lane_that_prints_no_source_in_place_refuses_the_codec_by_name() {
     let text = probe(" sce:source=\"in-place\"");
-    for language in [
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-        Language::Kotlin,
-        Language::Swift,
-        Language::Python,
-    ] {
+    for language in Language::ALL
+        .iter()
+        .copied()
+        .filter(|language| *language != Language::Rust)
+    {
         let refusal = match compile_forge_with_imports(
             &text,
             DocumentLabel::symmetric("codec_probe"),

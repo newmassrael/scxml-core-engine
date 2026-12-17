@@ -3334,7 +3334,12 @@ impl CallRendering<'_> {
                 )
             ),
             Language::Cpp => format!("{}.{field}.view()", payload_accessor(self.lang, event)),
-            _ => format!("{}.{field}", payload_accessor(self.lang, event)),
+            Language::Rust => format!("{}.{field}", payload_accessor(self.lang, event)),
+            Language::Kotlin | Language::Go | Language::Python | Language::Swift => panic!(
+                "the {} machine lends the slot of '{field}' of '{event}' on: a lane that holds \
+                 no view of one refuses the document before it is rendered (docs/adr/0111, D7)",
+                self.lang.canonical_name()
+            ),
         }
     }
 

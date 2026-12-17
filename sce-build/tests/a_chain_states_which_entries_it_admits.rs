@@ -280,18 +280,11 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
     }
 }
 
-/// The backends that print a chain's admission: Rust, through the chain's
-/// scan table, and C11, C++, Go, Kotlin, Swift and Python, through the walk of
-/// its read (docs/adr/0229): every backend there is.
-const PRINTS_ADMISSION: [Language; 7] = [
-    Language::Rust,
-    Language::C11,
-    Language::Cpp,
-    Language::Go,
-    Language::Kotlin,
-    Language::Swift,
-    Language::Python,
-];
+/// The backends that print no chain's admission: none. Rust prints one through
+/// the chain's scan table, and C11, C++, Go, Kotlin, Swift and Python through
+/// the walk of its read (docs/adr/0229). A backend added to `Language` is held
+/// to print one until it is named here, and to refuse one by name from then on.
+const PRINTS_NO_ADMISSION: &[Language] = &[];
 
 /// The options the generation of `lang` names: Go qualifies every import by
 /// its module.
@@ -302,15 +295,13 @@ fn options_of(lang: Language) -> ForgeCompileOptions {
     }
 }
 
-/// Every backend that prints no admission, each with the options its generation
-/// names: Go qualifies every import by its module. Every backend but those of
-/// [`PRINTS_ADMISSION`], a backend added to `Language` among them, is held to
-/// refuse it.
-fn refusing() -> Vec<(Language, ForgeCompileOptions)> {
+/// The backends that print no admission, or the ones that do, as `prints` asks,
+/// each with the options its generation names.
+fn backends(prints: bool) -> Vec<(Language, ForgeCompileOptions)> {
     Language::ALL
         .iter()
         .copied()
-        .filter(|lang| !PRINTS_ADMISSION.contains(lang))
+        .filter(|lang| PRINTS_NO_ADMISSION.contains(lang) != prints)
         .map(|lang| (lang, options_of(lang)))
         .collect()
 }
@@ -448,7 +439,7 @@ fn every_backend_that_prints_no_admission_refuses_it_by_name() {
         &format!(r#"{IDENTITY} {ADMITS} max-depth="4""#),
         r#"<sce:known id="0x1" mandatory="false"/><sce:known id="0x2" mandatory="false" repeat="refuse"/>"#,
     );
-    for (lang, options) in refusing() {
+    for (lang, options) in backends(false) {
         let refused = sce_build::compile_forge_with_imports(
             &xml,
             DocumentLabel::symmetric("push_message"),
@@ -478,7 +469,7 @@ fn every_backend_that_prints_no_admission_refuses_it_by_name() {
 #[test]
 fn every_backend_that_prints_no_admission_refuses_a_keep_by_name_and_the_schedule_reads_it() {
     let admitted = resources().join("codec_chain_admit.scxml");
-    for (lang, options) in refusing() {
+    for (lang, options) in backends(false) {
         let refused = sce_build::compile_forge_file(&admitted, lang, &[], &options)
             .err()
             .unwrap_or_else(|| panic!("{lang:?} wrote a chain's keep it does not lower"));
@@ -502,9 +493,9 @@ fn every_backend_that_prints_no_admission_refuses_a_keep_by_name_and_the_schedul
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    for lang in PRINTS_ADMISSION {
+    for (lang, options) in backends(true) {
         assert_eq!(
-            sce_build::codec_construct_refusal_file(&admitted, &[], &options_of(lang), lang)
+            sce_build::codec_construct_refusal_file(&admitted, &[], &options, lang)
                 .expect("the chain reads"),
             Some(None),
             "{lang:?}"
