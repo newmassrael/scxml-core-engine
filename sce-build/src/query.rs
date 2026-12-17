@@ -103,6 +103,10 @@ pub enum Read {
     /// Whether the run holds the names of instances' units to C11's limit
     /// (`crate::forge::symbol_mangling::strict_identifiers`).
     StrictIdentifiers { strict: bool },
+    /// Whether the run reads a parameter that states no bound as a view of any
+    /// bound rather than refusing it (`crate::forge::param_bounds::deferred`):
+    /// a census of what callers hand such a parameter, never a generation.
+    ParamBoundsDeferred { deferred: bool },
 }
 
 impl Read {
@@ -126,6 +130,9 @@ impl Read {
             Read::StrictIdentifiers { strict } => {
                 crate::forge::symbol_mangling::strict_identifiers_now() == *strict
             }
+            Read::ParamBoundsDeferred { deferred } => {
+                crate::forge::param_bounds::deferred_now() == *deferred
+            }
         }
     }
 
@@ -141,7 +148,8 @@ impl Read {
             | Read::Exists { .. }
             | Read::Canonical { .. }
             | Read::RootArguments { .. }
-            | Read::StrictIdentifiers { .. } => {
+            | Read::StrictIdentifiers { .. }
+            | Read::ParamBoundsDeferred { .. } => {
                 record(self.clone());
             }
         }

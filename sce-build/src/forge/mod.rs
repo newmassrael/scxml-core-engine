@@ -105,6 +105,7 @@ pub mod open_value_lanes;
 pub(crate) mod optional_record_call;
 pub mod ownership_contract;
 pub mod page;
+pub mod param_bounds;
 pub mod parser;
 pub mod payload_record;
 pub mod payload_schema;

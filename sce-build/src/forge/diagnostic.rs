@@ -22965,7 +22965,7 @@ mod tests {
                     ty: "bytes".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:262fc0f1bfe3af03","code":"algorithm/param-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'murmur3_32': <sce:param name=\"data\" type=\"bytes\"> states no bound — a parameter of a list, a map, a set, a text or a byte string states the most its argument holds, which every call is held to (docs/adr/0169, D2): write it in the type's outermost bracket, a number, a named limit (`name=N`) or a bound parameter (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`)","actual":"bytes"}"#,
+                r#"{"v":1,"id":"fnv1a:262fc0f1bfe3af03","code":"algorithm/param-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'murmur3_32': <sce:param name=\"data\" type=\"bytes\"> states no bound — a parameter of a list, a map, a set, a text or a byte string states the most its argument holds, which every call is held to (docs/adr/0169, D2): write it in the type's outermost bracket, a number, a named limit (`name=N`) or a bound parameter (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`); `sce-codegen param-bounds` over the documents that call it lists the least bound every call fits","actual":"bytes"}"#,
             ),
             (
                 "forge/algorithm-while-unbounded",

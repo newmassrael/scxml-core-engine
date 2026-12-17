@@ -4233,6 +4233,35 @@ enum Commands {
         /// The document to rewrite.
         scxml: String,
     },
+    /// List each parameter of an algorithm that states no bound, with the
+    /// bound the calls of the documents read hand it (docs/adr/0169, D9).
+    ///
+    /// A parameter of a text, a byte string, a list, a map or a set states the
+    /// most its argument holds (D2.4), and `check` and `generate` refuse one
+    /// that states none (`algorithm/param-unbounded`) at the first they meet.
+    /// This reads the documents named, and every algorithm they import, with
+    /// that refusal deferred, and lists every such parameter: the calls of the
+    /// set that hand it a value, each with the most its argument holds, read
+    /// as the cost of the call reads it, and the type with the least bound
+    /// every call fits. An argument that is a parameter of its caller stating
+    /// no bound hands what that parameter is proposed, so a chain of calls is
+    /// read to its end. A parameter no call reaches has no proposal, since a
+    /// host calls it, and one a call hands a value of no bound has none,
+    /// naming the length. Nothing is written: the author states each bound.
+    ParamBounds {
+        /// The documents, or directories whose `.scxml` documents are read at
+        /// any depth. Imports are resolved from beside each, as `generate`
+        /// resolves them.
+        #[arg(required = true)]
+        documents: Vec<String>,
+        /// Directories searched to resolve `<xi:include>` and `<sce:use>`
+        /// fragments by name — same semantics as `generate --include-dir`.
+        #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+        include_dir: Vec<String>,
+        /// Write the listing as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the payload schema of an event schema (docs/adr/0087, section 1):
     /// the JSON Schema (2020-12) of a value of its payload, as the schema's unit
     /// declares it (`JSON_SCHEMA`), byte for byte, or with `--format gbnf` its
@@ -5812,6 +5841,11 @@ pub fn main() {
         }
         Commands::CodecFormat { scxml } => cmd_codec_format(&scxml, error_format),
         Commands::BoundSpelling { scxml } => cmd_bound_spelling(&scxml, error_format),
+        Commands::ParamBounds {
+            documents,
+            include_dir,
+            json,
+        } => cmd_param_bounds(&documents, &include_dir, json),
         Commands::PayloadSchema {
             scxml,
             format,
@@ -6088,6 +6122,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::CodecRoles { .. }
         | Commands::CodecFormat { .. }
         | Commands::BoundSpelling { .. }
+        | Commands::ParamBounds { .. }
         | Commands::PayloadSchema { .. }
         | Commands::CheckTrace { .. }
         | Commands::Lower { .. }
@@ -16895,6 +16930,30 @@ fn cmd_bound_spelling(scxml_path: &str, error_format: ErrorFormat) {
     let rewritten = crate::forge::bound_spelling::rewritten_document(&content, scxml_path)
         .unwrap_or_else(|err| error_format.emit_forge_and_exit(&err));
     out_bytes(rewritten.as_bytes());
+}
+
+// ── Subcommand: param-bounds ───────────────────────────────────
+//
+// Each parameter of an algorithm that states no bound, among the documents
+// named and every algorithm they import, with the bound the calls of the set
+// hand it (docs/adr/0169, D9): read with `algorithm/param-unbounded` deferred,
+// and nothing written.
+
+fn cmd_param_bounds(documents: &[String], include_dirs: &[String], json: bool) {
+    let documents: Vec<PathBuf> = documents.iter().map(PathBuf::from).collect();
+    let include_dirs: Vec<PathBuf> = include_dirs.iter().map(PathBuf::from).collect();
+    let census = crate::forge::param_bounds::census(&documents, &include_dirs);
+    if json {
+        // A path that is no UTF-8 has no JSON text: refused, never an empty line.
+        let text = serde_json::to_string_pretty(&census).unwrap_or_else(|e| {
+            cli_exit(CliError::JsonSerialization {
+                detail: e.to_string(),
+            })
+        });
+        outln!("{text}");
+    } else {
+        out_bytes(census.to_string().as_bytes());
+    }
 }
 
 // ── Subcommand: payload-schema ─────────────────────────────────

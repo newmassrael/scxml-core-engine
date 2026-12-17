@@ -2806,5 +2806,12 @@ name = "a_reactive_machine_is_printed_as_one_match"
 path = "tests/a_reactive_machine_is_printed_as_one_match.rs"
 required-features = ["cli"]
 
+# Runs `sce-codegen param-bounds` and reads its text, its JSON and its refusal
+# (docs/adr/0169, the amendment of 2026-12-17), so it carries the `cli` gate.
+[[test]]
+name = "param_bounds_prints_what_each_call_hands"
+path = "tests/param_bounds_prints_what_each_call_hands.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

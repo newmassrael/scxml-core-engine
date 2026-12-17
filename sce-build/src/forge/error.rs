@@ -3594,7 +3594,10 @@ pub enum ValidationError {
     /// record's `actual`.
     ///
     /// No `fix`: the bound is the most any caller hands the parameter, which
-    /// the author chooses (D9), and no number the record could name is it.
+    /// the author chooses (D9), and no number the record could name is it. The
+    /// message names the command that lists what the calls of a set of
+    /// documents hand it (`sce-codegen param-bounds`, the amendment of
+    /// 2026-12-17).
     ///
     /// Wire code: `algorithm/param-unbounded`.
     #[error(
@@ -3602,7 +3605,8 @@ pub enum ValidationError {
          parameter of a list, a map, a set, a text or a byte string states the most its \
          argument holds, which every call is held to (docs/adr/0169, D2): write it in the \
          type's outermost bracket, a number, a named limit (`name=N`) or a bound parameter \
-         (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`)"
+         (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`); `sce-codegen param-bounds` over \
+         the documents that call it lists the least bound every call fits"
     )]
     AlgorithmParamUnbounded {
         algorithm: String,

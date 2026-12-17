@@ -16213,9 +16213,15 @@ pub(crate) fn parse_algorithm_signature(
                 // read, and the parameter a form adds for a walk's item stands
                 // for a field of a record, whose bound the record's schema
                 // states and each instance is judged at.
+                //
+                // A census of the bound each caller hands such a parameter
+                // (docs/adr/0169, D9, `sce-codegen param-bounds`) reads it as
+                // the view of any bound it was before the rule, and the census
+                // lists it; nothing generated is read under one.
                 if bound.is_none()
                     && sce_type.outermost_bounded().is_some()
                     && !crate::forge::field_walk::in_form()
+                    && !crate::forge::param_bounds::deferred()
                 {
                     let refusal: ForgeError = ValidationError::AlgorithmParamUnbounded {
                         algorithm: algorithm_name_of(node, doc_name),

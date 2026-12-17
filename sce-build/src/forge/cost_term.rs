@@ -657,6 +657,9 @@ pub fn document_cost(
     imports: &[ForgeImport],
     base_dir: &Path,
 ) -> Option<ImportCost> {
+    // The body read is the callee's, apart from any census of its importer's
+    // calls ([`crate::forge::param_bounds::apart`]).
+    let _apart = crate::forge::param_bounds::apart();
     document_cost_within(document, imports, base_dir, &mut Vec::new())
 }
 
@@ -696,6 +699,10 @@ fn imported_costs(
     base_dir: &Path,
     within: &mut Vec<PathBuf>,
 ) -> Vec<(String, ImportCost)> {
+    // The calls an imported body makes are its own document's, never the
+    // importer's: a census of what callers hand a parameter is told of the
+    // importer's alone ([`crate::forge::param_bounds::apart`]).
+    let _apart = crate::forge::param_bounds::apart();
     let mut known = Vec::new();
     for import in imports
         .iter()
@@ -1208,7 +1215,9 @@ impl Analysis<'_> {
                 ..
             }) => {
                 let keys = [(**key).clone(), (**key).clone()];
-                let call = Term::constant(1).plus(&self.called(order, &keys));
+                let written = format!("a key of `{}`", target.trim());
+                let call =
+                    Term::constant(1).plus(&self.called(order, &keys, &[written.clone(), written]));
                 searched
                     .plus(&contract(Operation::KeyedOrder, &entries))
                     .plus(&placing_calls(&entries).times(&call))
@@ -1267,7 +1276,7 @@ impl Analysis<'_> {
             // once.
             ExprKind::Call { callee, args, .. } => {
                 let passed: Vec<Term> = args.iter().map(|arg| self.node(arg, src)).collect();
-                Term::sum(&passed).plus(&self.call(callee, args))
+                Term::sum(&passed).plus(&self.call(callee, args, src))
             }
             ExprKind::Conditional {
                 condition,
@@ -1341,9 +1350,9 @@ impl Analysis<'_> {
         }
     }
 
-    /// What a call of `callee` with `args` costs, its own tick among it, its
-    /// arguments apart.
-    fn call(&self, callee: &TypedExpr, args: &[TypedExpr]) -> Term {
+    /// What a call of `callee` with `args`, written in `src`, costs, its own
+    /// tick among it, its arguments apart.
+    fn call(&self, callee: &TypedExpr, args: &[TypedExpr], src: &str) -> Term {
         match &callee.kind {
             ExprKind::Ident(name) if name == "has" => match args.first().map(|m| self.shape(m)) {
                 Some(Shape::Keyed { len, .. }) => contract(Operation::KeyedAccess, &len),
@@ -1351,7 +1360,8 @@ impl Analysis<'_> {
             },
             ExprKind::Ident(name) => {
                 let arguments: Vec<Shape> = args.iter().map(|arg| self.shape(arg)).collect();
-                Term::constant(1).plus(&self.called(name, &arguments))
+                let written: Vec<String> = args.iter().map(|arg| operand(arg, src)).collect();
+                Term::constant(1).plus(&self.called(name, &arguments, &written))
             }
             // A codec's decode or encode, called on the alias it is imported
             // under: its frame read or written a byte a tick.
@@ -1375,14 +1385,20 @@ impl Analysis<'_> {
     }
 
     /// The work of the algorithm imported under `alias`, called with
-    /// `arguments`; nothing for a name that is no algorithm the document
-    /// imports (`len`, an extern), whose call is its tick alone.
-    fn called(&self, alias: &str, arguments: &[Shape]) -> Term {
+    /// `arguments`, each as `written` writes it; nothing for a name that is no
+    /// algorithm the document imports (`len`, an extern), whose call is its
+    /// tick alone. Each argument is handed to a census of what callers hand a
+    /// parameter that states no bound, where one is open
+    /// ([`crate::forge::param_bounds`]).
+    fn called(&self, alias: &str, arguments: &[Shape], written: &[String]) -> Term {
         if !self.callees {
             return Term::zero();
         }
         match self.import(alias) {
-            Some(ImportCost::Algorithm(callee)) => substituted(alias, callee, arguments),
+            Some(ImportCost::Algorithm(callee)) => {
+                crate::forge::param_bounds::hand(alias, &callee.params, written, arguments);
+                substituted(alias, callee, arguments)
+            }
             Some(ImportCost::Unread) => Term::atom(Atom::unbounded(&format!(
                 "a call of {alias}, which is not read"
             ))),
@@ -1834,10 +1850,12 @@ impl Analysis<'_> {
             AlgorithmStmt::Call { target, args, .. } => {
                 let arguments: Vec<Shape> =
                     args.iter().map(|arg| self.tree_shape(&arg.expr)).collect();
+                let written: Vec<String> =
+                    args.iter().map(|arg| arg.expr.trim().to_string()).collect();
                 let passed = args
                     .iter()
                     .fold(one, |sum, arg| sum.plus(&self.expr(&arg.expr)));
-                passed.plus(&self.called(target.trim(), &arguments))
+                passed.plus(&self.called(target.trim(), &arguments, &written))
             }
             AlgorithmStmt::Require { cond, .. } => one.plus(&self.expr(cond)),
             // A written document holds none: only a generic does, and it
