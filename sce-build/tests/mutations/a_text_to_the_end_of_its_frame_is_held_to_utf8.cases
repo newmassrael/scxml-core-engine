@@ -1,0 +1,88 @@
+# Mutation cases for "a text may be the rest of its frame, held to UTF-8 where
+# the decode reads it" (docs/adr/0099, amendment of 2026-12-17).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_text_to_the_end_of_its_frame_is_held_to_utf8.cases`.
+#
+# A field of `sce:type="string"` may be `sce:bit-size="tail"`, bounded by what
+# reads it. The Rust and the C11 decode hold its bytes to UTF-8 and refuse them
+# with `InvalidUtf8` where they are not; every other backend refuses a codec
+# that holds one, and a codec that imports it, by name.
+#
+# The oracle is
+# `sce-build/tests/a_text_to_the_end_of_its_frame_is_held_to_utf8.rs`: the
+# parse of the `codec_text_tail` fixture, the text of the Rust and the C11
+# decode, a C program compiled as C11 with `-Wall -Wextra -Werror` against the
+# printed headers of `codec_text_tail` and `codec_text_tail_parent`, which
+# reads and writes back each frame of their comments and refuses four texts
+# that are no UTF-8 (`a_c11_program_reads_and_writes_a_text_to_the_end_of_its_frame`),
+# and the refusal by name on every other backend. Each case takes the UTF-8
+# check off one read, lets the parser refuse the shape again, or lets a backend
+# that prints no such text through.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_text_to_the_end_of_its_frame_is_held_to_utf8
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/parser.rs
+mutation_oracles sce-build/tests/a_text_to_the_end_of_its_frame_is_held_to_utf8.rs
+
+# The parser refuses a text to the end of its frame, as before. Killed by the
+# parse of the fixture and by every generation of it.
+mutation_case "the parser refuses a text whose size is tail" <<'PY'
+edit("sce-build/src/forge/parser.rs",
+     r'''        && !matches!(bit_size, BitSize::LengthRef { .. } | BitSize::Tail)''',
+     r'''        && !matches!(bit_size, BitSize::LengthRef { .. })''')
+PY
+
+# The Rust decode takes the text as the bytes of a byte string. Killed by the
+# text of the Rust decode, which no longer settles `from_utf8`.
+mutation_case "a Rust decode takes a text to the end of its frame unjudged" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        (Language::Rust, None) if text => format!(''',
+     r'''        (Language::Rust, None) if text && false => format!(''')
+PY
+
+# The C11 decode copies the text without judging it. Killed by the text of the
+# C11 decode and by the program's four frames that are no UTF-8.
+mutation_case "a C11 decode holds a text to the end of its frame unjudged" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    let c11_utf8 = if text {''',
+     r'''    let c11_utf8 = if false {''')
+PY
+
+# The refusal looks for a text of a stated length, which neither fixture holds.
+# Killed by the refusal by name on C++, Go, Kotlin, Python and Swift.
+mutation_case "a backend that prints no text to the end of its frame refuses none" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        .find(|f| f.is_string() && matches!(f.bit_size, BitSize::Tail))''',
+     r'''        .find(|f| f.is_string() && matches!(f.bit_size, BitSize::LengthRef { .. }))''')
+PY
+
+# Go is said to print the text. Killed by the refusal by name on Go, whose
+# generation no longer refuses the codec.
+mutation_case "Go is said to print a text to the end of its frame" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        crate::generator::Language::Rust | crate::generator::Language::C11 => true,
+        crate::generator::Language::Cpp
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of a text of `m` that is the rest of its frame''',
+     r'''        crate::generator::Language::Rust
+        | crate::generator::Language::C11
+        | crate::generator::Language::Go => true,
+        crate::generator::Language::Cpp
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of a text of `m` that is the rest of its frame''')
+PY
