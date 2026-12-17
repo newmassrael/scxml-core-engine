@@ -137,11 +137,12 @@ target_link_libraries(sce_core INTERFACE sce_forge_runtime)
 #          PayloadCodec, RpcStatus, MeshEnvelope, MeshEnvelopeCodec,
 #          CausalEntry, CausalRules, CausalLayer, CausalRoute.
 # Compiled: MeshEnvelopeCodec.cpp — the envelope's CBOR through the codec
-# generated from sce:std/mesh/envelope.scxml (src/mesh/generated/, committed
-# so a C++ consumer needs no Rust toolchain), whose CBOR items are the C++
+# generated from sce:std/mesh/envelope.scxml, whose CBOR items are the C++
 # forge runtime's header-only sce/forge/cbor.h; CausalRules.cpp — the causal
 # route's rule through the algorithms generated from sce:std/mesh beside it.
-# Both are a private include, since no public header names a generated type.
+# The generated headers are written by this build (docs/adr/0097) or carried
+# by a release, below, and are a private include, since no public header names
+# a generated type.
 # STATIC (not INTERFACE) because both are compiled units; consumers
 # (generated transport routing, mesh integration tests) link the static
 # target.
@@ -189,6 +190,44 @@ if(SCE_ENABLE_MESH)
     endif()
 
     target_compile_features(sce_mesh_common PUBLIC cxx_std_17)
+
+    # The standard Mesh documents the two units above are compiled with, the
+    # tree `mesh-cpp` (tools/codegen/trees/mesh-cpp.toml). It is not committed:
+    # a checkout generates it here, with the generator every other C++ machine
+    # of the build comes from, and a release (tools/codegen/release.toml)
+    # carries it where the manifest places it, beside the record of what it was
+    # made from (docs/adr/0097). The units name the headers alone
+    # (`envelope.h`), so which of the two directories holds them is decided
+    # here and a copy of the other is never read in its place.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated-provenance.json")
+        target_include_directories(sce_mesh_common
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/mesh/generated")
+    else()
+        # The documents are the manifest's, read from it so that the tree and
+        # this build cannot hold different sets.
+        get_filename_component(_SCE_MESH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
+        set(_SCE_MESH_TREE "${_SCE_MESH_ROOT}/tools/codegen/trees/mesh-cpp.toml")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_SCE_MESH_TREE}")
+        file(READ "${_SCE_MESH_TREE}" _SCE_MESH_MANIFEST)
+        string(REGEX MATCH "list = \\[([^]]*)\\]" _SCE_MESH_LIST "${_SCE_MESH_MANIFEST}")
+        string(REGEX MATCHALL "[a-z0-9_]+" _SCE_MESH_DOCUMENTS "${CMAKE_MATCH_1}")
+        if(NOT _SCE_MESH_DOCUMENTS)
+            message(FATAL_ERROR
+                "${_SCE_MESH_TREE} lists no document, so sce_mesh_common has no Mesh rules to "
+                "compile with")
+        endif()
+        set(_SCE_MESH_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated/mesh")
+        foreach(_SCE_MESH_DOCUMENT IN LISTS _SCE_MESH_DOCUMENTS)
+            sce_codegen_generation(_SCE_MESH_${_SCE_MESH_DOCUMENT}
+                DOCUMENT "${_SCE_MESH_ROOT}/stdlib/mesh/${_SCE_MESH_DOCUMENT}.scxml"
+                OUTPUT_DIR "${_SCE_MESH_GENERATED}"
+                LANGUAGE cpp
+                COMMENT "Generating the standard Mesh document ${_SCE_MESH_DOCUMENT} for C++")
+            target_sources(sce_mesh_common
+                PRIVATE ${_SCE_MESH_${_SCE_MESH_DOCUMENT}_HEADERS})
+        endforeach()
+        target_include_directories(sce_mesh_common PRIVATE "${_SCE_MESH_GENERATED}")
+    endif()
 
     message(STATUS "SCE: Mesh transport layer enabled (sce_mesh_common)")
 endif()

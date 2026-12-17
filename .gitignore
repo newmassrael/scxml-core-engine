@@ -287,6 +287,10 @@ backends/rust/mesh/examples/generated/
 # The machines of the specs crate (tools/codegen/trees/specs.toml), compiled from OUT_DIR in the same
 # way; a copy `scripts/materialize.sh specs` writes into the checkout is compiled by nothing.
 sce-specs/src/*/generated/
+# The C++ Mesh envelope (tools/codegen/trees/mesh-cpp.toml), which sce/CMakeLists.txt generates into
+# its build tree; a release carries it here, and `scripts/materialize.sh mesh-cpp` writes it here to
+# be read.
+sce/src/mesh/generated/
 
 # Python AOT integration trees: a build output of the declared tree
 # tools/codegen/trees/python-integration.toml (`committed = false`,

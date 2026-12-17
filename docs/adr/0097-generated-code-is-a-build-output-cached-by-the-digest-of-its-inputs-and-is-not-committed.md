@@ -1266,6 +1266,11 @@ goldens: `mesh-swift-wss` 204 s, `mesh-swift` 194 s, `mesh-rust` 133 s, `mesh-ko
   now holds them only for a module the overlay carries a part for, since a library has no part in one. It also holds
   them for a module that carries `generated-provenance.json`: that is a release's module, which compiles the trees it
   came with and needs no generator (section 7).
+- **C++: the library's CMake file.** `sce/CMakeLists.txt` declares one `sce_codegen_generation` per document into its
+  build tree. The documents are the manifest's, read from it, so the build and the tree a release carries cannot hold
+  different sets. Reason 2 of "Context", a C++ consumer without a Rust toolchain, no longer speaks for a committed
+  copy: a configure of this repository already refuses without `sce-codegen`, and the embed package holds no Mesh
+  source. A released `sce` holds `generated-provenance.json`, and compiles the headers it came with.
 - **What holds it.** `a_tree_that_is_not_committed_is_in_no_commit` reads every manifest that says `committed = false`:
   no file the generator wrote is tracked under its roots, and git ignores what each of its generations and index rules
   writes. It names no tree, so each tree that leaves the repository next is held by it. The drift tests read the trees

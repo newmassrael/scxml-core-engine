@@ -179,7 +179,6 @@ REGEN_SECONDS: dict[str, float] = {
     "go-w3c": 4,
     "python-w3c": 4,
     "python-integration": 36,
-    "mesh-cpp": 72,
     "forge-goldens": 374,
     "embed-manifest": 122,
 }

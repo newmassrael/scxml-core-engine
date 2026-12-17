@@ -257,24 +257,13 @@ step_python_integration() {
 # no step: round_trip/generate.sh writes them before the round-trip tests run,
 # and they are not committed (ADR 0097, the amendment of 2026-12-17).
 
-# ── mesh-cpp: the C++ Mesh envelope ────────────────────────────────────
-#
-# The C++ runtime's Mesh machines are generated from the standard library's
-# stdlib/mesh by a script of their own, and sit outside `backends/`. Named here
-# so "regenerate everything" includes them (measured 2026-09-28: the source-hash
-# fix that stopped folding the whole library into the Mesh trees regenerated
-# every other tree and not these).
-step_mesh_cpp() {
-    stage "Mesh C++ envelope tree"
-    sce/src/mesh/generate_envelope.sh
-}
-
 # The Swift Mesh packages' trees (tools/codegen/trees/mesh-swift.toml,
 # mesh-swift-wss.toml) have no step: scripts/materialize.sh writes them before the
 # packages are built, and they are not committed (ADR 0097, the amendment of
 # 2026-12-17 on the Mesh libraries). Nor has the Rust Mesh crate's (mesh-rust.toml),
 # which the crate's build script writes into OUT_DIR, nor the Kotlin Mesh module's
-# (mesh-kotlin.toml), which the module's build writes (the same amendment).
+# (mesh-kotlin.toml), which the module's build writes, nor the C++ envelope
+# (mesh-cpp.toml), which sce/CMakeLists.txt generates (the same amendment).
 
 # The machines of the specs crate (tools/codegen/trees/specs.toml) have no step:
 # the crate's build script writes them into OUT_DIR, and they are not committed

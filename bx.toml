@@ -1025,7 +1025,8 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     step either: scripts/materialize.sh writes them into the packages before the Swift lane or a
 #     consumer of a commit builds them, and a release carries them (docs/adr/0097, the amendment of
 #     2026-12-17 on the Mesh libraries). Nor are the Rust and the Kotlin Mesh trees (mesh-rust.toml,
-#     mesh-kotlin.toml): the Rust crate's build script and the Kotlin module's build write them.
+#     mesh-kotlin.toml): the Rust crate's build script and the Kotlin module's build write them; nor
+#     the C++ envelope (mesh-cpp.toml), which sce/CMakeLists.txt generates into its build tree.
 #   - `python-integration`: declared trees that each write a directory into one tree
 #     (tools/codegen/trees/python-*.toml), the static datamodel's into static_datamodel/generated.
 #     The W3C Python tree is a directory of its own, and a step of its own.
@@ -1036,7 +1037,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     sce-specs writes them into OUT_DIR (docs/adr/0097, the amendment of 2026-12-17 on the specs
 #     machines).
 #   Every other step owns one tree alone: each runtime's engine documents (Rust, Kotlin, Go, Python,
-#   Swift, C11), the C++ Mesh envelope, the forge goldens, the embed manifest and the models of
+#   Swift, C11), the forge goldens, the embed manifest and the models of
 #   docs/formal.
 #
 # WHAT LOOKS LIKE A READ-AFTER-WRITE AND IS NOT ONE:
@@ -1051,8 +1052,9 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     step declares as outputs only the generated parts of its trees (src/generated, src/integration,
 #     `test_*.rs`, `Test*.kt`, ...), never the files beside them: one output over a whole tree would
 #     put every other action in that step's chain.
-#   - The embed manifest reads sce/src, beside sce/src/mesh/generated (the step `mesh-cpp`). Its inputs
-#     name the source directories one by one, the mesh one left out, for that reason alone.
+#   - The embed manifest's inputs name the source directories of sce/src one by one and leave the
+#     mesh one out: an action wrote generated headers there until the library's build took them over
+#     (docs/adr/0097), and the embed package holds no Mesh source.
 #   - integration_resources was an output of the single action and is none now: the generator writes
 #     nothing beside a document it reads, and `regen-reproduces` fails on any untracked file a run leaves.
 #   - Every action that builds the generator compiles the Rust runtime, a dependency of sce-build, and
@@ -1198,7 +1200,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
 #     written by hand and compiled into the generator, are in the generator's block of every action.
 [actions.regen-trees]
-run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-cpp formal-models runtime-rust'
+run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance formal-models runtime-rust'
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1303,8 +1305,6 @@ inputs = [
     "scripts/regen_all_committed_trees.sh",
     # seam-conformance
     "backends/rust/seam-conformance/documents/**",
-    # mesh-cpp
-    "sce/src/mesh/generate_envelope.sh",
     # formal-models
     "resources/388/**",
     "resources/570/**",
@@ -1328,8 +1328,6 @@ outputs = [
     # seam-conformance
     "backends/rust/seam-conformance/src/generated/**",
     "backends/rust/seam-conformance/c11/generated/**",
-    # mesh-cpp
-    "sce/src/mesh/generated/**",
     # formal-models
     "docs/formal/W3CTest388.tla",
     "docs/formal/W3CTest388Flat.tla",

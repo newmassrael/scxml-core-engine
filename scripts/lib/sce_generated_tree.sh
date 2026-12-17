@@ -171,7 +171,9 @@ sce_generated_tree_clear() {
 # libraries). Nor has the Rust Mesh crate's tree (mesh-rust.toml): the crate's
 # build script writes it into OUT_DIR, as the Rust test crates' do theirs; nor the
 # Kotlin Mesh module's (mesh-kotlin.toml), which the module's build writes; nor
-# the machines of sce-specs (specs.toml), which that crate's build script writes.
+# the machines of sce-specs (specs.toml), which that crate's build script writes;
+# nor the C++ Mesh envelope (mesh-cpp.toml), which sce/CMakeLists.txt generates
+# into its build tree.
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -185,7 +187,6 @@ sce_regen_steps() {
         go-w3c \
         python-w3c \
         python-integration \
-        mesh-cpp \
         forge-goldens \
         embed-manifest \
         formal-models
@@ -258,9 +259,6 @@ sce_generated_trees() {
             ;;
         python-w3c)
             printf '%s\n' backends/python/tests/generated
-            ;;
-        mesh-cpp)
-            printf '%s\n' sce/src/mesh/generated
             ;;
         embed-manifest)
             # The C++ engines' standard engine tree (runtime-cpp.toml), a

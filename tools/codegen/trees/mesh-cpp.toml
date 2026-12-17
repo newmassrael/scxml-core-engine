@@ -9,10 +9,17 @@
 # The generator formats C++ with clang-format of its pinned major, and each
 # run says so (`--reads` lists `!clang-format`), so the formatter's version is
 # part of every one of these actions.
+#
+# Not committed: sce/CMakeLists.txt generates the documents listed here, which
+# it reads out of this file, into its build tree, and a release carries the tree
+# where it is placed below (tools/codegen/release.toml; docs/adr/0097, the
+# amendment of 2026-12-17 on the Mesh libraries). `list` is one array of quoted
+# names for that reader.
 
 [tree]
 name = "mesh-cpp"
 roots = ["sce/src/mesh/generated"]
+committed = false
 
 [[generation]]
 each = { list = [

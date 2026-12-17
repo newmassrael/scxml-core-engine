@@ -95,8 +95,8 @@ jobs:
     # what the procedure needs beside Rust. libxml2 backs the default `xsd`
     # feature the generator builds with.
     #
-    # clang-format-19: the procedure regenerates the Mesh C++ envelope tree
-    # (`sce/src/mesh/generate_envelope.sh`) through `sce-codegen`, which
+    # clang-format-19: the procedure regenerates C++ (the engines' standard
+    # engine tree, `sce/include/generated`) through `sce-codegen`, which
     # formats C++ with clang-format pinned to major 19 and refuses without it
     # (docs/SCE_CODEGEN_DETERMINISM.md §9). Without it the procedure stops at
     # that stage, and a lane that cannot finish the procedure says nothing

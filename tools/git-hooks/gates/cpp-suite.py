@@ -36,6 +36,8 @@
               "scripts/lib/ctest_registered_commands.cmake",
               "scripts/lib/build_time_report.py",
               "sce/**", "tests/**", "cmake/**", "CMakeLists.txt",
+              # The list of the Mesh documents sce/CMakeLists.txt generates.
+              "tools/codegen/trees/mesh-cpp.toml",
               "examples/**", "resources/**", "tools/codegen/templates/**",
               "sce-build/src/**",
               # The union documents every algorithm lane is held to, which

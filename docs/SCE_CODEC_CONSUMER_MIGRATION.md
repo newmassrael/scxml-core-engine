@@ -8523,6 +8523,12 @@ a release, or of a release commit, changes nothing.
   compiles it where cargo is on PATH, and fails naming the command that builds it where neither is there. A module
   that holds a release's `generated-provenance.json` compiles the files it came with and asks for no generator.
   `backends/kotlin/mesh/generate.sh` is gone; `scripts/materialize.sh mesh-kotlin` writes the tree by hand.
+- **C++.** `sce/src/mesh/generated` is ignored by git, and `sce/CMakeLists.txt` generates the same headers into its
+  build tree for `sce_mesh_common`, with the `sce-codegen` a configure of this repository already requires
+  (`cmake/SCEFindCodegen.cmake`). A consumer that builds the library with CMake, or links an installed one, changes
+  nothing. A build of its own that compiles `sce/src/mesh/*.cpp` from a checkout writes the headers with
+  `scripts/materialize.sh mesh-cpp` and adds `sce/src/mesh/generated` to those units' include path: they now include
+  `envelope.h` where they included `generated/envelope.h`. `sce/src/mesh/generate_envelope.sh` is gone.
 - **Swift.** `backends/swift/mesh/Sources/SceMesh/Generated` and
   `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated` are ignored by git. In a checkout of a commit, write the
   core's before the package is built: `sce-codegen materialize mesh-swift --into <checkout> --replace`, or

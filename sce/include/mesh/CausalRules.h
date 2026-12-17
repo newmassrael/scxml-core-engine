@@ -8,8 +8,8 @@
 // generated for every language: whether a change is dropped, delivered or
 // held (sce:std/mesh/causal_admit), the merge of two vectors (causal_raise),
 // whether a vector lacks a change (causal_lacks), the stable cut (causal_cut)
-// and the repair partner a vector names (causal_partner). The C++ tree is generated into sce/src/mesh/generated/ by
-// sce/src/mesh/generate_envelope.sh, beside the envelope codec.
+// and the repair partner a vector names (causal_partner). The library's build
+// generates them for C++ (sce/CMakeLists.txt), beside the envelope codec.
 //
 // These functions are the one door to it. Each converts the runtime's
 // CausalEntry to the generated record, calls the generated function and
