@@ -9,7 +9,8 @@
   world's connector and the documents, are built (2026-12-09), with what their building decided in section "Decided
   while building".
 - Amended 2026-12-18, under the same order: D5's refusal is of every binding that carries one-way sends, the route of
-  a causal group (`delivery: causal`, ADR 0085) among them, under one code.
+  a causal group (`delivery: causal`, ADR 0085) among them, under one code, and `deadline_ms:` is refused on each of
+  them under one code too.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -216,7 +217,15 @@ No core could run a document the build accepted. The cause an author is told, an
 binding holds no request, so ask with a send and take the answer as a later send, or bind the peer so that it carries
 a request. So it is one diagnostic, `mesh/topology-request-over-one-way-binding`, which names the setting that makes
 the binding one-way, and not a second code; the code it replaces named the store alone. It is made in one place, for
-every backend, where the bindings a document reaches are known (`one_way`, `sce-build/src/mesh/topology.rs`).
+every backend, where the bindings a document reaches are known (`sce-build/src/mesh/topology.rs`).
+
+A setting that can have no effect is not accepted, so the same judgement refuses the binding's `deadline_ms:`: it is the
+deadline of a request whose `<param>` gives none (SCE_MESH.md section 9.5), no such request is held there, and nothing
+else reads it, in the generator or in a host core. The refusal is `mesh/deploy-deadline-on-one-way-binding`, made when
+the deployment is read and before any document is, over the store and over a causal group alike; the store's was
+`mesh/deploy-invalid-store-binding` before. It stands at the key, and its fix removes it. Which bindings carry one-way
+sends is asked of one function by both refusals (`BindingConfig::one_way`, `sce-build/src/mesh/deploy.rs`), so neither
+can come to name a binding the other does not.
 
 ### D6. A window bounds a queue, and a queue keeps only what is not yet taken in
 
@@ -411,8 +420,8 @@ What building steps 4 to 11 decided that the decisions above leave open, each wi
    the other end does not declare back is refused (`mesh/deploy-invalid-store-binding`): each end's peer table names the
    queue it appends to and the queue it reads, and a machine reads only the queues of the peers its table holds, so a
    binding declared by one end alone would append rows no session ever reads. The keys a store binding does not read are
-   refused under the same code, its message naming the key: `receipt:` (D1), and `retry:`, `auth:` and `deadline_ms:`,
-   since nothing is transmitted, sent again or refused by the peer, and no request waits for its reply on it (D5).
+   refused under the same code, its message naming the key: `receipt:` (D1), and `retry:` and `auth:`, since nothing is
+   transmitted, sent again or refused by the peer; `deadline_ms:` is refused by D5 as amended.
    `window` is a positive integer that fits 32 bits.
 8. **A send is keyed by the receiving pool's keying as its own build reads it** (step 5). The peer table of the sending
    machine carries, for a store peer, `PeerLink::Store { window, key_from, max_key_bytes }`, the last two read from the

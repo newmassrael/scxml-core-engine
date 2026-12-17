@@ -4053,6 +4053,11 @@ pub enum DiagnosticCode {
     /// the session store they share (docs/adr/0182, D1).
     #[serde(rename = "mesh/deploy-invalid-store-binding")]
     MeshDeployInvalidStoreBinding,
+    /// A binding that carries one-way sends (`transport: store`, `delivery: causal`)
+    /// declares `deadline_ms:`, which bounds a request it does not hold
+    /// (docs/adr/0182, D5).
+    #[serde(rename = "mesh/deploy-deadline-on-one-way-binding")]
+    MeshDeployDeadlineOnOneWayBinding,
     /// A keyed pool's key field is not carried, as a key, by a request the
     /// machine serves.
     #[serde(rename = "mesh/deploy-sessions-key-not-in-request")]
@@ -5722,6 +5727,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployReceiptWithoutPersistence,
         // ADR 0182, D1: a store binding that cannot join its two machines
         MeshDeployInvalidStoreBinding,
+        // ADR 0182, D5: a request's deadline on a binding that holds no request
+        MeshDeployDeadlineOnOneWayBinding,
         MeshDeployInvalidRetryPolicy,
         MeshDeployInvalidAuthPolicy,
         MeshDeployDiscoveryNotSupported,
@@ -6820,7 +6827,9 @@ impl DiagnosticCode {
 
             // ── The store binding (docs/adr/0182, D1 and D5) ──
             MeshDeployInvalidStoreBinding => Some("ADR 0182 D1"),
-            MeshTopologyRequestOverOneWayBinding => Some("ADR 0182 D5"),
+            MeshDeployDeadlineOnOneWayBinding | MeshTopologyRequestOverOneWayBinding => {
+                Some("ADR 0182 D5")
+            }
 
             // ── Checkpoint and durable receipt (SCE_MESH.md §10.11) ──
             MeshDeployInvalidReceipt
@@ -7834,6 +7843,7 @@ impl DiagnosticCode {
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported
@@ -8703,6 +8713,7 @@ impl DiagnosticCode {
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
             MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
+            MeshDeployDeadlineOnOneWayBinding => "mesh/deploy-deadline-on-one-way-binding",
             MeshDeploySessionsKeyNotInRequest => "mesh/deploy-sessions-key-not-in-request",
             MeshDeployConfigMissing => "mesh/deploy-config-missing",
             MeshDeployConfigUnknown => "mesh/deploy-config-unknown",
@@ -24718,6 +24729,16 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:2e74161f612cafa9","code":"mesh/deploy-invalid-store-binding","stage":"mesh-deploy","spec":"ADR 0182 D1","message":"machine 'rooms': binding '#guest' on transport `store` cannot be kept — `receipt:` is not read on a store binding, since its receipt is the store's, durable by construction: an envelope is appended by the write that keeps the checkpoint that sent it, and taken in once by the session it names."}"#,
             ),
             (
+                "mesh/deploy-deadline-on-one-way-binding",
+                DeployError::DeadlineOnOneWayBinding {
+                    machine: "phone_list".into(),
+                    target: "#people".into(),
+                    binding: crate::mesh::error::OneWayBinding::CausalGroup,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a1df6d99547f1260","code":"mesh/deploy-deadline-on-one-way-binding","stage":"mesh-deploy","spec":"ADR 0182 D5","message":"machine 'phone_list': binding '#people' (delivery: causal) declares `deadline_ms:`, which bounds a request that waits for its reply, and the binding carries one-way sends and holds none: every member of the group is delivered what is sent to it, and none of them is the one that answers. Remove `deadline_ms:` from it, or bind '#people' without `delivery: causal`, as the one machine that answers.","actual":"deadline_ms","fix":{"kind":"remove_fields","location":"topology.*.machines.phone_list.bindings.#people","fields":["deadline_ms"]}}"#,
+            ),
+            (
                 "mesh/deploy-sessions-key-not-in-request",
                 DeployError::SessionKeyNotInRequest {
                     machine: "rooms".into(),
@@ -28383,6 +28404,7 @@ mod tests {
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported
@@ -29470,6 +29492,7 @@ mod tests {
                 | MeshDeployInvalidReceipt
                 | MeshDeployReceiptWithoutPersistence
                 | MeshDeployInvalidStoreBinding
+                | MeshDeployDeadlineOnOneWayBinding
                 | MeshDeployInvalidRetryPolicy
                 | MeshDeployInvalidAuthPolicy
                 | MeshDeployDiscoveryNotSupported
@@ -29731,9 +29754,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            756,
+            757,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 756 distinct variants to match the DiagnosticCode \
+             expected 757 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30849,6 +30872,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
             | MeshDeployInvalidStoreBinding
+            | MeshDeployDeadlineOnOneWayBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported

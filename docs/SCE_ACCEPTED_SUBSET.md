@@ -2103,6 +2103,7 @@ name (`mesh/codegen-durable-receipt-unsupported`); and
 - Amended by: ADR 0182 (D1, D2, D4, D5 and D6): `transport: store` and its
   `window` on a binding, and a pooled session's origin as a target, below;
   their codes (`mesh/deploy-invalid-store-binding`,
+  `mesh/deploy-deadline-on-one-way-binding`,
   `mesh/topology-request-over-one-way-binding`) are in the appendix.
 
 Two machines whose sessions one session store keeps send to each other
@@ -2111,16 +2112,20 @@ key is `window` (default 1024), a positive integer that fits 32 bits
 (`mesh/topology-invalid-binding-field`). A store binding with an end that is
 no keyed pool, whose target is no machine of the deployment or one of another
 device, that the other end does not declare back over the store, or that
-writes `receipt:`, `retry:`, `auth:` or `deadline_ms:`, none of which it
-reads, is refused (`mesh/deploy-invalid-store-binding`); a request that waits
-for its reply (`<invoke type="sce:mesh-rpc">`) reached over one is refused
-when the machine is generated (`mesh/topology-request-over-one-way-binding`,
-D5), as is one reached over the route of a causal group (`delivery: causal`,
-docs/adr/0085, section 3.2), for every backend: both carry one-way sends, and
-an answer is a later send. A request whose `srcexpr` may name such a binding is
-refused too, since the build cannot tell which one it names. The Rust backend, the one whose host core serves a keyed pool, generates
-a machine bound over it: its peer table carries the binding's window and the
-receiving pool's keying, read from the receiving machine's document as that
+writes `receipt:`, `retry:` or `auth:`, none of which it reads, is refused
+(`mesh/deploy-invalid-store-binding`); a request that waits for its reply
+(`<invoke type="sce:mesh-rpc">`) reached over one is refused when the machine
+is generated (`mesh/topology-request-over-one-way-binding`, D5), as is one
+reached over the route of a causal group (`delivery: causal`, docs/adr/0085,
+section 3.2), for every backend: both carry one-way sends, and an answer is a
+later send. A request whose `srcexpr` may name such a binding is
+refused too, since the build cannot tell which one it names. A binding of either
+kind that writes `deadline_ms:` is refused when the deployment is read
+(`mesh/deploy-deadline-on-one-way-binding`): the key is the deadline of a request
+that waits for its reply (SCE_MESH.md section 9.5), and the binding holds none;
+the repair is to remove the key. The Rust backend, the one whose host core
+serves a keyed pool, generates a machine bound over the store: its peer table
+carries the binding's window and the receiving pool's keying, read from the receiving machine's document as that
 machine's own build reads it, by which a send is keyed (D2). Every other
 backend refuses the machine as it refuses any keyed pool, and the Rust backend
 generated `--no-std`, whose pool is kept in storage its host lends, refuses it
@@ -14919,7 +14924,7 @@ walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (756 codes)
+## Appendix — `DiagnosticCode` index (757 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15470,6 +15475,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-invalid-receipt` | Mesh Deploy |
 | `mesh/deploy-receipt-without-persistence` | Mesh Deploy |
 | `mesh/deploy-invalid-store-binding` | Mesh Deploy |
+| `mesh/deploy-deadline-on-one-way-binding` | Mesh Deploy |
 | `mesh/deploy-invalid-retry-policy` | Mesh Deploy |
 | `mesh/deploy-invalid-auth-policy` | Mesh Deploy |
 | `mesh/deploy-discovery-not-supported` | Mesh Deploy |
