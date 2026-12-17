@@ -16,7 +16,8 @@
 # build machines; a lane installs it with `scripts/install_rust.sh --declared`). Verus is
 # fetched by `sce-codegen formal install --tool verus` below and admitted by its digest,
 # or found in the image's home; the judge itself never fetches. Without either the judge
-# exits 15 (`formal/tool-unavailable`), no verdict about the code.
+# judged nothing and the gate could not run (`sce_gate_judge_ran` in lib.sh), no verdict
+# about the code.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -32,8 +33,5 @@ esac
 
 status=0
 target/debug/sce-codegen formal proofs --manifest docs/formal/proofs.json || status=$?
-case "$status" in
-    0) ;;
-    15) sce_gate_cannot_run "no Verus, or not the Rust release it runs on" ;;
-    *) sce_gate_fail "a proof is not as docs/formal/proofs.json declares it" ;;
-esac
+sce_gate_judge_ran "$status" "no Verus, or not the Rust release it runs on"
+(( status == 0 )) || sce_gate_fail "a proof is not as docs/formal/proofs.json declares it"

@@ -4651,12 +4651,14 @@ enum Commands {
     /// `formal/allowlist` (a downstream file the allowlist does not accept) or
     /// `formal/import-*` (a module another manifest declares that this one
     /// imports does not resolve, is not declared there, clashes, leads back
-    /// to the manifest, or changed since its digest was recorded), 7 with `formal/no-translation` (a document has no model), 15 with
-    /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
-    /// is not the one pinned), `formal/tool-out-of-memory` (a tool ran out
-    /// of the memory the judge gave it, `--memory`) or `formal/tool-undecided`
-    /// (a clock ended a tool before it decided, `--guard`). A judge never
-    /// fetches a tool; `formal install` does.
+    /// to the manifest, or changed since its digest was recorded), 7 with
+    /// `formal/no-translation` (a document has no model), and, where nothing
+    /// was judged, 15 with `formal/tool-unavailable` (a pinned tool or its
+    /// runtime is missing, or is not the one pinned), 16 with
+    /// `formal/tool-out-of-memory` (a tool ran out of the memory the judge
+    /// gave it, `--memory`) or 17 with `formal/tool-undecided` (a clock ended
+    /// a tool before it decided, `--guard`). A judge never fetches a tool;
+    /// `formal install` does.
     Formal {
         #[command(subcommand)]
         judge: FormalCommand,

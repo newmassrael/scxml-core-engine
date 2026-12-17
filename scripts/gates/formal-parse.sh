@@ -35,8 +35,9 @@
 # Runs in the host image, as formal-models does. The pinned Java runtime, TLC
 # and Apalache are fetched by `sce-codegen formal install` below and admitted by
 # their digests, or found in the image's home; the judge itself never fetches.
-# Without one of them the judge exits 15 (`formal/tool-unavailable`), which is
-# "could not run" and no verdict about the modules.
+# Without one of them, or where one runs out of the memory the judge gives it,
+# the judge judged nothing and the gate could not run (`sce_gate_judge_ran` in
+# lib.sh), which is no verdict about the modules.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -60,11 +61,8 @@ parse() {
     local status=0
     target/debug/sce-codegen formal models --units parse --workers "$WORKERS" --manifest "$1" \
         || status=$?
-    case "$status" in
-        0) ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-        *) sce_gate_fail "a module beside $1 is refused by SANY, or the manifest is not as the modules are" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a module beside $1 is refused by SANY, or the manifest is not as the modules are"
 }
 
 parse docs/formal/models.json
@@ -94,11 +92,9 @@ parse_properties() {
     shift 3
     target/debug/sce-codegen formal properties --parse --workers "$WORKERS" \
         --properties "$properties" --exploration "$exploration" "$@" || status=$?
-    case "$status" in
-        "$expected") ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-        *) sce_gate_fail "$properties with $exploration ended $status, and must end $expected: SANY refuses a module the judge writes of them, or the judge a document" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    (( status == expected )) \
+        || sce_gate_fail "$properties with $exploration ended $status, and must end $expected: SANY refuses a module the judge writes of them, or the judge a document"
 }
 
 parse_properties turnstile_properties.scxml turnstile_exploration.scxml 0

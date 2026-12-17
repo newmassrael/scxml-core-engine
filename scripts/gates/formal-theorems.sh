@@ -40,8 +40,9 @@
 # a model over the semantics does through `Values`; a theorem that reads
 # `Apalache` itself is refused before tlapm runs (docs/adr/0179, "Amended
 # 2026-12-06: the proof side reads core TLA+"). Where a tool cannot be
-# fetched, built or admitted the gate could not run, which says nothing about
-# the theorems.
+# fetched, built or admitted, or tlapm runs out of memory or of time before it
+# decides, the gate could not run (`sce_gate_judge_ran` in lib.sh), which says
+# nothing about the theorems.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
@@ -94,8 +95,5 @@ JOBS="$(sce_build_jobs)"
 
 status=0
 target/debug/sce-codegen formal theorems --jobs "$JOBS" --manifest "$MANIFEST" || status=$?
-case "$status" in
-    0) ;;
-    15) sce_gate_cannot_run "not the pinned TLAPS or Apalache, or a run tlapm did not decide: sce-codegen formal install" ;;
-    *) sce_gate_fail "a theorem is not proved as $MANIFEST declares it" ;;
-esac
+sce_gate_judge_ran "$status" "not the pinned TLAPS or Apalache: sce-codegen formal install"
+(( status == 0 )) || sce_gate_fail "a theorem is not proved as $MANIFEST declares it"

@@ -24,8 +24,10 @@
 # `rust-verus`; a lane installs them with `scripts/install_rust.sh
 # --declared`). Kani, Verus and CBMC are fetched by `sce-codegen formal
 # install` below and admitted by their digests, or found in the image's home;
-# the judge itself never fetches. Without one a lane of the manifest needs the
-# judge exits 15 (`formal/tool-unavailable`), no verdict about the bodies.
+# the judge itself never fetches. Without one a lane of the manifest needs, or
+# where one runs out of the memory the judge gives it, the judge judged nothing
+# and the gate could not run (`sce_gate_judge_ran` in lib.sh), no verdict about
+# the bodies.
 #
 # A body whose every verdict held is kept in the discharge cache under the
 # image's home and is not proved again while what it reads is the same; each
@@ -47,8 +49,5 @@ done
 
 status=0
 target/debug/sce-codegen formal seams --manifest docs/formal/seams.json || status=$?
-case "$status" in
-    0) ;;
-    15) sce_gate_cannot_run "no Kani, Verus or CBMC, or not the Rust release one runs on: scripts/install_rust.sh --declared" ;;
-    *) sce_gate_fail "a body of a seam is not as docs/formal/seams.json declares it" ;;
-esac
+sce_gate_judge_ran "$status" "no Kani, Verus or CBMC, or not the Rust release one runs on: scripts/install_rust.sh --declared"
+(( status == 0 )) || sce_gate_fail "a body of a seam is not as docs/formal/seams.json declares it"

@@ -119,7 +119,9 @@ it declares.
 | 0 | none | every run answered as the manifest declares |
 | 1 | `formal/declaration` | the manifest is not as its directory is; no tool was run |
 | 1 | `formal/verdict` | a tool ran and a run answered otherwise than declared; each is a line of the record |
-| 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory` | a tool could not run; nothing was judged, and this is no pass |
+| 15 | `formal/tool-unavailable` | a tool is missing or is not the one pinned; nothing was judged, and this is no pass |
+| 16 | `formal/tool-out-of-memory` | a tool ran out of the memory it was given; nothing was judged, and this is no pass (its own status since 2026-12-18, ADR 0146 D1) |
+| 17 | `formal/tool-undecided` | a clock ended a tool before it decided; nothing was judged, and this is no pass (ADR 0217 D3) |
 
 TLC's exit status is an input of the judge, never its exit. For each run of a models manifest:
 

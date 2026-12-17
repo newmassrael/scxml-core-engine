@@ -38,9 +38,9 @@
 # image carries for the Kotlin lanes (Apalache is built for Java 21). Apalache
 # checks the inductive invariants a manifest states (docs/adr/0115, D3), and
 # gives TLC the standard modules `Apalache` and `Variants` a model extends.
-# Without the pinned runtime, TLC or Apalache the judge exits 15
-# (`formal/tool-unavailable`), which is "could not run" and no verdict about
-# the models.
+# Without the pinned runtime, TLC or Apalache, or where one runs out of the
+# memory the judge gives it, the judge judged nothing and the gate could not
+# run (`sce_gate_judge_ran` in lib.sh), which is no verdict about the models.
 #
 # The first part also judges docs/formal/quantities.json with
 # `sce-codegen formal quantities` (docs/adr/0119, D4): each JANI model of a
@@ -92,11 +92,8 @@ WORKERS="$(sce_build_jobs)"
 judge() {
     local status=0
     target/debug/sce-codegen formal models --workers "$WORKERS" --manifest "$@" || status=$?
-    case "$status" in
-        0) ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-        *) sce_gate_fail "a model is not as $1 declares it" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a model is not as $1 declares it"
 }
 
 # The properties judge (docs/adr/0115, D15) on the fixture of one machine: the
@@ -161,11 +158,8 @@ judge_properties() {
         --properties "$properties" --exploration "$exploration" \
         ${PROPERTIES_FLAGS[@]+"${PROPERTIES_FLAGS[@]}"} 2>&1)" || status=$?
     printf '%s\n' "$report"
-    case "$status" in
-        "$expected") ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime or TLC: sce-codegen formal install" ;;
-        *) sce_gate_fail "$properties ended $status, and must end $expected" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime or TLC: sce-codegen formal install"
+    (( status == expected )) || sce_gate_fail "$properties ended $status, and must end $expected"
     for line in "$@"; do
         grep -qxF -- "$line" <<<"$report" \
             || sce_gate_fail "$properties: the report does not say: $line"
@@ -188,11 +182,8 @@ judge_turnstile() {
 quantities() {
     local status=0
     target/debug/sce-codegen formal quantities --workers "$WORKERS" --manifest "$1" || status=$?
-    case "$status" in
-        0) ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Storm: sce-codegen formal install" ;;
-        *) sce_gate_fail "a JANI model is not held to its TLA+ model as $1 declares it" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime, TLC or Storm: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "a JANI model is not held to its TLA+ model as $1 declares it"
 }
 
 judge docs/formal/models.json --units runs ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
@@ -227,11 +218,8 @@ judge_paths() {
     report="$(target/debug/sce-codegen formal paths \
         --properties "$properties" --exploration "$exploration" --suite "$suite")" || status=$?
     printf '%s\n' "$report"
-    case "$status" in
-        0) ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime or TLC: sce-codegen formal install" ;;
-        *) sce_gate_fail "the paths of $exploration ended $status, and must end 0" ;;
-    esac
+    sce_gate_judge_ran "$status" "not the pinned Java runtime or TLC: sce-codegen formal install"
+    (( status == 0 )) || sce_gate_fail "the paths of $exploration ended $status, and must end 0"
     for line in "$@"; do
         grep -qxF -- "$line" <<<"$report" \
             || sce_gate_fail "the paths of $exploration: the report does not say: $line"

@@ -14,6 +14,7 @@
   line of an obligation not proved, failed or undecided, names every back end tlapm tried, why each gave up and the time
   each was given and used, which no discharge record keeps; a run of tlapm a signal ended is told by `signals::named`,
   whether it printed that it ran out of memory, and the last lines it printed outside the toolbox's messages.
+- Amended by: ADR 0146 (2026-12-18): undecided leaves through exit 17, where it shared 15 with a tool that is missing.
 
 ## Context
 
@@ -69,7 +70,7 @@ Each tlapm process runs under a wall-clock guard (`--guard`, 4 hours by default,
 module's proof takes: it ends a run that would never end, and no other. A run the guard ends, with every process it
 started, is undecided as a whole. tlapm's own timeouts are stretched (`--stretch`) so far that even a timeout of a
 hundredth of a second a proof might name outlasts the guard. An obligation tlapm still reports failed for a clock
-(reason `timeout` or `internal timeout`) is undecided too. Undecided is the code `formal/tool-undecided`, exit 15:
+(reason `timeout` or `internal timeout`) is undecided too. Undecided is the code `formal/tool-undecided`, exit 17:
 the judge could not decide, which is no verdict about the manifest. A failure no clock decided is still
 `formal/proof-incomplete`, and it is reported first: an undecided module never hides a refuted one. The run without a
 part passes on a failure no clock decided, and is undecided where a clock ended its only failures.
@@ -108,7 +109,7 @@ code.
 ## Consequences
 
 - A verdict of the judge of theorems is reproduced by any machine with the pinned tools: the counts are the same, so
-  the outcome is. A slow machine answers later, or, past the guard, answers undecided (exit 15); it never answers no.
+  the outcome is. A slow machine answers later, or, past the guard, answers undecided (exit 17); it never answers no.
 - The report of each module carries its margin, so a proof that comes near its bound is seen before it fails.
 - A discharge record keeps each obligation's bound and count; `READER` moved to 2, so the records of the reader before
   are read as none and the modules proved again.

@@ -1171,13 +1171,16 @@ for slug in "${ORDER[@]}"; do
     fi
     "${gate_cmd[@]}" || {
         rc=$?
-        # Exit 3 is `sce_gate_cannot_run`: the gate's own tooling is missing,
-        # not the tree it judges. Still a failure — a machine that cannot run a
+        # Exit 3 is `sce_gate_cannot_run`: the gate judged nothing, for want of
+        # a tool or an input of its own, or since a tool it ran ended before it
+        # answered (out of memory, or by a clock). The gate has said which, and
+        # the status carries no more, so the line below names none of them.
+        # Still a failure — a machine that cannot run a
         # gate has not passed it — but saying "FAILED" for it sends the reader
         # looking for a defect in their own changes, which is the whole reason
         # the status is distinct.
         if (( rc == 3 )); then
-            printf '\nERROR gate: %s COULD NOT RUN — its own inputs are missing (see above). Nothing is claimed about the tree.\n' \
+            printf '\nERROR gate: %s COULD NOT RUN — it judged nothing, for the reason it names above. Nothing is claimed about the tree.\n' \
                 "$slug" >&2
         else
             printf '\nERROR gate: %s FAILED — the commands that reproduce what it found end this run\n' \

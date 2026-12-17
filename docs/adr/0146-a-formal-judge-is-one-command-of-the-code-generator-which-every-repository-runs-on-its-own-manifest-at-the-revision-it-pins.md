@@ -45,6 +45,10 @@
 - Amended by: ADR 0179 (2026-12-14, "Amended 2026-12-14: a theorem written and never proved is owed"): D4's TLAPS
   runner reads a theorem the manifest owes with SANY and proves it only where `--only` names it, says in its last line
   how many theorems it proved and how many it owes, and tells each run of tlapm as it starts and ends.
+- Amended 2026-12-18, at two lanes whose runs out of memory their gates reported as a missing tool: D1, each way a
+  judge can judge nothing leaves through a status of its own, `formal/tool-unavailable` through 15,
+  `formal/tool-out-of-memory` through 16 and `formal/tool-undecided` through 17. The three had shared 15, so a gate,
+  which reads the status, could not say which it was.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
@@ -130,9 +134,12 @@ a diagnostic record, as every other subcommand's does. The Python judges' own st
 | `formal/seam-harness-incomplete` | 1 | a body of a seam is refused before any harness runs, since a harness would be no complete proof of it (added by docs/adr/0170, D5) |
 | `formal/allowlist` | 1 | a file of a downstream repository the allowlist does not accept: a generated file that is not what the pinned generator writes, a seam's body that declares or names what the generator did not write or keeps a `static`, a file in a language the checker does not read, an exemption with no reason, that waives nothing or that the base's list does not have (added by docs/adr/0169, D14) |
 | `formal/tool-unavailable` | 15 | the judge could not run: a pinned tool or its runtime (Java, the Rust release Verus runs on) is missing, or is not the one pinned |
+| `formal/tool-out-of-memory` | 16 | the judge judged nothing: a tool it ran is there and ran out of the memory the judge gave it, which `--memory` raises (status of its own since 2026-12-18) |
+| `formal/tool-undecided` | 17 | the judge judged nothing: a clock ended a tool before it decided (added by docs/adr/0217, D3; status of its own since 2026-12-18) |
 
 Exit 1 is the class §6 already gives `check-trace`: the inputs were read and the answer is no. Exit 15 is a new
-row (`formal/tool-*`). A gate tells "could not run" from a verdict by it, as the Python judges' 3 let it do. A
+row (`formal/tool-unavailable`), and 16 and 17 since 2026-12-18. A gate tells "could not run" from a verdict by them, as
+the Python judges' 3 let it do, and why by which of them it is (`sce_gate_judge_ran` of `scripts/gates/lib.sh`). A
 judge never fetches a tool; `formal install` does. `proofs.py` already decided this for Verus, and TLC now
 follows it.
 

@@ -123,6 +123,8 @@ CODEGEN_SECONDS = 600
 #: The exit statuses the generator's contract has (SCE_ERROR_CONTRACT.md §6, the table that
 #: `sce-build/tests/exit_status_contract.rs` reads). A status outside it is the program failing,
 #: not a judgment of the document: a Rust panic ends in 101, and a signal is a negative number.
+#: The table's 15, 16 and 17 are left out on purpose: with them a formal judge says it judged
+#: nothing, for want of a tool, of memory or of time, which is no judgment of a document either.
 CONTRACT_STATUSES = frozenset({0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 20})
 
 #: How much of what the generator wrote is carried in the sentence that says it failed.
@@ -145,8 +147,8 @@ def _generator_run(argv: list, cwd=None):
     if run.returncode not in CONTRACT_STATUSES:
         said = (run.stderr.strip() or run.stdout.strip())[-FAILED_TAIL_CHARS:]
         raise GeneratorUnavailable(
-            f"the code generator failed with status {run.returncode}, which its contract does "
-            f"not have, so it judged nothing about the document and no change to the document "
+            f"the code generator failed with status {run.returncode}, with which it judges no "
+            f"document, so it judged nothing about this one and no change to the document "
             f"puts this right. What it wrote ends: {said}")
     return run
 
