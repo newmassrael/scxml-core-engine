@@ -8403,6 +8403,7 @@ otherwise; where a chain's rule is printed and what its scan is handed change.
   wrote `ChainScanTable<&'static ChainAdmit>` writes `ChainScanTable`.
 - **`walk_chain_with` takes the admission after the rule:** `&ADMIT`, or `AdmitsEvery` for a chain that states none.
   Regenerated codecs pass it already; code that called the scan with `&SCAN.admitting(&ADMIT)` passes `&SCAN, &ADMIT`.
+  The chain's site after it is handed by its place, `&CODEC_FIELD_SITE` (a `&'static ChainSite`), as a table's is.
 - **A rule two chains or more of a set state is `CHAIN_SCAN_<digest>` of `super::shared_bodies`,** in place of the
   entry codec's module, whatever codec the chains' entries are of. A set that shares no body may now share a rule and
   so write `shared_bodies.rs`: its consumer declares `mod shared_bodies` beside its codec modules, under no codec's

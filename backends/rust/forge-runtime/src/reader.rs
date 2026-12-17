@@ -42,7 +42,7 @@
 //! the one they were begun from.
 
 use crate::codec::{read_zint_short, CodecError, SceCursor, FOR_SIZE};
-use crate::records::{AdmissionSet, ChainSite, RefusedEntry};
+use crate::records::{AdmissionSet, ChainSite, HeldRefusal, RefusedEntry};
 
 /// `N` zero bytes that live for the whole program: what a read of a fixed
 /// count of bytes returns once the frame has failed, so that its length is
@@ -176,9 +176,9 @@ impl<'a> SceReader<'a> {
     /// (docs/adr/0199, D5). A frame that has failed keeps its refusal.
     #[cold]
     #[inline(never)]
-    pub(crate) fn refuse_entry(&mut self, site: ChainSite, refused: RefusedEntry) {
+    pub(crate) fn refuse_entry(&mut self, site: &'static ChainSite, refused: RefusedEntry) {
         if self.fault.is_none() {
-            self.place.refused = Some((site, refused));
+            self.place.refused = Some(HeldRefusal::of(site, refused));
         }
         self.fail(CodecError::ChainEntryRefused);
     }

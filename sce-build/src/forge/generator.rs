@@ -19679,7 +19679,7 @@ fn render_codec(
                                 admit,
                                 entry: &entry_view,
                             };
-                            let site = rust_view::chain_site_name(&m.name, &f.id);
+                            let site = format!("&{}", rust_view::chain_site_name(&m.name, &f.id));
                             let view_chain = rust_view::ViewChain {
                                 walk: &scan.name,
                                 by: match scan_plan {
@@ -22973,7 +22973,7 @@ fn render_codec(
                     .map(|f| {
                         serde_json::json!({
                             "param": rust_view::chain_site_param(&f.id),
-                            "value": rust_view::chain_site_name(&m.name, &f.id),
+                            "value": format!("&{}", rust_view::chain_site_name(&m.name, &f.id)),
                         })
                     })
                     .collect();

@@ -661,7 +661,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
         ),
-        "(cursor, &PUSH_MESSAGE_EXTS_SCAN, &PUSH_MESSAGE_EXTS_ADMIT, PUSH_MESSAGE_EXTS_SITE, \
+        "(cursor, &PUSH_MESSAGE_EXTS_SCAN, &PUSH_MESSAGE_EXTS_ADMIT, &PUSH_MESSAGE_EXTS_SITE, \
          _hook,"
             .to_string(),
     ] {

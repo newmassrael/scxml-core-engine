@@ -335,6 +335,7 @@ pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListVi
 // The reader a generated decode reads one frame through (docs/adr/0128), spelled
 // from the same path as the cursor it starts from.
 pub use crate::reader::SceReader;
+use crate::records::HeldRefusal;
 pub use crate::records::{
     show_entry, AdmissionSet, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
     RecordReadWith, Records, Refusal, RefusedEntry, SetBody,
@@ -766,7 +767,7 @@ pub struct SceCursor<'a> {
     pub(crate) set: Option<&'static AdmissionSet>,
     /// The entry the admission refused, with the chain it is of: of the last
     /// frame read from this cursor, or of the frame a reader reads.
-    pub(crate) refused: Option<(ChainSite, RefusedEntry)>,
+    pub(crate) refused: Option<HeldRefusal>,
 }
 
 impl<'a> SceCursor<'a> {
@@ -812,7 +813,10 @@ impl<'a> SceCursor<'a> {
     /// `CodecError::ChainEntryRefused`. `None` where no frame was read, where
     /// the last one was not refused, and where something else refused it.
     pub const fn refused(&self) -> Option<(ChainSite, RefusedEntry)> {
-        self.refused
+        match &self.refused {
+            Some(held) => Some(held.entry()),
+            None => None,
+        }
     }
 
     /// Bytes remaining from current position to end of input.

@@ -623,7 +623,7 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
     let admit_scan = format!(
         "{RUNTIME}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, _, 0>(\
          cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, \
-         CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook, \
+         &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook, \
          {RUNTIME}ChainScan {{ args: [] }}, \
          {RUNTIME}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(\
          &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \

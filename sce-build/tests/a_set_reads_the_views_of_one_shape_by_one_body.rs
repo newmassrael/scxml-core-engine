@@ -165,7 +165,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{body}::read_with(cursor, {site}, _hook)"
+                "super::shared_bodies::{body}::read_with(cursor, &{site}, _hook)"
             )),
             "{name} does not read by the body of its shape with its own site:\n{code}"
         );

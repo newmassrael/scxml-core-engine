@@ -1077,7 +1077,7 @@ impl ChainAdmit {
     pub(crate) fn admit(
         &self,
         reader: &mut SceReader<'_>,
-        site: ChainSite,
+        site: &'static ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
@@ -1094,7 +1094,7 @@ impl ChainAdmit {
                 rank: self.rank(self.identity(carrier)),
             };
         };
-        match self.judge(set, site, carrier, bytes, seen) {
+        match self.judge(set, *site, carrier, bytes, seen) {
             Ok(admitted) => admitted,
             Err(why) => {
                 let identity = self.identity(carrier);
@@ -1266,7 +1266,7 @@ pub trait Admits: sealed::Sealed + Copy {
     fn admits(
         self,
         reader: &mut SceReader<'_>,
-        site: ChainSite,
+        site: &'static ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut Self::Seen,
@@ -1308,7 +1308,7 @@ impl Admits for AdmitsEvery {
     fn admits(
         self,
         _reader: &mut SceReader<'_>,
-        _site: ChainSite,
+        _site: &'static ChainSite,
         _carrier: u64,
         _bytes: &[u8],
         _seen: &mut (),
@@ -1329,7 +1329,7 @@ impl Admits for &'static ChainAdmit {
     fn admits(
         self,
         reader: &mut SceReader<'_>,
-        site: ChainSite,
+        site: &'static ChainSite,
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
@@ -1553,7 +1553,7 @@ pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     rule: &'static ChainScanTable,
     admit: A,
-    site: ChainSite,
+    site: &'static ChainSite,
     hook: &mut H,
     scan: ChainScan<K>,
     mut keep: Kept<'_, W::Entry<'f>>,
@@ -1585,7 +1585,7 @@ where
         let bytes = reader.since(at);
         let admitted = admit.admits(reader, site, carrier, bytes, &mut seen);
         if admitted.shown {
-            show_entry(reader, hook, site, &entry, at);
+            show_entry(reader, hook, *site, &entry, at);
         }
         // Counted where its read and its show are whole, and judged and kept
         // where it is counted, as [`walk_chain`] counts and judges; kept last,
@@ -2270,7 +2270,7 @@ mod tests {
         admit: A,
         hook: &mut H,
     ) -> u32 {
-        walk_chain_with::<Walk, _, _, 1>(r, rule, admit, SITE, hook, scan(), Kept::nothing(), None)
+        walk_chain_with::<Walk, _, _, 1>(r, rule, admit, &SITE, hook, scan(), Kept::nothing(), None)
             .count
     }
 
@@ -2746,7 +2746,7 @@ mod tests {
             &mut r,
             &FRAME_ANY,
             &ADMIT,
-            SITE,
+            &SITE,
             hook,
             scan(),
             Kept::new(slot_of, &mut keeps.slots).noting(&NOTED_FIVE_TWO, &mut keeps.kinds),
@@ -2854,7 +2854,7 @@ mod tests {
                 &mut r,
                 &FRAME_ANY,
                 admit,
-                SITE,
+                &SITE,
                 &mut hook,
                 scan(),
                 Kept::new(&slot_of, &mut slots).noting(&kind_of, &mut kinds),
@@ -3034,7 +3034,7 @@ mod tests {
             &mut r,
             &FRAME_ANY,
             &ADMIT,
-            SITE,
+            &SITE,
             &mut below_all(),
             scan(),
             Kept::nothing(),
@@ -3283,7 +3283,7 @@ mod tests {
             &mut r,
             &FRAME_ANY,
             &ADMIT,
-            SITE,
+            &SITE,
             &mut hook,
             scan(),
             Kept::nothing(),
@@ -3301,7 +3301,7 @@ mod tests {
             &mut r,
             &FRAME_ANY,
             &ADMIT,
-            SITE,
+            &SITE,
             &mut below_all(),
             scan(),
             Kept::nothing(),
@@ -3326,7 +3326,7 @@ mod tests {
         &mut SceReader<'static>,
         &'static ChainScanTable,
         AdmitsEvery,
-        ChainSite,
+        &'static ChainSite,
         &mut (),
         ChainScan<1>,
         Kept<'_, Entry>,
@@ -3359,7 +3359,7 @@ mod tests {
                 &mut r,
                 &FRAME_ANY,
                 AdmitsEvery,
-                SITE,
+                &SITE,
                 &mut (),
                 scan(),
                 Kept::nothing(),
@@ -3374,7 +3374,7 @@ mod tests {
                 &mut r,
                 &FRAME_ANY,
                 AdmitsEvery,
-                SITE,
+                &SITE,
                 &mut (),
                 scan(),
                 Kept::nothing(),
@@ -3389,7 +3389,7 @@ mod tests {
                 &mut r,
                 &FRAME_ANY,
                 AdmitsEvery,
-                SITE,
+                &SITE,
                 &mut (),
                 scan(),
                 Kept::nothing(),

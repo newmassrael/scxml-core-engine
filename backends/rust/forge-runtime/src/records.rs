@@ -218,6 +218,51 @@ pub struct RefusedEntry {
     pub why: Refusal,
 }
 
+/// An entry a chain's admission refused, as a cursor and a reader hold it: what
+/// [`crate::codec::SceCursor::refused`] answers, in four words of a 32-bit
+/// target. Every read carries the room for it on its stack, beside its cursor and
+/// its reader, whether it refuses an entry or not (docs/adr/0229, D2), so the
+/// chain is held by the place of its site, which is data of its codec, and the
+/// identity as two words, which a `u64`'s alignment would pad.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldRefusal {
+    site: &'static ChainSite,
+    identity_high: u32,
+    identity_low: u32,
+    mandatory: bool,
+    why: Refusal,
+}
+
+// What the paragraph above says of a 32-bit target, where the stack is what a
+// decode is measured by (`scripts/codec_frame_probe.sh`).
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<Option<HeldRefusal>>() == 16);
+
+impl HeldRefusal {
+    /// The entry `refused` of the chain `site`.
+    pub(crate) const fn of(site: &'static ChainSite, refused: RefusedEntry) -> Self {
+        Self {
+            site,
+            identity_high: (refused.identity >> 32) as u32,
+            identity_low: refused.identity as u32,
+            mandatory: refused.mandatory,
+            why: refused.why,
+        }
+    }
+
+    /// The chain and the entry of it that was refused.
+    pub(crate) const fn entry(&self) -> (ChainSite, RefusedEntry) {
+        (
+            *self.site,
+            RefusedEntry {
+                identity: ((self.identity_high as u64) << 32) | self.identity_low as u64,
+                mandatory: self.mandatory,
+                why: self.why,
+            },
+        )
+    }
+}
+
 /// What a generated read shows each entry of a chain whose entries are `E` to
 /// (docs/adr/0171): `entry` is the entry as the read decoded it and `bytes`
 /// the bytes it occupies in the frame, both of the frame's lifetime `'f`, so
@@ -593,7 +638,7 @@ mod tests {
             let at = r.mark();
             let entry = r.take_array::<1>()[0];
             let bytes = r.since(at);
-            KNOWS_ONE.admit(r, SITE, u64::from(entry), bytes, &mut 0);
+            KNOWS_ONE.admit(r, &SITE, u64::from(entry), bytes, &mut 0);
             entry
         }
     }

@@ -109,8 +109,18 @@ shows an entry, each scan's instance carried the questions, and a caller that ch
   (`Records` reads past it with no hook), the body an identity names, which its chain's rules read by a reader of its
   own, and a second reading of a span already admitted (`ListView::iter`). No frame is judged otherwise than it was.
 
-Verdicts and wire bytes are unchanged. A cursor and a reader each grow by one reference and one
-`Option<(ChainSite, RefusedEntry)>`, held on the stack of the read.
+Verdicts and wire bytes are unchanged. A cursor and a reader each grow by one reference and by the room for one
+refused entry, held on the stack of the read.
+
+**Amended 2026-12-18: that room is four words of a 32-bit target.** It was an `Option<(ChainSite, RefusedEntry)>`,
+forty bytes there, and a decode holds it twice, beside its cursor and beside its reader, whether it refuses an entry or
+not: each decode of the MCU frame probe (`scripts/codec_frame_probe.sh`) took 88 to 96 bytes more of its stack, and
+three of them more than the list they decode, which the probe refuses. The room holds the site by its place, since a
+site is data of its codec, and the identity as two words, which no alignment pads (`HeldRefusal`,
+`backends/rust/forge-runtime/src/records.rs`, its size asserted where it is compiled for a 32-bit target). So a scan
+is handed its site as `&'static ChainSite`, as a table's chain always was, and `refused()` answers what it answered.
+A room the caller lends instead (a reference the cursor carries) was not taken: the cursor has one lifetime, the
+frame's, so a view read from it could not outlive the room.
 
 ### D3. One judge per runtime, the rules of each chain data of its codec
 

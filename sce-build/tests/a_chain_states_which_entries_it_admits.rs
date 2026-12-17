@@ -270,7 +270,7 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
         format!(
             "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
              _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, \
-             &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook,"
+             &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook,"
         ),
     ] {
         assert!(

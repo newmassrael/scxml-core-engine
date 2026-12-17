@@ -73,7 +73,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let upper = name.to_uppercase();
         let call = format!(
             "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, \
-             {RUNTIME}AdmitsEvery, {upper}_EXTENSIONS_SITE, _hook, \
+             {RUNTIME}AdmitsEvery, &{upper}_EXTENSIONS_SITE, _hook, \
              {RUNTIME}ChainScan {{ args: [] }}, {RUNTIME}Kept::nothing(), None)"
         );
         assert!(
@@ -127,7 +127,7 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
         format!(
             "{RUNTIME}walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, 0>(cursor, \
              &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, {RUNTIME}AdmitsEvery, \
-             CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, _hook,"
+             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, _hook,"
         ),
         format!(
             "{RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Frame, Some(8), \

@@ -908,7 +908,7 @@ unsafe fn chain_entry<'f>(
     let admitted = match link.admit {
         Some(admit) => {
             let bytes = reader.since(at);
-            admit.admit(reader, *link.site, carrier, bytes, seen)
+            admit.admit(reader, link.site, carrier, bytes, seen)
         }
         None => EntryAdmitted {
             shown: true,

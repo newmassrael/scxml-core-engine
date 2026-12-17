@@ -1563,8 +1563,9 @@ pub(super) enum ScanBy<'a> {
         scan: &'a str,
         /// The expression of what each entry is judged by ([`scan_admission`]).
         admit: &'a str,
-        /// The expression of the site the scan is handed: the chain's public
-        /// constant ([`chain_site_name`]).
+        /// The expression of the place of the site the scan is handed, a
+        /// `&'static ChainSite`: of the chain's public constant
+        /// ([`chain_site_name`]).
         site: &'a str,
     },
     /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its

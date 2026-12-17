@@ -195,7 +195,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         let code = flat(&codes, twin);
         assert!(
             code.contains(&format!(
-                "(cursor, &super::shared_bodies::{}, &{shared}, {own}_SITE, _hook,",
+                "(cursor, &super::shared_bodies::{}, &{shared}, &{own}_SITE, _hook,",
                 scans[0]
             )),
             "{twin} does not scan by the rule and the admission its set shares, at its own site:\n{code}"
@@ -224,7 +224,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
             "static CODEC_OTHER_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
         ) && other.contains(&format!(
             "(cursor, &super::shared_bodies::{}, &CODEC_OTHER_EXTENSIONS_ADMIT, \
-             CODEC_OTHER_EXTENSIONS_SITE, _hook,",
+             &CODEC_OTHER_EXTENSIONS_SITE, _hook,",
             scans[0]
         )) && !other.contains("CHAIN_ADMIT_"),
         "codec_other, whose admission no other chain states, does not judge by its own and \
@@ -496,7 +496,7 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         assert!(
             code.contains(&format!(
                 "(cursor, &super::shared_bodies::{}, &super::shared_bodies::{shared}, \
-                 {own}_EXTENSIONS_SITE, _hook,",
+                 &{own}_EXTENSIONS_SITE, _hook,",
                 rules[0]
             )),
             "{name} does not judge by the admission its set shares:\n{code}"
@@ -720,7 +720,7 @@ fn chains_over_two_entry_codecs_name_one_rule() {
         assert!(
             code.contains(&format!(
                 "(cursor, &super::shared_bodies::{}, &{own}_EXTENSIONS_ADMIT, \
-                 {own}_EXTENSIONS_SITE, _hook,",
+                 &{own}_EXTENSIONS_SITE, _hook,",
                 scans[0]
             )),
             "{name} does not scan by the one rule:\n{code}"
