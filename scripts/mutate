@@ -112,13 +112,15 @@
 # one directory each — is declared with `mutation_targets_glob` and a quoted
 # pattern, never one `mutation_targets` line per file:
 #
-#     mutation_targets_glob 'backends/go/tests/integration/static_datamodel/*/*_sm.go'
+#     mutation_targets_glob 'go-static-datamodel:backends/go/tests/integration/static_datamodel/*/*_sm.go'
 #
 # The pattern is expanded relative to the repository root when the casefile is
 # read, matches files only, and is refused when it matches nothing (`--declares`
 # aside, which also runs in trees that hold only the harness and the corpus).
-# A file added under the pattern is a target the moment it exists, so the
-# casefile has nothing to forget.
+# A pattern over a tree that is not committed (`<tree>:<pattern>`, as above) is
+# expanded where the round writes that tree, as a `<tree>:<path>` target is
+# resolved. A file added under the pattern is a target the moment it exists, so
+# the casefile has nothing to forget.
 #
 # A suite that talks to a service outside this tree declares that service with
 # `mutation_needs`, so the caller can provision it and the round can refuse
@@ -642,7 +644,7 @@ mutation_targets() { MUTATION_TARGET_FILES+=("$@"); }
 # Files a case is allowed to edit, COMPILED INTO the tests, named by a pattern
 # the tree answers rather than one by one.
 #
-#     mutation_targets_glob 'backends/go/tests/integration/static_datamodel/*/*_sm.go'
+#     mutation_targets_glob 'go-static-datamodel:backends/go/tests/integration/static_datamodel/*/*_sm.go'
 #
 # For a set of files that grows with the tree and that nobody should have to
 # remember to extend. A generator mutation reaches every machine the
@@ -677,6 +679,14 @@ mutation_targets_glob() {
         exit 2
     fi
     for pattern in "$@"; do
+        # A pattern over a tree that is not committed (`<tree>:<pattern>`) is
+        # declared as it stands and expanded with the tree, once the round has
+        # written it (`mutation_resolve_tree_targets`): in the checkout there
+        # is nothing yet to match.
+        if mutation_tree_target_parts "$pattern" >/dev/null; then
+            MUTATION_TARGET_FILES+=("$pattern")
+            continue
+        fi
         matched=0
         while IFS= read -r match; do
             [[ -f "$match" ]] || continue
@@ -813,12 +823,31 @@ mutation_tree_target_parts() {
     printf '%s\n%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 }
 
+# The files at PATH under the directory BASE, one per line, as BASE/PATH: the
+# file itself for a path, every file a pattern (`mutation_targets_glob
+# '<tree>:<pattern>'`) matches, in byte order, for a pattern. Nothing for
+# neither. The directory BASE "." stands for the repository root, the round's
+# working directory, and is left out of what is printed.
+mutation_tree_files() {
+    local base="$1" path="$2" match prefix
+    prefix="$base/"
+    [[ "$base" == "." ]] && prefix=""
+    if [[ "$path" != *[*?[]* ]]; then
+        [[ -f "$prefix$path" ]] && printf '%s\n' "$prefix$path"
+        return 0
+    fi
+    while IFS= read -r match; do
+        [[ -f "$match" ]] && printf '%s\n' "$match"
+    done < <(compgen -G "$prefix$path" | LC_ALL=C sort)
+    return 0
+}
+
 # Fill MUTATION_TREE_PATHS for every declared `<tree>:<path>` target, by the
 # rule above. Refuses a name that resolves to no file, naming it: a target
 # that stands for nothing would leave every case reading a tree it never
 # reached.
 mutation_resolve_tree_targets() {
-    local declared tree path out_dir copies codegen
+    local declared tree path out_dir copies codegen found
     local -a names=() out_dirs=() parts=()
     local -A materialized=()
     while IFS= read -r declared; do
@@ -868,11 +897,12 @@ for line in sys.stdin:
                 fi
                 materialized[$tree]=1
             fi
-            [[ -f "$WORK/trees/$path" ]] && copies="$WORK/trees/$path"
+            copies="$(mutation_tree_files "$WORK/trees" "$path")"
         elif [[ "$MUTATION_RUNNER" == "cargo" ]]; then
             for out_dir in ${out_dirs[@]+"${out_dirs[@]}"}; do
-                [[ -f "$out_dir/sce-trees/$path" ]] || continue
-                copies+="${copies:+$'\n'}$out_dir/sce-trees/$path"
+                found="$(mutation_tree_files "$out_dir/sce-trees" "$path")"
+                [[ -n "$found" ]] || continue
+                copies+="${copies:+$'\n'}$found"
             done
         else
             if [[ -z "${materialized[$tree]+set}" ]]; then
@@ -886,7 +916,7 @@ for line in sys.stdin:
                 fi
                 materialized[$tree]=1
             fi
-            [[ -f "$path" ]] && copies="$path"
+            copies="$(mutation_tree_files . "$path")"
         fi
         if [[ -z "$copies" ]]; then
             red "$declared names no file the round compiles: tree '$tree' places nothing at $path"
@@ -2603,6 +2633,32 @@ mutation_go_binary_for() {
     printf '%s/go-%s.test\n' "$WORK" "${pkg//./_}"
 }
 
+# Write the trees the module compiles and does not commit, once per round and
+# before anything is compiled: every `generate.sh` a `//go:generate
+# ./generate.sh` directive of a `doc.go` in the module names, as `go generate
+# ./...` would run it, without loading the packages that import what it is
+# about to write (backends/go/tests/integration, docs/adr/0097, the amendment
+# of 2026-12-17). The scripts are given the round's generator. A case that
+# mutates a template carries its own `mutation_regen`, which writes the tree
+# again after the edit; this runs once and never again in the round.
+mutation_go_write_trees() {
+    local module="$1" doc dir codegen=""
+    while IFS= read -r doc; do
+        [[ -n "$doc" ]] || continue
+        dir="$(dirname "$doc")"
+        if [[ -z "$codegen" ]]; then
+            mutation_source_lib sce_codegen.sh
+            codegen="$(sce_codegen_require "$SCE_REPO_ROOT")" || return 1
+        fi
+        if ! SCE_CODEGEN="$codegen" bash "$dir/generate.sh" >>"$MUTATION_BUILD_LOG" 2>&1; then
+            red "$dir/generate.sh failed, so the module $module has no tree to compile:"
+            mutation_build_diagnostics >&2
+            return 1
+        fi
+    done < <(grep -rlx --include=doc.go '//go:generate ./generate.sh' "$module" | LC_ALL=C sort)
+    return 0
+}
+
 # Compile every selected package into a test binary, then take those binaries
 # as the artifact set.
 #
@@ -2626,6 +2682,7 @@ mutation_go_resolve() {
         red "mutation_go needs at least one package after the module directory"
         exit 2
     fi
+    mutation_go_write_trees "$dir" || exit 2
 
     MUTATION_ARTIFACTS=()
     while IFS= read -r pkg; do

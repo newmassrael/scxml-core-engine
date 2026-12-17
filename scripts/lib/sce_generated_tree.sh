@@ -159,7 +159,9 @@ sce_generated_tree_clear() {
 # 2026-12-16). Nor have the Kotlin test trees: the build of each module that
 # compiles one writes it into the module's sources before it compiles
 # (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of
-# 2026-12-17).
+# 2026-12-17). Nor have the Go integration trees: generate.sh beside them
+# writes them before the tests that compile them run (`go generate
+# ./integration`, the same amendment).
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -171,7 +173,6 @@ sce_regen_steps() {
         link-runtime \
         seam-conformance \
         go-w3c \
-        go-integration \
         python-w3c \
         python-integration \
         mesh-rust \
@@ -249,9 +250,6 @@ sce_generated_trees() {
             ;;
         go-w3c)
             printf '%s\n' backends/go/tests/generated
-            ;;
-        go-integration)
-            printf '%s\n' backends/go/tests/integration
             ;;
         python-w3c)
             printf '%s\n' backends/python/tests/generated

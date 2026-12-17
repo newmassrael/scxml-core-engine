@@ -16,11 +16,15 @@
 # it. What a machine calls is the import closure the generator walks, not a
 # list here.
 #
-# Regenerate with `scripts/materialize.sh go-static-datamodel`.
+# Not committed: backends/go/tests/integration/generate.sh writes the tree
+# with go-integration (docs/adr/0097, the amendment of 2026-12-17), and git
+# ignores every package directory under the root; the tests beside them stay.
+# `scripts/materialize.sh go-static-datamodel` writes the same tree.
 
 [tree]
 name = "go-static-datamodel"
 roots = ["backends/go/tests/integration/static_datamodel"]
+committed = false
 
 # Every statechart declared under datamodel="sce-static" that the Go backend
 # lowers, of the fixture directory and of the documents a test keeps beside

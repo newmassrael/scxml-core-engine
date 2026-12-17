@@ -1376,6 +1376,151 @@ fn no_regeneration_writes_into_the_swift_test_package() {
     );
 }
 
+/// The Go packages whose trees `go generate` writes: each holds a `doc.go`
+/// whose `//go:generate ./generate.sh` directive runs the script beside it,
+/// which materializes the trees the package's tests compile.
+const GO_GENERATE_DIRS: [&str; 2] = [
+    "backends/go/tests/integration",
+    "backends/go/forge-runtime/round_trip",
+];
+
+/// The Go packages whose trees `go generate` writes commit no generated file
+/// (docs/adr/0097, the amendment of 2026-12-17): a generated file committed
+/// there is a copy of what the script writes before the tests compile, which
+/// the next template change leaves stale while it reads as the code under
+/// test. Turns red if a tree of one of them is committed again
+/// (`git add -f backends/go/tests/integration/static_datamodel`).
+#[test]
+fn the_go_generate_packages_commit_no_generated_file() {
+    let (tracked, generated) = committed_files(&GO_GENERATE_DIRS);
+    assert!(
+        tracked >= 100,
+        "only {tracked} committed file(s) were read under {GO_GENERATE_DIRS:?} — the scan is \
+         broken, not the packages"
+    );
+    assert!(
+        generated.is_empty(),
+        "{} generated file(s) are committed in the Go packages whose trees `go generate` \
+         writes (docs/adr/0097, the amendment of 2026-12-17): remove them from git; the \
+         package's generate.sh writes them into the checkout, where git ignores them:\n  {}",
+        generated.len(),
+        generated.join("\n  ")
+    );
+}
+
+/// No regeneration writes into the Go packages whose trees `go generate`
+/// writes: no regen action has an output there and no step of
+/// `regen_all_committed_trees.sh` sets a tree of them aside, so the landing
+/// queue commits no copy of what their scripts write. Turns red if
+/// `[actions.regen-go-integration]` or `[actions.regen-go-round-trip]`, or a
+/// step of either, comes back under any name.
+#[test]
+fn no_regeneration_writes_into_the_go_generate_packages() {
+    let writers = regeneration_writers(&bx_actions(), &GO_GENERATE_DIRS);
+    assert!(
+        writers.is_empty(),
+        "a regeneration writes into a Go package whose trees `go generate` writes \
+         (docs/adr/0097, the amendment of 2026-12-17):\n  {}",
+        writers.join("\n  ")
+    );
+}
+
+/// Each Go package of [`GO_GENERATE_DIRS`] runs its script by a `go:generate`
+/// directive, every tree with a root in the package is one its script
+/// writes and says `committed = false`, git ignores a machine written under
+/// each root, and git ignores no file the package commits, so the tests
+/// written by hand beside the machines stay tracked. Turns red if the
+/// directive goes, if a manifest rooted in a package loses `committed = false`
+/// or is not named by the package's script, or if a `.gitignore` line for the
+/// roots goes or widens over a test.
+#[test]
+fn every_tree_go_generate_writes_is_a_build_output_of_its_package() {
+    let root = common::repository::root();
+    let manifests = trees(&root).expect("the tree manifests read");
+    let mut problems: Vec<String> = Vec::new();
+    let mut written = 0usize;
+    for dir in GO_GENERATE_DIRS {
+        let doc = read(&root, &format!("{dir}/doc.go"));
+        if !doc
+            .lines()
+            .any(|line| line == "//go:generate ./generate.sh")
+        {
+            problems.push(format!(
+                "{dir}/doc.go has no `//go:generate ./generate.sh` directive"
+            ));
+        }
+        let script = read(&root, &format!("{dir}/generate.sh"));
+        let inside = format!("{dir}/");
+        for manifest in &manifests {
+            let head = &manifest.tree;
+            if !head
+                .roots
+                .iter()
+                .any(|tree_root| tree_root.starts_with(&inside))
+            {
+                continue;
+            }
+            written += 1;
+            if !script
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .any(|word| word == head.name)
+            {
+                problems.push(format!(
+                    "the tree {} has a root in {dir}, and {dir}/generate.sh does not name it",
+                    head.name
+                ));
+            }
+            if head.committed {
+                problems.push(format!(
+                    "the tree {} is written by {dir}/generate.sh and does not say \
+                     `committed = false`",
+                    head.name
+                ));
+            }
+            for tree_root in &head.roots {
+                let probe = format!("{}/a_machine_sm.go", tree_root.replace('*', "a_machine"));
+                let ignored = Command::new("git")
+                    .args(["check-ignore", "-q", "--no-index", probe.as_str()])
+                    .current_dir(&root)
+                    .status()
+                    .expect("run git check-ignore")
+                    .success();
+                if !ignored {
+                    problems.push(format!(
+                        "git does not ignore {probe}, so a machine {dir}/generate.sh writes \
+                         could be committed"
+                    ));
+                }
+            }
+        }
+    }
+    let tracked = common::repository::paths_git_tracks(&GO_GENERATE_DIRS);
+    let ignored = Command::new("git")
+        .args(["check-ignore", "--no-index", "--"])
+        .args(&tracked)
+        .current_dir(&root)
+        .output()
+        .expect("run git check-ignore");
+    let ignored = text(&ignored.stdout);
+    for file in ignored.lines() {
+        problems.push(format!(
+            "git ignores {file}, a file the package commits: a `.gitignore` line drawn for a \
+             tree reaches a file written by hand"
+        ));
+    }
+    assert!(
+        written >= 3,
+        "only {written} tree(s) were found rooted in {GO_GENERATE_DIRS:?} — the reading is \
+         broken, not the packages"
+    );
+    assert!(
+        problems.is_empty(),
+        "the Go packages' trees are not the outputs of their `go generate` scripts \
+         (docs/adr/0097, the amendment of 2026-12-17):\n  {}",
+        problems.join("\n  ")
+    );
+}
+
 /// The goldens of `tests/forge/expected` are the oracles `forge_conformance`
 /// judges the generator by (docs/adr/0097, section 8): an author writes one
 /// again with the change that moves it, and the diff is read in review. So the

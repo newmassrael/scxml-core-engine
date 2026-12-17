@@ -25,7 +25,7 @@
 
 mutation_go backends/go/tests ./integration/an_event_keeps_the_name_it_was_sent_under/
 mutation_runtime_targets backends/go/runtime/engine.go
-mutation_targets backends/go/tests/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listener_sm.go
+mutation_targets go-integration:backends/go/tests/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listener_sm.go
 mutation_oracles backends/go/tests/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under_test.go
 
 mutation_case "no name is ever recorded as the one an event arrived under" <<'PY'
@@ -45,7 +45,7 @@ edit("backends/go/runtime/engine.go",
 PY
 
 mutation_case "the generated binding reads the value's name before the arrival name" <<'PY'
-edit("backends/go/tests/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listener_sm.go",
+edit("go-integration:backends/go/tests/integration/an_event_keeps_the_name_it_was_sent_under/an_event_keeps_the_name_it_was_sent_under__sce_synth_invoke__listener_sm.go",
      "\t\tname := p.pendingEventArrivalName\n",
      "\t\tname := \"\"\n")
 PY

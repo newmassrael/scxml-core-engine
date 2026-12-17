@@ -6500,11 +6500,11 @@ const INTERPRETER: &str = "interpreter";
 const NOT_YET_LOWERED: &[(&str, &str, &str)] = &[];
 
 /// Where each backend's static datamodel tree places a machine: the file that
-/// exists only if it did. A tree the checkout commits is read in the
-/// checkout; one it does not (the Rust tree, a build output of its crate, the
-/// Kotlin tree, a build output of its module, and the Swift tree, a build
-/// output of its package's build tool plugin, docs/adr/0097) is read where
-/// `sce-codegen materialize` writes it.
+/// exists only if it did. No checkout commits one (the Rust tree is a build
+/// output of its crate, the Kotlin tree of its module, the Go tree of its
+/// module's `go generate`, and the Swift tree of its package's build tool
+/// plugin, docs/adr/0097), so each is read where `sce-codegen materialize`
+/// writes it.
 const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     (
         "rust",
@@ -6518,7 +6518,7 @@ const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
     ),
     (
         "go",
-        Placed::Committed,
+        Placed::Materialized("go-static-datamodel"),
         "backends/go/tests/integration/static_datamodel/{m}/{m}_sm.go",
     ),
     (
@@ -6530,26 +6530,26 @@ const PLACED_MACHINES: &[(&str, Placed, &str)] = &[
 
 /// Where a backend's static datamodel tree is read.
 enum Placed {
-    /// In the checkout, which commits it.
-    Committed,
     /// In the materialization of the named tree.
     Materialized(&'static str),
 }
 
 /// The Go mutation casefile declares the machines `go-static-datamodel`
-/// commits as targets, because a mutated template reaches the tests only through
-/// them. A machine the script commits and the casefile does not declare is one
-/// the round would regenerate and never restore.
+/// writes as targets, because a mutated template reaches the tests only through
+/// them. A machine the tree writes and the casefile does not declare is one the
+/// round would regenerate and never restore.
 ///
 /// The casefile does not type that list: it derives it from the tree with one
-/// `mutation_targets_glob` pattern, so a machine added to the fixtures owes the
-/// casefile nothing. What is held here is the derivation, asked of the harness
-/// that owns the casefile vocabulary (`scripts/mutate --declares`) and not read
-/// out of the casefile's text: every machine the tree commits is among the
-/// declared targets, and the casefile types no machine of its own, which would
-/// be the hand-kept second list again.
+/// `mutation_targets_glob` pattern over the tree (`<tree>:<pattern>`), which
+/// the round expands once it has written the tree, so a machine added to the
+/// fixtures owes the casefile nothing. What is held here is the derivation,
+/// asked of the harness that owns the casefile vocabulary (`scripts/mutate
+/// --declares`) and not read out of the casefile's text: the pattern over the
+/// tree is declared, every machine the tree writes is a file the pattern
+/// matches, and the casefile types no machine of its own, which would be the
+/// hand-kept second list again.
 ///
-/// A directory the script commits holds a machine (`<m>_sm.go`, with one
+/// A directory the tree writes holds a machine (`<m>_sm.go`, with one
 /// `<m>__sce_synth_invoke__<id>_sm.go` beside it for each child an `<invoke>`
 /// declares in place, and one `<stem>_sm.go` for each document a hybrid
 /// `<invoke>` declares in `sce:candidates`) or an imported algorithm's package
@@ -6560,7 +6560,9 @@ enum Placed {
 /// generation reads neither a statechart template nor a lowering spelling, so it
 /// comes back from the regeneration as it was.
 #[test]
-fn the_go_mutation_casefile_names_every_committed_go_machine() {
+fn the_go_mutation_casefile_names_every_go_machine() {
+    const PATTERN: &str =
+        "go-static-datamodel:backends/go/tests/integration/static_datamodel/*/*_sm.go";
     let root = repo_root();
     let casefile_path =
         "sce-build/tests/mutations/a_static_go_machine_ends_its_block_at_a_failure_go.cases";
@@ -6592,31 +6594,42 @@ fn the_go_mutation_casefile_names_every_committed_go_machine() {
             .filter_map(|line| line.strip_prefix("target\t"))
             .map(str::to_owned)
             .collect();
-    let committed = root.join("backends/go/tests/integration/static_datamodel");
-    let mut directories: Vec<String> = std::fs::read_dir(&committed)
-        .expect("the committed Go machines")
+    assert!(
+        declared_targets.contains(PATTERN),
+        "the Go casefile does not declare the pattern {PATTERN} over the tree; it declares \
+         {declared_targets:?}"
+    );
+    let written = common::materialized::file(
+        env!("CARGO_BIN_EXE_sce-codegen"),
+        "go-static-datamodel",
+        "backends/go/tests/integration/static_datamodel",
+    );
+    let mut directories: Vec<String> = std::fs::read_dir(&written)
+        .expect("the Go machines the tree writes")
         .map(|entry| entry.expect("an entry").path())
         .filter(|path| path.is_dir())
         .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     directories.sort();
-    assert!(!directories.is_empty(), "no committed Go machine to judge");
+    assert!(!directories.is_empty(), "no Go machine to judge");
     let mut machines = 0;
     for directory in directories {
-        let mut generated: Vec<String> = std::fs::read_dir(committed.join(&directory))
-            .expect("a committed Go directory")
-            .map(|entry| {
-                entry
-                    .expect("an entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
+        let entries: Vec<std::path::PathBuf> = std::fs::read_dir(written.join(&directory))
+            .expect("a Go package directory")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        assert!(
+            entries.iter().all(|path| path.is_file()),
+            "{directory} holds a directory, which the pattern {PATTERN} does not reach"
+        );
+        let mut generated: Vec<String> = entries
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .filter(|name| name.ends_with("_sm.go"))
             .collect();
         generated.sort();
         if generated.is_empty() {
-            let algorithm_file = committed.join(&directory).join(format!("{directory}.go"));
+            let algorithm_file = written.join(&directory).join(format!("{directory}.go"));
             assert!(
                 algorithm_file.exists(),
                 "{directory} holds neither a machine nor an algorithm's package"
@@ -6627,17 +6640,9 @@ fn the_go_mutation_casefile_names_every_committed_go_machine() {
             generated.contains(&format!("{directory}_sm.go")),
             "{directory} holds machine files {generated:?} and not the machine it is named for"
         );
-        for file in generated {
-            machines += 1;
-            let target =
-                format!("backends/go/tests/integration/static_datamodel/{directory}/{file}");
-            assert!(
-                declared_targets.contains(&target),
-                "the Go casefile does not declare {target} as a mutation target"
-            );
-        }
+        machines += generated.len();
     }
-    assert!(machines > 0, "no committed Go machine to judge");
+    assert!(machines > 0, "no Go machine to judge");
 }
 
 /// The tree of each backend's static datamodel machines, as
@@ -6887,12 +6892,9 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
                 continue;
             }
             let relative = at.replace("{m}", machine);
-            let path = match placed {
-                Placed::Committed => root.join(&relative),
-                Placed::Materialized(tree) => {
-                    common::materialized::file(env!("CARGO_BIN_EXE_sce-codegen"), tree, &relative)
-                }
-            };
+            let Placed::Materialized(tree) = placed;
+            let path =
+                common::materialized::file(env!("CARGO_BIN_EXE_sce-codegen"), tree, &relative);
             assert!(
                 path.exists(),
                 "{machine}: its {lang} tree has not placed {}",

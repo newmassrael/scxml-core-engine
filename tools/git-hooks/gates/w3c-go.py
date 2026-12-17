@@ -12,6 +12,19 @@
     # readers ask are not.
     "extra": ["backends/go/**", "tools/codegen/templates/**",
               "sce-build/src/**", "tests/ecmascript/**",
+              # The integration machines the suite compiles are written
+              # before it runs (backends/go/tests/integration/generate.sh,
+              # docs/adr/0097, the amendment of 2026-12-17): the manifests
+              # that declare them and what the manifests generate from.
+              "tools/codegen/trees/go-integration.toml",
+              "tools/codegen/trees/go-static-datamodel.toml",
+              "integration_resources/**", "tests/integration/**",
+              "stdlib/**", "examples/ai_loop/**",
+              "sce-build/tests/fixtures/static_datamodel/**",
+              "sce-build/tests/fixtures/event_schema/**",
+              "sce-build/tests/fixtures/host_processor/**",
+              "sce-build/tests/fixtures/test_profile/**",
+              "sce-build/tests/fixtures/ttcn3_export/**",
               # The test log's wire schema, which the runtime's
               # `TestEveryKindIsOneTheSchemaNames` reads at run time.
               "schemas/sce-test-log.v1.schema.json",

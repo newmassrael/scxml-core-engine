@@ -29,7 +29,7 @@ mutation_go backends/go/tests ./integration/a_child_takes_a_handed_value_in_plac
 # are compiled into the test, and the command is what carries a mutated
 # template into them.
 mutation_targets tools/codegen/templates/go/scriptengine_helpers.go.jinja2
-mutation_targets_glob 'backends/go/tests/integration/a_child_takes_a_handed_value_in_place_of_its_data/*_sm.go'
+mutation_targets_glob 'go-integration:backends/go/tests/integration/a_child_takes_a_handed_value_in_place_of_its_data/*_sm.go'
 mutation_regen scripts/materialize.sh go-integration
 
 mutation_oracles backends/go/tests/integration/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data_test.go integration_resources/a_child_takes_a_handed_value_in_place_of_its_data/a_child_takes_a_handed_value_in_place_of_its_data.scxml

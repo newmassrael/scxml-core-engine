@@ -16,7 +16,7 @@
 
 mutation_go backends/go/tests ./integration/a_child_timer_is_a_deadline_of_its_parent/
 mutation_runtime_targets backends/go/runtime/engine.go
-mutation_runtime_targets backends/go/tests/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_sm.go
+mutation_runtime_targets go-integration:backends/go/tests/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_sm.go
 mutation_oracles backends/go/tests/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_test.go
 
 # ── The engine answers only its own scheduler ──────────────────────
@@ -30,7 +30,7 @@ PY
 # ── The generated policy reports no child deadline ─────────────────
 
 mutation_case "the generated policy counts no running child's timers" <<'PY'
-edit("backends/go/tests/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_sm.go",
+edit("go-integration:backends/go/tests/integration/a_child_timer_is_a_deadline_of_its_parent/a_child_timer_is_a_deadline_of_its_parent_sm.go",
      "if due, ok := p.childKid.TimeUntilNextScheduled(); ok && (!found || due < soonest) {",
      "if due, ok := p.childKid.TimeUntilNextScheduled(); ok && false && (!found || due < soonest) {")
 PY

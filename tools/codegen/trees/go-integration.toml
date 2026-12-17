@@ -5,14 +5,20 @@
 # backends/go/tests/integration, holding a document's machine and the machines
 # of the children it writes (`--children`, each joining its parent's package).
 # The static datamodel's directory is a tree of its own. The test files beside
-# the machines, and the integration package's doc.go, are written by hand.
+# the machines, and the integration package's doc.go and generate.sh, are
+# written by hand.
 #
-# Regenerate with `scripts/materialize.sh go-integration`.
+# Not committed: backends/go/tests/integration/generate.sh writes the tree
+# (`go generate ./integration`, the directive in doc.go), and the w3c-go gate
+# runs it before `go test ./...` (docs/adr/0097, the amendment of 2026-12-17);
+# git ignores the files the keep patterns below name.
+# `scripts/materialize.sh go-integration` writes the same tree.
 
 [tree]
 name = "go-integration"
 roots = ["backends/go/tests/integration/*"]
 except = ["backends/go/tests/integration/static_datamodel"]
+committed = false
 
 # Every fixture of integration_resources: a directory holding the document of
 # its name. A document whose transitions compile to a function writes it as a

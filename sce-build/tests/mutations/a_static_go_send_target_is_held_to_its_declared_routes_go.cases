@@ -21,7 +21,7 @@
 
 mutation_go backends/go/tests ./integration/static_datamodel/
 mutation_targets tools/codegen/templates/go/actions/send.go.jinja2
-mutation_targets backends/go/tests/integration/static_datamodel/static_send_target/static_send_target_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_send_target/static_send_target_sm.go
 mutation_regen scripts/materialize.sh go-static-datamodel
 mutation_oracles backends/go/tests/integration/static_datamodel/static_scenarios_test.go sce-build/tests/fixtures/static_datamodel/static_send_target.scxml sce-build/tests/fixtures/static_datamodel/scenarios/static_send_target.json
 

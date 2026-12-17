@@ -1594,3 +1594,105 @@ fn a_tree_target_the_tree_does_not_place_is_refused() {
         "refused, but not for the reason under test:\n{output}"
     );
 }
+
+/// The machines a pattern over a tree names, by their paths under the root.
+const TREE_PATTERN: &str = "rust-integration:backends/rust/tests/src/integration/ai_loop/*_sm.rs";
+
+/// A casefile whose targets are a subject and `pattern`, a pattern over a tree
+/// the checkout does not commit (`mutation_targets_glob '<tree>:<pattern>'`),
+/// and whose one case edits the subject.
+fn tree_pattern_fixture(pattern: &str) -> (TempDir, PathBuf) {
+    let dir = tempdir().expect("temp dir");
+    let subject = dir.path().join("subject.txt");
+    fs::write(&subject, A_MACHINE_BODY).expect("write the subject");
+    let oracle = dir.path().join("oracle.txt");
+    fs::write(&oracle, "the assertions that would catch it\n").expect("write the oracle");
+    let casefile = dir.path().join("fixture.cases");
+    let subject_path = subject.display().to_string();
+    fs::write(
+        &casefile,
+        format!(
+            "{LIVE_SELECTOR}\nmutation_targets {subject_path}\n\
+             mutation_targets_glob '{pattern}'\nmutation_oracles {oracle}\n\n\
+             mutation_case \"edits the subject\" <<'PY'\n\
+             edit({subject_path:?}, \"x + 1\", \"x + 2\")\nPY\n",
+            oracle = oracle.display(),
+        ),
+    )
+    .expect("write the casefile");
+    (dir, casefile)
+}
+
+/// A pattern over a tree is declared as it stands: the checkout holds nothing
+/// for it to match until a round writes the tree, so it is expanded there and
+/// not when the casefile is read.
+#[test]
+fn a_tree_pattern_is_declared_as_it_stands() {
+    let (_dir, casefile) = tree_pattern_fixture(TREE_PATTERN);
+    let out = Command::new(repo_root().join("scripts/mutate"))
+        .arg("--declares")
+        .arg(&casefile)
+        .env("SCE_MUTATION_INFLIGHT_DIR", inflight_dir(&casefile))
+        .current_dir(repo_root())
+        .output()
+        .expect("run scripts/mutate --declares");
+    assert!(
+        out.status.success(),
+        "--declares refused a casefile with a pattern over a tree:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let targets: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("target\t"))
+        .filter(|target| !target.ends_with("subject.txt"))
+        .collect();
+    assert_eq!(
+        targets,
+        [TREE_PATTERN],
+        "the pattern over a tree was not declared as it stands"
+    );
+}
+
+/// A pattern over a tree is expanded where the check writes the tree, so a
+/// casefile that declares one applies, and nothing in the checkout is written.
+#[test]
+fn a_tree_pattern_is_checked_against_the_tree_its_actions_write() {
+    let (_dir, casefile) = tree_pattern_fixture(TREE_PATTERN);
+    let in_checkout = repo_root().join("backends/rust/tests/src/integration/ai_loop/ai_loop_sm.rs");
+    let before = fs::read(&in_checkout).ok();
+    let (ok, output) = check(&casefile);
+    assert!(
+        ok,
+        "a casefile with a pattern the tree matches was refused:\n{output}"
+    );
+    assert_eq!(
+        labels_reported(&output),
+        ["edits the subject"],
+        "the case was not reported as applying:\n{output}"
+    );
+    assert_eq!(
+        fs::read(&in_checkout).ok(),
+        before,
+        "the check wrote a file the pattern matches in the checkout"
+    );
+}
+
+/// A pattern over a tree that matches nothing the tree writes is refused by
+/// name, as a tree target the tree does not place is.
+#[test]
+fn a_tree_pattern_the_tree_does_not_match_is_refused() {
+    let (_dir, casefile) = tree_pattern_fixture(
+        "rust-integration:backends/rust/tests/src/integration/ai_loop/*_no_such.rs",
+    );
+    let (ok, output) = check(&casefile);
+    assert!(
+        !ok,
+        "a pattern over a tree that matches nothing was accepted:\n{output}"
+    );
+    assert!(
+        output.contains("names no file the round compiles"),
+        "refused, but not for the reason under test:\n{output}"
+    );
+}

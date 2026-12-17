@@ -34,20 +34,20 @@ mutation_targets backends/go/runtime/engine_saved.go
 mutation_targets tools/codegen/templates/go/state_machine.go.jinja2
 # Every committed machine that holds a child session: the regeneration rewrites these
 # from the mutated template and the round restores them.
-mutation_targets backends/go/tests/integration/static_datamodel/record_list_parent/record_list_parent_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_child_host/static_child_host_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_child_host_hybrid/static_child_host_hybrid_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_child_mesh/static_child_mesh_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_child_mesh/static_mesh_relay_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_host_duty_child/static_host_duty_child_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke/static_invoke_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_entry/static_invoke_entry_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_hybrid/static_invoke_hybrid_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_hybrid_saved/static_invoke_hybrid_saved_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_params/static_invoke_params_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_string/static_invoke_string_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_tree/static_invoke_tree__sce_synth_invoke__worker_sm.go
-mutation_targets backends/go/tests/integration/static_datamodel/static_invoke_tree/static_invoke_tree_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/record_list_parent/record_list_parent_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_child_host/static_child_host_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_child_host_hybrid/static_child_host_hybrid_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_child_mesh/static_child_mesh_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_child_mesh/static_mesh_relay_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_host_duty_child/static_host_duty_child_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke/static_invoke_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_entry/static_invoke_entry_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_hybrid/static_invoke_hybrid_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_hybrid_saved/static_invoke_hybrid_saved_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_params/static_invoke_params_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_string/static_invoke_string_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_tree/static_invoke_tree__sce_synth_invoke__worker_sm.go
+mutation_targets go-static-datamodel:backends/go/tests/integration/static_datamodel/static_invoke_tree/static_invoke_tree_sm.go
 mutation_regen scripts/materialize.sh go-static-datamodel
 mutation_oracles backends/go/tests/integration/static_datamodel/a_child_sessions_host_invocation_is_served_by_the_trees_host_test.go
 

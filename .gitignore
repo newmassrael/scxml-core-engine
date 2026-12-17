@@ -203,6 +203,15 @@ backends/go/tests/generated/
 # are written by round_trip/generate.sh (`go generate ./round_trip/`) before
 # the tests that import them run (docs/adr/0097, the amendment of 2026-12-17).
 backends/go/forge-runtime/round_trip/generated/
+# The Go integration machines (`go-integration`, `go-static-datamodel`,
+# `committed = false`) are written by backends/go/tests/integration/generate.sh
+# (`go generate ./integration`) before the tests that compile them run
+# (docs/adr/0097, the amendment of 2026-12-17). The tests beside them are
+# written by hand and stay tracked: only the machines, the packages of a
+# transition function and the static datamodel's packages are ignored.
+backends/go/tests/integration/*/*_sm.go
+backends/go/tests/integration/*/*_transition_function/
+backends/go/tests/integration/static_datamodel/*/
 
 # The Kotlin test trees (`kotlin-w3c`, `kotlin-integration`,
 # `kotlin-static-datamodel`, `kotlin-method-size`, `committed = false`) are

@@ -216,19 +216,10 @@ step_python_w3c() {
     "$CODEGEN" generate-w3c -l python
 }
 
-# ── go-integration: backends/go/tests/integration ───────────────────────
-#
-# Both trees are declared (ADR 0097): every document, flag and package of them
-# is in tools/codegen/trees/go-integration.toml and go-static-datamodel.toml,
-# and `materialize` writes each as its actions produce it, removing a
-# generated file no action produces any more.
-step_go_integration() {
-    require_codegen
-
-    stage "Integration and static datamodel Go trees"
-    "$CODEGEN" materialize go-integration --into "$REPO_ROOT" --replace
-    "$CODEGEN" materialize go-static-datamodel --into "$REPO_ROOT" --replace
-}
+# The Go integration trees (tools/codegen/trees/go-integration.toml,
+# go-static-datamodel.toml) have no step: backends/go/tests/integration/generate.sh
+# writes them before the tests that compile them run, and they are not
+# committed (docs/adr/0097, the amendment of 2026-12-17).
 
 # ── python-integration: backends/python/tests/integration (gitignored) ─
 step_python_integration() {

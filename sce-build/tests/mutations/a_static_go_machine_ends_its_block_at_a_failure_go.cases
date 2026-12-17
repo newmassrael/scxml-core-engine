@@ -20,17 +20,19 @@
 # block that goes on from one that ended.
 #
 # The templates and the spellings in `static_lowering.rs` reach the tests only
-# through the committed tree the regeneration writes, so both halves are
-# declared: the generated files are compiled into the tests, and the command is
-# what carries a mutated template or spelling into them.
+# through the tree the regeneration writes, so both halves are declared: the
+# generated files are compiled into the tests, and the command is what carries
+# a mutated template or spelling into them.
 #
-# The generated files are declared by a pattern, not one by one:
-# `mutation_targets_glob` asks the tree for every `<m>_sm.go` the regeneration
-# commits, the children of an `<invoke>` and the documents of a hybrid
-# `<invoke>` among them. A machine added to the fixtures is a target as soon as
-# its regeneration is committed, and there is no line here to forget; a machine
-# the casefile left out is one the round would regenerate and never restore.
-# `the_go_mutation_casefile_names_every_committed_go_machine` holds the pattern
+# The generated files are declared by a pattern over the tree, not one by one:
+# `mutation_targets_glob` with `go-static-datamodel:` asks the tree, once the
+# round has written it, for every `<m>_sm.go` it writes, the children of an
+# `<invoke>` and the documents of a hybrid `<invoke>` among them. The tree is
+# not committed (docs/adr/0097, the amendment of 2026-12-17), so the pattern is
+# expanded where the round writes it. A machine added to the fixtures is a
+# target as soon as the tree writes it, and there is no line here to forget; a
+# machine the casefile left out is one the round would regenerate and never
+# restore. `the_go_mutation_casefile_names_every_go_machine` holds the pattern
 # to the tree.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
@@ -39,7 +41,7 @@
 mutation_go backends/go/tests ./integration/static_datamodel/
 mutation_targets tools/codegen/templates/go/actions/_native_statement.go.jinja2 tools/codegen/templates/go/actions/if.go.jinja2 tools/codegen/templates/go/actions/send.go.jinja2 tools/codegen/templates/go/entry_exit_actions.go.jinja2 tools/codegen/templates/go/invoke_methods.go.jinja2 tools/codegen/templates/go/process_transition.go.jinja2 sce-build/src/forge/static_lowering.rs
 mutation_targets sce-build/src/forge/generator.rs
-mutation_targets_glob 'backends/go/tests/integration/static_datamodel/*/*_sm.go'
+mutation_targets_glob 'go-static-datamodel:backends/go/tests/integration/static_datamodel/*/*_sm.go'
 mutation_regen scripts/materialize.sh go-static-datamodel
 mutation_oracles backends/go/tests/integration/static_datamodel/static_scenarios_test.go
 

@@ -7,8 +7,8 @@
 # The Go AOT conformance arm: 202 W3C cases plus the integration fixtures.
 #
 # The generated suite is not committed — `generate-w3c -l go` writes it into a
-# gitignored tree — so this gate regenerates before running, exactly as the
-# lane does. That also means the gate judges the generator in the working
+# gitignored tree — and neither are the integration machines, so this gate
+# writes both before running, exactly as the lane does. That also means the gate judges the generator in the working
 # tree rather than an artifact somebody produced earlier.
 #
 # The BasicHTTP fixtures need the echo server: without it the suite reports 25
@@ -32,6 +32,13 @@ CODEGEN="$(sce_gate_codegen)"
 sce_gate_step "generating the Go W3C suite"
 "$CODEGEN" generate-w3c -l go >/dev/null \
     || sce_gate_fail "Go W3C generation"
+
+# The integration machines are not committed either (docs/adr/0097, the
+# amendment of 2026-12-17): the script `go generate ./integration` runs writes
+# them with the generator built above.
+sce_gate_step "writing the Go integration machines"
+SCE_CODEGEN="$CODEGEN" bash backends/go/tests/integration/generate.sh >/dev/null \
+    || sce_gate_fail "writing the Go integration machines (go-integration, go-static-datamodel)"
 
 sce_gate_http_fixture_server
 

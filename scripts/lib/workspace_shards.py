@@ -173,7 +173,6 @@ REGEN_SECONDS: dict[str, float] = {
     "runtime-swift": 0,
     "runtime-c": 1,
     "go-w3c": 4,
-    "go-integration": 34,
     "python-w3c": 4,
     "python-integration": 36,
     "mesh-rust": 133,

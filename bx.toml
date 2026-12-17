@@ -1013,10 +1013,10 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     kotlin-static-datamodel.toml, kotlin-method-size.toml) are no step either: the build of each
 #     module that compiles one writes it into the module's sources before it compiles
 #     (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of 2026-12-17).
-#   - regen-go-integration: declared trees (tools/codegen/trees/go-integration.toml,
-#     go-static-datamodel.toml) whose stems are a directory each under backends/go/tests/integration,
-#     found at run time, and the static datamodel's directory beside them. The W3C Go tree is a
-#     directory of its own, and a step of its own.
+#   - The Go integration trees (tools/codegen/trees/go-integration.toml, go-static-datamodel.toml)
+#     are no step either: backends/go/tests/integration/generate.sh writes them before the tests
+#     that compile them run (`go generate ./integration`, docs/adr/0097, the amendment of
+#     2026-12-17).
 #   - regen-python-integration: declared trees that each write a directory into one tree
 #     (tools/codegen/trees/python-*.toml), the static datamodel's into static_datamodel/generated.
 #     The W3C Python tree is a directory of its own, and a step of its own.
@@ -1097,9 +1097,8 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #
 # THE TEST TREES' OUTPUTS NAME THE GENERATED FILES ALONE. Restoring a cached result replaces
 # everything its output patterns cover and removes the files the run did not write, and the
-# directories regen-go-integration and regen-python-integration write into also hold files
-# written by hand (the Go `*_test.go` and `doc.go`, the Python tests, `__init__.py`,
-# `scenario_bytes.py` and `transition_function_equivalence.py`). So
+# directories regen-python-integration writes into also hold files written by hand (the Python
+# tests, `__init__.py`, `scenario_bytes.py` and `transition_function_equivalence.py`). So
 # each of their outputs is a `place` of its trees' manifests (tools/codegen/trees/<tree>.toml) joined
 # to one of that generation's `keep` patterns, which match the files the generator writes and no
 # other: the machines and transition functions of each stem's directory, each static datamodel
@@ -2036,116 +2035,6 @@ inputs = [
     "tests/w3c/conformance/**",
 ]
 outputs = ["backends/go/tests/generated/**"]
-
-[actions.regen-go-integration]
-run = 'scripts/regen_all_committed_trees.sh go-integration'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "scripts/regen_*.sh",
-    "integration_resources/**",
-    "tests/integration/**",
-    "examples/ai_loop/**",
-    "backends/go/tests/go.mod",
-]
-outputs = [
-    "backends/go/tests/integration/*/*_sm.go",
-    "backends/go/tests/integration/*/*_transition_function/*.go",
-    "backends/go/tests/integration/static_datamodel/*/*.go",
-]
 
 [actions.regen-python-w3c]
 run = 'scripts/regen_all_committed_trees.sh python-w3c'
@@ -3671,7 +3560,6 @@ derive = [
     "regen-runtime-c",
     "regen-link-runtime",
     "regen-seam-conformance",
-    "regen-go-integration",
     "regen-mesh-rust",
     "regen-mesh-cpp",
     "regen-mesh-kotlin",

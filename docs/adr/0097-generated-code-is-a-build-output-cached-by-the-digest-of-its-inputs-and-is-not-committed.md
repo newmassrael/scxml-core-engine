@@ -1079,6 +1079,50 @@ and `regen-python-integration` (the tests, the `__init__.py` markers and two hel
 *Rollback*: revert, which takes `cache = true` off the three actions with their outputs and puts the Python modules back
 beside the tests.
 
+## Amendment (2026-12-17): the Kotlin and Go test trees are build outputs
+
+Landings 2 and 3 are taken. The trees of the Kotlin test modules (`kotlin-w3c`, `kotlin-integration`,
+`kotlin-static-datamodel`, `kotlin-method-size`) and of the Go test module and forge runtime (`go-integration`,
+`go-static-datamodel`, `go-round-trip`) are no longer committed: 1263 Kotlin files, 611 Go integration files and the
+five round-trip packages. Their regen actions (`regen-kotlin-tests`, `regen-kotlin-method-size`,
+`regen-go-integration`, `regen-go-round-trip`), their steps and their places in `[land] derive` are gone; each tree's
+manifest says `committed = false`, and git ignores what it writes.
+
+- **Kotlin: each module's build writes its trees in place.** A module names its trees (`extra["sceTrees"]`) and applies
+  `gradle/sce-generated-trees.gradle.kts`, which registers one task per tree that runs `sce-codegen materialize <tree>
+  --into <checkout> --replace` before the module compiles. This departs from the table of section 4, which asks for a
+  `@CacheableTask` writing into `build/generated/sce/<tree>`, for two reasons. A tree's inputs are known only by
+  expanding its manifest (its sweeps over the fixtures, less what the generator refuses by name), so they cannot be
+  declared to Gradle before the run; the action cache keys each generation by what it reads instead, as the Swift
+  plugin's prebuild command does. And the trees are placed where their manifests place them, inside the modules'
+  source directories, so every reader that names a generated file by its path (the drift tests, the mutation
+  casefiles, the layout document) names one file whichever way the tree was written. The tasks write nothing in a run
+  given `-Psce.generated.overlay` (the overlay of another script-engine language) or `-Psce.trees.materialize=false`.
+- **Go: `go generate` runs a script beside the package.** `backends/go/tests/integration/doc.go` and
+  `backends/go/forge-runtime/round_trip/doc.go` carry `//go:generate ./generate.sh`, and each `generate.sh`
+  materializes the package's trees with `--replace`, which leaves the tests written by hand beside the machines where
+  they are. The gates `w3c-go` and `forge-go` run the script before `go test`, as the Go row of section 4 and the
+  conformance harness of the forge runtime already did. Git ignores the machines (`*/*_sm.go`), the packages of a
+  transition function and the static datamodel's packages, and no file the packages commit.
+- **Mutation rounds.** A casefile names a generated file as `<tree>:<path>`, and a set of them as a pattern over the
+  tree (`mutation_targets_glob '<tree>:<pattern>'`), which the round expands once it has written the tree. A Gradle
+  round lets its first invocation write the trees and passes `-Psce.trees.materialize=false` to every later one
+  (`MUTATION_GRADLE_TREES_WRITTEN`), so a case that edits a generated file, or a regeneration it declares, is compiled
+  as the case left it. A Go round runs the module's `go:generate` scripts once before it compiles, and a case that
+  mutates a template carries its own `mutation_regen`.
+- **The floors.** Tests that held a scan to a count of committed generated files are held to what stays instead: the
+  scans of every committed generated file are held to the bootstrap tree `runtime-rust` (amendment of 2026-11-17), and
+  the scan of a step's trees to every committed file carrying the banner in them, since the counts fall as each tree
+  leaves. The drift tests verify each tree on its materialization (`common::materialized`).
+- **What holds it.** `a_regeneration_removes_what_it_no_longer_writes`: the Kotlin modules and the Go packages commit
+  no generated file, no regeneration writes into them, and every tree with a root in one is a tree its build or its
+  script writes, `committed = false`, with its machines ignored by git.
+- **What remains.** The trees still committed are the engine runtimes' (`runtime-*`, `link-runtime`,
+  `seam-conformance`), the Mesh libraries', the specs machines' and the formal models, which landings 5 and 7 take
+  through a build script or a release; `runtime-rust` stays as the generator's bootstrap.
+
+*Rollback*: revert, which restores the committed trees, the steps and the actions.
+
 ## Amendment (2026-12-17): the landing queue derives no test oracle
 
 `regen-forge-goldens` leaves `[land] derive`. The goldens of `tests/forge/expected` stay committed as section 8 decides:

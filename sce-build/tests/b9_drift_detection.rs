@@ -895,24 +895,22 @@ fn verify_passes_on_the_materialized_kotlin_donedata_tree() {
 }
 
 #[test]
-fn verify_passes_on_real_committed_go_donedata_tree() {
+fn verify_passes_on_the_materialized_go_donedata_tree() {
     let workspace = workspace_root();
-    let target = workspace
-        .join("backends/go/tests")
-        .join("integration")
-        .join("donedata_local_invoke");
+    let target = materialized(
+        "go-integration",
+        "backends/go/tests/integration/donedata_local_invoke",
+    );
     let input_root = workspace
         .join("integration_resources")
         .join("donedata_local_invoke");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Go donedata tree. A \
-         failure here means \
-         integration_resources/donedata_local_invoke/donedata_local_invoke.scxml \
-         changed without refreshing backends/go/tests/donedata_local_invoke/. \
-         Run `scripts/materialize.sh go-integration` and commit the \
-         result. stderr:\n{stderr}"
+        "verify must pass on the Go donedata directory the actions of \
+         `go-integration` write: a file whose `source-hash` does not \
+         describe integration_resources/donedata_local_invoke/ is one the \
+         action keyed on other inputs than it read. stderr:\n{stderr}"
     );
 }
 
