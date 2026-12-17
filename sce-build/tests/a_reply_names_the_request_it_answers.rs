@@ -14,6 +14,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::forge::standard_host::HostLane;
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 fn repo_root() -> PathBuf {
@@ -198,7 +200,8 @@ fn a_lane_that_does_not_print_it_refuses_it_by_name() {
         "sce-static",
         r##"<send target="#client" event="service.response.take" sce:answers="asked"/>"##,
     );
-    for lane in ["cpp", "c11", "go", "kotlin", "python", "swift"] {
+    for language in Language::ALL.iter().filter(|l| **l != Language::Rust) {
+        let lane = HostLane::Generated(*language).wire_name();
         let out_dir = tempdir().expect("tempdir");
         let (ok, said) = run(&["generate", "-l", lane], &doc, Some(out_dir.path()));
         assert!(!ok, "{lane} generated it:\n{said}");
