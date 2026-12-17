@@ -98,7 +98,9 @@ paths = [
     # line never named it — the R860 read-set sweep did. Only duplicated cites
     # left the set: §synth-5-A 44 -> 42 citing files, 5-B 233 -> 143, 5-J-5
     # 25 -> 23, and go.mod / conformance/doc.go / conformance/generate.sh carry
-    # 0 citations each.
+    # 0 citations each. `round_trip/` left the set for the same reason: its
+    # `generated/` is written before the tests that import it and is not
+    # tracked, and its four tracked files carry 0 citations.
     "backends/go/forge-runtime/broadcastlog",
     "backends/go/forge-runtime/codec",
     "backends/go/forge-runtime/filter",
@@ -107,7 +109,6 @@ paths = [
     "backends/go/forge-runtime/lookup",
     "backends/go/forge-runtime/observer",
     "backends/go/forge-runtime/queue",
-    "backends/go/forge-runtime/round_trip",
     "backends/go/forge-runtime/timer",
     "backends/kotlin/forge-runtime/src",
     "backends/python/forge-runtime/sce_forge_runtime",
@@ -144,12 +145,13 @@ paths = [
 # one is codegen OUTPUT — backends/rust/tests/src/generated/**,
 # backends/rust/probes/** ("SCE-GENERATED — DO NOT EDIT"),
 # tests/forge/expected/** (golden references regenerated from source SCXML) and
-# backends/go/forge-runtime/conformance/generated/**. Their cite text is authored
+# backends/go/forge-runtime/{conformance,round_trip}/generated/**. Their cite text is authored
 # in tools/codegen/templates, which `paths` scans, so the citations are gated at
 # their source and re-gating the output would check the same string twice. No
 # hand-authored §synth- citation lives in an excluded tree.
 scan_exclusions = [
     "backends/go/forge-runtime/conformance/",
+    "backends/go/forge-runtime/round_trip/",
     "backends/rust/link-runtime/",
     "backends/rust/lua/",
     # The Rust Mesh crate. Its 12 §synth-5 cites (measured 2026-09-27) are all
