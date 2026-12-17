@@ -425,7 +425,7 @@
       "type": "object"
     },
     "AdmissionSetDecl": {
-      "description": "A set of rules a read may judge the chains that state their admission by (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a `static` of the codec's module a read's hook hands its chains. Each rule's default is the document's admission of docs/adr/0173 decision 5.",
+      "description": "A set of rules a read may judge the chains that state their admission by (`<sce:admission-set>`, docs/adr/0199, D1): a child of a codec document's root, printed as a `static` of the codec's module a reader names on the cursor of its read. Each rule's default is the document's admission of docs/adr/0173 decision 5.",
       "properties": {
         "bodies": {
           "description": "The known identities whose body the set reads by a codec of its own (`<sce:body>`, docs/adr/0199, amendment of 2026-12-10), in the order the set names them. Empty for a set that reads every body by the document's codec, and then left out of the serialized model.",
