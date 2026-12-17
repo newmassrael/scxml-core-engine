@@ -1307,6 +1307,13 @@ def test_a_string_is_held_to_its_bytes() -> None:
     replay("static_string_capacity")
 
 
+# A regular expression supplied at run time (docs/adr/0149, D3) is a text the
+# runtime checked where an event's field was read and where ``regexp(t)`` made
+# it: a text that is none fails the assignment, which leaves the rule as it was.
+def test_a_regexp_supplied_at_run_time_is_checked_where_it_is_made() -> None:
+    replay("static_regexp")
+
+
 # A string literal holds the text its escapes denote, written into the Python
 # source through the Python escaper: a quote of either kind, a backslash, a
 # control character and a character past the Basic Multilingual Plane each

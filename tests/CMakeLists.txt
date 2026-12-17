@@ -806,6 +806,11 @@ sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_slot_bits.scxml
 )
+# ... and static_regexp's, whose parameters are regular expressions supplied at run time (docs/adr/0149, D3).
+sce_add_algorithm(
+    TARGET static_datamodel_generated_cpp_test
+    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/algorithm_rule_longer.scxml
+)
 # static_state_algorithm's: the records they take and return are the event-schemas
 # the first two imports name (an algorithm's header includes the schema's), and
 # each algorithm takes a record or a list the machine holds. static_record_call's

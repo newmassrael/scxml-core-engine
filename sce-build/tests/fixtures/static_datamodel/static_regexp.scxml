@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0149, D3 and D6): a machine holds a regular
+  expression supplied at run time, which every lane checks where it is made.
+
+  `rule.set` carries one in a field of `regexp[16]`, checked where it is
+  read; `rule.write` carries a text, and `regexp(t)` makes one of it or
+  fails `invalid-regexp` or `regexp-too-large`, which ends its block and
+  raises error.execution with the rule kept as it was. `rule.set` moves the
+  rule that stood into `former`, which holds none at first. `rule.swap` takes
+  `former` back where an algorithm handed the two finds it the shorter, and
+  `rule.reset` sends `rule.set` with a literal the build checked.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="ruling" datamodel="sce-static" name="static_regexp">
+  <sce:import kind="event-schema" src="schema_rule.scxml" as="Rule"/>
+  <sce:import kind="event-schema" src="schema_rule_text.scxml" as="RuleText"/>
+  <sce:import kind="algorithm" src="algorithm_rule_longer.scxml" as="RuleLonger"/>
+  <datamodel>
+    <data id="rule" sce:type="regexp[16]" expr="'a+(b|c)'" sce:direction="out"/>
+    <data id="former" sce:type="optional&lt;regexp[16]&gt;" expr="null" sce:direction="out"/>
+    <data id="length" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="ruling">
+    <transition event="rule.set" type="internal">
+      <assign location="former" expr="rule"/>
+      <assign location="rule" expr="_event.data.pattern"/>
+      <assign location="length" expr="len(rule)"/>
+    </transition>
+    <transition event="rule.write" type="internal">
+      <assign location="rule" expr="regexp(_event.data.text)"/>
+      <assign location="length" expr="len(rule)"/>
+    </transition>
+    <transition event="rule.swap" type="internal">
+      <if cond="former !== null &amp;&amp; RuleLonger(rule, former.value)">
+        <assign location="rule" expr="former.value"/>
+      </if>
+      <assign location="length" expr="len(rule)"/>
+    </transition>
+    <transition event="rule.reset" type="internal">
+      <send event="rule.set" target="#_internal">
+        <param name="pattern" expr="'.*'"/>
+      </send>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

@@ -118,6 +118,9 @@
 //     "42"), with no script engine to read it as a number.
 //   * `static_string_capacity`: a string is a buffer of the UTF-8 bytes its variable
 //     declares, and an assignment past it is refused by bytes, not characters.
+//   * `static_regexp` (docs/adr/0149, D3): a regular expression supplied at run time
+//     is a text the runtime checked where it was read or made, and a text that is none
+//     fails its assignment and leaves the rule as it was.
 //   * `static_string_literal`: a string literal holds the text its escapes denote,
 //     written into the C source through the C escaper: a quote, a backslash, a
 //     control character, a character past ASCII and a pair of question marks.
@@ -275,6 +278,7 @@
 #include "static_record_real_sm.h"
 #include "static_record_sm.h"
 #include "static_record_string_sm.h"
+#include "static_regexp_sm.h"
 #include "static_render_sm.h"
 #include "static_schema_revision_sm.h"
 #include "static_seeded_list_call_sm.h"
@@ -1865,6 +1869,44 @@ static const record_variable_t optional_records[] = {
     {NULL, NULL, NULL, NULL}};
 STATIC_OPTIONAL_SCENARIO(static_optional, optional_states, optional_variables, static_optional_text, optional_records,
                          static_optional_done, static_optional_presence)
+
+// static_regexp: a regular expression supplied at run time (docs/adr/0149, D3) is the
+// buffer of its bound a text is, `rule` read as that text and `former`, which may hold
+// none, once the presence reader has said it is there. The runtime's check runs where an
+// event's field is read and where `regexp(t)` makes one, and a text that is none fails
+// the assignment, which leaves the rule and its length as they were.
+VARIABLE_READER(static_regexp, length)
+VARIABLE_READER(static_regexp, errors)
+
+static const char *static_regexp_text(void *sm, const char *name) {
+    static char held[16 + 1];
+    const static_regexp_t *machine = (const static_regexp_t *)sm;
+    if (strcmp(name, "rule") == 0) {
+        return static_regexp_get_rule(machine);
+    }
+    if (strcmp(name, "former") == 0) {
+        return optional_text(static_regexp_get_former(machine), held, sizeof(held));
+    }
+    return NULL;
+}
+
+static int static_regexp_presence(void *sm, const char *name, size_t index, const char *field) {
+    (void)index;
+    if (field != NULL || strcmp(name, "former") != 0) {
+        return -1;
+    }
+    return static_regexp_get_former((const static_regexp_t *)sm).present ? 1 : 0;
+}
+
+static const name_value_t regexp_states[] = {
+    {"ruling", STATIC_REGEXP_STATE_RULING},
+};
+static const variable_t regexp_variables[] = {
+    {"length", static_regexp_read_length},
+    {"errors", static_regexp_read_errors},
+};
+STATIC_OPTIONAL_SCENARIO(static_regexp, regexp_states, regexp_variables, static_regexp_text, no_records, NULL,
+                         static_regexp_presence)
 
 // static_optional_record: a record that may be absent (docs/adr/0055, step 9) is the
 // flag and the whole record `sce/c/forge/optional.h` declares over the machine's
@@ -4692,6 +4734,7 @@ int main(void) {
     bad |= static_payload_enum_grown_scenario("static_payload_enum_grown", 9);
     bad |= static_payload_relay_scenario("static_payload_relay", 5);
     bad |= static_string_capacity_scenario("static_string_capacity", 14);
+    bad |= static_regexp_scenario("static_regexp", 10);
     bad |= static_string_literal_scenario("static_string_literal", 11);
     bad |= static_render_scenario("static_render", 11);
     bad |= static_bytes_scenario("static_bytes", 12);

@@ -241,6 +241,10 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // (docs/adr/0223, D1 and D6).
         "static_whole_field",
         "static_code_bits",
+        // ... and a regular expression supplied at run time, held by a
+        // variable, made of a text and handed to an algorithm
+        // (docs/adr/0149, D3).
+        "static_regexp",
     ] {
         assert!(
             lowered.iter().any(|lowered_name| lowered_name == name),

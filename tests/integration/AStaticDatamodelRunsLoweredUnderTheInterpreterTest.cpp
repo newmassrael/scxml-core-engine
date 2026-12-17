@@ -1042,6 +1042,11 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
         EXPECT_NE(std::find(replayed.begin(), replayed.end(), whole), replayed.end())
             << whole << " was not replayed: a record's field taken whole has no lowering for the Interpreter";
     }
+    // ... and a regular expression supplied at run time (docs/adr/0149, D3), checked where an
+    // event's field is read and where `regexp(t)` makes one of a text.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_regexp"), replayed.end())
+        << "static_regexp was not replayed: a regular expression held by a variable has no lowering for the "
+           "Interpreter";
     // ... and a map whose value is a map, a list or a record that holds a list (docs/adr/0108, D12),
     // each written through the place held at a key, the path to it copied, and a key that is absent
     // failing the write before anything is written.

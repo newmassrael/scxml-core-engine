@@ -94,6 +94,19 @@ private func stringCapacity() -> Machine {
     )
 }
 
+private func regexpRule() -> Machine {
+    let policy = StaticRegexpPolicy()
+    return drive(
+        policy,
+        variables: [
+            "rule": { .text(policy.rule) },
+            "former": { optionalText(policy.former) },
+            "length": { integer(policy.length) },
+            "errors": { integer(policy.errors) },
+        ]
+    )
+}
+
 private func stringLiteral() -> Machine {
     let policy = StaticStringLiteralPolicy()
     return drive(
@@ -1470,6 +1483,13 @@ private func recordBytes() -> Machine {
 // that does not fit is refused, not cut.
 @Test func aStringHoldsNoMoreThanItsBound() {
     replay("static_string_capacity", stringCapacity())
+}
+
+// A regular expression supplied at run time (docs/adr/0149, D3) is a text the runtime checked
+// where an event's field was read and where `regexp(t)` made it: a text that is none fails the
+// assignment, which leaves the rule as it was.
+@Test func aRegexpSuppliedAtRunTimeIsCheckedWhereItIsMade() {
+    replay("static_regexp", regexpRule())
 }
 
 // A string literal holds the text its escapes denote, written into the Swift source

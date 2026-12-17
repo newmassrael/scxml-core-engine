@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A rule written as a text, which the machine makes a regular expression of
+  (static_regexp.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_rule_text"
+       sce:event-name="rule.write">
+  <datamodel>
+    <data id="text" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A rule handed over as a regular expression (static_regexp.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_rule"
+       sce:event-name="rule.set">
+  <datamodel>
+    <data id="pattern" sce:type="regexp[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

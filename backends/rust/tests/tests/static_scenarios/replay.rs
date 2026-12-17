@@ -128,6 +128,7 @@ use tree::static_state_algorithm_optional_sm::{
     StaticStateAlgorithmOptionalPersist, StaticStateAlgorithmOptionalPolicy,
 };
 use tree::static_state_algorithm_sm::{StaticStateAlgorithmPersist, StaticStateAlgorithmPolicy};
+use tree::static_regexp_sm::{StaticRegexpPersist, StaticRegexpPolicy};
 use tree::static_string_capacity_sm::{StaticStringCapacityPersist, StaticStringCapacityPolicy};
 use tree::static_string_literal_sm::{StaticStringLiteralPersist, StaticStringLiteralPolicy};
 use tree::static_text_record_sm::{StaticTextRecordPersist, StaticTextRecordPolicy};
@@ -2051,6 +2052,22 @@ fn static_string_capacity_holds_a_string_to_its_bytes() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_string_capacity.json"
+            ),
+        );
+    });
+}
+
+// A regular expression supplied at run time (docs/adr/0149, D3) is a text the
+// runtime checked where an event's field was read and where `regexp(t)` made it:
+// a text that is none fails the assignment, which leaves the rule as it was.
+#[test]
+fn static_regexp_is_checked_where_it_is_made() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRegexpPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_regexp.json"
             ),
         );
     });

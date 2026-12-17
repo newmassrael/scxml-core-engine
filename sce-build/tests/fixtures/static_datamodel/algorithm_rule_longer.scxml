@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Whether the rule `rule` is written in more bytes than `spare`
+  (static_regexp.scxml). Each parameter and the local hold a regular
+  expression, and each was given one (docs/adr/0149, D3).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="rule_longer"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="rule" type="regexp[16]"/>
+    <sce:param name="spare" type="regexp[16]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="held" type="regexp[16]" init="spare"/>
+    <sce:return expr="len(rule) &gt; len(held)"/>
+  </sce:body>
+</scxml>

@@ -99,6 +99,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_real"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_real32"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_string"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_regexp"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_render"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_schema_revision"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_send_content"
@@ -2895,6 +2896,21 @@ func TestAStringIsHeldToItsBytes(t *testing.T) {
 		"copied":   func() any { return policy.Copied() },
 		"measured": func() any { return policy.Measured() },
 		"refusals": func() any { return policy.Refusals() },
+	}))
+}
+
+// A regular expression supplied at run time (docs/adr/0149, D3) is a text the
+// runtime checked where an event's field was read and where `regexp(t)` made it: a
+// text that is none fails the assignment, which leaves the rule as it was, and one
+// is handed to an algorithm and sent as a literal the build checked.
+func TestARegexpSuppliedAtRunTimeIsCheckedWhereItIsMade(t *testing.T) {
+	policy := static_regexp.NewStaticRegexpPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	replay(t, "static_regexp", drive[static_regexp.StaticRegexpState, static_regexp.StaticRegexpEvent](&policy, map[string]func() any{
+		"rule":   func() any { return policy.Rule() },
+		"former": func() any { return optionalJSON(policy.Former()) },
+		"length": func() any { return policy.Length() },
+		"errors": func() any { return policy.Errors() },
 	}))
 }
 

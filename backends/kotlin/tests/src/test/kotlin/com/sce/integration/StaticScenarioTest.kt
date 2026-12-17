@@ -98,6 +98,7 @@ import com.sce.integration.static_datamodel.static_send_target.StaticSendTargetS
 import com.sce.integration.static_datamodel.static_send_type.StaticSendTypeStateMachine
 import com.sce.integration.static_datamodel.static_record_bytes.StaticRecordBytesStateMachine
 import com.sce.integration.static_datamodel.static_record_string.StaticRecordStringStateMachine
+import com.sce.integration.static_datamodel.static_regexp.StaticRegexpStateMachine
 import com.sce.integration.static_datamodel.static_render.StaticRenderStateMachine
 import com.sce.integration.static_datamodel.static_schema_revision.StaticSchemaRevisionStateMachine
 import com.sce.integration.static_datamodel.static_state_algorithm.StaticStateAlgorithmStateMachine
@@ -1762,6 +1763,27 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_string_capacity"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A regular expression supplied at run time (docs/adr/0149, D3) is a text
+    // the runtime checked where an event's field was read and where
+    // `regexp(t)` made it: a text that is none fails the assignment, which
+    // leaves the rule as it was.
+    @Test
+    fun staticRegexpIsCheckedWhereItIsMade() {
+        val sm = StaticRegexpStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_regexp"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },

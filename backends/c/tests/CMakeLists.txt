@@ -3047,7 +3047,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                           amounts_above id_after protocol_before
                           id_before rank_entry ranked_above highest_id
                           linkstate_zid linkstate_qinfo linkstate_register linkstate_withdraw
-                          slot_bits code_bits)
+                          slot_bits code_bits rule_longer)
         if(_STATE_HEADER MATCHES "^(schema|enum|union|linkstate)_")
             set(_STATE_SOURCE
                 "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/${_STATE_HEADER}.scxml")
@@ -3064,6 +3064,15 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # generator as the standard library's documents are.
     sce_c_integration_generation(_STATE_PUT_OUTCOME "sce:std/collection/put_outcome.scxml")
     list(APPEND _STATE_ALGORITHM_HEADERS ${_STATE_PUT_OUTCOME_HEADERS})
+    # A regular expression supplied at run time (docs/adr/0149, D3), read from an event
+    # and made of a text by the runtime's check, and handed to an algorithm whose
+    # header is generated beside it (`_STATE_ALGORITHM_HEADERS`), so the staging carries
+    # the schema of each event and the algorithm.
+    sce_generate_static_integration_c_test(static_regexp
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_regexp.scxml"
+        STAGE_ALSO schema_rule.scxml schema_rule_text.scxml algorithm_rule_longer.scxml
+    )
     # A record is a struct of its schema's fields, declared in the machine's own
     # header; the schema is the document the machine imports it from.
     foreach(_STATIC_RECORD_MACHINE static_record_fields static_record_list static_record_list_index)
@@ -3736,6 +3745,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_block_ends_list_SOURCES}
         ${INTEGRATION_C_TEST_static_string_capacity_SOURCES}
         ${INTEGRATION_C_TEST_static_string_literal_SOURCES}
+        ${INTEGRATION_C_TEST_static_regexp_SOURCES}
         ${INTEGRATION_C_TEST_static_bytes_SOURCES}
         ${INTEGRATION_C_TEST_static_donedata_SOURCES}
         ${INTEGRATION_C_TEST_static_donedata_content_SOURCES}

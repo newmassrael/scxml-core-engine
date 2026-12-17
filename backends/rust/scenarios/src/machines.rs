@@ -438,6 +438,7 @@ scenarios! {
     "static_state_algorithm" => static_state_algorithm_sm::{StaticStateAlgorithmPolicy, StaticStateAlgorithmPersist};
     "static_state_algorithm_enum" => static_state_algorithm_enum_sm::{StaticStateAlgorithmEnumPolicy, StaticStateAlgorithmEnumPersist};
     "static_state_algorithm_optional" => static_state_algorithm_optional_sm::{StaticStateAlgorithmOptionalPolicy, StaticStateAlgorithmOptionalPersist};
+    "static_regexp" => static_regexp_sm::{StaticRegexpPolicy, StaticRegexpPersist};
     "static_string_capacity" => static_string_capacity_sm::{StaticStringCapacityPolicy, StaticStringCapacityPersist};
     "static_string_literal" => static_string_literal_sm::{StaticStringLiteralPolicy, StaticStringLiteralPersist};
     "static_text_record" => static_text_record_sm::{StaticTextRecordPolicy, StaticTextRecordPersist};

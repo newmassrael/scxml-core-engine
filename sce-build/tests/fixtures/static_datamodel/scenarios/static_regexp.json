@@ -1,0 +1,42 @@
+{
+  "machine": "static_regexp",
+  "about": "A rule that is a regular expression supplied at run time (docs/adr/0149, D3). `rule.set` carries one in a field of regexp[16] and moves the rule that stood into `former`; `rule.write` carries a text and `regexp(t)` makes the rule of it, and where the text is no I-Regexp (RFC 9485) or its automaton has more than the 1024 states of the build's regexp_nfa_states, the assignment fails: the rule and its length stand, and error.execution is counted. `rule.swap` takes `former` back where an algorithm of two regexp[16] parameters finds it the shorter in bytes, and `rule.reset` sends rule.set with a literal. `length` is the rule's length in UTF-8 bytes. Expected values are derived from the document and RFC 9485's grammar, not observed from a backend.",
+  "steps": [
+    { "note": "the rule starts at its literal, and none stood before it",
+      "expect": { "state": "ruling", "variables": { "rule": "a+(b|c)", "former": null, "length": 0, "errors": 0 } } },
+
+    { "note": "a regular expression an event carries",
+      "event": "rule.set", "data": { "pattern": "[a-z]{1,8}" },
+      "expect": { "variables": { "rule": "[a-z]{1,8}", "former": "a+(b|c)", "length": 10, "errors": 0 } } },
+
+    { "note": "a text of exactly the bound made one",
+      "event": "rule.write", "data": { "text": "(ab|cd)*x{2}[yz]" },
+      "expect": { "variables": { "rule": "(ab|cd)*x{2}[yz]", "former": "a+(b|c)", "length": 16, "errors": 0 } } },
+
+    { "note": "a group never closed is no I-Regexp",
+      "event": "rule.write", "data": { "text": "(a" },
+      "expect": { "variables": { "rule": "(ab|cd)*x{2}[yz]", "length": 16, "errors": 1 } } },
+    { "note": "a lookahead is of no regular expression RFC 9485 admits",
+      "event": "rule.write", "data": { "text": "(?=a)b" },
+      "expect": { "variables": { "rule": "(ab|cd)*x{2}[yz]", "length": 16, "errors": 2 } } },
+    { "note": "99 times 99 copies of a state are past 1024",
+      "event": "rule.write", "data": { "text": "(a{99}){99}" },
+      "expect": { "variables": { "rule": "(ab|cd)*x{2}[yz]", "length": 16, "errors": 3 } } },
+
+    { "note": "the rule that stood, 7 bytes of 16, is taken back",
+      "event": "rule.swap",
+      "expect": { "variables": { "rule": "a+(b|c)", "former": "a+(b|c)", "length": 7, "errors": 3 } } },
+
+    { "note": "the empty text is the regular expression of the empty text alone",
+      "event": "rule.write", "data": { "text": "" },
+      "expect": { "variables": { "rule": "", "former": "a+(b|c)", "length": 0, "errors": 3 } } },
+
+    { "note": "the empty rule is no longer than the one that stood, and is kept",
+      "event": "rule.swap",
+      "expect": { "variables": { "rule": "", "former": "a+(b|c)", "length": 0, "errors": 3 } } },
+
+    { "note": "a literal the build checked, sent to the machine itself",
+      "event": "rule.reset",
+      "expect": { "variables": { "rule": ".*", "former": "", "length": 2, "errors": 3 } } }
+  ]
+}
