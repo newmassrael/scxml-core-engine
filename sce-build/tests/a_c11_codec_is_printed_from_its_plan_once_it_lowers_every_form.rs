@@ -1359,6 +1359,8 @@ fn the_c11_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_fixed_parent",
         "codec_fixed_sync",
         "codec_fixed_tagged",
+        // docs/adr/0100 §6: the values a frame holds, narrowed by the document.
+        "codec_value_constraints",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),

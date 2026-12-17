@@ -185,6 +185,18 @@ typedef enum {
      * `refused`. An observer's read, whose cursor holds no admission, never
      * answers it. Mirrors the typed `CodecError::ChainEntryRefused` of Rust. */
     SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED = 29,
+    /* An integer field holds a value outside the range its codec's document
+     * states for it (`sce:range`, docs/adr/0100 §6), each end of which is a
+     * value the field may hold: on decode the frame is not a frame of the
+     * codec, and on encode the value is refused before the first byte is
+     * written. Mirrors the typed `CodecError::ValueOutOfRange` of Rust. */
+    SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE = 30,
+    /* A byte string the document states holds a byte that is not zero
+     * (`sce:nonzero`, docs/adr/0100 §6) holds none, an empty one among them
+     * (`sce_forge_all_zero`): on decode the frame is not a frame of the codec,
+     * and on encode the value is refused before the first byte is written.
+     * Mirrors the typed `CodecError::BytesAllZero` of Rust. */
+    SCE_FORGE_CODEC_BYTES_ALL_ZERO = 31,
 } sce_forge_codec_status_t;
 
 /* A refusal of a node's capacity, noted in `*over`, and every other status as
@@ -655,6 +667,20 @@ static inline sce_forge_codec_status_t sce_forge_writer_write_u64_be(sce_forge_w
  * negative is a huge `size_t` here, so it is above. */
 static inline bool sce_forge_length_within_bound(size_t len, uint64_t bound) {
     return (uint64_t)len <= bound;
+}
+
+/* True when none of the `len` bytes at `data` is other than zero, which holds
+ * of no bytes too: a byte string the document states holds a byte that is not
+ * zero (`sce:nonzero`, docs/adr/0100 §6) is refused where this holds, as
+ * SCE_FORGE_CODEC_BYTES_ALL_ZERO, by a decode of the bytes it read and by an
+ * encode of the bytes its source presents. */
+static inline bool sce_forge_all_zero(const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        if (data[i] != 0u) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /* How a source presents the entries of a list or a chain to a generated encode

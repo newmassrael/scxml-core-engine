@@ -41,8 +41,8 @@ edit("tools/codegen/templates/forge/c/codec.h.jinja2",
 
     {{ field.fixed_check }}
 {%- endif %}
-{% endmacro %}''',
-     r'''{% endmacro %}''')
+{#- docs/adr/0100 §6: a field whose values the document narrows is held to''',
+     r'''{#- docs/adr/0100 §6: a field whose values the document narrows is held to''')
 PY
 
 # The streamed decode of a codec with no variant. Killed by the frames of
@@ -52,10 +52,16 @@ edit("tools/codegen/templates/forge/c/codec.h.jinja2",
      r'''{% if field.fixed_check is defined %}
     {{ field.fixed_check }}
 {% endif %}
+{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {# docs/adr/0058 §1: a number the value states while its content is absent,''',
-     r'''{% endif %}
+     r'''{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
+{% endif %}
 {% endfor %}
 {# docs/adr/0058 §1: a number the value states while its content is absent,''')
 PY
@@ -67,10 +73,16 @@ edit("tools/codegen/templates/forge/c/codec.h.jinja2",
      r'''{% if field.fixed_check is defined %}
     {{ field.fixed_check }}
 {% endif %}
+{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}''',
-     r'''{% endif %}
+     r'''{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
+{% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}''')
 PY

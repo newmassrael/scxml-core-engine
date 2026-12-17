@@ -8364,9 +8364,15 @@ Landing: the commit that adds this section. No document that narrows no value ch
 - **A decode refuses a frame that breaks a rule** where it reads the element, and an encode refuses such a value
   before its first byte: `CodecError::ValueOutOfRange` and `CodecError::BytesAllZero` on Rust, two new variants of
   the `#[non_exhaustive]` enum, so a match with a wildcard arm compiles as before.
-  `sce_forge_runtime::codec::all_zero(&run)` is the test of a byte string both make.
+  `sce_forge_runtime::codec::all_zero(&run)` is the test of a byte string both make. On C11 the statuses are
+  `SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE` (30) and `SCE_FORGE_CODEC_BYTES_ALL_ZERO` (31) of
+  `sce_forge_codec_status_t`, after every status there was, and `sce_forge_all_zero(data, len)` is the test; a C11
+  decode judges a byte string off the frame's bytes before it lends, copies or holds them, so a decode that holds
+  them below a deployment's capacity refuses the same frames.
 - **A link's refusal reasons name both** (`valueOutOfRange`, 11, and `bytesAllZero`, 12), so every reason after
   `fixedValueMismatch` is numbered two higher on every backend: a consumer that stores or compares a reason by its
   number regenerates and reads the new numbers.
-- **Only the Rust printer prints a rule yet.** Every other backend refuses a codec that states one by name
-  (`generate/unsupported-feature`), the field and the attribute named, and so is every document that imports it.
+- **The Rust and the C11 printer print a rule.** C11 prints one in a codec it prints from its plan, and refuses by
+  name a codec whose plan it does not lower, a rule of an element a gate decides or a group holds among them. Every
+  other backend refuses a codec that states one by name (`generate/unsupported-feature`), the field and the
+  attribute named, and so is every document that imports it.

@@ -9,8 +9,9 @@
 //! rule narrows, the encode refuses a value that breaks a rule, so a codec that
 //! states one states that its encode may fail. The Rust printer holds a frame
 //! to each rule where its decode reads the field and a value to it before its
-//! encode writes a byte; a backend that prints no rule refuses the codec by
-//! name.
+//! encode writes a byte, and so does the C11 printer for a codec it prints from
+//! its plan, refusing by name one whose plan it does not lower; a backend that
+//! prints no rule refuses the codec by name.
 
 use sce_build::forge::codec_totality::{self, RefusalKind};
 use sce_build::forge::error::{ForgeError, ValidationError};
@@ -603,8 +604,8 @@ fn a_gated_field_is_held_to_its_rule_where_the_frame_holds_it() {
 #[test]
 fn a_backend_that_prints_no_rule_refuses_the_codec_by_name() {
     for &lang in Language::ALL {
-        // The Rust printer prints each rule.
-        if lang == Language::Rust {
+        // The Rust and the C11 printer print each rule.
+        if matches!(lang, Language::Rust | Language::C11) {
             continue;
         }
         let detail = match refused(&codec(FRAME), lang).error {
@@ -622,4 +623,272 @@ fn a_backend_that_prints_no_rule_refuses_the_codec_by_name() {
             )
         );
     }
+}
+
+/// The C11 header the codec fixture `codec_value_constraints` generates.
+fn c11_header() -> String {
+    let name = "codec_value_constraints";
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, Language::C11, &[], &options(Language::C11))
+        .unwrap_or_else(|e| panic!("{name} generates for C11: {:?}", e.error))
+        .files
+        .into_iter()
+        .find(|(file, _)| *file == format!("{name}.h"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates `{name}.h`"))
+}
+
+/// The C11 decode holds each number to its rule where it reads it into its
+/// member, an end the type holds already left out, and each byte string by the
+/// runtime's `sce_forge_all_zero` of the frame's bytes, before they are held.
+///
+/// Turns red where the C template drops `value_check` after a streamed read,
+/// `c11_value_broken` compares another end or keeps an end the type holds, or
+/// `c11_take_bytes` holds the bytes before it judges them.
+#[test]
+fn a_c11_decode_holds_a_frame_to_each_rule() {
+    let text = c11_header();
+    for held in [
+        "if (out->header < 1 || out->header > 127) return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;",
+        "if (out->port < 1 || out->port > 65520) return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;",
+        "if (out->level > 100) return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;",
+        "if (out->count < 1) return SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE;",
+    ] {
+        assert!(text.contains(held), "{held:?} is not in:\n{text}");
+    }
+    // `level` is narrowed at its most end alone, which leaves its least, the
+    // least value of a `uint8_t`, out.
+    assert!(!text.contains("out->level < 0"), "{text}");
+    // The key and the token are each judged off the bytes the cursor peeked,
+    // before they are copied into the value's array.
+    let judged = "if (sce_forge_all_zero(raw, _n)) return SCE_FORGE_CODEC_BYTES_ALL_ZERO;";
+    assert_eq!(text.matches(judged).count(), 2, "{text}");
+    for (at, _) in text.match_indices(judged) {
+        let copied = text[at..]
+            .find("memcpy(out->")
+            .expect("the bytes are copied");
+        let advanced = text[at..]
+            .find("sce_forge_cursor_advance(cursor, _n)")
+            .expect("the cursor is advanced past the bytes");
+        assert!(
+            copied < advanced,
+            "the bytes are judged before they are held:\n{text}"
+        );
+    }
+}
+
+/// The C11 encode over a source refuses a value that breaks a rule before it
+/// writes a byte, by the test its decode makes of what the source presents.
+///
+/// Turns red where `c11_source::encode_source` stops calling `value_checks`,
+/// or the check reads another value than the source's.
+#[test]
+fn a_c11_encode_refuses_a_value_that_breaks_a_rule_before_its_first_byte() {
+    let text = c11_header();
+    let refused = |test: &str, status: &str| {
+        format!("    if ({test}) {{\n        return {status};\n    }}\n")
+    };
+    let range = "SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE";
+    let zero = "SCE_FORGE_CODEC_BYTES_ALL_ZERO";
+    let checks = [
+        refused("_e_header < 1 || _e_header > 127", range),
+        refused("_e_port < 1 || _e_port > 65520", range),
+        refused("_e_level > 100", range),
+        refused("_e_count < 1", range),
+        refused("sce_forge_all_zero(_e_key.data, _e_key.len)", zero),
+        refused("sce_forge_all_zero(_e_token.data, _e_token.len)", zero),
+    ];
+    let start = text
+        .find("_encode_source(const ")
+        .expect("the header prints its encode over a source");
+    let encode = &text[start..];
+    let first_write = encode
+        .find("SCE_FORGE_TRY_WRITE(sce_forge_writer_write")
+        .expect("the encode writes the frame");
+    for check in &checks {
+        let at = encode
+            .find(check.as_str())
+            .unwrap_or_else(|| panic!("{check:?} is not in:\n{encode}"));
+        assert!(
+            at < first_write,
+            "{check:?} is after the first write:\n{encode}"
+        );
+    }
+}
+
+/// A C11 program over the printed header reads the frames of the fixture's
+/// comment, refuses a frame that breaks each rule with the status the rule
+/// names, writes back what it read, and refuses each value that breaks a rule.
+const C11_DRIVER: &str = r#"
+#include <stdio.h>
+#include <string.h>
+
+#include "codec_value_constraints.h"
+
+static int failures = 0;
+
+#define CHECK(cond, what)                                    \
+    do {                                                     \
+        if (!(cond)) {                                       \
+            fprintf(stderr, "FAIL: %s\n", what);             \
+            ++failures;                                      \
+        }                                                    \
+    } while (0)
+
+/* The decode answers `status` for the frame `bytes`. */
+#define ANSWERS(bytes, status, what)                                          \
+    do {                                                                      \
+        static codec_value_constraints_t out_;                                \
+        memset(&out_, 0, sizeof out_);                                        \
+        sce_forge_cursor_t at_ = sce_forge_cursor_init(bytes, sizeof bytes);  \
+        CHECK(codec_value_constraints_decode(&at_, &out_) == (status), what); \
+    } while (0)
+
+/* The encode of `v` answers `status`. */
+static sce_forge_codec_status_t encoded(const codec_value_constraints_t *v) {
+    uint8_t buf[64];
+    size_t n = 0;
+    return codec_value_constraints_encode_to_buf(v, buf, sizeof buf, &n);
+}
+
+int main(void) {
+    static const uint8_t least[] = {0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t inside[] = {0x25, 0x12, 0x34, 0x32, 0x02, 0xAC, 0x02, 0x00, 0x07, 0x09, 0x00};
+    ANSWERS(least, SCE_FORGE_CODEC_OK, "the least end of each range is read");
+
+    codec_value_constraints_t v;
+    memset(&v, 0, sizeof v);
+    sce_forge_cursor_t at = sce_forge_cursor_init(inside, sizeof inside);
+    CHECK(codec_value_constraints_decode(&at, &v) == SCE_FORGE_CODEC_OK && v.header == 0x25u &&
+              v.port == 0x1234u && v.level == 0x32u && v.count == 300u && v.key_len == 2u &&
+              v.key[0] == 0x00u && v.key[1] == 0x07u && v.token_len == 2u && v.token[0] == 0x09u &&
+              v.token[1] == 0x00u,
+          "a value inside each range is read");
+    uint8_t buf[64];
+    size_t n = 0;
+    CHECK(codec_value_constraints_encode_to_buf(&v, buf, sizeof buf, &n) == SCE_FORGE_CODEC_OK &&
+              n == sizeof inside && memcmp(buf, inside, n) == 0,
+          "the value read is written back");
+
+    static const uint8_t header_zero[] = {0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t header_past[] = {0x80, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t port_zero[] = {0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t port_past[] = {0x01, 0xFF, 0xF1, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t level_past[] = {0x01, 0x00, 0x01, 0x65, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t count_zero[] = {0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t key_zero[] = {0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01};
+    static const uint8_t key_empty[] = {0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01};
+    static const uint8_t token_zero[] = {0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00};
+    static const uint8_t token_empty[] = {0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01};
+    ANSWERS(header_zero, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "header 0 is refused");
+    ANSWERS(header_past, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "header 0x80 is refused");
+    ANSWERS(port_zero, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "port 0 is refused");
+    ANSWERS(port_past, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "port 0xFFF1 is refused");
+    ANSWERS(level_past, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "level 101 is refused");
+    ANSWERS(count_zero, SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "count 0 is refused");
+    ANSWERS(key_zero, SCE_FORGE_CODEC_BYTES_ALL_ZERO, "a key of zeros is refused");
+    ANSWERS(key_empty, SCE_FORGE_CODEC_BYTES_ALL_ZERO, "an empty key is refused");
+    ANSWERS(token_zero, SCE_FORGE_CODEC_BYTES_ALL_ZERO, "a token of zeros is refused");
+    ANSWERS(token_empty, SCE_FORGE_CODEC_BYTES_ALL_ZERO, "an empty token is refused");
+
+    codec_value_constraints_t w = v;
+    w.header = 0x80u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "a header of 0x80 is not written");
+    w = v;
+    w.port = 0u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "a port of 0 is not written");
+    w = v;
+    w.level = 101u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "a level of 101 is not written");
+    w = v;
+    w.count = 0u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE, "a count of 0 is not written");
+    w = v;
+    w.key[1] = 0x00u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_BYTES_ALL_ZERO, "a key of zeros is not written");
+    w = v;
+    w.token_len = 0u;
+    CHECK(encoded(&w) == SCE_FORGE_CODEC_BYTES_ALL_ZERO, "an empty token is not written");
+
+    return failures == 0 ? 0 : 1;
+}
+"#;
+
+/// A program over the printed header compiles as C11 with the strictest
+/// warnings, each decode refuses a frame that breaks a rule with the status
+/// that rule names, and each encode refuses a value that breaks one.
+///
+/// Turns red where the header stops compiling (a comparison the type decides,
+/// a status the runtime does not declare), where the C template or
+/// `c11_take_bytes` drops a decode's check, or where the encode writes a value
+/// that breaks a rule.
+#[test]
+fn a_c11_program_holds_frames_and_values_to_their_rules() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = "codec_value_constraints";
+    let path = resources().join(format!("{name}.scxml"));
+    let output = sce_build::compile_forge_file(&path, Language::C11, &[], &options(Language::C11))
+        .unwrap_or_else(|e| panic!("{name} generates for C11: {:?}", e.error));
+    for (file, text) in output.files {
+        std::fs::write(dir.path().join(file), text).expect("write a generated file");
+    }
+    let driver = dir.path().join("driver.c");
+    std::fs::write(&driver, C11_DRIVER).expect("write the driver");
+    let binary = dir.path().join("driver");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    let backends_c = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/c");
+    let compiled = std::process::Command::new(&cc)
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
+        .arg(dir.path())
+        .arg("-I")
+        .arg(backends_c.join("forge-runtime/include"))
+        .arg("-I")
+        .arg(backends_c.join("runtime/include"))
+        .arg(&driver)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("the C compiler runs");
+    assert!(
+        compiled.status.success(),
+        "the driver compiles against the printed header:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("the driver runs");
+    assert!(
+        run.status.success(),
+        "the driver's checks hold:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// A C11 codec whose rule narrows an element a gate decides is refused by
+/// name, the field and the form named, rather than written without the rule.
+///
+/// Turns red where `c11_source::positional_forms` stops naming such a field,
+/// or `codec_construct_refusal` stops asking `value_constraint_unprinted`.
+#[test]
+fn a_c11_codec_refuses_a_rule_of_a_gated_element_by_name() {
+    let gated = codec(
+        r#"<sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_port" bit="0"/>
+    </sce:flags>
+    <sce:field id="port" sce:type="uint16" sce:byte="1" sce:bit-size="16" sce:range="1.." sce:present-if="header.has_port"/>"#,
+    );
+    let detail = match refused(&gated, Language::C11).error {
+        ForgeError::Generate(boxed) => match *boxed {
+            sce_build::forge::error::GenerateError::UnsupportedFeature { detail, .. } => detail,
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        },
+        other => panic!("expected generate/unsupported-feature, got {other:?}"),
+    };
+    assert_eq!(
+        detail,
+        "codec 'ranged_frame': the field 'port' narrows the values a frame holds in it \
+         (sce:range=\"1..\"), which has no C11 lowering yet: the C11 printer prints it only \
+         from the codec's plan, which uses field 'port': a rule of the values of an element \
+         a gate decides"
+    );
 }

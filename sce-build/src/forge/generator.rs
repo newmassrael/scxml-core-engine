@@ -18760,6 +18760,12 @@ fn render_codec(
                     crate::generator::Language::Rust => {
                         value_check_stmt(lang, f, &l.codec_field_decode_local(&f.id))
                     }
+                    // A C11 decode printed from the codec's plan reads a field
+                    // a rule narrows into its member, which no gate decides
+                    // (`c11_source::unlowered`).
+                    crate::generator::Language::C11 if c11_printed.is_some() => {
+                        value_check_stmt(lang, f, &format!("out->{}", l.codec_field_id(&f.id)))
+                    }
                     crate::generator::Language::C11
                     | crate::generator::Language::Cpp
                     | crate::generator::Language::Go
@@ -19895,6 +19901,19 @@ fn render_codec(
                             // can say is held as a store after a parse
                             // (docs/adr/0077 §7); one whose bound is its array's
                             // is copied as the template writes it.
+                            // The rule the document states of the bytes
+                            // (docs/adr/0100 §6), judged off the frame before
+                            // the decode lends, copies or holds them.
+                            if matches!(lang, Language::C11) {
+                                let check = c11_bytes_rule_check(
+                                    f,
+                                    &format!("raw + {}", f.byte_offset),
+                                    indent,
+                                );
+                                if !check.is_empty() {
+                                    obj.insert("c_rule_check".into(), check.trim_end().into());
+                                }
+                            }
                             if matches!(lang, Language::C11) && !c11_bytes_fit(f, &m.fields) {
                                 let id = obj
                                     .get("id")
@@ -30151,12 +30170,17 @@ fn value_check_stmt(
             };
             Some(format!("if {broken} {{\n            {raise}\n        }}"))
         }
-        Language::C11
-        | Language::Cpp
-        | Language::Go
-        | Language::Kotlin
-        | Language::Python
-        | Language::Swift => None,
+        // A C11 decode prints a rule only from the codec's plan, which holds
+        // no field a rule narrows that a gate decides or a group holds, so
+        // `local` is the member the read stored. A byte string is judged in
+        // its read, off the frame's bytes before they are held
+        // ([`c11_bytes_rule_check`]), so a decode that lends them and one
+        // that holds them below a capacity refuse the same frames.
+        Language::C11 if field.nonzero => None,
+        Language::C11 => Some(format!("if ({}) {raise}", c11_value_broken(field, local)?)),
+        Language::Cpp | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
+            None
+        }
     }
 }
 
@@ -30181,6 +30205,69 @@ pub(crate) fn rust_value_broken(field: &CodecField, value: &str) -> Option<Strin
         (None, Some(most)) => Some(format!("{value} > {most}")),
         (None, None) => None,
     }
+}
+
+/// The C11 test that `value`, a value of `field`, breaks the rule the
+/// document narrows the field by (docs/adr/0100 §6), as
+/// [`rust_value_broken`] makes it for Rust: an integer outside its range, each
+/// end the type holds already left out, a comparison the type decides being a
+/// warning under `-Wtype-limits`; or a byte string of no byte that is not zero
+/// ([`c11_all_zero`]), `value` then the view that holds its `data` and
+/// `len`. A 64-bit end carries the suffix of its type, which a decimal past
+/// what a `long` holds needs. One test for a decode, of the member its read
+/// stored, and for an encode, of what its source presents. `None` where the
+/// document narrows nothing of `field`.
+pub(crate) fn c11_value_broken(field: &CodecField, value: &str) -> Option<String> {
+    if field.nonzero {
+        return Some(c11_all_zero(
+            &format!("{value}.data"),
+            &format!("{value}.len"),
+        ));
+    }
+    let range = field.range?;
+    let literal = |end: i128| match field.sce_type.int_bit_width() {
+        Some(64) if field.sce_type.is_unsigned() => format!("{end}ull"),
+        Some(64) => format!("{end}ll"),
+        _ => end.to_string(),
+    };
+    match range.checked_ends(&field.sce_type) {
+        (Some(least), Some(most)) => Some(format!(
+            "{value} < {} || {value} > {}",
+            literal(least),
+            literal(most)
+        )),
+        (Some(least), None) => Some(format!("{value} < {}", literal(least))),
+        (None, Some(most)) => Some(format!("{value} > {}", literal(most))),
+        (None, None) => None,
+    }
+}
+
+/// The C11 test that the `len` bytes at `data` hold no byte other than zero,
+/// none among them: what a byte string the document states holds one
+/// (`sce:nonzero`, docs/adr/0100 §6) is refused for, by the runtime's
+/// `sce_forge_all_zero`.
+fn c11_all_zero(data: &str, len: &str) -> String {
+    format!("sce_forge_all_zero({data}, {len})")
+}
+
+/// The statement a C11 decode refuses the `_n` bytes at `src` it read for
+/// `field` with where they break the rule the document states of them
+/// (`sce:nonzero`, docs/adr/0100 §6), followed by a newline and `indent`:
+/// judged off the frame's bytes, before they are held, as every other rule of
+/// the frame is, so the decode that lends them, the one that copies them and
+/// the one that holds them below a capacity (docs/adr/0077 §7) refuse the same
+/// frames with the same status. Empty where the document states no rule of
+/// the field.
+fn c11_bytes_rule_check(field: &CodecField, src: &str, indent: &str) -> String {
+    use crate::forge::codec_failure::CodecFailure;
+    if !field.nonzero {
+        return String::new();
+    }
+    format!(
+        "if ({}) {}\n{indent}",
+        c11_all_zero(src, "_n"),
+        CodecFailure::BytesAllZero.raise_stmt(crate::generator::Language::C11)
+    )
 }
 
 /// What a default instance holds in the carrier `field`: each flag's constant
@@ -30987,7 +31074,7 @@ fn present_if_decode_tail(
         // own `{ ... }` so per-field locals don't shadow.
         (Language::C11, None) => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let hold = c11_hold_bytes(
+            let hold = c11_take_bytes(
                 field,
                 fields,
                 &format!("out->{id_snake}"),
@@ -31010,7 +31097,7 @@ fn present_if_decode_tail(
         // (docs/adr/0065 §6 R4).
         (Language::C11, Some(p)) if derived.held_at(&field.id).is_some() => {
             let place = derived.held_at(&field.id).unwrap_or_default();
-            let hold = c11_hold_bytes(
+            let hold = c11_take_bytes(
                 field,
                 fields,
                 &format!("{place}->data"),
@@ -31034,7 +31121,7 @@ fn present_if_decode_tail(
         // zero) otherwise.
         (Language::C11, Some(p)) => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let hold = c11_hold_bytes(
+            let hold = c11_take_bytes(
                 field,
                 fields,
                 &format!("out->{id_snake}.value.data"),
@@ -31161,11 +31248,12 @@ fn present_if_decode_length_ref(
         length_block_indent(lang, field.present_if.is_some()),
         derived,
     );
-    // C11's hold of the bytes in its array, asked only of C11: no other backend
-    // holds the field in an array, and one with neither a bound nor a capacity
-    // has no number for it (docs/adr/0077 §7).
+    // C11's hold of the bytes in its array, once the rule the document states of
+    // them has judged them, asked only of C11: no other backend holds the field
+    // in an array, and one with neither a bound nor a capacity has no number
+    // for it (docs/adr/0077 §7).
     let c11_hold =
-        |dst: &str, len: &str| c11_hold_bytes(field, fields, dst, len, "raw", "        ");
+        |dst: &str, len: &str| c11_take_bytes(field, fields, dst, len, "raw", "        ");
     // The bytes a Rust body takes, as the site it stands at takes them.
     let take = site.rust_take_slice("_n");
     match (lang, &field.present_if) {
@@ -32356,6 +32444,25 @@ fn c11_hold_bytes(
     } else {
         format!("{len} = sce_forge_codec_hold({dst}, {capacity}U, {src}, _n, &_over);")
     }
+}
+
+/// [`c11_hold_bytes`] of a byte string, after the decode has judged the `_n`
+/// bytes at `src` by the rule the document states of them
+/// ([`c11_bytes_rule_check`]): a frame that breaks it is refused before any
+/// of its bytes is held.
+fn c11_take_bytes(
+    field: &CodecField,
+    fields: &[CodecField],
+    dst: &str,
+    len: &str,
+    src: &str,
+    indent: &str,
+) -> String {
+    format!(
+        "{}{}",
+        c11_bytes_rule_check(field, src, indent),
+        c11_hold_bytes(field, fields, dst, len, src, indent)
+    )
 }
 
 /// Whether a C11 array of a byte string or text holds every length its frame
@@ -35612,13 +35719,14 @@ fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> 
 /// a range of an integer field or a byte string that holds a byte that is not
 /// zero, which the decode refuses a frame for when it reads the field and the
 /// encode refuses a value for before it writes a byte. The Rust printer prints
-/// one ([`value_check_stmt`], `rust_source`'s `value_checks`); a codec that
-/// states one is refused by name on every other backend.
+/// one ([`value_check_stmt`], `rust_source`'s `value_checks`), and so does the
+/// C11 printer in a codec it prints from its plan (`c11_source`), refusing by
+/// name one it does not ([`value_constraint_unprinted`]); a codec that states
+/// one is refused by name on every other backend.
 pub(crate) fn prints_value_constraint(lang: crate::generator::Language) -> bool {
     match lang {
-        crate::generator::Language::Rust => true,
-        crate::generator::Language::C11
-        | crate::generator::Language::Cpp
+        crate::generator::Language::Rust | crate::generator::Language::C11 => true,
+        crate::generator::Language::Cpp
         | crate::generator::Language::Go
         | crate::generator::Language::Kotlin
         | crate::generator::Language::Python
@@ -35647,6 +35755,31 @@ fn own_value_constraint_refusal(
         m.name,
         constraint.label(),
         constraint.attribute(spelled)
+    ))
+}
+
+/// [`codec_construct_refusal`] of a field of `m` a rule narrows (docs/adr/0100
+/// §6) on the C11 backend, which prints a rule only in the encode and the
+/// decode it prints from a codec's plan: a codec whose plan holds a form its
+/// printer does not lower, a field a rule narrows that a gate decides among
+/// them, is refused by name, the field and the first such form named, rather
+/// than written without the rule. `None` on every other backend, for a codec
+/// that narrows nothing, and where the printer lowers the plan whole.
+fn value_constraint_unprinted(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if !matches!(lang, crate::generator::Language::C11) {
+        return None;
+    }
+    let construct = own_value_constraint_refusal(lang, m)?;
+    let form = c11_source::unlowered(
+        &crate::forge::encode_plan::CodecPlan::of(m, imports),
+        imports,
+    )?;
+    Some(format!(
+        "{construct}: the {lang:?} printer prints it only from the codec's plan, which uses {form}"
     ))
 }
 
@@ -35727,7 +35860,10 @@ fn own_feature_group_arm_refusal(
 /// which the template's encode would write wrong; an element the document
 /// fixes (docs/adr/0100 §3, [`prints_fixed_value`]), and on a backend that
 /// prints one only from a codec's plan, such an element in a codec whose plan
-/// its printer does not lower ([`fixed_value_unprinted`]); and any of these in
+/// its printer does not lower ([`fixed_value_unprinted`]); a field a rule
+/// narrows (docs/adr/0100 §6, [`prints_value_constraint`]), and on C11 such a
+/// field in a codec whose plan its printer does not lower
+/// ([`value_constraint_unprinted`]); and any of these in
 /// a codec it imports, at any depth ([`imported_construct_refusal`]). On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
@@ -35786,6 +35922,7 @@ pub(crate) fn codec_construct_refusal(
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
+        .or_else(|| value_constraint_unprinted(lang, m, imports))
         .or_else(|| crossed_arm_unprinted(lang, m, imports))
         .or_else(|| own_build_limit_refusal(lang, m))
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))

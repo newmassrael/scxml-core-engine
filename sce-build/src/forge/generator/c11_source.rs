@@ -22,7 +22,7 @@
 
 use super::rust_source::{gates_label, group_accessor, held_default, list_laws};
 use super::*;
-use crate::forge::codec_constraints::{DispatchBits, UseSite};
+use crate::forge::codec_constraints::{value_constraints, DispatchBits, UseSite, ValueRule};
 use crate::forge::codec_roles::GateVar;
 use crate::forge::codec_roles::{ElementId, InputSource, InputValue};
 use crate::forge::codec_totality::{largest_held, RefusalKind};
@@ -845,6 +845,21 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             // The arm the value holds, by its codec's encode; the arms above
             // name what of it is not printed.
             Write::Variant => {}
+        }
+    }
+    // A field a rule narrows (docs/adr/0100 §6) is held to it by the decode
+    // where it reads the field into its member and by the encode off the
+    // element the source presents ([`value_checks`]): one a gate decides, or a
+    // group holds in the struct of its arm, is held to it by neither yet.
+    for constraint in value_constraints(m) {
+        let Some(field) = m.fields.iter().find(|f| f.id == constraint.field) else {
+            continue;
+        };
+        if plan.presence(field) != Presence::Always || plan.roles.group_of(&field.id).is_some() {
+            forms.push(format!(
+                "field '{}': a rule of the values of an element a gate decides",
+                field.id
+            ));
         }
     }
     forms.dedup();
@@ -2514,6 +2529,7 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             &refusal(plan, RefusalKind::VarintOutOfRange, &field.id),
         ));
     }
+    value_checks(plan, &read, &mut out);
     let write =
         |byte: &str| format!("    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_u8(w, {byte}));\n");
     // A byte string or a text, whole, from the view the source presents: a
@@ -3430,6 +3446,45 @@ struct Fold {
     /// the content is there; the carrier keeps the bits the value presents
     /// where it is not.
     present: Option<String>,
+}
+
+/// Each field the program writes whose values the document narrows
+/// (docs/adr/0100 §6), held to them before the first byte is written, as the
+/// Rust encode holds it: an integer outside its range, or a byte string of no
+/// byte that is not zero, is a value no frame of the codec holds, refused with
+/// the status the decode of such a frame answers, by the test that decode makes
+/// ([`c11_value_broken`]) of what `read` answers for the field: the number
+/// the source presents, a carrier with the flags the encode derives folded in,
+/// or the view of a byte string. Every such field is always there and held by
+/// no group, or the codec is not printed ([`positional_forms`]); one the
+/// document narrows is presented, never derived
+/// (`codec/constraint-on-derived-element`).
+fn value_checks(plan: &EncodePlan<'_>, read: &dyn Fn(&CodecField) -> String, out: &mut String) {
+    let writes = |id: &str| {
+        plan.program.iter().any(|write| match write {
+            Write::Whole(field) | Write::Tail { field, .. } | Write::Streamed { field, .. } => {
+                field.id == id
+            }
+            Write::Byte { pieces, .. } => pieces.iter().any(|(field, _)| field.id == id),
+            Write::Variant => false,
+        })
+    };
+    for constraint in value_constraints(plan.model) {
+        let kind = match constraint.rule {
+            ValueRule::Range(_) => RefusalKind::ValueOutOfRange,
+            ValueRule::NonZero => RefusalKind::BytesAllZero,
+        };
+        if !writes(constraint.field.as_str()) || !plan.totality.refuses(kind, &constraint.field) {
+            continue;
+        }
+        let Some(field) = plan.model.fields.iter().find(|f| f.id == constraint.field) else {
+            continue;
+        };
+        let Some(broken) = c11_value_broken(field, &read(field)) else {
+            continue;
+        };
+        out.push_str(&refuse_if(&broken, &refusal(plan, kind, &field.id)));
+    }
 }
 
 /// The statement that returns the refusal of `kind` at `at`, which the

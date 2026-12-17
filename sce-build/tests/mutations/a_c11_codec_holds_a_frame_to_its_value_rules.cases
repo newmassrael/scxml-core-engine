@@ -1,0 +1,118 @@
+# Mutation cases for "a C11 codec holds a frame and a value to the rules its
+# document narrows them by" (docs/adr/0100 §6).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_c11_codec_holds_a_frame_to_its_value_rules.cases`.
+#
+# A codec narrows the values a frame holds in an integer field to a range
+# (`sce:range`) and a byte string to one that holds a byte that is not zero
+# (`sce:nonzero`). A C11 codec printed from its plan refuses a frame that
+# breaks a rule with `SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE` or
+# `SCE_FORGE_CODEC_BYTES_ALL_ZERO` where it reads the field, a byte string off
+# the frame's bytes before it holds them, and its encode refuses a value that
+# breaks one before its first byte. A codec whose rule narrows an element a
+# gate decides is refused by name.
+#
+# The oracle is
+# `sce-build/tests/a_value_constraint_is_refused_by_decode_and_encode.rs`: a C
+# program compiled as C11 with `-Wall -Wextra -Werror` against the printed
+# header of the `codec_value_constraints` fixture, which reads the least end of
+# each range, refuses a frame one past each end and an all-zero and an empty
+# byte string, and refuses each such value on encode
+# (`a_c11_program_holds_frames_and_values_to_their_rules`), beside the tests
+# that read the printed text and the refusal by name. Each case takes one rule
+# off the decode or the encode, moves an end by one, or lets a gated rule
+# through.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_value_constraint_is_refused_by_decode_and_encode
+mutation_targets tools/codegen/templates/forge/c/codec.h.jinja2
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator/c11_source.rs
+mutation_targets backends/c/forge-runtime/include/sce/c/forge/codec.h
+mutation_oracles sce-build/tests/a_value_constraint_is_refused_by_decode_and_encode.rs
+
+# The streamed decode reads each number and compares none. Killed by the
+# frames one past an end and by the text of the decode.
+mutation_case "a C11 streamed decode holds no number to its rule" <<'PY'
+edit("tools/codegen/templates/forge/c/codec.h.jinja2",
+     r'''{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{# docs/adr/0058 §1: a number the value states while its content is absent,''',
+     r'''{% endif %}
+{% endfor %}
+{# docs/adr/0058 §1: a number the value states while its content is absent,''')
+PY
+
+# A range of both ends holds a value past both ends alone, which none is.
+# Killed by the frames of header 0 and 0x80 and of port 0 and 0xFFF1.
+mutation_case "a C11 range of both ends refuses no value" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''            "{value} < {} || {value} > {}",''',
+     r'''            "{value} < {} && {value} > {}",''')
+PY
+
+# Killed by the frame that holds the least end of each range, count 1 among
+# them.
+mutation_case "a C11 range with no most end refuses its least end" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        (Some(least), None) => Some(format!("{value} < {}", literal(least))),''',
+     r'''        (Some(least), None) => Some(format!("{value} <= {}", literal(least))),''')
+PY
+
+# Killed by the text of the decode, which compares level with 100.
+mutation_case "a C11 range with no least end refuses its most end" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        (None, Some(most)) => Some(format!("{value} > {}", literal(most))),''',
+     r'''        (None, Some(most)) => Some(format!("{value} >= {}", literal(most))),''')
+PY
+
+# The decode holds the bytes it read without judging them. Killed by the frames
+# of a key and a token of zeros, and empty.
+mutation_case "a C11 decode holds a byte string of zeros" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        "{}{}",
+        c11_bytes_rule_check(field, src, indent),''',
+     r'''        "{}{}",
+        "",''')
+PY
+
+# Killed by the values the driver encodes, each of which breaks one rule.
+mutation_case "the C11 encode writes a value that breaks a rule" <<'PY'
+edit("sce-build/src/forge/generator/c11_source.rs",
+     r'''    value_checks(plan, &read, &mut out);
+''',
+     r'''''')
+PY
+
+# The runtime finds a byte other than zero where there is a byte at all.
+# Killed by the frames of a key and a token of zeros.
+mutation_case "the C runtime reads a byte string of zeros as one that holds another byte" <<'PY'
+edit("backends/c/forge-runtime/include/sce/c/forge/codec.h",
+     r'''        if (data[i] != 0u) {''',
+     r'''        if (data[i] == 0u) {''')
+PY
+
+# A gated element's rule is no form the printer leaves, so the codec is
+# printed from its plan, testing an optional as its value. Killed by
+# `a_c11_codec_refuses_a_rule_of_a_gated_element_by_name`.
+mutation_case "a C11 rule of an element a gate decides is printed" <<'PY'
+edit("sce-build/src/forge/generator/c11_source.rs",
+     r'''        if plan.presence(field) != Presence::Always || plan.roles.group_of(&field.id).is_some() {''',
+     r'''        if false {''')
+PY
+
+# A codec whose plan the printer does not lower generates on the template's
+# encode, which holds no value to a rule. Killed by
+# `a_c11_codec_refuses_a_rule_of_a_gated_element_by_name`.
+mutation_case "a C11 codec on the template's encode keeps its rule" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        .or_else(|| value_constraint_unprinted(lang, m, imports))
+''',
+     r'''''')
+PY

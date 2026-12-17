@@ -27,6 +27,12 @@
 
     {{ field.fixed_check }}
 {%- endif %}
+{#- docs/adr/0100 §6: a field whose values the document narrows is held to
+    them where it is read. #}
+{%- if field.value_check is defined %}
+
+    {{ field.value_check }}
+{%- endif %}
 {% endmacro %}
 {#- The body of the decode of a codec laid out by position whose last field
     is a byte string: every field before it at its constant offset from the
@@ -59,6 +65,9 @@
 {% if field.bound_guard is defined %}
         {{ field.bound_guard }}
 {% endif %}
+{% if field.c_rule_check is defined %}
+        {{ field.c_rule_check }}
+{% endif %}
 {% if lent %}
         out->{{ field.id }}.data = raw + {{ field.byte_off }};
         out->{{ field.id }}.len = _n;
@@ -78,6 +87,9 @@
 {% endif %}
         size_t _n = {{ field.length_n_expr }};
         if ({{ field.byte_off }} + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+{% if field.c_rule_check is defined %}
+        {{ field.c_rule_check }}
+{% endif %}
 {% if lent %}
         out->{{ field.id }}.data = raw + {{ field.byte_off }};
         out->{{ field.id }}.len = _n;
@@ -476,6 +488,9 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {% if field.fixed_check is defined %}
     {{ field.fixed_check }}
 {% endif %}
+{% if field.value_check is defined %}
+    {{ field.value_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}
@@ -589,6 +604,9 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 {# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
 {% if field.fixed_check is defined %}
     {{ field.fixed_check }}
+{% endif %}
+{% if field.value_check is defined %}
+    {{ field.value_check }}
 {% endif %}
 {% endif %}
 {% endfor %}
