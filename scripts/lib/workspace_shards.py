@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import hashlib
 import json
 import re
@@ -106,6 +107,9 @@ from pathlib import Path
 from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# The script that runs the regeneration's steps, as an action of bx.toml names it.
+REGEN_SCRIPT = "scripts/regen_all_committed_trees.sh"
 
 # Seconds per unit, from the run of 293defb01c (job 132834013098, 2026-11-15),
 # the units of a minute or more. `core` is the library and binary unit tests of
@@ -321,20 +325,64 @@ def regen_steps() -> list[str]:
     return [f"step {step}" for step in steps]
 
 
-def regen_outputs(steps: list[str], bx_toml: Path | None = None) -> list[str]:
-    """What the steps write, as the globs each one's action declares as its
-    outputs (`[actions.regen-<step>]` in bx.toml): the files a run of those
-    steps alone may take from the tree and has to put back."""
+def steps_of_run(run: str) -> list[str]:
+    """The steps a bx action's `run` gives the regeneration script, in its
+    order; none for a run of anything else."""
+    words = run.split()
+    return words[1:] if words[:1] == [REGEN_SCRIPT] else []
+
+
+def step_writes(step: str) -> list[str]:
+    """The paths a step writes, from the one list that says so
+    (`sce_regen_step_writes`)."""
+    out = subprocess.run(
+        ["bash", "-c",
+         'source scripts/lib/sce_generated_tree.sh && sce_regen_step_writes "$1"',
+         "sce_regen_step_writes", step],
+        cwd=REPO_ROOT, check=True, capture_output=True, text=True,
+    )
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def may_meet(glob: str, path: str) -> bool:
+    """Whether some file could be under both patterns, as bx decides it (bx RFC
+    0003, section 6): component by component, `**` meets anything, and a pattern
+    that ends while every component so far met covers what is under it."""
+    for ours, theirs in zip(glob.split("/"), path.split("/")):
+        if "**" in (ours, theirs):
+            return True
+        if not (fnmatch.fnmatchcase(ours, theirs) or fnmatch.fnmatchcase(theirs, ours)):
+            return False
+    return True
+
+
+def regen_outputs(steps: list[str], bx_toml: Path | None = None,
+                  writes=step_writes) -> list[str]:
+    """What the steps write, as globs of the outputs bx.toml declares: the files
+    a run of those steps alone may take from the tree and has to put back.
+
+    A step's are the outputs of the action whose `run` names it. Of an action
+    of several steps (`regen-trees`) they are the outputs that meet what the
+    step writes (`writes`): a file under another output of it is one another
+    shard's step puts back, and this shard would leave it removed."""
     with open(bx_toml or REPO_ROOT / "bx.toml", "rb") as declared:
         actions = tomllib.load(declared).get("actions", {})
+    running = {}
+    for action in actions.values():
+        named = steps_of_run(action.get("run", ""))
+        running.update({step: (action, len(named)) for step in named})
     globs: list[str] = []
     for unit in steps:
         step = unit_name(unit)
-        action = actions.get(f"regen-{step}")
-        if action is None:
-            raise SystemExit(f"workspace_shards: bx.toml declares no action regen-{step}, "
-                             f"so nothing says which trees the step {step} writes")
-        for glob in action.get("outputs", []):
+        if step not in running:
+            raise SystemExit(f"workspace_shards: no action of bx.toml runs the step {step}, "
+                             f"so nothing says which trees it writes")
+        action, sharing = running[step]
+        outputs = action.get("outputs", [])
+        if sharing > 1:
+            paths = writes(step)
+            outputs = [glob for glob in outputs if any(may_meet(glob, p) for p in paths)]
+        for glob in outputs:
             if glob not in globs:
                 globs.append(glob)
     return globs
@@ -648,17 +696,42 @@ def self_test() -> int:
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         bx = root / "bx.toml"
-        bx.write_text('[actions.regen-a]\noutputs = ["x/**", "y/f.txt"]\n'
-                      '[actions.regen-b]\noutputs = ["x/**", "z/**"]\n'
-                      '[actions.regen-c]\nrun = "true"\n', encoding="utf-8")
+        bx.write_text(f'[actions.regen-a]\nrun = "{REGEN_SCRIPT} a"\n'
+                      'outputs = ["x/**", "y/f.txt"]\n'
+                      f'[actions.regen-b]\nrun = "{REGEN_SCRIPT} b"\n'
+                      'outputs = ["x/**", "z/**"]\n'
+                      f'[actions.regen-c]\nrun = "{REGEN_SCRIPT} c"\n'
+                      f'[actions.shared]\nrun = "{REGEN_SCRIPT} d e"\n'
+                      'outputs = ["d/*/gen/**", "d.rs", "e/gen/*"]\n'
+                      '[actions.missing]\nrun = "scripts/other.sh missing"\n'
+                      'outputs = ["w/**"]\n', encoding="utf-8")
+        written = {"d": ["d/one/gen", "d.rs"], "e": ["e/gen"]}.__getitem__
         check(regen_outputs(["step a", "step b"], bx) == ["x/**", "y/f.txt", "z/**"],
               "the outputs of two steps, each glob once, in order")
         check(regen_outputs(["step c"], bx) == [], "an action that writes nothing")
+        check(regen_outputs(["step d"], bx, written) == ["d/*/gen/**", "d.rs"]
+              and regen_outputs(["step e"], bx, written) == ["e/gen/*"]
+              and regen_outputs(["step d", "step e"], bx, written)
+              == ["d/*/gen/**", "d.rs", "e/gen/*"],
+              "of an action of several steps, a step's outputs are its own alone")
         try:
             regen_outputs(["step missing"], bx)
-            check(False, "a step with no action is refused")
+            check(False, "a step no action gives the regeneration script is refused")
         except SystemExit:
             check(True, "refused")
+
+        # Over the tree: each output of an action that runs steps is of exactly
+        # one of them, so no shard's sample misses a file or takes another's.
+        with open(REPO_ROOT / "bx.toml", "rb") as declared:
+            actions = tomllib.load(declared).get("actions", {})
+        for name, action in actions.items():
+            named = steps_of_run(action.get("run", ""))
+            if not named:
+                continue
+            parts = [regen_outputs([f"step {step}"]) for step in named]
+            check(all(parts) and sorted(g for part in parts for g in part)
+                  == sorted(action.get("outputs", [])),
+                  f"the outputs of [actions.{name}] are each of one of its steps {named}")
 
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from ctest_shards import verify  # noqa: E402  (the sibling helper)

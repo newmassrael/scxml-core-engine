@@ -969,36 +969,40 @@ run = "cargo build --bin sce-codegen --features cli -p sce-build && cmake -S . -
 [commands.verify]
 run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ctest --test-dir build --output-on-failure; c=$?; log=$(mktemp); node tests/w3c/standalone_http_server.js 0 >"$log" 2>&1 & srv=$!; port=; i=0; while [ -z "$port" ] && [ $i -lt 150 ] && kill -0 $srv 2>/dev/null; do sleep 0.2; port=$(sed -n "s/^\[READY\] port=\([0-9][0-9]*\)$/\1/p" "$log"); i=$((i+1)); done; if [ -z "$port" ]; then cat "$log" >&2; echo "verify: the W3C BasicHTTP echo server never reported [READY]; its log is above" >&2; kill $srv 2>/dev/null; rm -f "$log"; exit 1; fi; SCE_W3C_HTTP_PORT=$port cargo test --workspace --features cli --no-fail-fast; r=$?; kill $srv 2>/dev/null; rm -f "$log"; exit $(( c | r ))'
 
-# THE REGENERATION OF THE COMMITTED GENERATED TREES, AS ONE ACTION PER STEP (2026-11-07). A step
+# THE REGENERATION OF THE COMMITTED GENERATED TREES, AS ACTIONS THAT RUN ITS STEPS (2026-11-07). A step
 # writes into the tree; declared as an action it runs on a build machine and only the files it
 # rewrote come back. `scripts/regen_all_committed_trees.sh` is made of steps, listed once in
-# scripts/lib/sce_generated_tree.sh (`sce_regen_steps`), and each step is an action below,
-# `regen-<step>`, whose `run` is the script given that step. The script given no step runs them
-# all in order on one machine, which is how a person runs it and how `regen-reproduces` judges it.
-#
+# scripts/lib/sce_generated_tree.sh (`sce_regen_steps`), and each step is run by one action below,
+# whose `run` is the script given that action's steps: `regen-trees` runs the steps that have only the
+# generator in common ("THE STEPS THAT SHARE THE GENERATOR ARE ONE ACTION", below), and each other
+# step is an action of its own, `regen-<step>`. The script given no step runs them all in order on one
+# machine, which is how a person runs it and how `regen-reproduces` judges it.
 # REGENERATE EVERYTHING: `bx --actions`. It runs every action this file declares as the units of
 # one set, spread over the build machines, and writes their results only when every one of them is
-# good (bx RFC 0004, section 12). Every action here is a step of the regeneration but one, which is
-# what lets the bare `bx --actions` mean "regenerate everything". The one is `capture-cbor-pin` (at
-# the end of the file), which writes its pin once and checks it on every later run, so that running
-# it beside the steps checks that the regeneration moved no pinned CBOR byte; any other action that
-# is not a step would have to come with the list instead (`bx --actions -- regen-forge-goldens ...`).
-# One step alone: `bx --action regen-<step>`, e.g. `bx --action regen-embed-manifest` after a public
-# header edit. Measured for the single action this replaced: 341 s on a build machine with nothing
-# left to change, 956-1971 s with changes, against 40-60 min on this machine under load.
+# good (bx RFC 0004, section 12). Every action here runs steps of the regeneration or writes beside them
+# what the repository commits, which is what lets the bare `bx --actions` mean "regenerate
+# everything". `capture-cbor-pin` (at the end of the file) writes its pin once and checks it on every
+# later run, so that running it beside the steps checks that the regeneration moved no pinned CBOR
+# byte; an action that does neither would have to come with the list instead
+# (`bx --actions -- regen-forge-goldens ...`). One action alone: `bx --action regen-trees`, or
+# `bx --action regen-embed-manifest` after a public header edit. Measured when one action ran every
+# step: 341 s on a build machine with nothing left to change, 956-1971 s with changes, against
+# 40-60 min on this machine under load.
 #
 # NO `regen` ACTION GROUPS THE OTHERS, although bx has the form (`deps` and no `run`, RFC 0029
 # section 4.8). bx runs a group as ONE chain: every part after the one before, in one copy on one
 # machine, and the result of a chain is never kept (crates/bx-fleet/src/action.rs `spec`,
 # fanout_actions.rs `plan`). Declared, it would also make `bx --actions` run the group alone, since
-# every part is in its chain. A group would give back the one serial, uncached run this split ends.
+# every part is in its chain. `regen-trees` is no such group: it is one action whose run is the script
+# given several steps, so bx sees one command with one set of inputs and one of outputs.
 #
 # Until 2026-11-07 this was one action, the whole script, because bx refused an action reading what
 # another writes and had no way to order actions (RFC 0003 section 6). It has one now: an action
 # whose `inputs` can meet another's `outputs` runs after it, in the same chain (RFC 0029 section 4.8).
-# The steps below are kept apart instead, so that no action is in another's chain, since a chain
+# The actions below are kept apart instead, so that no action is in another's chain, since a chain
 # runs on one machine and is not cached. `a_regeneration_removes_what_it_no_longer_writes` holds the
-# inputs of each action to the outputs of every other.
+# inputs of each action to the outputs of every other, and those of an action of several steps to its
+# own. From 2026-11-07 to 2026-12-17 every step was an action of its own.
 #
 # WHAT IS ONE STEP, AND WHY. A step owns trees, and its parts are one step where a real
 # read-after-write or a shared tree joins them:
@@ -1017,7 +1021,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     are no step either: backends/go/tests/integration/generate.sh writes them before the tests
 #     that compile them run (`go generate ./integration`, docs/adr/0097, the amendment of
 #     2026-12-17).
-#   - regen-python-integration: declared trees that each write a directory into one tree
+#   - `python-integration`: declared trees that each write a directory into one tree
 #     (tools/codegen/trees/python-*.toml), the static datamodel's into static_datamodel/generated.
 #     The W3C Python tree is a directory of its own, and a step of its own.
 #   - The native-action and host-processor scripts each wrote the Rust, Go and Kotlin trees of one
@@ -1039,27 +1043,28 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     step declares as outputs only the generated parts of its trees (src/generated, src/integration,
 #     `test_*.rs`, `Test*.kt`, ...), never the files beside them: one output over a whole tree would
 #     put every other action in that step's chain.
-#   - The embed manifest reads sce/src, beside sce/src/mesh/generated (regen-mesh-cpp). Its inputs
+#   - The embed manifest reads sce/src, beside sce/src/mesh/generated (the step `mesh-cpp`). Its inputs
 #     name the source directories one by one, the mesh one left out, for that reason alone.
 #   - integration_resources was an output of the single action and is none now: the generator writes
 #     nothing beside a document it reads, and `regen-reproduces` fails on any untracked file a run leaves.
 #   - Every action that builds the generator compiles the Rust runtime, a dependency of sce-build, and
-#     with it backends/rust/runtime/generated, which regen-runtime-rust writes. Those bytes are a
+#     with it backends/rust/runtime/generated, which the step `runtime-rust` writes. Those bytes are a
 #     function of what each such action reads already (the standard library, sce-build, the
 #     templates), and no byte another step writes depends on them. So the inputs name the runtime's
 #     hand-written sources (backends/rust/runtime/src/**), kept apart from the generated directory for
-#     this reason, and leave that directory out: naming it would put every step in that action's chain.
+#     this reason, and leave that directory out: naming it would make `regen-trees` read what it writes
+#     and put every other action that builds the generator in its chain.
 #     The tree is the generator's bootstrap, committed (ADR 0097, amendment of 2026-11-17); a traced
 #     run reports the read, and that read is the bootstrap, not an input left out.
 #   - The forge goldens compile C11 drivers against the C runtime's public headers, beside which
-#     regen-runtime-c writes sce/generated, and link its POSIX clock, whose seam's header it writes
+#     `runtime-c` writes sce/generated, and link its POSIX clock, whose seam's header it writes
 #     in seams/generated. Their inputs name the hand-written headers (`sce/*.h`, `sce/test/**`),
 #     the hand-written files of seams/ and the runtime's other directories one by one, and leave
 #     those two directories out: their bytes are a function of what the action reads already (the
 #     standard library, sce-build, the templates), as the Rust runtime's generated directory is for
 #     every action that builds the generator.
 #   - The generator compiles in a hand-written file of the Python runtime (sce_runtime/policy.py),
-#     whose package also holds sce_runtime/generated, which regen-runtime-python writes. So the
+#     whose package also holds sce_runtime/generated, which `runtime-python` writes. So the
 #     inputs name the runtime's hand-written parts (its pyproject, the package's own modules and its
 #     two hand-written subpackages) and leave the generated subpackage out, as for the Rust runtime.
 #
@@ -1074,13 +1079,13 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # inputs of every action that builds or runs the generator to it
 # (`an-action-that-builds-the-generator-reads-what-it-compiles-in`): a block that misses a member
 # keys the action's cache on less than it reads, and the cache hands back a stale result. A traced
-# run of each action (`bx-fleet action learn regen-<step>`) has not yet checked them.
+# run of each action (`bx-fleet action learn <action>`) has not yet checked them.
 #
 # A REMOVAL is a change like a write. Each step sets aside the generated files of its own trees and
 # settles them when it ends (scripts/lib/sce_generated_tree.sh); the far side's git reports a file
 # the step no longer writes as deleted, and the bundle carries it with no content: applied here, the
 # file is deleted when it still holds what HEAD held. So every generated file of a step's trees has
-# to be inside that step's outputs, or the removal refuses the whole result;
+# to be inside the outputs of the action that runs the step, or the removal refuses the whole result;
 # `a_regeneration_removes_what_it_no_longer_writes` holds the two lists together.
 #
 # NOT CACHED YET (2026-12-17). A cached action runs isolated, in a copy that holds only its declared
@@ -1093,7 +1098,9 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # ADR 0237 D2 decides for the Bazel graph and bx is asked to carry until then. `cache = true` returns
 # with it. Everything else this note required is met by the installed bx: a traced run appends
 # detect_leaks=0 to ASAN_OPTIONS and LSAN_OPTIONS (bx RFC 0003 9a), and an action that reads what it
-# writes is keyed by its inputs before it runs (9d).
+# writes is keyed by its inputs before it runs (9d). Until then the generator is compiled once by
+# running the steps that need nothing else in one action ("THE STEPS THAT SHARE THE GENERATOR ARE ONE
+# ACTION"), and the artifact that brings the cache back is what splits them again.
 #
 # THE TEST TREES' OUTPUTS NAME THE GENERATED FILES ALONE. Restoring a cached result replaces
 # everything its output patterns cover and removes the files the run did not write, and the
@@ -1107,8 +1114,82 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # of their own, backends/python/tests/integration/static_datamodel/generated, beside the tests that
 # import them. `a_regeneration_removes_what_it_no_longer_writes` holds that no file a cached
 # action's outputs cover is one its generator did not write.
-[actions.regen-runtime-rust]
-run = 'scripts/regen_all_committed_trees.sh runtime-rust'
+#
+# THE STEPS THAT SHARE THE GENERATOR ARE ONE ACTION (2026-12-17; docs/adr/0097, the amendment "the
+# landing queue compiles the generator once"). The work of each step named in this run is "have the
+# generator, then write a tree with it", and the generator is the one prerequisite they have in
+# common. bx cannot hand what one action of a set built to another: each action starts from the slot it
+# lands in, and where that slot holds no generator it compiles one. Measured on landing item 920, when
+# each step was an action: the derive took 4319 s of wall time for 2676 s of work over 16 actions, ten
+# of which compiled the same sce-codegen in 2m49s to 3m59s, about 31 minutes in all, while where the
+# generator was built already such an action took 4.7 to 16 s. Nearly every landing that calls one of
+# them calls them all, since each reads the generator's sources, the templates and the standard
+# library, so one action runs no more than they did; the landing that changes one step's own document
+# alone (sce-specs/machines) runs the others' seconds beside the one compile it waited for already.
+#
+# THE LIST OF THE STEPS IS THE RUN LINE, and there is no other: the tests and the planner of
+# `regen-reproduces` read it there. The inputs are the generator's block and what each step reads
+# beside it, the outputs what each step writes, in the order of the steps, each under the step's name.
+# A step that leaves the repository (docs/adr/0097) takes its word out of the run and its lines out of
+# the two lists. `a_regeneration_removes_what_it_no_longer_writes` holds this action to what the
+# separate ones were held to: every file of a step's trees is an output, every output is one step's,
+# no step writes what another reads or writes.
+#
+# `runtime-rust` RUNS LAST. It writes the tree the generator is compiled from, so after it the binary
+# the other steps ran is one of other sources: a step after it would compile the generator a second
+# time whenever the tree moved. Last, every step runs on the generator the checkout came with, as each
+# did in an action of its own, and no byte another step writes depends on that tree ("WHAT LOOKS LIKE
+# A READ-AFTER-WRITE AND IS NOT ONE", above).
+#
+# WHAT STAYS APART, AND WHY. `regen-embed-manifest` runs the generator too, and is the one action of
+# the derive that compiles it a second time (the reason is at its table and in DERIVE_APART of
+# tools/git-hooks/gate_registry.py, whose self-test refuses a third). `regen-mesh-https-corpora`
+# reads the trees two of these steps write, so it is ordered after this action and compiles no
+# generator. The steps whose trees git ignores and the forge goldens are derived by no landing.
+#
+# ONE STEP'S NAME IS ALSO A GATE'S. `formal-models` in the run makes the tools whose `needed_by` names
+# that gate this action's requirements (Apalache, the JDK, TLC, Storm, cosign), as it did of
+# `regen-formal-models`: it is placed where the derive as a whole had to be placed before.
+#
+# THEY SPLIT AGAIN when the generator can be handed to each: when bx runs a product action (its
+# RFC 0105) inside a set of actions, or when docs/adr/0237 makes the generator a Bazel target. The
+# split is of this table alone, since the script keeps the steps apart.
+#
+# What each step writes, where that is not said by its name:
+#   - `runtime-c`: the C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), under the
+#     runtime's public include directory, and the headers of the standard seams its proved bodies
+#     implement, under backends/c/runtime/seams/generated (docs/adr/0170, the amendment of order step
+#     4). `regen-forge-goldens` and `capture-cbor-pin` read the C runtime and name its hand-written
+#     headers (`sce/*.h`, `sce/test/**`) rather than `backends/c/**`, so that they read none of this
+#     output (ADR 0097, amendment of 2026-11-17, "The C11 engine's tree").
+#   - `link-runtime`: the Link runtime's transmit seam tree (tools/codegen/trees/link-runtime.toml),
+#     under the crate's `src`. The only other action that compiles the crate, capture-cbor-pin, names
+#     its hand-written sources (`src/*.rs`) rather than the whole crate.
+#   - `seam-conformance`: the tree of the seam a statechart calls and of a pure seam
+#     (tools/codegen/trees/seam-conformance.toml), under the crate's `src`, beside the bodies `formal
+#     seams` proves against them, and the C11 header of the seam whose state holds a text, under the
+#     crate's `c11` beside its C11 body. Its seam documents are the crate's own (`documents`).
+#   - `formal-models`: the models of three W3C documents and of a chart that calls a seam over
+#     Appendix D (docs/adr/0115, D7; docs/adr/0170, the amendment in order step 8), each its module,
+#     its flat module and the assumptions module the flat module extends (docs/adr/0156, D4), and
+#     each W3C document's timed module (D15), which the step writes beside the modules of
+#     docs/formal written by hand, the JANI model of one of them (docs/adr/0119, D2), the model of
+#     the document whose runs are judged as seen from outside (docs/adr/0190, D9), the models of the
+#     three charts whose steps enter no active state (docs/adr/0191, D5), and the models of the
+#     `sce-static` fixtures whose lanes' runs are judged with their data (docs/adr/0156, D17), the
+#     model and the timed module of the document that reads the turn's instant, each written with
+#     its exploration (docs/adr/0172, D6), the models of the two fixtures that hold a view with a
+#     viewer and the self-composition of each (docs/adr/0151, D7 and D10), and the contract module
+#     of the seam `link_tx` and the configuration of its run (docs/adr/0170, D4), read from
+#     stdlib/**: its outputs name the files, and its inputs the generator's block, whose
+#     sce-build/** holds the chart and its seam (sce-build/tests/fixtures/formal_seam_call) and the
+#     fixtures (sce-build/tests/fixtures/static_datamodel,
+#     sce-build/tests/fixtures/formal_properties), the documents' directories of resources/ and
+#     docs/formal/documents. Each module the step writes names in its head the digest of the modules
+#     of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
+#     written by hand and compiled into the generator, are in the generator's block of every action.
+[actions.regen-trees]
+run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-rust mesh-cpp mesh-kotlin mesh-swift mesh-swift-wss specs formal-models runtime-rust'
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1205,732 +1286,116 @@ inputs = [
     "tests/mesh/**",
     "scripts/lib/**",
     "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/rust/runtime/generated/**"]
-
-[actions.regen-runtime-kotlin]
-run = 'scripts/regen_all_committed_trees.sh runtime-kotlin'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/kotlin/runtime/src/commonMain/kotlin/generated/**"]
-
-[actions.regen-runtime-go]
-run = 'scripts/regen_all_committed_trees.sh runtime-go'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/go/runtime/generated/**"]
-
-[actions.regen-runtime-python]
-run = 'scripts/regen_all_committed_trees.sh runtime-python'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/python/runtime/sce_runtime/generated/**"]
-
-[actions.regen-runtime-swift]
-run = 'scripts/regen_all_committed_trees.sh runtime-swift'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/swift/runtime/Sources/SceRuntime/Generated/**"]
-
-# The C11 runtime's engine tree (tools/codegen/trees/runtime-c.toml), written under the runtime's
-# public include directory, and the headers of the standard seams its proved bodies implement,
-# written under backends/c/runtime/seams/generated (docs/adr/0170, the amendment of order step 4).
-# The only other action that reads the C runtime, regen-forge-goldens, names its hand-written
-# headers (`sce/*.h`, `sce/test/**`) and directories rather than `backends/c/**`, so that it
-# reads none of this output (ADR 0097, amendment of 2026-11-17, "The C11 engine's tree").
-[actions.regen-runtime-c]
-run = 'scripts/regen_all_committed_trees.sh runtime-c'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/c/runtime/include/sce/generated/**", "backends/c/runtime/seams/generated/**"]
-
-# The Link runtime's transmit seam tree (tools/codegen/trees/link-runtime.toml), written under the
-# crate's `src`. The only other action that compiles the crate, capture-cbor-pin, names its
-# hand-written sources (`src/*.rs`) rather than the whole crate, so that it reads none of this
-# output; the tree is a function of the generator's block, which that action reads already.
-[actions.regen-link-runtime]
-run = 'scripts/regen_all_committed_trees.sh link-runtime'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-]
-outputs = ["backends/rust/link-runtime/src/generated/**"]
-
-# The tree of the seam a statechart calls and of a pure seam (tools/codegen/trees/seam-conformance.toml),
-# written under the crate's `src`, beside the bodies `formal seams` proves against them, and the C11
-# header of the seam whose state holds a text, written under the crate's `c11` beside its C11 body.
-# Its seam documents are the crate's own (`documents`), which no other action reads.
-[actions.regen-seam-conformance]
-run = 'scripts/regen_all_committed_trees.sh seam-conformance'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
+    # seam-conformance
     "backends/rust/seam-conformance/documents/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
+    # mesh-rust
+    "backends/rust/mesh/generate.sh",
+    # mesh-cpp
+    "sce/src/mesh/generate_envelope.sh",
+    # mesh-kotlin
+    "backends/kotlin/mesh/generate.sh",
+    # mesh-swift
+    "backends/swift/mesh/generate.sh",
+    # mesh-swift-wss
+    "backends/swift/mesh-wss/generate.sh",
+    # specs
+    "sce-specs/machines/**",
+    # formal-models
+    "resources/388/**",
+    "resources/570/**",
+    "resources/403/**",
+    "docs/formal/documents/**",
 ]
 outputs = [
+    # runtime-kotlin
+    "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
+    # runtime-go
+    "backends/go/runtime/generated/**",
+    # runtime-python
+    "backends/python/runtime/sce_runtime/generated/**",
+    # runtime-swift
+    "backends/swift/runtime/Sources/SceRuntime/Generated/**",
+    # runtime-c
+    "backends/c/runtime/include/sce/generated/**",
+    "backends/c/runtime/seams/generated/**",
+    # link-runtime
+    "backends/rust/link-runtime/src/generated/**",
+    # seam-conformance
     "backends/rust/seam-conformance/src/generated/**",
     "backends/rust/seam-conformance/c11/generated/**",
+    # mesh-rust
+    "backends/rust/mesh/src/generated/*",
+    "backends/rust/mesh/src/generated.rs",
+    # The standard GCRA the https server's edge limits run (docs/adr/0109 D2), generated
+    # from `stdlib/rate` into a tree of its own beside the Mesh documents' tree.
+    "backends/rust/mesh/src/generated_rate/*",
+    "backends/rust/mesh/src/generated_rate.rs",
+    "backends/rust/mesh/examples/generated/*",
+    # mesh-cpp
+    "sce/src/mesh/generated/**",
+    # mesh-kotlin
+    "backends/kotlin/mesh/src/commonMain/kotlin/generated/**",
+    "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/**",
+    # mesh-swift
+    "backends/swift/mesh/Sources/SceMesh/Generated/*",
+    # mesh-swift-wss
+    "backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/*",
+    # specs
+    "sce-specs/src/*/generated/**",
+    # formal-models
+    "docs/formal/W3CTest388.tla",
+    "docs/formal/W3CTest388Flat.tla",
+    "docs/formal/W3CTest388Timed.tla",
+    "docs/formal/W3CTest388Assumptions.tla",
+    "docs/formal/W3CTest570.tla",
+    "docs/formal/W3CTest570Flat.tla",
+    "docs/formal/W3CTest570Timed.tla",
+    "docs/formal/W3CTest570Assumptions.tla",
+    "docs/formal/W3CTest403c.tla",
+    "docs/formal/W3CTest403c.jani",
+    "docs/formal/W3CTest403cFlat.tla",
+    "docs/formal/W3CTest403cTimed.tla",
+    "docs/formal/W3CTest403cAssumptions.tla",
+    "docs/formal/ObservedCalls.tla",
+    "docs/formal/ObservedCallsFlat.tla",
+    "docs/formal/ObservedCallsAssumptions.tla",
+    "docs/formal/SingleRegionDeepHistory.tla",
+    "docs/formal/SingleRegionDeepHistoryFlat.tla",
+    "docs/formal/SingleRegionDeepHistoryAssumptions.tla",
+    "docs/formal/HistoryBelowDomain.tla",
+    "docs/formal/HistoryBelowDomainFlat.tla",
+    "docs/formal/HistoryBelowDomainAssumptions.tla",
+    "docs/formal/HistoryChainBelowDomain.tla",
+    "docs/formal/HistoryChainBelowDomainFlat.tla",
+    "docs/formal/HistoryChainBelowDomainAssumptions.tla",
+    "docs/formal/Door.tla",
+    "docs/formal/DoorFlat.tla",
+    "docs/formal/DoorAssumptions.tla",
+    "docs/formal/AlarmClock.tla",
+    "docs/formal/AlarmClockFlat.tla",
+    "docs/formal/AlarmClockTimed.tla",
+    "docs/formal/AlarmClockAssumptions.tla",
+    "docs/formal/StaticOverflow.tla",
+    "docs/formal/StaticOverflowFlat.tla",
+    "docs/formal/StaticOverflowAssumptions.tla",
+    "docs/formal/StaticWrappingCounter.tla",
+    "docs/formal/StaticWrappingCounterFlat.tla",
+    "docs/formal/StaticWrappingCounterAssumptions.tla",
+    "docs/formal/StaticHostCall.tla",
+    "docs/formal/StaticHostCallFlat.tla",
+    "docs/formal/StaticHostCallAssumptions.tla",
+    "docs/formal/ViewDesk.tla",
+    "docs/formal/ViewDeskFlat.tla",
+    "docs/formal/ViewDeskAssumptions.tla",
+    "docs/formal/ViewDeskSelfComposed.tla",
+    "docs/formal/ViewLeak.tla",
+    "docs/formal/ViewLeakFlat.tla",
+    "docs/formal/ViewLeakAssumptions.tla",
+    "docs/formal/ViewLeakSelfComposed.tla",
+    "docs/formal/LinkTx.tla",
+    "docs/formal/LinkTx.cfg",
+    # runtime-rust
+    "backends/rust/runtime/generated/**",
 ]
 
 [actions.regen-go-w3c]
@@ -2248,629 +1713,6 @@ outputs = [
     "backends/python/tests/integration/static_datamodel/generated/*.py",
 ]
 
-[actions.regen-mesh-rust]
-run = 'scripts/regen_all_committed_trees.sh mesh-rust'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "backends/rust/mesh/generate.sh",
-]
-outputs = [
-    "backends/rust/mesh/src/generated/*",
-    "backends/rust/mesh/src/generated.rs",
-    # The standard GCRA the https server's edge limits run (docs/adr/0109 D2), generated
-    # from `stdlib/rate` into a tree of its own beside the Mesh documents' tree.
-    "backends/rust/mesh/src/generated_rate/*",
-    "backends/rust/mesh/src/generated_rate.rs",
-    "backends/rust/mesh/examples/generated/*",
-]
-
-[actions.regen-mesh-cpp]
-run = 'scripts/regen_all_committed_trees.sh mesh-cpp'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "sce/src/mesh/generate_envelope.sh",
-]
-outputs = ["sce/src/mesh/generated/**"]
-
-[actions.regen-mesh-kotlin]
-run = 'scripts/regen_all_committed_trees.sh mesh-kotlin'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "backends/kotlin/mesh/generate.sh",
-]
-outputs = [
-    "backends/kotlin/mesh/src/commonMain/kotlin/generated/**",
-    "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/**",
-]
-
-[actions.regen-mesh-swift]
-run = 'scripts/regen_all_committed_trees.sh mesh-swift'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "backends/swift/mesh/generate.sh",
-]
-outputs = ["backends/swift/mesh/Sources/SceMesh/Generated/*"]
-
-[actions.regen-mesh-swift-wss]
-run = 'scripts/regen_all_committed_trees.sh mesh-swift-wss'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "backends/swift/mesh-wss/generate.sh",
-]
-outputs = ["backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/*"]
-
-[actions.regen-specs]
-run = 'scripts/regen_all_committed_trees.sh specs'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "sce-specs/machines/**",
-]
-outputs = ["sce-specs/src/*/generated/**"]
-
 [actions.regen-forge-goldens]
 run = 'scripts/regen_all_committed_trees.sh forge-goldens'
 inputs = [
@@ -2999,6 +1841,14 @@ outputs = ["tests/forge/expected/*"]
 # packages the public headers and has clang++-19 read them, and the emitter refuses without it
 # rather than skip. The committed manifest is read too, to keep its bytes where only its label
 # fields would change.
+#
+# IT IS NOT A STEP OF `regen-trees`, though it runs the generator. It reads the C++ sources and headers
+# no other step reads (sce/src, cmake, third_party), so joined, an edit of one .cpp would run every
+# step of that action. It reads one file it writes (embed/MANIFEST.json), which no step of that action
+# may. And it is the long one of them, clang over every public header (122 s without the generator,
+# scripts/lib/workspace_shards.py), where `regen-mesh-https-corpora` waits for `regen-trees`: apart, it
+# runs beside them on another machine. The price is one more compile of the generator, stated in
+# DERIVE_APART of tools/git-hooks/gate_registry.py.
 [actions.regen-embed-manifest]
 run = 'scripts/regen_all_committed_trees.sh embed-manifest'
 inputs = [
@@ -3125,183 +1975,6 @@ outputs = [
     "embed/MANIFEST.inputs",
 ]
 
-# The models of three W3C documents and of a chart that calls a seam over Appendix D (docs/adr/0115,
-# D7; docs/adr/0170, the amendment in order step 8), each its module, its flat module and the
-# assumptions module the flat module extends (docs/adr/0156, D4), and each W3C document's timed
-# module (D15), which the step writes beside the modules of docs/formal written by hand, the JANI
-# model of one of them (docs/adr/0119, D2), the model of the document whose runs are judged as
-# seen from outside (docs/adr/0190, D9), the models of the three charts whose steps enter no
-# active state (docs/adr/0191, D5), and the models of the `sce-static` fixtures whose lanes' runs
-# are judged with their data (docs/adr/0156, D17), the model and the timed module of the document
-# that reads the turn's instant, each written with its exploration (docs/adr/0172, D6), the
-# models of the two fixtures that hold a view with a viewer and the self-composition of each
-# (docs/adr/0151, D7 and D10), and the
-# contract module of the seam `link_tx` and the configuration of its run (docs/adr/0170, D4),
-# read from stdlib/**: its outputs name the
-# files, and its inputs the generator's block, whose sce-build/** holds the chart and its seam
-# (sce-build/tests/fixtures/formal_seam_call) and the fixtures
-# (sce-build/tests/fixtures/static_datamodel, sce-build/tests/fixtures/formal_properties), the
-# documents' directories of resources/ and
-# docs/formal/documents. Each module the step writes names in its head the digest of the modules
-# of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
-# written by hand and compiled into the generator, are in the generator's block of every action.
-[actions.regen-formal-models]
-run = 'scripts/regen_all_committed_trees.sh formal-models'
-inputs = [
-    ".cargo/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "backends/rust/*/Cargo.toml",
-    "sce-build-wasm/Cargo.toml",
-    "sce-revision/Cargo.toml",
-    "sce-specs/Cargo.toml",
-    "sce-ttcn3-validator/Cargo.toml",
-    "sce-build/**",
-    "tools/codegen/**",
-    "stdlib/**",
-    "schemas/**",
-    "apis/**",
-    "kind-examples/**",
-    "docs/SCE_ACCEPTED_SUBSET.md",
-    "SCE_ERROR_CONTRACT.md",
-    "SCE_MESH.md",
-    "docs/formal/AppendixD.tla",
-    "docs/formal/AppendixDTimed.tla",
-    "docs/formal/AtMostOnceService.tla",
-    "docs/formal/CausalGroup.tla",
-    "docs/formal/CausalLayer.cfg",
-    "docs/formal/CausalLayer.tla",
-    "docs/formal/CausalLayer_live.cfg",
-    "docs/formal/Checked.tla",
-    "docs/formal/CheckpointService.tla",
-    "docs/formal/CheckpointWrite.cfg",
-    "docs/formal/CheckpointWrite.tla",
-    "docs/formal/CheckpointWrite_live.cfg",
-    "docs/formal/CheckpointWrite_two_requests.cfg",
-    "docs/formal/Clock.tla",
-    "docs/formal/DocumentTables.tla",
-    "docs/formal/DurableReceipt.cfg",
-    "docs/formal/DurableReceipt.tla",
-    "docs/formal/DurableReceipt_live.cfg",
-    "docs/formal/DurableReceipt_window.cfg",
-    "docs/formal/Effects.tla",
-    "docs/formal/EventJournal.tla",
-    "docs/formal/JournalService.tla",
-    "docs/formal/LinkChannel.tla",
-    "docs/formal/Map.tla",
-    "docs/formal/OpenInstances.tla",
-    "docs/formal/OrderService.tla",
-    "docs/formal/OrderingBuffer.cfg",
-    "docs/formal/OrderingBuffer.tla",
-    "docs/formal/OrderingBuffer_durable.cfg",
-    "docs/formal/OrderingBuffer_live.cfg",
-    "docs/formal/OrderingBuffer_live_durable.cfg",
-    "docs/formal/ReceiptService.tla",
-    "docs/formal/Values.tla",
-    "docs/formal/View.tla",
-    "sce/include/*.h",
-    "sce/include/actions/**",
-    "sce/include/backends/**",
-    "sce/include/common/**",
-    "sce/include/core/**",
-    "sce/include/dispatchers/**",
-    "sce/include/events/**",
-    "sce/include/factory/**",
-    "sce/include/host/**",
-    "sce/include/mesh/**",
-    "sce/include/model/**",
-    "sce/include/parsing/**",
-    "sce/include/runtime/**",
-    "sce/include/saved/**",
-    "sce/include/scripting/**",
-    "sce/include/static/**",
-    "sce/include/test/**",
-    "sce/include/wrappers/**",
-    "sce/src/parsing/scxml_content_model.json",
-    "backends/c/forge-runtime/include/**",
-    "backends/rust/runtime/src/**",
-    "backends/rust/portable-bytes/src/**",
-    "backends/rust/decimal/src/**",
-    "backends/rust/regexp/src/**",
-    "backends/rust/json-text/src/**",
-    "backends/rust/contract-observer/src/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
-    "backends/python/runtime/pyproject.toml",
-    "backends/python/runtime/sce_runtime/*.py",
-    "backends/python/runtime/sce_runtime/scripting/**",
-    "backends/python/runtime/sce_runtime/testprofile/**",
-    "backends/rust/tests/src/harness.rs",
-    "backends/go/tests/harness/**",
-    "backends/go/tests/go.sum",
-    "backends/python/tests/conftest.py",
-    "backends/kotlin/test-harness/src/main/**",
-    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-    "tests/fixtures/**",
-    "tests/forge/resources/**",
-    "tests/mesh/**",
-    "scripts/lib/**",
-    "scripts/regen_all_committed_trees.sh",
-    "resources/388/**",
-    "resources/570/**",
-    "resources/403/**",
-    "docs/formal/documents/**",
-]
-outputs = [
-    "docs/formal/W3CTest388.tla",
-    "docs/formal/W3CTest388Flat.tla",
-    "docs/formal/W3CTest388Timed.tla",
-    "docs/formal/W3CTest388Assumptions.tla",
-    "docs/formal/W3CTest570.tla",
-    "docs/formal/W3CTest570Flat.tla",
-    "docs/formal/W3CTest570Timed.tla",
-    "docs/formal/W3CTest570Assumptions.tla",
-    "docs/formal/W3CTest403c.tla",
-    "docs/formal/W3CTest403c.jani",
-    "docs/formal/W3CTest403cFlat.tla",
-    "docs/formal/W3CTest403cTimed.tla",
-    "docs/formal/W3CTest403cAssumptions.tla",
-    "docs/formal/ObservedCalls.tla",
-    "docs/formal/ObservedCallsFlat.tla",
-    "docs/formal/ObservedCallsAssumptions.tla",
-    "docs/formal/SingleRegionDeepHistory.tla",
-    "docs/formal/SingleRegionDeepHistoryFlat.tla",
-    "docs/formal/SingleRegionDeepHistoryAssumptions.tla",
-    "docs/formal/HistoryBelowDomain.tla",
-    "docs/formal/HistoryBelowDomainFlat.tla",
-    "docs/formal/HistoryBelowDomainAssumptions.tla",
-    "docs/formal/HistoryChainBelowDomain.tla",
-    "docs/formal/HistoryChainBelowDomainFlat.tla",
-    "docs/formal/HistoryChainBelowDomainAssumptions.tla",
-    "docs/formal/Door.tla",
-    "docs/formal/DoorFlat.tla",
-    "docs/formal/DoorAssumptions.tla",
-    "docs/formal/AlarmClock.tla",
-    "docs/formal/AlarmClockFlat.tla",
-    "docs/formal/AlarmClockTimed.tla",
-    "docs/formal/AlarmClockAssumptions.tla",
-    "docs/formal/StaticOverflow.tla",
-    "docs/formal/StaticOverflowFlat.tla",
-    "docs/formal/StaticOverflowAssumptions.tla",
-    "docs/formal/StaticWrappingCounter.tla",
-    "docs/formal/StaticWrappingCounterFlat.tla",
-    "docs/formal/StaticWrappingCounterAssumptions.tla",
-    "docs/formal/StaticHostCall.tla",
-    "docs/formal/StaticHostCallFlat.tla",
-    "docs/formal/StaticHostCallAssumptions.tla",
-    "docs/formal/ViewDesk.tla",
-    "docs/formal/ViewDeskFlat.tla",
-    "docs/formal/ViewDeskAssumptions.tla",
-    "docs/formal/ViewDeskSelfComposed.tla",
-    "docs/formal/ViewLeak.tla",
-    "docs/formal/ViewLeakFlat.tla",
-    "docs/formal/ViewLeakAssumptions.tla",
-    "docs/formal/ViewLeakSelfComposed.tla",
-    "docs/formal/LinkTx.tla",
-    "docs/formal/LinkTx.cfg",
-]
-
 # THE CBOR PIN (docs/adr/0101, Landing order step 0 and section 8.3), the one action that is no step
 # of the regeneration. It captures what the CBOR encode of each of the seven backends writes for the
 # values tests/forge/cbor_pin/cases.json states, and writes tests/forge/cbor_pin/captured.json; a
@@ -3315,8 +1988,8 @@ outputs = [
 # Its inputs are the generator's block, as every action's that runs the generator, and what the seven
 # drivers build against: the Rust conformance crate and the forge runtime of each backend, the Gradle
 # build that compiles the Kotlin driver, the hand-written C runtime headers (not sce/generated, which
-# regen-runtime-c writes), the Link runtime's hand-written sources (not src/generated, which
-# regen-link-runtime writes), the pin's own files and the documents it pins, which the generator's block
+# the step `runtime-c` writes), the Link runtime's hand-written sources (not src/generated, which the
+# step `link-runtime` writes), the pin's own files and the documents it pins, which the generator's block
 # and tests/forge/conformance/** already name. Nothing a regen action writes is read or written here,
 # so it chains no step (`no_regen_action_reads_or_writes_what_another_writes`). captured.json is read
 # as well as written: the hold reads it.
@@ -3430,7 +2103,7 @@ inputs = [
     "backends/python/forge-runtime/**",
     "backends/rust/forge-runtime/**",
     "backends/rust/forge-conformance/**",
-    # The crate's hand-written sources, not `src/generated`, which regen-link-runtime writes.
+    # The crate's hand-written sources, not `src/generated`, which `link-runtime` writes.
     "backends/rust/link-runtime/src/*.rs",
     "backends/rust/portable-bytes/**",
     "backends/rust/decimal/**",
@@ -3538,10 +2211,17 @@ cache = true
 # of 2026-12-17). They stay declared for a refresh of a checkout's own copies.
 # A branch is submitted with its authored change alone; nobody regenerates
 # before landing, and a generated file is never a conflict between two items,
-# since the integrator writes it again on the candidate. A generator change still
-# reaches nearly every action, since each reads sce-build/**; `cache = true` per
-# action, once `bx-fleet action learn` agrees with its inputs, is what makes an
-# untouched action free.
+# since the integrator writes it again on the candidate. A generator change
+# reaches `regen-trees` and `regen-embed-manifest`, since both read
+# sce-build/**; `cache = true` per action, once the generator is an artifact
+# ("NOT CACHED YET" above), is what makes an untouched action free.
+#
+# THE GENERATOR IS COMPILED ONCE FOR THE TREES (2026-12-17, docs/adr/0097, the
+# amendment of that day). An action named here that runs the generator compiles
+# it in whatever slot it lands in, so the steps that need nothing else are the
+# one action `regen-trees`, and the registry's self-test refuses a second such
+# action here unless DERIVE_APART of tools/git-hooks/gate_registry.py says why
+# it stays apart (`the-derive-compiles-the-generator-once`).
 #
 # `order = "conflicts"` (bx RFC 0083, ADR 0120 Landing step 6): an item waits
 # only for the items whose paths or reusable check units it shares, so a short
@@ -3552,22 +2232,8 @@ cache = true
 order = "conflicts"
 reach = ["prepush"]
 derive = [
-    "regen-runtime-rust",
-    "regen-runtime-kotlin",
-    "regen-runtime-go",
-    "regen-runtime-python",
-    "regen-runtime-swift",
-    "regen-runtime-c",
-    "regen-link-runtime",
-    "regen-seam-conformance",
-    "regen-mesh-rust",
-    "regen-mesh-cpp",
-    "regen-mesh-kotlin",
-    "regen-mesh-swift",
-    "regen-mesh-swift-wss",
-    "regen-specs",
+    "regen-trees",
     "regen-embed-manifest",
-    "regen-formal-models",
     "conformance-cases",
     "regen-mesh-https-corpora",
 ]
@@ -3581,13 +2247,13 @@ derive_message = """chore: Regenerate the committed trees from their inputs
 # link libsodium through sce-rust-crypto, so they are run where a build machine has it and the two
 # files come back to the tree as this action's outputs.
 #
-# The tests compile the whole mesh crate and the runtime, so the action reads the trees
-# regen-mesh-rust and regen-runtime-rust write: it is no step of the regeneration but an action
-# beside them, ordered after both (bx RFC 0029, section 4.8), so its corpora are those of the
-# regenerated code.
+# The tests compile the whole mesh crate and the runtime, so the action reads the trees the steps
+# `mesh-rust` and `runtime-rust` write: it is no step of the regeneration but an action beside them,
+# ordered after `regen-trees`, which runs both (bx RFC 0029, section 4.8), so its corpora are those of
+# the regenerated code. It stays apart from it: joined, the action would read what it writes.
 [actions.regen-mesh-https-corpora]
 run = 'env UPDATE_GOLDEN=1 cargo test -p sce-rust-mesh --features https --lib -- https::client_core::tests::the_trace_corpus_is_what_these_tests_drive_the_core_through https::fresh_step_corpus'
-deps = ["regen-mesh-rust", "regen-runtime-rust"]
+deps = ["regen-trees"]
 inputs = [
     ".cargo/**",
     "Cargo.toml",

@@ -56,8 +56,10 @@ git worktree add --detach --quiet "$WT" HEAD \
 # of some steps alone reproduces their trees as the whole run does.
 # scripts/lib/workspace_shards.py reads the steps from the one list that names
 # them and spreads them; it plans from the worktree, so the steps are HEAD's,
-# and writes the whole plan beside this shard's part, with the outputs each of
-# its steps declares (`[actions.regen-<step>]` in bx.toml). The lane's last job
+# and writes the whole plan beside this shard's part, with what each of its
+# steps writes: the outputs the action that runs the step declares in bx.toml,
+# and of an action of several steps (`regen-trees`) the step's own alone, since
+# another shard may run the rest of them. The lane's last job
 # holds the plans of all the shards to one digest and every shard to a report
 # that its steps ran (`ctest_shards.py verify`), which is what makes the
 # shards' union every tree this gate checks. Unset, the gate runs every step,
@@ -130,7 +132,7 @@ MINIMUM=800
 if (( ${#GENERATED[@]} < MINIMUM )); then
     sce_gate_fail "only ${#GENERATED[@]} generated file(s) found, under the ${MINIMUM} floor — the scan is broken, not the tree"
 fi
-# A shard samples only what its own steps write, by the outputs each declares:
+# A shard samples only what its own steps write, by the outputs declared for each:
 # a file another shard's step writes would stay removed here, and read as a
 # file the procedure no longer produces.
 CANDIDATES=()

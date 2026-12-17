@@ -39,7 +39,7 @@
 # operations answer; its body is src/tx_slot_bodies.rs.
 #
 # The tree is committed and written by the regeneration step
-# `seam-conformance` (`[actions.regen-seam-conformance]` in bx.toml). No
+# `seam-conformance` (`[actions.regen-trees]` in bx.toml). No
 # generator is compiled from it, so it is set aside and settled as every other
 # tree is.
 

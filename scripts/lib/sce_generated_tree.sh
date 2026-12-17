@@ -129,15 +129,19 @@ sce_generated_tree_clear() {
 # The steps of `regen_all_committed_trees.sh`, one per line, in the order a run
 # of every step takes them. A step owns its trees: no other step writes into
 # them or reads what it writes there, so a step can run on its own, on any
-# machine, and the steps can run at once. Each is a bx action of its own,
-# `[actions.regen-<step>]` in bx.toml, whose `run` is the script given that
-# step (`a_regeneration_removes_what_it_no_longer_writes` holds the two lists
-# to each other).
+# machine, and the steps can run at once. Each is run by one bx action of
+# bx.toml, whose `run` is the script given that action's steps: `regen-trees`
+# for the steps that have only the generator in common, `regen-<step>` for each
+# other (`a_regeneration_removes_what_it_no_longer_writes` holds the two lists
+# to each other). Which steps share an action is said by its `run` alone.
 #
 # `runtime-rust` comes first. Its tree is the one the generator is compiled
 # from (the Rust runtime is a dependency of sce-build), so a step after it that
 # builds the generator, or a run that began by deleting a sample of generated
-# files (`regen-reproduces`), needs it written before anything compiles.
+# files (`regen-reproduces`), needs it written before anything compiles. A step
+# that uses the generator after it resolves the generator again
+# (`step_runtime_rust`), and the action `regen-trees` names it last instead, so
+# that no step of a landing is ever after it.
 #
 # The other runtimes' engine trees (`runtime-kotlin`, `runtime-go`,
 # `runtime-python`, `runtime-swift`, `runtime-c`) follow it. Nothing the
@@ -211,7 +215,7 @@ sce_regen_steps() {
 # tree's files to an action's outputs).
 #
 # The settle is per step for the same reason the trees are: each step's trees
-# are declared outputs of that step's own bx action, which is what lets a
+# are declared outputs of the bx action that runs it, which is what lets a
 # removal made on a build machine come back to the tree that asked for it. A
 # removal judged after another step had run would be a change the action that
 # made it does not declare (`a_regeneration_removes_what_it_no_longer_writes`
@@ -290,6 +294,40 @@ sce_generated_trees() {
             return 1
             ;;
     esac
+}
+
+# What STEP writes, relative to the repository root, one path per line: the
+# trees it sets aside, and what it writes outside them -- the generator's own
+# tree, the module lists beside the Mesh trees, and the files of the steps
+# that own no tree. A bx action of several steps declares their outputs as one
+# list, so this is what says which of them each step writes: a shard of
+# `regen-reproduces` that runs some of an action's steps may take from the tree
+# only what those put back (scripts/lib/workspace_shards.py, `regen_outputs`).
+# `a_regeneration_removes_what_it_no_longer_writes` holds each output of an
+# action to exactly one of its steps by this list.
+sce_regen_step_writes() {
+    case "$1" in
+        runtime-rust)
+            printf '%s\n' backends/rust/runtime/generated
+            ;;
+        mesh-rust)
+            printf '%s\n' backends/rust/mesh/src/generated.rs \
+                backends/rust/mesh/src/generated_rate.rs
+            ;;
+        python-integration)
+            printf '%s\n' backends/python/tests/integration
+            ;;
+        forge-goldens)
+            printf '%s\n' tests/forge/expected
+            ;;
+        embed-manifest)
+            printf '%s\n' embed/MANIFEST.json embed/MANIFEST.inputs
+            ;;
+        formal-models)
+            printf '%s\n' docs/formal
+            ;;
+    esac
+    sce_generated_trees "$1"
 }
 
 # Where `sce_generated_tree_stash` set the files aside, and the trees it took

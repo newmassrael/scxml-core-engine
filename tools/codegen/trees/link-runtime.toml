@@ -13,7 +13,7 @@
 # body (src/link_lend_bodies.rs) is proved the same way.
 #
 # The tree is committed and written by the regeneration step `link-runtime`
-# (`[actions.regen-link-runtime]` in bx.toml). No generator is compiled from
+# (`[actions.regen-trees]` in bx.toml). No generator is compiled from
 # it, so it is set aside and settled as every other tree is.
 
 [tree]

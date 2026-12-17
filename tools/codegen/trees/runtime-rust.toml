@@ -10,7 +10,7 @@
 # source hash of that directory.
 #
 # The tree is committed and written by the regeneration step `runtime-rust`
-# (`[actions.regen-runtime-rust]` in bx.toml), not by a build script of the
+# (`[actions.regen-trees]` in bx.toml), not by a build script of the
 # runtime crate: the generator depends on the runtime crate, so it is compiled
 # from this tree, and a build-dependency of the runtime on the generator would
 # be a cycle (ADR 0097, amendment of 2026-11-17). It sits beside the crate's

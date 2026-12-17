@@ -15,8 +15,8 @@
 # start of every build, so what is tested is what the templates write today (docs/adr/0097, the
 # amendment of 2026-12-16). The plugin runs the generator SCE_CODEGEN names, which this script
 # resolves below as every other consumer does. The Mesh core's standard documents are still
-# committed and written first by its own script (`regen-mesh-swift` brings them back on a build
-# machine).
+# committed and written first by its own script (`bx --action regen-trees` brings them back from a
+# build machine).
 #
 # Usage (from repo root):
 #   scripts/test_swift_backend.sh [package ...]    # runtime, forge-runtime, host-features, tests,

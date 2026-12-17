@@ -10,11 +10,16 @@
 # scripts/lib/sce_generated_tree.sh (`sce_regen_steps`, `sce_generated_trees`);
 # the work of each is a `step_<name>` function below.
 #
-# Each step is also a bx action of its own, `[actions.regen-<step>]` in
-# bx.toml, whose `run` is this script given that step. bx keeps each action's
-# result and spreads the actions over the build machines; `bx --actions` runs
-# every one of them, which is "regenerate everything" on the build machines.
-# bx.toml says why the steps are grouped as they are.
+# Each step is also run by a bx action of bx.toml, whose `run` is this script
+# given that action's steps. The steps whose work is "have the generator, then
+# write a tree with it" are one action, `[actions.regen-trees]`, so that a
+# landing compiles the generator for them once: this script resolves it once a
+# run, where each action of its own compiled it again in the slot it landed in.
+# Every other step is an action of its own, `[actions.regen-<step>]`. bx
+# spreads the actions over the build machines; `bx --actions` runs every one of
+# them, which is "regenerate everything" on the build machines. bx.toml says
+# why the steps are grouped as they are, and its run lines are the one list of
+# which steps share an action.
 #
 # The test trees of the build-time backends (cpp / c11 / Python) are
 # intentionally absent — they materialise at CMake / CI time without a
@@ -34,7 +39,8 @@
 #
 # Usage (from repo root):
 #   scripts/regen_all_committed_trees.sh            # every step, in order
-#   scripts/regen_all_committed_trees.sh STEP...    # only the steps named
+#   scripts/regen_all_committed_trees.sh STEP...    # only the steps named, in
+#                                                   # the order they are named
 #   scripts/regen_all_committed_trees.sh --list     # the names of the steps
 
 set -euo pipefail
@@ -94,11 +100,18 @@ require_go() {
 # it (ADR 0097, amendment of 2026-11-17), so it is not set aside before the
 # generator is resolved; `materialize --replace` removes, after the generator
 # has run, a file no action writes any more.
+#
+# The binary this run resolved was built from the tree before the step, and
+# `materialize` refuses a generator built from other sources than the
+# checkout's, so a step after this one resolves it again: one check where the
+# tree did not move, a build where it did. `[actions.regen-trees]` names this
+# step last, so a landing never pays for that build.
 step_runtime_rust() {
     require_codegen
 
     stage "Rust runtime's standard engine tree"
     "$CODEGEN" materialize runtime-rust --into "$REPO_ROOT" --replace
+    CODEGEN=""
 }
 
 # ── runtime-kotlin / -go / -python / -swift: the other runtimes' trees ──
@@ -630,10 +643,11 @@ step_function() {
 # scripts/lib/sce_generated_tree.sh.
 #
 # Settled when the step ends, not when the run does: a removal is a change of
-# that step's trees, and its bx action carries it back only as part of that
-# step's result. A step that fails puts its files back (the EXIT trap), since a
-# step that stopped half way says nothing about what the generator no longer
-# writes; the steps before it stay settled, each having finished.
+# that step's trees, and the bx action that runs the step carries it back only
+# inside the outputs it declares. A step that fails puts its files back (the
+# EXIT trap), since a step that stopped half way says nothing about what the
+# generator no longer writes; the steps before it stay settled, each having
+# finished.
 run_step() {
     local step="$1"
     local -a trees=()

@@ -12,7 +12,7 @@
 #
 # The package's `__init__.py` is the tree's index, written with it, so the
 # directory holds nothing written by hand and the whole of it is the output of
-# the step `runtime-python` (`[actions.regen-runtime-python]` in bx.toml).
+# the step `runtime-python` (`[actions.regen-trees]` in bx.toml).
 
 [tree]
 name = "runtime-python"

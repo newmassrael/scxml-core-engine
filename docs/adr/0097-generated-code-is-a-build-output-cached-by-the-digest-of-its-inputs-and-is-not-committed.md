@@ -1165,6 +1165,53 @@ out of the derive in the same change.
 
 *Rollback*: revert.
 
+## Amendment (2026-12-17): the landing queue compiles the generator once
+
+Fifteen of the actions of `[land] derive` become one. Measured on landing item 920 the same day: the derive took 4319 s
+of wall time for 2676 s of work over 16 actions. Ten of the actions compiled the same `sce-codegen` first, 2m49s to
+3m59s each, about 31 minutes in all, because each landed in a slot that held no generator; where the generator was built
+already the same kind of action took 4.7 to 16 s (`regen-runtime-go` 6.3, `-python` 5.0, `-swift` 4.9,
+`regen-link-runtime` 4.7, `regen-mesh-kotlin` 16.2). All of them were called by the same cause, since each reads the
+generator's sources. The split of 2026-11-07 bought parallel runs of work that takes seconds, and paid for each with a
+compile that takes minutes.
+
+- **The decision.** The steps whose work is "have the generator, then write a tree with it" are run by one action,
+  `regen-trees`: the engine trees (`runtime-kotlin`, `-go`, `-python`, `-swift`, `-c`, `-rust`), `link-runtime`,
+  `seam-conformance`, the five Mesh trees, `specs` and `formal-models`. Its run is
+  `scripts/regen_all_committed_trees.sh` given their names, which resolves the generator once a run; its inputs and its
+  outputs are the unions of theirs. The steps stay apart in the script, each owning its trees, and the run line is the
+  one list of which steps share an action.
+- **`runtime-rust` runs last.** It writes the tree the generator is compiled from, and `materialize` refuses a generator
+  built from other sources than the checkout's, so a step after it would stop, or compile the generator again, on every
+  landing that moves that tree. Last, every step runs on the generator the checkout came with, as each did in an action
+  of its own. The script also resolves the generator again after that step, so a run in any other order is right and
+  only slower; before, a run of every step whose `runtime-rust` tree moved stopped at the next step.
+- **What stays apart.** `regen-embed-manifest` runs the generator too. It reads C++ sources and headers no other step
+  reads, so joined, an edit of one `.cpp` would run every step; it reads a file it writes (`embed/MANIFEST.json`), which
+  no step of a shared action may; and its clang pass over every public header takes about two minutes, which
+  `regen-mesh-https-corpora` would wait for and now does not. Its second compile runs beside the first on another
+  machine. `regen-mesh-https-corpora` runs no generator and reads what `mesh-rust` and `runtime-rust` write, so it
+  depends on `regen-trees`. `conformance-cases` runs no generator. The forge goldens and the trees git ignores are
+  derived by no landing and keep their actions.
+- **What it costs.** A landing that changes one step's own document alone runs the others' seconds beside the compile it
+  waited for already. The name of the step `formal-models` is also a gate's, so the tools whose `needed_by` names the
+  gate (TLC, Apalache, the JDK, Storm, cosign) are required of `regen-trees`, as they were of `regen-formal-models`.
+- **When it splits again.** The steps share one prerequisite that bx cannot hand from one action of a set to another.
+  When bx runs a product action (its RFC 0105) inside a set of actions, or ADR 0237 makes the generator a Bazel target,
+  each step takes the generator as an input and the table splits, with the script unchanged.
+- **What holds it.** The registry's self-test, case `the-derive-compiles-the-generator-once`: a second action of
+  `[land] derive` that runs the generator is refused unless `DERIVE_APART` of `tools/git-hooks/gate_registry.py` says
+  why it stays apart, and an entry there that excuses nothing is refused too. Without it the cost comes back unseen, since
+  each tree still comes out right. `a_regeneration_removes_what_it_no_longer_writes` reads the steps of an action from
+  its run line and holds the joined one to what the separate ones were held to: every generated file of a step's trees
+  is an output, each output is exactly one step's, no two outputs can be one path, none can be an input, and `runtime-rust`
+  is the last step of its action. A shard of `regen-reproduces` that runs some of the steps takes their outputs alone
+  (`regen_outputs` of `scripts/lib/workspace_shards.py`).
+
+Not measured when this was written: the derive with the joined action.
+
+*Rollback*: revert, which gives each step its action back.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

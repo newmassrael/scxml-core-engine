@@ -5411,7 +5411,7 @@ def bx_action_runs(repo_root: Path, kind: str = "actions") -> dict[str, str]:
 # bootstrap is held to be a witness member that its action writes, so the
 # exemption cannot outlive either.
 GENERATOR_BOOTSTRAP = {
-    "backends/rust/runtime/generated/**": "regen-runtime-rust",
+    "backends/rust/runtime/generated/**": "regen-trees",
 }
 # A cargo command's package (`-p sce-build`, `--package=sce-build`).
 _CARGO_PACKAGE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)")
@@ -5560,6 +5560,68 @@ def check_action_failures(repo_root: Path, pairs=None, tables=None,
                                 f"on {missed}, input(s) of [actions.{action}]: "
                                 f"a change there moves what the action checks "
                                 f"and starts no lane that checks it")
+    return failures
+
+
+# ── The derive compiles the generator once ────────────────────────────
+#
+# An action of `[land] derive` that runs the generator has it compiled in
+# whatever slot it lands in, since bx hands nothing from one action of a set to
+# another. Measured on landing item 920 (2026-12-17), when every step of the
+# regeneration was an action: ten of sixteen actions compiled the same
+# sce-codegen in 2m49s to 3m59s each, about 31 of the 45 minutes the actions
+# worked. So the steps that need nothing but the generator are one action,
+# `regen-trees` (docs/adr/0097, the amendment "the landing queue compiles the
+# generator once"), and an action of the derive that runs the generator beside
+# it is named here with why its compile is worth a landing's time. Nothing
+# fails where one is added without: each tree still comes out right, and the
+# landing is only slower, which is why it is held here.
+# `the-derive-compiles-the-generator-once` in the self-test runs it over the
+# tree and over tables of its own. Both come apart again when bx hands a
+# product between the actions of a set (its RFC 0105), or ADR 0237 makes the
+# generator a target.
+DERIVE_APART: dict[str, str] = {
+    "regen-embed-manifest":
+        "it reads C++ sources and headers no step of regen-trees reads, so "
+        "joined, an edit of one would run them all; it reads a file it writes; "
+        "and its clang pass over every public header runs beside regen-trees, "
+        "which regen-mesh-https-corpora waits for",
+}
+
+
+def derive_generator_failures(repo_root: Path, tables=None, derive=None,
+                              apart=None) -> list[str]:
+    """What `the-derive-compiles-the-generator-once` refuses, as sentences:
+    more than one action of `derive` (`bx_land_derive`, by default) that builds
+    or runs the generator (`builds_the_generator`) and that `apart`
+    (DERIVE_APART, by default) does not name with a reason; and an entry of
+    `apart` that excuses nothing, because the derive does not name the action,
+    its run builds no generator, or it gives no reason. `tables`
+    (`bx_action_tables`) says what each action runs.
+    """
+    tables = bx_action_tables(repo_root) if tables is None else tables
+    derive = bx_land_derive(repo_root) if derive is None else derive
+    apart = DERIVE_APART if apart is None else apart
+    tracked = set(tracked_paths(repo_root))
+    packages = cargo_package_dirs(repo_root)
+    building = [name for name in derive if name in tables
+                and builds_the_generator(repo_root, tables[name]["run"],
+                                         tracked, packages)]
+    failures = []
+    for name, reason in sorted(apart.items()):
+        if name not in building:
+            failures.append(f"DERIVE_APART names {name}, which is no action of "
+                            f"[land] derive that runs the generator, so it "
+                            f"excuses nothing")
+        elif not reason.strip():
+            failures.append(f"DERIVE_APART names {name} and gives no reason")
+    unstated = [name for name in building if name not in apart]
+    if len(unstated) > 1:
+        failures.append(f"[land] derive names {unstated}, each of which runs the "
+                        f"generator on its own, so a landing compiles it "
+                        f"{len(unstated)} times: run their steps in one action, as "
+                        f"regen-trees does, or name the one that stays apart in "
+                        f"DERIVE_APART with why")
     return failures
 
 
@@ -10564,8 +10626,9 @@ def self_test(repo_root: Path) -> int:
     building = sorted(name for name, table in action_tables.items()
                       if builds_the_generator(repo_root, table["run"],
                                               every_tracked, packages))
-    for name in ("regen-runtime-rust", "regen-formal-models",
-                 "regen-forge-goldens", "capture-cbor-pin"):
+    for name in ["regen-trees", "regen-forge-goldens", "capture-cbor-pin"] + sorted(
+            name for name, table in action_tables.items()
+            if table["run"].startswith("scripts/regen_all_committed_trees.sh ")):
         if name not in building:
             failures.append(
                 f"generator-action-inputs: [actions.{name}] runs "
@@ -10577,11 +10640,6 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"generator-action-inputs: [actions.{name}] builds no generator "
                 f"and was read as building it")
-    if len(building) < 20:
-        failures.append(
-            f"generator-action-inputs: {len(building)} action(s) of bx.toml "
-            f"were read as building the generator, and 26 were when this case "
-            f"was written; the reader of bx.toml or of the scripts reads nothing")
     failures.extend(f"generator-action-inputs: {f}"
                     for f in generator_action_input_failures(repo_root, action_tables))
     whole = [g for g in generator_witness_globs(repo_root)
@@ -12150,11 +12208,12 @@ def self_test(repo_root: Path) -> int:
     # declared passes, and each way it can break is refused for that alone.
     cases += 1
     derived = bx_land_derive(repo_root)
-    if len(derived) < 10:
+    if not set(GENERATOR_BOOTSTRAP.values()) <= set(derived):
         failures.append(
             f"a-check-is-judged-by-a-gate-and-not-derived: [land] derive of "
-            f"bx.toml was read as {derived}, and named 27 actions when this "
-            f"case was written; the reader of [land] reads nothing")
+            f"bx.toml was read as {derived}, without the action that writes the "
+            f"tree the generator is compiled from; the reader of [land] reads "
+            f"nothing")
     failures.extend(f"a-check-is-judged-by-a-gate-and-not-derived: {f}"
                     for f in check_action_failures(repo_root))
     probe_tables = {"probe-check": {"run": "scripts/probe.sh",
@@ -12188,6 +12247,38 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"a-check-is-judged-by-a-gate-and-not-derived: the "
                             f"pairing {label} gave {found}, not one refusal "
                             f"naming {wanted!r}")
+
+    # the-derive-compiles-the-generator-once ("The derive compiles the
+    # generator once" above). Over the tree, and then over tables of its own:
+    # one action that runs the generator passes beside one that does not and
+    # one whose reason is stated, a second is refused with both named, and an
+    # excuse that excuses nothing is refused.
+    cases += 1
+    failures.extend(f"the-derive-compiles-the-generator-once: {f}"
+                    for f in derive_generator_failures(repo_root))
+    regen = "scripts/regen_all_committed_trees.sh"
+    derive_tables = {"a": {"run": f"{regen} mesh-rust specs"},
+                     "b": {"run": f"{regen} runtime-go"},
+                     "c": {"run": "cargo test -p sce-build --test x"},
+                     "plain": {"run": "python3 tests/forge/conformance/gen_cases.py"}}
+    for label, derive, apart, wanted in (
+            ("one action that runs the generator", ["a", "plain"], {}, []),
+            ("a second one, stated", ["a", "b", "plain"], {"b": "why"}, []),
+            ("a second one, unstated", ["a", "b", "plain"], {},
+             ["['a', 'b'], each of which runs the generator"]),
+            ("a third one beside one stated", ["a", "b", "c"], {"b": "why"},
+             ["['a', 'c'], each of which runs the generator"]),
+            ("one stated with no reason", ["a", "b"], {"b": " "},
+             ["names b and gives no reason"]),
+            ("an excuse for an action not derived", ["a"], {"b": "why"},
+             ["names b, which is no action"]),
+            ("an excuse for an action that runs no generator", ["a", "plain"],
+             {"plain": "why"}, ["names plain, which is no action"])):
+        found = derive_generator_failures(repo_root, tables=derive_tables,
+                                          derive=derive, apart=apart)
+        if len(found) != len(wanted) or any(w not in f for w, f in zip(wanted, found)):
+            failures.append(f"the-derive-compiles-the-generator-once: {label} gave "
+                            f"{found}, not {wanted}")
 
     if failures:
         return print_self_test_failures(failures)

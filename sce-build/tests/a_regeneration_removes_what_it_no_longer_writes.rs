@@ -25,11 +25,14 @@
 //! * every file of the committed trees the regeneration sets aside is either
 //!   recognised as generated or carries a licence header, so a new kind of
 //!   generated file the rules miss is found here rather than left behind;
-//! * every step of the regeneration is the bx action `regen-<step>`, every
-//!   generated file of a step's trees is an output of that step's action, so a
-//!   removal made on a build machine comes back instead of refusing the run,
-//!   and no action reads or writes what another writes, so each runs, and can
-//!   be kept, on its own;
+//! * every step of the regeneration is run by one bx action, read from the
+//!   actions' run lines, every generated file of a step's trees is an output of
+//!   the action that runs it, so a removal made on a build machine comes back
+//!   instead of refusing the run, and no action reads or writes what another
+//!   writes, so each runs, and can be kept, on its own;
+//! * an action that runs several steps keeps what their separate actions were
+//!   held to: each of its outputs is one step's, no two can be one path, and
+//!   none can be a file the action reads;
 //! * every committed file of a declared tree (`tools/codegen/trees`) is an
 //!   output of a regen action, so no declared tree is one the regeneration
 //!   never writes;
@@ -582,6 +585,48 @@ fn step_trees(step: &str) -> Vec<String> {
     text(&out.stdout).lines().map(str::to_string).collect()
 }
 
+/// What step `step` writes, as the helper names it: the trees it sets aside and
+/// the files it writes outside them (`sce_regen_step_writes`).
+fn step_writes(step: &str) -> Vec<String> {
+    let out = with_helper(
+        &common::repository::root(),
+        &format!("sce_regen_step_writes {step}\n"),
+    );
+    assert!(
+        out.status.success(),
+        "sce_regen_step_writes {step} failed:\n{}",
+        text(&out.stderr)
+    );
+    text(&out.stdout).lines().map(str::to_string).collect()
+}
+
+/// The script an action gives its steps to, as a run line names it.
+const REGEN_SCRIPT: &str = "scripts/regen_all_committed_trees.sh";
+
+/// The steps the action's `run` gives the regeneration script, in the order it
+/// names them; none for an action that runs anything else. The run line is the
+/// one list of the steps an action runs, so every reading of them is this one.
+fn steps_run_by(action: &BxAction) -> Vec<String> {
+    let mut words = action.run.split_whitespace();
+    if words.next() != Some(REGEN_SCRIPT) {
+        return Vec::new();
+    }
+    words.map(str::to_string).collect()
+}
+
+/// The name of the action whose run line names `step`.
+fn action_running<'a>(actions: &'a BTreeMap<String, BxAction>, step: &str) -> &'a str {
+    let running: Vec<&str> = actions
+        .iter()
+        .filter(|(_, action)| steps_run_by(action).iter().any(|named| named == step))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let [name] = running.as_slice() else {
+        panic!("the step {step} is run by {running:?} of bx.toml, not by one action");
+    };
+    name
+}
+
 /// One `[actions.<name>]` table of bx.toml: its command and its patterns.
 #[derive(Debug, Default)]
 struct BxAction {
@@ -794,32 +839,77 @@ const SOURCES_OF_THE_STEPS: [(&str, &str); 1] = [(
     "python3 tests/forge/conformance/gen_cases.py",
 )];
 
-/// Every step of the regeneration is the bx action `regen-<step>`, whose
-/// command is the script given that step, and bx.toml declares no other
-/// action but those of [`ACTIONS_BESIDE_THE_STEPS`], each with its command.
+/// Every step of the regeneration is run by one bx action, which is the
+/// script given its steps, and bx.toml declares no other action but those of
+/// [`ACTIONS_BESIDE_THE_STEPS`] and [`SOURCES_OF_THE_STEPS`], each with its
+/// command. An action of one step is named `regen-<step>`; one of several is
+/// named after none of them, so that a name never says one step and runs more.
+/// The step that writes the generator's own tree is the last of its action,
+/// since a step after it would compile the generator again.
 ///
 /// The second half is what lets the bare `bx --actions`, which runs every
 /// declared action, stand for "regenerate everything". Turns red if a step is
-/// added to `sce_regen_steps` without its action (or the other way round), if
-/// an action's `run` names another step, or if an action that is no step is
-/// declared without the callers of `bx --actions` being given a list.
+/// added to `sce_regen_steps` and to no action's `run` (or the other way
+/// round), if two actions run one step, if `runtime-rust` is moved off the end
+/// of the run of `regen-trees`, or if an action that is no step is declared
+/// without the callers of `bx --actions` being given a list.
 #[test]
-fn every_step_is_the_bx_action_that_runs_it() {
+fn every_step_is_run_by_one_bx_action() {
     let actions = bx_actions();
     let steps = regen_steps();
-    let mut expected: BTreeSet<String> = steps.iter().map(|s| format!("regen-{s}")).collect();
-    expected.extend(
-        ACTIONS_BESIDE_THE_STEPS
-            .iter()
-            .chain(SOURCES_OF_THE_STEPS.iter())
-            .map(|(name, _)| (*name).to_string()),
-    );
-    let declared: BTreeSet<String> = actions.keys().cloned().collect();
+    let mut run: Vec<String> = Vec::new();
+    let mut apart: BTreeSet<&str> = BTreeSet::new();
+    for (name, action) in &actions {
+        let named = steps_run_by(action);
+        if named.is_empty() {
+            apart.insert(name);
+            continue;
+        }
+        if let [step] = named.as_slice() {
+            assert_eq!(
+                *name,
+                format!("regen-{step}"),
+                "[actions.{name}] runs the one step {step} and is not named for it"
+            );
+        } else {
+            assert!(
+                name.starts_with("regen-") && !steps.iter().any(|s| *name == format!("regen-{s}")),
+                "[actions.{name}] runs {named:?} and is named for one step of them, or for none \
+                 of the regeneration"
+            );
+        }
+        if let Some(at) = named.iter().position(|step| step == BOOTSTRAP_TREE) {
+            assert_eq!(
+                at + 1,
+                named.len(),
+                "[actions.{name}] runs {:?} after {BOOTSTRAP_TREE}, which writes the tree the \
+                 generator is compiled from: each time it moves, those steps compile the \
+                 generator again",
+                &named[at + 1..]
+            );
+        }
+        assert!(
+            !action.inputs.is_empty() && !action.outputs.is_empty(),
+            "[actions.{name}] declares no inputs or no outputs"
+        );
+        run.extend(named);
+    }
+    run.sort();
+    let mut expected = steps;
+    expected.sort();
     assert_eq!(
-        declared, expected,
-        "the actions bx.toml declares are not the steps of \
-         scripts/regen_all_committed_trees.sh, one `regen-<step>` each, and \
-         the actions beside them"
+        run, expected,
+        "the steps the actions of bx.toml run are not the steps of {REGEN_SCRIPT}, each once"
+    );
+    let beside: BTreeSet<&str> = ACTIONS_BESIDE_THE_STEPS
+        .iter()
+        .chain(SOURCES_OF_THE_STEPS.iter())
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        apart, beside,
+        "the actions of bx.toml that run no step of {REGEN_SCRIPT} are not the actions \
+         beside them"
     );
     for (name, run) in ACTIONS_BESIDE_THE_STEPS
         .into_iter()
@@ -832,22 +922,85 @@ fn every_step_is_the_bx_action_that_runs_it() {
             "[actions.{name}] declares no inputs or no outputs"
         );
     }
-    for step in &steps {
-        let action = &actions[&format!("regen-{step}")];
-        assert_eq!(
-            action.run,
-            format!("scripts/regen_all_committed_trees.sh {step}"),
-            "[actions.regen-{step}] does not run the step it is named for"
-        );
-        assert!(
-            !action.inputs.is_empty() && !action.outputs.is_empty(),
-            "[actions.regen-{step}] declares no inputs or no outputs"
-        );
+}
+
+/// What an action of several steps declares as one list is each step's, as it
+/// was when each step was an action. Every output is of exactly one of its
+/// steps and every step has one, by what the helper says each writes, so the
+/// list says whose a file is: a shard of `regen-reproduces` that runs some of
+/// the steps reads it so (`regen_outputs` of scripts/lib/workspace_shards.py).
+/// No two outputs can be one path, which would be two steps writing it, and no
+/// output can be one of the action's inputs, which would be a step reading what
+/// another writes: between two actions each is refused by
+/// [`no_regen_action_reads_or_writes_what_another_writes`], and inside one
+/// nothing else looks. Turns red if a step's outputs are left in
+/// `regen-trees` when its word leaves the run, if a step is added to the run
+/// without its outputs, or if an input of it is widened over a tree one of its
+/// steps writes (`backends/rust/runtime/**`).
+#[test]
+fn an_action_of_several_steps_keeps_them_apart() {
+    let actions = bx_actions();
+    let mut shared = 0usize;
+    let mut problems = Vec::new();
+    for (name, action) in &actions {
+        let steps = steps_run_by(action);
+        if steps.len() < 2 {
+            continue;
+        }
+        shared += 1;
+        let writes: Vec<(&String, Vec<String>)> =
+            steps.iter().map(|step| (step, step_writes(step))).collect();
+        let writers = |output: &str| -> Vec<&String> {
+            writes
+                .iter()
+                .filter(|(_, paths)| paths.iter().any(|path| may_overlap(output, path)))
+                .map(|(step, _)| *step)
+                .collect()
+        };
+        let mut writing: BTreeSet<&String> = BTreeSet::new();
+        for (at, output) in action.outputs.iter().enumerate() {
+            let of = writers(output);
+            if of.len() != 1 {
+                problems.push(format!(
+                    "[actions.{name}] has the output `{output}`, written by {of:?} of its steps"
+                ));
+            }
+            writing.extend(of);
+            for other in &action.outputs[at + 1..] {
+                if may_overlap(output, other) {
+                    problems.push(format!(
+                        "[actions.{name}] has the outputs `{output}` and `{other}`, which can be \
+                         one path"
+                    ));
+                }
+            }
+            for input in action.inputs.iter().filter(|i| may_overlap(i, output)) {
+                problems.push(format!(
+                    "[actions.{name}] reads `{input}`, which can be `{output}`, which it writes"
+                ));
+            }
+        }
+        for step in steps.iter().filter(|step| !writing.contains(step)) {
+            problems.push(format!(
+                "[actions.{name}] runs the step {step} and has no output it writes"
+            ));
+        }
     }
+    assert!(
+        shared >= 1,
+        "no action of bx.toml runs several steps, so nothing holds the generator to one compile \
+         a landing — or the reading of the run lines is broken"
+    );
+    assert!(
+        problems.is_empty(),
+        "{} problem(s) in the actions of several steps:\n  {}",
+        problems.len(),
+        problems.join("\n  ")
+    );
 }
 
 /// Every committed generated file of a step's trees is covered by an output of
-/// that step's bx action.
+/// the bx action that runs the step.
 ///
 /// The step sets those files aside and settles them when it ends, so the
 /// removal of one it no longer writes is a change of that step alone, which bx
@@ -863,9 +1016,7 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
     let mut uncovered = Vec::new();
     let mut unlisted = Vec::new();
     for step in regen_steps() {
-        let Some(action) = actions.get(&format!("regen-{step}")) else {
-            panic!("bx.toml declares no [actions.regen-{step}]");
-        };
+        let action = &actions[action_running(&actions, &step)];
         let trees = step_trees(&step);
         if trees.is_empty() {
             continue;
@@ -921,8 +1072,8 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
     assert!(
         uncovered.is_empty(),
         "{} committed generated file(s) a step may remove are outside every \
-         output of that step's action in bx.toml, so removing one would refuse \
-         the action's whole result:\n  {}",
+         output of the action of bx.toml that runs the step, so removing one \
+         would refuse the action's whole result:\n  {}",
         uncovered.len(),
         uncovered.join("\n  ")
     );
@@ -935,13 +1086,14 @@ fn every_generated_file_of_a_step_is_an_output_of_its_action() {
 ///
 /// bx refuses two actions that write the same path, and runs an action that
 /// reads what another writes after it, in one chain: on one machine, with no
-/// result kept (bx RFC 0029, section 4.8). The steps are declared apart so
-/// that each is cached and spread on its own, so a meeting of two steps is
+/// result kept (bx RFC 0029, section 4.8). The actions are declared apart so
+/// that each is cached and spread on its own, so a meeting of two actions is
 /// either a read-after-write that belongs in one step, or a pattern drawn wider
-/// than what it reads. An action of [`ACTIONS_BESIDE_THE_STEPS`] whose command
-/// compiles what a step writes reads it in fact; it names that step in its
-/// `deps`, and the order is the declaration's and not a pattern's accident. A
-/// step declares no `deps`, and every action a `deps` names is one whose
+/// than what it reads; the steps of one action are held the same way by
+/// [`an_action_of_several_steps_keeps_them_apart`]. An action of [`ACTIONS_BESIDE_THE_STEPS`] whose command
+/// compiles what a step writes reads it in fact; it names the action that runs
+/// the step in its `deps`, and the order is the declaration's and not a
+/// pattern's accident. An action of the steps declares no `deps`, and every action a `deps` names is one whose
 /// outputs the reader's inputs meet, so an order no read asks for is refused.
 /// Turns red if a source reads what any action writes, or if an input over
 /// a whole directory reaches into another step's outputs (`tests/forge/**`
@@ -959,7 +1111,7 @@ fn no_regen_action_reads_or_writes_what_another_writes() {
     for (name, action) in &actions {
         if !beside.contains(name.as_str()) && !action.deps.is_empty() {
             meetings.push(format!(
-                "{name} is a step and declares deps {:?}: a step runs apart",
+                "{name} runs steps and declares deps {:?}: a step runs apart",
                 action.deps
             ));
         }
@@ -1119,7 +1271,7 @@ fn every_declared_tree_is_an_output_of_a_regen_action() {
         "{} committed file(s) of a declared tree are outside every output of the \
          regen actions of bx.toml, so no step of scripts/regen_all_committed_trees.sh \
          writes them and `bx --actions` leaves them stale. Give the tree a step, in \
-         `sce_regen_steps` and as `[actions.regen-<step>]`, whose outputs hold it:\n  {}",
+         `sce_regen_steps` and in the run of an action whose outputs hold it:\n  {}",
         uncovered.len(),
         uncovered.join("\n  ")
     );
@@ -1167,12 +1319,10 @@ fn no_action_output_covers_a_file_written_by_hand() {
         .flat_map(|manifest| index_files(manifest, &tracked))
         .collect();
 
-    let mut declared = 0usize;
     let mut judged = 0usize;
     let mut reached_anchor = false;
     let mut by_hand = Vec::new();
-    for (name, action) in actions.iter() {
-        declared += 1;
+    for (name, action) in &actions {
         let meeting_a_tree = action
             .outputs
             .iter()
@@ -1189,11 +1339,6 @@ fn no_action_output_covers_a_file_written_by_hand() {
             }
         }
     }
-    assert!(
-        declared >= 20,
-        "only {declared} action(s) of bx.toml were read — the reading is broken, not the \
-         manifest"
-    );
     assert!(
         judged >= 1 && reached_anchor,
         "the scan judged {judged} committed file(s) under the outputs of the actions and \
@@ -1247,7 +1392,9 @@ fn swift_plugin_trees() -> BTreeMap<String, String> {
 }
 
 /// The actions `[land] derive` of bx.toml names: the actions the landing
-/// queue runs on a candidate, committing what each writes beside it.
+/// queue runs on a candidate, committing what each writes beside it. Held to
+/// the action that writes the tree the generator is compiled from, which is
+/// derived as long as it is committed: a reading without it read nothing.
 fn land_derive() -> Vec<String> {
     let manifest = read(&common::repository::root(), "bx.toml");
     let mut in_land = false;
@@ -1277,6 +1424,13 @@ fn land_derive() -> Vec<String> {
             in_list = !value.ends_with(']');
         }
     }
+    let actions = bx_actions();
+    let bootstrap = action_running(&actions, BOOTSTRAP_TREE);
+    assert!(
+        derived.iter().any(|name| name == bootstrap),
+        "`[land] derive` in bx.toml was read as {derived:?}, without {bootstrap}, which \
+         writes the tree the generator is compiled from — the reading is broken, not the list"
+    );
     derived
 }
 
@@ -1364,12 +1518,6 @@ fn no_regeneration_writes_into_the_swift_test_package() {
     let actions = bx_actions();
     let mut writers = regeneration_writers(&actions, &[SWIFT_TEST_PACKAGE]);
     let derived = land_derive();
-    assert!(
-        derived.len() >= 10,
-        "only {} action(s) were read out of `[land] derive` in bx.toml — the reading is \
-         broken, not the list",
-        derived.len()
-    );
     for name in &derived {
         if !actions.contains_key(name) {
             writers.push(format!(
@@ -1543,11 +1691,6 @@ fn the_landing_queue_derives_no_test_oracle() {
     const GOLDEN: &str = "tests/forge/expected/a_golden.rs";
     let actions = bx_actions();
     let derived = land_derive();
-    assert!(
-        derived.iter().any(|name| name == "regen-runtime-rust"),
-        "`[land] derive` in bx.toml was read as {derived:?}, without the tree the \
-         generator is compiled from — the reading is broken, not the list"
-    );
     let writers: Vec<&String> = actions
         .iter()
         .filter(|(_, action)| action.outputs.iter().any(|o| covers(o, GOLDEN)))
