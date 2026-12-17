@@ -200,6 +200,10 @@ fn a_machine_with_a_send_armed_while_it_waits_keeps_the_scheduler_and_says_which
 
 #[test]
 fn in_is_printed_as_what_it_answers() {
+    let content = Regex::new(r"fnsce_content_([0-9]+)_in_([01]+)")
+        .expect("the pattern of a content's name, its number and its answers");
+    let guard = Regex::new(r"fnsce_guard_[0-9]+_in_([01]+)")
+        .expect("the pattern of a guard's name and its answers");
     for extra in TARGETS {
         let ladder = compiled(
             "in_ladder",
@@ -215,8 +219,7 @@ fn in_is_printed_as_what_it_answers() {
         );
         // The content of `note` runs in each child of the compound state, which settles its
         // `In()` two ways: one function for each set of answers.
-        let contents = Regex::new(r"fnsce_content_([0-9]+)_in_([01]+)")
-            .expect("the pattern of a content's name")
+        let contents = content
             .captures_iter(&ladder)
             .map(|name| (name[1].to_string(), name[2].to_string()))
             .collect::<Vec<_>>();
@@ -240,16 +243,14 @@ fn in_is_printed_as_what_it_answers() {
                 && beside.contains("constSCE_IN_Left:bool=false;"),
             "{extra:?}: the <assign> of `In('left')` is not printed for each answer"
         );
-        let written = Regex::new(r"fnsce_content_[0-9]+_in_([01]+)")
-            .expect("the pattern of a content's name")
+        let written = content
             .captures_iter(&beside)
-            .map(|name| name[1].to_string())
+            .map(|name| name[2].to_string())
             .collect::<Vec<_>>();
         assert_eq!(written, ["0", "1"], "{extra:?}: in `right`, in `left`");
         // In `left` the variable decides both guards of `go`; in `right` `In()` settles
         // both, so neither is asked there.
-        let guards = Regex::new(r"fnsce_guard_[0-9]+_in_([01]+)")
-            .expect("the pattern of a guard's name")
+        let guards = guard
             .captures_iter(&beside)
             .map(|name| name[1].to_string())
             .collect::<Vec<_>>();
