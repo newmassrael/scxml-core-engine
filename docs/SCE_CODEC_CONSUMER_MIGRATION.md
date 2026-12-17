@@ -8277,3 +8277,15 @@ the runtime's scan of a chain that generated code calls does.
   `admitted.shown`.
 - **`ChainNotes::scanned(count, first)` is new;** a view whose gates ask for identities its admission knows makes its
   notes of the chain with it and declares no judge to note them.
+
+## A Rust chain reads each known body by the runtime's one read at its codec's walk (ADR 0199, D4, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict of an admission
+does; the read a chain's rules name for each body does.
+
+- **`read_body::<W>` is new.** It reads the view of the codec whose lists read their entries by the walk `W`
+  (`{Codec}Walk`) and drops it, and it is a `BodyRead`. A `KnownBody` or a `SetBody` written by hand names
+  `read_body::<codec_x::CodecXWalk>` where it named a function that read `CodecXView`.
+- **Generated modules print no function that reads a body.** The private `read_<codec>_<chain>_body_<id>`,
+  `read_<codec>_<chain>_body_<id>_by_<set>` and `read_chain_admit_<digest>_body_<id>` are gone; regenerated
+  codecs name `read_body` in their place.

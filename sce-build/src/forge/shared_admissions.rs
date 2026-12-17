@@ -122,21 +122,9 @@ impl SharedAdmission {
         }
     }
 
-    /// The name of the function the module of shared bodies reads the body of
-    /// an entry of the identity `id` by: `read_chain_admit_`, the digest in
-    /// lower case, the case a function's name takes it in, and the identity in
-    /// hexadecimal.
-    fn body_read_name(&self, id: u64) -> String {
-        format!(
-            "read_chain_admit_{}_body_{id:#x}",
-            self.digest().to_ascii_lowercase()
-        )
-    }
-
     /// Each body the admission reads by a codec: the identity, the build
-    /// feature it is known under, the codec's name and the name of the
-    /// function that reads it ([`Self::body_read_name`]).
-    pub(crate) fn body_reads(&self) -> Vec<(u64, Option<&str>, &str, String)> {
+    /// feature it is known under and the codec's name.
+    pub(crate) fn body_reads(&self) -> Vec<(u64, Option<&str>, &str)> {
         self.bodies
             .iter()
             .map(|(id, codec)| {
@@ -145,7 +133,7 @@ impl SharedAdmission {
                     .iter()
                     .find(|known| known.0 == *id)
                     .and_then(|known| known.2.as_deref());
-                (*id, feature, codec.as_str(), self.body_read_name(*id))
+                (*id, feature, codec.as_str())
             })
             .collect()
     }
@@ -214,9 +202,14 @@ impl SharedAdmission {
     /// What the template prints the admission from, in the shape of the
     /// `admit` of `rust_view::ChainScanPlan::context`, which the macros
     /// `chain_admit_new` and `chain_rules_new` read: the same expression a
-    /// chain's own `static` is, each body it reads by a codec read by the
-    /// function [`Self::body_reads`] names.
-    pub(crate) fn context(&self) -> serde_json::Value {
+    /// chain's own `static` is, each body it reads by a codec read by what
+    /// `read_of` answers for that codec's name, the runtime's read of a body at
+    /// the codec's walk (docs/adr/0199, D4, amendment of 2026-12-17). `None`
+    /// where `read_of` answers none for one of them.
+    pub(crate) fn context(
+        &self,
+        read_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<serde_json::Value> {
         let known: Vec<serde_json::Value> = self
             .known
             .iter()
@@ -231,6 +224,20 @@ impl SharedAdmission {
                 })
             })
             .collect();
+        let bodies = self
+            .body_reads()
+            .into_iter()
+            .map(|(id, feature, codec)| {
+                let read = read_of(codec)?;
+                Some(serde_json::json!({
+                    "id": format!("{id:#x}"),
+                    "read": read,
+                    "cfg": feature
+                        .map(crate::forge::generator::rust_feature_cfg)
+                        .unwrap_or_default(),
+                }))
+            })
+            .collect::<Option<Vec<_>>>()?;
         let rules = self.rules_name().map(|rules| {
             serde_json::json!({
                 "name": rules,
@@ -242,27 +249,17 @@ impl SharedAdmission {
                 })),
                 "reads": self.reads_from.is_some(),
                 "body_at": self.reads_from.unwrap_or(0),
-                "bodies": self
-                    .body_reads()
-                    .into_iter()
-                    .map(|(id, feature, _, read)| serde_json::json!({
-                        "id": format!("{id:#x}"),
-                        "read": read,
-                        "cfg": feature
-                            .map(crate::forge::generator::rust_feature_cfg)
-                            .unwrap_or_default(),
-                    }))
-                    .collect::<Vec<_>>(),
+                "bodies": bodies,
             })
         });
-        serde_json::json!({
+        Some(serde_json::json!({
             "name": self.name(),
             "known": known,
             "id_shift": self.id_shift,
             "id_mask": format!("{:#x}", self.id_mask),
             "mandatory": self.mandatory,
             "rules": rules,
-        })
+        }))
     }
 }
 
@@ -500,13 +497,14 @@ mod tests {
     }
 
     /// An admission that reads a body by a codec is named in the set's module
-    /// of shared bodies, beside the function that reads each body, named by
-    /// its digest and the identity; one that reads none in its entry codec's
-    /// module (docs/adr/0229, D9).
+    /// of shared bodies, and one that reads none in its entry codec's module
+    /// (docs/adr/0229, D9); each body is read by the read its codec's name
+    /// answers, which is no function of the admission's own (docs/adr/0199,
+    /// D4, amendment of 2026-12-17).
     ///
     /// Turns red where `SharedAdmission::path` names a reading admission in its
-    /// entry codec's module, or where `body_reads` names a read apart from its
-    /// admission's digest.
+    /// entry codec's module, or where `SharedAdmission::context` reads a body
+    /// by anything but what `read_of` answers for the body's codec.
     #[test]
     fn an_admission_that_reads_a_body_by_a_codec_is_named_in_the_module_of_shared_bodies() {
         let by_zint = SharedAdmission::of(&spans(Some("zint_body")), false, codec_of)
@@ -515,24 +513,34 @@ mod tests {
             by_zint.path("super::codec_entry"),
             format!("super::shared_bodies::{}", by_zint.name())
         );
-        let read = format!(
-            "read_chain_admit_{}_body_0x2",
-            by_zint.digest().to_ascii_lowercase()
-        );
         assert_eq!(
             by_zint.body_reads(),
-            vec![(0x2, None, "codec_zenoh_ext_zint", read.clone())]
+            vec![(0x2, None, "codec_zenoh_ext_zint")]
         );
-        let context = by_zint.context();
-        assert_eq!(context["rules"]["bodies"][0]["read"], read.as_str());
+        let read = "::sce_forge_runtime::codec::read_body::<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk>";
+        let read_of = |codec: &str| -> Option<String> {
+            (codec == "codec_zenoh_ext_zint").then(|| read.to_string())
+        };
+        let context = by_zint
+            .context(&read_of)
+            .expect("each body's codec has a read");
+        assert_eq!(context["rules"]["bodies"][0]["read"], read);
         assert_eq!(context["rules"]["reads"], true);
+        assert_eq!(
+            by_zint.context(&|_: &str| -> Option<String> { None }),
+            None,
+            "a body whose codec has no read prints no admission"
+        );
         let plain = SharedAdmission::of(&spans(None), false, codec_of)
             .expect("an admission reading no body");
         assert_eq!(
             plain.path("super::codec_entry"),
             format!("super::codec_entry::{}", plain.name())
         );
-        assert_eq!(plain.context()["rules"], serde_json::Value::Null);
+        let plain_context = plain
+            .context(&|_: &str| -> Option<String> { None })
+            .expect("an admission reading no body asks for no read");
+        assert_eq!(plain_context["rules"], serde_json::Value::Null);
     }
 
     /// The name is the digest of the value: equal values are one name, and a

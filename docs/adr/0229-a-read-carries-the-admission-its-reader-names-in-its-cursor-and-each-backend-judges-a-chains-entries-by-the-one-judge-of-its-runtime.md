@@ -9,6 +9,8 @@
 - Amended: 2026-12-15 (D8: an admission's constant is numbers where its identities allow, and a view's kept places
   are its table's row's; D9: an admission the chains of a set state alike is one constant, whatever bodies it reads),
   at a downstream MCU consumer's request.
+- Amended: 2026-12-17 (D9: a shared admission prints no read of a body; each body is read by the runtime's one read
+  at its codec's walk, ADR 0199 amendment of 2026-12-17), at a downstream consumer's request.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -209,6 +211,13 @@ own admission, its rules and the read of each body.
 
 One body read and one rules constant per distinct admission, and one admission, are then what a set holds, however
 many chains state it.
+
+Amendment of 2026-12-17, at a downstream consumer's request (SR20). The module of shared bodies no longer prints the
+read of each body: an admission it holds names, for each body, `read_body` at the walk of the body's codec, the
+one read of a body the runtime states for every codec (ADR 0199, amendment of 2026-12-17), by the path of that
+codec's module. The item is then the rules and the admission alone; what makes it an item of that module, that it
+names each body's codec, is unchanged. One read of each body codec, and one rules constant and one admission per
+distinct admission, are what a set holds.
 
 ## Consequences
 

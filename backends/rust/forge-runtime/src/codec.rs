@@ -331,10 +331,10 @@ pub use crate::records::{
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the
 // scan by its rule as data where the rule is (docs/adr/0173).
 pub use crate::chain::{
-    read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead, ChainAdmit,
-    ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScan, ChainScanRule, ChainScanTable,
-    ChainScanned, EntryAdmitted, EntryCarriers, KeepFirst, Kept, KeptEntry, KnownBody, Repeat,
-    KNOWN_IDENTITIES, NO_PLACE,
+    read_body, read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead,
+    ChainAdmit, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScan, ChainScanRule,
+    ChainScanTable, ChainScanned, EntryAdmitted, EntryCarriers, KeepFirst, Kept, KeptEntry,
+    KnownBody, Repeat, KNOWN_IDENTITIES, NO_PLACE,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

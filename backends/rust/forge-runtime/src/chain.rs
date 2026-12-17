@@ -53,7 +53,7 @@ use crate::reader::SceReader;
 use crate::records::{show_entry, AdmissionSet, ChainHook, ChainSite, Refusal, RefusedEntry};
 use crate::storage::HeldList;
 use crate::table::{ChainTable, Maybe, Span};
-use crate::view::ListWalkWith;
+use crate::view::{ListWalk, ListWalkWith};
 
 /// How a chain ends (`sce:terminate-on`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,10 +453,22 @@ enum Known {
 }
 
 /// The read of a known identity's body by the codec its document names
-/// (docs/adr/0199, D4): a generated function that reads the codec's view from
-/// the reader it is handed, the body's bytes as a frame of their own, and drops
-/// it; what it refuses is recorded in that reader.
+/// (docs/adr/0199, D4): a function that reads the codec's view from the reader
+/// it is handed, the body's bytes as a frame of their own, and drops it; what
+/// it refuses is recorded in that reader. A generated chain names
+/// [`read_body`] at the walk of the body's codec.
 pub type BodyRead = fn(&mut SceReader<'_>);
+
+/// The read of a known body by the codec whose lists read their entries by the
+/// walk `W` (docs/adr/0199, D4, amendment of 2026-12-17): the view of that
+/// codec, read as each entry of a list of it is read, and dropped. One
+/// instance for each body codec, whatever the chains, identities and
+/// admission sets that name it, and the read of the codec's view an image that
+/// keeps an entry of it links already, so it adds no read of the codec of its
+/// own: no generated function reads a body, and no form but the view is read.
+pub fn read_body<W: ListWalk<0>>(reader: &mut SceReader<'_>) {
+    let _ = W::read(reader, &[]);
+}
 
 /// A known identity whose body is read by a codec of its own
 /// (docs/adr/0199, D4).
@@ -3157,13 +3169,28 @@ mod tests {
     /// encoding.
     const RESERVED: u8 = 0x60;
 
-    /// The body of identity 1: one byte, 0 to 2, as a target is.
-    fn target_body(r: &mut SceReader<'_>) {
-        let value = r.take_array::<1>()[0];
-        if value > 2 {
-            r.fail(CodecError::UndeclaredEnumValue);
+    /// The walk of a list of targets, each one byte, 0 to 2, that carries
+    /// nothing: what a generated target codec's lists read its view by.
+    struct TargetWalk;
+
+    impl ListWalk<0> for TargetWalk {
+        type Entry<'b> = u8;
+
+        fn read<'b>(r: &mut SceReader<'b>, _args: &[u8; 0]) -> u8 {
+            let value = r.take_array::<1>()[0];
+            if value > 2 {
+                r.fail(CodecError::UndeclaredEnumValue);
+            }
+            value
         }
+
+        fn advance(_entry: &u8, _args: &mut [u8; 0]) {}
     }
+
+    /// The body of identity 1: a target, read by the runtime's read of a
+    /// known body at the walk of its codec, as a generated chain names it
+    /// (docs/adr/0199, D4, amendment of 2026-12-17).
+    const TARGET_READ: BodyRead = read_body::<TargetWalk>;
 
     /// The body of identity 2: no field, so every byte of it is unread.
     fn empty_body(_r: &mut SceReader<'_>) {}
@@ -3172,7 +3199,7 @@ mod tests {
     const BODIES: &[KnownBody] = &[
         KnownBody {
             id: 1,
-            read: target_body,
+            read: TARGET_READ,
         },
         KnownBody {
             id: 2,
@@ -3413,7 +3440,7 @@ mod tests {
         }],
     };
 
-    /// A set that reads the body of identity 2 by [`target_body`] where the
+    /// A set that reads the body of identity 2 by [`TARGET_READ`] where the
     /// document reads none of it.
     static TARGET_BODY: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
@@ -3423,7 +3450,7 @@ mod tests {
             site: SITE,
             id: 2,
             codec: "target",
-            read: target_body,
+            read: TARGET_READ,
         }],
     };
 
@@ -3588,7 +3615,7 @@ mod tests {
             },
             KnownBody {
                 id: 1,
-                read: target_body,
+                read: TARGET_READ,
             },
         ];
         let _ = ChainRules::new().reading(1, TWICE);

@@ -6,6 +6,8 @@
   document's admission (ADR 0173 decision 5) states one rule per chain and cannot state the rest of its rule.
 - Amends: ADR 0173 decision 5 (which entries a chain admits), ADR 0180 D6 (a view keeps an entry by identity).
 - Amended: 2026-12-10, a known identity is whole and a set reads a body by a codec of its own (below).
+- Amended: 2026-12-17, a known body is read by the runtime's one read at the walk of its codec, once for each body
+  codec (D4; below).
 - Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
   carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
 - Related: ADR 0072 (a variant arm may name a build feature), ADR 0128 (one reader per frame, its first refusal the
@@ -361,3 +363,35 @@ memory entry not marked (read past, kept nowhere) and the audit set's body read 
 corpus case of `codec_chain_admit` whose known identity `0x1` is sent marked mandatory is refused there
 (`numerical_reference.json`, written again by `gen_cases.py`). The generator's tests hold the required mark, the
 set's bodies and every refusal above.
+
+## Amendment (2026-12-17): a known body is read by its codec's view, once for each body codec (SR20)
+
+Requested by a downstream consumer, 2026-12-17, measuring its client image. D4 read each known body by a generated
+function, one for each chain and identity (and, for a set's body, one for each set), each the same call of the same
+codec; where the body codec's view is the codec itself, that call reached the builder form of the codec (`read_into`
+of its `In<Lent>`), a read the image linked for nothing else. Every such function read one codec in one way, so
+the image held one copy of the read for each place that named it.
+
+**Decision.** The `read` of a `KnownBody`, and of a set's `SetBody` (A3), is `read_body::<W>`, the runtime's one
+read of a body, at `W`, the walk every list of the body codec reads its entries by (`{Codec}Walk`, ADR 0136,
+ADR 0140): it reads the codec's view as a list of that codec reads each entry and drops it. One instance is
+linked for each body codec, whatever the chains, identities and sets that name it, and it is the read an image
+that keeps an entry of that codec links already. No generated function reads a body: a chain's rules, a shared
+admission (ADR 0229, D9) and a set's bodies name the instance by the path of the body codec's module. A body
+codec is one whose decode takes no input (D4), so its walk carries none and is always printed beside its view.
+
+What a body is, which bytes it occupies, the order of the judgement (D5), what a refusal records and the bytes a
+body leaves unread are unchanged: the read is the same read of the same codec from the same bytes, so every byte
+case and every verdict stays as it was. Two `SetBody` values stay equal by their codec's name, not by the address
+of their read (A3).
+
+**Alternatives rejected.** One generated function for each body codec, printed in the module of the codec's
+first chain or the set's module of shared bodies: it is a copy of what the runtime can state once for every
+codec, and it would need a home that every chain naming the codec can reach in every build. Reading the body by
+the codec's builder form, as the alias views did: it links a read the image needs for nothing else.
+
+**Tests.** `a_chain_is_admitted_by_a_set_its_reader_chooses.rs` holds a chain's rules, a view's table and a set's
+body to `read_body` at the body codec's walk and refuses a printed read function;
+`a_set_prints_an_admission_its_chains_state_alike_once.rs` holds a shared admission and an admission printed alone
+to the same read; `shared_admissions.rs` holds the context of a shared admission to the read its codec answers;
+the runtime's `chain` tests read every known body by `read_body`.

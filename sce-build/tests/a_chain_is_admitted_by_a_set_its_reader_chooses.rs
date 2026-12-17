@@ -582,6 +582,12 @@ fn flat_rust(xml: &str) -> String {
 /// The path of the runtime's codec module, as the generated code names it.
 const RUNTIME: &str = "::sce_forge_runtime::codec::";
 
+/// The read of a body by `codec_zenoh_ext_zint`: the runtime's one read of a
+/// body at the walk of that codec (docs/adr/0199, D4, amendment of
+/// 2026-12-17), which no function of a generated module wraps.
+const ZINT_READ: &str =
+    "::sce_forge_runtime::codec::read_body::<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk>";
+
 /// docs/adr/0199, D1: each set is a `static` of the codec's module, its name
 /// the upper snake case of the set's, each rule as the document states it or
 /// its default; a document that names no set prints none.
@@ -623,14 +629,15 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
 
 /// docs/adr/0199, D2, D4 and D6: a chain that reserves a value and reads a
 /// body names both in one `ChainRules` its admission is ruled by, the body
-/// read by a function that reads the body codec's view, and the scan is handed
-/// the chain's site by the public constant of the module.
+/// read by the runtime's read of a body at the walk of the body's codec
+/// (amendment of 2026-12-17), which no function of the module wraps, and the
+/// scan is handed the chain's site by the public constant of the module.
 ///
 /// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` or the
 /// `rules` of `ChainScanPlan::context` change the rules, where
-/// `chain_admit_new` leaves out `.ruled`, where `chain_body_reads_item` reads
-/// another view, or where `chain_site_item` or `tlv_chain_decode_stmt` spell
-/// the site.
+/// `chain_admit_new` leaves out `.ruled`, where `codec_walk` or `body_read`
+/// of `rust_view.rs` name another read, or where `chain_site_item` or
+/// `tlv_chain_decode_stmt` spell the site.
 #[test]
 fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
@@ -642,7 +649,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         format!(
             "const PUSH_MESSAGE_EXTS_RULES: &{RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
              .reserving({RUNTIME}Span::range(0, 4), 0xf) \
-             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
+             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: {ZINT_READ} }}]);"
         ),
         format!(
             "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
@@ -650,16 +657,21 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )"
         ),
         ".ruled(PUSH_MESSAGE_EXTS_RULES);".to_string(),
-        format!("fn read_push_message_exts_body_0x1(reader: &mut {RUNTIME}SceReader<'_>) {{ let _ = "),
-        "::CodecZenohExtZintView::read(reader); }".to_string(),
         format!(
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
         ),
         "(cursor, &PUSH_MESSAGE_EXTS_SCAN, PUSH_MESSAGE_EXTS_SITE, _hook,".to_string(),
     ] {
-        assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
     }
+    assert!(
+        !code.contains("fn read_push_message_exts_body_"),
+        "push_message prints a function that reads a body:\n{code}"
+    );
     // A chain that adds nothing to the identities it knows is ruled by nothing.
     let plain = flat_rust(&chain(
         SETS,
@@ -889,7 +901,7 @@ fn a_view_read_by_its_table_is_ruled_and_answers_its_hooks_set() {
         format!(
             "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
              .reserving({RUNTIME}Span::range(0, 4), 0xf) \
-             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: read_push_message_exts_body_0x1 }}]);"
+             .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: {ZINT_READ} }}]);"
         ),
         ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
         format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
@@ -934,7 +946,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
         format!("{RUNTIME}KeptEntry {{ id: 0x11,"),
         format!(
             "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             codec: \"codec_zenoh_ext_zint\", read: read_push_message_exts_body_0x11_by_audit }}"
+             codec: \"codec_zenoh_ext_zint\", read: {ZINT_READ} }}"
         ),
     ] {
         assert!(
@@ -1497,14 +1509,16 @@ fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
     }
 }
 
-/// docs/adr/0199, amendment of 2026-12-10: a set's body is printed as a read of
-/// the view of its codec and a `SetBody` of the set's `static`, at the chain's
-/// site and the identity whole; the chain it reads a body of is ruled, reading
-/// from the byte a body starts at, though its document reads none of its
-/// bodies. A chain no set reads a body of is ruled by nothing.
+/// docs/adr/0199, amendment of 2026-12-10: a set's body is a `SetBody` of the
+/// set's `static`, at the chain's site and the identity whole, read by the
+/// runtime's read of a body at the walk of its codec (amendment of
+/// 2026-12-17); the chain it reads a body of is ruled, reading from the byte a
+/// body starts at, though its document reads none of its bodies. A chain no
+/// set reads a body of is ruled by nothing.
 ///
 /// Turns red where `admission_set_items` of `rust_view.rs` prints no body,
-/// names the identity with its mark clear or another site, where
+/// prints a function that reads it, names the identity with its mark clear or
+/// another site, where
 /// `ChainScanPlan::context` leaves the chain unruled, or where
 /// `chain_rules_new` of `forge_rust_table.jinja2` prints no read for it.
 #[test]
@@ -1516,15 +1530,10 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
     ));
     for said in [
         format!(
-            "fn read_push_message_exts_body_0x11_by_audit(reader: &mut {RUNTIME}SceReader<'_>) \
-             {{ let _ = "
-        ),
-        "::CodecZenohExtZintView::read(reader); }".to_string(),
-        format!(
             "pub static ADMISSION_AUDIT: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
              refuse_unknown_mandatory: true, refuse_reserved: false, refuse_unread_body: true, \
              bodies: &[ {RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             codec: \"codec_zenoh_ext_zint\", read: read_push_message_exts_body_0x11_by_audit }}, \
+             codec: \"codec_zenoh_ext_zint\", read: {ZINT_READ} }}, \
              ], }};"
         ),
         format!(
@@ -1538,6 +1547,10 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
             "push_message does not print `{said}`:\n{code}"
         );
     }
+    assert!(
+        !code.contains("fn read_push_message_exts_body_"),
+        "push_message prints a function that reads a set's body:\n{code}"
+    );
 }
 
 /// A codec of a chain of Zenoh extensions (`codec_zenoh_ext_entry`: `ext_id`

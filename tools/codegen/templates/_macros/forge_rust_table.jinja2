@@ -46,8 +46,10 @@
     printed once, named by the digest of its value, from the context
     `SharedAdmission::context` writes: what it adds to the identities it knows,
     where it adds anything, and the admission. It is printed in its entry
-    codec's module, or in the set's module of shared bodies beside the read of
-    each body it reads by a codec (docs/adr/0229, D9); either names it
+    codec's module, or in the set's module of shared bodies where it reads a
+    body by a codec (docs/adr/0229, D9), each body read by the runtime's read
+    of a body at the walk of its codec (docs/adr/0199, D4, amendment of
+    2026-12-17); either names it
     `pub(super)`, so a sibling module names it by its path. #}
 {%- macro shared_admission(a) %}
 {% if a.rules %}
