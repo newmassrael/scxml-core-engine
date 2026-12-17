@@ -4,17 +4,20 @@
 // Gated on `alloc` like the other generated-codec tests of this crate.
 #![cfg(feature = "alloc")]
 
-//! A writer that reads its source where it lies writes the bytes the parts
-//! writer writes (docs/adr/0232).
+//! `sce:source="in-place"` states that no build reads the codec by its table
+//! (docs/adr/0232), and moves nothing else of the Rust a build prints
+//! (docs/adr/0171, amendment of 2026-12-17).
 //!
-//! Each codec here is compiled twice: as the catalog states it, whose
-//! writer reads a consumer's value through its parts (`parts`), and stating
-//! `sce:source="in-place"` on its root and nothing else (`in_place`, written
-//! by build.rs), whose writer reads each accessor of the value where it
-//! lies. A consumer's own types implement the twin's source traits. For every
-//! value, the twin writes from the consumer's types and from its own parts
-//! the bytes the catalog's parts write, and counts the length they write:
-//! the selection changes what a writer reads, never the wire.
+//! Each codec here is compiled twice: as the catalog states it (`parts`), and
+//! stating `sce:source="in-place"` on its root and nothing else
+//! (`in_place`, written by build.rs). Both writers read each accessor of a
+//! value where it lies. A consumer's own types implement the twin's source
+//! traits. For every value, the twin writes from the consumer's types and from
+//! its own parts the bytes the catalog's writer writes from the parts, and
+//! counts the length they write. A consumer's types written by the catalog's
+//! own writer are held to the codec's table by
+//! `forge_source_against_its_table.rs`; no table writes a chain placed by
+//! identity, so its frames here are held to their length and their order too.
 
 mod parts {
     pub mod codec_zenoh_put {
@@ -489,7 +492,9 @@ fn twin_parts_written(message: &Message) -> Vec<u8> {
 /// A chain placed by identity, read where it lies through its source by
 /// identity, writes the bytes the catalog's placed parts write, and counts
 /// their length, for every combination of the identities placed or not, with
-/// an entry forwarded and without.
+/// an entry forwarded and without: the frame is the header, the two bytes of
+/// each entry the consumer holds, and the trailer, so nothing stands in the
+/// place of an identity it does not place.
 ///
 /// Turns red where `placed_source` of `rust_source.rs` walks the places in
 /// another order than the document states them, leaves the forwarded entries
@@ -510,6 +515,25 @@ fn a_chain_by_identity_read_where_it_lies_writes_the_bytes_of_its_parts() {
         assert_eq!(
             from_consumer, expected,
             "{case:?} from the consumer's value"
+        );
+        let extensions = &message.extensions;
+        let entries = [&extensions.three, &extensions.one, &extensions.two]
+            .into_iter()
+            .flatten()
+            .chain(&extensions.forwarded);
+        assert_eq!(
+            from_consumer.len(),
+            2 + 2 * entries.clone().count(),
+            "{case:?}: an entry the consumer does not hold is written"
+        );
+        assert!(
+            from_consumer[1..from_consumer.len() - 1]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[header, value]| (header & 0x7F, value))
+                .eq(entries.map(|entry| (entry.id, entry.value))),
+            "{case:?}: the entries of {from_consumer:02x?} are not the consumer's"
         );
         assert_eq!(
             twin_parts_written(&message),

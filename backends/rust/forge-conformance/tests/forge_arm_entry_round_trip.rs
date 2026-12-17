@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 // The entry of each arm of a codec's variant (docs/adr/0171): `encode_{arm}`
-// writes a value whose arm the sender knows, from the parts of its envelope and
-// the parts of that arm's body (docs/adr/0180, D5), and `count_{arm}` counts
+// writes a value whose arm the sender knows, from a source of its envelope and
+// a source of that arm's body, here the parts of each, and `count_{arm}` counts
 // what it writes.
 //
 // What is asserted, for every arm of the network push, request and response, and
