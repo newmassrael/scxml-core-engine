@@ -75,6 +75,7 @@ crate.from_cargo(
         "//:Cargo.toml",
         "//:backends/rust/assurance/Cargo.toml",
         "//:backends/rust/browser-node/Cargo.toml",
+        "//:backends/rust/browser-node/kit/machine/Cargo.toml",
         "//backends/rust/contract-observer:Cargo.toml",
         "//backends/rust/crypto:Cargo.toml",
         "//backends/rust/decimal:Cargo.toml",
