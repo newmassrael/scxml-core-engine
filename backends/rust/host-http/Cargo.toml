@@ -27,7 +27,9 @@ path = "src/lib.rs"
 sce-rust-host-features = { path = "../host-features" }
 # The stack the Mesh `https` binding's adapter is built on (sce-rust-mesh, feature `https`), so one
 # build of each serves both: hyper 1's HTTP/1.1 client connection on a tokio runtime the transport
-# owns, and rustls with `ring`'s cryptography and the operating system's certificate verifier.
+# owns, and rustls with the operating system's certificate verifier and the cryptography
+# `sce-rust-tls` decides for every TLS connection of SCE's Rust crates, so no provider feature is
+# asked for here.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "time", "io-util"] }
 # `server` for `hyper::Error::is_parse_too_large` alone, which hyper compiles only beside its server
 # though the kind it reads (a message head past `max_buf_size`) is the client connection's too: the
@@ -36,7 +38,8 @@ hyper = { version = "1", default-features = false, features = ["client", "server
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+sce-rust-tls = { path = "../tls" }
 tokio-rustls = { version = "0.26", default-features = false }
 rustls-platform-verifier = "0.6"
 

@@ -309,6 +309,10 @@ scan_exclusions = [
     # implements no clause of the Recommendation and carries no `§` citation (measured
     # 2026-11-19).
     "backends/rust/crypto/",
+    # The cryptography every TLS connection runs on (`sce-rust-tls`, ADR 0079's amendment of
+    # 2026-12-18): it implements no clause of the Recommendation and carries no `§` citation
+    # (measured 2026-12-18).
+    "backends/rust/tls/",
     # The metrics port a server reports through (`sce-rust-metrics`, ADR 0109 D16): it implements
     # no clause of the Recommendation and carries no `§` citation (measured 2026-11-20).
     "backends/rust/metrics/",

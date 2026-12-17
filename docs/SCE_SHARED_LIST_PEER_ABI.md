@@ -682,12 +682,14 @@ reachability and the permission to run (ADR 0079 section 5). The link is one of 
   did not issue (its key changed) it refuses still, so a host that logs in after a refusal first gives
   the link no token (`sce_peer_link_set_token(link, NULL)`). Over
   `wss://` the link runs TLS
-  on `ring`'s cryptography, which the library names to rustls itself, so a host installs and
-  initialises nothing, on Android as anywhere; and it believes Mozilla's certificate authorities,
+  on `aws-lc-rs`'s cryptography, which the library names to rustls itself, so a host installs and
+  initialises nothing, on Android as anywhere; it offers the post-quantum key exchange
+  X25519MLKEM768 first and X25519 and the NIST curves after it, for a relay that does not know it;
+  and it believes Mozilla's certificate authorities,
   compiled into the library, not the device's trust store. A relay whose certificate none of them
   issued fails the run as the link's (`failure: "link"`, with a `reason` that names the
   certificate). What was chosen and why, the device's store included, is
-  `docs/SCE_SHARED_LIST_RELAY.md` section 9 (decided 2026-11-02).
+  `docs/SCE_SHARED_LIST_RELAY.md` section 9 (decided 2026-11-02, the cryptography 2026-12-18).
 - `sce_peer_link_wss_believing(base, token, authorities, len, roots)` is the same link, believing
   for a `wss://` relay the certificate authorities in the `len` bytes at `authorities`: one or more
   certificates in PEM, as a deployment hands its authority out, or one in DER, so that a lane gives

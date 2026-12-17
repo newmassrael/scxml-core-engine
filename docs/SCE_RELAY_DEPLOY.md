@@ -19,11 +19,12 @@ enforcing. Nothing in it names a particular host; replace `relay.example` with t
 ## 1. Build a static binary and copy it
 
 The binary is built on a development machine for `x86_64-unknown-linux-musl`, which links everything
-it needs into one file that runs on any x86_64 Linux whatever its C library. `ring` (the TLS
-cryptography) compiles C and assembly, so the build needs a C compiler for the musl target; `musl-gcc`
-(the `musl-tools` package of Debian and Ubuntu) is one, and the host's own `gcc` also serves, since
-`ring`'s C includes no header of the C library (`CC_x86_64_unknown_linux_musl=gcc`, built so
-2026-11-02):
+it needs into one file that runs on any x86_64 Linux whatever its C library. AWS-LC (the TLS
+cryptography, through `aws-lc-rs`) compiles C and assembly that include the C library's headers, so the
+build needs a C compiler with musl's headers: `musl-gcc` (the `musl-tools` package of Debian and
+Ubuntu) is one. The host's own `gcc` no longer serves, as it did for `ring` until 2026-12-18: it reads
+glibc's headers, and what it compiles names functions musl does not have. Nothing else is needed (no
+CMake, bindgen or Go):
 
 ```sh
 rustup target add x86_64-unknown-linux-musl

@@ -51,6 +51,7 @@ on:
       - 'backends/rust/crypto/**'
       - 'backends/rust/metrics/**'
       - 'backends/rust/session-store/**'
+      - 'backends/rust/tls/**'
       # What cargo reads of the generator crate to build it, and the fixtures
       # it is run on (tools/git-hooks/gate_registry.py, "What a build reads";
       # its self-test holds a narrowed list to the build's).
@@ -96,6 +97,7 @@ on:
       - 'backends/rust/crypto/**'
       - 'backends/rust/metrics/**'
       - 'backends/rust/session-store/**'
+      - 'backends/rust/tls/**'
       # What cargo reads of the generator crate to build it, and the fixtures
       # it is run on (tools/git-hooks/gate_registry.py, "What a build reads";
       # its self-test holds a narrowed list to the build's).

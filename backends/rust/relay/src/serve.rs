@@ -18,7 +18,7 @@
 //! connection ([`Hub::answer`]). A
 //! binary message, or a text one longer than the relay takes, closes the connection. The certificate
 //! is the deployer's: [`serve_tls`] terminates TLS with it (on the configuration
-//! `crate::tls::server_config` makes, `ring`'s cryptography), and [`serve_connection`] runs on any
+//! `crate::tls::server_config` makes), and [`serve_connection`] runs on any
 //! stream the host hands it, one its own TLS acceptor already wrapped included. The client
 //! ([`WssLink`], `crate::wss`) dials `ws://` or `wss://`.
 //!

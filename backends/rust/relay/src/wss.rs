@@ -31,10 +31,10 @@
 //! in on (ADR 0080); the token its login earned is given to it with [`Transport::set_token`], and
 //! the connection made without it, or with another, is given up for one that presents it.
 //!
-//! A `wss://` link runs TLS as `crate::tls` configures it: `ring`'s cryptography, named to rustls
-//! rather than taken from the process, and the public certificate authorities ([`WssLink::new`]) or
-//! the ones a deployment names ([`WssLink::believing`]). A certificate they did not issue fails the
-//! exchange as the link's failure.
+//! A `wss://` link runs TLS as `crate::tls` configures it: its cryptography (`tls::provider`), named
+//! to rustls rather than taken from the process, and the public certificate authorities
+//! ([`WssLink::new`]) or the ones a deployment names ([`WssLink::believing`]). A certificate they
+//! did not issue fails the exchange as the link's failure.
 
 use std::io;
 use std::sync::Arc;

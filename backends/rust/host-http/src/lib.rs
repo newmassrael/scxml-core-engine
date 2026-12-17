@@ -435,10 +435,11 @@ async fn tunnel(
     Ok(version.starts_with(b"HTTP/1.") && code.len() == 3 && code.first() == Some(&b'2'))
 }
 
-/// The client's TLS: the platform's verifier with `extra` beside it, offering
-/// HTTP/1.1 only.
+/// The client's TLS: the cryptography every TLS connection of SCE runs on
+/// ([`sce_rust_tls::provider`]), the platform's verifier with `extra` beside
+/// it, and HTTP/1.1 alone offered.
 fn client_tls(extra: &[Vec<u8>]) -> Result<Arc<ClientConfig>, rustls::Error> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = sce_rust_tls::provider();
     let extra: Vec<CertificateDer<'static>> = extra
         .iter()
         .map(|der| CertificateDer::from(der.clone()))
@@ -467,6 +468,24 @@ fn client_tls(extra: &[Vec<u8>]) -> Result<Arc<ClientConfig>, rustls::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::NamedGroup;
+
+    /// Red if the transport's TLS is built on a provider of its own choosing, or if the one
+    /// decided for every connection offers no post-quantum key exchange first.
+    #[test]
+    fn the_transport_offers_the_key_exchange_decided_for_every_tls_connection() {
+        let names = |provider: &rustls::crypto::CryptoProvider| -> Vec<NamedGroup> {
+            provider
+                .kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect()
+        };
+        let config = client_tls(&[]).expect("the platform's verifier");
+        let offered = names(config.crypto_provider());
+        assert_eq!(offered.first(), Some(&NamedGroup::X25519MLKEM768));
+        assert_eq!(offered, names(&sce_rust_tls::provider()));
+    }
 
     #[test]
     fn an_authority_that_is_not_a_certificate_is_refused_at_construction() {
