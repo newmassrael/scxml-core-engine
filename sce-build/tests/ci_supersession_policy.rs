@@ -524,6 +524,12 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // Re-taken in the common window at 20.5 with 11 cancellations over 9
     // successes: the repair pushed at 08:46Z added a success and slid the
     // oldest cancellation out of the 25-run window. Still long, still `false`.
+    // ⚠ STAND-IN, borrowed 2026-12-18 for a lane of no history: each job builds AWS-LC for its
+    // target, the generator the Mesh's build script runs on the host, and the TLS crates above
+    // them, cold where no compile cache serves (the macOS jobs), as `windows-msvc.yml`'s borrowed
+    // figure (23.7) prices a cold generator build and more. Replace it after 25 runs of its own and
+    // delete this paragraph.
+    ("tls-targets.yml", 23.7, 0, 0, 0),
     ("tree-hygiene.yml", 20.5, 11, 9, 1),
     // ⚠ `false` and still the second-worst answer rate in the table: 9
     // successes, and a longest consecutive silence of 12 pushes over 317

@@ -625,7 +625,11 @@ COST_MEASURED: dict[str, str] = {
 # pin's check left the landing queue's derive for a lane of its own, with the
 # slower of the two runs of the action `capture-cbor-pin` the queue timed that
 # day for its cost and no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 48
+# 48 -> 50 on 2026-12-18, the same direction: `tls-targets` and `tls-musl`
+# arrived when the TLS crates were first built for the targets a device and a
+# server run on, with guesses for their costs; neither has run. Their first
+# runs read them.
+UNMEASURED_COST_CEILING = 50
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

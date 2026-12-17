@@ -35,34 +35,18 @@ case "$(uname -s)" in
     *) sce_gate_cannot_run "it builds with MSVC, on a Windows host under Git Bash; this host is $(uname -s)" ;;
 esac
 
-[[ -n "${VCPKG_ROOT:-}" && -d "${VCPKG_ROOT}" ]] ||
-    sce_gate_cannot_run "VCPKG_ROOT names no vcpkg checkout (got '${VCPKG_ROOT:-}')"
-VCPKG_ROOT="$(cygpath -m "$VCPKG_ROOT")"
-export VCPKG_ROOT
 TRIPLET="${SCE_VCPKG_TRIPLET:-x64-windows}"
-VCPKG_PREFIX="$VCPKG_ROOT/installed/$TRIPLET"
+# The installation's DLLs (libxml2 and what it links, libsodium) are found
+# through PATH by the generator, which the configure and the build run, and by
+# the test; the generator's bindings are made with the LLVM Visual Studio
+# carries (`sce_gate_msvc_vcpkg` in lib.sh).
+sce_gate_msvc_vcpkg "$TRIPLET"
+VCPKG_PREFIX="$SCE_VCPKG_PREFIX"
 [[ -f "$VCPKG_PREFIX/include/sodium.h" ]] ||
     sce_gate_cannot_run "libsodium is not installed for $TRIPLET under $VCPKG_ROOT (vcpkg install libsodium:$TRIPLET)"
 for tool in cmake ctest cargo bazel; do
     command -v "$tool" >/dev/null 2>&1 || sce_gate_cannot_run "no $tool on PATH"
 done
-
-# The DLLs of the vcpkg installation (libxml2 and what it links, libsodium) are
-# found by the programs that load them through PATH: the generator, which the
-# configure and the build run, and the test.
-PATH="$(cygpath -u "$VCPKG_PREFIX/bin"):$PATH"
-export PATH
-export VCPKGRS_DYNAMIC=1
-
-if [[ -z "${LIBCLANG_PATH:-}" ]]; then
-    vswhere="$(cygpath -u "${ProgramFiles:-C:\\Program Files} (x86)")/Microsoft Visual Studio/Installer/vswhere.exe"
-    [[ -x "$vswhere" ]] || sce_gate_cannot_run "LIBCLANG_PATH is unset and there is no vswhere at $vswhere"
-    vs_install="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')"
-    LIBCLANG_PATH="$(cygpath -m "$vs_install")/VC/Tools/Llvm/x64/bin"
-fi
-[[ -f "$(cygpath -u "$LIBCLANG_PATH")/libclang.dll" ]] ||
-    sce_gate_cannot_run "no libclang.dll in LIBCLANG_PATH ($LIBCLANG_PATH): install Visual Studio's C++ Clang tools"
-export LIBCLANG_PATH
 
 # The scripts this gate runs name the interpreter `python3`, which a Windows
 # Python installs as `python`. A shim in a scratch directory names it so.

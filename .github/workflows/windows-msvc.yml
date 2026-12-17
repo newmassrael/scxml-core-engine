@@ -83,6 +83,8 @@ on:
       - '.github/workflows/windows-msvc.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
+      - '.github/actions/vcpkg-ports/**'
+      - '.github/actions/keep-one-cache/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -121,6 +123,8 @@ on:
       - '.github/workflows/windows-msvc.yml'
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
+      - '.github/actions/vcpkg-ports/**'
+      - '.github/actions/keep-one-cache/**'
   workflow_dispatch:
 
 # The run in flight is kept and one waiting run holds the newest commit, as on
@@ -173,70 +177,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      # vcpkg's binary packages, so a port is built from source once rather than
-      # on every run (6.7 min in job 138963137937, which restored none). vcpkg
-      # keys each package by its ABI (the port, the triplet, the compiler and the
-      # tools that built it) and builds again what changed, so the cache is a
-      # store and never a source of a stale port: the key decides only when a new
-      # entry is saved. It is what moves those ABIs on this image: the ports'
-      # versions, which the vcpkg checkout's baseline lists, and the MSVC that
-      # builds them, beside the triplet and the ports. A new baseline or MSVC
-      # restores the previous entry, vcpkg reuses what it can, and the entry
-      # saved after it replaces it (keep-one-cache). The packages of the twelve
-      # ports the install resolves are a few tens of MB.
-      - name: Name vcpkg's binary cache
-        id: vcpkg-cache
-        run: |
-          baseline="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/versions/baseline.json"
-          baseline_hash="$(sha256sum "$baseline" | cut -c1-16)"
-          vswhere="$(cygpath -u "${ProgramFiles:-C:\\Program Files} (x86)")/Microsoft Visual Studio/Installer/vswhere.exe"
-          msvc="$("$vswhere" -latest -products '*' -property installationVersion | tr -d '\r')"
-          [[ -n "$msvc" ]] || {
-            echo "::error title=vcpkg binary cache::vswhere names no Visual Studio, whose MSVC keys the cache"
-            exit 1
-          }
-          archives="$RUNNER_TEMP\\vcpkg-archives"
-          mkdir -p "$(cygpath -u "$archives")"
-          echo "VCPKG_BINARY_SOURCES=clear;files,$archives,readwrite" >> "$GITHUB_ENV"
-          echo "family=vcpkg-archives-$RUNNER_OS-$SCE_VCPKG_TRIPLET-${SCE_VCPKG_PORTS// /-}-" >> "$GITHUB_OUTPUT"
-          echo "abi=msvc$msvc-baseline$baseline_hash" >> "$GITHUB_OUTPUT"
-
-      - name: Restore vcpkg's binary cache
-        id: vcpkg-restore
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/vcpkg-archives
-          key: ${{ steps.vcpkg-cache.outputs.family }}${{ steps.vcpkg-cache.outputs.abi }}
-          restore-keys: |
-            ${{ steps.vcpkg-cache.outputs.family }}
-
       # The image's vcpkg: libxml2 for the generator, which links it, and
-      # libsodium for the COSE operations, which SCE finds and never vendors.
+      # libsodium for the COSE operations, which SCE finds and never vendors,
+      # kept between runs as vcpkg's binary packages.
       - name: Install libxml2 and libsodium from vcpkg
-        run: |
-          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-          ports=()
-          for port in $SCE_VCPKG_PORTS; do
-            ports+=("$port:$SCE_VCPKG_TRIPLET")
-          done
-          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "${ports[@]}"
-
-      # Saved as soon as the ports are installed, so a run that fails later
-      # still leaves them to the next one.
-      - name: Save vcpkg's binary cache
-        id: vcpkg-save
-        if: steps.vcpkg-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: ./.github/actions/vcpkg-ports
         with:
-          path: ${{ runner.temp }}/vcpkg-archives
-          key: ${{ steps.vcpkg-restore.outputs.cache-primary-key }}
-
-      - name: Keep only the newest vcpkg binary cache
-        if: steps.vcpkg-save.outcome == 'success'
-        uses: ./.github/actions/keep-one-cache
-        with:
-          prefix: ${{ steps.vcpkg-cache.outputs.family }}
-          keep: ${{ steps.vcpkg-restore.outputs.cache-primary-key }}
+          ports: ${{ env.SCE_VCPKG_PORTS }}
+          triplet: ${{ env.SCE_VCPKG_TRIPLET }}
 
       # The upstream sources the C++ build and the Bazel rule read, from one
       # content-addressed store (docs/adr/0176). No image serves this lane, so

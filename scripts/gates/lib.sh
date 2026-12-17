@@ -1549,6 +1549,39 @@ sce_gate_require_rust_target() {
     sce_gate_cannot_run "the $target standard library is not part of $(rustc --version 2>/dev/null || echo 'the Rust on PATH'). The pinned release carries it ([platform.linux.tools.rust] of bx.toml): a build machine gets it from bx-provision <alias> --apply, a hosted lane from .github/actions/install-rust, anywhere else from scripts/install_rust.sh --declared <the SCE_RUST_RELEASE of scripts/lib/rust_toolchains.sh>"
 }
 
+# A Windows host's vcpkg installation of triplet `$1`, made ready for a build
+# with MSVC whose build scripts link what it holds: libxml2, which the
+# generator links (sce-build's `xsd` feature, through the `libxml` crate,
+# which finds the port through vcpkg and generates its bindings with libclang),
+# and what a gate installs beside it. VCPKG_ROOT is made a Windows path,
+# SCE_VCPKG_PREFIX names the triplet's tree, its DLLs are put on PATH for the
+# programs that load them (a build script, the generator, a test), the `vcpkg`
+# crate is told to link them as DLLs, and LIBCLANG_PATH defaults to the LLVM
+# Visual Studio carries. Run in Git Bash; a part that is missing ends the gate
+# as "could not run".
+sce_gate_msvc_vcpkg() {
+    local triplet="$1" vswhere vs_install
+    [[ -n "${VCPKG_ROOT:-}" && -d "${VCPKG_ROOT}" ]] ||
+        sce_gate_cannot_run "VCPKG_ROOT names no vcpkg checkout (got '${VCPKG_ROOT:-}')"
+    VCPKG_ROOT="$(cygpath -m "$VCPKG_ROOT")"
+    export VCPKG_ROOT
+    SCE_VCPKG_PREFIX="$VCPKG_ROOT/installed/$triplet"
+    [[ -d "$SCE_VCPKG_PREFIX" ]] ||
+        sce_gate_cannot_run "vcpkg under $VCPKG_ROOT has installed nothing for $triplet"
+    PATH="$(cygpath -u "$SCE_VCPKG_PREFIX/bin"):$PATH"
+    export PATH
+    export VCPKGRS_DYNAMIC=1
+    if [[ -z "${LIBCLANG_PATH:-}" ]]; then
+        vswhere="$(cygpath -u "${ProgramFiles:-C:\\Program Files} (x86)")/Microsoft Visual Studio/Installer/vswhere.exe"
+        [[ -x "$vswhere" ]] || sce_gate_cannot_run "LIBCLANG_PATH is unset and there is no vswhere at $vswhere"
+        vs_install="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')"
+        LIBCLANG_PATH="$(cygpath -m "$vs_install")/VC/Tools/Llvm/x64/bin"
+    fi
+    [[ -f "$(cygpath -u "$LIBCLANG_PATH")/libclang.dll" ]] ||
+        sce_gate_cannot_run "no libclang.dll in LIBCLANG_PATH ($LIBCLANG_PATH): install Visual Studio's C++ Clang tools"
+    export LIBCLANG_PATH
+}
+
 # The path of LLVM tool `$1` (`llvm-size`, `llvm-objdump`) that ships in the
 # `llvm-tools` component of the Rust on PATH, or nothing when that toolchain
 # has no such component. The pinned release carries it on a build machine and
