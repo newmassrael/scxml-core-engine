@@ -631,6 +631,15 @@ const CI_ONLY: &[(&str, &str)] = &[
          and the gate is `ci_only` in gate_registry.py, whose entry says why \
          the lane does not go through `scripts/gate` there.",
     ),
+    (
+        "scripts/gates/tls-targets.sh",
+        "builds the TLS crates with Xcode and the Android NDK on a macOS host \
+         and with MSVC on a Windows host, neither of which a push host is: the \
+         workflow runs the gate's script itself on hosted runners, one target a \
+         job, and the gate is `ci_only` with the platform it needs in \
+         gate_registry.py, whose entry says why the lane does not go through \
+         `scripts/gate` there.",
+    ),
     // `scripts/gates/visualizer-layout.sh` used to sit here: deploy-visualizer.yml
     // ran the gate's script itself on modules its build jobs handed over. A step
     // outside the runner runs outside the gate's image, so the lane runs

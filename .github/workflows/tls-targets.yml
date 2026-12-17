@@ -1,0 +1,234 @@
+name: TLS targets
+
+# The TLS crates built for the targets a device or a server of SCE runs on
+# (docs/adr/0079, the amendments of 2026-12-18): rustls on the default
+# provider, which compiles AWS-LC, the C and assembly of its cryptography, with
+# the target's C compiler; the Mesh's TLS and the bindings that run on it, the
+# relay's client and the server's HTTP transport; and what links them, the C ABI
+# library of a device and the relay's program on a server. Every gate on a
+# build machine builds them for x86_64 Linux with glibc alone.
+#
+# Two gates, one list of what they build (scripts/lib/tls_targets.sh):
+#
+#   tls-targets  Android (the NDK's clang), iOS and macOS on Apple silicon
+#                (Xcode), on a hosted macOS runner, and Windows (MSVC, with
+#                vcpkg's libxml2 for the generator the Mesh's build script
+#                runs), on a hosted Windows runner. No build machine is either,
+#                so the job runs the gate's script itself, one target a job, as
+#                windows-msvc.yml does; the gate is `ci_only` with the
+#                platform it needs (tools/git-hooks/gates/tls-targets.py).
+#   tls-musl     x86_64-unknown-linux-musl, the target the relay's program is
+#                deployed as (docs/SCE_RELAY_DEPLOY.md, section 1), in the host
+#                image, which carries musl-gcc, through `scripts/gate`.
+#
+# Android is built on the macOS runner, whose image carries the NDK as the
+# Ubuntu one does, because the generator the Mesh's build script runs links the
+# host's libxml2: the macOS image's pkg-config finds the system's, and the
+# Ubuntu image has none, and a workflow installs no package.
+#
+# A target's standard library is added to the pinned release with rustup on the
+# runner; the release itself is the one rust-toolchain.toml pins
+# (.github/actions/install-rust). The macOS jobs compile without the shared
+# compile cache, which pins no sccache for macOS on Apple silicon
+# (.github/actions/compile-cache).
+#
+# ## Duration
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`, which
+# borrows `windows-msvc.yml`'s 23.7 min median until the lane has 25 runs of
+# its own: a job is a cold build of AWS-LC, of the generator the Mesh's build
+# script runs and of the crates above them. That is above a 17.6 min median gap
+# between pushes to `main`, so `cancel-in-progress: false` keeps the run in
+# flight, as on every lane. The four hosted jobs run at once, three of them on
+# macOS runners.
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'backends/rust/**'
+      # What cargo reads to load the workspace, and the generator the Mesh's
+      # build script compiles and runs on the host (docs/adr/0097), with the
+      # documents, templates and schemas it reads.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/**'
+      - 'sce-codegen-build/**'
+      - 'sce-revision/**'
+      - 'tools/codegen/**'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/tls_targets.sh'
+      - 'scripts/gates/tls-targets.sh'
+      - 'scripts/gates/tls-musl.sh'
+      - '.github/workflows/tls-targets.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/vcpkg-ports/**'
+      - '.github/actions/keep-one-cache/**'
+      # The image the musl build runs in, and the step that signs in to the
+      # registry it is pulled from (ADR 0145).
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'backends/rust/**'
+      # What cargo reads to load the workspace, and the generator the Mesh's
+      # build script compiles and runs on the host (docs/adr/0097), with the
+      # documents, templates and schemas it reads.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/**'
+      - 'sce-codegen-build/**'
+      - 'sce-revision/**'
+      - 'tools/codegen/**'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/tls_targets.sh'
+      - 'scripts/gates/tls-targets.sh'
+      - 'scripts/gates/tls-musl.sh'
+      - '.github/workflows/tls-targets.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/vcpkg-ports/**'
+      - '.github/actions/keep-one-cache/**'
+      # The image the musl build runs in, and the step that signs in to the
+      # registry it is pulled from (ADR 0145).
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  workflow_dispatch:
+
+# The run in flight is kept and one waiting run holds the newest commit, as on
+# every lane; see `cpp-suite.yml` for the reasoning and the cost.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hosted:
+    name: TLS crates for ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    # actions: write deletes the older caches of vcpkg's packages on Windows
+    # (keep-one-cache).
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            runner: macos-15
+          - target: aarch64-apple-ios
+            runner: macos-15
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+    env:
+      SCE_VCPKG_TRIPLET: x64-windows
+
+    steps:
+      # Git for Windows checks text out with CRLF line endings (core.autocrlf),
+      # which bash reads as part of each command of a shell script, and some of
+      # the tree's paths pass Windows' 260-character limit. The repository is
+      # checked out as it is held.
+      - name: Check out as the repository holds its files
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      # The target is the job's and no gate on a build machine builds for it, so
+      # it is not on the release's install line in bx.toml; it is added here, to
+      # the release the step above installed.
+      - name: Add the target's standard library
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        if: runner.os != 'macOS'
+        uses: ./.github/actions/compile-cache
+
+      # libxml2, which the generator the Mesh's build script runs links, found
+      # through vcpkg as the windows-msvc lane finds it.
+      - name: Install libxml2 from vcpkg
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/vcpkg-ports
+        with:
+          ports: libxml2
+          triplet: ${{ env.SCE_VCPKG_TRIPLET }}
+
+      - name: Build the TLS crates for the target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/gates/tls-targets.sh "$TARGET"
+
+      # What the compile cache answered of this job, and what it could not
+      # (.github/actions/compile-cache).
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats
+
+  musl:
+    name: TLS crates for x86_64-unknown-linux-musl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # packages: read pulls the gate's image (.github/actions/gate-image).
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # The pinned release, which the runner hands the image read-only: the
+      # image carries no Rust of its own (`gate_in_container` in scripts/gate),
+      # and the release carries the musl target's standard library
+      # (`[platform.linux.tools.rust]` of bx.toml).
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      # The gate runs in the host image (`container` of its registry entry),
+      # which holds musl-gcc and the libxml2 and libclang the generator the
+      # Mesh's build script runs needs.
+      - name: Sign in to the gate images' registry
+        uses: ./.github/actions/gate-image
+
+      - name: Build the TLS crates for musl
+        run: scripts/gate tls-musl
+
+      # What the compile cache answered of this job, and what it could not
+      # (.github/actions/compile-cache).
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# vcpkg's ports a job on a hosted Windows runner builds with, from the image's
+# vcpkg (VCPKG_INSTALLATION_ROOT), kept between runs as vcpkg's binary packages,
+# so a port is built from source once rather than on every run (6.7 min in job
+# 138963137937 of windows-msvc.yml, which restored none). One action for every
+# lane that asks for ports: windows-msvc.yml (libxml2 and libsodium) and
+# tls-targets.yml (libxml2, which the generator a Mesh build runs links).
+#
+# vcpkg keys each package by its ABI (the port, the triplet, the compiler and
+# the tools that built it) and builds again what changed, so the cache is a
+# store and never a source of a stale port: the key decides only when a new
+# entry is saved. It is what moves those ABIs on this image: the ports'
+# versions, which the vcpkg checkout's baseline lists, and the MSVC that builds
+# them, beside the triplet and the ports. A new baseline or MSVC restores the
+# previous entry, vcpkg reuses what it can, and the entry saved after it
+# replaces it (keep-one-cache, so the job needs `actions: write`). The packages
+# of the twelve ports windows-msvc's install resolves are a few tens of MB.
+#
+# It sets VCPKG_ROOT to the image's vcpkg and VCPKG_BINARY_SOURCES to the
+# cache's directory for the steps after it.
+name: Install vcpkg ports through a binary cache
+description: Installs ports for a triplet with the hosted Windows image's vcpkg, restoring and saving vcpkg's binary packages under a key of the vcpkg baseline and the MSVC that builds them.
+
+inputs:
+  ports:
+    description: The ports to install, separated by spaces.
+    required: true
+  triplet:
+    description: The vcpkg triplet they are built for.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Name vcpkg's binary cache
+      id: vcpkg-cache
+      shell: bash
+      env:
+        PORTS: ${{ inputs.ports }}
+        TRIPLET: ${{ inputs.triplet }}
+      run: |
+        set -euo pipefail
+        [[ "$RUNNER_OS" == Windows ]] || {
+          echo "::error title=vcpkg binary cache::this action keys its cache by MSVC and runs on a Windows runner, not $RUNNER_OS"
+          exit 1
+        }
+        baseline="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/versions/baseline.json"
+        baseline_hash="$(sha256sum "$baseline" | cut -c1-16)"
+        vswhere="$(cygpath -u "${ProgramFiles:-C:\\Program Files} (x86)")/Microsoft Visual Studio/Installer/vswhere.exe"
+        msvc="$("$vswhere" -latest -products '*' -property installationVersion | tr -d '\r')"
+        [[ -n "$msvc" ]] || {
+          echo "::error title=vcpkg binary cache::vswhere names no Visual Studio, whose MSVC keys the cache"
+          exit 1
+        }
+        archives="$RUNNER_TEMP\\vcpkg-archives"
+        mkdir -p "$(cygpath -u "$archives")"
+        echo "VCPKG_BINARY_SOURCES=clear;files,$archives,readwrite" >> "$GITHUB_ENV"
+        echo "family=vcpkg-archives-$RUNNER_OS-$TRIPLET-${PORTS// /-}-" >> "$GITHUB_OUTPUT"
+        echo "abi=msvc$msvc-baseline$baseline_hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore vcpkg's binary cache
+      id: vcpkg-restore
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/vcpkg-archives
+        key: ${{ steps.vcpkg-cache.outputs.family }}${{ steps.vcpkg-cache.outputs.abi }}
+        restore-keys: |
+          ${{ steps.vcpkg-cache.outputs.family }}
+
+    - name: Install the ports from vcpkg
+      shell: bash
+      env:
+        PORTS: ${{ inputs.ports }}
+        TRIPLET: ${{ inputs.triplet }}
+      run: |
+        set -euo pipefail
+        echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+        ports=()
+        for port in $PORTS; do
+          ports+=("$port:$TRIPLET")
+        done
+        "$VCPKG_INSTALLATION_ROOT/vcpkg" install "${ports[@]}"
+
+    # Saved as soon as the ports are installed, so a run that fails later still
+    # leaves them to the next one.
+    - name: Save vcpkg's binary cache
+      id: vcpkg-save
+      if: steps.vcpkg-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/vcpkg-archives
+        key: ${{ steps.vcpkg-restore.outputs.cache-primary-key }}
+
+    - name: Keep only the newest vcpkg binary cache
+      if: steps.vcpkg-save.outcome == 'success'
+      uses: ./.github/actions/keep-one-cache
+      with:
+        prefix: ${{ steps.vcpkg-cache.outputs.family }}
+        keep: ${{ steps.vcpkg-restore.outputs.cache-primary-key }}

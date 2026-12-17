@@ -251,8 +251,9 @@ prefix_file = "bin/mnemosyne-cli"
 # format gates, llvm-tools for the size reader and disassembler of `nostd-mcu` where binutils for ARM
 # is absent. Its targets are every one a gate builds for: thumbv7em-none-eabihf and
 # thumbv6m-none-eabi (`nostd-mcu` and the codec frame probe it runs), wasm32-unknown-unknown
-# (`wasm32-scenarios`, and the visualizer's wasm-pack build) and wasm32-unknown-emscripten (the
-# ECMAScript frontend of both emscripten trees). A hosted lane installs the release with this line's
+# (`wasm32-scenarios`, and the visualizer's wasm-pack build), wasm32-unknown-emscripten (the
+# ECMAScript frontend of both emscripten trees) and x86_64-unknown-linux-musl (`tls-musl`, the TLS
+# crates and the relay's program for the target the relay is deployed as). A hosted lane installs the release with this line's
 # components and targets as well (.github/actions/install-rust reads them here): a gate in an image
 # runs on the lane's release mounted read-only, and no gate adds a part to it.
 [platform.linux.tools.rust]
@@ -261,7 +262,7 @@ version_pattern = '^channel = "([0-9.]+)"'
 path = "~/.local/rust/{version}/bin/cargo"
 check = "cargo {version}"
 prefix_link = "~/.local/rust/{version}"
-install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix} -c clippy -c rustfmt -c llvm-tools -t thumbv7em-none-eabihf -t thumbv6m-none-eabi -t wasm32-unknown-unknown -t wasm32-unknown-emscripten"
+install = "RUSTUP_HOME={scratch}/rh CARGO_HOME={scratch}/ch bash scripts/install_rust.sh {version} {prefix} -c clippy -c rustfmt -c llvm-tools -t thumbv7em-none-eabihf -t thumbv6m-none-eabi -t wasm32-unknown-unknown -t wasm32-unknown-emscripten -t x86_64-unknown-linux-musl"
 install_inputs = ["scripts/install_rust.sh"]
 needed_by = ["scripts/gate --rust"]
 
@@ -735,7 +736,7 @@ version_args = ["version"]
 install = "COSIGN_ROOT={prefix} bash scripts/install_cosign.sh"
 install_inputs = ["scripts/install_cosign.sh"]
 prefix_file = "bin/cosign"
-needed_by = ["authoring-core", "c11-mcu", "cbor-pin", "clang-format", "codec-no-alloc", "cpp-interface-standard", "cpp-suite", "cpp-suite-wasm", "cpp-thread-safe", "cpp-thread-safe-suites", "drift-suites", "ecma262-lowered-cpp", "ecma262-lowered-swift", "embed-manifest-failfast", "embed-vendor", "example-codegen", "forge-c11", "forge-cpp", "forge-go", "forge-kotlin", "forge-python", "forge-rust", "forge-swift", "formal-isolation", "formal-models", "formal-parse", "formal-proofs", "formal-seams", "formal-symbolic", "formal-theorems", "formal-traces", "generated-diff", "genmc-queue", "install-consumer", "mutation-rounds", "mutation-swift", "regen-reproduces", "release", "swift-backend", "targets", "tree-hygiene", "visualizer-layout", "visualizer-wasm", "w3c-c11", "w3c-cpp", "w3c-go", "w3c-kotlin", "w3c-python", "w3c-python-bindings", "w3c-rust", "w3c-swift", "w3c-wasm", "wasm32-scenarios", "workspace-ignored", "workspace-tests"]
+needed_by = ["authoring-core", "c11-mcu", "cbor-pin", "clang-format", "codec-no-alloc", "cpp-interface-standard", "cpp-suite", "cpp-suite-wasm", "cpp-thread-safe", "cpp-thread-safe-suites", "drift-suites", "ecma262-lowered-cpp", "ecma262-lowered-swift", "embed-manifest-failfast", "embed-vendor", "example-codegen", "forge-c11", "forge-cpp", "forge-go", "forge-kotlin", "forge-python", "forge-rust", "forge-swift", "formal-isolation", "formal-models", "formal-parse", "formal-proofs", "formal-seams", "formal-symbolic", "formal-theorems", "formal-traces", "generated-diff", "genmc-queue", "install-consumer", "mutation-rounds", "mutation-swift", "regen-reproduces", "release", "swift-backend", "targets", "tls-musl", "tree-hygiene", "visualizer-layout", "visualizer-wasm", "w3c-c11", "w3c-cpp", "w3c-go", "w3c-kotlin", "w3c-python", "w3c-python-bindings", "w3c-rust", "w3c-swift", "w3c-wasm", "wasm32-scenarios", "workspace-ignored", "workspace-tests"]
 
 # Headless Chrome, pinned as a Chrome for Testing release (`scripts/install_chrome.sh`, which says
 # why and how it is checked). `prefix_link` makes the unpacked archive the store entry, because the
