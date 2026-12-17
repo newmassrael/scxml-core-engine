@@ -431,6 +431,21 @@ _CHECKOUT_RECORD = "sce_checkout.txt"
 # the checkout).
 _OWN_ENTRIES = ("BUILD.bazel", "WORKSPACE", "sce", "third_party", _CHECKOUT_RECORD)
 
+# The checkout's own Bazel module (docs/adr/0237, step b): its module file and
+# lock, its settings, and the convenience links a build of it leaves at its root
+# (`bazel-<name>`). They belong to the checkout's build of itself and not to the
+# repository a consumer fetches, and a link would bring that build's output tree
+# into it.
+_ROOT_MODULE_ENTRIES = (
+    ".bazelignore",
+    ".bazelrc",
+    ".bazelrc.user",
+    ".bazelversion",
+    "MODULE.bazel",
+    "MODULE.bazel.lock",
+)
+_ROOT_MODULE_LINK_PREFIX = "bazel-"
+
 def _third_party_record(ctx, root):
     """The entries of the checkout's third_party/dependencies.json, by name."""
     path = root.get_child("third_party").get_child("dependencies.json")
@@ -513,7 +528,9 @@ def _sce_local_repository_impl(ctx):
     # repository holds of its own.
     for entry in root.readdir():
         name = entry.basename
-        if name in _SKIP_DIRS or name in _OWN_ENTRIES:
+        if name in _SKIP_DIRS or name in _OWN_ENTRIES or name in _ROOT_MODULE_ENTRIES:
+            continue
+        if name.startswith(_ROOT_MODULE_LINK_PREFIX):
             continue
         ctx.symlink(entry, name)
 
