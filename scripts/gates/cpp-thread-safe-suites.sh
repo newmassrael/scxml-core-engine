@@ -14,12 +14,15 @@
 # the engine's queue) skipped itself in every ThreadSanitizer build, on a crash
 # glibc's getaddrinfo once had in a container whose nscd answered it (glibc
 # bz 16743), which no report of a race ever supported; the skips are gone, and
-# this is the run that says whether a race was behind them. The W3C programs and
-# the interactive suite are the engine's whole conformance surface with a
-# scheduler thread, a BasicHTTP listener and the queue they post into; the
-# integration cases are the processor's own:
+# this is the run that says whether a race was behind them. The first case it
+# ran crashed with no report: cpp-httplib looked the host's name up on a thread
+# glibc starts for itself, which ThreadSanitizer cannot follow
+# (HTTPLIB_USE_NON_BLOCKING_GETADDRINFO in the root CMakeLists.txt). The W3C
+# programs and the interactive suite are the engine's whole conformance surface
+# with a scheduler thread, a BasicHTTP listener and the queue they post into;
+# the integration cases are the processor's own:
 #   EventSchedulingTest.W3C_Test513_*, EventSchedulingTest.W3CHttpTestServer_*,
-#   HttpEventTargetTest.* and SCXMLEventTest.SendActionExternalTargetNotSupported.
+#   HttpEventTargetTest.* and SCXMLEventTest.SendActionExternalTarget*.
 #
 # WHY A TREE OF ITS OWN, and not `cpp-thread-safe`'s: the same configuration
 # (`sce_gate_thread_safe_tree` in lib.sh says why), with the test families
@@ -59,7 +62,7 @@ if [[ -S /var/run/nscd/socket ]]; then
 fi
 
 # ── The BasicHTTP processor's integration cases ─────────────────────────
-INTEGRATION_FILTER="EventSchedulingTest.W3C_Test513_*:EventSchedulingTest.W3CHttpTestServer_*:HttpEventTargetTest.*:SCXMLEventTest.SendActionExternalTargetNotSupported"
+INTEGRATION_FILTER="EventSchedulingTest.W3C_Test513_*:EventSchedulingTest.W3CHttpTestServer_*:HttpEventTargetTest.*:SCXMLEventTest.SendActionExternalTarget*"
 sce_gate_step "building integration_tests"
 sce_gate_build "$BUILD_DIR" --target integration_tests \
     || sce_gate_fail "integration_tests build"
@@ -73,12 +76,12 @@ PROGRAM="$BUILD_DIR/tests/integration_tests"
 # this machine starts no ThreadSanitizer program at all.
 sce_gate_tsan_start "$PROGRAM" "$SCRATCH/list.txt" --gtest_filter="$INTEGRATION_FILTER"
 
-# Twelve cases are what the filter selected when it was written (two of
-# EventSchedulingTest, nine of HttpEventTargetTest, one of SCXMLEventTest); a
+# Thirteen cases are what the filter selected when it was written (two of
+# EventSchedulingTest, nine of HttpEventTargetTest, two of SCXMLEventTest); a
 # shorter list is a case renamed out of the filter.
 listed="$(grep -c '^  [A-Za-z_]' "$SCRATCH/list.txt" || true)"
-(( ${listed:-0} >= 12 )) \
-    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where twelve were written"
+(( ${listed:-0} >= 13 )) \
+    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s) for $INTEGRATION_FILTER, where thirteen were written"
 
 sce_gate_step "running $listed integration case(s) under ThreadSanitizer"
 LOG="$SCRATCH/integration.log"

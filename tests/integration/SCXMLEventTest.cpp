@@ -18,10 +18,16 @@
 #include "runtime/ExecutionContextImpl.h"
 #include "runtime/JsonUtils.h"
 #include "scripting/ScriptEngineProvider.h"
+#ifndef __EMSCRIPTEN__
+#include "tests/w3c/W3CHttpTestServer.h"
+#endif
 #include <chrono>
 #include <gtest/gtest.h>
 #include <memory>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace SCE {
 
@@ -247,27 +253,53 @@ TEST_F(SCXMLEventTest, SendActionValidationMissingEvent) {
               Common::errorData(Common::ErrorReason::ExpressionFailed, "Send action has no event or eventexpr"));
 }
 
+#ifndef __EMSCRIPTEN__
 /**
- * @brief Test SendAction with external target (HTTP support available)
+ * @brief A send to an external target is POSTed to it by the BasicHTTP processor
+ *
+ * The listener is this process's, on a port the kernel assigns, and the target
+ * names its host ("localhost") rather than an address, so the client looks a
+ * name up and no network is needed.
  */
-TEST_F(SCXMLEventTest, SendActionExternalTargetNotSupported) {
-    // Create send action with external target
+TEST_F(SCXMLEventTest, SendActionExternalTargetIsPostedByHttp) {
+    std::vector<std::string> postedEvents;
+    W3C::W3CHttpTestServer listener(0, "/webhook");
+    listener.setEventCallback(
+        [&postedEvents](const std::string &eventName, const std::string &) { postedEvents.push_back(eventName); });
+    ASSERT_TRUE(listener.start()) << "a listener on a kernel-assigned port could not start";
+
     auto sendAction = std::make_shared<SendAction>("external.event", "send5");
-    sendAction->setTarget("http://example.com/webhook");
+    sendAction->setTarget(listener.accessUri());
     sendAction->setData("'test'");  // W3C SCXML: data attribute is evaluated as JavaScript expression
 
-    // Execute the action
-    bool result = sendAction->execute(*context_);
+    EXPECT_TRUE(sendAction->execute(*context_));
 
-    // SCXML Compliance: Send actions use "fire and forget" semantics
-    // They should return true immediately after queuing, even if HTTP fails later
-    EXPECT_TRUE(result);
+    // The action reads the delivery's result before it returns, so the POST has
+    // been answered; stop() ends the listener's threads before what they
+    // recorded is read.
+    listener.stop();
+    EXPECT_EQ(postedEvents, std::vector<std::string>{"external.event"});
+    EXPECT_TRUE(raisedEvents_.empty()) << "a delivered send raised '" << raisedEvents_.front().first << "'";
+}
+#endif  // !__EMSCRIPTEN__
 
-    // Wait for async HTTP processing to complete
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+/**
+ * @brief A send whose external target cannot be reached succeeds as an action
+ *
+ * The send's failure is the document's to handle and does not end the block it
+ * is in: the action returns true, and error.communication says the message did
+ * not go. Port 1 of the loopback address is reserved and unbound, so the POST
+ * is refused at once, with no name looked up and no network.
+ */
+TEST_F(SCXMLEventTest, SendActionExternalTargetUnreachableRaisesErrorCommunication) {
+    auto sendAction = std::make_shared<SendAction>("external.event", "send5");
+    sendAction->setTarget("http://127.0.0.1:1/webhook");
+    sendAction->setData("'test'");  // W3C SCXML: data attribute is evaluated as JavaScript expression
 
-    // Note: HTTP errors are logged but don't affect the send action result
-    // This follows SCXML "fire and forget" specification
+    EXPECT_TRUE(sendAction->execute(*context_));
+
+    ASSERT_EQ(raisedEvents_.size(), 1u);
+    EXPECT_EQ(raisedEvents_[0].first, "error.communication");
 }
 
 /**
