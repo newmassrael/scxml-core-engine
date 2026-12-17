@@ -270,7 +270,7 @@ source "$SCE_REPO_ROOT/scripts/lib/sce_http_endpoint.sh"
 # The libraries a mode sources only once it reaches the code that needs them.
 # Each is sourced through `mutation_source_lib`, which refuses a name not
 # listed here, so `--harness` names every one of them by sourcing this list.
-MUTATION_LAZY_LIBRARIES=(sce_codegen.sh rust_toolchains.sh swift_pin.sh)
+MUTATION_LAZY_LIBRARIES=(sce_codegen.sh rust_toolchains.sh swift_pin.sh swift_package_trees.sh)
 mutation_source_lib() {
     local name="$1"
     if [[ " ${MUTATION_LAZY_LIBRARIES[*]} " != *" $name "* ]]; then
@@ -2812,9 +2812,12 @@ mutation_go_check_selector() {
 # The generated machines of `backends/swift/tests` are not committed: the package's build
 # tool plugin writes them at the start of every build (docs/adr/0097, the amendment of
 # 2026-12-16), from templates the generator reads at run time, so a mutated template is in
-# the next build with nothing declared. The generator the plugin runs is resolved before
-# each build (`mutation_swift_generator`), so a case that moves the generator's own sources
-# is built with one of the sources it left and not refused as stale.
+# the next build with nothing declared. Nor are the trees of the Mesh packages a package may
+# depend on (the amendment on the Mesh libraries), which no build writes: they are written
+# before each build, as the Swift lane writes them (`sce_swift_package_trees`), so a mutated
+# template reaches them too. The generator both run is resolved before each build
+# (`mutation_swift_generated`), so a case that moves the generator's own sources is built
+# with one of the sources it left and not refused as stale.
 #
 # The tests are run directly with `--skip-build` after a build the round owns, for the
 # reason the Go runner runs its compiled binary: the verdict is read from the run's own
@@ -2847,18 +2850,30 @@ mutation_swift_use_toolchain() {
         && grep -qF "$(sce_swift_pin_tag "$version")" <<<"$(swift --version 2>&1)"
 }
 
-# Export SCE_CODEGEN, the generator a package's build tool plugin writes its machines with,
-# when the package's manifest applies the plugin: `sce_codegen_require` hands back the one
-# a profile holds when it was built from these sources and builds one otherwise, its output
-# going to the build log. A package that applies no plugin needs no generator, and none is
-# built for it.
-mutation_swift_generator() {
-    local dir
+# Write what the package's build compiles and no commit holds: export SCE_CODEGEN, the
+# generator a package's build tool plugin writes its machines with, when the package's
+# manifest applies the plugin, and write with it each tree the package or a package it depends
+# on compiles and no build writes (`sce_swift_package_trees`). `sce_codegen_require` hands
+# back the one a profile holds when it was built from these sources and builds one otherwise,
+# its output going to the build log. A package that needs neither needs no generator, and
+# none is built for it.
+mutation_swift_generated() {
+    local dir named tree
+    local -a trees=()
     dir="$(mutation_swift_package_dir)"
-    grep -qF 'MaterializeTree' "$dir/Package.swift" || return 0
+    mutation_source_lib swift_package_trees.sh
+    named="$(sce_swift_package_trees "$SCE_REPO_ROOT" "$dir" 2>>"$MUTATION_BUILD_LOG")" || return 1
+    [[ -z "$named" ]] || mapfile -t trees <<<"$named"
+    if [[ ${#trees[@]} -eq 0 ]] && ! grep -qF 'MaterializeTree' "$dir/Package.swift"; then
+        return 0
+    fi
     mutation_source_lib sce_codegen.sh
     SCE_CODEGEN="$(sce_codegen_require "$SCE_REPO_ROOT" 2>>"$MUTATION_BUILD_LOG")" || return 1
     export SCE_CODEGEN
+    for tree in "${trees[@]}"; do
+        "$SCE_CODEGEN" materialize "$tree" --into "$SCE_REPO_ROOT" --replace \
+            >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
+    done
 }
 
 mutation_swift_require() {
@@ -2922,7 +2937,7 @@ mutation_swift_resolve() {
     local dir bin artifact
     mutation_swift_require || exit 2
     dir="$(mutation_swift_package_dir)"
-    mutation_swift_generator || true
+    mutation_swift_generated || true
     ( cd "$dir" && swift build --build-tests ) >>"$MUTATION_BUILD_LOG" 2>&1 || true
     bin="$( cd "$dir" && swift build --build-tests --show-bin-path 2>/dev/null )" || true
 
@@ -2945,7 +2960,7 @@ mutation_swift_build_and_hash() {
     local dir
     dir="$(mutation_swift_package_dir)"
     : >"$MUTATION_BUILD_LOG"
-    mutation_swift_generator || return 1
+    mutation_swift_generated || return 1
     ( cd "$dir" && swift build --build-tests ) >>"$MUTATION_BUILD_LOG" 2>&1 || return 1
     mutation_hash_artifacts
 }
@@ -3700,7 +3715,8 @@ mutation_check_template_bridge() {
     # nothing declared. `ctest` does — `cmake --build` regenerates — and the
     # Go and pytest runners call `mutation_regenerate` from their own resolve,
     # and `swift`'s build runs the build tool plugin that writes the machines
-    # of the one package that compiles generated ones (`mutation_swift_generator`).
+    # of the one package that compiles generated ones, after the round writes
+    # the Mesh trees a package depends on (`mutation_swift_generated`).
     # `cargo` and `gradle` are held to declare one. A Gradle round holds its
     # modules' tree writes off after its first invocation
     # (`MUTATION_GRADLE_TREES_WRITTEN`), so a template mutation reaches its
