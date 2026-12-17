@@ -1286,14 +1286,16 @@ fn a_placed_chain_its_parts_cannot_write_whole_is_refused() {
 
 /// docs/adr/0199, D7: the parts hold a placed chain as `{Codec}{Chain}Placed`,
 /// one `Maybe` of the entry's parts per identity in the document's order and
-/// the forwarded entries within the depth the places leave; the form of the
-/// parts presents its walk as the chain's entries, there where it holds one,
-/// and the source says the placed value whole.
+/// the forwarded entries within the depth the places leave; the placed value
+/// is one source of the chain by identity (`{Codec}{Chain}Source`,
+/// docs/adr/0232, D4), whose walk the parts present as the chain's entries,
+/// there where it holds one, and the codec's source says the chain as a walk
+/// of any source's entries.
 ///
-/// Turns red where `placed_definitions` of `rust_source.rs` orders the places
-/// otherwise, bounds the forwarded entries otherwise, or where `parts_read`,
-/// `parts_field_type`, `source_accessor_type` or `parts_of_definition` hold
-/// the chain as its list.
+/// Turns red where `placed_definitions` or `placed_source` of
+/// `rust_source.rs` orders the places otherwise or bounds the forwarded
+/// entries otherwise, or where `parts_read` or `parts_field_type` hold the
+/// chain as its list.
 #[test]
 fn rust_holds_a_placed_chain_in_the_parts_as_its_places_in_wire_order() {
     let code = flat_rust(&gated_chain(PLACED, PLACES));
@@ -1304,14 +1306,21 @@ fn rust_holds_a_placed_chain_in_the_parts_as_its_places_in_wire_order() {
         format!("pub one_ext: {RUNTIME}Maybe<{entry}>,"),
         format!("pub forwarded: {RUNTIME}Bounded<{RUNTIME}FrameSlice<'a, {entry}>, 2>,"),
         format!("two_ext: {RUNTIME}Maybe::none(), one_ext: {RUNTIME}Maybe::none(), forwarded: {RUNTIME}Bounded::empty(),"),
+        "pub trait PushMessageExtsSource {".to_string(),
         format!(
-            "pub fn entries(&self) -> {RUNTIME}BoundedIter<{RUNTIME}PlacedEntries<'_, {entry}, 2>, 4> {{ \
-             {RUNTIME}placed_entries([self.two_ext.as_option(), self.one_ext.as_option()], &self.forwarded) }}"
+            "fn entries(&self) -> {RUNTIME}BoundedIter<impl ExactSizeIterator<Item = Self::Entry<'_>> + Clone, 4> {{ \
+             {RUNTIME}placed_walk([self.two_ext(), self.one_ext()], self.forwarded()) }}"
         ),
+        format!(
+            "impl<'a> PushMessageExtsSource for PushMessageExtsPlaced<'a> {{ type Entry<'s> = &'s {entry} where Self: 's;"
+        ),
+        "fn two_ext(&self) -> Option<Self::Entry<'_>> { self.two_ext.as_option() }".to_string(),
         "pub exts: PushMessageExtsPlaced<'a>,".to_string(),
-        "self.exts.entries().present::<1>()".to_string(),
-        "fn exts(&self) -> PushMessageExtsPlaced<'_>;".to_string(),
-        "exts: src.exts(),".to_string(),
+        "PushMessageExtsSource::entries(&self.exts).present::<1>()".to_string(),
+        format!(
+            "fn exts(&self) -> Option<{RUNTIME}BoundedIter<impl ExactSizeIterator<Item = impl \
+             super::codec_chain_admit_entry::CodecChainAdmitEntryForm> + Clone, 4, 1>>;"
+        ),
     ] {
         assert!(code.contains(&said), "push_message does not print `{said}`:\n{code}");
     }

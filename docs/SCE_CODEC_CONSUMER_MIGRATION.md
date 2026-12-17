@@ -8546,3 +8546,57 @@ Landing: the commit that adds this section. No type or function of `sce-specs` c
   command a process runs is built the same way.
 - `sce-specs/src/request_life/generated` and `sce-specs/src/import_life/generated` are in no commit, and
   `sce-specs/machines/generate.sh` is gone; `scripts/materialize.sh specs` writes both files to be read.
+## A printed Rust codec is written from a consumer's own value where it lies (ADR 0171, amendment of 2026-12-17)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. The
+bytes every encode writes do not change. A consumer regenerates its Rust codecs. It replaces, for every codec the
+build prints, what "A Rust codec's encode reads its own forms, and a consumer's type fills the parts" says above; a
+codec the build reads by its table stays as that section says, and so do a CBOR and a content-line codec.
+
+A build prints a codec unless it names its hot codecs (`ForgeCompileOptions::inline_decode` as
+`InlineDecode::Codecs`): such a build reads the codecs it does not name by their tables where `ColdCodecs` says so.
+
+- **`{Codec}Source` is the trait the writer reads, and any type implements it.** Each accessor returns the field in
+  the form the writer takes, not the one the parts hold it in:
+  - a byte string is `Bounded<impl ByteRun, MAX, MIN>`: a slice, a `FrameRun` of several, or a run of the consumer's;
+  - a list is `BoundedIter<impl ExactSizeIterator<Item = impl {Entry}Source> + Clone, MAX, MIN>`, a walk of the
+    consumer's own entries, made by `BoundedIter::new`; no slice of parts is built;
+  - an embedded body is `&impl {Body}Source`, in an `Option` where a gate leaves it out;
+  - the arm of a variant (`body()`) is `{Codec}VariantForm` over a source of each arm's body;
+  - a number, a flag and a text are as before.
+
+  A consumer's `impl {Codec}Source for T` fails with `E0053` (an incompatible type for the trait) at each accessor
+  whose type moved.
+
+  ```rust
+  impl CodecRepeatBasicSource for Fragments {
+      fn frags(&self) -> BoundedIter<impl ExactSizeIterator<Item = impl CodecRepeatElemSource> + Clone, 32> {
+          BoundedIter::new(self.0.iter()).expect("the sender holds at most 32")
+      }
+  }
+  ```
+
+- **`{Codec}Parts::of` and `{Codec}EnvelopeParts::of` are gone.** Hand the value itself to the writer:
+  `{Codec}Parts::of(&src).encode(&mut sink)` is `{Codec}Wire::encode_form(&src, &mut sink)`. `{Codec}Wire::size_of`,
+  `measure`, `write_window`, `tag_of` and `input_{i}` take the value too, where they took its parts. The parts stay
+  and implement the source, so a sender that fills them, and `{Codec}Parts::encode`, change nothing.
+- **An arm's entry takes a source of the envelope and a source of the body**: `encode_{arm}(&record, &body, w)` and
+  `count_{arm}(&record, &body)`, where `record` implements `{Codec}EnvelopeSource` and `body` the arm's
+  `{Body}Source`. The envelope's parts and the body's parts are accepted as before.
+- **A chain placed by identity is `{Codec}{Chain}Source`**: an accessor for each identity the chain knows, which
+  returns the entry or none, `forwarded`, the entries sent on unread, and `entries`, provided, the walk of both. A
+  record that holds its entries by their identity implements it and presents the chain by `self.{chain}.entries()`;
+  an entry it does not hold is no slot and writes no byte. `{Codec}{Chain}Placed` implements it, so a sender that
+  fills one and puts it in the parts changes nothing; code that calls the placed value's `entries()` itself brings
+  the trait into scope, since the method is the trait's now.
+- **A count is the source's**: `size_of` and `count_{arm}` answer the number of bytes the writer writes for the same
+  value, and a counting sink (`CountSink`, or one of the consumer's) handed to `encode_form` runs the writer itself.
+- **The writer is one function for each type of source**, out of line where its set writes it more than once. A
+  program that writes one codec both from its parts and from a type of its own holds two copies of it; it holds one
+  where every send goes through one of the two.
+- **No chain keeps an identity in a field named `entries`**, since the source's walk has that name: the generator
+  refuses such a codec where it prints it, as it did under `sce:source="in-place"`. Rename the `keep`.
+- **A build that names hot codecs decides the trait codec by codec.** The structs, enums and fields are the same
+  whichever codecs it names; the accessors of `{Codec}Source` are a printed codec's or a table's. A consumer that
+  implements a codec's source and wants one implementation for every build states `sce:source="in-place"` on the
+  codec and on each codec it holds: no build reads such a codec by its table. The statement asks for nothing else.

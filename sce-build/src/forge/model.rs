@@ -4503,13 +4503,14 @@ impl CodecFrequency {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CodecSource {
-    /// The codec's parts, which a consumer's value is read into first: every
-    /// codec that states none.
+    /// The consumer's own value where the build prints the codec, and the
+    /// codec's parts, which that value is read into first, where the build
+    /// reads the codec by its table: every codec that states none.
     #[default]
     Parts,
-    /// The consumer's own value, read where it lies: its type implements the
-    /// codec's source trait, and the writer reads each accessor once and
-    /// builds no parts.
+    /// The consumer's own value, read where it lies in every build: its type
+    /// implements the codec's source trait, and the writer reads each accessor
+    /// once and builds no parts.
     InPlace,
 }
 

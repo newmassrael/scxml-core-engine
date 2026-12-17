@@ -2,20 +2,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A Rust codec with a variant presents the fields beside its arm in a trait of
-//! their own, `{Codec}EnvelopeSource` for a consumer's type and the sealed
-//! `{Codec}EnvelopeForm` for its own forms, and has an entry for each arm, which
+//! their own, `{Codec}EnvelopeSource`, and has an entry for each arm, which
 //! writes a value whose arm the sender knows by that arm's codec alone
-//! (docs/adr/0171, decisions 1 and 2). An entry is handed the parts of the
-//! envelope and the parts of the arm's body, so no entry is generic over a
-//! consumer's type (docs/adr/0180, D5).
+//! (docs/adr/0171, decisions 1 and 2). An entry is handed a source of the
+//! envelope and a source of the arm's codec, of whatever types hold them, and
+//! reads each where it lies, so it builds no parts (docs/adr/0171, amendment of
+//! 2026-12-17); the parts of the envelope are one such source.
 //!
 //! An entry is the codec's encode with the arm fixed: where the writes before
 //! the body are printed apart (docs/adr/0126) it calls them and writes the arm's
 //! body; where the head reads the arm (its tag, an input an arm says) it is the
-//! whole encode, each read of the arm printed as the arm's value; where the codec
-//! lowers its forms to its parts it makes the parts of the envelope and the
-//! arm's body and calls the one parts writer. What the entries write, byte for
-//! byte against `encode_form`, is held by
+//! whole encode, each read of the arm printed as the arm's value. What the
+//! entries write, byte for byte against `encode_form`, is held by
 //! `backends/rust/forge-conformance/tests/forge_arm_entry_round_trip.rs`.
 
 use std::path::PathBuf;
@@ -128,18 +126,17 @@ fn reaches_its_arm_alone(entry: &str, alias: &str, aliases: &[&str]) {
 }
 
 /// The traits of a codec with a variant keep the arm alone, and every accessor
-/// beside it is the envelope's, which the arm's trait requires: for a
-/// consumer's type, `{Codec}Source` over `{Codec}EnvelopeSource`, each field in
-/// the type the parts hold it in, and for the codec's own forms the sealed
-/// `{Codec}Form` over `{Codec}EnvelopeForm`. Each of the codec's own forms
-/// implements both form traits, the accessors in the envelope's impl, and is
-/// marked as a form of the codec's own; the parts of the envelope are the
-/// parts' fields beside the arm, in their types. A codec with no variant is as
-/// it was.
+/// beside it is the envelope's, which the arm's trait requires:
+/// `{Codec}Source` over `{Codec}EnvelopeSource`, each body a source of its own
+/// codec, and neither sealed, so a consumer's type implements both. Each of the
+/// codec's own forms implements both, the accessors in the envelope's impl,
+/// under the hidden names `{Codec}Form` and `{Codec}EnvelopeForm`; the parts of
+/// the envelope are the parts' fields beside the arm, in their types. A codec
+/// with no variant has one trait.
 ///
-/// Turns red where `form_definition`, `source_definition`, `reference_impl`,
-/// `impl_for`, `parts_definition` or `parts_impl` of `rust_source.rs` keeps
-/// the fields in the arm's trait.
+/// Turns red where `form_definition`, `source_trait_definition`,
+/// `reference_impl`, `impl_for`, `parts_definition` or `parts_impl` of
+/// `rust_source.rs` keeps the fields in the arm's trait.
 #[test]
 fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their_own() {
     let code = rust_of("codec_zenoh_request");
@@ -147,7 +144,7 @@ fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their
     for accessor in [
         "fn header(&self) -> u8;",
         "fn rid(&self) -> u64;",
-        "fn keyexpr(&self) -> super::codec_zenoh_wireexpr::CodecZenohWireexprParts",
+        "fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm;",
         "fn extensions(&self) -> Option<",
     ] {
         assert!(
@@ -164,33 +161,22 @@ fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their
         "pub trait CodecZenohRequestSource: CodecZenohRequestEnvelopeSource {",
     );
     assert!(
-        source.contains("fn body(&self) -> CodecZenohRequestPartsBody<'_>;"),
-        "the source trait does not present the arm as the parts hold it:\n{source}"
+        source.contains("fn body(&self) -> CodecZenohRequestVariantForm<'_, "),
+        "the source trait does not present the arm as a source of its codec:\n{source}"
     );
     assert!(
         !source.contains("fn header(") && !source.contains("fn rid("),
         "the source trait presents a field beside the arm:\n{source}"
     );
-    let envelope = item(
-        &code,
-        "pub trait CodecZenohRequestEnvelopeForm: ::sce_forge_runtime::__private::Form {",
-    );
-    assert!(
-        envelope.contains(
-            "fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm;"
-        ) && !envelope.contains("fn body("),
-        "the envelope's form trait is not the fields:\n{envelope}"
-    );
-    let form = item(
-        &code,
-        "pub trait CodecZenohRequestForm: CodecZenohRequestEnvelopeForm {",
-    );
-    assert!(
-        form.contains("fn body(&self) -> CodecZenohRequestVariantForm<'_, ")
-            && !form.contains("fn header(")
-            && !form.contains("fn rid("),
-        "the form trait is not the arm alone:\n{form}"
-    );
+    for renamed in [
+        "pub use self::CodecZenohRequestEnvelopeSource as CodecZenohRequestEnvelopeForm;",
+        "pub use self::CodecZenohRequestSource as CodecZenohRequestForm;",
+    ] {
+        assert!(
+            code.contains(&format!("#[doc(hidden)]\n{renamed}\n")),
+            "the request has no hidden `{renamed}`:\n{code}"
+        );
+    }
     // The reference, the parts, the owned form and the view each implement both.
     for (generics, form) in [
         ("<T: CodecZenohRequestEnvelopeForm + ?Sized>", "&T"),
@@ -222,18 +208,10 @@ fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their
             "the form's impl for `{form}` is not the arm alone:\n{arm}"
         );
     }
-    for (generics, form) in [
-        ("<'a>", "CodecZenohRequestParts<'a>"),
-        ("<'a>", "CodecZenohRequestEnvelopeParts<'a>"),
-        ("<S: CodecZenohRequestWrite>", "CodecZenohRequestOwned<S>"),
-        ("<'a>", "CodecZenohRequestView<'a>"),
-    ] {
-        let marker = format!("impl{generics} ::sce_forge_runtime::__private::Form for {form} {{}}");
-        assert!(
-            code.contains(&marker),
-            "`{form}` is not marked as a form of the codec's own:\n{code}"
-        );
-    }
+    assert!(
+        !code.contains("__private::Form"),
+        "the request, which the build prints, seals a form:\n{code}"
+    );
     let parts = item(&code, "pub struct CodecZenohRequestEnvelopeParts<'a> {");
     for member in [
         "pub header: u8,",
@@ -268,62 +246,57 @@ fn a_codec_with_a_variant_presents_its_fields_beside_the_arm_in_a_trait_of_their
         "codec_zenoh_ext_entry's envelope parts carry a lifetime they do not use:\n{code}"
     );
 
-    // A codec with no variant has one trait of each, as it had.
+    // A codec with no variant has one trait.
     let code = rust_of("codec_zenoh_wireexpr");
     assert!(
         code.contains("pub trait CodecZenohWireexprSource {")
-            && code.contains(
-                "pub trait CodecZenohWireexprForm: ::sce_forge_runtime::__private::Form {"
-            )
+            && code.contains("pub use self::CodecZenohWireexprSource as CodecZenohWireexprForm;")
             && !code.contains("EnvelopeSource")
             && !code.contains("EnvelopeForm"),
         "a codec with no variant presents an envelope:\n{code}"
     );
 }
 
-/// Each arm's entries take the parts of the envelope as `src` and the parts of
-/// the arm's body as `body`, and are generic over nothing but the sink; the
-/// default arm's take the tag it holds. A codec a parent sets a flag of has the
-/// entry's `_in` form, and the writer and the count are hidden as
-/// `write_printed` is.
+/// Each arm's entries take a source of the envelope as `src` and a source of
+/// the arm's codec as `body`, each of its own type, so a sender hands both
+/// where they lie; the default arm's take the tag it holds. A codec a parent
+/// sets a flag of has the entry's `_in` form, and the writer and the count are
+/// hidden as `write_printed` is.
 ///
 /// Turns red where `arm_entry` of `rust_source.rs` prints another signature.
 #[test]
 fn each_arm_has_an_entry_that_takes_the_envelope_and_the_arms_body() {
     let code = rust_of("codec_zenoh_request");
-    let envelope = "src: &CodecZenohRequestEnvelopeParts<'_>";
-    for (alias, parts) in [
-        ("codec_zenoh_msg_put", "CodecZenohMsgPutParts"),
-        ("codec_zenoh_msg_del", "CodecZenohMsgDelParts"),
-        ("codec_zenoh_query", "CodecZenohQueryParts"),
+    for (alias, form) in [
+        ("codec_zenoh_msg_put", "CodecZenohMsgPutForm"),
+        ("codec_zenoh_msg_del", "CodecZenohMsgDelForm"),
+        ("codec_zenoh_query", "CodecZenohQueryForm"),
     ] {
-        let body = format!("body: &super::{alias}::{parts}");
-        for (name, generics, rest) in [
+        let sources = format!(
+            "S: CodecZenohRequestEnvelopeForm + ?Sized, B: super::{alias}::{form} + ?Sized"
+        );
+        for (name, sink, rest) in [
             (
                 format!("encode_{alias}"),
-                "<K: SceSink>",
+                ", K: SceSink",
                 ", w: &mut K) -> Result<(), K::Error> {",
             ),
             (
                 format!("write_{alias}"),
-                "<K: SceSink>",
+                ", K: SceSink",
                 ", w: &mut K) -> Result<(), K::Error> {",
             ),
             (
                 format!("write_{alias}_in"),
-                "<K: SceSink>",
+                ", K: SceSink",
                 ", w: &mut K, over: &CodecZenohRequestOverrides) -> Result<(), K::Error> {",
             ),
             (format!("count_{alias}"), "", ") -> usize {"),
         ] {
-            let head = signature(&code, &name);
-            let taken = [
-                format!("    pub fn {name}{generics}({envelope}, {body}{rest}"),
-                format!("    pub fn {name}{generics}({envelope}, {body}<'_>{rest}"),
-            ];
-            assert!(
-                taken.iter().any(|t| t == head),
-                "the entry `{name}` takes another signature than the parts:\n{head}"
+            assert_eq!(
+                signature(&code, &name),
+                format!("    pub fn {name}<{sources}{sink}>(src: &S, body: &B{rest}"),
+                "the entry `{name}` does not take a source of the envelope and one of its arm"
             );
         }
         for hidden in [
@@ -346,29 +319,33 @@ fn each_arm_has_an_entry_that_takes_the_envelope_and_the_arms_body() {
             "`encode_{alias}` is not its writer behind the encode's guard"
         );
     }
-    let head = signature(&code, "encode_default");
-    assert!(
-        head.starts_with(&format!(
-            "    pub fn encode_default<K: SceSink>({envelope}, tag: CodecZenohRequestUnknownTag, body: &super::codec_zenoh_query::CodecZenohQueryParts"
-        )) && head.ends_with(", w: &mut K) -> Result<(), K::Error> {"),
-        "the default arm's entry does not take its tag:\n{head}"
+    let sources = "S: CodecZenohRequestEnvelopeForm + ?Sized, \
+                   B: super::codec_zenoh_query::CodecZenohQueryForm + ?Sized";
+    let taken = "src: &S, tag: CodecZenohRequestUnknownTag, body: &B";
+    assert_eq!(
+        signature(&code, "encode_default"),
+        format!(
+            "    pub fn encode_default<{sources}, K: SceSink>({taken}, w: &mut K) -> Result<(), K::Error> {{"
+        ),
+        "the default arm's entry does not take its tag"
     );
-    let head = signature(&code, "count_default");
-    assert!(
-        head.starts_with(&format!(
-            "    pub fn count_default({envelope}, tag: CodecZenohRequestUnknownTag, body: &super::codec_zenoh_query::CodecZenohQueryParts"
-        )) && head.ends_with(") -> usize {"),
-        "the default arm's count does not take its tag:\n{head}"
+    assert_eq!(
+        signature(&code, "count_default"),
+        format!("    pub fn count_default<{sources}>({taken}) -> usize {{"),
+        "the default arm's count does not take its tag"
     );
     // A codec no parent sets a flag of has no `_in` form.
     let code = rust_of("codec_zenoh_push");
-    let head = signature(&code, "write_codec_zenoh_push_body");
+    assert_eq!(
+        signature(&code, "write_codec_zenoh_push_body"),
+        "    pub fn write_codec_zenoh_push_body<S: CodecZenohPushEnvelopeForm + ?Sized, \
+         B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized, K: SceSink>\
+         (src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {",
+        "codec_zenoh_push's entry is not its writer"
+    );
     assert!(
-        head.starts_with(
-            "    pub fn write_codec_zenoh_push_body<K: SceSink>(src: &CodecZenohPushEnvelopeParts, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts"
-        ) && head.ends_with(", w: &mut K) -> Result<(), K::Error> {")
-            && !code.contains("write_codec_zenoh_push_body_in"),
-        "codec_zenoh_push's entry is not its writer:\n{head}"
+        !code.contains("write_codec_zenoh_push_body_in"),
+        "codec_zenoh_push's entry has an `_in` form:\n{code}"
     );
 }
 
@@ -537,65 +514,43 @@ fn an_entry_writes_its_arms_tag_and_the_inputs_its_arm_says() {
     );
 }
 
-/// A chain's entry writes its wire from its parts (docs/adr/0058, amendment of
-/// 2026-11-25): an arm's entry makes the parts of the value of the envelope's
-/// parts and the arm's body's parts and calls the one parts writer, so the wire
-/// stays one function.
+/// A chain's entry, whose flag that ends the chain its parent sets, writes an
+/// arm by that arm's codec over the body it is handed, as every codec's entry
+/// does: it makes no parts of the envelope and the body, and the one printed
+/// writer is the only other function that writes the codec.
 ///
-/// Turns red where the `lowers_to_parts` branch of `arm_entry` of
-/// `rust_source.rs` writes another way.
+/// Turns red where `arm_entry` of `rust_source.rs` writes the parts of the arm
+/// rather than the arm.
 #[test]
-fn an_entry_of_a_codec_written_from_its_parts_lowers_its_arm_into_them() {
+fn an_entry_of_a_chains_entry_writes_its_arm_from_its_source() {
     let code = rust_of("codec_zenoh_ext_entry");
-    assert_eq!(
-        code.matches("fn write_parts_in<").count(),
-        1,
-        "codec_zenoh_ext_entry has more than one parts writer:\n{code}"
-    );
+    for parts_world in ["fn write_parts", "fn lowered<"] {
+        assert!(
+            !code.contains(parts_world),
+            "codec_zenoh_ext_entry writes from its parts by `{parts_world}`:\n{code}"
+        );
+    }
     let arms = [
         "codec_zenoh_ext_unit",
         "codec_zenoh_ext_zint",
         "codec_zenoh_ext_zbuf",
     ];
-    for (alias, variant, parts) in [
-        (
-            "codec_zenoh_ext_unit",
-            "CodecZenohExtUnit",
-            "CodecZenohExtUnitParts",
-        ),
-        (
-            "codec_zenoh_ext_zint",
-            "CodecZenohExtZint",
-            "CodecZenohExtZintParts",
-        ),
-        (
-            "codec_zenoh_ext_zbuf",
-            "CodecZenohExtZbuf",
-            "CodecZenohExtZbufParts",
-        ),
+    for (alias, form) in [
+        ("codec_zenoh_ext_unit", "CodecZenohExtUnitForm"),
+        ("codec_zenoh_ext_zint", "CodecZenohExtZintForm"),
+        ("codec_zenoh_ext_zbuf", "CodecZenohExtZbufForm"),
     ] {
         let entry = function(&code, &format!("write_{alias}_in"));
-        let lowered = format!(
-            "Self::write_parts_in(&CodecZenohExtEntryParts {{ header: src.header, body: CodecZenohExtEntryPartsBody::{variant}(body.clone()) }}, w, over)"
+        assert!(
+            entry.contains(&format!("super::{alias}::{form}::write_form(body, w)?;")),
+            "the entry of `{alias}` does not write its body by its codec:\n{entry}"
         );
         assert!(
-            signature(&code, &format!("write_{alias}_in"))
-                .contains(&format!("body: &super::{alias}::{parts}")),
-            "the entry of `{alias}` is not handed its arm's parts:\n{code}"
-        );
-        assert!(
-            entry.contains(&lowered),
-            "the entry of `{alias}` does not lower its arm into the parts:\n{entry}"
+            !entry.contains("Parts"),
+            "the entry of `{alias}` names parts:\n{entry}"
         );
         reaches_its_arm_alone(entry, alias, &arms);
     }
-    let entry = function(&code, "write_default_in");
-    assert!(
-        entry.contains(
-            "body: CodecZenohExtEntryPartsBody::Default { tag, body: body.clone() } }, w, over)"
-        ),
-        "the default arm's entry does not lower its tag and body:\n{entry}"
-    );
 }
 
 /// A variant read off a peeked byte, whose second arm a build feature holds
@@ -656,9 +611,6 @@ fn the_entries_of_an_arm_under_a_feature_are_under_it() {
     );
     assert!(
         code.contains("pub trait CodecGatedEntryEnvelopeSource {\n}")
-            && code.contains(
-                "pub trait CodecGatedEntryEnvelopeForm: ::sce_forge_runtime::__private::Form {\n}"
-            )
             && code.contains("pub struct CodecGatedEntryEnvelopeParts {\n}"),
         "an envelope of no field is not empty:\n{code}"
     );

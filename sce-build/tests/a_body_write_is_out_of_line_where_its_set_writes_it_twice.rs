@@ -145,8 +145,7 @@ fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(Strin
 }
 
 /// The line before the function of `codes`' document `name` that holds its
-/// printed write, trimmed: the parts writer of a codec its parts are made of
-/// (docs/adr/0058, amendment of 2026-11-25), or its `write_printed`.
+/// printed write, `write_printed`, trimmed.
 fn mark_of(codes: &[(String, String)], name: &str) -> String {
     let code = &codes
         .iter()
@@ -156,12 +155,7 @@ fn mark_of(codes: &[(String, String)], name: &str) -> String {
     let lines: Vec<&str> = code.lines().collect();
     let at = lines
         .iter()
-        .position(|line| line.trim_start().starts_with("fn write_parts<"))
-        .or_else(|| {
-            lines
-                .iter()
-                .position(|line| line.trim_start().starts_with("pub fn write_printed<"))
-        })
+        .position(|line| line.trim_start().starts_with("pub fn write_printed<"))
         .unwrap_or_else(|| panic!("{name} prints no write:\n{code}"));
     lines[at - 1].trim().to_string()
 }

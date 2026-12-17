@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 // The forms of a codec (docs/adr/0058, docs/adr/0180 D5): `{Codec}Wire::encode_form`
-// writes the codec's own value, its view, its owned form and its parts by the one
-// body the build gives the codec, and a consumer's `{Codec}Source` reaches it by
-// filling the parts (`{Codec}Parts::of`). A codec's `encode` is that function,
-// applied to itself.
+// writes the codec's own value, its view, its owned form, its parts and a
+// consumer's own type that implements `{Codec}Source` by the one body the build
+// prints for the codec, each read where it lies (docs/adr/0171, amendment of
+// 2026-12-17). A codec's `encode` is that function, applied to itself.
 //
 // What is asserted is what the encode owes, for every value a decode produces:
 //
@@ -312,41 +312,81 @@ macro_rules! sweep_codec {
 include!(concat!(env!("OUT_DIR"), "/source_sweeps.rs"));
 
 // A value that is not the codec's builder says what it holds through the
-// codec's source trait, and reaches the encode through the parts it fills
-// (docs/adr/0180, D5): the one way in. This is the point of the interface: the
-// sender keeps its entries in its own type and no builder is filled to send
-// them.
+// codec's source trait, and is written where it lies (docs/adr/0171, amendment
+// of 2026-12-17). This is the point of the interface: the sender keeps its
+// entries in its own type, and neither a builder nor the parts are filled to
+// send them.
 mod foreign {
-    use super::codecs::codec_repeat_basic::{CodecRepeatBasicParts, CodecRepeatBasicSource};
-    use super::codecs::codec_repeat_elem::CodecRepeatElemParts;
-    use sce_forge_runtime::codec::{Bounded, FrameSlice, VecSink};
+    use super::codecs::codec_repeat_basic::{CodecRepeatBasicSource, CodecRepeatBasicWire};
+    use super::codecs::codec_repeat_elem::CodecRepeatElemSource;
+    use sce_forge_runtime::codec::{BoundedIter, CountSink, VecSink};
 
-    /// The sender's own list, its entries held as the parts of the codec they
-    /// are, at most the codec's bound of 32 of them.
-    struct Fragments(Vec<CodecRepeatElemParts>);
+    /// An entry as the sender keeps it: the number, beside what is its own.
+    #[derive(Clone)]
+    struct Fragment {
+        seq: u16,
+        _sent_at: u64,
+    }
 
-    impl CodecRepeatBasicSource for Fragments {
-        fn frags(&self) -> Bounded<FrameSlice<'_, CodecRepeatElemParts>, 32> {
-            Bounded::new(FrameSlice::new(&self.0[..])).expect("the sender holds at most 32")
+    impl CodecRepeatElemSource for Fragment {
+        fn seq(&self) -> u16 {
+            self.seq
         }
     }
 
+    /// The sender's own list, at most the codec's bound of 32 entries.
+    struct Fragments(Vec<Fragment>);
+
+    impl CodecRepeatBasicSource for Fragments {
+        fn frags(
+            &self,
+        ) -> BoundedIter<impl ExactSizeIterator<Item = impl CodecRepeatElemSource> + Clone, 32>
+        {
+            BoundedIter::new(self.0.iter()).expect("the sender holds at most 32")
+        }
+    }
+
+    /// Turns red where the list of `streamed` in `rust_source.rs` writes
+    /// another number of entries than the source walks, or `size_of` sums
+    /// other widths than the write makes.
     #[test]
     fn a_foreign_source_is_encoded_with_its_count_derived() {
-        let frags = Fragments([1, 2, 3].map(|seq| CodecRepeatElemParts { seq }).to_vec());
-        let mut bytes = Vec::new();
-        CodecRepeatBasicParts::of(&frags)
-            .encode(&mut VecSink::new(&mut bytes))
-            .unwrap();
-        assert_eq!(bytes, [3, 0, 1, 0, 2, 0, 3]);
+        for held in 0..=32u16 {
+            let frags = Fragments(
+                (0..held)
+                    .map(|seq| Fragment {
+                        seq,
+                        _sent_at: u64::from(seq),
+                    })
+                    .collect(),
+            );
+            let mut bytes = Vec::new();
+            CodecRepeatBasicWire::encode_form(&frags, &mut VecSink::new(&mut bytes)).unwrap();
+            let mut expected = vec![u8::try_from(held).expect("at most 32")];
+            expected.extend((0..held).flat_map(u16::to_be_bytes));
+            assert_eq!(bytes, expected, "{held} entries");
+            let mut counted = CountSink::new();
+            CodecRepeatBasicWire::encode_form(&frags, &mut counted).unwrap();
+            assert_eq!(
+                counted.len(),
+                bytes.len(),
+                "{held} entries by a counting sink"
+            );
+            assert_eq!(
+                CodecRepeatBasicWire::size_of(&frags),
+                bytes.len(),
+                "{held} entries by the size"
+            );
+        }
     }
 
     // The list past the bound has no source at all, so the encode, which used to
     // refuse it, has nothing to refuse (docs/adr/0065 §6 R2).
     #[test]
     fn a_list_past_its_bound_has_no_source() {
-        assert!(Bounded::<Vec<u16>, 32>::new(vec![0; 32]).is_some());
-        assert!(Bounded::<Vec<u16>, 32>::new(vec![0; 33]).is_none());
+        let entries = [0u16; 33];
+        assert!(BoundedIter::<core::slice::Iter<'_, u16>, 32>::new(entries[..32].iter()).is_some());
+        assert!(BoundedIter::<core::slice::Iter<'_, u16>, 32>::new(entries.iter()).is_none());
     }
 }
 

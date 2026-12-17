@@ -824,15 +824,19 @@ pub enum ColdCodecs {
     /// Each such codec is printed as a build that names its hot roots prints
     /// it with no table (docs/adr/0140), its fields read and written out of
     /// line as every cold printed body's are (docs/adr/0173 decision 3): the
-    /// build the tables are measured against, whose public declarations are
-    /// the same text.
+    /// build the tables are measured against, whose public types and fields
+    /// are the same text. Its source traits are not: a printed codec is written
+    /// from a consumer's value where it lies, and a table from the parts it
+    /// fills (docs/adr/0171, amendment of 2026-12-17).
     Printed,
     /// Each such codec is in the smaller of its two forms by the size model
     /// (docs/adr/0203): a table where, in every type it has, its table is
     /// smaller than its printed body and the set's tables save more than the
     /// walker costs, and printed otherwise, its unit saying the model's
-    /// figures. Every such codec still states its layout, so the public
-    /// declarations are the same text as in the other two builds.
+    /// figures. Every such codec still states its layout, so the public types
+    /// and fields are the same text as in the other two builds; a codec whose
+    /// source a consumer implements in every build states
+    /// `sce:source="in-place"`, which no build reads by a table.
     Smaller,
 }
 

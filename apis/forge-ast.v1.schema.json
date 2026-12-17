@@ -1967,14 +1967,14 @@
       "description": "What the Rust writer of a codec reads a value from, as its document states it (`sce:source`, docs/adr/0232): a fact of the interface a consumer writes against, which moves no byte of the wire.",
       "oneOf": [
         {
-          "description": "The codec's parts, which a consumer's value is read into first: every codec that states none.",
+          "description": "The consumer's own value where the build prints the codec, and the codec's parts, which that value is read into first, where the build reads the codec by its table: every codec that states none.",
           "enum": [
             "parts"
           ],
           "type": "string"
         },
         {
-          "description": "The consumer's own value, read where it lies: its type implements the codec's source trait, and the writer reads each accessor once and builds no parts.",
+          "description": "The consumer's own value, read where it lies in every build: its type implements the codec's source trait, and the writer reads each accessor once and builds no parts.",
           "enum": [
             "in-place"
           ],
