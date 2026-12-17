@@ -1342,10 +1342,6 @@ const DOCUMENTED_FRAMES: &[(&str, &[&[u8]])] = &[
         "codec_zenoh_ext_envelope",
         &[&[0x00, 0x80, 0x01], &[0x00, 0xA0, 0x05, 0x01]],
     ),
-    // A frame at the least end of each range, and one inside each with a count
-    // of two bytes of its VLE: a frame holds a value inside four ranges and two
-    // byte strings of a byte other than zero, which a random draw seldom makes
-    // (docs/adr/0100 §6).
     // A text to the end of its frame, and the same text the rest of a body a
     // parent bounds by its size: a random draw seldom makes UTF-8, or a size
     // that matches the body after it (docs/adr/0099, amendment of 2026-12-17).
@@ -1361,6 +1357,10 @@ const DOCUMENTED_FRAMES: &[(&str, &[&[u8]])] = &[
         "codec_text_tail_parent",
         &[&[0x03, 0x01, 0x6F, 0x6B, 0x7E], &[0x01, 0x03, 0x00]],
     ),
+    // A frame at the least end of each range, and one inside each with a count
+    // of two bytes of its VLE: a frame holds a value inside four ranges and two
+    // byte strings of a byte other than zero, which a random draw seldom makes
+    // (docs/adr/0100 §6).
     (
         "codec_value_constraints",
         &[
