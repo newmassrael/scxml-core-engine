@@ -8,7 +8,9 @@
 # build reads that does not select it"), what the script it names searches
 # and names (`searched_by`, "What a gate's own script reads"), and what the
 # program it names says it reads (`reads_declared_by`, "What a gate's
-# program says it reads").
+# program says it reads"). It also derives what a gate's cargo commands read
+# beside the sources of what they build, which the registry's self-test holds
+# the key of a narrowed gate to ("What a gate's cargo commands read").
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -252,8 +254,10 @@ _CARGO_STRING_VALUE = re.compile(r'^\s*(path|build)\s*=\s*"([^"]+)"')
 _CARGO_BUILD_OFF = re.compile(r'^\s*build\s*=\s*false\b')
 
 
-def cargo_path_deps(repo_root: Path, crate: str) -> list[str]:
-    """The directories of the path dependencies `crate/Cargo.toml` builds.
+def cargo_path_deps(repo_root: Path, crate: str, tables=_CARGO_DEP_TABLE) -> list[str]:
+    """The directories of the path dependencies `crate/Cargo.toml` builds, or
+    of those the tables `tables` matches (`_CARGO_DEV_DEP_TABLE` for what a
+    test of it builds besides).
 
     Read by its lines, as the registry reads every TOML file (see
     `fleet_platforms`): a table header opens a dependency table or closes
@@ -270,7 +274,7 @@ def cargo_path_deps(repo_root: Path, crate: str) -> list[str]:
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("["):
-            in_deps = bool(_CARGO_DEP_TABLE.match(stripped))
+            in_deps = bool(tables.match(stripped))
             continue
         if in_deps and not stripped.startswith("#"):
             found.extend(posixpath.normpath(f"{crate}/{rel}")
@@ -1035,6 +1039,231 @@ def _declared_reads(repo_root: Path, program: str):
     return list(dict.fromkeys(
         patterns + [program] + modules
         + [f"{directory}/" if directory else "./" for directory in listed]))
+
+
+# ── What a gate's cargo commands read ─────────────────────────────
+#
+# A gate that runs cargo itself reads, for each command its script runs, what a
+# build of the crate the command names reads ("What a build reads"), and by the
+# command's kind more:
+#   * `cargo clippy` reads the clippy configuration of the crate it lints: the
+#     first `.clippy.toml` or `clippy.toml` in the crate's directory or in one
+#     above it, which is clippy's own lookup from `CARGO_MANIFEST_DIR` up
+#     (`clippy_config`). A crate with no file of its own is linted by the
+#     root's;
+#   * `cargo test`, and `cargo clippy --all-targets`, compile every target of
+#     the crate with its tests, so each file a source of the crate compiles in
+#     by path (`include_str!`, `include_bytes!`, `include!`) is read, whatever
+#     `#[cfg(test)]` it sits behind (`crate_named_files`);
+#   * `cargo test` runs the tests, and a test that opens a file by the crate's
+#     directory (`concat!(env!("CARGO_MANIFEST_DIR"), "...")`, or
+#     `Path::new(env!("CARGO_MANIFEST_DIR")).join("...")`) reads that file; it
+#     builds the crate's path dev-dependencies as well;
+#   * a command that builds a crate outside this workspace (a probe that is a
+#     workspace of its own) resolves by that workspace's `Cargo.lock`
+#     (`_workspace_lock`).
+# Each of these files changes what the command answers, so each belongs to the
+# gate's trigger, which is its key when the gate is keyed on its triggers. The
+# commands are read off the script's text (`cargo_commands_in`); a command
+# whose crate is a variable, or that names no crate, cannot be read. What is
+# derived here selects nothing and keys nothing: the registry's self-test holds
+# the key of every gate planned with inputs to it
+# (`a-narrowed-gate's-key-holds-what-its-cargo-commands-read`). Measured
+# 2026-12-17 on the landing queue: `nostd-mcu`, keyed on its triggers, read
+# `clippy.toml` (its clippy of `sce-json-text` and of `sce-forge-runtime`) and
+# `tests/send_target/session_target_cases.json` (a test of the runtime that
+# opens it by `CARGO_MANIFEST_DIR`), and its workflow's `paths:` named neither,
+# so its verdict was of the whole tree and was not kept.
+
+# A cargo command where a command starts: at the start of a line, after an
+# operator or a keyword of the shell, after the `--` a wrapper hands its command
+# on with (`sce_gate_tested -- cargo ...`), or after assignments to its
+# environment. The same words inside a message (`echo "  cargo build ..."`)
+# are not a command.
+_CARGO_COMMAND = re.compile(
+    r"(?:^|[;&|({!]|\s--|\b(?:then|do|else|if|while|until|time|exec|env))"
+    r"(?:\s+[A-Za-z_][A-Za-z0-9_]*=\S*)*\s*"
+    r"\bcargo\s+(?:\+\S+\s+)?(?P<kind>build|check|clippy|test)\b"
+    r"(?P<args>[^\n|;&()<>]*)", re.M)
+_CARGO_TOOL_ARGS = re.compile(r"\s--(?=\s|$)")
+_CARGO_PACKAGE_ARG = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)(\S+)")
+_CARGO_MANIFEST_ARG = re.compile(r"(?:^|\s)--manifest-path(?:\s+|=)(\S+)")
+_CARGO_DEV_DEP_TABLE = re.compile(
+    r"^\[(?:target\.[^\]]+\.)?dev-dependencies(?:\.[A-Za-z0-9_-]+)?\]\s*$")
+_CARGO_PACKAGE_NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
+# A file a test opens by its crate's directory: the literal joined to
+# `CARGO_MANIFEST_DIR` by `concat!`, or the first literal a `Path` built on it
+# is joined with.
+_MANIFEST_DIR_CONCAT = re.compile(
+    r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]*)"\s*\)')
+_MANIFEST_DIR_JOIN = re.compile(
+    r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)\s*\.join\(\s*"([^"]+)"\s*\)')
+# The names clippy looks for in each directory, in the order it takes them.
+CLIPPY_CONFIG_NAMES = (".clippy.toml", "clippy.toml")
+
+
+def cargo_package_name(repo_root: Path, crate: str):
+    """The `[package] name` of `crate/Cargo.toml`, or `None` for a manifest
+    that cannot be read or names no package (a virtual workspace)."""
+    try:
+        text = (repo_root / crate / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    table = ""
+    for line in text.splitlines():
+        header = _CARGO_TABLE.match(line.strip())
+        if header:
+            table = header.group(1)
+            continue
+        found = _CARGO_PACKAGE_NAME.match(line)
+        if table == "package" and found:
+            return found.group(1)
+    return None
+
+
+def cargo_commands_in(repo_root: Path, text: str):
+    """The cargo commands a shell script's `text` runs, one
+    `(kind, crate, in_workspace, all_targets)` each: `kind` is `build`,
+    `check`, `clippy` or `test`; `crate` the directory of the package the
+    command names, from the repository root, or `None` when the text does not
+    say it; `in_workspace` whether cargo loads this workspace for it; and
+    `all_targets` whether it asks for `--all-targets`.
+
+    The package is the one `-p` names among the packages cargo loads for this
+    workspace (`cargo_loaded_packages`), or the one `--manifest-path` names,
+    and `-p` beside it a package of that manifest's own workspace, under its
+    directory. A word that holds a variable or a quote names no package here,
+    nor does a command with neither argument, which builds whatever cargo finds
+    from its working directory. What follows `--` is the tool's and not
+    cargo's. Whole-line comments are not commands (`shell_code`)."""
+    members = [m[:-len("/Cargo.toml")] for m in cargo_workspace_manifests(repo_root)
+               if m != "Cargo.toml"]
+    commands = []
+    for found in _CARGO_COMMAND.finditer(shell_code(text)):
+        args = _CARGO_TOOL_ARGS.split(found.group("args"), maxsplit=1)[0]
+        packages = _CARGO_PACKAGE_ARG.findall(args)
+        manifests = _CARGO_MANIFEST_ARG.findall(args)
+        all_targets = re.search(r"(?:^|\s)--all-targets(?=\s|$)", args) is not None
+        words = packages + manifests
+        crate = None
+        if len(packages) <= 1 and len(manifests) <= 1 and words and not any(
+                "$" in w or '"' in w or "'" in w for w in words):
+            crate = _commanded_crate(repo_root, packages[:1], manifests[:1])
+        commands.append((found.group("kind"), crate,
+                         not manifests or crate in members, all_targets))
+    return commands
+
+
+def _commanded_crate(repo_root: Path, packages, manifests):
+    """`cargo_commands_in`'s crate of one command, or `None`."""
+    if manifests:
+        manifest = posixpath.normpath(manifests[0])
+        if posixpath.basename(manifest) != "Cargo.toml" \
+                or manifest.startswith("../") or manifest.startswith("/"):
+            return None
+        home = posixpath.dirname(manifest)
+        if not packages:
+            return home
+        candidates = [posixpath.dirname(p) for p in tracked_paths(repo_root, home)
+                      if posixpath.basename(p) == "Cargo.toml"]
+    else:
+        candidates = cargo_loaded_packages(repo_root)
+    named = [c for c in candidates if cargo_package_name(repo_root, c) == packages[0]]
+    return named[0] if len(named) == 1 else None
+
+
+def _workspace_lock(repo_root: Path, crate: str):
+    """The `Cargo.lock` a build of `crate` outside this workspace resolves
+    by: the one beside the nearest manifest at or above the crate that holds a
+    `[workspace]` table, below the root, when it is a file; `None` else."""
+    parts = [p for p in crate.split("/") if p]
+    for depth in range(len(parts), 0, -1):
+        here = "/".join(parts[:depth])
+        try:
+            text = (repo_root / here / "Cargo.toml").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if re.search(r"^\[workspace\]\s*$", text, re.M):
+            lock = f"{here}/Cargo.lock"
+            return lock if (repo_root / lock).is_file() else None
+    return None
+
+
+def clippy_config(repo_root: Path, crate: str):
+    """The clippy configuration a `cargo clippy` of `crate` reads: the first
+    of `CLIPPY_CONFIG_NAMES` that is a file, looked for in the crate's
+    directory and then in each directory above it up to the root, as clippy
+    looks from `CARGO_MANIFEST_DIR` up. `None` when there is none."""
+    parts = [p for p in crate.split("/") if p]
+    for depth in range(len(parts), -1, -1):
+        here = "/".join(parts[:depth])
+        for name in CLIPPY_CONFIG_NAMES:
+            path = f"{here}/{name}" if here else name
+            if (repo_root / path).is_file():
+                return path
+    return None
+
+
+def crate_named_files(repo_root: Path, crate: str) -> tuple[list[str], list[str]]:
+    """`(compiled, opened)`: the tracked files the Rust sources of `crate` name
+    by path, every target and test of it, the sources of a crate nested in its
+    directory left out. `compiled` are the targets of `include_str!`,
+    `include_bytes!` and `include!`, each from the directory of the file that
+    names it; `opened` the files a test opens by the crate's directory
+    (`_MANIFEST_DIR_CONCAT`, `_MANIFEST_DIR_JOIN`). A path that names a
+    directory stands for the tracked files under it, and one outside the
+    repository or not tracked for nothing."""
+    tracked = tracked_paths(repo_root, crate)
+    nested = [posixpath.dirname(p) for p in tracked
+              if posixpath.basename(p) == "Cargo.toml"
+              and posixpath.dirname(p) != crate]
+    sources = [p for p in tracked if p.endswith(".rs") and not any(
+        p.startswith(f"{n}/") for n in nested)]
+    known = set(tracked_paths(repo_root))
+
+    def files_at(path):
+        path = posixpath.normpath(path)
+        if path.startswith("../") or path == ".." or path.startswith("/"):
+            return []
+        if path in known:
+            return [path]
+        return sorted(p for p in known if p.startswith(f"{path}/"))
+
+    compiled: list[str] = []
+    opened: list[str] = []
+    for source in sources:
+        try:
+            text = (repo_root / source).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        here = posixpath.dirname(source)
+        for rel in _RUST_INCLUDE.findall(text):
+            compiled.extend(files_at(posixpath.join(here, rel)))
+        for rel in _MANIFEST_DIR_CONCAT.findall(text) + _MANIFEST_DIR_JOIN.findall(text):
+            opened.extend(files_at(posixpath.join(crate, rel.lstrip("/"))))
+    return (sorted(dict.fromkeys(compiled)), sorted(dict.fromkeys(opened)))
+
+
+def cargo_command_reads_in(repo_root: Path, text: str):
+    """What the cargo commands of a shell script's `text` read, as input
+    patterns (see "What a gate's cargo commands read"); `None` when the crate
+    of a command cannot be read from the text (`cargo_commands_in`). A script
+    that runs no cargo command reads nothing here."""
+    reads: list[str] = []
+    for kind, crate, in_workspace, all_targets in cargo_commands_in(repo_root, text):
+        if crate is None:
+            return None
+        built = [crate] + (cargo_path_deps(repo_root, crate, _CARGO_DEV_DEP_TABLE)
+                           if kind == "test" else [])
+        reads.extend(cargo_build_globs(repo_root, built, in_workspace))
+        if not in_workspace and (lock := _workspace_lock(repo_root, crate)):
+            reads.append(lock)
+        if kind == "clippy" and (config := clippy_config(repo_root, crate)):
+            reads.append(config)
+        if kind == "test" or (kind == "clippy" and all_targets):
+            compiled, opened = crate_named_files(repo_root, crate)
+            reads.extend(compiled + (opened if kind == "test" else []))
+    return list(dict.fromkeys(reads))
 
 
 def image_context(containerfile: str) -> str:

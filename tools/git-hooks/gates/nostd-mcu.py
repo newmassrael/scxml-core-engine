@@ -29,9 +29,16 @@
     # and the shared tables and schemas the runtime's tests read, which the
     # filter names one by one. It runs on the machine, under bx's trace, so a
     # read outside these is "could not measure" and runs again in the whole
-    # tree, never a pass kept for a file the key left out.
+    # tree, never a pass kept for a file the key left out. The landing of
+    # 2026-12-17 found two: `clippy.toml`, the configuration its clippy of
+    # `sce-json-text` and of `sce-forge-runtime` reads, neither crate having
+    # one of its own, and `tests/send_target/session_target_cases.json`, which a
+    # test of the runtime opens by the crate's directory. Both are in the filter
+    # now, and `a-narrowed-gate's-key-holds-what-its-cargo-commands-read` in the
+    # self-test holds the key to what each cargo command of the script reads.
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
-    "peak_gb": 5,
+    # Read off a run (PEAK_MEASURED in gate_registry.py): 13.81 GiB.
+    "peak_gb": 14,
     "parallelism": PARALLELISM_COMPILE,
 }

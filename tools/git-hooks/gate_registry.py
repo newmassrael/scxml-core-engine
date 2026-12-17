@@ -100,8 +100,12 @@ from trigger_globs import (  # noqa: E402
     built_reads,
     cargo_build_closure,
     cargo_build_targets,
+    cargo_command_reads_in,
+    cargo_commands_in,
     cargo_path_deps,
     cargo_workspace_manifests,
+    clippy_config,
+    crate_named_files,
     enrolled_globs,
     generator_run_time_schemas,
     generator_witness_globs,
@@ -732,6 +736,12 @@ PACE_NORMALISED: dict[str, str] = {
 #     one whose search names no pathspec reads the whole tree and keeps
 #     `None`. `a-narrowed-gate's-inputs-cover-what-its-script-searches` in
 #     the self-test asks git for the paths and holds each to the inputs;
+#   * what a cargo command of its script reads beside the sources of what it
+#     builds: the clippy configuration of a crate it lints, and the files a
+#     test of the crate compiles in or opens by the crate's directory.
+#     `a-narrowed-gate's-key-holds-what-its-cargo-commands-read` in the
+#     self-test derives them from the script ("What a gate's cargo commands
+#     read" in trigger_globs.py) and holds each to the inputs;
 #   * a commit. The copy's one commit is not HEAD, so a gate that reads HEAD
 #     or the change set keeps `inputs: None` until it is split (ADR 0120 D2).
 #     `a-narrowed-gate-reads-no-commit` in the self-test holds that. A gate
@@ -887,6 +897,9 @@ PEAK_MEASURED: dict[str, str] = {
     "w3c-wasm": "5.3 GB at the peak of a cold emscripten configure and build "
                 "of both programs with three build slots (bx --local, "
                 "2026-11-04), before the gate script existed",
+    "nostd-mcu": "13.81 GiB at the peak of its run in the landing of "
+                 "2026-12-17 (bx), run again after the run held to its "
+                 "declared 5 was ended for memory at 7071 MB",
     "workspace-tests": "10.5 to 12.8 GiB committed at the peak of four passing "
                        "runs (bx peaks.tsv, 2026-11-10), and killed at its own "
                        "16 GiB limit on a build machine (2026-11-13); declared 5, it was "
@@ -3604,6 +3617,67 @@ def script_read_failures(repo_root: Path, table=None, triggers=None,
                         failures.append(
                             f"{slug} is keyed on its reads and {script} names "
                             f"{path} as a value, which no input pattern gives")
+    return failures
+
+
+def cargo_read_failures(repo_root: Path, table=None, triggers=None,
+                        reads=None, texts=None) -> list[str]:
+    """What `a-narrowed-gate's-key-holds-what-its-cargo-commands-read` refuses
+    of `table`, for each gate whose unit is planned with inputs
+    (`unit_inputs`, with `triggers` and `reads`): a cargo command in its
+    script, or in a library the script sources, whose crate the text does not
+    say, and a tracked file a cargo command of it reads
+    (`cargo_command_reads_in`) that no input pattern of the unit gives. bx
+    runs such a unit in a copy of its inputs, where the command finds no such
+    file, and reads the run as not measured, so the gate's pass is not kept;
+    and each such file changes what the command answers, so a gate keyed on
+    its triggers is not selected by an edit of it either.
+
+    `texts` gives the text of a gate's script by its slug, in place of
+    `scripts/gates/<slug>.sh`, for a table of gates that have none.
+
+    See "What a gate's cargo commands read" in trigger_globs.py.
+    """
+    table = GATES if table is None else table
+    listed = tracked_paths(repo_root)
+    tracked = set(listed)
+    failures = []
+    for slug in sorted(table):
+        if gate_inputs(slug, table, triggers, reads) is None:
+            continue
+        inputs = unit_inputs({slug} | transitive_deps(slug, table), table,
+                             triggers, reads)
+        if inputs is None:
+            continue
+        script = f"scripts/gates/{slug}.sh"
+        text = (texts or {}).get(slug)
+        if text is None:
+            text = script_with_sources(repo_root, script, tracked)
+        if text is None:
+            continue
+        derived = cargo_command_reads_in(repo_root, text)
+        if derived is None:
+            failures.append(
+                f"{slug} is planned with inputs and {script} runs a cargo "
+                f"command whose crate cannot be read from its text, so nothing "
+                f"says the inputs hold what it reads; name the crate with a "
+                f"literal `-p` or `--manifest-path`, or declare `inputs: None`")
+            continue
+        files = [glob_to_regex(p) for p in inputs if not p.endswith("/")]
+        missing: list[str] = []
+        for pattern in derived:
+            wanted = glob_to_regex(pattern)
+            missing.extend(path for path in listed if wanted.match(path)
+                           and not any(r.match(path) for r in files))
+        missing = sorted(dict.fromkeys(missing))
+        if missing:
+            failures.append(
+                f"{slug} is planned with inputs and a cargo command of {script} "
+                f"reads {missing[0]} ({len(missing)} such path(s): "
+                f"{', '.join(missing[:4])}), which no input pattern gives: in the "
+                f"copy bx runs the unit in the command reads without it, and an "
+                f"edit of it changes what the command answers; add it to the "
+                f"gate's trigger (its workflow's `paths:`, or `extra`)")
     return failures
 
 
@@ -10707,6 +10781,101 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"keyed-on-reads: {slug} keyed on {derived[:1]} "
                             f"alone of {len(derived)} patterns was refused "
                             f"with {said}")
+
+    # a-narrowed-gate's-key-holds-what-its-cargo-commands-read. A gate that runs
+    # cargo itself reads, beside the sources of what it builds, the clippy
+    # configuration of a crate it lints and the files a test of the crate
+    # compiles in or opens by its directory ("What a gate's cargo commands
+    # read" in trigger_globs.py). `nostd-mcu`, keyed on its triggers, read
+    # `clippy.toml` and `tests/send_target/session_target_cases.json`, which
+    # no trigger named, so the landing of 2026-12-17 kept none of its passes.
+    # Held of every gate planned with inputs (`cargo_read_failures`), and the
+    # two files that landing named are held by name as well, so a derivation
+    # that stopped finding them cannot pass this by finding less.
+    cases += 1
+    failures.extend(f"cargo-reads: {f}" for f in cargo_read_failures(
+        repo_root, None, triggers_of_inputs, reads_of_inputs))
+    nostd_inputs = unit_inputs({"nostd-mcu"} | transitive_deps("nostd-mcu"),
+                               None, triggers_of_inputs, reads_of_inputs)
+    if nostd_inputs is None:
+        failures.append("cargo-reads: the unit of nostd-mcu is keyed on the "
+                        "whole tree, and its entry keys it on its triggers")
+    else:
+        nostd_files = [glob_to_regex(p) for p in nostd_inputs
+                       if not p.endswith("/")]
+        for path in ("clippy.toml",
+                     "tests/send_target/session_target_cases.json"):
+            if not any(r.match(path) for r in nostd_files):
+                failures.append(
+                    f"cargo-reads: the unit of nostd-mcu is not keyed on "
+                    f"{path}, which its clippy of a crate or a test of the "
+                    f"runtime reads")
+
+    # The readers that case rests on, each on a text or a crate of its own, so
+    # that one that stopped reading cannot pass the case above by reading less.
+    cases += 1
+    cargo_probe = ("# cargo test -p sce-json-text\n"
+                   "sce_gate_tested -- cargo clippy -p sce-json-text "
+                   "--target=x -- -D warnings --all-targets \\\n"
+                   "    || sce_gate_fail \"clippy\"\n"
+                   "cargo build --manifest-path "
+                   "backends/rust/probes/nostd-build/Cargo.toml >&2\n"
+                   "cargo build -p sce-feature-unification-mcu --manifest-path "
+                   "backends/rust/probes/feature-unification/Cargo.toml\n"
+                   "cargo test -p sce-rust-runtime --features std --all-targets\n"
+                   "cargo build -p \"$CRATE\"\n"
+                   "echo \"  cargo build -p sce-build\" >&2\n"
+                   "(cd \"$ROOT\" && RUSTFLAGS=-Dwarnings cargo check --workspace)\n")
+    read_commands = cargo_commands_in(repo_root, cargo_probe)
+    want_commands = [
+        ("clippy", "backends/rust/json-text", True, False),
+        ("build", "backends/rust/probes/nostd-build", False, False),
+        ("build", "backends/rust/probes/feature-unification/mcu", False, False),
+        ("test", "backends/rust/runtime", True, True),
+        ("build", None, True, False),
+        ("check", None, True, False)]
+    if read_commands != want_commands:
+        failures.append(f"cargo-reads: the reader of a script's cargo commands "
+                        f"answered {read_commands}, not {want_commands}")
+    for crate, want_config in (("backends/rust/runtime",
+                                "backends/rust/runtime/clippy.toml"),
+                               ("backends/rust/json-text", "clippy.toml")):
+        if clippy_config(repo_root, crate) != want_config:
+            failures.append(
+                f"cargo-reads: a clippy of {crate} was read as taking "
+                f"{clippy_config(repo_root, crate)!r}, not {want_config!r}")
+    runtime_compiled, runtime_opened = crate_named_files(
+        repo_root, "backends/rust/runtime")
+    if "schemas/sce-test-log.v1.schema.json" not in runtime_compiled:
+        failures.append(f"cargo-reads: the files the runtime's sources compile "
+                        f"in were read as {runtime_compiled[:4]}, without the "
+                        f"test log's schema")
+    if "tests/send_target/session_target_cases.json" not in runtime_opened:
+        failures.append(f"cargo-reads: the files the runtime's tests open by "
+                        f"its directory were read as {runtime_opened[:4]}, "
+                        f"without the session-target table")
+    # A gate keyed on what those commands read is refused nothing; one whose
+    # key lost the two files is refused once, naming both; one whose command
+    # names its crate by a variable is refused for that.
+    fixture_text = ("cargo test -p sce-rust-runtime\n"
+                    "cargo clippy -p sce-json-text\n")
+    fixture_reads = cargo_command_reads_in(repo_root, fixture_text) or []
+    lost = ("clippy.toml", "tests/send_target/session_target_cases.json")
+    for keyed, want_said in ((fixture_reads, []),
+                             ([p for p in fixture_reads if p not in lost], lost)):
+        said = cargo_read_failures(
+            repo_root, {"fixture-cargo": {"inputs": keyed}}, {}, {},
+            {"fixture-cargo": fixture_text})
+        if (not want_said and said) or (want_said and (
+                len(said) != 1 or not all(p in said[0] for p in want_said))):
+            failures.append(f"cargo-reads: a gate keyed on {len(keyed)} of the "
+                            f"{len(fixture_reads)} patterns its commands read "
+                            f"was answered with {said}")
+    said = cargo_read_failures(repo_root, {"fixture-cargo": {"inputs": ["a/**"]}},
+                               {}, {}, {"fixture-cargo": 'cargo build -p "$C"\n'})
+    if len(said) != 1 or "cannot be read" not in said[0]:
+        failures.append(f"cargo-reads: a command whose crate is a variable was "
+                        f"answered with {said}")
 
     # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
     # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`
