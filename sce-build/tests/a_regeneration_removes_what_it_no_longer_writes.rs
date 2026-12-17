@@ -1416,6 +1416,46 @@ fn the_landing_queue_derives_no_test_oracle() {
     );
 }
 
+/// The landing queue commits what its derive writes, so every action
+/// `[land] derive` names writes some file git tracks: an action whose outputs
+/// cover only ignored trees runs on every landing its inputs reach and commits
+/// nothing (docs/adr/0097, the amendment of 2026-12-17). Turns red if the derive
+/// names an action whose outputs no tracked file is under, such as
+/// `regen-python-w3c`, or an action bx.toml does not declare.
+#[test]
+fn the_landing_queue_derives_only_what_is_committed() {
+    let actions = bx_actions();
+    let derived = land_derive();
+    let tracked = common::repository::paths_git_tracks(&[]);
+    assert!(
+        tracked.len() >= 1000,
+        "only {} tracked file(s) were read — the listing is broken, not the tree",
+        tracked.len()
+    );
+    let mut idle = Vec::new();
+    for name in &derived {
+        let Some(action) = actions.get(name) else {
+            idle.push(format!("{name}, which bx.toml does not declare"));
+            continue;
+        };
+        let writes_tracked = tracked
+            .iter()
+            .any(|file| action.outputs.iter().any(|output| covers(output, file)));
+        if !writes_tracked {
+            idle.push(format!(
+                "{name}, whose outputs {:?} cover no tracked file",
+                action.outputs
+            ));
+        }
+    }
+    assert!(
+        idle.is_empty(),
+        "`[land] derive` in bx.toml names action(s) that commit nothing, so every \
+         landing their inputs reach runs them for nothing:\n  {}",
+        idle.join("\n  ")
+    );
+}
+
 /// Each tree the Swift build tool plugin writes is declared as a build output
 /// (`committed = false`) whose roots are exactly the roots of the targets that
 /// compile it, `<package>/Generated/<the target's directory>`; a root lies in no

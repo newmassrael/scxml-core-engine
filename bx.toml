@@ -3641,6 +3641,12 @@ cache = true
 # the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test -p
 # sce-build --features cli --test forge_conformance`, or through a build
 # machine with `bx --action regen-forge-goldens`, which runs the same test.
+#
+# Nor does it name an action whose trees are all ignored by git: `regen-go-w3c`,
+# `regen-python-w3c` and `regen-python-integration` write trees the lanes write
+# for themselves and nothing commits, so in the derive they were time on every
+# landing their inputs reached, to commit nothing (docs/adr/0097, the amendment
+# of 2026-12-17). They stay declared for a refresh of a checkout's own copies.
 # A branch is submitted with its authored change alone; nobody regenerates
 # before landing, and a generated file is never a conflict between two items,
 # since the integrator writes it again on the candidate. A generator change still
@@ -3665,10 +3671,7 @@ derive = [
     "regen-runtime-c",
     "regen-link-runtime",
     "regen-seam-conformance",
-    "regen-go-w3c",
     "regen-go-integration",
-    "regen-python-w3c",
-    "regen-python-integration",
     "regen-mesh-rust",
     "regen-mesh-cpp",
     "regen-mesh-kotlin",

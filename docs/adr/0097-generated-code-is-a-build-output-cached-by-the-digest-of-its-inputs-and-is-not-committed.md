@@ -1109,6 +1109,18 @@ every landing whose change reached the generator.
 
 *Rollback*: revert, which puts the action back into the derive.
 
+## Amendment (2026-12-17): the landing queue derives only what is committed
+
+`regen-go-w3c`, `regen-python-w3c` and `regen-python-integration` leave `[land] derive`. Their trees are ignored by
+git (section 8, "gitignored already"), and the lanes that compile them write them for themselves, so on a candidate
+they wrote files the integrator then had nothing to commit for, on every landing their inputs reached, which is every
+generator change. They stay declared, with their steps, as a refresh of a checkout's own copies.
+`a_regeneration_removes_what_it_no_longer_writes`: `the_landing_queue_derives_only_what_is_committed` holds that every
+action the derive names has an output under some tracked file, so a tree that becomes a build output takes its action
+out of the derive in the same change.
+
+*Rollback*: revert.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and
