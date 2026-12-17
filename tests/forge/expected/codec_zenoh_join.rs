@@ -339,17 +339,14 @@ pub struct CodecZenohJoinS {
     pub batch_size: u16,
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohJoin` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohJoinSource`], by filling the
-/// parts ([`CodecZenohJoinParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohJoinForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohJoin` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohJoinSource {
     /// The `version` field.
     fn version(&self) -> u8;
     /// The `cbyte` field.
@@ -365,11 +362,18 @@ pub trait CodecZenohJoinForm: ::sce_forge_runtime::__private::Form {
     /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
     fn s(&self) -> Option<CodecZenohJoinS>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohJoinWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohJoinSource as CodecZenohJoinForm;
 
 impl<T: CodecZenohJoinForm + ?Sized> CodecZenohJoinForm for &T {
     fn version(&self) -> u8 {
@@ -399,35 +403,12 @@ impl<T: CodecZenohJoinForm + ?Sized> CodecZenohJoinForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohJoin` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohJoinParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohJoinSource {
-    /// The `version` field.
-    fn version(&self) -> u8;
-    /// The `cbyte` field.
-    fn cbyte(&self) -> u8;
-    /// The `zid` field.
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 16, 1>;
-    /// The `lease` field.
-    fn lease(&self) -> u64;
-    /// The `next_sn_reliable` field.
-    fn next_sn_reliable(&self) -> u64;
-    /// The `next_sn_best_effort` field.
-    fn next_sn_best_effort(&self) -> u64;
-    /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
-    fn s(&self) -> Option<CodecZenohJoinS>;
-}
-
 /// A value of `CodecZenohJoin` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -447,8 +428,6 @@ pub struct CodecZenohJoinParts<'a> {
     /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
     pub s: Option<CodecZenohJoinS>,
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohJoinParts<'a> {}
 
 impl<'a> CodecZenohJoinForm for CodecZenohJoinParts<'a> {
     fn s(&self) -> Option<CodecZenohJoinS> {
@@ -472,29 +451,10 @@ impl<'a> CodecZenohJoinForm for CodecZenohJoinParts<'a> {
     fn next_sn_best_effort(&self) -> u64 {
         self.next_sn_best_effort
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohJoinWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohJoinParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohJoinSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohJoinSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            version: src.version(),
-            cbyte: src.cbyte(),
-            zid: src.zid(),
-            lease: src.lease(),
-            next_sn_reliable: src.next_sn_reliable(),
-            next_sn_best_effort: src.next_sn_best_effort(),
-            s: src.s(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -502,8 +462,6 @@ impl<'a> CodecZenohJoinParts<'a> {
         CodecZenohJoinWire::encode_form(self, w)
     }
 }
-
-impl<S: CodecZenohJoinWrite> ::sce_forge_runtime::__private::Form for CodecZenohJoinOwned<S> {}
 
 impl<S: CodecZenohJoinWrite> CodecZenohJoinForm for CodecZenohJoinOwned<S> {
     fn s(&self) -> Option<CodecZenohJoinS> {
@@ -526,10 +484,6 @@ impl<S: CodecZenohJoinWrite> CodecZenohJoinForm for CodecZenohJoinOwned<S> {
     }
     fn next_sn_best_effort(&self) -> u64 {
         self.next_sn_best_effort
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohJoinWire::write_printed(self, w)
     }
 }
 

@@ -437,44 +437,50 @@ impl CodecVariantDispatchAtArmOverrides {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// What a form of `CodecVariantDispatchAtArm` says beside the arm of its variant: its presented
-/// fields, which the entry of an arm (`CodecVariantDispatchAtArmWire::encode_{arm}`) reads
-/// apart from the arm's body (docs/adr/0171).
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecVariantDispatchAtArmSource`], by filling the
-/// parts ([`CodecVariantDispatchAtArmParts::of`]).
-#[doc(hidden)]
-pub trait CodecVariantDispatchAtArmEnvelopeForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecVariantDispatchAtArm` says beside the arm of its variant: its
+/// presented fields, which the entry of an arm (`CodecVariantDispatchAtArmWire::encode_{arm}`)
+/// reads apart from the arm's body (docs/adr/0171).
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecVariantDispatchAtArmEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
 }
 
-/// The forms of `CodecVariantDispatchAtArm` its printed body writes: their fields
-/// ([`CodecVariantDispatchAtArmEnvelopeForm`]) and the arm of the variant each holds, written by the
-/// form the build gives the codec.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecVariantDispatchAtArmSource`], by filling the
-/// parts ([`CodecVariantDispatchAtArmParts::of`]).
-#[doc(hidden)]
-pub trait CodecVariantDispatchAtArmForm: CodecVariantDispatchAtArmEnvelopeForm {
+/// What a value of `CodecVariantDispatchAtArm` says: its presented fields
+/// ([`CodecVariantDispatchAtArmEnvelopeSource`]) and the arm of its variant it holds, each
+/// arm's body a source of the arm's codec.
+pub trait CodecVariantDispatchAtArmSource: CodecVariantDispatchAtArmEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecVariantDispatchAtArmVariantForm<'_, impl super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm, impl super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm>;
 
     /// [`Self::write_form`] with the flags a parent sets in place of the
     /// ones the value holds.
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error>;
+    #[doc(hidden)]
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
+        CodecVariantDispatchAtArmWire::write_printed_in(self, w, over)
+    }
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
     #[inline]
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         self.write_form_in(w, &CodecVariantDispatchAtArmOverrides::default())
     }
 }
+
+#[doc(hidden)]
+pub use self::CodecVariantDispatchAtArmEnvelopeSource as CodecVariantDispatchAtArmEnvelopeForm;
+
+#[doc(hidden)]
+pub use self::CodecVariantDispatchAtArmSource as CodecVariantDispatchAtArmForm;
 
 impl<T: CodecVariantDispatchAtArmEnvelopeForm + ?Sized> CodecVariantDispatchAtArmEnvelopeForm for &T {
     fn header(&self) -> u8 {
@@ -490,25 +496,6 @@ impl<T: CodecVariantDispatchAtArmForm + ?Sized> CodecVariantDispatchAtArmForm fo
     fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
         (**self).write_form_in(w, over)
     }
-}
-
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecVariantDispatchAtArm` says beside the arm of its variant: its presented
-/// fields, each in the type its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecVariantDispatchAtArmParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecVariantDispatchAtArmEnvelopeSource {
-    /// The `header` field.
-    fn header(&self) -> u8;
-}
-
-/// What a value of `CodecVariantDispatchAtArm` says: its presented fields ([`CodecVariantDispatchAtArmEnvelopeSource`]) and
-/// the arm of its variant it holds, as its parts hold it.
-pub trait CodecVariantDispatchAtArmSource: CodecVariantDispatchAtArmEnvelopeSource {
-    /// The arm of the variant this value holds.
-    fn body(&self) -> CodecVariantDispatchAtArmPartsBody<'_>;
 }
 
 /// The arm of `CodecVariantDispatchAtArm`'s variant that [`CodecVariantDispatchAtArmParts`] holds, its body in place.
@@ -527,8 +514,9 @@ pub enum CodecVariantDispatchAtArmPartsBody<'a> {
 /// A value of `CodecVariantDispatchAtArm` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -550,10 +538,6 @@ pub struct CodecVariantDispatchAtArmEnvelopeParts {
     pub header: u8,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecVariantDispatchAtArmParts<'a> {}
-
-impl ::sce_forge_runtime::__private::Form for CodecVariantDispatchAtArmEnvelopeParts {}
-
 impl<'a> CodecVariantDispatchAtArmEnvelopeForm for CodecVariantDispatchAtArmParts<'a> {
     fn header(&self) -> u8 {
         self.header
@@ -568,10 +552,6 @@ impl<'a> CodecVariantDispatchAtArmForm for CodecVariantDispatchAtArmParts<'a> {
             CodecVariantDispatchAtArmPartsBody::Default { tag, body } => CodecVariantDispatchAtArmVariantForm::Default { tag: *tag, body },
         }
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
-        CodecVariantDispatchAtArmWire::write_printed_in(self, w, over)
-    }
 }
 
 impl CodecVariantDispatchAtArmEnvelopeForm for CodecVariantDispatchAtArmEnvelopeParts {
@@ -582,33 +562,11 @@ impl CodecVariantDispatchAtArmEnvelopeForm for CodecVariantDispatchAtArmEnvelope
 
 #[allow(dead_code)]
 impl<'a> CodecVariantDispatchAtArmParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecVariantDispatchAtArmSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecVariantDispatchAtArmSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            header: src.header(),
-            body: src.body(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         CodecVariantDispatchAtArmWire::encode_form(self, w)
-    }
-}
-
-#[allow(dead_code)]
-impl CodecVariantDispatchAtArmEnvelopeParts {
-    /// The parts of what `src` says, each accessor of [`CodecVariantDispatchAtArmEnvelopeSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecVariantDispatchAtArmEnvelopeSource + ?Sized>(src: &S) -> Self {
-        Self {
-            header: src.header(),
-        }
     }
 }
 
@@ -627,8 +585,6 @@ impl<'a> CodecVariantDispatchAtArmParts<'a> {
     };
 }
 
-impl<S: CodecVariantDispatchAtArmWrite> ::sce_forge_runtime::__private::Form for CodecVariantDispatchAtArmOwned<S> {}
-
 impl<S: CodecVariantDispatchAtArmWrite> CodecVariantDispatchAtArmEnvelopeForm for CodecVariantDispatchAtArmOwned<S> {
     fn header(&self) -> u8 {
         self.header
@@ -642,10 +598,6 @@ impl<S: CodecVariantDispatchAtArmWrite> CodecVariantDispatchAtArmForm for CodecV
             CodecVariantDispatchAtArmOwnedVariant::CodecVariantTagExceptByEnc(_b) => CodecVariantDispatchAtArmVariantForm::CodecVariantTagExceptByEnc(_b),
             CodecVariantDispatchAtArmOwnedVariant::Default { tag, body } => CodecVariantDispatchAtArmVariantForm::Default { tag: *tag, body },
         }
-    }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
-        CodecVariantDispatchAtArmWire::write_printed_in(self, w, over)
     }
 }
 
@@ -737,20 +689,20 @@ impl CodecVariantDispatchAtArmWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_qos<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_qos<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_qos(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_qos`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_qos<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_qos<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_qos_in(src, body, w, &CodecVariantDispatchAtArmOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_qos`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_qos_in<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_qos_in<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
         let _d_header_kind: u8 = 1;
         let _d_header_enc: Option<u8> = None;
         let mut _c_header: u8 = (src.header() & !0x7) | _d_header_kind;
@@ -770,7 +722,7 @@ impl CodecVariantDispatchAtArmWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_qos(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts) -> usize {
+    pub fn count_codec_variant_tag_except_qos<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_qos::CodecVariantTagExceptQosForm + ?Sized>(src: &S, body: &B) -> usize {
         let over = &CodecVariantDispatchAtArmOverrides::default();
         let mut _n: usize = 0;
         let _d_header_kind: u8 = 1;
@@ -792,20 +744,20 @@ impl CodecVariantDispatchAtArmWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_variant_tag_except_by_enc<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_variant_tag_except_by_enc<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_by_enc(src, body, w)
     }
 
     /// [`Self::encode_codec_variant_tag_except_by_enc`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_by_enc<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_by_enc<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_variant_tag_except_by_enc_in(src, body, w, &CodecVariantDispatchAtArmOverrides::default())
     }
 
     /// [`Self::write_codec_variant_tag_except_by_enc`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_variant_tag_except_by_enc_in<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_variant_tag_except_by_enc_in<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
         let _d_header_kind: u8 = 2;
         let _d_header_enc: Option<u8> = Some(super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWire::tag_of(body) & 0x3);
         let mut _c_header: u8 = (src.header() & !0x7) | _d_header_kind;
@@ -825,7 +777,7 @@ impl CodecVariantDispatchAtArmWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_variant_tag_except_by_enc(src: &CodecVariantDispatchAtArmEnvelopeParts, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>) -> usize {
+    pub fn count_codec_variant_tag_except_by_enc<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized>(src: &S, body: &B) -> usize {
         let over = &CodecVariantDispatchAtArmOverrides::default();
         let mut _n: usize = 0;
         let _d_header_kind: u8 = 2;
@@ -847,20 +799,20 @@ impl CodecVariantDispatchAtArmWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, tag: CodecVariantDispatchAtArmUnknownTag, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, tag: CodecVariantDispatchAtArmUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, tag: CodecVariantDispatchAtArmUnknownTag, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, tag: CodecVariantDispatchAtArmUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_default_in(src, tag, body, w, &CodecVariantDispatchAtArmOverrides::default())
     }
 
     /// [`Self::write_default`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_default_in<K: SceSink>(src: &CodecVariantDispatchAtArmEnvelopeParts, tag: CodecVariantDispatchAtArmUnknownTag, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
+    pub fn write_default_in<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized, K: SceSink>(src: &S, tag: CodecVariantDispatchAtArmUnknownTag, body: &B, w: &mut K, over: &CodecVariantDispatchAtArmOverrides) -> Result<(), K::Error> {
         let _d_header_kind: u8 = tag.get();
         let _d_header_enc: Option<u8> = Some(super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncWire::tag_of(body) & 0x3);
         let mut _c_header: u8 = (src.header() & !0x7) | _d_header_kind;
@@ -880,7 +832,7 @@ impl CodecVariantDispatchAtArmWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_default(src: &CodecVariantDispatchAtArmEnvelopeParts, tag: CodecVariantDispatchAtArmUnknownTag, body: &super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncParts<'_>) -> usize {
+    pub fn count_default<S: CodecVariantDispatchAtArmEnvelopeForm + ?Sized, B: super::codec_variant_tag_except_by_enc::CodecVariantTagExceptByEncForm + ?Sized>(src: &S, tag: CodecVariantDispatchAtArmUnknownTag, body: &B) -> usize {
         let over = &CodecVariantDispatchAtArmOverrides::default();
         let mut _n: usize = 0;
         let _d_header_kind: u8 = tag.get();

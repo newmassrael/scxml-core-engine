@@ -181,27 +181,31 @@ pub struct CodecInitSynBodyS {
     pub batch_size: u16,
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecInitSynBody` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecInitSynBodySource`], by filling the
-/// parts ([`CodecInitSynBodyParts::of`]).
-#[doc(hidden)]
-pub trait CodecInitSynBodyForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecInitSynBody` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecInitSynBodySource {
     /// The `version` field.
     fn version(&self) -> u8;
     /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
     fn s(&self) -> Option<CodecInitSynBodyS>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecInitSynBodyWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecInitSynBodySource as CodecInitSynBodyForm;
 
 impl<T: CodecInitSynBodyForm + ?Sized> CodecInitSynBodyForm for &T {
     fn version(&self) -> u8 {
@@ -216,25 +220,12 @@ impl<T: CodecInitSynBodyForm + ?Sized> CodecInitSynBodyForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecInitSynBody` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecInitSynBodyParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecInitSynBodySource {
-    /// The `version` field.
-    fn version(&self) -> u8;
-    /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
-    fn s(&self) -> Option<CodecInitSynBodyS>;
-}
-
 /// A value of `CodecInitSynBody` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -245,8 +236,6 @@ pub struct CodecInitSynBodyParts {
     pub s: Option<CodecInitSynBodyS>,
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecInitSynBodyParts {}
-
 impl CodecInitSynBodyForm for CodecInitSynBodyParts {
     fn s(&self) -> Option<CodecInitSynBodyS> {
         self.s
@@ -254,24 +243,10 @@ impl CodecInitSynBodyForm for CodecInitSynBodyParts {
     fn version(&self) -> u8 {
         self.version
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecInitSynBodyWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl CodecInitSynBodyParts {
-    /// The parts of what `src` says, each accessor of [`CodecInitSynBodySource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecInitSynBodySource + ?Sized>(src: &S) -> Self {
-        Self {
-            version: src.version(),
-            s: src.s(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -280,18 +255,12 @@ impl CodecInitSynBodyParts {
     }
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecInitSynBody {}
-
 impl CodecInitSynBodyForm for CodecInitSynBody {
     fn s(&self) -> Option<CodecInitSynBodyS> {
         self.s
     }
     fn version(&self) -> u8 {
         self.version
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecInitSynBodyWire::write_printed(self, w)
     }
 }
 

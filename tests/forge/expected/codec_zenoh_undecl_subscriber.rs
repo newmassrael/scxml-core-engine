@@ -256,27 +256,31 @@ impl<S: CodecZenohUndeclSubscriberStorage> CodecZenohUndeclSubscriberIn<S> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohUndeclSubscriber` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohUndeclSubscriberSource`], by filling the
-/// parts ([`CodecZenohUndeclSubscriberParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohUndeclSubscriberForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohUndeclSubscriber` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohUndeclSubscriberSource {
     /// The `id` field.
     fn id(&self) -> u32;
     /// The `ext_keyexpr` field.
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprForm>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohUndeclSubscriberWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohUndeclSubscriberSource as CodecZenohUndeclSubscriberForm;
 
 impl<T: CodecZenohUndeclSubscriberForm + ?Sized> CodecZenohUndeclSubscriberForm for &T {
     fn id(&self) -> u32 {
@@ -291,25 +295,12 @@ impl<T: CodecZenohUndeclSubscriberForm + ?Sized> CodecZenohUndeclSubscriberForm 
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohUndeclSubscriber` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohUndeclSubscriberParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohUndeclSubscriberSource {
-    /// The `id` field.
-    fn id(&self) -> u32;
-    /// The `ext_keyexpr` field.
-    fn ext_keyexpr(&self) -> Option<super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprParts<'_>>;
-}
-
 /// A value of `CodecZenohUndeclSubscriber` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -320,8 +311,6 @@ pub struct CodecZenohUndeclSubscriberParts<'a> {
     pub ext_keyexpr: ::sce_forge_runtime::codec::Maybe<super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprParts<'a>>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohUndeclSubscriberParts<'a> {}
-
 impl<'a> CodecZenohUndeclSubscriberForm for CodecZenohUndeclSubscriberParts<'a> {
     fn id(&self) -> u32 {
         self.id
@@ -329,24 +318,10 @@ impl<'a> CodecZenohUndeclSubscriberForm for CodecZenohUndeclSubscriberParts<'a> 
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprForm> {
         self.ext_keyexpr.as_option()
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohUndeclSubscriberWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohUndeclSubscriberParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohUndeclSubscriberSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohUndeclSubscriberSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            id: src.id(),
-            ext_keyexpr: src.ext_keyexpr().into(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -370,8 +345,6 @@ impl<'a> CodecZenohUndeclSubscriberParts<'a> {
     };
 }
 
-impl<S: CodecZenohUndeclSubscriberWrite> ::sce_forge_runtime::__private::Form for CodecZenohUndeclSubscriberOwned<S> {}
-
 impl<S: CodecZenohUndeclSubscriberWrite> CodecZenohUndeclSubscriberForm for CodecZenohUndeclSubscriberOwned<S> {
     fn id(&self) -> u32 {
         self.id
@@ -379,13 +352,7 @@ impl<S: CodecZenohUndeclSubscriberWrite> CodecZenohUndeclSubscriberForm for Code
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprForm> {
         self.ext_keyexpr.as_option()
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohUndeclSubscriberWire::write_printed(self, w)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohUndeclSubscriberView<'a> {}
 
 impl<'a> CodecZenohUndeclSubscriberForm for CodecZenohUndeclSubscriberView<'a> {
     fn id(&self) -> u32 {
@@ -393,10 +360,6 @@ impl<'a> CodecZenohUndeclSubscriberForm for CodecZenohUndeclSubscriberView<'a> {
     }
     fn ext_keyexpr(&self) -> Option<&impl super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprForm> {
         self.ext_keyexpr.as_option()
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohUndeclSubscriberWire::write_printed(self, w)
     }
 }
 

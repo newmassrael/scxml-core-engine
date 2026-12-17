@@ -282,17 +282,14 @@ pub struct CodecZenohDeclQueryableZ {
     pub ext_value: u64,
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohDeclQueryable` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohDeclQueryableSource`], by filling the
-/// parts ([`CodecZenohDeclQueryableParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohDeclQueryableForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohDeclQueryable` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohDeclQueryableSource {
     /// The `id` field.
     fn id(&self) -> u32;
     /// The `wireexpr` field.
@@ -300,11 +297,18 @@ pub trait CodecZenohDeclQueryableForm: ::sce_forge_runtime::__private::Form {
     /// The fields `Z` decides, held together (docs/adr/0065 §6 R4).
     fn z(&self) -> Option<CodecZenohDeclQueryableZ>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohDeclQueryableWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohDeclQueryableSource as CodecZenohDeclQueryableForm;
 
 impl<T: CodecZenohDeclQueryableForm + ?Sized> CodecZenohDeclQueryableForm for &T {
     fn id(&self) -> u32 {
@@ -322,27 +326,12 @@ impl<T: CodecZenohDeclQueryableForm + ?Sized> CodecZenohDeclQueryableForm for &T
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohDeclQueryable` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohDeclQueryableParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohDeclQueryableSource {
-    /// The `id` field.
-    fn id(&self) -> u32;
-    /// The `wireexpr` field.
-    fn wireexpr(&self) -> super::codec_zenoh_wireexpr::CodecZenohWireexprParts<'_>;
-    /// The fields `Z` decides, held together (docs/adr/0065 §6 R4).
-    fn z(&self) -> Option<CodecZenohDeclQueryableZ>;
-}
-
 /// A value of `CodecZenohDeclQueryable` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -355,8 +344,6 @@ pub struct CodecZenohDeclQueryableParts<'a> {
     pub z: Option<CodecZenohDeclQueryableZ>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclQueryableParts<'a> {}
-
 impl<'a> CodecZenohDeclQueryableForm for CodecZenohDeclQueryableParts<'a> {
     fn z(&self) -> Option<CodecZenohDeclQueryableZ> {
         self.z
@@ -367,25 +354,10 @@ impl<'a> CodecZenohDeclQueryableForm for CodecZenohDeclQueryableParts<'a> {
     fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.wireexpr
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohDeclQueryableWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohDeclQueryableParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohDeclQueryableSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohDeclQueryableSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            id: src.id(),
-            wireexpr: src.wireexpr(),
-            z: src.z(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -393,8 +365,6 @@ impl<'a> CodecZenohDeclQueryableParts<'a> {
         CodecZenohDeclQueryableWire::encode_form(self, w)
     }
 }
-
-impl<S: CodecZenohDeclQueryableWrite> ::sce_forge_runtime::__private::Form for CodecZenohDeclQueryableOwned<S> {}
 
 impl<S: CodecZenohDeclQueryableWrite> CodecZenohDeclQueryableForm for CodecZenohDeclQueryableOwned<S> {
     fn z(&self) -> Option<CodecZenohDeclQueryableZ> {
@@ -406,13 +376,7 @@ impl<S: CodecZenohDeclQueryableWrite> CodecZenohDeclQueryableForm for CodecZenoh
     fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.wireexpr
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohDeclQueryableWire::write_printed(self, w)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclQueryableView<'a> {}
 
 impl<'a> CodecZenohDeclQueryableForm for CodecZenohDeclQueryableView<'a> {
     fn z(&self) -> Option<CodecZenohDeclQueryableZ> {
@@ -423,10 +387,6 @@ impl<'a> CodecZenohDeclQueryableForm for CodecZenohDeclQueryableView<'a> {
     }
     fn wireexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.wireexpr
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohDeclQueryableWire::write_printed(self, w)
     }
 }
 

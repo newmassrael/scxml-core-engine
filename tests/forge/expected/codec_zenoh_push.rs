@@ -298,37 +298,42 @@ impl<'s, A0: ?Sized, D: ?Sized> CodecZenohPushVariantForm<'s, A0, D> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// What a form of `CodecZenohPush` says beside the arm of its variant: its presented
-/// fields, which the entry of an arm (`CodecZenohPushWire::encode_{arm}`) reads
-/// apart from the arm's body (docs/adr/0171).
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohPushSource`], by filling the
-/// parts ([`CodecZenohPushParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohPushEnvelopeForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohPush` says beside the arm of its variant: its
+/// presented fields, which the entry of an arm (`CodecZenohPushWire::encode_{arm}`)
+/// reads apart from the arm's body (docs/adr/0171).
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohPushEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
 }
 
-/// The forms of `CodecZenohPush` its printed body writes: their fields
-/// ([`CodecZenohPushEnvelopeForm`]) and the arm of the variant each holds, written by the
-/// form the build gives the codec.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohPushSource`], by filling the
-/// parts ([`CodecZenohPushParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohPushForm: CodecZenohPushEnvelopeForm {
+/// What a value of `CodecZenohPush` says: its presented fields
+/// ([`CodecZenohPushEnvelopeSource`]) and the arm of its variant it holds, each
+/// arm's body a source of the arm's codec.
+pub trait CodecZenohPushSource: CodecZenohPushEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecZenohPushVariantForm<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodyForm, impl super::codec_zenoh_push_body::CodecZenohPushBodyForm>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohPushWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohPushEnvelopeSource as CodecZenohPushEnvelopeForm;
+
+#[doc(hidden)]
+pub use self::CodecZenohPushSource as CodecZenohPushForm;
 
 impl<T: CodecZenohPushEnvelopeForm + ?Sized> CodecZenohPushEnvelopeForm for &T {
     fn header(&self) -> u8 {
@@ -346,25 +351,6 @@ impl<T: CodecZenohPushForm + ?Sized> CodecZenohPushForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohPush` says beside the arm of its variant: its presented
-/// fields, each in the type its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohPushParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohPushEnvelopeSource {
-    /// The `header` field.
-    fn header(&self) -> u8;
-}
-
-/// What a value of `CodecZenohPush` says: its presented fields ([`CodecZenohPushEnvelopeSource`]) and
-/// the arm of its variant it holds, as its parts hold it.
-pub trait CodecZenohPushSource: CodecZenohPushEnvelopeSource {
-    /// The arm of the variant this value holds.
-    fn body(&self) -> CodecZenohPushPartsBody;
-}
-
 /// The arm of `CodecZenohPush`'s variant that [`CodecZenohPushParts`] holds, its body in place.
 // The arms hold bodies of different sizes in place, as the value's enum
 // does, which a table reads by its layout.
@@ -380,8 +366,9 @@ pub enum CodecZenohPushPartsBody {
 /// A value of `CodecZenohPush` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -403,10 +390,6 @@ pub struct CodecZenohPushEnvelopeParts {
     pub header: u8,
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecZenohPushParts {}
-
-impl ::sce_forge_runtime::__private::Form for CodecZenohPushEnvelopeParts {}
-
 impl CodecZenohPushEnvelopeForm for CodecZenohPushParts {
     fn header(&self) -> u8 {
         self.header
@@ -420,10 +403,6 @@ impl CodecZenohPushForm for CodecZenohPushParts {
             CodecZenohPushPartsBody::Default { tag, body } => CodecZenohPushVariantForm::Default { tag: *tag, body },
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohPushWire::write_printed(self, w)
-    }
 }
 
 impl CodecZenohPushEnvelopeForm for CodecZenohPushEnvelopeParts {
@@ -434,33 +413,11 @@ impl CodecZenohPushEnvelopeForm for CodecZenohPushEnvelopeParts {
 
 #[allow(dead_code)]
 impl CodecZenohPushParts {
-    /// The parts of what `src` says, each accessor of [`CodecZenohPushSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohPushSource + ?Sized>(src: &S) -> Self {
-        Self {
-            header: src.header(),
-            body: src.body(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         CodecZenohPushWire::encode_form(self, w)
-    }
-}
-
-#[allow(dead_code)]
-impl CodecZenohPushEnvelopeParts {
-    /// The parts of what `src` says, each accessor of [`CodecZenohPushEnvelopeSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohPushEnvelopeSource + ?Sized>(src: &S) -> Self {
-        Self {
-            header: src.header(),
-        }
     }
 }
 
@@ -479,8 +436,6 @@ impl CodecZenohPushParts {
     };
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecZenohPush {}
-
 impl CodecZenohPushEnvelopeForm for CodecZenohPush {
     fn header(&self) -> u8 {
         self.header
@@ -494,13 +449,7 @@ impl CodecZenohPushForm for CodecZenohPush {
             CodecZenohPushVariant::Default { tag, body } => CodecZenohPushVariantForm::Default { tag: *tag, body },
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohPushWire::write_printed(self, w)
-    }
 }
-
-impl ::sce_forge_runtime::__private::Form for CodecZenohPushView {}
 
 impl CodecZenohPushEnvelopeForm for CodecZenohPushView {
     fn header(&self) -> u8 {
@@ -514,10 +463,6 @@ impl CodecZenohPushForm for CodecZenohPushView {
             CodecZenohPushViewVariant::CodecZenohPushBody(_b) => CodecZenohPushVariantForm::CodecZenohPushBody(_b),
             CodecZenohPushViewVariant::Default { tag, body } => CodecZenohPushVariantForm::Default { tag: *tag, body },
         }
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohPushWire::write_printed(self, w)
     }
 }
 
@@ -579,13 +524,13 @@ impl CodecZenohPushWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_zenoh_push_body<K: SceSink>(src: &CodecZenohPushEnvelopeParts, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_zenoh_push_body<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_push_body(src, body, w)
     }
 
     /// [`Self::encode_codec_zenoh_push_body`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_push_body<K: SceSink>(src: &CodecZenohPushEnvelopeParts, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_push_body<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = 29;
         let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
         w.write_u8(_c_header)?;
@@ -598,7 +543,7 @@ impl CodecZenohPushWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_zenoh_push_body(src: &CodecZenohPushEnvelopeParts, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts) -> usize {
+    pub fn count_codec_zenoh_push_body<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized>(src: &S, body: &B) -> usize {
         let mut _n: usize = 0;
         let _d_header_mid: u8 = 29;
         let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
@@ -612,13 +557,13 @@ impl CodecZenohPushWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<K: SceSink>(src: &CodecZenohPushEnvelopeParts, tag: CodecZenohPushUnknownTag, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized, K: SceSink>(src: &S, tag: CodecZenohPushUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<K: SceSink>(src: &CodecZenohPushEnvelopeParts, tag: CodecZenohPushUnknownTag, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized, K: SceSink>(src: &S, tag: CodecZenohPushUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _d_header_mid: u8 = tag.get();
         let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
         w.write_u8(_c_header)?;
@@ -631,7 +576,7 @@ impl CodecZenohPushWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_default(src: &CodecZenohPushEnvelopeParts, tag: CodecZenohPushUnknownTag, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts) -> usize {
+    pub fn count_default<S: CodecZenohPushEnvelopeForm + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodyForm + ?Sized>(src: &S, tag: CodecZenohPushUnknownTag, body: &B) -> usize {
         let mut _n: usize = 0;
         let _d_header_mid: u8 = tag.get();
         let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;

@@ -220,35 +220,40 @@ impl<'s, A0: ?Sized, A1: ?Sized> CodecVariantPeekBasicVariantForm<'s, A0, A1> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// What a form of `CodecVariantPeekBasic` says beside the arm of its variant: its presented
-/// fields, which the entry of an arm (`CodecVariantPeekBasicWire::encode_{arm}`) reads
-/// apart from the arm's body (docs/adr/0171).
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecVariantPeekBasicSource`], by filling the
-/// parts ([`CodecVariantPeekBasicParts::of`]).
-#[doc(hidden)]
-pub trait CodecVariantPeekBasicEnvelopeForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecVariantPeekBasic` says beside the arm of its variant: its
+/// presented fields, which the entry of an arm (`CodecVariantPeekBasicWire::encode_{arm}`)
+/// reads apart from the arm's body (docs/adr/0171).
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecVariantPeekBasicEnvelopeSource {
 }
 
-/// The forms of `CodecVariantPeekBasic` its printed body writes: their fields
-/// ([`CodecVariantPeekBasicEnvelopeForm`]) and the arm of the variant each holds, written by the
-/// form the build gives the codec.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecVariantPeekBasicSource`], by filling the
-/// parts ([`CodecVariantPeekBasicParts::of`]).
-#[doc(hidden)]
-pub trait CodecVariantPeekBasicForm: CodecVariantPeekBasicEnvelopeForm {
+/// What a value of `CodecVariantPeekBasic` says: its presented fields
+/// ([`CodecVariantPeekBasicEnvelopeSource`]) and the arm of its variant it holds, each
+/// arm's body a source of the arm's codec.
+pub trait CodecVariantPeekBasicSource: CodecVariantPeekBasicEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecVariantPeekBasicVariantForm<'_, impl super::codec_peek_arm_a::CodecPeekArmAForm, impl super::codec_peek_arm_b::CodecPeekArmBForm>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantPeekBasicWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecVariantPeekBasicEnvelopeSource as CodecVariantPeekBasicEnvelopeForm;
+
+#[doc(hidden)]
+pub use self::CodecVariantPeekBasicSource as CodecVariantPeekBasicForm;
 
 impl<T: CodecVariantPeekBasicEnvelopeForm + ?Sized> CodecVariantPeekBasicEnvelopeForm for &T {
 }
@@ -261,23 +266,6 @@ impl<T: CodecVariantPeekBasicForm + ?Sized> CodecVariantPeekBasicForm for &T {
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         (**self).write_form(w)
     }
-}
-
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecVariantPeekBasic` says beside the arm of its variant: its presented
-/// fields, each in the type its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecVariantPeekBasicParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecVariantPeekBasicEnvelopeSource {
-}
-
-/// What a value of `CodecVariantPeekBasic` says: its presented fields ([`CodecVariantPeekBasicEnvelopeSource`]) and
-/// the arm of its variant it holds, as its parts hold it.
-pub trait CodecVariantPeekBasicSource: CodecVariantPeekBasicEnvelopeSource {
-    /// The arm of the variant this value holds.
-    fn body(&self) -> CodecVariantPeekBasicPartsBody;
 }
 
 /// The arm of `CodecVariantPeekBasic`'s variant that [`CodecVariantPeekBasicParts`] holds, its body in place.
@@ -294,8 +282,9 @@ pub enum CodecVariantPeekBasicPartsBody {
 /// A value of `CodecVariantPeekBasic` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -313,10 +302,6 @@ pub struct CodecVariantPeekBasicParts {
 pub struct CodecVariantPeekBasicEnvelopeParts {
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecVariantPeekBasicParts {}
-
-impl ::sce_forge_runtime::__private::Form for CodecVariantPeekBasicEnvelopeParts {}
-
 impl CodecVariantPeekBasicEnvelopeForm for CodecVariantPeekBasicParts {
 }
 
@@ -327,10 +312,6 @@ impl CodecVariantPeekBasicForm for CodecVariantPeekBasicParts {
             CodecVariantPeekBasicPartsBody::CodecPeekArmB(_b) => CodecVariantPeekBasicVariantForm::CodecPeekArmB(_b),
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecVariantPeekBasicWire::write_printed(self, w)
-    }
 }
 
 impl CodecVariantPeekBasicEnvelopeForm for CodecVariantPeekBasicEnvelopeParts {
@@ -338,31 +319,11 @@ impl CodecVariantPeekBasicEnvelopeForm for CodecVariantPeekBasicEnvelopeParts {
 
 #[allow(dead_code)]
 impl CodecVariantPeekBasicParts {
-    /// The parts of what `src` says, each accessor of [`CodecVariantPeekBasicSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecVariantPeekBasicSource + ?Sized>(src: &S) -> Self {
-        Self {
-            body: src.body(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         CodecVariantPeekBasicWire::encode_form(self, w)
-    }
-}
-
-#[allow(dead_code)]
-impl CodecVariantPeekBasicEnvelopeParts {
-    /// The parts of what `src` says, each accessor of [`CodecVariantPeekBasicEnvelopeSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecVariantPeekBasicEnvelopeSource + ?Sized>(_src: &S) -> Self {
-        Self {
-        }
     }
 }
 
@@ -380,8 +341,6 @@ impl CodecVariantPeekBasicParts {
     };
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecVariantPeekBasic {}
-
 impl CodecVariantPeekBasicEnvelopeForm for CodecVariantPeekBasic {
 }
 
@@ -391,10 +350,6 @@ impl CodecVariantPeekBasicForm for CodecVariantPeekBasic {
             CodecVariantPeekBasicVariant::CodecPeekArmA(_b) => CodecVariantPeekBasicVariantForm::CodecPeekArmA(_b),
             CodecVariantPeekBasicVariant::CodecPeekArmB(_b) => CodecVariantPeekBasicVariantForm::CodecPeekArmB(_b),
         }
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecVariantPeekBasicWire::write_printed(self, w)
     }
 }
 
@@ -450,13 +405,13 @@ impl CodecVariantPeekBasicWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_peek_arm_a<K: SceSink>(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_a::CodecPeekArmAParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_peek_arm_a<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_a::CodecPeekArmAForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_peek_arm_a(src, body, w)
     }
 
     /// [`Self::encode_codec_peek_arm_a`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_peek_arm_a<K: SceSink>(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_a::CodecPeekArmAParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_peek_arm_a<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_a::CodecPeekArmAForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         super::codec_peek_arm_a::CodecPeekArmAForm::write_form(body, w)?;
         Ok(())
@@ -467,7 +422,7 @@ impl CodecVariantPeekBasicWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_peek_arm_a(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_a::CodecPeekArmAParts) -> usize {
+    pub fn count_codec_peek_arm_a<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_a::CodecPeekArmAForm + ?Sized>(src: &S, body: &B) -> usize {
         let _ = src;
         let mut _n: usize = 0;
         _n += super::codec_peek_arm_a::CodecPeekArmAWire::size_of(body);
@@ -479,13 +434,13 @@ impl CodecVariantPeekBasicWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_peek_arm_b<K: SceSink>(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_b::CodecPeekArmBParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_peek_arm_b<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_b::CodecPeekArmBForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_peek_arm_b(src, body, w)
     }
 
     /// [`Self::encode_codec_peek_arm_b`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_peek_arm_b<K: SceSink>(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_b::CodecPeekArmBParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_peek_arm_b<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_b::CodecPeekArmBForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         super::codec_peek_arm_b::CodecPeekArmBForm::write_form(body, w)?;
         Ok(())
@@ -496,7 +451,7 @@ impl CodecVariantPeekBasicWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_peek_arm_b(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_b::CodecPeekArmBParts) -> usize {
+    pub fn count_codec_peek_arm_b<S: CodecVariantPeekBasicEnvelopeForm + ?Sized, B: super::codec_peek_arm_b::CodecPeekArmBForm + ?Sized>(src: &S, body: &B) -> usize {
         let _ = src;
         let mut _n: usize = 0;
         _n += super::codec_peek_arm_b::CodecPeekArmBWire::size_of(body);
