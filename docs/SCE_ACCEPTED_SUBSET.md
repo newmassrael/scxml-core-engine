@@ -6925,7 +6925,11 @@ for another): the `int64` field of the schema's first revision, one per schema, 
 says when the fact holds from in the world, in milliseconds since the Unix epoch; the
 mark on a field of another type, on one a later revision added, or on a second field
 is `validation/attribute-rule-violated`, and an entry of a schema that marks none holds
-from its recorded moment. Rust keeps the journal (docs/adr/0114, Scope); every other
+from its recorded moment. The turn's instant is a valid time as it is (docs/adr/0114,
+D5, amended 2026-12-17): `<param name="at" expr="_x.now_ms"/>` gives the `uint64` to
+the marked `int64` with no conversion, held to the field's range where the entry is
+made, as every field of the record is. Rust keeps the journal (docs/adr/0114,
+Scope); every other
 lane, the Interpreter's lowering among them, and a `--no-std` Rust build refuse the
 machine by name (`generate/unsupported-feature`), as does a Rust build of a document
 read without its imports, whose record the build cannot describe. A generated machine

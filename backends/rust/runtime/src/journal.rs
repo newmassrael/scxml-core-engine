@@ -442,6 +442,32 @@ mod tests {
         assert_eq!(unmarked.valid_ms, None);
     }
 
+    /// docs/adr/0114, D5 (amended 2026-12-17): a valid time is held to the `int64` its schema
+    /// declares where the entry is made, so the turn's instant, a `uint64`, is given as it is:
+    /// every instant up to the largest `int64` is its own valid time, and one past it makes no
+    /// entry, never a time wrapped below the epoch. Red if the entry wraps or saturates it.
+    #[test]
+    fn a_valid_time_is_held_to_its_field_where_the_entry_is_made() {
+        let largest = entry(
+            "room.booked",
+            1,
+            r#"{"at":"9223372036854775807","room":"a"}"#,
+            DESCRIPTION,
+            Some("at"),
+        )
+        .expect("the largest int64 is a valid time");
+        assert_eq!(largest.valid_ms, Some(i64::MAX));
+        let past = entry(
+            "room.booked",
+            1,
+            r#"{"at":"9223372036854775808","room":"a"}"#,
+            DESCRIPTION,
+            Some("at"),
+        )
+        .expect_err("an instant past the field's range");
+        assert_eq!(past.pointer, "/at");
+    }
+
     #[test]
     fn a_record_that_has_no_encoding_makes_no_entry() {
         let refused = entry("room.booked", 1, r#"{"at":1}"#, DESCRIPTION, None)

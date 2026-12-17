@@ -285,6 +285,35 @@ fn a_schema_marks_one_int64_field_its_valid_time() {
     }
 }
 
+/// docs/adr/0114, D5 (amended 2026-12-17): the turn's instant is a valid time as it is. A
+/// `uint64` `_x.now_ms` given to the `int64` field the schema marks is judged, with no
+/// conversion of the document's, and the Rust machine reads the entry's valid time from that
+/// field; the value is held to the field's range where the entry is made, so one past it is the
+/// send's `error.execution` and never a valid time wrapped below zero. Red if the judge holds the
+/// value to a field of its own signedness or wider, as a typed request's field is held.
+#[test]
+fn the_turns_instant_is_a_valid_time_as_it_is() {
+    let says_now = r#"      <send type="sce:journal" event="room.booked">
+        <param name="room" expr="'east'"/>
+        <param name="at" expr="_x.now_ms"/>
+      </send>"#;
+    let doc = statechart("sce-static", says_now);
+    let (ok, out) = check(&["check"], &doc);
+    assert!(
+        ok,
+        "the judge takes the turn's instant as a valid time:\n{out}"
+    );
+    let (ok, out, written) = run(&["generate", "-l", "rust"], true, &doc, BOOKED);
+    assert!(
+        ok,
+        "the Rust machine says the fact at the turn's instant:\n{out}"
+    );
+    assert!(
+        written.contains("Some(\"at\")"),
+        "the entry's valid time is read from the field `at`:\n{written}"
+    );
+}
+
 /// docs/adr/0114, D1: a `no_std` Rust machine carries neither the record codec nor
 /// the host core's write, so a fact is refused by name there.
 #[test]

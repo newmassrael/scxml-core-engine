@@ -26,6 +26,9 @@
 - Amended by: ADR 0182, in "Not in scope": A journal several stores share stays out of scope. A command between the
   pools of one store is not a journal's: it is ADR 0182's queue, addressed, one-way and deleted once taken in. The
   reader of D4 reads both, from one module.
+- Amended 2026-12-17 at a downstream consumer's question: D5, a valid time keeps its `int64` and the turn's instant
+  (`_x.now_ms`, ADR 0172 D3) its `uint64`, and a document gives the instant to the field its schema marks as it is,
+  held to the field's range where the entry is made ("Amended: a valid time from the turn's instant (2026-12-17)").
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
@@ -301,3 +304,34 @@ Decided with the acceptance as recommended, each with its reason.
 1. Whether a document may read another machine's journal by page (D5), or only its own and those it follows.
    Only those; a read of any other is a subscription's question.
 2. Whether `position_at` is needed at first. Yes, since a person asks by date; it is the store's to answer.
+
+## Amended: a valid time from the turn's instant (2026-12-17)
+
+A downstream consumer asked whether a document that says a fact holds from the moment its turn ran is to convert the
+instant itself, since the field D5 marks is an `int64` and `_x.now_ms` (ADR 0172 D3) is a `uint64`, or whether the
+field should take the instant as it is. Decided under the owner's standing rule (the most long-term correct structure,
+textbook in its foundations, cost ignored):
+
+1. **Both types stand, since they are two kinds of time.** A valid time is when a fact holds in the world, which may
+   be before the Unix epoch (a birth, a contract signed in 1960, a correction that dates a fact back): a signed count
+   of milliseconds from the epoch, negative before it, as the valid time of a bitemporal store is any time of the
+   world. `_x.now_ms` is a reading of the machine's clock, counted from that clock's origin and never lower in a later
+   turn: an unsigned count, as the store's recorded moment is (`recorded_ms`, a `uint64` of every page entry, beside
+   its `holds_ms`, an `int64`). A valid time made unsigned would refuse every fact that holds from before 1970; an
+   instant made signed would give a clock a half it never reads. Neither declaration is changed.
+2. **The instant is given as it is.** `<param name="at" expr="_x.now_ms"/>` on the field a schema marks
+   `sce:valid-time="from"` is judged and lowered with no conversion of the document's: a send of a schema's event takes
+   an integer of any width into an integer field, and a fact's record is held to its fields where the entry is made
+   (the record's deterministic CBOR, docs/adr/0101, section 2, and the valid time read from the same field), so an
+   instant past the largest `int64`, some 292 million years after the epoch, is the send's `error.execution` and no
+   entry, never a time wrapped below zero (`docs/SCE_ACCEPTED_SUBSET.md` §2.15, "A fact said into the event
+   journal"). A conversion written in each document would give the same value or the same failure, so none is asked
+   for and none is added to the expression language.
+3. **Where the instant is a time since the epoch.** Only a session of a keyed pool on the Rust host core keeps a
+   journal (Scope), and the pool moves its engine's clock to its wall clock, in milliseconds since the Unix epoch, at
+   every run (`sce-rust-mesh`, module `served`): there, and wherever a journal is kept, `_x.now_ms` is counted from
+   the epoch the valid time is counted from.
+4. **Tests.** `the_turns_instant_is_a_valid_time_as_it_is`
+   (`sce-build/tests/a_session_says_a_fact_into_its_journal.rs`): the instant given to the marked field is judged,
+   and the Rust machine reads the valid time from it. `a_valid_time_is_held_to_its_field_where_the_entry_is_made`
+   (`sce-rust-runtime`, module `journal`): the largest `int64` is a valid time, and one past it makes no entry.
