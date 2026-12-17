@@ -338,8 +338,10 @@ count the same writer run into a sink that counts. Status: Proposed (2026-12-17)
   the chain knows, giving the entry or none, the forwarded entries, and the walk the writer writes, so a sender hands
   the entries it has and no slot is filled. A chain that is a list of entries is a walk of the entries' sources, which
   holds what the sender walks and nothing else.
-- **The count.** `count_source` and `count_{arm}` are the same writer run into `CountSink`; `size_of` is the plan's size
-  pass (ADR 0200). A sender that counts by its own sink runs the writer into it.
+- **The count.** `size_of` and `count_{arm}` read the same source: for a printed codec they are the plan's size pass
+  (ADR 0200), which sums the widths the plan writes and moves no byte, and for a codec read by its table `size_of` runs
+  the table's write into `CountSink`. The writer takes any sink, so a sender that counts by its own runs the one writer
+  into it. The conformance lane holds all three to the number of bytes written.
 
 ### What is missing
 
@@ -366,6 +368,18 @@ own forms, which a consumer's type does not state.
    source is the one a consumer implements in every build. ADR 0232 D5 (it holds only codecs that state it) and D6
    (the other lanes refuse it by name) stand.
 4. ADR 0232 D7 is answered: the lowered path is removed.
+
+### Consequences
+
+- **The accessors of `{Codec}Source` follow the form the build gives the codec.** ADR 0140 holds the structs, the enums
+  and the types of their fields to one spelling whichever codecs a build names hot. A source trait is not among them:
+  a printed codec's takes any run of bytes, any walk of entries and any source of a body, and a table's takes the
+  parts, whose layout the table reads. A build that names its hot codecs, or prints a cold codec where its printed form
+  is the smaller (`ColdCodecs::Smaller`), decides it codec by codec, so a consumer that implements a source and builds
+  with tables states `sce:source="in-place"` on that codec.
+- **One writer for each type of source.** A program that writes one codec from its parts and from a type of its own
+  holds two copies of the writer, which is what the request asks for and the size it accepts.
+- **The public face changes for every printed codec.** The migration is in `docs/SCE_CODEC_CONSUMER_MIGRATION.md`.
 
 ### Order
 

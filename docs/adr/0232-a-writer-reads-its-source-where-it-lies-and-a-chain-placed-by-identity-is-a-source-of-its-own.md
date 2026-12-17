@@ -179,3 +179,19 @@ Fixed before any measurement is read:
    codecs' writers, and the peak stack of the send that writes its largest frame. The ADR is accepted where neither
    is larger; where either is, the statement stays opt-in per codec and the report says which codecs it costs.
 4. **The lowered path's follow-up** (D7) is decided on the report of 3, in an amendment of this ADR.
+
+## Amendment (2026-12-17): the lowered path is removed, and the statement says no more than «never a table»
+
+ADR 0171's amendment of the same date answers D7: every codec a Rust build prints is written as D2 to D4 print an
+in-place codec, whatever it states, and the lowered path is gone. What this ADR says changes in these places alone:
+
+- **D1**: `sce:source="in-place"` states that no build reads the codec by its table. Under `parts`, the default, the
+  codec is read where it lies in a build that prints it, and by the parts its table reads in a build that does not.
+- **D2 to D4** hold for every printed codec.
+- **D7 and the consequence that a codec stating nothing is printed byte for byte as before** are superseded. No wire
+  byte moves; the Rust goldens and generated trees do.
+- **D5 and D6 stand**: an in-place codec holds in-place codecs, and the other lanes refuse the statement by name.
+
+Acceptance 1 is held for the statement by `forge_in_place_writer.rs`, and for what every codec prints by
+`backends/rust/forge-conformance/tests/forge_source_against_its_table.rs`, against the one writer that shares no
+printed body with it. Acceptance 3, the consumer's image, is still the consumer's to report.
