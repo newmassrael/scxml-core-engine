@@ -20,10 +20,9 @@ constexpr auto LONG_WAIT_MS = std::chrono::milliseconds(200);      // Long wait 
  * @brief Check if this is a ThreadSanitizer build
  *
  * Compile-time detection of `-fsanitize=thread` (GCC `__SANITIZE_THREAD__`,
- * Clang `__has_feature(thread_sanitizer)`). Used to skip HTTP tests, whose
- * cpp-httplib/SimpleMockHttpServer thread creation is incompatible with TSAN,
- * and to widen timing delays for TSAN's instrumentation overhead. TSAN is a
- * host-native build (`cmake -DENABLE_TSAN=ON`); no container is required.
+ * Clang `__has_feature(thread_sanitizer)`). Used to widen timing delays for
+ * TSAN's instrumentation overhead, never to skip a test. TSAN is a host-native
+ * build (`cmake -DENABLE_TSAN=ON`); no container is required.
  *
  * @return true when compiled with ThreadSanitizer, false otherwise
  */

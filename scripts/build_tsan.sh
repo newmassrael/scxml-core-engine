@@ -3,10 +3,9 @@
 #
 # TSAN is a compiler instrumentation (`-fsanitize=thread`); it needs only a
 # TSAN-capable gcc/clang, which every supported toolchain provides. Every test
-# runs under it, the BasicHTTP ones included: the one failure on record of an
-# HTTP test under TSAN was a crash in glibc's getaddrinfo answered by nscd,
-# in the container this script once ran in (below), and it is the host's to
-# avoid, not a race of the code under test.
+# runs under it, the BasicHTTP ones included. The name lookups of cpp-httplib
+# run on the thread that posts (HTTPLIB_USE_NON_BLOCKING_GETADDRINFO in the root
+# CMakeLists.txt): on a thread glibc starts for itself, TSAN crashes.
 
 set -euo pipefail
 

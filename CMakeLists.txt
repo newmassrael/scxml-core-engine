@@ -457,6 +457,22 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Avoids cpp-httplib CMake zstd integration issues
 set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "Disable zstd compression support" FORCE)
 
+# Look a host's name up with getaddrinfo, on the thread that posts.
+# cpp-httplib's default bounds the lookup by the connection timeout, and on
+# glibc it does that with getaddrinfo_a, where the release
+# third_party/dependencies.json pins has two faults:
+#   - The lookup runs on a thread glibc starts for itself, by a call inside
+#     libc.so that ThreadSanitizer's pthread_create cannot intercept. The
+#     sanitizer holds no state for that thread, so a program built with it dies
+#     at the thread's first allocation, with no report (upstream #2631).
+#   - A lookup that outlasts the timeout is cancelled and not waited for, so
+#     glibc writes its answer into a stack frame that is gone (upstream #2431).
+# The cost: a name server that does not answer holds a post for as long as the
+# system's resolver waits (resolv.conf's timeout and attempts), past the
+# connection timeout. A release that repairs both (0.62.0 is the first) waits
+# for the resolver in that case too.
+set(HTTPLIB_USE_NON_BLOCKING_GETADDRINFO OFF CACHE BOOL "Look names up with getaddrinfo on the calling thread" FORCE)
+
 # Compilation options. The warnings are SCE's for its own directories wherever it
 # is built; treating them as errors is its own build's (SCE_IS_TOP_LEVEL), since
 # a compiler SCE was never built with can warn where it did not, and a project
