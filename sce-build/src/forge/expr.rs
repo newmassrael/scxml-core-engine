@@ -12880,7 +12880,7 @@ fn lower_regexp_makes(
         more.into_iter()
             .map(|raw| TypedExpr::new(ExprKind::Raw(raw))),
     );
-    *callee = Box::new(TypedExpr::new(ExprKind::Raw(maker)));
+    **callee = TypedExpr::new(ExprKind::Raw(maker));
     params.clear();
     *fails = true;
     Ok(())
