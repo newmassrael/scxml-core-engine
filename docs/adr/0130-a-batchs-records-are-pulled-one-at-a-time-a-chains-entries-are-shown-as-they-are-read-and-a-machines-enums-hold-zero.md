@@ -13,6 +13,8 @@
   call of its reader's one out-of-line read, which runs the one body, `codec::read_zint` (was `zint_tail`), no longer
   cold (section 5). The provided VLE write takes its encoding from one out-of-line function, `codec::encode_vle`
   (section 3).
+- Amended (2026-12-17): a record's read may hand back, beside its view, the bytes the record occupies, or the
+  record's refusal and nothing of it (section 1; see the amendment at the end).
 - Amends: ADR 0049 (a decoded Rust codec is a view over its wire bytes): a view's read takes a chain hook. ADR 0128 (a
   frame's reads are total and its verdict is read once): a sequence of frames is read through one reader, whose first
   refusal ends the sequence.
@@ -170,3 +172,58 @@ which `SceCursor::read_vle_*` and `SceReader::read_vle_*` both run, the reader r
   judgement of a header reads. Refused.
 - **Number the initial state zero.** It would break the pre-order numbering the runtime's Appendix D core relies on
   (ADR 0064), to give a zeroed region a meaning a run never reads. Refused.
+
+## Amendment, 2026-12-17: a record's read may hand back the bytes it read
+
+- Status: Accepted (2026-12-17), on a downstream consumer's request and the owner's rule to choose the long-term,
+  textbook structure whatever it costs. Extends section 1.
+- Evidence: the consumer keeps the bytes of some records to pass them on whole: a request it dispatches later, and the
+  tail of a push it relays. It reads them inside the code of that record's kind, which is handed the record and
+  nothing else: `Record` borrows the sequence, `read` and `read_with` consume the handle, and the bytes read
+  whole (`consumed`) and the sequence's verdict are the sequence's, out of the kind's reach. Without the bytes from
+  the read, the loop must read such a record in its own frame, whose stack then holds the largest view, or keep a
+  cursor of its own beside the reader's, which is the second copy of the walk section 1 removes.
+
+### A. The surface
+
+`Record<'r, 'f, W>` gains two reads, each the shape of the read it extends:
+
+    pub fn read_spanned(self) -> Result<(W::View<'f>, &'f [u8]), CodecError>;
+    pub fn read_spanned_with<H>(self, hook: &mut H) -> Result<(W::View<'f>, &'f [u8]), CodecError>
+    where W: RecordReadWith<'f, H>;
+
+- On `Ok`, the bytes are the record's own: from where its reader stood before the read to where it stands after,
+  borrowed from the sequence's bytes for `'f`, so a body that passes the record on keeps them. They are the bytes
+  `consumed` moves past, no byte of the record before or of the record after; a record that reads no byte has an
+  empty span where the record stands.
+- On a refusal of the record (a short or malformed frame, an arm left out, an entry a hook refuses), the read answers
+  that refusal and neither view nor bytes: the view of a refused read is the zeros of a total read (ADR 0128) and
+  not a value of the frame, and the code of a kind cannot read the sequence's verdict to tell. The refusal is the
+  sequence's verdict too, and the sequence ends there as before.
+- A value past a capacity is no refusal of the record (ADR 0077 §7): the record is read whole, its read answers `Ok`
+  with its bytes, and the capacity stays the sequence's verdict, as it is for `read`.
+- `read` and `read_with` do not change: a consumer that does not keep a record's bytes reads as before, and the view
+  of a refused record is still handed back, its refusal the sequence's verdict.
+
+### B. One read
+
+The four reads are one: a private `read_by` reads the kind's view from where the record starts, moves the sequence
+past the record where it was not refused, and answers the view, the sequence and where the record started. `read`
+and `read_with` take its view; the spanned reads take the view, the bytes since that start and the reader's
+refusal. No read of a record is written twice, and a spanned read costs a mark and a slice of the bytes the reader
+holds already.
+
+### C. No generated code
+
+`{Codec}Record` holds the runtime's `Record` for each arm, and a consumer calls its reads on the handle it matched,
+so the spanned reads reach every codec's records with no change to the printer and no generated tree moves. The
+records are a Rust view's alone (section 1), so no other backend prints a construct to refuse.
+
+### D. Alternatives considered
+
+- **Answer the view beside the verdict, `(View, Result<&'f [u8], CodecError>)`.** It hands a refused record's view
+  to code that would read it as a value of the frame. Refused: the view of a refused read is no value.
+- **Hand the kind's code the sequence, or the bytes read whole, through the handle.** The handle is one pointer by
+  section 1's invariant, and a kind that reads the sequence's state can move it. Refused.
+- **Find the record's extent before its read and hand out its bytes with the handle.** A frame of ZInts and chains has
+  no extent until it is read (section 1's alternatives). Refused.
