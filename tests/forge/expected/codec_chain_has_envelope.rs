@@ -841,13 +841,13 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeOwned<S> {
         _out.header = self.header;
         match &self.extensions_has_0x2 {
             CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions, slices } => {
-                let _o_extensions = ::sce_forge_runtime::codec::Chain::new({ let mut _v = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, extensions.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier");
+                let _o_extensions = ::sce_forge_runtime::codec::Chain::new({ let mut _v: <::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsList<CodecChainHasEnvelopeExtensionsField>>::List<CodecZenohExtEntryOwned<::sce_forge_runtime::codec::Lent<'o, S>>> = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, extensions.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier");
                 let mut _o_slices: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsList<CodecChainHasEnvelopeSlicesField>>::List<CodecChainHasSliceOwned<::sce_forge_runtime::codec::Lent<'o, S>>>, 4> = Default::default();
                 _o_slices.refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, slices.inner(), |_e| Ok(_e.as_borrowed())))?;
                 _out.extensions_has_0x2 = CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions: _o_extensions, slices: _o_slices };
             }
             CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => {
-                let _o_extensions = match extensions { Some(_l) => Some(::sce_forge_runtime::codec::Chain::new({ let mut _v = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, _l.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier")), None => None };
+                let _o_extensions = match extensions { Some(_l) => Some(::sce_forge_runtime::codec::Chain::new({ let mut _v: <::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsList<CodecChainHasEnvelopeExtensionsField>>::List<CodecZenohExtEntryOwned<::sce_forge_runtime::codec::Lent<'o, S>>> = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, _l.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier")), None => None };
                 let mut _o_payload: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasEnvelopePayloadField>>::Bytes, 256> = Default::default();
                 _o_payload = payload.as_bytes();
                 _out.extensions_has_0x2 = CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions: _o_extensions, payload: _o_payload };
