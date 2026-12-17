@@ -1,8 +1,8 @@
 # ADR 0237 — The build graph is Bazel's: every generated file, gate image and test is a target, and bx keeps the landing queue, the fleet and the remote execution it serves
 
 - Status: Accepted (2026-12-17). The owner accepted it the day it was proposed ("바젤이랑 동시에 진행해": proceed with Bazel at the same time as finishing ADR 0097), with the four questions decided as "Decided questions (2026-12-17)" states. Written at the owner's request for the textbook, long-term structure, cost not a consideration.
-  Nothing in this record is implemented yet; the acceptance criterion of each step of "Order of work" is fixed here,
-  before any of it is measured.
+  Step (b) is begun by the amendment of 2026-12-17, with one tree and nothing measured yet; the acceptance criterion of
+  each step of "Order of work" is fixed here, before any of it is measured.
 - Amends, if accepted: ADR 0097 (answer 1, how the generator is named in a key; section 4, the hook of each language;
   answer 2, where the action manifest lives), ADR 0120 D2 (where a gate's inputs come from), ADR 0145 D1 and ADR 0215
   D1 to D3 (what an image is and who builds it), ADR 0196 (what a landing runs to judge).
@@ -433,6 +433,66 @@ tasks, which find their dependencies by running. The same line divides a generat
 Step a, ADR 0097's completion, now: it stands on its own and removes the derive. Step b, the generator and its
 generations under Bazel, is the measured trial of this record: its acceptance criterion and Bazel's memory on a
 workstation are read before any language moves.
+
+## Amendment of 2026-12-17: step (b) begins with one tree
+
+What lands, none of it run by Bazel yet:
+
+- `MODULE.bazel`, `.bazelversion`, `.bazelrc` and `.bazelignore` at the root. The Bazel release is
+  `SCE_BAZEL_VERSION` of `scripts/lib/bazel_pins.sh`, the one `[platform.linux.tools.bazel]` of `bx.toml` installs and
+  checks against its published SHA-256, so the tool bx declares and the module's release are one pin. rules_cc is
+  `SCE_BAZEL_RULES_CC_VERSION`; Rust is `rust-toolchain.toml`'s release, for the toolchain and for the cargo
+  crate_universe resolves `Cargo.lock` with. rules_rust 0.75.0 knows the digests of no release past 1.99.1, so the
+  module checks every Rust archive against the SHA-256 static.rust-lang.org publishes beside it. crate_universe reads
+  `Cargo.toml` and `Cargo.lock` and never writes the lock. `.bazelrc` limits local actions to half the host and keeps
+  the remote cache and execution as a commented `remote` config: no endpoint or credential is committed, a machine
+  names its own in `.bazelrc.user`, which git ignores.
+- The generator as `//sce-build:sce-codegen`, with its library, its build script and the twelve local crates it links,
+  each a `BUILD.bazel` beside its `Cargo.toml` with the features cargo resolves for
+  `cargo build --bin sce-codegen --features cli -p sce-build`. The build script is given every member of the
+  generator's witness, so the binary names itself by the digest a cargo build of the same sources carries.
+- `tools/bazel/sce_tree.bzl`: `sce_generation`, one generation of one document with declared outputs, and `sce_tree`,
+  which declares a tree's generations and, for a committed tree, one `diff_test` per output against the committed file.
+  The trial tree is `//:runtime_c`; `//:runtime_c_is_the_committed_tree` is its test suite.
+
+Decided in doing it:
+
+1. **The first tree is runtime-c.** It is committed, so its outputs are judged against bytes in the checkout; every file
+   it writes is named `<stem>.h` from its document (Q3, applicative); its documents import only the standard library
+   the generator carries; and no child, transition-function header, index or formatter stands between the generator and
+   the committed file. The trees whose names come from content follow it, and `sce_tree` gains the directory output of
+   Q3 with the first of them: a form no declared tree uses would be a branch nothing tests.
+2. **The manifest is held to the Bazel declaration by a test, not read by Starlark.** D2 said a Starlark rule reads the
+   manifests. A BUILD file cannot read TOML, and a TOML reader written in Starlark would be a second parser of the
+   manifest. A tree is declared for Bazel as JSON in a `.bzl` (`json.decode`), which the test reads as the same text, and
+   `sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs` holds it to the manifest's expansion, as D6
+   holds first-party structure written twice. The manifest stays the declaration `materialize` implements.
+3. **An action runs the generator into a directory of its own and copies the declared files out**, as `materialize`
+   places what `keep` keeps: a file the generator writes beside them (a source map) is no output, and two actions that
+   place into one directory never write into one. The outputs are under `<tree>/<place>` in the root package's output
+   tree, so a target never shadows the committed file it is compared with.
+4. **An action's run is the one the test makes.** Its environment is the base environment of a generator that reads
+   the run-time files it carries (`SCE_RUN_TIME_FILES=compiled-in`, `SCE_WORKSPACE_ROOT=.`) on Bazel's fixed action
+   environment. The test runs each generation that way with `--reads` and holds every file the run reads to the
+   action's declared inputs: none outside the checkout and no tool.
+5. **External features are the workspace's.** crate_universe resolves an external crate's features across the whole
+   Cargo workspace, where `cargo build -p sce-build` resolves them over the generator's graph alone. The differences
+   read on 2026-12-17 from `cargo tree` (`syn` extra-traits, `regex-automata` dfa, `object` write, `serde` alloc,
+   among others) add code the generator's cargo build lacks. Whether one changes output is what
+   `runtime_c_is_the_committed_tree` judges.
+6. **Two build scripts are not hermetic yet**: libxml's runs pkg-config and bindgen (libclang) of the host, and
+   tree-sitter's compiles C with the cc toolchain. Both run with the default shell environment, as rules_rust runs a
+   build script; making them hermetic belongs to step (d).
+7. **`MODULE.bazel.lock` is not committed by this landing**, since no Bazel ran to write it. It pins the module
+   resolution and crate_universe's, so the first measured run writes it and commits it; until then git ignores it.
+8. **The consumer's repository does not carry the root module.** `sce_local_repository` (`scripts/sce_repo.bzl`) links
+   every entry of a checkout into `@sce`, and now leaves out `MODULE.bazel`, its lock, the settings and the
+   `bazel-<name>` links a build of the checkout leaves at its root.
+
+Step (b)'s criterion is unchanged and unmeasured: `bazel test //:runtime_c_is_the_committed_tree`; an edit of the
+generator that moves no byte of the tree, after which the execution log (`--execution_log_compact_file`) shows the
+`SceGeneration` actions run and no action that reads their outputs run; a second machine on a warm remote cache that executes no `SceGeneration` action; and
+Bazel's memory on a workstation.
 
 ## References
 
