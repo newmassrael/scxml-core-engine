@@ -9247,7 +9247,13 @@ policy asks once per turn in `StatePolicy::open_turn`; an input whose name a hos
 of the machine also takes is refused as `validation/colliding-code-identifier`. An input
 and `_x.now_ms` keep no machine out of the compiled class (docs/adr/0159): the printed body
 opens each turn where the engine does, from one reading of the same clock, and the policy
-takes the turn's sample there (docs/adr/0168, stage 2; docs/adr/0172, D5). The
+takes the turn's sample there (docs/adr/0168, stage 2; docs/adr/0172, D5). Such a
+machine keeps its delayed sends in slots of its own in place of a queue where none of
+them may be armed while it waits (docs/adr/0168, the amendment of 2026-12-17), and a
+host tells a machine any event of it, so a transition on a timer's own event that arms
+the timer again writes a `<cancel>` of its id before the `<send>`:
+`<cancel sendid="lease"/><send event="check" id="lease" .../>`. Without it the document
+keeps its meaning, two entries that both fire, and its machine keeps the queue. The
 Interpreter takes the sample as each turn opens, before anything of the turn runs: its
 native action host answers each input the document declares, asked by name once
 (`INativeActionHost::inputValue`, an integer as `int64_t`, one past `INT64_MAX` as the

@@ -110,6 +110,13 @@
 //! text), its unit named the same way;
 //! `tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs`
 //! runs it.
+//!
+//! `due_slots`, `lease_and_beat`, `in_ladder` and `in_beside_data` are the
+//! thirty-ninth to forty-second, documents of the compiled class again
+//! (docs/adr/0168, the amendment of 2026-12-17): the first two arm delayed sends
+//! the printed body keeps in slots of its own, the other two ask `In()`, whose
+//! answer it has written in. They live with the others of their class and
+//! `tests/a_compiled_machine_runs_as_its_engine_does.rs` drives both forms.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

@@ -26,8 +26,11 @@
 //! instant `_x.now_ms`; docs/adr/0172), keeps time as well (docs/adr/0168,
 //! stage 2): the run holds a [`CompiledClock`], the clock the engine would
 //! read, the reading latched while a turn is open and the delayed-send queue
-//! of the policy's own type, and answers the engine's names for them. Every
-//! other document's run holds [`Untimed`], which is of no size.
+//! of the policy's own type, and answers the engine's names for them. Where the
+//! generator allocated each of the document's delayed sends a slot, the run
+//! holds [`DueSlots`] in that queue's place, one instant for each slot
+//! (docs/adr/0168, the amendment of 2026-12-17). Every other document's run
+//! holds [`Untimed`], which is of no size.
 //!
 //! A document that takes eventless transitions or raises events for itself
 //! completes Appendix D's macrostep after each microstep (docs/adr/0168,
@@ -78,6 +81,7 @@
 //!
 //! [`EngineState`]: crate::EngineState
 
+use core::marker::PhantomData;
 use core::time::Duration;
 
 use crate::clock::SceClock;
@@ -98,6 +102,10 @@ use crate::helpers::send::delay_ticks_us;
 use crate::helpers::tables::EventId;
 use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
+
+mod due_slots;
+
+pub use due_slots::DueSlots;
 
 /// What an event no transition takes is counted as by a machine printed as its
 /// own transition body (`CompiledRun::untaken`). The printed body's.
@@ -505,6 +513,36 @@ mod sealed {
     /// [`Configured`](super::Configured) and the unsigned integers from `u8`
     /// to `u128` alone.
     pub trait Sealed {}
+
+    /// What a [`CompiledClock`](super::CompiledClock) keeps the sends that
+    /// wait in: the policy's own queue, or [`DueSlots`](super::DueSlots) where
+    /// the generator allocated each send a slot. Nothing else implements it.
+    pub trait WaitingSends {
+        /// None waits, as a constant.
+        const EMPTY: Self;
+
+        /// When the earliest comes due, ready or not.
+        fn next_due(&self) -> Option<super::SchedTimePoint>;
+
+        /// The most that have waited at once.
+        #[cfg(debug_assertions)]
+        fn most_held(&self) -> usize;
+    }
+}
+
+/// The policy's delayed-send queue.
+impl<T: SchedulerOps> sealed::WaitingSends for T {
+    const EMPTY: Self = <T as SchedulerOps>::EMPTY;
+
+    #[inline]
+    fn next_due(&self) -> Option<SchedTimePoint> {
+        self.next_ready_at()
+    }
+
+    #[cfg(debug_assertions)]
+    fn most_held(&self) -> usize {
+        self.high_water()
+    }
 }
 
 impl sealed::Sealed for Untimed {}
@@ -527,40 +565,45 @@ impl RunClock for Untimed {
 /// sample taken from that reading. The queue is the policy's
 /// [`Scheduler`](StatePolicy::Scheduler), so it is the type and the capacity
 /// `Engine` over the same policy keeps, and an entry is armed, cancelled and
-/// taken by the queue's own operations.
-pub struct CompiledClock<P: StatePolicy> {
+/// taken by the queue's own operations. A machine whose delayed sends the
+/// generator allocated to slots keeps `W`, [`DueSlots`], in its place
+/// (docs/adr/0168, the amendment of 2026-12-17), and links no queue.
+pub struct CompiledClock<P: StatePolicy, W = <P as StatePolicy>::Scheduler> {
     /// Where the machine reads "now" from, as `EngineState::clock` answers.
     clock: SceClock,
     /// The reading the open turn latched, or `None` between turns.
     turn_now: Option<SchedTimePoint>,
     /// The delayed sends waiting for their deadline.
-    scheduler: P::Scheduler,
+    waiting: W,
     /// Whether the host has ticked the machine, as `EngineCore` keeps it.
     tick_has_run: bool,
     /// Steps the host asked for before any tick, as `EngineCore` counts them.
     unattended_scheduler_steps: u32,
+    /// The policy whose clock this is, which holds none of it.
+    policy: PhantomData<fn() -> P>,
 }
 
-impl<P: StatePolicy> sealed::Sealed for CompiledClock<P> {}
+impl<P: StatePolicy, W> sealed::Sealed for CompiledClock<P, W> {}
 
-impl<P: StatePolicy> RunClock for CompiledClock<P> {
+impl<P: StatePolicy, W: sealed::WaitingSends> RunClock for CompiledClock<P, W> {
     const NEW: Self = Self {
         clock: SceClock::START,
         turn_now: None,
-        scheduler: <P::Scheduler as SchedulerOps>::EMPTY,
+        waiting: W::EMPTY,
         tick_has_run: false,
         unattended_scheduler_steps: 0,
+        policy: PhantomData,
     };
 
     /// `Engine::initialize` empties the delayed-send queue: what an ended run
     /// left is that run's own (docs/adr/0132).
     #[inline]
     fn restart(&mut self) {
-        self.scheduler = <P::Scheduler as SchedulerOps>::EMPTY;
+        self.waiting = W::EMPTY;
     }
 }
 
-impl<P: StatePolicy> CompiledClock<P> {
+impl<P: StatePolicy, W: sealed::WaitingSends> CompiledClock<P, W> {
     /// What the machine's HAL answers for [`SceClock::Hal`].
     const HAL_NOW: fn() -> SchedTimePoint = <P::Hal as Hal>::now_ticks_us;
 
@@ -593,7 +636,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     pub fn close_turn(&mut self) {
         #[cfg(debug_assertions)]
         if let Some(bound) = P::SCHEDULER_BOUND {
-            let held = self.scheduler.high_water();
+            let held = self.waiting.most_held();
             assert!(
                 held <= bound,
                 "the delayed-send queue held {held} entries at once, more than the capacity the \
@@ -633,6 +676,62 @@ impl<P: StatePolicy> CompiledClock<P> {
         self.tick_has_run = true;
     }
 
+    /// The turn's reading, against which a send that comes due first at `due`
+    /// is judged due, or `None` when the engine's budget of events due at the
+    /// reading itself is spent: `due_now` counts the entries taken that came due
+    /// AT the reading, as `Engine::tick` counts them (ARCHITECTURE.md
+    /// "External-Event Budget", rule 5).
+    #[inline]
+    fn within_budget(
+        now: SchedTimePoint,
+        due: Option<SchedTimePoint>,
+        due_now: &mut u32,
+    ) -> Option<SchedTimePoint> {
+        if due == Some(now) {
+            if *due_now >= MAX_EXTERNAL_EVENTS_PER_CALL {
+                return None;
+            }
+            *due_now += 1;
+        }
+        Some(now)
+    }
+}
+
+impl<P: StatePolicy, const N: usize> CompiledClock<P, DueSlots<N>> {
+    /// Arm `slot` to come due `delay_us` microseconds after the turn's
+    /// reading: the call a printed `<send>` to the machine itself makes where
+    /// the generator allocated it a slot. The printed body's.
+    #[doc(hidden)]
+    pub fn arm_slot(&mut self, slot: usize, delay_us: u64) {
+        let due = self.now().saturating_add(delay_us);
+        self.waiting.arm(slot, due);
+    }
+
+    /// Empty `slot`, whether or not it waits: the call a printed `<cancel>`
+    /// makes for each slot its id can have armed. The printed body's.
+    #[doc(hidden)]
+    pub fn cancel_slot(&mut self, slot: usize) {
+        self.waiting.cancel(slot);
+    }
+
+    /// The next slot the open turn delivers, emptied: the one due first at the
+    /// turn's reading, those due in the same microsecond in the order they were
+    /// armed, or `None` when none is due; one at a time and within the engine's
+    /// budget, as [`pop_due`](CompiledClock::pop_due) takes the events of a
+    /// queue. The printed body's.
+    #[doc(hidden)]
+    pub fn take_due_slot(&mut self, due_now: &mut u32) -> Option<usize> {
+        let (due, slot) = self.waiting.earliest()?;
+        let now = Self::within_budget(self.now(), Some(due), due_now)?;
+        if due > now {
+            return None;
+        }
+        self.waiting.cancel(slot);
+        Some(slot)
+    }
+}
+
+impl<P: StatePolicy> CompiledClock<P> {
     /// The next delayed event the open turn delivers, taken off the queue: the
     /// one due first at the turn's reading, entries due in the same microsecond
     /// in the order they were armed, or `None` when none is due. One at a time,
@@ -649,7 +748,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     pub fn pop_due(&mut self, due_now: &mut u32) -> Option<P::Event> {
         let now = self.due_reading(due_now)?;
         #[cfg(feature = "std")]
-        let popped = match self.scheduler.pop_ready_act_at(now)? {
+        let popped = match self.waiting.pop_ready_act_at(now)? {
             ScheduledAct::Raise { event, .. } => event,
             _ => unreachable!(
                 "a machine printed as its own transition body arms only its own events \
@@ -658,7 +757,7 @@ impl<P: StatePolicy> CompiledClock<P> {
         };
         #[cfg(not(feature = "std"))]
         let popped = {
-            let (popped, internal) = self.scheduler.pop_ready_event_at(now)?;
+            let (popped, internal) = self.waiting.pop_ready_event_at(now)?;
             debug_assert!(
                 !internal,
                 "a machine printed as its own transition body arms only its own external events \
@@ -681,7 +780,7 @@ impl<P: StatePolicy> CompiledClock<P> {
         due_now: &mut u32,
     ) -> Option<EventWithMetadata<P::Event, P::Payload>> {
         let now = self.due_reading(due_now)?;
-        match self.scheduler.pop_ready_act_at(now)? {
+        match self.waiting.pop_ready_act_at(now)? {
             ScheduledAct::Raise {
                 event,
                 event_data,
@@ -702,23 +801,13 @@ impl<P: StatePolicy> CompiledClock<P> {
         }
     }
 
-    /// The turn's reading, against which the next delayed event is judged
-    /// due, or `None` when the engine's budget of events due at the reading
-    /// itself is spent: `due_now` counts the entries taken that came due AT
-    /// the reading, as `Engine::tick` counts them (ARCHITECTURE.md
-    /// "External-Event Budget", rule 5).
+    /// The turn's reading, against which the next delayed event of the queue
+    /// is judged due ([`within_budget`](Self::within_budget)).
     #[inline]
     fn due_reading(&mut self, due_now: &mut u32) -> Option<SchedTimePoint> {
         let now = self.now();
-        if let Some((due, _)) = self.scheduler.next_ready_at_with_event(now) {
-            if due == now {
-                if *due_now >= MAX_EXTERNAL_EVENTS_PER_CALL {
-                    return None;
-                }
-                *due_now += 1;
-            }
-        }
-        Some(now)
+        let due = self.waiting.next_ready_at_with_event(now);
+        Self::within_budget(now, due.map(|(due, _)| due), due_now)
     }
 
     /// Arm `event` to come due `delay` after the turn's reading, under
@@ -735,7 +824,7 @@ impl<P: StatePolicy> CompiledClock<P> {
         sender: &str,
     ) {
         let ready_at = self.now().saturating_add(delay_ticks_us(delay));
-        self.scheduler.schedule_event_as(
+        self.waiting.schedule_event_as(
             P::event_id(event),
             ready_at,
             send_id,
@@ -750,11 +839,13 @@ impl<P: StatePolicy> CompiledClock<P> {
     /// printed `<cancel>` makes. The printed body's.
     #[doc(hidden)]
     pub fn cancel_event(&mut self, send_id: &str) -> bool {
-        self.scheduler.cancel_event(send_id)
+        self.waiting.cancel_event(send_id)
     }
 }
 
-impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D, I, C> {
+impl<S, E, P: StatePolicy, W: sealed::WaitingSends, Q, D, I, C>
+    CompiledRun<S, E, CompiledClock<P, W>, Q, D, I, C>
+{
     /// Where this machine reads "now" from, as
     /// [`EngineState::clock`](crate::EngineState::clock) answers.
     pub fn clock(&self) -> SceClock {
@@ -799,7 +890,7 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
     /// [`EngineState::next_ready_at`](crate::EngineState::next_ready_at)
     /// answers.
     pub fn next_ready_at(&self) -> Option<SchedTimePoint> {
-        self.time.scheduler.next_ready_at()
+        self.time.waiting.next_due()
     }
 
     /// How long, in microseconds, until the earliest delayed send comes due,
@@ -832,17 +923,60 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
     /// Kept only by a build with debug assertions.
     #[cfg(debug_assertions)]
     pub fn scheduled_high_water(&self) -> usize {
-        self.time.scheduler.high_water()
+        self.time.waiting.most_held()
     }
 
     /// What the run keeps of time, for the printed body's turns to open and
     /// close and its ticks to take what came due. The printed body's.
     #[doc(hidden)]
     #[inline]
-    pub fn clock_mut(&mut self) -> &mut CompiledClock<P> {
+    pub fn clock_mut(&mut self) -> &mut CompiledClock<P, W> {
         &mut self.time
     }
 
+    /// Move a host-owned clock forward by `us` microseconds, the first half
+    /// of `advance_time_us`, whose tick the printed body runs. The printed
+    /// body's.
+    ///
+    /// # Panics
+    ///
+    /// If the clock is not [`SceClock::Manual`], as `Engine::advance_time_us`
+    /// panics: the caller believes it owns time and it does not.
+    #[doc(hidden)]
+    pub fn advance_clock_us(&mut self, us: u64) {
+        let SceClock::Manual(now) = self.time.clock else {
+            panic!(
+                "advance_time_us needs SceClock::Manual; this machine has a clock whose time the \
+                 host does not own. Call set_clock(SceClock::Manual(0)) before initialize(), or \
+                 drive this machine with tick() and time_until_next_scheduled_us()"
+            );
+        };
+        self.time.clock = SceClock::Manual(now.saturating_add(us));
+    }
+}
+
+impl<S, E, P: StatePolicy, const N: usize, Q, D, I, C>
+    CompiledRun<S, E, CompiledClock<P, DueSlots<N>>, Q, D, I, C>
+{
+    /// Arm `slot` as [`CompiledClock::arm_slot`] arms it: the call a printed
+    /// `<send>` to the machine itself after a delay makes, whose content is
+    /// handed the run as the engine it calls. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn arm_slot(&mut self, slot: usize, delay_us: u64) {
+        self.time.arm_slot(slot, delay_us);
+    }
+
+    /// Empty `slot` as [`CompiledClock::cancel_slot`] empties it: the call a
+    /// printed `<cancel>` makes. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn cancel_slot(&mut self, slot: usize) {
+        self.time.cancel_slot(slot);
+    }
+}
+
+impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D, I, C> {
     /// Arm `event` as [`CompiledClock::schedule_event_as`] arms it: the call a
     /// printed `<send>` to the machine itself after a delay makes, whose
     /// content is handed the run as the engine it calls. The printed body's.
@@ -867,26 +1001,6 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
     #[inline]
     pub fn cancel_event(&mut self, send_id: &str) -> bool {
         self.time.cancel_event(send_id)
-    }
-
-    /// Move a host-owned clock forward by `us` microseconds, the first half
-    /// of `advance_time_us`, whose tick the printed body runs. The printed
-    /// body's.
-    ///
-    /// # Panics
-    ///
-    /// If the clock is not [`SceClock::Manual`], as `Engine::advance_time_us`
-    /// panics: the caller believes it owns time and it does not.
-    #[doc(hidden)]
-    pub fn advance_clock_us(&mut self, us: u64) {
-        let SceClock::Manual(now) = self.time.clock else {
-            panic!(
-                "advance_time_us needs SceClock::Manual; this machine has a clock whose time the \
-                 host does not own. Call set_clock(SceClock::Manual(0)) before initialize(), or \
-                 drive this machine with tick() and time_until_next_scheduled_us()"
-            );
-        };
-        self.time.clock = SceClock::Manual(now.saturating_add(us));
     }
 }
 

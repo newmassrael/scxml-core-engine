@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Delayed sends of the compiled class that each wait in a slot of their own
+  machine (docs/adr/0168, the amendment of 2026-12-17): four names, three
+  slots. `retire` waits while `linked` is active, beside whatever its child
+  waits for; `probe` and `give_up` wait together in `probing`; and `rest`
+  waits in `steady` alone, so it shares a slot with `probe`, which waits in
+  `probing` alone. Every state cancels on exit what it armed on entry, and
+  every re-arm stands behind a cancel of its id, so none is ever armed while it
+  waits: not even where a host tells the machine an event its own timer sends.
+  Three wait at once at most, which is what the engine's queue is declared to
+  hold (docs/adr/0132).
+
+  `probe` and `give_up` come due at one instant, where the order of arming
+  decides: `probe`, armed first, is noted before `give_up` leaves the state.
+  `nudge` arms `probe` again, last, so told at the instant both were armed it
+  turns the two about, and `give_up` leaves the state with no probe noted.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="due_slots"
+       sce:scheduler-capacity="3"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="open" target="linked"/>
+  </state>
+  <state id="linked" initial="probing">
+    <onentry>
+      <send event="retire" id="retire" delay="80ms"/>
+    </onentry>
+    <onexit>
+      <cancel sendid="retire"/>
+    </onexit>
+    <transition event="retire" target="retired"/>
+    <transition event="close" target="idle"/>
+    <state id="probing">
+      <onentry>
+        <send event="probe" id="probe" delay="25ms"/>
+        <send event="give_up" id="give_up" delay="25ms"/>
+      </onentry>
+      <onexit>
+        <cancel sendid="probe"/>
+        <cancel sendid="give_up"/>
+      </onexit>
+      <transition event="probe" type="internal">
+        <sce:action name="note_probe" effect="notice"/>
+        <cancel sendid="probe"/>
+        <send event="probe" id="probe" delay="25ms"/>
+      </transition>
+      <transition event="nudge" type="internal">
+        <cancel sendid="probe"/>
+        <send event="probe" id="probe" delay="25ms"/>
+      </transition>
+      <transition event="give_up" target="steady">
+        <sce:action name="note_gave_up" effect="notice"/>
+      </transition>
+      <transition event="answer" target="steady"/>
+    </state>
+    <state id="steady">
+      <onentry>
+        <send event="rest" id="rest" delay="40ms"/>
+      </onentry>
+      <onexit>
+        <cancel sendid="rest"/>
+      </onexit>
+      <transition event="rest" target="probing">
+        <sce:action name="note_rested" effect="notice"/>
+      </transition>
+    </state>
+  </state>
+  <final id="retired"/>
+</scxml>

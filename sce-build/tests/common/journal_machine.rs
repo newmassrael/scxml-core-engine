@@ -76,6 +76,12 @@ pub struct Hooks {
     /// For each transition, whether it is guarded: an unguarded transition's
     /// guard holds, as the generated `guard_holds` answers it.
     pub guarded: Vec<bool>,
+    /// For each transition, what its guard is in the configuration the run is
+    /// in where the configuration alone settles it (`In()`, docs/adr/0168, the
+    /// amendment of 2026-12-17): one that holds is as an unguarded one, and one
+    /// that does not is asked unseen, since a plan made for the configuration
+    /// does not list it. Empty where none is read so.
+    pub settled: Vec<Option<bool>>,
     /// For each state, the event its entry raises: `done.state.<parent>` for
     /// a `<final>` child of a compound state, where the machine numbers it.
     pub raises: Vec<Option<u16>>,
@@ -192,8 +198,18 @@ impl Behaviour for Machine<'_> {
     }
 
     fn guard_holds(&mut self, transition: rt::TransitionId) -> bool {
-        let holds =
-            !self.hooks.guarded[transition.index()] || self.hooks.answer(transition, self.asked);
+        let settled = self
+            .hooks
+            .settled
+            .get(transition.index())
+            .copied()
+            .flatten();
+        if settled == Some(false) {
+            return false;
+        }
+        let holds = settled.is_some()
+            || !self.hooks.guarded[transition.index()]
+            || self.hooks.answer(transition, self.asked);
         self.asked += 1;
         self.journal.push(Call::Guard(transition, holds));
         holds

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  `In()` in the compiled class (docs/adr/0168, the amendment of 2026-12-17). The
+  document has no <parallel> and no <history>, so its configuration is its
+  atomic state and that state's ancestors, and each `In()` is known where the
+  printed body asks it: in a guard of the compound state, which differs from
+  child to child; in the content of a transition with no target, which runs in
+  the state it is taken in; in the content of one with a target, which runs
+  once its states are exited; and in entry and exit content, which runs with
+  its own state active, no child entered yet and every child already exited.
+  Each variable starts at what its `In()` never answers, so that a host sees
+  whether it was asked.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side with the same
+  events, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="in_ladder"
+       initial="resting"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="climbing_enters_with_low" sce:type="bool" expr="true" sce:direction="out"/>
+    <data id="climbing_exits_with_a_child" sce:type="bool" expr="true" sce:direction="out"/>
+    <data id="low_enters_in_climbing" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="low_exits_in_low" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="leaves_in_climbing" sce:type="bool" expr="true" sce:direction="out"/>
+    <data id="rung" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="resting">
+    <transition event="start" target="climbing"/>
+  </state>
+  <state id="climbing" initial="low">
+    <onentry>
+      <assign location="climbing_enters_with_low" expr="In('low')"/>
+    </onentry>
+    <onexit>
+      <assign location="climbing_exits_with_a_child" expr="In('low') || In('middle') || In('high')"/>
+    </onexit>
+    <transition event="step" cond="In('low')" type="internal" target="middle"/>
+    <transition event="step" cond="In('middle')" type="internal" target="high"/>
+    <transition event="note" type="internal">
+      <if cond="In('low')">
+        <assign location="rung" expr="1"/>
+      <elseif cond="In('middle')"/>
+        <assign location="rung" expr="2"/>
+      <else/>
+        <assign location="rung" expr="3"/>
+      </if>
+    </transition>
+    <transition event="leave" cond="!In('low')" target="resting">
+      <assign location="leaves_in_climbing" expr="In('climbing')"/>
+    </transition>
+    <state id="low">
+      <onentry>
+        <assign location="low_enters_in_climbing" expr="In('climbing')"/>
+      </onentry>
+      <onexit>
+        <assign location="low_exits_in_low" expr="In('low')"/>
+      </onexit>
+    </state>
+    <state id="middle">
+      <transition event="slip" target="slipping"/>
+    </state>
+    <state id="slipping">
+      <transition cond="In('high')" target="high"/>
+      <transition cond="In('slipping')" target="low"/>
+    </state>
+    <state id="high">
+      <transition event="step" target="reached"/>
+    </state>
+  </state>
+  <final id="reached"/>
+</scxml>

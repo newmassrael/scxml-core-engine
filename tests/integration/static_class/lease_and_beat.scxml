@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Two timers of one state over words its host holds (docs/adr/0172;
+  docs/adr/0168, the amendment of 2026-12-17). `open` arms the check of the
+  peer's lease, which expires once strictly more than `lease_ms` has passed
+  since the peer was heard, and the next keep-alive, `beat_ms` after the host
+  last sent. Both bounds are inputs of a declared range, so each delay is
+  proven a time: the lease's largest is one millisecond less than the largest
+  delay, for the one its delay adds.
+
+  The compound state arms each again, behind a cancel of its id, and each of its
+  children ends the lease with the opposite guard, which is asked first. Neither
+  timer is ever armed while it waits, and the two wait together, so the machine
+  keeps two slots and no queue.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="lease_and_beat"
+       sce:scheduler-capacity="2"
+       initial="open"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="sent_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1" sce:range-max="9223372036854774"/>
+    <data id="beat_ms" sce:type="uint64" sce:direction="in" sce:range-min="1" sce:range-max="60000"/>
+  </datamodel>
+  <state id="open" initial="fresh">
+    <onentry>
+      <send event="lease.check" id="lease" delayexpr="(saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 1) + 'ms'"/>
+      <send event="beat.check" id="beat" delayexpr="saturatingSub(beat_ms, saturatingSub(_x.now_ms, sent_ms)) + 'ms'"/>
+    </onentry>
+    <onexit>
+      <cancel sendid="lease"/>
+      <cancel sendid="beat"/>
+    </onexit>
+    <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &lt;= lease_ms" type="internal">
+      <sce:action name="note_held" effect="notice"/>
+      <cancel sendid="lease"/>
+      <send event="lease.check" id="lease" delayexpr="(saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 1) + 'ms'"/>
+    </transition>
+    <transition event="beat.check" type="internal">
+      <sce:action name="send_beat" effect="notice"/>
+      <cancel sendid="beat"/>
+      <send event="beat.check" id="beat" delayexpr="beat_ms + 'ms'"/>
+    </transition>
+    <transition event="close" target="closed"/>
+    <state id="fresh">
+      <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &gt; lease_ms" target="closed">
+        <sce:action name="never_settled" effect="notice"/>
+      </transition>
+      <transition event="settled" target="steady"/>
+    </state>
+    <state id="steady">
+      <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &gt; lease_ms" target="lost">
+        <sce:action name="expire" effect="notice"/>
+      </transition>
+    </state>
+  </state>
+  <state id="lost">
+    <transition event="settled" target="open"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>

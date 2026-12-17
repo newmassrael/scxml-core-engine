@@ -1038,6 +1038,16 @@ document that invokes, whose arguments are read at the end of a macrostep in whi
 own structure and keeps its scheduler, and its walk does not fold `In()`: such a document is outside the C11 compiled
 class, by name.
 
+**As built.** The allocation is `sce_build::effect_plan::DelayedSends`, a part of the plan of rows, and the slots are
+`sce_rust_runtime::DueSlots<N>`, what `CompiledClock` keeps in the scheduler's place; the choice is a type, so an image
+whose timed machines all keep slots links no scheduler. `<MACHINE>_DUE_SLOTS` states the number. Of the documents the
+comparison drives, the keep-alive keeps one slot, a lease beside a keep-alive over four inputs two, and one of four
+sends three, two of them sharing one; the settle timer and the two leases written before this amendment arm a send
+that may still be waiting, and keep the scheduler. Not done here: the slots as the proven depth of a machine's
+scheduler (`sce_build::scheduler_bound`). The engine's form of a document is printed beside the compiled one, so a
+bare-metal document whose timer re-arms itself still declares `sce:scheduler-capacity`, though its machine keeps no
+queue.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain

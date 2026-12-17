@@ -52,12 +52,15 @@ use crate::model::{
 };
 
 mod configured;
+mod due_slots;
+pub(crate) mod in_predicate;
 
 pub use configured::{
     members, ConfiguredAsk, ConfiguredCandidate, ConfiguredCell, ConfiguredPlan, PlanConflict,
     PlanEntry, PlanHistory, PlanInFinal, PlanRestore, PlanTransition, RefusedConfiguration,
     TransitionEntry, MOST_BITS,
 };
+pub use due_slots::{DelayedSends, DueName, DueSlots, KeptScheduler, MOST_SLOTS};
 
 /// The machine of a document of the compiled class, as its printed body takes
 /// each event.
@@ -110,6 +113,10 @@ pub struct EffectPlan {
     /// Whether one of those invocations forwards to its child a copy of every
     /// external event the machine takes (`autoforward`).
     pub autoforward: bool,
+    /// How the machine keeps the delayed sends its content arms
+    /// (docs/adr/0168): each in a slot the plan allocates, or in the runtime's
+    /// scheduler, and why.
+    pub delayed_sends: DelayedSends,
 }
 
 /// Why an `<invoke>` keeps its document out of the compiled class
@@ -272,8 +279,15 @@ pub enum OutsideClass {
     /// The document needs a script engine.
     #[error("it needs a script engine")]
     ScriptEngine,
-    /// A guard or a statement asks `In()` of the configuration.
-    #[error("it asks In() of the configuration")]
+    /// A guard or a statement asks `In()` of a configuration the plan does not
+    /// fix: that of a document with a `<parallel>` or a `<history>`, or, in one
+    /// that invokes, the configuration an argument of an invocation is read in,
+    /// at the end of a macrostep. Elsewhere each is a constant of what the
+    /// printed body asks or runs ([`in_predicate`]).
+    #[error(
+        "it asks In() of a configuration its atomic state does not fix: it has a <parallel> or \
+         a <history>, or it invokes"
+    )]
     InPredicate,
     /// The document is a test component.
     #[error("it is a test component")]
@@ -362,7 +376,8 @@ impl EffectPlan {
     /// ([`admitted`]): every executable content one that cannot fail and
     /// reaches nothing but the machine's own variables, its host's calls without
     /// arguments, its own delayed-send queue and its own internal queue, and
-    /// every guard one that cannot fail, reads nothing of the configuration and
+    /// every guard one that cannot fail, asks `In()` only of a configuration its
+    /// atomic state fixes, which answers it as the plan is made, and
     /// reads of an event's data only the typed payload of the event its
     /// transition takes, which the printed body hands it as the engine hands the
     /// policy's `guard_holds` (docs/adr/0168, stage 2). Eventless transitions
@@ -387,7 +402,7 @@ impl EffectPlan {
     ) -> Result<Self, OutsideClass> {
         let paths = tables.entry_paths().ok_or(OutsideClass::NotRowWalk)?;
         let cells = tables.candidates(selection, null_event);
-        let internal_depth = judge_model(model)?;
+        let internal_depth = judge_model(model, true)?;
         let eventless = cells
             .iter()
             .any(|state_cells| state_cells.iter().any(|cell| cell.event == null_event));
@@ -402,6 +417,8 @@ impl EffectPlan {
                 continue;
             }
             let state = u16::try_from(number).map_err(|_| OutsideClass::NotRowWalk)?;
+            let stop_exits = active_from(tables, state);
+            let active = ids(tables, &stop_exits);
             let mut plan_cells: Vec<PlanCell> = Vec::with_capacity(state_cells.len());
             for cell in state_cells {
                 let mut candidates: Vec<PlanCandidate> = Vec::new();
@@ -412,9 +429,16 @@ impl EffectPlan {
                     else {
                         return Err(OutsideClass::NotRowWalk);
                     };
+                    // The configuration the guard is asked in is this state and
+                    // its ancestors, so an `In()` of it is a constant here.
+                    let decided = written(model, tables, transition)
+                        .and_then(|written| in_predicate::guard_decided(written, &active));
+                    if decided == Some(false) {
+                        continue;
+                    }
                     let effect = effect_of(tables, &paths, Some(state), transition)
                         .ok_or(OutsideClass::NotRowWalk)?;
-                    let guarded = is_guarded(model, tables, transition);
+                    let guarded = decided.is_none() && is_guarded(model, tables, transition);
                     candidates.push(PlanCandidate {
                         transition,
                         source,
@@ -428,15 +452,19 @@ impl EffectPlan {
                         break;
                     }
                 }
-                plan_cells.push(PlanCell {
-                    event: cell.event,
-                    candidates,
-                });
+                // A cell whose every guard an `In()` settles as false takes
+                // its event nowhere, as a cell that is not there does.
+                if !candidates.is_empty() {
+                    plan_cells.push(PlanCell {
+                        event: cell.event,
+                        candidates,
+                    });
+                }
             }
             states.push(PlanState {
                 state,
                 cells: plan_cells,
-                stop_exits: active_from(tables, state),
+                stop_exits,
             });
         }
         let finals = finals_of(model, tables)?;
@@ -446,6 +474,7 @@ impl EffectPlan {
         let invoking = invoking_states(model, tables);
         let autoforward = forwards(model);
         let invokes = !invoking.is_empty();
+        let delayed_sends = DelayedSends::of(model, tables, &initial, &states, &effects, invokes);
         Ok(Self {
             initial,
             states,
@@ -456,6 +485,7 @@ impl EffectPlan {
             keeps_done_data,
             invoking,
             autoforward,
+            delayed_sends,
         })
     }
 
@@ -594,7 +624,7 @@ pub fn is_guarded(model: &SCXMLModel, tables: &DocumentTables, transition: u16) 
 }
 
 /// The written transition `transition` of `tables`, as `model` holds it.
-fn written<'m>(
+pub(crate) fn written<'m>(
     model: &'m SCXMLModel,
     tables: &DocumentTables,
     transition: u16,
@@ -679,7 +709,7 @@ fn effect_of(
 
 /// `state` and each of its ancestors, in exit order: the configuration of a
 /// machine whose atomic state is `state`, last first.
-fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
+pub(crate) fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
     let mut active: Vec<u16> = Vec::new();
     let mut current = Some(state);
     while let Some(id) = current {
@@ -693,13 +723,43 @@ fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
     active
 }
 
+/// The ids of `states`, in their order.
+pub(crate) fn ids<'t>(tables: &'t DocumentTables, states: &[u16]) -> Vec<&'t str> {
+    states
+        .iter()
+        .filter_map(|&state| tables.states.get(usize::from(state)))
+        .map(|row| row.id.as_str())
+        .collect()
+}
+
+/// The configuration the content of `effect` runs in, in exit order: what is
+/// active once the effect's exits have run and before its entries do. That is
+/// the domain of a transition with a target, the parent of the first state it
+/// enters, and its ancestors, and the atomic state a transition without one is
+/// taken in, where it stays, with its own.
+pub(crate) fn content_configuration(tables: &DocumentTables, effect: &Effect) -> Vec<u16> {
+    match effect.entries.first() {
+        Some(first) => tables
+            .states
+            .get(usize::from(first.state))
+            .and_then(|row| row.parent)
+            .map(|domain| active_from(tables, domain))
+            .unwrap_or_default(),
+        None => active_from(tables, effect.next),
+    }
+}
+
 /// The model's part of the class: what the policy proves, and what a body
 /// printed with no engine can run; the depth proven for the internal queue.
-fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
+/// `one_path` says whether the configuration is one path down the tree, so
+/// that the atomic state answers `In()` ([`in_predicate`]).
+fn judge_model(model: &SCXMLModel, one_path: bool) -> Result<usize, OutsideClass> {
     if model.needs_script_engine {
         return Err(OutsideClass::ScriptEngine);
     }
-    if model.uses_in_predicate {
+    if model.uses_in_predicate
+        && (!one_path || model.states.values().any(|state| !state.invokes.is_empty()))
+    {
         return Err(OutsideClass::InPredicate);
     }
     if model.test_component.is_some() {
@@ -782,9 +842,6 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
             return Err(OutsideClass::EventBinding);
         }
         for (index, transition) in state.transitions.iter().enumerate() {
-            if transition.is_pure_in_predicate {
-                return Err(OutsideClass::InPredicate);
-            }
             if transition.native_guard_fails {
                 return Err(OutsideClass::Guard { state: id(), index });
             }
@@ -826,8 +883,8 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
 /// - an `<assign>` or a `<log>` of the static data model that the lowering
 ///   proved total, which writes or reads only the machine's own variables, the
 ///   inputs its host provides and the turn's instant;
-/// - an `<if>` whose every condition the lowering proved total, of such
-///   content;
+/// - an `<if>` whose every condition the lowering proved total, or asks
+///   `In()` alone, of such content;
 /// - a `<send>` of a named event to the machine itself after a written delay,
 ///   or a `delayexpr` the lowering proved a time wherever it runs, carrying no
 ///   data and computing no other argument, armed on the machine's own
@@ -858,10 +915,8 @@ fn admitted(action: &Action, invoked: &BTreeSet<&str>, calls_seams: bool) -> boo
         "log" => !action.native_fails && (!action.native_code.is_empty() || action.expr.is_empty()),
         "if" => {
             !action.native_cond_fails
-                && !action.is_pure_in_predicate
                 && action.nested_blocks().iter().all(|block| {
                     !block.cond_fails
-                        && !block.cond_is_pure_in
                         && block
                             .actions
                             .iter()

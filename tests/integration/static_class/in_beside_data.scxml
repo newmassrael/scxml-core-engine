@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  `In()` beside the data of a machine (docs/adr/0168, the amendment of
+  2026-12-17). A guard whose `In()` settles it is no guard in the states where
+  it does, and one whose `In()` leaves the variable to decide asks the variable
+  alone; and an <assign> that writes what `In()` answers writes another value in
+  each child the compound state's transition is taken in.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side with the same
+  events, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="in_beside_data"
+       initial="walking"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="armed" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="walking" initial="left">
+    <transition event="arm" type="internal">
+      <assign location="armed" expr="In('left')"/>
+    </transition>
+    <transition event="go" cond="In('left') &amp;&amp; armed" target="right"/>
+    <transition event="go" cond="In('right') || armed" target="left"/>
+    <transition event="end" cond="!armed" target="ended"/>
+    <state id="left"/>
+    <state id="right"/>
+  </state>
+  <final id="ended"/>
+</scxml>

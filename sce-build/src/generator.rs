@@ -4015,9 +4015,14 @@ fn rows_machine(
     events: &[&str],
     null_event: u16,
 ) -> Option<serde_json::Value> {
-    use crate::effect_plan::{Effect, PlanCell};
+    use crate::effect_plan::{content_configuration, ids, in_predicate, Effect, PlanCell};
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    // The functions of the policy that ask `In()`, each printed once for each
+    // set of answers the configurations it runs in give it (docs/adr/0168, the
+    // amendment of 2026-12-17).
+    let guard_variants: std::cell::RefCell<InVariants> = std::cell::RefCell::default();
+    let content_variants: std::cell::RefCell<InVariants> = std::cell::RefCell::default();
     let acts = CompiledActs {
         lowered,
         tables,
@@ -4105,14 +4110,33 @@ fn rows_machine(
             Vec::new()
         };
         let end_exits = (!end_chain.is_empty()).then(|| pooled(&exit_chains, end_chain.clone()));
+        // Content that asks `In()` is run by the function printed for the
+        // configuration the effect runs it in.
+        let content_function = effect.content.map(|transition| {
+            let asked = crate::effect_plan::written(lowered, tables, transition)
+                .map(|written| in_predicate::asked_by_content(&written.actions))
+                .unwrap_or_default();
+            let active = ids(tables, &content_configuration(tables, effect));
+            content_variants
+                .borrow_mut()
+                .function(transition, &asked, &active)
+        });
         let content = effect
             .content
             .and_then(|transition| tables.transitions.get(usize::from(transition)))
-            .map(|row| rust_transition_name(lowered, tables, row));
+            .map(|row| rust_transition_name(lowered, tables, row))
+            .unwrap_or_default();
+        let answered = content_function
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .and_then(|name| name.split_once("_in_"))
+            .map(|(_, answers)| format!(", In() {answers}"))
+            .unwrap_or_default();
         let description = format!(
-            "exits [{}], runs [{}], enters [{}], is in {}{}",
+            "exits [{}], runs [{}{}], enters [{}], is in {}{}",
             exits_text(&acting_exits(&effect.exits)),
-            content.as_deref().unwrap_or_default(),
+            content,
+            answered,
             entered,
             id(effect.next),
             if effect.ends {
@@ -4123,7 +4147,7 @@ fn rows_machine(
         );
         serde_json::json!({
             "exits": exit_chain(&effect.exits),
-            "content": effect.content,
+            "content": content_function,
             "entries": entries,
             "next": id(effect.next),
             "ends": effect.ends,
@@ -4161,11 +4185,22 @@ fn rows_machine(
     for (effect, name) in effects.iter_mut().zip(rust_identity_names(&descriptions)) {
         effect["name"] = serde_json::Value::String(name);
     }
-    let candidates_of = |cell: &PlanCell| -> Vec<serde_json::Value> {
+    let candidates_of = |cell: &PlanCell, active: &[&str]| -> Vec<serde_json::Value> {
         cell.candidates
             .iter()
             .map(|candidate| {
+                // A guard that asks `In()` and is not settled by it is the
+                // function printed for this state's answers.
+                let guard = candidate.guarded.then(|| {
+                    let asked = crate::effect_plan::written(lowered, tables, candidate.transition)
+                        .map(in_predicate::asked_by_guard)
+                        .unwrap_or_default();
+                    guard_variants
+                        .borrow_mut()
+                        .function(candidate.transition, &asked, active)
+                });
                 serde_json::json!({
+                    "guard": guard,
                     "transition": candidate.transition,
                     "source": id(candidate.source),
                     "index": candidate.index_in_source,
@@ -4179,6 +4214,9 @@ fn rows_machine(
         .states
         .iter()
         .map(|state| {
+            // The states active while it is the atomic one: it and its
+            // ancestors, in exit order, each by its id.
+            let active = ids(tables, &state.stop_exits);
             // The null event's cell among them: a host may deliver the null
             // event itself, and the engine selects for it what it selects for
             // no event, the eventless transitions (docs/adr/0168, stage 2).
@@ -4189,12 +4227,12 @@ fn rows_machine(
                     if cell.event == null_event {
                         serde_json::json!({
                             "null": true,
-                            "candidates": candidates_of(cell),
+                            "candidates": candidates_of(cell, &active),
                         })
                     } else {
                         serde_json::json!({
                             "event": events[usize::from(cell.event)],
-                            "candidates": candidates_of(cell),
+                            "candidates": candidates_of(cell, &active),
                         })
                     }
                 })
@@ -4205,11 +4243,8 @@ fn rows_machine(
                 .cells
                 .iter()
                 .find(|cell| cell.event == null_event)
-                .map(&candidates_of)
+                .map(|cell| candidates_of(cell, &active))
                 .unwrap_or_default();
-            // The states active while it is the atomic one: it and its
-            // ancestors, in exit order, each by its id.
-            let active: Vec<&str> = state.stop_exits.iter().map(|&s| id(s)).collect();
             serde_json::json!({
                 "id": id(state.state),
                 "cells": cells,
@@ -4228,7 +4263,21 @@ fn rows_machine(
         .peekable();
     let eventless = eventless_candidates.peek().is_some();
     let eventless_guarded = eventless_candidates.any(|candidate| candidate.guarded);
-    let functions = acts.functions()?;
+    let mut functions = acts.functions()?;
+    // The functions that ask `In()` are the variants something calls: none for
+    // a guard every state that asks it settles.
+    functions.guards = guard_variants
+        .into_inner()
+        .of(functions.guards, |function| {
+            crate::effect_plan::written(lowered, tables, function)
+                .is_some_and(|written| !in_predicate::asked_by_guard(written).is_empty())
+        });
+    functions.contents = content_variants
+        .into_inner()
+        .of(functions.contents, |function| {
+            crate::effect_plan::written(lowered, tables, function)
+                .is_some_and(|written| !in_predicate::asked_by_content(&written.actions).is_empty())
+        });
     // The functions of the chains and the paths, each named by what it does,
     // in the order of their names, which no build of a product line changes
     // (docs/adr/0234); `exit_chain_names` and `entry_path_names` name each by
@@ -4271,6 +4320,8 @@ fn rows_machine(
     );
     Some(serde_json::json!({
         "timed": plan.keeps_time,
+        "dues": rust_due_slots(tables, &plan.delayed_sends),
+        "keeps_scheduler": kept_scheduler(&plan.delayed_sends),
         "macrostep": plan.macrostep,
         "done_data": plan.keeps_done_data,
         "invokes": !plan.invoking.is_empty(),
@@ -4292,6 +4343,139 @@ fn rows_machine(
         "exit_chain_functions": exit_chain_functions,
         "entry_path_functions": entry_path_functions,
     }))
+}
+
+/// The functions of the policy that ask `In()` as a printed body calls them:
+/// for each transition whose guard or content asks, and each set of answers it
+/// is run under, the states active in the configuration that gave them.
+#[derive(Default)]
+struct InVariants(std::collections::BTreeMap<(u16, String), Vec<String>>);
+
+impl InVariants {
+    /// The function of `transition`, whose guard or content asks `In()` of
+    /// `asked`, for the configuration `active`, as the template names it: the
+    /// transition's number, followed by the answers where it asks any.
+    fn function(
+        &mut self,
+        transition: u16,
+        asked: &BTreeSet<String>,
+        active: &[&str],
+    ) -> serde_json::Value {
+        if asked.is_empty() {
+            return serde_json::json!(transition);
+        }
+        let answers = crate::effect_plan::in_predicate::answers(asked, active);
+        let name = Self::name(transition, &answers);
+        self.0
+            .entry((transition, answers))
+            .or_insert_with(|| active.iter().map(|id| (*id).to_string()).collect());
+        serde_json::json!(name)
+    }
+
+    fn name(transition: u16, answers: &str) -> String {
+        format!("{transition}_in_{answers}")
+    }
+
+    /// `functions`, each one `asks` says asks `In()` in the variants named.
+    fn of(
+        &self,
+        functions: Vec<serde_json::Value>,
+        asks: impl Fn(u16) -> bool,
+    ) -> Vec<serde_json::Value> {
+        functions
+            .into_iter()
+            .flat_map(|function| {
+                let number = function["number"]
+                    .as_u64()
+                    .and_then(|number| u16::try_from(number).ok());
+                let Some(number) = number.filter(|&number| asks(number)) else {
+                    return vec![function];
+                };
+                self.0
+                    .iter()
+                    .filter(|((transition, _), _)| *transition == number)
+                    .map(|((_, answers), active)| {
+                        let mut variant = function.clone();
+                        variant["name"] = serde_json::json!(Self::name(number, answers));
+                        variant["active"] = serde_json::json!(active);
+                        variant
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+/// The slots of a machine's delayed sends as the Rust template prints them
+/// (docs/adr/0168, the amendment of 2026-12-17), or none for a machine that
+/// keeps no slots: how many there are (`count`); the slot each `<send>` arms,
+/// by its id and its event with a space between (`arm`); the slots a
+/// `<cancel>` of an id empties (`cancel`); and, for each slot, the events it
+/// sends, each with the states it may wait in, by id (`slots`): one event for a
+/// slot that sends the same whatever the state, and more than one only where
+/// each waits in some state, and no two in one.
+fn rust_due_slots(
+    tables: &crate::document_tables::DocumentTables,
+    sends: &crate::effect_plan::DelayedSends,
+) -> Option<serde_json::Value> {
+    let crate::effect_plan::DelayedSends::Slots(slots) = sends else {
+        return None;
+    };
+    let arm: std::collections::BTreeMap<String, usize> = slots
+        .names
+        .iter()
+        .map(|name| (format!("{} {}", name.id, name.event), name.slot))
+        .collect();
+    let cancel: std::collections::BTreeMap<&str, BTreeSet<usize>> = slots
+        .names
+        .iter()
+        .map(|name| (name.id.as_str(), slots.of_id(&name.id)))
+        .collect();
+    let events: Vec<serde_json::Value> = (0..slots.count)
+        .map(|slot| {
+            let mut by_event: Vec<(&str, BTreeSet<u16>)> = Vec::new();
+            for name in slots.names.iter().filter(|name| name.slot == slot) {
+                match by_event.iter_mut().find(|(event, _)| *event == name.event) {
+                    Some((_, states)) => states.extend(&name.waits_in),
+                    None => {
+                        by_event.push((&name.event, name.waits_in.iter().copied().collect()));
+                    }
+                }
+            }
+            // An event that waits in no state is cancelled in the microstep that
+            // arms it, so its slot never sends it.
+            if by_event.iter().any(|(_, states)| !states.is_empty()) {
+                by_event.retain(|(_, states)| !states.is_empty());
+            } else {
+                by_event.truncate(1);
+            }
+            by_event
+                .into_iter()
+                .map(|(event, states)| {
+                    let states: Vec<u16> = states.into_iter().collect();
+                    serde_json::json!({
+                        "event": event,
+                        "states": crate::effect_plan::ids(tables, &states),
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    Some(serde_json::json!({
+        "count": slots.count,
+        "arm": arm,
+        "cancel": cancel,
+        "slots": events,
+    }))
+}
+
+/// Why a machine that arms delayed sends keeps the runtime's scheduler, in the
+/// words its documentation repeats, or none for one that does not.
+fn kept_scheduler(sends: &crate::effect_plan::DelayedSends) -> Option<String> {
+    match sends {
+        crate::effect_plan::DelayedSends::Scheduler(kept) => Some(kept.to_string()),
+        _ => None,
+    }
 }
 
 /// The name of each function of a compiled machine that `descriptions`
@@ -4730,8 +4914,22 @@ impl<'m> CompiledActs<'m> {
             .is_some_and(|s| !s.initial_transition_actions.is_empty())
     }
 
+    /// The states active while the entry, the initial content or the exit of
+    /// `state` runs in a machine whose configuration is one path down the tree:
+    /// it and its ancestors, since no state below it is entered before it or
+    /// left after it. What the template answers an `In()` of that content from
+    /// (`in_configuration`); a document whose configuration is more than one path
+    /// is of the class only where it asks none.
+    fn active(&self, state: u16) -> Vec<&'m str> {
+        crate::effect_plan::ids(
+            self.tables,
+            &crate::effect_plan::active_from(self.tables, state),
+        )
+    }
+
     /// The policy's functions; `None` for tables of more transitions than a
-    /// `TransitionId` numbers.
+    /// `TransitionId` numbers. A guard and a content are each named by the number
+    /// of their transition (`name`).
     fn functions(&self) -> Option<PolicyFunctions> {
         use crate::document_tables::TransitionOrigin;
 
@@ -4743,6 +4941,7 @@ impl<'m> CompiledActs<'m> {
                 serde_json::json!({
                     "number": number,
                     "id": self.id(number),
+                    "active": self.active(number),
                     "final": self.finishes(number),
                 })
             })
@@ -4753,13 +4952,20 @@ impl<'m> CompiledActs<'m> {
                 serde_json::json!({
                     "number": number,
                     "id": self.id(number),
+                    "active": self.active(number),
                     "cancels": self.invokes(number),
                 })
             })
             .collect();
         let initial = states()
             .filter(|&number| self.initial(number))
-            .map(|number| serde_json::json!({ "number": number, "id": self.id(number) }))
+            .map(|number| {
+                serde_json::json!({
+                    "number": number,
+                    "id": self.id(number),
+                    "active": self.active(number),
+                })
+            })
             .collect();
         let mut guards: Vec<serde_json::Value> = Vec::new();
         let mut contents: Vec<serde_json::Value> = Vec::new();
@@ -4772,6 +4978,8 @@ impl<'m> CompiledActs<'m> {
             let function = || {
                 serde_json::json!({
                     "number": number,
+                    "name": number,
+                    "active": [],
                     "source": self.id(source),
                     "index": index_in_source,
                 })
@@ -4805,11 +5013,7 @@ impl<'m> CompiledActs<'m> {
 /// that is no state of the document, a `<history>` among them, is never in a
 /// configuration, so its test is `false`.
 fn rust_in_predicate(text: &str, machine_name: &str, states: &BTreeSet<String>) -> String {
-    static IN_STATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?:this->|self\.)?(?:isStateActive|is_state_active)\("([^"]+)"\)"#)
-            .expect("the In() pattern is a valid regex")
-    });
-    IN_STATE
+    crate::effect_plan::in_predicate::IN_STATE
         .replace_all(text, |caps: &regex::Captures<'_>| {
             let id = &caps[1];
             if states.contains(id) {
@@ -4824,14 +5028,56 @@ fn rust_in_predicate(text: &str, machine_name: &str, states: &BTreeSet<String>) 
         .into_owned()
 }
 
+/// `body`, a function of the policy that a machine printed as its own
+/// transition body calls, with each `In()` [`rust_in_predicate`] asks of the
+/// engine answered from `active`, the states of the configuration the function
+/// runs in (docs/adr/0168, the amendment of 2026-12-17). Each state asked is one
+/// constant at the head of the body, so what is written there stays the
+/// document's condition and the compiler folds it.
+fn in_configuration(body: &str, machine_name: &str, active: &[String]) -> String {
+    let asks = format!("engine.is_active({machine_name}State::");
+    let mut pieces = body.split(asks.as_str());
+    let mut answered = pieces.next().unwrap_or_default().to_string();
+    let mut asked: BTreeSet<&str> = BTreeSet::new();
+    for piece in pieces {
+        let (state, rest) = piece.split_once(')').unwrap_or((piece, ""));
+        asked.insert(state);
+        answered.push_str("SCE_IN_");
+        answered.push_str(state);
+        answered.push_str(rest);
+    }
+    let active: BTreeSet<String> = active
+        .iter()
+        .map(|id| filters::to_state_variant(id.clone()))
+        .collect();
+    let constants: String = asked
+        .into_iter()
+        .map(|state| {
+            format!(
+                "        #[allow(non_upper_case_globals)]\n        const SCE_IN_{state}: bool = {};\n",
+                active.contains(state)
+            )
+        })
+        .collect();
+    constants + &answered
+}
+
 /// The filters a Rust machine's templates read that depend on its document:
-/// `rust_in_predicate` ([`rust_in_predicate`]).
+/// `rust_in_predicate` ([`rust_in_predicate`]) and `in_configuration`
+/// ([`in_configuration`]).
 fn register_rust_dynamic_filters(env: &mut Environment, model: &SCXMLModel, machine_name: &str) {
     let states: BTreeSet<String> = model.states.keys().cloned().collect();
-    let machine_name = machine_name.to_string();
+    let machine = machine_name.to_string();
     env.add_filter("rust_in_predicate", move |text: String| -> String {
-        rust_in_predicate(&text, &machine_name, &states)
+        rust_in_predicate(&text, &machine, &states)
     });
+    let machine = machine_name.to_string();
+    env.add_filter(
+        "in_configuration",
+        move |body: String, active: Vec<String>| -> String {
+            in_configuration(&body, &machine, &active)
+        },
+    );
 }
 
 /// [`generate_with_options`] with the buffers sized by `bounds` rather than by
@@ -6570,7 +6816,10 @@ fn c11_saves(model: &SCXMLModel) -> bool {
 /// The machine of a document the C11 backend prints as its own transitions
 /// beside its tables (docs/adr/0168, step 8), from the plan [`CompiledPlan`]
 /// makes; `None` for a document outside the compiled class, whose machine is
-/// its tables alone.
+/// its tables alone, and for one that asks `In()`, which only the Rust backend
+/// prints. A delayed send waits in the runtime's scheduler whatever slots the
+/// plan allocates ([`DelayedSends`](crate::effect_plan::DelayedSends)), which
+/// the Rust backend alone prints too.
 ///
 /// A document of the class the plan was first built for is printed as a
 /// machine of its own ([`c11_reactive_machine`], `lean`). Any other document
@@ -6590,6 +6839,13 @@ fn c11_compiled_machine(
 ) -> Option<serde_json::Value> {
     use crate::effect_plan::Plan;
 
+    // The plan answers an `In()` of a document whose configuration is one path
+    // down the tree; the C11 templates print none of the functions per answer
+    // the Rust template does, so such a document is outside this backend's
+    // class and its machine is its tables.
+    if model.uses_in_predicate {
+        return None;
+    }
     let compiled = CompiledPlan::of(model, lowered)?;
     if let Some(lean) = c11_reactive_machine(&compiled, lowered, carries_payload, holds_storage) {
         return Some(lean);
@@ -13735,6 +13991,33 @@ mod tests {
         assert_eq!(active("inner"), serde_json::json!(["inner", "busy"]));
         assert_eq!(active("deep"), serde_json::json!(["deep", "mid", "busy"]));
         assert_eq!(compiled["lean"], true);
+    }
+
+    /// docs/adr/0168, the amendment of 2026-12-17: the plan answers an `In()`
+    /// of a document whose configuration is one path, and the Rust backend
+    /// prints a function for each answer; the C11 backend prints none, so it
+    /// keeps such a document on its tables. Red if it prints one as if the
+    /// plan's answers were its own.
+    #[test]
+    fn c11_keeps_a_document_that_asks_in_on_its_tables() {
+        let document = |cond: &str| {
+            let mut model = parse(&format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
+  <state id="idle"><transition event="open"{cond} target="busy"/></state>
+  <state id="busy"><transition event="close" target="idle"/></state>
+</scxml>"#
+            ));
+            crate::analyzer::analyze(&mut model, "");
+            model
+        };
+        let plain = document("");
+        assert!(c11_compiled_machine(&plain, &plain, false, false).is_some());
+        let asking = document(r#" cond="In('idle')""#);
+        assert!(
+            CompiledPlan::of(&asking, &asking).is_some(),
+            "the plan itself takes the document"
+        );
+        assert!(c11_compiled_machine(&asking, &asking, false, false).is_none());
     }
 
     /// docs/adr/0168, stage 2: a document of the class that reads a typed

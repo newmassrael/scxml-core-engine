@@ -49,7 +49,14 @@
     at a time through the same door and selection; and the run answers the
     engine's names for time (`set_clock`, `now_us`, `now_ms`, `next_ready_at`,
     `time_until_next_scheduled_us`, `time_until_next_scheduled_ms`,
-    `advance_time_us`, `advance_time_ms`). Every block of
+    `advance_time_us`, `advance_time_ms`). Where the generator allocated each of
+    the document's delayed sends a slot (`compiled.dues`, docs/adr/0168, the
+    amendment of 2026-12-17), the run keeps one instant for each slot in the
+    queue's place (`DueSlots`): a `<send>` arms its slot, a `<cancel>` empties
+    the slots of its id, and a tick takes the slots that came due, the event of
+    each being the one the slot sends in the state the machine is in
+    (`sce_due_event`). A document that keeps the queue says why
+    (`compiled.keeps_scheduler`). Every block of
     content is one labelled block, as the engine's hooks write it, so the
     action templates end it where they end the engine's.
 
@@ -127,12 +134,14 @@
 {% set compiled_policy = ((machine_name ~ "Policy<::core::convert::Infallible>") if lent_form else (machine_name ~ "Policy" ~ policy_generics_use)) %}
 {% set compiled_event_data = event_data_param_type %}
 {% set timed = compiled and compiled.timed %}
+{% set dues = compiled and compiled.dues %}
+{% set due_slots_ident = (machine_name | to_snake_case | upper) ~ "_DUE_SLOTS" %}
 {% set macrostep = compiled and compiled.macrostep %}
 {% set done_data = compiled and compiled.done_data %}
 {% set invokes = compiled and compiled.invokes %}
 {% set autoforward = compiled and compiled.autoforward %}
 {% set configured = compiled and compiled.configured %}
-{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data or configured) else "")) %}
+{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ (", ::sce_rust_runtime::DueSlots<" ~ due_slots_ident ~ ">" if dues else "") ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data or configured) else "")) %}
 {% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else (", ::sce_rust_runtime::Unqueued" if (done_data or configured) else "")) %}
 {% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if (done_data or invokes) else (", ::sce_rust_runtime::NoDoneData" if configured else "")) %}
 {% set run_invokes = (", ::sce_rust_runtime::CompiledInvokes<" ~ compiled_policy ~ ">" if invokes else (", ::sce_rust_runtime::Uninvoked" if configured else "")) %}
@@ -174,6 +183,13 @@ pub const {{ form_ident }}: ::sce_rust_runtime::MachineForm = ::sce_rust_runtime
 /// that queues its events or posts them from other threads.
 pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}Compiled{{ policy_generics_use }};
 
+{% if dues %}
+/// How many slots the machine keeps its delayed sends in: the most the
+/// generator could not prove never wait together (docs/adr/0168, the amendment
+/// of 2026-12-17).
+pub const {{ due_slots_ident }}: usize = {{ dues.count }};
+
+{% endif %}
 // Each state's onentry, onexit and initial content, and each transition's
 // guard and content, as one function of the policy that the effects below
 // call (docs/adr/0159). A block of content is one labelled block, as the
@@ -197,7 +213,9 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
     completes a macrostep, keeps done data or a configuration; its body is
     written first, and the parameter is named `_engine` where the body does
     not read it (`named_if_read`), as rust/entry_exit_actions.rs.jinja2 names
-    the engine's hooks.
+    the engine's hooks. An `In()` of a body is answered from the configuration
+    the function runs in (`in_configuration`), which the generator knows, so
+    the run keeps none to ask.
 #}
 {% if lent_form %}
 /// What a call of the machine lends it of its host (docs/adr/0235), asked of
@@ -274,6 +292,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% with state = model.states[function.id] %}{% include 'final_entry.rs.jinja2' %}{% endwith %}
 {% endif %}
 {% endset %}
+{% set function_body = function_body | in_configuration(function.active) %}
 {% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
     fn sce_enter_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
@@ -292,6 +311,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endwith %}
         }
 {% endset %}
+{% set function_body = function_body | in_configuration(function.active) %}
 {% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
     fn sce_initial_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
@@ -319,6 +339,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endwith %}
 {% endif %}
 {% endset %}
+{% set function_body = function_body | in_configuration(function.active) %}
 {% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
     fn sce_exit_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
@@ -337,8 +358,9 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endwith %}
         }
 {% endset %}
+{% set function_body = function_body | in_configuration(function.active) %}
 {% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
-    fn sce_content_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
+    fn sce_content_{{ function.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}{% if hands_run %}, {{ "engine" | named_if_read(function_body) }}: &mut {{ compiled_run }}{% endif %}){{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -346,8 +368,9 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% set function_body %}
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
 {% endset %}
+{% set function_body = function_body | in_configuration(function.active) %}
 {% if lent_form %}{% set function_body = function_body | lent_host %}{% endif %}
-    fn sce_guard_{{ function.number }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}, {{ "sce_event_data" | named_if_read(function_body) }}: {{ event_data_param_type }}) -> bool{{ lend_where }} {
+    fn sce_guard_{{ function.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(function_body) }}: &mut L{% endif %}, {{ "sce_event_data" | named_if_read(function_body) }}: {{ event_data_param_type }}) -> bool{{ lend_where }} {
 {{ function_body }}    }
 
 {% endfor %}
@@ -394,6 +417,18 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 /// takes them. Through `Deref` it answers `set_clock`, `now_us`, `now_ms`,
 /// `next_ready_at`, `time_until_next_scheduled_us` and
 /// `time_until_next_scheduled_ms` as `Engine` answers them.
+{% if dues %}
+///
+/// Each of its delayed sends waits in a slot the generator allocated, one
+/// instant each (`{{ due_slots_ident }}`, docs/adr/0168, the amendment of
+/// 2026-12-17): no two that can wait together share one, so the machine keeps
+/// no queue of events and no ids.
+{% elif compiled.keeps_scheduler %}
+///
+/// Its delayed sends wait in the queue `Engine` keeps them in, and not in
+/// slots of their own (docs/adr/0168, the amendment of 2026-12-17):
+/// {{ compiled.keeps_scheduler }}.
+{% endif %}
 {% endif %}
 {% if macrostep %}
 ///
@@ -943,7 +978,7 @@ impl<A> {{ machine_name }}Compiled<A> {
                 {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
 {% for candidate in cell.candidates %}
 {% if candidate.guarded %}
-                    if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
+                    if self.policy.sce_guard_{{ candidate.guard }}({{ lend_first }}sce_event_data) {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
 {% if macrostep %}
                         self.run.count_microstep();
@@ -1037,7 +1072,12 @@ impl<A> {{ machine_name }}Compiled<A> {
             self.policy.do_tick_children(&mut self.run);
             self.sce_run_loop(::core::option::Option::None);
 {% else %}
+{% if dues %}
+            while let ::core::option::Option::Some(sce_slot) = self.run.clock_mut().take_due_slot(&mut sce_due_now) {
+                let event = self.sce_due_event(sce_slot);
+{% else %}
             while let ::core::option::Option::Some(event) = self.run.clock_mut().pop_due(&mut sce_due_now) {
+{% endif %}
                 self.sce_take({{ lend_first }}event, ::core::option::Option::None);
                 if !self.run.is_running() {
                     break;
@@ -1052,6 +1092,50 @@ impl<A> {{ machine_name }}Compiled<A> {
         }
         self.sce_close_turn();
     }
+{% if dues %}
+
+    /// The event the send waiting in `sce_slot` delivers: the one a slot sends
+    /// in every state, or, of a slot several sends share, the one that can wait
+    /// in the state the machine is in, where the generator proved no other of
+    /// them can.
+    #[inline]
+{% set due_event_body %}
+{% set several = dues.slots | length > 1 %}
+{% if several %}
+        match sce_slot {
+{% endif %}
+{% for slot in dues.slots %}
+{% if several %}
+            {{ "_" if loop.last else loop.index0 }} => {
+{% endif %}
+{% if slot | length == 1 %}
+                {{ machine_name }}Event::{{ slot[0].event | to_event_variant }}
+{% else %}
+                match self.run.get_current_state() {
+{% for due in slot %}
+{% set waits %}{% for state in due.states %}{{ " | " if not loop.first else "" }}{{ machine_name }}State::{{ state | to_state_variant }}{% endfor %}{% endset %}
+{% if loop.last %}
+                    sce_state => {
+                        debug_assert!(matches!(sce_state, {{ waits }}), "the generator proved that no send of this slot waits in this state");
+                        {{ machine_name }}Event::{{ due.event | to_event_variant }}
+                    }
+{% else %}
+                    {{ waits }} => {{ machine_name }}Event::{{ due.event | to_event_variant }},
+{% endif %}
+{% endfor %}
+                }
+{% endif %}
+{% if several %}
+            }
+{% endif %}
+{% endfor %}
+{% if several %}
+        }
+{% endif %}
+{% endset %}
+    fn sce_due_event(&self, {{ "sce_slot" | named_if_read(due_event_body) }}: usize) -> {{ machine_name }}Event {
+{{ due_event_body }}    }
+{% endif %}
 {% if not lent_form %}
 
     /// Move the machine's host-owned clock forward by `us` microseconds and
@@ -1227,7 +1311,7 @@ impl<A> {{ machine_name }}Compiled<A> {
             {{ machine_name }}State::{{ state.id | to_state_variant }} => {
 {% for candidate in state.eventless %}
 {% if candidate.guarded %}
-                if self.policy.sce_guard_{{ candidate.transition }}({{ lend_first }}sce_event_data) {
+                if self.policy.sce_guard_{{ candidate.guard }}({{ lend_first }}sce_event_data) {
                     if !self.run.refuse_spent_macrostep() {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                         self.run.count_microstep();

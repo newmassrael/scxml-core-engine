@@ -157,6 +157,29 @@
 {% endif %}
     }
 {%- endmacro %}
+{# docs/adr/0168, the amendment of 2026-12-17: in a machine printed as its own
+   transition body whose delayed sends the generator allocated to slots
+   (`dues`, rust/compiled_machine.rs.jinja2), a delayed send to the machine
+   itself arms the slot its id and its event have. Its arguments are its delay
+   alone, which the build proved a time, so nothing of it can fail and it has no
+   id and no data to keep. A send with a target arms none: the class admits it
+   only where it is made at once. #}
+{% set due_name = (action.id or action.auto_send_id) ~ " " ~ action.event %}
+{% if dues and not action.target and due_name in dues.arm %}
+{% if action.native_delay_us %}
+{
+    // The build proved the delay a time for every value its count can take
+    // (`Action::native_delay_us_total`), so nothing is raised for it.
+    let sce_delay_us: u64 = match {{ action.native_delay_us | rust_in_predicate }} {
+        ::core::option::Option::Some(us) => us,
+        ::core::option::Option::None => unreachable!("the build proved this delay a time for every value its count can take"),
+    };
+    engine.arm_slot({{ dues.arm[due_name] }}, sce_delay_us);
+}
+{% else %}
+engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
+{% endif %}
+{% else %}
 {% set in_block = in_action_block is defined and in_action_block %}
 {
 {% if action.native_idlocation %}
@@ -1230,4 +1253,4 @@
     let _ = send_id;  // suppress unused warning when no send operation
 {% endif %}
 {% endif %}{# end of the static-delay refusal #}
-}
+}{% endif %}{# end of the send in no slot #}

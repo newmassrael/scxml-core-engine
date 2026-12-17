@@ -696,7 +696,7 @@ fn sends_in(actions: &[Action]) -> bool {
 
 /// The id a `<send>` is armed under when the document wrote it: its `id`, or
 /// the one the parser names it by. `None` for an id generated as it runs.
-fn send_key(send: &Action) -> Option<&str> {
+pub(crate) fn send_key(send: &Action) -> Option<&str> {
     if !send.idlocation.is_empty() || !send.native_idlocation.is_empty() {
         None
     } else if !send.id.is_empty() {

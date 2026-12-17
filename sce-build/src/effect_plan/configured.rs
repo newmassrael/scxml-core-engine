@@ -331,7 +331,7 @@ impl ConfiguredPlan {
         }
         let tree = Tree { tables };
         tree.judge()?;
-        let internal_depth = judge_model(model)?;
+        let internal_depth = judge_model(model, false)?;
 
         let mut cells: BTreeMap<u16, Vec<ConfiguredAsk>> = BTreeMap::new();
         let mut enabled: BTreeSet<u16> = BTreeSet::new();

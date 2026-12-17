@@ -62,6 +62,16 @@
         }
     }
 }
+{% elif dues %}
+{# The slots the sends of this id wait in (docs/adr/0168, the amendment of
+   2026-12-17): none of another id waits in one of them here. An id no send of
+   the document has names none. #}
+// W3C SCXML 6.3: <cancel sendid="{{ action.sendid }}">
+{% if action.sendid in dues.cancel %}
+{% for slot in dues.cancel[action.sendid] %}
+engine.cancel_slot({{ slot }});
+{% endfor %}
+{% endif %}
 {% elif action.sendid %}
 // W3C SCXML 6.3: <cancel sendid="{{ action.sendid }}">
 engine.cancel_event("{{ action.sendid }}");

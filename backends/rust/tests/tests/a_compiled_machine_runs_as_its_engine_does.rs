@@ -49,6 +49,18 @@
 // delay (docs/adr/0172, D1a): its host answers it in the runtime's ranged integer,
 // and the two forms are held alike over it as over the lease above.
 //
+// Two documents keep each delayed send in a slot of the machine's own, for none
+// is armed while it waits (docs/adr/0168, the amendment of 2026-12-17), as the
+// keep-alive does: four sends in three slots, two of them due at one instant, and
+// a lease beside a keep-alive, armed by a compound state over four inputs and
+// ended by each of its children. The engine keeps the same sends in its scheduler,
+// so the two forms are held to the same deadlines, and to take what is due in the
+// same order.
+//
+// Two documents ask `In()` (the same amendment): in guards of a compound state, in
+// the content of transitions, of entries and of exits, and beside a variable. The
+// engine asks its configuration and the printed body has the answer written in.
+//
 // Six documents of the class complete Appendix D's macrostep (docs/adr/0168,
 // stage 2): an eventless chain, events raised and answered in the turn that
 // raised them, in the order raised, a raise inside an eventless transition, an
@@ -106,7 +118,8 @@
 // done_nested_data,done_top_data,done_data_fails,invoke_done,invoke_cancel,
 // invoke_talk,invoke_order,invoke_argument_fails,regions_step_together,
 // region_preempts_leaving,parallel_completes,history_restores,
-// history_in_region}.scxml and
+// history_in_region,due_slots,lease_and_beat,in_ladder,
+// in_beside_data}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -136,6 +149,10 @@ use sce_rust_tests::integration::done_top_data::{
     DoneTopDataActionsCall, DoneTopDataMachine, DoneTopDataPolicy, DoneTopDataRun,
     DoneTopDataState, RecordingDoneTopDataActions, DONE_TOP_DATA_FORM,
 };
+use sce_rust_tests::integration::due_slots::{
+    DueSlotsActionsCall, DueSlotsMachine, DueSlotsPolicy, DueSlotsRun, DueSlotsState,
+    RecordingDueSlotsActions, DUE_SLOTS_DUE_SLOTS, DUE_SLOTS_FORM,
+};
 use sce_rust_tests::integration::eventless_after_raise::{
     EventlessAfterRaiseActionsCall, EventlessAfterRaiseMachine, EventlessAfterRaisePolicy,
     EventlessAfterRaiseRun, EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions,
@@ -164,6 +181,12 @@ use sce_rust_tests::integration::history_restores::{
     HistoryRestoresActionsCall, HistoryRestoresMachine, HistoryRestoresPolicy, HistoryRestoresRun,
     HistoryRestoresState, RecordingHistoryRestoresActions, HISTORY_RESTORES_FORM,
 };
+use sce_rust_tests::integration::in_beside_data::{
+    InBesideDataMachine, InBesideDataPolicy, InBesideDataState, IN_BESIDE_DATA_FORM,
+};
+use sce_rust_tests::integration::in_ladder::{
+    InLadderMachine, InLadderPolicy, InLadderState, IN_LADDER_FORM,
+};
 use sce_rust_tests::integration::invoke_argument_fails::INVOKE_ARGUMENT_FAILS_FORM;
 use sce_rust_tests::integration::invoke_cancel::{
     InvokeCancelActionsCall, InvokeCancelMachine, InvokeCancelPolicy, InvokeCancelState,
@@ -183,11 +206,15 @@ use sce_rust_tests::integration::invoke_talk::{
 };
 use sce_rust_tests::integration::keep_alive::{
     KeepAliveActionsCall, KeepAliveMachine, KeepAlivePolicy, KeepAliveRun, KeepAliveState,
-    RecordingKeepAliveActions, KEEP_ALIVE_FORM,
+    RecordingKeepAliveActions, KEEP_ALIVE_DUE_SLOTS, KEEP_ALIVE_FORM,
 };
 use sce_rust_tests::integration::late_tick_honours_cancel::{
     LateTickHonoursCancelMachine, LateTickHonoursCancelPolicy, LateTickHonoursCancelState,
     LATE_TICK_HONOURS_CANCEL_FORM,
+};
+use sce_rust_tests::integration::lease_and_beat::{
+    LeaseAndBeatActions, LeaseAndBeatMachine, LeaseAndBeatPolicy, LeaseAndBeatRun,
+    LeaseAndBeatState, LEASE_AND_BEAT_DUE_SLOTS, LEASE_AND_BEAT_FORM,
 };
 use sce_rust_tests::integration::lease_keeper::{
     LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperRun, LeaseKeeperState,
@@ -732,6 +759,19 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // (docs/adr/0172, D1a); the same lease over the whole `uint64` does not.
     assert_eq!(LEASE_RANGED_FORM, MachineForm::Compiled);
     assert_eq!(LEASE_UNRANGED_FORM, MachineForm::Tables);
+    // Delayed sends that are never armed while they wait are kept in slots of
+    // the machine's own, two of them in one where they never wait together: the
+    // four of `due_slots` in three (docs/adr/0168, the amendment of
+    // 2026-12-17).
+    assert_eq!(DUE_SLOTS_FORM, MachineForm::Compiled);
+    assert_eq!(DUE_SLOTS_DUE_SLOTS, 3);
+    assert_eq!(LEASE_AND_BEAT_FORM, MachineForm::Compiled);
+    assert_eq!(LEASE_AND_BEAT_DUE_SLOTS, 2);
+    assert_eq!(KEEP_ALIVE_DUE_SLOTS, 1);
+    // `In()` keeps no document of one path out: what it answers is known where
+    // the printed body asks it (docs/adr/0168, the amendment of 2026-12-17).
+    assert_eq!(IN_LADDER_FORM, MachineForm::Compiled);
+    assert_eq!(IN_BESIDE_DATA_FORM, MachineForm::Compiled);
     // Eventless transitions, and events a document raises for itself where
     // its internal queue has a proven depth, keep no document out: the
     // printed body completes Appendix D's macrostep (docs/adr/0168, stage 2).
@@ -1695,6 +1735,470 @@ fn a_compiled_keep_alive_beats_as_its_engine_does() {
             Call::SendKeepalive
         ]
     );
+}
+
+#[test]
+fn a_compiled_machine_keeps_its_delayed_sends_in_slots_as_its_engine_keeps_them_queued() {
+    type Host = RecordingDueSlotsActions;
+    type Policy = DueSlotsPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(DueSlotsPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        DueSlotsMachine<Host>,
+        on_manual_clock!(DueSlotsMachine::new(DueSlotsPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(DueSlotsMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("due_slots", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 4 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    let lent = lent_form!(
+        DueSlotsRun,
+        Host,
+        on_manual_clock!(lent!(DueSlotsRun, DueSlotsPolicy, Host::default())),
+        |m| m.host.calls().to_vec(),
+        lent_timed_tell!(DueSlotsRun, Host, |lent, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(drive("due_slots, lent", &engine, &lent, &inputs), driven);
+
+    use DueSlotsActionsCall as Call;
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let started = || {
+        let mut machine =
+            on_manual_clock!(DueSlotsMachine::new(DueSlotsPolicy::new(Host::default())));
+        let Ok(()) = machine.initialize();
+        assert_eq!(machine.next_ready_at(), None, "nothing waits in idle");
+        machine.process_event(event("open"));
+        assert_eq!(
+            machine.next_ready_at(),
+            Some(25_000),
+            "the earliest of the three the entry armed"
+        );
+        machine
+    };
+
+    // `probe` and `give_up` come due at one instant and are taken in the order
+    // they were armed: the probe is noted, and armed again, before `give_up`
+    // leaves the state, whose exit cancels it.
+    let mut machine = started();
+    machine.advance_time_ms(25);
+    assert_eq!(machine.get_current_state(), DueSlotsState::Steady);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(65_000),
+        "`rest`, 40 ms after the turn, in the slot `probe` left"
+    );
+    machine.advance_time_ms(40);
+    assert_eq!(machine.get_current_state(), DueSlotsState::Probing);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(80_000),
+        "`retire`, armed as the run left idle, before `probe` at 90"
+    );
+    machine.advance_time_ms(15);
+    assert!(machine.is_in_final_state());
+    assert_eq!(
+        machine.next_ready_at(),
+        None,
+        "the exits cancelled the rest"
+    );
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::NoteProbe, Call::NoteGaveUp, Call::NoteRested]
+    );
+
+    // A re-arm is armed last, so the two due at one instant change places, and
+    // the exit of `give_up` cancels the probe before it is taken.
+    let mut machine = started();
+    machine.process_event(event("nudge"));
+    assert_eq!(machine.next_ready_at(), Some(25_000));
+    machine.advance_time_ms(25);
+    assert_eq!(machine.get_current_state(), DueSlotsState::Steady);
+    assert_eq!(machine.policy().actions().calls(), [Call::NoteGaveUp]);
+
+    // A host that wakes after every deadline at once has each taken once, the
+    // earliest first, and what a turn arms is measured from that turn.
+    let mut machine = started();
+    machine.advance_time_ms(500);
+    assert!(machine.is_in_final_state());
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::NoteProbe, Call::NoteGaveUp],
+        "one probe of the twenty periods that passed"
+    );
+    assert_eq!(machine.next_ready_at(), None);
+
+    // Leaving the compound state cancels what it and its child armed, and a
+    // deadline that has passed by the next start is of no run.
+    let mut machine = started();
+    machine.process_event(event("answer"));
+    assert_eq!(machine.next_ready_at(), Some(40_000));
+    machine.process_event(event("close"));
+    assert_eq!(machine.get_current_state(), DueSlotsState::Idle);
+    assert_eq!(machine.next_ready_at(), None);
+    machine.advance_time_ms(500);
+    assert_eq!(machine.get_current_state(), DueSlotsState::Idle);
+    assert!(machine.policy().actions().calls().is_empty());
+}
+
+/// One call the machine of a lease and a keep-alive made of its host: a read of
+/// each of its inputs, with what it read, or an act.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LeaseAndBeatCall {
+    Heard(u64),
+    Sent(u64),
+    Lease(u64),
+    Beat(u64),
+    NoteHeld,
+    SendBeat,
+    NeverSettled,
+    Expire,
+}
+
+/// The lease of that machine's host: one millisecond less at most than the
+/// largest delay, for the one its delay adds.
+type StrictLease = RangedU64<1, 9_223_372_036_854_774>;
+
+/// The period of its keep-alive.
+type Beat = RangedU64<1, 60_000>;
+
+/// The host of a lease and a keep-alive: the instants its row says the peer was
+/// last heard and last sent to, the two bounds it agreed, and the calls the
+/// machine made of it.
+#[derive(Debug)]
+struct LeaseAndBeatRow {
+    heard: Cell<u64>,
+    sent: Cell<u64>,
+    lease: StrictLease,
+    beat: Beat,
+    calls: RefCell<Vec<LeaseAndBeatCall>>,
+}
+
+impl Default for LeaseAndBeatRow {
+    fn default() -> Self {
+        Self {
+            heard: Cell::new(0),
+            sent: Cell::new(0),
+            lease: StrictLease::of::<100>(),
+            beat: Beat::of::<40>(),
+            calls: RefCell::default(),
+        }
+    }
+}
+
+impl LeaseAndBeatRow {
+    /// What the machine told the host to do, its reads apart.
+    fn acts(&self) -> Vec<LeaseAndBeatCall> {
+        let mut acts = self.calls.borrow().clone();
+        acts.retain(|call| {
+            !matches!(
+                call,
+                LeaseAndBeatCall::Heard(_)
+                    | LeaseAndBeatCall::Sent(_)
+                    | LeaseAndBeatCall::Lease(_)
+                    | LeaseAndBeatCall::Beat(_)
+            )
+        });
+        acts
+    }
+
+    /// Hold `word` as the instant the peer was last heard, and half of it as
+    /// the instant it was last sent to.
+    fn hold(&self, word: u64) {
+        self.heard.set(word);
+        self.sent.set(word / 2);
+    }
+}
+
+impl LeaseAndBeatActions for LeaseAndBeatRow {
+    fn note_held(&mut self) {
+        self.calls.get_mut().push(LeaseAndBeatCall::NoteHeld);
+    }
+
+    fn send_beat(&mut self) {
+        self.calls.get_mut().push(LeaseAndBeatCall::SendBeat);
+    }
+
+    fn never_settled(&mut self) {
+        self.calls.get_mut().push(LeaseAndBeatCall::NeverSettled);
+    }
+
+    fn expire(&mut self) {
+        self.calls.get_mut().push(LeaseAndBeatCall::Expire);
+    }
+
+    fn heard_ms(&self) -> u64 {
+        let word = self.heard.get();
+        self.calls.borrow_mut().push(LeaseAndBeatCall::Heard(word));
+        word
+    }
+
+    fn sent_ms(&self) -> u64 {
+        let word = self.sent.get();
+        self.calls.borrow_mut().push(LeaseAndBeatCall::Sent(word));
+        word
+    }
+
+    fn lease_ms(&self) -> StrictLease {
+        self.calls
+            .borrow_mut()
+            .push(LeaseAndBeatCall::Lease(self.lease.get()));
+        self.lease
+    }
+
+    fn beat_ms(&self) -> Beat {
+        self.calls
+            .borrow_mut()
+            .push(LeaseAndBeatCall::Beat(self.beat.get()));
+        self.beat
+    }
+}
+
+#[test]
+fn a_compiled_lease_beside_a_keep_alive_is_timed_as_its_engine_times_it() {
+    type Policy = LeaseAndBeatPolicy<LeaseAndBeatRow>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(LeaseAndBeatPolicy::new(
+            LeaseAndBeatRow::default()
+        ))),
+        |m| m.policy().actions().calls.borrow().clone(),
+        timed_tell!(Engine<Policy>, |machine, word| machine
+            .policy()
+            .actions()
+            .hold(word)),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        LeaseAndBeatMachine<LeaseAndBeatRow>,
+        on_manual_clock!(LeaseAndBeatMachine::new(LeaseAndBeatPolicy::new(
+            LeaseAndBeatRow::default()
+        ))),
+        |m| m.policy().actions().calls.borrow().clone(),
+        timed_tell!(LeaseAndBeatMachine<LeaseAndBeatRow>, |machine, word| {
+            machine.policy().actions().hold(word)
+        }),
+        |t| Some(clock_of!(t))
+    );
+    let mut inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 60, 500]);
+    inputs.push(Timed::Advance(101));
+    let driven = drive("lease_and_beat", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 4 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 12, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    let lent = lent_form!(
+        LeaseAndBeatRun,
+        LeaseAndBeatRow,
+        on_manual_clock!(lent!(
+            LeaseAndBeatRun,
+            LeaseAndBeatPolicy,
+            LeaseAndBeatRow::default()
+        )),
+        |m| m.host.calls.borrow().clone(),
+        lent_timed_tell!(LeaseAndBeatRun, LeaseAndBeatRow, |lent, word| lent
+            .host
+            .hold(word)),
+        |t| Some(clock_of!(t))
+    );
+    assert_eq!(
+        drive("lease_and_beat, lent", &engine, &lent, &inputs),
+        driven
+    );
+
+    // One run, written out: a lease of 100 ms that expires once strictly more
+    // has passed, and a keep-alive every 40 ms.
+    use LeaseAndBeatCall as Call;
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(LeaseAndBeatMachine::new(LeaseAndBeatPolicy::new(
+        LeaseAndBeatRow::default()
+    )));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.next_ready_at(), Some(40_000), "the keep-alive");
+    machine.advance_time_ms(40);
+    assert_eq!(machine.next_ready_at(), Some(80_000), "armed again");
+    // The peer was heard at 1: no event and no timer is moved for it.
+    machine.policy().actions().heard.set(1);
+    machine.advance_time_ms(61);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(102_000),
+        "100 ms passed, which the lease still holds: checked again in one more"
+    );
+    machine.process_event(event("settled"));
+    assert_eq!(machine.get_current_state(), LeaseAndBeatState::Steady);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(102_000),
+        "the compound state's timers wait across its children"
+    );
+    machine.advance_time_ms(1);
+    assert_eq!(machine.get_current_state(), LeaseAndBeatState::Lost);
+    assert_eq!(
+        machine.next_ready_at(),
+        None,
+        "both were cancelled on the exit"
+    );
+    assert_eq!(
+        machine.policy().actions().acts(),
+        [Call::SendBeat, Call::SendBeat, Call::NoteHeld, Call::Expire],
+        "the keep-alive due at 80 was taken before the check due at 101"
+    );
+    // Entered again, each is armed for the time the host's words leave it.
+    machine.policy().actions().heard.set(90);
+    machine.policy().actions().sent.set(100);
+    machine.process_event(event("settled"));
+    assert_eq!(machine.get_current_state(), LeaseAndBeatState::Fresh);
+    assert_eq!(machine.next_ready_at(), Some(140_000));
+    machine.process_event(event("close"));
+    assert!(machine.is_in_final_state());
+    assert_eq!(machine.next_ready_at(), None);
+}
+
+/// What the ladder's machine shows of what its `In()`s answered, each a variable it
+/// publishes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LadderSeen {
+    climbing_enters_with_low: bool,
+    climbing_exits_with_a_child: bool,
+    low_enters_in_climbing: bool,
+    low_exits_in_low: bool,
+    leaves_in_climbing: bool,
+    rung: u8,
+}
+
+fn ladder_seen(policy: &InLadderPolicy) -> LadderSeen {
+    LadderSeen {
+        climbing_enters_with_low: policy.climbing_enters_with_low(),
+        climbing_exits_with_a_child: policy.climbing_exits_with_a_child(),
+        low_enters_in_climbing: policy.low_enters_in_climbing(),
+        low_exits_in_low: policy.low_exits_in_low(),
+        leaves_in_climbing: policy.leaves_in_climbing(),
+        rung: policy.rung(),
+    }
+}
+
+#[test]
+fn a_compiled_machine_answers_in_as_its_engine_does() {
+    let engine = form!(
+        Engine<InLadderPolicy>,
+        Engine::new(InLadderPolicy::new()),
+        |m| vec![ladder_seen(m.policy())]
+    );
+    let compiled = form!(
+        InLadderMachine,
+        InLadderMachine::new(InLadderPolicy::new()),
+        |m| vec![ladder_seen(m.policy())]
+    );
+    let events = <InLadderPolicy as StatePolicy>::EVENTS;
+    let driven = drive("in_ladder", &engine, &compiled, events);
+    // Every state was reached but the one its eventless transitions leave in
+    // the turn that enters it.
+    assert!(driven.pairs >= 5 * events.len(), "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out: the same transition and the same content answer
+    // otherwise in each child.
+    let names = <InLadderPolicy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = InLadderMachine::new(InLadderPolicy::new());
+    let Ok(()) = machine.initialize();
+    for (told, state, rung) in [
+        ("start", InLadderState::Low, 0),
+        ("note", InLadderState::Low, 1),
+        ("leave", InLadderState::Low, 1),
+        ("step", InLadderState::Middle, 1),
+        ("note", InLadderState::Middle, 2),
+        ("slip", InLadderState::Low, 2),
+        ("step", InLadderState::Middle, 2),
+        ("step", InLadderState::High, 2),
+        ("note", InLadderState::High, 3),
+    ] {
+        machine.process_event(event(told));
+        assert_eq!(machine.get_current_state(), state, "after `{told}`");
+        assert_eq!(machine.policy().rung(), rung, "after `{told}`");
+    }
+    assert_eq!(
+        machine.discarded_external_events(),
+        1,
+        "`leave` is not taken in `low`"
+    );
+    assert!(
+        machine.policy().climbing_exits_with_a_child() && machine.policy().leaves_in_climbing(),
+        "the compound state was not left yet"
+    );
+    machine.process_event(event("leave"));
+    assert_eq!(machine.get_current_state(), InLadderState::Resting);
+    assert_eq!(
+        ladder_seen(machine.policy()),
+        LadderSeen {
+            climbing_enters_with_low: false,
+            climbing_exits_with_a_child: false,
+            low_enters_in_climbing: true,
+            low_exits_in_low: true,
+            leaves_in_climbing: false,
+            rung: 3,
+        }
+    );
+    for told in ["start", "step", "step", "step"] {
+        machine.process_event(event(told));
+    }
+    assert!(machine.is_in_final_state());
+}
+
+#[test]
+fn a_compiled_machine_answers_in_beside_its_data_as_its_engine_does() {
+    let engine = form!(
+        Engine<InBesideDataPolicy>,
+        Engine::new(InBesideDataPolicy::new()),
+        |m| vec![m.policy().armed()]
+    );
+    let compiled = form!(
+        InBesideDataMachine,
+        InBesideDataMachine::new(InBesideDataPolicy::new()),
+        |m| vec![m.policy().armed()]
+    );
+    let events = <InBesideDataPolicy as StatePolicy>::EVENTS;
+    let driven = drive("in_beside_data", &engine, &compiled, events);
+    // The walk tells configurations apart by their state alone, so it starts
+    // from `left` unarmed and the seeded runs reach `right`, as the run below.
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1, "{driven:?}");
+
+    // One run, written out. `arm` writes what `In('left')` answers in the child
+    // it is taken in, and `go` asks the variable only where `In()` leaves it to.
+    let names = <InBesideDataPolicy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = InBesideDataMachine::new(InBesideDataPolicy::new());
+    let Ok(()) = machine.initialize();
+    for (told, state) in [
+        ("go", InBesideDataState::Left),
+        ("arm", InBesideDataState::Left),
+        ("end", InBesideDataState::Left),
+        ("go", InBesideDataState::Right),
+        ("arm", InBesideDataState::Right),
+        ("go", InBesideDataState::Left),
+        ("go", InBesideDataState::Left),
+        ("end", InBesideDataState::Ended),
+    ] {
+        machine.process_event(event(told));
+        assert_eq!(machine.get_current_state(), state, "after `{told}`");
+    }
+    assert!(machine.is_in_final_state());
 }
 
 #[test]

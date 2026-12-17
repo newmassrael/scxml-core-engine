@@ -8467,3 +8467,28 @@ table by hand does.
   names the runtime's in its place: the law's `judge`, `KeepFirst`, `NoteKinds` and the pair of two judges.
 - **`NoteKinds::<Asked, N>`, `Asked` a type with `EntryKinds` that says the `N` kinds, and `Judge` for `&mut J` and
   for a pair, are new.** Code with a judge of its own keeps it.
+
+## A compiled Rust machine keeps its delayed sends in slots, and answers `In()` (ADR 0168, amendment of 2026-12-17)
+
+Landing: the commits that add this section. No document changes its meaning and no name a host calls changes: a machine
+is started, told events, ticked and asked for its next deadline (`tick`, `tick_in`, `next_ready_at`,
+`time_until_next_scheduled_us`) as before. What a Rust machine of the compiled class holds, and which documents are of
+it, change.
+
+- **A machine that keeps time holds one instant for each slot** (`sce_rust_runtime::DueSlots<N>`) in place of the
+  queue `Engine` keeps its delayed sends in, where the generator proves that no send is armed while it waits.
+  `<MACHINE>_DUE_SLOTS` says how many. Its run is `CompiledClock<P, DueSlots<N>>`; code that spelled the run's type
+  names it through `<Machine>Machine`, which it was always the alias for.
+- **A re-arm says it replaces.** A transition on a timer's own event that arms the timer again keeps the machine on the
+  queue unless a `<cancel>` of its id stands before the `<send>` in the same block, since a host may tell the machine
+  that event while the timer waits and the document then asks for two. Write
+  `<cancel sendid="lease"/><send event="check" id="lease" .../>`. A machine that keeps the queue says in its
+  documentation which send keeps it there. A bare-metal document keeps the `sce:scheduler-capacity` it declares: the
+  engine's form of it, printed beside the machine, still has a queue to size.
+- **A lease that expires strictly after its length is of the class**: `(saturatingSub(lease_ms, ...) + 1) + 'ms'` over
+  an input of a declared range is proven a time where the range ends one millisecond below the largest delay. Its sum
+  was judged at the whole range of its type before.
+- **`In()` keeps no document out** that has no `<parallel>`, no `<history>` and no `<invoke>`: each is printed as what it
+  answers. Such a document's `<MACHINE>_FORM` is now `Compiled`, and `<Machine>Machine` the machine printed as its own
+  body where it was `Engine<P>`. A host that needs a call only `Engine` has names `Engine<{Machine}Policy>`.
+- **The C11 backend** keeps its scheduler, and a document that asks `In()` on its tables, as before.

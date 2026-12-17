@@ -110,10 +110,11 @@ keep = ["*.rs"]
 # set of bits: two regions taking one event, a region's transition against
 # one that leaves its <parallel>, a <parallel> its regions complete and a run
 # that ends, a shallow and a deep <history> restored, and a <history> inside
-# a region whose default transition has content. Only the Rust backend prints
-# that body, so
-# no document here is a stem of the seven channels; they sit with the other
-# documents of their class in tests/integration/static_class.
+# a region whose default transition has content. Two keep their delayed sends in
+# slots of the machine's own and two ask `In()` (docs/adr/0168, the amendment
+# of 2026-12-17). Only the Rust backend prints that body, so no document here
+# is a stem of the seven channels; they sit with the other documents of their
+# class in tests/integration/static_class.
 [[generation]]
 each = { list = [
     "reactive_session",
@@ -147,6 +148,10 @@ each = { list = [
     "parallel_completes",
     "history_restores",
     "history_in_region",
+    "due_slots",
+    "lease_and_beat",
+    "in_ladder",
+    "in_beside_data",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/{document}"

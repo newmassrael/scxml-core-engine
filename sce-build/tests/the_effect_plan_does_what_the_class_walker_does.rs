@@ -49,7 +49,7 @@ mod common;
 
 use std::collections::{BTreeSet, VecDeque};
 
-use sce_build::document_tables::{DocumentTables, StateKind};
+use sce_build::document_tables::{DocumentTables, StateKind, TransitionOrigin};
 use sce_build::effect_plan::{
     is_guarded, members, ConfiguredPlan, Effect, EffectPlan, Plan, TransitionEntry,
 };
@@ -127,11 +127,52 @@ fn hooks(
         guarded: (0..doc.transitions.len())
             .map(|transition| is_guarded(model, doc, transition as u16))
             .collect(),
+        settled: Vec::new(),
         raises: raises.to_vec(),
         completes: Vec::new(),
         tables: None,
         answers: Answers::Listed(answers),
     }
+}
+
+/// What each transition's guard is while `state` is the machine's atomic state,
+/// where `In()` makes it: read here from the `cond` as written, which in a
+/// document of the null data model is one `In()`, so the plan's own reading is
+/// held to another. (A document of the static data model is of the class once
+/// it is lowered, which this test's models are not.)
+fn settled_in(
+    model: &sce_build::model::SCXMLModel,
+    doc: &DocumentTables,
+    state: u16,
+) -> Vec<Option<bool>> {
+    let one = regex::Regex::new(r#"^\s*In\(\s*['"]([^'"]+)['"]\s*\)\s*$"#)
+        .expect("the pattern of one In()");
+    let active: Vec<&str> = configuration(doc, state)
+        .into_iter()
+        .map(|state| doc.states[usize::from(state)].id.as_str())
+        .collect();
+    doc.transitions
+        .iter()
+        .map(|row| {
+            let (TransitionOrigin::Written { index_in_source }, Some(source)) =
+                (row.origin, row.source)
+            else {
+                return None;
+            };
+            let source = &doc.states[usize::from(source)].id;
+            let written = &model.states.get(source)?.transitions[usize::from(index_in_source)];
+            if !written.cond.contains("In(") {
+                return None;
+            }
+            let asked = one.captures(&written.cond).unwrap_or_else(|| {
+                panic!(
+                    "this test reads a guard of one In(), not `{}`: teach it the shape",
+                    written.cond
+                )
+            });
+            Some(active.contains(&&asked[1]))
+        })
+        .collect()
 }
 
 /// For each state of `doc`, the number its machine, whose events are
@@ -295,6 +336,9 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     let (mut done_documents, mut done_steps) = (0usize, 0usize);
     // docs/adr/0168, stage 2, step 5: documents of the class that invoke.
     let mut invoking_documents = 0usize;
+    // docs/adr/0168, the amendment of 2026-12-17: guards an atomic state
+    // settles by `In()`.
+    let mut settled_guards = 0usize;
     let (mut taken, mut contents, mut by_default, mut ended) = (0usize, 0usize, 0usize, 0usize);
     for path in &corpus {
         let Some(model) = runtime_tables::generatable(path) else {
@@ -375,6 +419,8 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
                 .collect();
             assert_eq!(machine.journal, stop, "{name}: stopped in state {state}");
 
+            let settled = settled_in(&model, &doc, state);
+            settled_guards += settled.iter().flatten().count();
             for event in 0..=null_event {
                 let asked = plan_state
                     .cells
@@ -388,7 +434,10 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
                 for pattern in 0u32..(1 << asked) {
                     let answers: Vec<bool> =
                         (0..asked).map(|bit| (pattern >> bit) & 1 == 1).collect();
-                    let step_hooks = hooks(&model, &doc, &raises, answers.clone());
+                    let step_hooks = Hooks {
+                        settled: settled.clone(),
+                        ..hooks(&model, &doc, &raises, answers.clone())
+                    };
                     let walk = walked(&tables, &doc, &step_hooks, state, event);
                     let plan_step = planned(&plan, &doc, &done_events, state, event, &answers);
                     assert_eq!(
@@ -509,6 +558,12 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     assert!(
         invoking_documents >= 3,
         "{invoking_documents} documents of the class invoke"
+    );
+    // Its guards may ask `In()`, which each atomic state settles: the unicast
+    // session of tests/integration/static_class, in each of its states.
+    assert!(
+        settled_guards >= 7,
+        "{settled_guards} guards were settled by In()"
     );
     assert!(
         documents >= 3,
