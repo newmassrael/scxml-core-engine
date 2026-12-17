@@ -633,8 +633,8 @@ fn no_c11_frame_grows_with_the_bound_of_a_value_a_map_holds() {
 /// holds for the call in its `scratch`, and each of its statements and reads
 /// holds one entry at most in its frame. The statechart that hands an algorithm
 /// its table of each peer's latest generation to write in place
-/// (`static_map_take.scxml`), its table and the algorithm's set bounded by one
-/// name, is built with every import at that bound and at 64 times it: the
+/// (`static_map_take.scxml`), its table, the parameter it is lent to and the
+/// algorithm's set bounded by one name, is built with every import at that bound and at 64 times it: the
 /// algorithm's function is laid out in both, and every function has the frame
 /// it had.
 #[test]
@@ -655,6 +655,11 @@ fn no_c11_frame_grows_with_the_bound_of_a_map_an_algorithm_is_lent() {
     let algorithm = std::fs::read_to_string(fixtures.join("algorithm_take_generation.scxml"))
         .expect("the algorithm");
     assert_eq!(algorithm.matches("  <sce:body>").count(), 1, "one body");
+    // The parameter states the most entries the algorithm takes, so it moves
+    // with the table lent to it, or a larger table is refused.
+    let taken = "map&lt;record:Zid, uint64&gt;[64]";
+    assert_eq!(algorithm.matches(taken).count(), 1, "`{taken}` stands once");
+    let algorithm = algorithm.replacen(taken, "map&lt;record:Zid, uint64&gt;[peer_max=2]", 1);
     let algorithm = algorithm.replacen(
         "  <sce:body>",
         "  <sce:body>\n    \
