@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A weekly report a model may draft and a person submits (docs/adr/0239,
+  D10). The machine asks the standard seam sce:std/model/generation.scxml for
+  a draft, and keeps the answer only when it reads as a value of
+  week_draft.scxml; any refusal, an answer that does not read, and a breach
+  of the seam's contract leave no draft, and the person writes the report.
+  The model decides nothing: the report is submitted only on the person's
+  `report.submit`, and never after `report.deadline`, whatever the call
+  answered.
+
+  The states say what became of the draft, so a test reads it without the
+  data model: `kept` holds a draft, `blank` none, and `breached` none after
+  a completion the seam's checked caller refused.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="report_draft">
+  <sce:import kind="seam" src="sce:std/model/generation.scxml" as="generation"/>
+  <sce:import kind="enum" src="sce:std/model/generation_outcome.scxml" as="outcome"/>
+  <sce:import kind="event-schema" src="week_draft.scxml" as="Draft"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <datamodel>
+    <data id="draft" sce:type="optional&lt;record:Draft&gt;" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
+  </datamodel>
+  <state id="open" initial="drafting">
+    <transition event="report.deadline" target="late"/>
+    <state id="drafting">
+      <invoke type="sce:seam" id="ask" sce:operation="generation.generate">
+        <param name="provider" expr="'local'"/>
+        <param name="instruction" expr="'Summarise the week for the site manager.'"/>
+        <param name="input" expr="'{}'"/>
+        <param name="input_schema" expr="'week_input'"/>
+        <param name="answer_schema" expr="'week_draft'"/>
+        <param name="max_tokens" expr="512"/>
+        <param name="temperature_milli" expr="0"/>
+        <param name="within_ms" expr="30000"/>
+      </invoke>
+      <transition event="done.invoke.ask" cond="_event.data.outcome === outcome.answered" target="sorting">
+        <sce:lift text="_event.data.answer" schema="Draft" location="draft" refusal="why"/>
+      </transition>
+      <transition event="done.invoke.ask" target="blank"/>
+      <transition event="error.seam.contract" target="breached"/>
+      <transition event="error.seam.timeout" target="blank"/>
+    </state>
+    <state id="sorting">
+      <transition cond="draft !== null" target="kept"/>
+      <transition target="blank"/>
+    </state>
+    <state id="editing" initial="blank">
+      <transition event="report.submit" target="submitted"/>
+      <state id="kept"/>
+      <state id="blank"/>
+      <state id="breached"/>
+    </state>
+  </state>
+  <final id="submitted"/>
+  <final id="late"/>
+</scxml>

@@ -77,6 +77,9 @@ const STATECHARTS: &[&str] = &[
     "../../../tests/forge/conformance/sim_host/sim_spin.scxml",
     "../../../tests/forge/conformance/sim_host/sim_latch.scxml",
     "../../../tests/forge/conformance/sim_host/sim_latch_at_start.scxml",
+    // A report a model drafts and a person submits, which calls the standard
+    // generation seam (docs/adr/0239, D10).
+    "machines/report_draft.scxml",
 ];
 
 /// The seam the kit's machines call and the enumeration it answers with,
@@ -98,12 +101,28 @@ const LINK_FORGE: &[&str] = &[
     "../../../stdlib/link/link_tx.scxml",
 ];
 
-/// The seams of [`KIT_FORGE`] and [`LINK_FORGE`] whose simulated world
-/// (docs/adr/0178, D6) is written beside the seam's own unit: the kit's, which
-/// the kit's machines that call it are run over, and link_tx.
+/// The standard generation seam, its record and enumeration, and what the
+/// report that calls it imports: the draft it lifts the answer into and the
+/// refusal of a lift (docs/adr/0239, D10), generated beside the machines as
+/// the documents of [`FORGE`] are.
+const MODEL_FORGE: &[&str] = &[
+    "../../../stdlib/model/generation_outcome.scxml",
+    "../../../stdlib/model/generation_answered.scxml",
+    "../../../stdlib/model/generation.scxml",
+    "../../../stdlib/lift/refusal_code.scxml",
+    "../../../stdlib/lift/refusal.scxml",
+    "machines/week_draft.scxml",
+];
+
+/// The seams of [`KIT_FORGE`], [`LINK_FORGE`] and [`MODEL_FORGE`] whose
+/// simulated world (docs/adr/0178, D6) is written beside the seam's own unit:
+/// the kit's, which the kit's machines that call it are run over, link_tx,
+/// and the generation seam, under which the report is run with every answer
+/// its contract admits.
 const SIMULATED: &[&str] = &[
     "../../../tests/forge/conformance/sim_host/latch.scxml",
     "../../../stdlib/link/link_tx.scxml",
+    "../../../stdlib/model/generation.scxml",
 ];
 
 /// The machine of the kit whose host serves it an invocation type, which a
@@ -194,6 +213,7 @@ fn main() {
         .chain(FORGE)
         .chain(KIT_FORGE)
         .chain(LINK_FORGE)
+        .chain(MODEL_FORGE)
         .chain(KIT_SERVED.iter().map(|(document, _)| document))
     {
         println!("cargo:rerun-if-changed={document}");
@@ -203,6 +223,7 @@ fn main() {
     generate_forge(FORGE, Path::new(&out_dir));
     generate_forge(KIT_FORGE, Path::new(&out_dir));
     generate_forge(LINK_FORGE, Path::new(&out_dir));
+    generate_forge(MODEL_FORGE, Path::new(&out_dir));
     for seam in SIMULATED {
         generate_simulated_world(seam, Path::new(&out_dir));
     }

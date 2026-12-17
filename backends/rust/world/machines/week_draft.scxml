@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The draft of a weekly report that report_draft.scxml asks a model for and
+  keeps only as a value of this schema: a summary and the count of late
+  deliveries it reports. The model's answer is read into it by <sce:lift>,
+  whose refusal leaves no draft.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="week_draft"
+       sce:event-name="report.week_draft">
+  <datamodel>
+    <data id="summary" sce:type="string[512]" sce:direction="in"/>
+    <data id="late" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
