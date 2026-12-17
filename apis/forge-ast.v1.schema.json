@@ -13060,6 +13060,27 @@
         },
         {
           "properties": {
+            "regexp": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": [
+            "regexp"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "optional": {
               "$ref": "#/definitions/ValueType"
             }
@@ -14362,6 +14383,27 @@
           },
           "required": [
             "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "regexp": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": [
+            "regexp"
           ],
           "type": "object"
         },

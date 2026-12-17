@@ -3505,6 +3505,8 @@ mod tests {
             // Two texts ordered by their code points (docs/adr/0151, D2), which
             // `emit_js` writes for `<`, `<=`, `>` and `>=` between texts.
             "textOrder: textOrder",
+            // A text made a regular expression by `regexp(t)` (docs/adr/0149, D3).
+            "regexp: function",
         ] {
             assert!(text.contains(member), "no `{member}` in the library");
         }
@@ -3522,7 +3524,9 @@ mod tests {
         // (`payload_optional_read`), read as absent for a delivered `null` and
         // as `T` at the same path otherwise.
         assert!(
-            text.contains("var keys = ['optional', 'list', 'record', 'union', 'string', 'bytes'];"),
+            text.contains(
+                "var keys = ['optional', 'list', 'record', 'union', 'string', 'bytes', 'regexp'];"
+            ),
             "`field` knows no constructor of a type descriptor"
         );
         assert!(
@@ -3540,6 +3544,10 @@ mod tests {
             "type.defaults",
             "type.string",
             "type.bytes",
+            // A regular expression's length and the states its automaton may
+            // hold (docs/adr/0149, D3).
+            "type.regexp",
+            "type.states",
         ] {
             assert!(
                 text.contains(part),
