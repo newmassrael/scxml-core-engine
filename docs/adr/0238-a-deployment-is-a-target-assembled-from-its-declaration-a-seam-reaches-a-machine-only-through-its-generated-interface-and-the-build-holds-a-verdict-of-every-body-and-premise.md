@@ -1,0 +1,308 @@
+# ADR 0238 — A deployment is a target assembled from its declaration, a seam reaches a machine only through its generated interface, and the build holds a verdict of every body and premise
+
+- Status: Accepted (2026-12-17), under the owner's standing instruction to decide by the textbook without asking
+  (2026-12-11). Written for request E19 of a downstream consumer (2026-12-17), and with ADR 0237 as one decision: the
+  rules a consumer builds with are the rules this repository builds with.
+- Builds on: ADR 0107, 0109, 0112, 0113, 0114 and 0182 (the parts of a server); ADR 0169 D4, D6, D8, D10, D11 and D14
+  (exemptions, the discharge cache, the trusted base, havoc seams, thinness, the downstream checker); ADR 0170 D2, D5
+  and D6 (a seam's interface, the completeness condition, the one judge); ADR 0212 (a standard seam of the host); ADR
+  0214 (a property of a deployment); ADR 0226 (a judgement addressed by unit); ADR 0237 (the build graph is Bazel's).
+- Amends, as the steps below land: `docs/SCE_SERVER_DEPLOY.md` ("SCE builds no server program", step 7); ADR 0237 Q3's
+  last bullet, for a consumer that builds Rust (D5); `docs/SCE_SEAMS.md` section 6.4 (step 1, with this record).
+
+## Context
+
+### What was asked
+
+Every seam is to be judged by SCE as holding no logic, as a property of the structure and not as a rule people keep,
+in three layers: (1) no server program written by hand: the whole server (the pools over one store with their
+`Queues`, `Pool::read_queues`, the `https` binding, the clock and follow loops, the writer of a stream) generated from
+`deploy.yaml`, the application supplying seam bodies and configuration alone; (2) a seam reaches a machine only
+through the interface its seam document generates (ADR 0170 D2), so an undeclared seam does not compile; (3) the build
+refuses a deployment while any seam implementation lacks a verdict of `formal seams` for its current digests, or any
+host operation is a premise no one judged. Beside them: a stream's writer that is no hand code (an inbound endpoint,
+SCIM 2.0 of RFC 7643 and RFC 7644, into an observed stream), and question 4: whether ADR 0169 D11 runs on a deployment
+today, and how a consumer runs it. A hand-written host held by a lint or a hook is explicitly not wanted. The consumer
+builds with Bazel, so its three layers are edges of its build graph.
+
+### What the tree holds, read at `5b806e6bb01`
+
+- **The judge of seams** (`sce-codegen formal seams`, `sce-build/src/formal/seams.rs`) proves each body a seams
+  manifest declares with Kani, Verus or CBMC, and keeps a body whose every verdict held in the discharge cache under the
+  digests of what it read (ADR 0169 D6). Beside the bodies it lists the premises no seam covers in the statecharts the
+  manifest names: an `<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another type than
+  `sce:seam`, a seam imported with no implementation declared, and every C11 body as called from one context at a time.
+  A premise is listed and never refused. The judge reads a Git work tree (`git ls-files` for the files a body is built
+  from and for the seam documents), and the tools it runs are installed beside it by `formal install`, outside any
+  declaration of its inputs.
+- **The server program is the deployment's.** `docs/SCE_SERVER_DEPLOY.md` section 1 lists seventeen things "the program
+  supplies" (the machine and its peer table to `Pool::new`, the store opened and sealed, `Pool::over_store` with one
+  `Queues` per store, `Pool::follow_from`, the key-encryption key, the authenticator, the signing key, the
+  certificates, the clock loop, the checkpoint each exchange waits for, the reference host with its stores and
+  transport, the audit passes, the named bounds, the metrics adapter), and section 0 says "SCE builds the parts of a
+  server ... it builds no server program". No part of SCE calls `JournalStore::observe`: an observed stream's adapter
+  is the application's.
+- **A seam's interface** (ADR 0170 D2): a statechart that imports a seam calls it through a `<Seam>Caller` its host
+  answers in `<Machine>Seams`, so a machine names no seam it did not import. What stands around the machine (the
+  program) is hand code, and can call anything a crate it depends on exports.
+- **The consumer's Bazel channel** (`scripts/sce_repo.bzl`, `scripts/sce_codegen.bzl`; ADR 0111, the amendment of
+  2026-12-08): `sce_local_repository` gives the C and C++ tiers, `sce_codegen_plan` asks the generator at fetch what
+  a generation writes, and `sce_generated_library` compiles `c11` or `cpp` and refuses every other language. There is
+  no Rust lane, and the consumer's server must be Rust (`_x.principal`, subscriptions and views are served by the Rust
+  host core alone).
+- **This repository's own Bazel module** is ADR 0237 step (b), in the landing queue and not on `main` when this is
+  written: `MODULE.bazel`, one crate_universe hub read from `Cargo.lock`, the generator as a target, and
+  `rust_library` targets of the twelve local crates it links, the Rust runtime and the forge runtime among them.
+
+### Question 4: does ADR 0169 D11 run on a deployment today
+
+No. What is built, and what is not:
+
+- **The havoc is built for one machine.** The model `sce-codegen model` writes of a statechart that calls a seam takes,
+  at each call, any outcome the operation's contract allows (`sce-build/src/formal/document_model/seam_calls.rs`), under
+  the part `SeamsKeepContracts`, and a host feature's invocation is the call of the standard seam that states it
+  (`docs/SCE_SEAMS.md` section 7). A run of TLC over that module, declared in a models manifest with a configuration
+  written by hand, judges the machine's invariants under every seam that keeps its contract, and a run without the part
+  shows what they rest on: `docs/formal/Door.cfg` and `Door_without_contracts.cfg`, judged by
+  `sce-codegen formal models --manifest docs/formal/models.json --only Door`. That is D11's definition decided for one
+  machine.
+- **A properties document cannot judge such a machine, alone or in a deployment.** `sce-codegen formal properties`,
+  the judge of a properties document and of a deployment's product (ADR 0214 D6 to D8), refuses a machine with a state
+  that calls a seam (`sce-build/src/formal/properties.rs`, `formal/no-translation`: the scenarios of a properties
+  document replay the inputs they give, and no seam answers them; ADR 0170, the amendment in order step 8, item 6). No
+  fixture of `sce-build/tests/fixtures/formal_properties` has a member that calls a seam. A deployment whose machines
+  call seams therefore has no properties judgement at all.
+- **The diagnosis `formal/seam-decision` is not built** (ADR 0169 order step 11): no code and no diagnostic code; a
+  violation that needs a seam to choose a value would be reported as a violation of the document.
+- **What the model refuses by name** stands (`docs/SCE_SEAMS.md` section 7): an `<sce:action>` of a statechart that
+  imports a seam, a host-run `<invoke>` of a feature no standard seam states or that writes `src`, `namelist`,
+  `<content>` or `idlocation`, a parameter, result or field that is a list, a map or a set, among others.
+- **How a consumer runs what is built:** for each machine that calls seams, `sce-codegen model <chart> --module <M>
+  --flat --assumptions`, a configuration that gives `SeamsKeepContracts = TRUE` and checks the invariants it claims,
+  one without it, both declared in its models manifest, and `sce-codegen formal models --manifest <file> --only <M>`;
+  for a deployment whose machines call no seam, a properties document and an exploration with
+  `<sce:deployment src="deploy.yaml">`, and `sce-codegen formal properties --properties <P> --exploration <E>`. No gate
+  runs either for a consumer; its own landing gate is the place (ADR 0169 D14). D6 below makes it a test of the
+  deployment's target once the properties judge takes a seam's answers.
+
+## The textbook structure
+
+- **A composition root, generated.** An application's object graph is assembled in one place, the composition root,
+  and nowhere else (Seemann, "Dependency Injection in .NET", 2011; Seemann and van Deursen, "Dependency Injection
+  Principles, Practices, and Patterns", 2019). Where every edge of that graph is a function of a declaration, the root
+  is generated from the declaration, as a build system generates an action graph from BUILD files: the program is then
+  configuration, and the only code an application writes is what the declaration cannot say.
+- **Mechanism and policy apart** (Levin, Cohen, Corwin, Pollack and Wulf, "Policy/mechanism separation in Hydra", SOSP
+  1975). The host core (pools, store, queues, binding, loops) is mechanism and SCE's; `deploy.yaml` and the values the
+  program is started with are policy; a decision the policy cannot state is a document (proved) or a seam body (judged),
+  never a hook of hand code in the mechanism.
+- **Capabilities.** A component acts only on the references it is given (Dennis and Van Horn, "Programming semantics
+  for multiprogrammed computations", CACM 1966; Miller, "Robust Composition", 2006). The interface a seam document
+  generates is the one reference a machine holds to a body; a module system that hides everything else enforces it
+  (Parnas, "On the criteria to be used in decomposing systems into modules", CACM 1972). In a build graph, a target's
+  visibility is that module system across packages.
+- **A verification result is a build artefact keyed by its inputs.** A build that keys an action by the digests of its
+  declared inputs keeps its result as a constructive trace and answers it again without running it while no input
+  moved (Mokhov, Mitchell and Peyton Jones, "Build Systems a la Carte", ICFP 2018). Who may write the cache is who
+  attests the result: in-toto records a step's materials and products by digest and the functionary that signed them
+  (Torres-Arias et al., USENIX Security 2019), SLSA's provenance is the same statement for a build, and reproducible
+  builds let anyone recompute it. Proof-carrying code (Necula, POPL 1997) is the ancestor: the consumer checks a
+  certificate rather than trusting the producer. A sandbox that shows an action only its declared inputs makes the key
+  complete by construction.
+- **Assumptions explicit and counted.** What a verdict rests on and did not prove is named, local, reasoned and counted
+  (ADR 0169 D4 and D8), so the trusted base is a list a reviewer reads, not a silence.
+- **A reader generated from a description of the data** (Fisher and Gruber, "PADS", PLDI 2005): no hand code branches
+  on the input's bytes, and a protocol's behaviour is a machine, proved like any other.
+
+## Decision
+
+### D1. A deployment is a target, and its server program is generated from its declaration
+
+- A deployment is one target of the build graph, declared by a rule (`sce_deployment`, the name fixed with step 7) over
+  its `deploy.yaml`, its documents and the body targets of its seams. The generator writes the composition root of
+  the server from the declaration (`sce-codegen generate --deploy deploy.yaml -l rust` with the option step 7 names),
+  and the target compiles it as a `rust_binary` with the generated machines, the Rust host core and the bodies.
+- The composition root holds every row of `docs/SCE_SERVER_DEPLOY.md` section 1, each a function of the declaration:
+  the store opened and sealed under its key ring, one handle per machine; each pool by `Pool::new` or, bound over the
+  store, `Pool::over_store` with the one `Queues` of that store; `Pool::follow_from` for a machine that follows; the
+  `https` server with its authenticator, signing key and TLS; the clock loop (`due`, `renew_leases`, `evict_idle`,
+  `tick`, `expire`, `end_members`, `follow`, `read_queues`, sleeping until `next_wake_ms`, and the watcher of
+  `Queues::watch`); the reference host with its stores, transport, destination policy and named bounds; the metrics
+  adapter and health; the orderly stop.
+- A row that needs a value no key of `deploy.yaml` holds (the lease owner and its timings, the files of the
+  certificates and of the key-encryption key, the hosts a destination policy allows) gets a key, or is a value of the
+  configuration file the generated program reads once at start, typed by a schema the generator writes: values, never
+  code. A row that needs a decision (an authenticator check no built-in kind makes, a destination policy beyond a list)
+  is a standard seam with a body, judged as every body is (D3), never a hook.
+- The application supplies the bodies of its seams, each a library target, and configuration. The server target's
+  sources are generated, and its dependencies are what the rule derives: the machines, the host core and the bodies the
+  deployment names by seam. The host core's crates stay public libraries, so a program written by hand can still be
+  built outside the rule; it is then no deployment of this rule, and a consumer whose structure is the rule has none.
+
+### D2. A seam reaches a machine only through the interface its document generates
+
+- The Rust lane of `sce_generated_library` (D5) makes a seam document's generation a library of its interface (the
+  operations' trait, the checked caller, the world's trait) and a statechart's generation a library of its machine,
+  whose dependencies are the runtime and the interfaces of the seams it imports, as the generator's plan names them.
+  No dependency of a generated target is written by hand.
+- A body is a library whose visibility is the deployment that names it and the verdict of D3, and a machine's library
+  is visible to its deployment alone. Hand code then has no edge to a machine but through the generated server, and a
+  machine has no edge to a body but through the caller of a seam it imports: an undeclared seam has no interface
+  target, so a call of it has nothing to compile against.
+- What a body's code calls inside the dependencies it may have is not a build edge. It is the judge's: the rule of ADR
+  0170 D5 refuses a body that calls outside its world, and the downstream checker of ADR 0169 D14 (`formal allowlist`)
+  refuses a body that names what the generator did not write. Both run inside the verdict of D3, so the structure holds
+  them too.
+
+### D3. The build holds a verdict of every body and every premise
+
+- **The verdict is an action of the graph.** A rule (`sce_seam_verdict`) runs `sce-codegen formal seams` over exactly
+  the inputs the judge reads: the seams manifest, each seam document and what it imports, each body's sources and lock,
+  the statecharts and their fragments, the toolchain pins and the tools by their digests, and the generator. Its output
+  is the judgement's record. The action's key is the digest of those inputs, so an unchanged set is answered from the
+  cache and a moved digest is a judgement made again; the cache is written only by the site's executors (ADR 0237 D5),
+  which is the attestation ADR 0169 D6 asks of a record. No second record is kept beside the graph: a file the build
+  reads by a key of its own would be a second key of the same fact.
+- **The deployment carries it as a validation.** The deployment's target holds the verdict in its validation output
+  group (Bazel's `_validation`), so a build of the server runs it and fails with it, and a verdict that moves recompiles
+  nothing.
+- **A premise is refused unless it is named.** The rule runs the judge with `--refuse-premises`: each premise no seam
+  covers refuses the judgement (`formal/premise-unjudged`, exit 1), every one named, before any tool is admitted,
+  unless the manifest's `assumed` names it with its reason. An assumption names its premise by what it is (the act,
+  the invocation's type or the seam a statechart imports, or the C11 body), is listed beside every verdict, and is
+  refused as `formal/declaration` when it names no premise the judge finds. Without the option, as this repository's
+  gate runs it, the judge lists premises as before: refusal is the deployment's policy, listing the judge's mechanism.
+- **The judge names its own inputs.** `formal seams` lists each implementation as a unit with every file it reads and
+  the key of that, in the shape of ADR 0226's unit list, and the rule declares the action's inputs from that list when
+  the repository is fetched, as `sce_codegen_plan` declares a generation's from the generator's answer. A file the
+  judge reads that the declaration lacks is refused there.
+- **The judge reads no Git.** In a sandbox the declared inputs are the tree: the files a body is built from and the seam
+  documents are read from the root it is given, not from `git ls-files`.
+- **The host's features.** Their bodies are the reference host's and are judged nowhere yet (`docs/SCE_SEAMS.md` section
+  9). Until SCE proves them in its own seams manifest, and a deployment's verdict takes that verdict by its digest as a
+  models manifest takes an import (ADR 0220), a deployment that calls one names it in `assumed`, with its reason.
+- **Who holds the list to shrink.** The landing judge of the repository that holds the manifest refuses an assumption
+  its base did not have, as it refuses a grandfather entry (ADR 0169 D9); the build has no base to compare with.
+
+### D4. A stream's writer is generated: an inbound binding
+
+- `deploy.yaml` declares an inbound endpoint of an observed stream, its protocol and its path, served by the host
+  core's `https` binding (mechanism).
+- The protocol is a document of the standard library: SCIM 2.0's resources (RFC 7643: the core schema, `User` and
+  `Group`, an enterprise extension) are records of a schema document, read from a request by the reader the generator
+  writes of it, and its operations (RFC 7644: create, replace, patch, delete, `ETag` and `If-Match`, its error
+  responses) are a statechart whose transitions append the observed facts through the journal's observe operation. No
+  body branches on the input; a protocol SCE does not ship is a document the deployment writes in the same form.
+- The id an observation is appended under is the resource's id and version, so a request the client repeats appends
+  once (ADR 0114, D6).
+
+### D5. One set of rules for this repository and its consumers
+
+- The rules (`sce_generated_library` with a Rust lane, `sce_seam_verdict`, `sce_deployment`) are written once, in
+  this repository's Bazel module, and its own targets use them (ADR 0237 D1).
+- A consumer that builds Rust takes SCE as a Bazel module (`bazel_dep` with `local_path_override` or
+  `archive_override`): the runtime and host-core crates are then the module's own `rust_library` targets, their
+  external crates resolved by the module's own crate_universe hub, which takes a name of the module's own so no
+  consumer's hub can shadow it. The generator is a target of the same build (ADR 0237 D2), so a consumer's
+  generations run the generator its build builds, and their outputs are named from the document list (ADR 0237 Q3).
+- The repository-rule channel (`sce_local_repository`, `sce_codegen_plan`) stays as it is for a C and C++ consumer,
+  and gains no Rust lane: a repository rule cannot give the crates a module's resolution, and the other way, a second
+  copy of every `BUILD` file written by `sce_repo.bzl`, is the duplication ADR 0237 D6 exists to hold apart.
+
+### D6. A deployment's properties under havoc seams are a test of its target
+
+- ADR 0169 D11 is decided per deployment by `formal properties` over the deployment's properties and exploration
+  documents, run as a test of its target and cached as one. It waits for two things: the properties judge taking a
+  machine that calls a seam (a scenario carries each seam's answers, which a lane replays through the seam's simulated
+  world, `docs/SCE_SEAMS.md` section 8), and the diagnosis `formal/seam-decision` (ADR 0169 order step 11).
+
+## Order of work
+
+Each step lands with the test that is red without it.
+
+1. **Premises refused at a deployment's request, and assumptions named** (D3, third bullet). `formal seams
+   --refuse-premises`, the manifest's `assumed`, `formal/premise-unjudged`. *Accepted when*: with the option, a
+   manifest whose statecharts hold a premise no assumption names exits 1 with `formal/premise-unjudged` naming each,
+   before any tool is admitted; an assumption with its reason admits its premise and is listed with it; an assumption
+   that names no premise is `formal/declaration`; without the option every premise is listed and none refused, as
+   before. Tests: the unit tests of `sce-build/src/formal/seams/premises.rs` and three cases of
+   `sce-build/tests/formal_judge.rs`.
+2. **The judge over declared inputs** (D3, fourth and fifth bullets). The unit list of `formal seams`, and a judgement
+   of a root that is no Git work tree. *Accepted when*: the unit list of `docs/formal/seams.json` names every file a
+   judgement reads (held by a run that traces what the judge reads, as a plan's `--reads` is held), each unit's key
+   moves when one of its files moves and only then, and the judge reaches the same verdicts in a copy of the declared
+   files with no `.git`.
+3. **The tools as inputs, and the list that only shrinks** (D3, sixth and seventh bullets). A repository rule installs
+   Kani, CBMC and Verus by the digests `toolchain.json` pins, through `formal install`'s one implementation; the landing
+   judge refuses an assumption its base did not have. *Accepted when*: a verdict action runs with no tool outside its
+   declared inputs, and a candidate that adds an assumption is refused naming it.
+4. **The verdict as an action** (D3, first and second bullets), once ADR 0237 step (b) is on `main`. *Accepted when*: in
+   a Bazel fixture deployment, a body edited so that a harness fails fails `bazel build` of the server; the same tree
+   built again runs no verdict action (the execution log); a premise no assumption names fails the build naming it.
+5. **The Rust lane and SCE as a module** (D2 first bullet, D5). *Accepted when*: `tests/bazel_consumer` holds a Rust
+   consumer that builds, through `bazel_dep` and `local_path_override`, a generated machine calling a seam over a
+   body, and `scripts/smoke_bazel_consumer.sh` builds and runs it; the C and C++ consumers build unchanged.
+6. **Visibility** (D2, second bullet). *Accepted when*: a fixture target written by hand that depends on a machine's or
+   on a body's target fails analysis on its visibility, and a statechart that calls an undeclared seam fails to build.
+7. **The composition root** (D1). *Accepted when*: the suite of `tests/server` runs against the server program generated
+   from its `deploy.yaml` with the same tests and counts as against the program written there by hand, which is then
+   removed; every row of `docs/SCE_SERVER_DEPLOY.md` section 1 says which key or value of the declaration gives it; and
+   that document's "builds no server program" is amended.
+8. **The inbound binding** (D4). *Accepted when*: create, replace, patch, delete and the `ETag` precondition of RFC
+   7644 pass against a generated server, each a scenario; a repeated request appends one observation; the fixture
+   deployment holds no code but configuration.
+9. **A deployment's properties under havoc seams** (D6), after ADR 0169 order step 11. *Accepted when*: a fixture
+   deployment whose property holds only when a seam answers one value is reported `formal/seam-decision` naming the
+   seam, the call and the value; with the decision moved into a document it holds; and it runs as a test of the
+   deployment's target.
+
+## Consequences
+
+Better:
+
+- The three layers are edges and actions of the build graph: a deployment with a body that does not hold, a premise
+  nobody named, a dependency on a machine around its interface, or a server written by hand is no deployment that
+  builds.
+- A verdict costs a cache lookup while nothing it read moved, on every machine that shares the cache.
+- The consumer and this repository build with one set of rules, so the consumer's lane is exercised by this
+  repository's own build and not by a smoke test alone.
+
+Worse, and what pays for each:
+
+- **The judge must run in a sandbox** (step 2 and 3): Kani builds a crate with cargo, which reads its dependencies'
+  sources. Paid by declaring them (the crate hub's sources are inputs of the action) rather than letting the action
+  reach a registry.
+- **A deployment that calls a host feature names an assumption** until SCE proves the reference host's bodies. Paid by
+  the list being read, counted and only shrinking.
+- **The composition root is a second generator surface** with its own tests. Paid by `tests/server` moving onto it
+  (step 7), so the suite that holds the parts holds the assembly.
+
+## Alternatives rejected
+
+1. **A server program written by hand and checked by a lint or a hook.** A rule people keep; the request names it as not
+   wanted.
+2. **A record of verdicts the build reads by keys of its own.** The first reading of this request. Beside Bazel's own
+   action key it is a second key of one fact, and the two can disagree; the verdict as an action has one. A build with
+   no graph (Cargo, CMake) keeps the discharge cache of ADR 0169 D6 as it is.
+3. **A Rust lane in the repository-rule channel** (`rust_library` templates written by `sce_repo.bzl`): a second copy of
+   every runtime crate's `BUILD` file and of their crates' resolution.
+4. **Every premise refused, with no assumption.** Every deployment that calls a host feature would be refused until SCE
+   proves the reference host, so the policy would be switched off where it matters most; a named assumption with its
+   reason is the trusted base written down (ADR 0169 D8).
+5. **The proof run in every build.** The action is run only where its key moved, on the site's executors, and answered
+   from the cache everywhere else, which is the same verdict at the cost of a lookup.
+
+## References
+
+- Mark Seemann, "Dependency Injection in .NET" (2011); Steven van Deursen and Mark Seemann, "Dependency Injection
+  Principles, Practices, and Patterns" (2019).
+- R. Levin, E. Cohen, W. Corwin, F. Pollack, W. Wulf, "Policy/mechanism separation in Hydra", SOSP 1975.
+- Jack B. Dennis and Earl C. Van Horn, "Programming semantics for multiprogrammed computations", CACM 9(3), 1966; Mark
+  S. Miller, "Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control", 2006; David L.
+  Parnas, "On the criteria to be used in decomposing systems into modules", CACM 15(12), 1972.
+- Andrey Mokhov, Neil Mitchell, Simon Peyton Jones, "Build Systems a la Carte", ICFP 2018.
+- Santiago Torres-Arias et al., "in-toto: Providing farm-to-table guarantees for bits and bytes", USENIX Security 2019;
+  SLSA v1.0, Build track; George C. Necula, "Proof-Carrying Code", POPL 1997.
+- Kathleen Fisher and Robert Gruber, "PADS: a domain-specific language for processing ad hoc data", PLDI 2005.
+- RFC 7643 and RFC 7644 (SCIM 2.0).
+- ADR 0107, 0109, 0111, 0112, 0113, 0114, 0169, 0170, 0182, 0212, 0214, 0220, 0226, 0237.
