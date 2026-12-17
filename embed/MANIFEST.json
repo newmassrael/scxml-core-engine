@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "6154426",
+  "embed_version": "b874dba",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 876,
+  "symbol_count": 878,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -162,6 +162,12 @@
       "kind": "class",
       "members": [],
       "name": "SCE::DoneDataHelper"
+    },
+    {
+      "header": "common/DoneDataValues.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::DoneDataValues"
     },
     {
       "header": "common/ErrorData.h",
@@ -815,6 +821,42 @@
       "name": "SCE::ScheduledRoute"
     },
     {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::isNameChar",
+      "signature": "bool SCE::SessionId::detail::isNameChar(std::uint32_t)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::isNameStartChar",
+      "signature": "bool SCE::SessionId::detail::isNameStartChar(std::uint32_t)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::nextCodePoint",
+      "signature": "std::uint32_t SCE::SessionId::detail::nextCodePoint(std::string_view, std::size_t &)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::draw",
+      "signature": "std::string SCE::SessionId::draw()"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::isNmtoken",
+      "signature": "bool SCE::SessionId::isNmtoken(std::string_view)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::refusalOf",
+      "signature": "std::optional<std::string> SCE::SessionId::refusalOf(std::string_view)"
+    },
+    {
       "header": "common/SourceLocation.h",
       "kind": "struct",
       "members": [
@@ -895,6 +937,18 @@
       "kind": "typedef",
       "name": "SCE::uuid::Bytes",
       "type": "std::array<uint8_t, 16>"
+    },
+    {
+      "header": "common/ValueText.h",
+      "kind": "function",
+      "name": "SCE::ValueText::of",
+      "signature": "std::string SCE::ValueText::of(const ScriptValue &)"
+    },
+    {
+      "header": "common/ValueText.h",
+      "kind": "function",
+      "name": "SCE::ValueText::scalar",
+      "signature": "std::optional<std::string> SCE::ValueText::scalar(const ScriptValue &)"
     },
     {
       "header": "core/AOTEventQueue.h",
@@ -1940,6 +1994,12 @@
       "type": "typename P::State &"
     },
     {
+      "header": "core/TraceData.h",
+      "kind": "function",
+      "name": "SCE::Core::saidData",
+      "signature": "std::optional<std::string> SCE::Core::saidData(const std::string &)"
+    },
+    {
       "header": "core/TracePort.h",
       "kind": "class",
       "members": [],
@@ -1980,12 +2040,6 @@
       "kind": "function",
       "name": "SCE::Core::detail::appendTraceText",
       "signature": "void SCE::Core::detail::appendTraceText(std::string &, const char *)"
-    },
-    {
-      "header": "core/TracePort.h",
-      "kind": "function",
-      "name": "SCE::Core::saidData",
-      "signature": "std::optional<std::string> SCE::Core::saidData(const std::string &)"
     },
     {
       "header": "core/TracePort.h",
@@ -2045,6 +2099,12 @@
       "header": "core/TracePort.h",
       "kind": "struct",
       "members": [],
+      "name": "SCE::Core::TraceEventDataTrait<T>"
+    },
+    {
+      "header": "core/TracePort.h",
+      "kind": "struct",
+      "members": [],
       "name": "SCE::Core::TracePortSlot<T>"
     },
     {
@@ -2052,12 +2112,6 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Core::TracePortTrait<T>"
-    },
-    {
-      "header": "core/TracePort.h",
-      "kind": "struct",
-      "members": [],
-      "name": "SCE::Core::TracesEventDataTrait<T>"
     },
     {
       "header": "core/TracePort.h",
@@ -4082,42 +4136,6 @@
       "kind": "function",
       "name": "SCE::Saved::savedWriteUnion",
       "signature": "JsonValue SCE::Saved::savedWriteUnion(const std::string &, const std::string &, const std::optional<JsonValue> &)"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::detail::isNameChar",
-      "signature": "bool SCE::Saved::SessionId::detail::isNameChar(std::uint32_t)"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::detail::isNameStartChar",
-      "signature": "bool SCE::Saved::SessionId::detail::isNameStartChar(std::uint32_t)"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::detail::nextCodePoint",
-      "signature": "std::uint32_t SCE::Saved::SessionId::detail::nextCodePoint(std::string_view, std::size_t &)"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::draw",
-      "signature": "std::string SCE::Saved::SessionId::draw()"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::isNmtoken",
-      "signature": "bool SCE::Saved::SessionId::isNmtoken(std::string_view)"
-    },
-    {
-      "header": "saved/SessionId.h",
-      "kind": "function",
-      "name": "SCE::Saved::SessionId::refusalOf",
-      "signature": "std::optional<std::string> SCE::Saved::SessionId::refusalOf(std::string_view)"
     },
     {
       "header": "sce/forge/ProcedureServiceTypes.h",
@@ -6209,12 +6227,6 @@
       "kind": "function",
       "name": "SCE::ScriptResultUtils::resultToValue<T>",
       "signature": "std::optional<T> SCE::ScriptResultUtils::resultToValue<T>(const ScriptResult &)"
-    },
-    {
-      "header": "scripting/ScriptResultUtils.h",
-      "kind": "function",
-      "name": "SCE::ScriptResultUtils::scalarText",
-      "signature": "std::optional<std::string> SCE::ScriptResultUtils::scalarText(const ScriptValue &)"
     },
     {
       "header": "scripting/ScriptResultUtils.h",
