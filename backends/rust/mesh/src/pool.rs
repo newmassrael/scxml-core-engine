@@ -4135,6 +4135,9 @@ mod tests {
         members: u32,
         /// When each reminder comes due, and the peer it is for.
         reminders: Vec<(u64, String)>,
+        /// The request a `service.request.relay` made that the room still owes its answer
+        /// to: the peer it came from, and its `_event.invokeid`.
+        answering: Option<(String, String)>,
         closed: bool,
         endpoint: SessionEndpoint<Wire, Clock>,
         probe: Arc<Probe>,
@@ -4150,6 +4153,22 @@ mod tests {
                 invoke_id: invoke_id.to_string(),
                 ..HostSendRequest::default()
             });
+        }
+
+        /// docs/adr/0182: ask the peer the field `to` of `data` names to admit to the room
+        /// its field `join` names.
+        fn ask_to_join(&self, data: &str) {
+            let field = |name: &str| {
+                json::parse(data)
+                    .ok()
+                    .and_then(|data| match data.member(name) {
+                        Some(Value::Text(text)) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            };
+            let join = alloc::format!(r#"{{"room":{}}}"#, json::quote(&field("join")));
+            self.send(&field("to"), "service.request.join", &join, "");
         }
 
         fn ask_other(&self) {
@@ -4221,19 +4240,24 @@ mod tests {
                         self.reminders.push((wall_now_ms + after, peer));
                     }
                     "ask" => self.ask_other(),
-                    // docs/adr/0182: ask the peer `to` names to admit to the room `join` names.
-                    "forward" => {
-                        let field = |name: &str| {
-                            json::parse(&event.metadata.data)
-                                .ok()
-                                .and_then(|data| match data.member(name) {
-                                    Some(Value::Text(text)) => Some(text.clone()),
-                                    _ => None,
-                                })
-                                .unwrap_or_default()
-                        };
-                        let join = alloc::format!(r#"{{"room":{}}}"#, json::quote(&field("join")));
-                        self.send(&field("to"), "service.request.join", &join, "");
+                    "forward" => self.ask_to_join(&event.metadata.data),
+                    // A request answered in a later macrostep (SCE_MESH.md section 10.7): the
+                    // room keeps whom it answers and the request's invokeid in its state, and
+                    // asks the peer for what the answer needs.
+                    "service.request.relay" => {
+                        self.answering = Some((peer, invoke_id));
+                        self.ask_to_join(&event.metadata.data);
+                    }
+                    // The answer it waited for: the request it kept is answered now, under
+                    // the invokeid it kept, not the one of the event being handled.
+                    "service.response.join" if self.answering.is_some() => {
+                        let (asker, asked) = self.answering.take().unwrap_or_default();
+                        self.send(
+                            &asker,
+                            "service.response.relay",
+                            &event.metadata.data,
+                            &asked,
+                        );
                     }
                     "close" => self.closed = true,
                     other => {
@@ -4275,14 +4299,19 @@ mod tests {
                 })
                 .collect();
             pending.sort_by_key(|send| send.due);
+            let mut variables = vec![(
+                "members".to_string(),
+                Value::Number(self.members.to_string()),
+            )];
+            if let Some((asker, asked)) = &self.answering {
+                variables.push(("asker".to_string(), Value::Text(asker.clone())));
+                variables.push(("asked".to_string(), Value::Text(asked.clone())));
+            }
             Ok(SavedState {
                 shape: "room".to_string(),
                 configuration: vec!["open".to_string()],
                 current: "open".to_string(),
-                variables: vec![(
-                    "members".to_string(),
-                    Value::Number(self.members.to_string()),
-                )],
+                variables,
                 history: Vec::new(),
                 pending,
                 invokes: SavedInvokes::Resumed(Vec::new()),
@@ -4302,6 +4331,16 @@ mod tests {
         fn finished(&self) -> bool {
             self.closed
         }
+    }
+
+    /// The request a saved room still owes its answer to: the peer it came from and its
+    /// `_event.invokeid`, as `save` keeps them; `None` for a room that owes none.
+    fn answering_of(state: &SavedState) -> Option<(String, String)> {
+        let text = |id: &str| match state.variable(id) {
+            Ok(Value::Text(text)) => Some(text.clone()),
+            _ => None,
+        };
+        Some((text("asker")?, text("asked")?))
     }
 
     /// The members and reminders of a saved room.
@@ -4352,6 +4391,7 @@ mod tests {
                 key: key.to_string(),
                 members: 0,
                 reminders: Vec::new(),
+                answering: None,
                 closed: false,
                 endpoint: Arc::clone(endpoint),
                 probe: Arc::clone(&self.probe),
@@ -4371,6 +4411,7 @@ mod tests {
                 key: key.to_string(),
                 members,
                 reminders,
+                answering: answering_of(state),
                 closed: false,
                 endpoint: Arc::clone(endpoint),
                 probe: Arc::clone(&self.probe),
@@ -4389,7 +4430,11 @@ mod tests {
         },
         responders: Responders::Named(&["client"]),
         deadline_ms: None,
-        reply_events: &["service.response.join", "service.response.meet"],
+        reply_events: &[
+            "service.response.join",
+            "service.response.meet",
+            "service.response.relay",
+        ],
         causal: None,
     };
 

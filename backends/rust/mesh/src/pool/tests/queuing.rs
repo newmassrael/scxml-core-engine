@@ -216,6 +216,79 @@ fn forward(room: &str, n: u32) -> Vec<u8> {
     from_client("forward", &data, n, false)
 }
 
+/// A client's request to the lobby session `room`, which the lobby answers once the rooms answered
+/// the question it asks them for it: admit to `r9`.
+fn relay(room: &str, n: u32) -> Vec<u8> {
+    let data = alloc::format!(r#"{{"room":"{room}","to":"rooms","join":"r9"}}"#);
+    from_client("service.request.relay", &data, n, true)
+}
+
+/// SCE_MESH.md section 10.7: a request answered in a later macrostep, by the id it came with. The
+/// lobby session takes the client's request, keeps its origin and its `_event.invokeid` in its
+/// state and asks the rooms over the store (docs/adr/0182). Its process stops, and another
+/// restores the session from its checkpoint, whose window keeps the request as handled: a copy of
+/// it carried again is dropped and asks nothing more. When the rooms' answer comes, a send that
+/// carries no invokeid of its own, the session answers the client under the id it kept, and the
+/// reply leaves as the `RpcReply` of the request, with the request's wire `invoke_id`. Red if the
+/// reply carries the invokeid of the event being handled, if the window does not cross the
+/// checkpoint (the copy asks again), or if the reply leaves as anything but the request's reply.
+#[test]
+fn a_request_is_answered_in_a_later_macrostep_by_the_id_it_came_with() {
+    let (store, queues) = (MemoryStore::new(), Queues::new());
+    let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+    let (lobby, lobby_wire) = over_store(LOBBY, "p1", &store, &queues, &clock, &probe);
+    let (rooms, _) = over_store(STORE_ROOMS, "p1", &store, &queues, &clock, &probe);
+    let to_rooms = queue("lobby", "rooms");
+
+    let key = lobby
+        .receive("client", relay("r1", 1))
+        .expect("a lobby session");
+    lobby.run(&key);
+    assert_eq!(
+        store.queue_depth(to_rooms).expect("read"),
+        1,
+        "the question asked"
+    );
+    assert!(lobby_wire.take().is_empty(), "nothing answered yet");
+    let stopped = lobby.stop(Instant::now() + Duration::from_secs(5));
+    assert!(stopped.not_saved.is_empty(), "{:?}", stopped.not_saved);
+
+    let (again, again_wire) = over_store(LOBBY, "p2", &store, &queues, &clock, &probe);
+    again.peer_ready("client");
+    if let Some(key) = again.receive("client", relay("r1", 1)) {
+        again.run(&key);
+    }
+    assert_eq!(
+        store.queue_depth(to_rooms).expect("read"),
+        1,
+        "the copy asks nothing more"
+    );
+    assert!(
+        again_wire.take().is_empty(),
+        "a copy of a request still handled is dropped"
+    );
+
+    assert_eq!(rooms.read_queues(), ["r9"]);
+    rooms.run("r9");
+    assert_eq!(again.read_queues(), ["r1"]);
+    again.run("r1");
+    let replies = again_wire.take();
+    let [reply] = replies.as_slice() else {
+        panic!("one reply, got {replies:?}");
+    };
+    assert_eq!(
+        (reply.peer.as_str(), reply.event.as_str()),
+        ("client", "service.response.relay")
+    );
+    assert_eq!(reply.pattern, PatternKind::RpcReply);
+    assert_eq!(reply.status, Some(RpcStatus::Ok));
+    assert_eq!(reply.wire_id, Some(id(0x22, 1)), "the request's own id");
+    assert!(reply.data.contains(r#""admitted":true"#), "{}", reply.data);
+    let unhandled = lock(&probe.unhandled).clone();
+    assert!(unhandled.is_empty(), "{unhandled:?}");
+    assert!(again.take_errors().is_empty() && rooms.take_errors().is_empty());
+}
+
 /// docs/adr/0182, D6: a send that finds its queue's window full is refused at admit, told to the
 /// session as `error.communication` and appended to nothing; once the rooms' reader passed what
 /// the queue held, the window has room again. The process's metrics count the refusal and the
