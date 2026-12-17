@@ -1212,6 +1212,28 @@ Not measured when this was written: the derive with the joined action.
 
 *Rollback*: revert, which gives each step its action back.
 
+## Amendment (2026-12-17): the cases and the corpora are oracles too
+
+`conformance-cases` and `regen-mesh-https-corpora` leave `[land] derive`, as `regen-forge-goldens` did and for the
+same reason: what each writes is a statement a test judges code by, and section 8 gives such a file to its author.
+
+- **The conformance cases.** `tests/forge/conformance/numerical_reference.json`, `graph_cases.json`,
+  `view_cases.json` and `view_page_cases.json` are what independent Python models answer, and every backend is held to
+  them. They are not the generator's output at all: the model is the second reading of the specification the backends
+  are compared with, so a case that moves says that the specification was read differently, which is the change a
+  review exists for. A run takes longer than an hour on a workstation, so it was also the longest action a landing
+  could be made to wait for. The author runs `python3 tests/forge/conformance/gen_cases.py`, or `bx --action
+  conformance-cases`, and the gate `forge-python` holds the committed files to the models with `--check`.
+- **The HTTPS corpora.** `tests/mesh_corpora/https_client_core_corpus.json` and `https_fresh_step_corpus.json` record
+  what the Rust core does, and the C++ core is held to them (ADR 0181, D6 and D7). A queue that writes them makes a
+  regression of the Rust core the new expectation of both. The author runs the core's own tests with
+  `UPDATE_GOLDEN=1`, or `bx --action regen-mesh-https-corpora`; the same tests without it fail on a corpus the core no
+  longer writes, and say so.
+- **What holds it.** `the_landing_queue_derives_no_test_oracle` reads every oracle an action writes: each is written by
+  a declared action and by none the derive names.
+
+*Rollback*: revert, which puts both actions back into the derive.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

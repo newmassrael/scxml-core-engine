@@ -2244,6 +2244,19 @@ cache = true
 # sce-build --features cli --test forge_conformance`, or through a build
 # machine with `bx --action regen-forge-goldens`, which runs the same test.
 #
+# The two other oracles an action writes are left out for the same reason (the
+# same record, the amendment "the cases and the corpora are oracles too").
+# `conformance-cases` writes the cases of tests/forge/conformance, what the
+# independent Python models answer, which every backend is held to: a run takes
+# longer than an hour on a workstation, and an author who changes a model or a
+# codec runs `python3 tests/forge/conformance/gen_cases.py` (or `bx --action
+# conformance-cases`) and commits the cases, which the gate `forge-python`
+# holds to the models with `--check`. `regen-mesh-https-corpora` writes what
+# the Rust HTTPS core does, which the C++ core is held to: an author who
+# changes the core runs its own tests with UPDATE_GOLDEN=1 (or `bx --action
+# regen-mesh-https-corpora`) and reads the diff, and the same tests without it
+# fail on a corpus the core no longer writes.
+#
 # Nor does it name an action whose trees are all ignored by git: `regen-go-w3c`,
 # `regen-python-w3c` and `regen-python-integration` write trees the lanes write
 # for themselves and nothing commits, so in the derive they were time on every
@@ -2274,8 +2287,6 @@ reach = ["prepush"]
 derive = [
     "regen-trees",
     "regen-embed-manifest",
-    "conformance-cases",
-    "regen-mesh-https-corpora",
 ]
 derived = "commit"
 derive_message = """chore: Regenerate the committed trees from their inputs
