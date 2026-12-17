@@ -87,10 +87,13 @@ impl Edge {
         runtime.spawn(async move {
             let _ = server.serve(listener, None).await;
         });
-        let port = HyperTransport::new(AdapterSettings {
-            proxy: ProxyPolicy::Direct,
-            ..AdapterSettings::default()
-        })
+        let port = HyperTransport::new(
+            AdapterSettings {
+                proxy: ProxyPolicy::Direct,
+                ..AdapterSettings::default()
+            },
+            sce_rust_tls::default_provider(),
+        )
         .expect("the adapter");
         Edge {
             _runtime: runtime,

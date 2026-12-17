@@ -261,10 +261,13 @@ impl Served {
         runtime.spawn(async move {
             let _ = server.serve(listener, None).await;
         });
-        let port = HyperTransport::new(AdapterSettings {
-            proxy: ProxyPolicy::Direct,
-            ..AdapterSettings::default()
-        })
+        let port = HyperTransport::new(
+            AdapterSettings {
+                proxy: ProxyPolicy::Direct,
+                ..AdapterSettings::default()
+            },
+            sce_rust_tls::default_provider(),
+        )
         .expect("the reference adapter");
         Served {
             _runtime: runtime,
@@ -667,10 +670,13 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
     runtime.spawn(async move {
         let _ = server.serve(listener, None).await;
     });
-    let port = HyperTransport::new(AdapterSettings {
-        proxy: ProxyPolicy::Direct,
-        ..AdapterSettings::default()
-    })
+    let port = HyperTransport::new(
+        AdapterSettings {
+            proxy: ProxyPolicy::Direct,
+            ..AdapterSettings::default()
+        },
+        sce_rust_tls::default_provider(),
+    )
     .expect("the reference adapter");
 
     let signer = RequestSigner::new(sce_rust_crypto::ed25519::KeyPair::from_seed(&[1u8; 32]));
@@ -956,10 +962,13 @@ fn an_instance_is_told_the_outcome_of_a_fenced_request_is_unknown_and_joins_anew
         },
     );
     let port = Arc::new(EndingBeforeASend {
-        inner: HyperTransport::new(AdapterSettings {
-            proxy: ProxyPolicy::Direct,
-            ..AdapterSettings::default()
-        })
+        inner: HyperTransport::new(
+            AdapterSettings {
+                proxy: ProxyPolicy::Direct,
+                ..AdapterSettings::default()
+            },
+            sce_rust_tls::default_provider(),
+        )
         .expect("the reference adapter"),
         store: Arc::clone(&served.store),
         member: "phone/a1",

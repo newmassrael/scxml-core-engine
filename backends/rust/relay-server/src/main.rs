@@ -401,7 +401,7 @@ fn read_tls(files: &TlsFiles) -> Result<Arc<ServerConfig>, Refusal> {
             files.key.display()
         ))
     })?;
-    tls::server_config(chain, key.secret_der().to_vec()).map_err(|why| {
+    tls::server_config(chain, key.secret_der().to_vec(), tls::default_provider()).map_err(|why| {
         refusal(format!(
             "the certificate chain at {} and the private key at {} make no TLS configuration \
              (is the key the first certificate's?): {why}",

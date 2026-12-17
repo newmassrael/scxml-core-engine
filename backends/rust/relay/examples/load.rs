@@ -31,6 +31,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use sce_rust_mesh::endpoint::Sealer;
 use sce_rust_relay::serve::{serve, WssLink};
+use sce_rust_relay::tls::default_provider;
 use sce_rust_relay::{
     Authority, Code, Courier, FileStore, Hub, Limits, Link, MemoryStore, Relay, Request, Response,
     Shards,
@@ -190,10 +191,12 @@ fn set_up(url: &str, seed: u8, lists: usize, devices: usize) -> Vec<Device> {
             }
             trust.set_identity(node, device_key(node));
             let token = authority.issue(&list, node, u64::MAX);
-            let link = WssLink::new(url, &token).expect("a link");
+            let link = WssLink::new(url, &token, default_provider()).expect("a link");
             if node == 1 {
-                let mut courier =
-                    Courier::new(trust.clone(), WssLink::new(url, &token).expect("a link"));
+                let mut courier = Courier::new(
+                    trust.clone(),
+                    WssLink::new(url, &token, default_provider()).expect("a link"),
+                );
                 let round = courier.sync().expect("the log reaches the relay");
                 assert!(round.refused.is_empty(), "{:?}", round.refused);
             }

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The TLS the WebSocket bindings run on: rustls, with the cryptography `sce-rust-tls` decides.
+//! The TLS the WebSocket bindings run on: rustls, on the provider the host passes.
 //!
-//! Every TLS connection the bindings make or accept is configured here, the Mesh's ([`crate::wss`])
+//! Every TLS configuration the bindings make or accept is made here, the Mesh's ([`crate::wss`])
 //! and the relay's (`sce_rust_relay::wss` and `serve`), so that which authorities a client believes
-//! is decided once. Which cryptography runs is decided once for these and for a server's HTTP
-//! transport together, by [`provider`], and passed to rustls explicitly rather than read from the
-//! process: rustls picks a process-wide default only when exactly one of its providers is compiled
-//! in, and a host that links another library asking for the other one would otherwise turn every
-//! `wss://` dial into a panic. It is `aws-lc-rs`, which offers the hybrid post-quantum key exchange
-//! X25519MLKEM768 first (docs/adr/0079, the amendment of 2026-12-18).
+//! is decided once. Which cryptography runs is the application's choice (docs/adr/0079, the
+//! amendments of 2026-12-18): [`client_config`] and [`server_config`] take the [`CryptoProvider`]
+//! from their caller and hand it to rustls in the configuration, and nothing here installs it as
+//! the process's default or reads that default. rustls picks a process-wide default only when
+//! exactly one of its providers is compiled in, so a host that links another library asking for the
+//! other one would otherwise turn every `wss://` dial into a panic. A host with no reason to choose
+//! passes `default_provider` (the feature `default-provider`, on by default): `aws-lc-rs`, which
+//! offers the hybrid post-quantum key exchange X25519MLKEM768 first. A host that brings its own
+//! (`ring`, a FIPS build, a platform's) turns that feature off and compiles no AWS-LC.
 //!
 //! A client believes the public certificate authorities ([`Roots::Public`]: Mozilla's set, compiled
 //! in from `webpki-roots`), only the authorities a deployment names ([`Roots::Only`]), for a server
@@ -32,8 +35,11 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::RootCertStore;
 
 pub use rustls::{ClientConfig, Error, ServerConfig};
-/// The cryptography every TLS connection of the bindings runs on.
-pub use sce_rust_tls::provider;
+/// The default provider, for a host that has no reason to choose another.
+#[cfg(feature = "default-provider")]
+pub use sce_rust_tls::default_provider;
+/// The cryptography a configuration runs on, which the host passes to each.
+pub use sce_rust_tls::CryptoProvider;
 
 /// The authorities a client believes a server's certificate from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,33 +89,42 @@ pub fn authorities(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     Ok(certificates)
 }
 
-/// A client's configuration believing `roots`. The public one is made once and shared by every
-/// connection, so they share its sessions to resume too. An authority that is not a certificate is
-/// refused.
-pub fn client_config(roots: &Roots) -> Result<Arc<ClientConfig>, Error> {
-    match roots {
-        Roots::Public => {
-            static PUBLIC: OnceLock<Arc<ClientConfig>> = OnceLock::new();
-            if let Some(config) = PUBLIC.get() {
-                return Ok(config.clone());
-            }
-            let made = client_believing(public_store())?;
-            Ok(PUBLIC.get_or_init(|| made).clone())
-        }
+/// A client's configuration believing `roots`, on `provider`. An authority that is not a
+/// certificate is refused. A host keeps the configuration and hands it to each dial it makes, so
+/// that its connections share the sessions it resumes.
+pub fn client_config(
+    roots: &Roots,
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<ClientConfig>, Error> {
+    let store = match roots {
+        Roots::Public => public_store(),
         Roots::Only(authorities) => {
-            client_believing(with_authorities(RootCertStore::empty(), authorities)?)
+            Arc::new(with_authorities(RootCertStore::empty(), authorities)?)
         }
-        Roots::PublicAnd(authorities) => {
-            client_believing(with_authorities(public_store(), authorities)?)
-        }
-    }
+        Roots::PublicAnd(authorities) => Arc::new(with_authorities(
+            RootCertStore::clone(&public_store()),
+            authorities,
+        )?),
+    };
+    Ok(Arc::new(
+        ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(store)
+            .with_no_client_auth(),
+    ))
 }
 
-/// The public certificate authorities: Mozilla's set, as `webpki-roots` compiled it in.
-fn public_store() -> RootCertStore {
-    let mut store = RootCertStore::empty();
-    store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    store
+/// The public certificate authorities: Mozilla's set, as `webpki-roots` compiled it in, read once
+/// and shared by every configuration that believes them.
+fn public_store() -> Arc<RootCertStore> {
+    static PUBLIC: OnceLock<Arc<RootCertStore>> = OnceLock::new();
+    PUBLIC
+        .get_or_init(|| {
+            let mut store = RootCertStore::empty();
+            store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            Arc::new(store)
+        })
+        .clone()
 }
 
 /// `store` with `authorities` (each DER) added; one that is not a certificate is refused.
@@ -123,22 +138,17 @@ fn with_authorities(
     Ok(store)
 }
 
-fn client_believing(store: RootCertStore) -> Result<Arc<ClientConfig>, Error> {
-    Ok(Arc::new(
-        ClientConfig::builder_with_provider(provider())
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(store)
-            .with_no_client_auth(),
-    ))
-}
-
 /// A server's configuration presenting `chain` (each certificate DER, the server's own first) with
-/// the private key `key` (DER: PKCS#8, PKCS#1 or SEC1). A key that is none of them, or that is not
-/// the first certificate's, is refused.
-pub fn server_config(chain: Vec<Vec<u8>>, key: Vec<u8>) -> Result<Arc<ServerConfig>, Error> {
+/// the private key `key` (DER: PKCS#8, PKCS#1 or SEC1), on `provider`. A key that is none of them,
+/// or that is not the first certificate's, is refused.
+pub fn server_config(
+    chain: Vec<Vec<u8>>,
+    key: Vec<u8>,
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<ServerConfig>, Error> {
     let key = PrivateKeyDer::try_from(key).map_err(|why| Error::General(why.to_string()))?;
     let chain = chain.into_iter().map(CertificateDer::from).collect();
-    let config = ServerConfig::builder_with_provider(provider())
+    let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(chain, key)?;
@@ -148,27 +158,37 @@ pub fn server_config(chain: Vec<Vec<u8>>, key: Vec<u8>) -> Result<Arc<ServerConf
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::crypto::CryptoProvider;
     use rustls::pki_types::ServerName;
     use rustls::{ClientConnection, Connection, NamedGroup, ServerConnection};
+    use sce_rust_tls::default_provider;
 
     fn certified() -> rcgen::CertifiedKey {
         rcgen::generate_simple_self_signed(alloc::vec!["127.0.0.1".to_string()]).unwrap()
     }
 
+    /// A client's configuration believing `roots`, on the default provider.
+    fn client(roots: &Roots) -> Result<Arc<ClientConfig>, Error> {
+        client_config(roots, default_provider())
+    }
+
+    /// A server's configuration presenting `chain` with `key`, on the default provider.
+    fn server(chain: Vec<Vec<u8>>, key: Vec<u8>) -> Result<Arc<ServerConfig>, Error> {
+        server_config(chain, key, default_provider())
+    }
+
     #[test]
-    fn the_public_roots_are_mozillas_and_made_once() {
-        let first = client_config(&Roots::Public).unwrap();
-        let again = client_config(&Roots::default()).unwrap();
-        assert!(Arc::ptr_eq(&first, &again));
+    fn the_public_roots_are_mozillas_and_read_once() {
+        assert!(Arc::ptr_eq(&public_store(), &public_store()));
+        assert_eq!(public_store().len(), webpki_roots::TLS_SERVER_ROOTS.len());
         assert!(!webpki_roots::TLS_SERVER_ROOTS.is_empty());
+        assert!(client(&Roots::default()).is_ok());
     }
 
     #[test]
     fn an_authority_that_is_not_a_certificate_is_refused() {
-        assert!(client_config(&Roots::Only(alloc::vec![b"not a certificate".to_vec()])).is_err());
+        assert!(client(&Roots::Only(alloc::vec![b"not a certificate".to_vec()])).is_err());
         let issued = certified();
-        assert!(client_config(&Roots::Only(alloc::vec![issued.cert.der().to_vec()])).is_ok());
+        assert!(client(&Roots::Only(alloc::vec![issued.cert.der().to_vec()])).is_ok());
     }
 
     /// `der` as a PEM certificate: standard base64 in lines of 64 between the markers, as a file an
@@ -231,21 +251,23 @@ mod tests {
         );
         // Bytes that are not PEM are one certificate in DER, which a configuration judges.
         let not_one = authorities(b"not a certificate").unwrap();
-        assert!(client_config(&Roots::Only(not_one)).is_err());
+        assert!(client(&Roots::Only(not_one)).is_err());
     }
 
     #[test]
     fn the_public_roots_and_a_deployments_authority_are_believed_together() {
         let issued = certified();
         let der = issued.cert.der().to_vec();
-        let both = with_authorities(public_store(), core::slice::from_ref(&der)).unwrap();
+        let both = with_authorities(
+            RootCertStore::clone(&public_store()),
+            core::slice::from_ref(&der),
+        )
+        .unwrap();
         assert_eq!(both.len(), public_store().len() + 1);
-        let config = client_config(&Roots::PublicAnd(alloc::vec![der])).unwrap();
-        assert!(!Arc::ptr_eq(
-            &config,
-            &client_config(&Roots::Public).unwrap()
-        ));
-        assert!(client_config(&Roots::PublicAnd(
+        assert!(client(&Roots::PublicAnd(alloc::vec![der])).is_ok());
+        // The public store a configuration adds to is a copy: the one every other reads is as it was.
+        assert_eq!(public_store().len(), webpki_roots::TLS_SERVER_ROOTS.len());
+        assert!(client(&Roots::PublicAnd(
             alloc::vec![b"not a certificate".to_vec()]
         ))
         .is_err());
@@ -255,32 +277,83 @@ mod tests {
     fn a_server_presents_its_own_key_and_no_other() {
         let issued = certified();
         let chain = alloc::vec![issued.cert.der().to_vec()];
-        assert!(server_config(chain.clone(), issued.key_pair.serialize_der()).is_ok());
-        assert!(server_config(chain.clone(), certified().key_pair.serialize_der()).is_err());
-        assert!(server_config(chain, b"not a key".to_vec()).is_err());
+        assert!(server(chain.clone(), issued.key_pair.serialize_der()).is_ok());
+        assert!(server(chain.clone(), certified().key_pair.serialize_der()).is_err());
+        assert!(server(chain, b"not a key".to_vec()).is_err());
     }
 
     /// The process's default is not what a binding runs on: a host may install one of its own
-    /// (here, the bindings' provider narrowed to one cipher suite), and the bindings' connections
-    /// still run on the provider this module names.
+    /// (here, the default provider narrowed to one cipher suite), and a configuration still runs
+    /// on the provider its caller passed.
     #[test]
-    fn a_configuration_runs_on_the_bindings_provider_whatever_the_process_installed() {
-        let mut narrowed = CryptoProvider::clone(&provider());
+    fn a_configuration_runs_on_the_provider_it_is_given_whatever_the_process_installed() {
+        let mut narrowed = CryptoProvider::clone(&default_provider());
         narrowed.cipher_suites.truncate(1);
         // Installed once per process: a second install is refused, and the first stays.
         let _ = narrowed.install_default();
-        let ours = provider().cipher_suites.clone();
+        let ours = default_provider().cipher_suites.clone();
         assert!(ours.len() > 1);
 
-        let client = client_config(&Roots::Only(Vec::new())).unwrap();
-        assert_eq!(client.crypto_provider().cipher_suites, ours);
+        let made = client(&Roots::Only(Vec::new())).unwrap();
+        assert_eq!(made.crypto_provider().cipher_suites, ours);
         let issued = certified();
-        let server = server_config(
+        let made = server(
             alloc::vec![issued.cert.der().to_vec()],
             issued.key_pair.serialize_der(),
         )
         .unwrap();
-        assert_eq!(server.crypto_provider().cipher_suites, ours);
+        assert_eq!(made.crypto_provider().cipher_suites, ours);
+    }
+
+    /// The default provider narrowed to the one key exchange group `group`, as a host that brings
+    /// a provider of its own would pass it.
+    fn only(group: NamedGroup) -> Arc<CryptoProvider> {
+        let mut narrowed = CryptoProvider::clone(&default_provider());
+        narrowed.kx_groups.retain(|offered| offered.name() == group);
+        assert_eq!(
+            narrowed.kx_groups.len(),
+            1,
+            "{group:?} is a group of the default"
+        );
+        Arc::new(narrowed)
+    }
+
+    /// A configuration runs on the provider its caller passes, at either end: a client given one
+    /// that knows P-384 alone settles on P-384 with a server on the default, and a server given one
+    /// that knows P-256 alone settles on P-256 with a client on the default, after asking it for
+    /// that group's share. Red if either constructor builds on a provider of its own choosing (both
+    /// ends then settle on the hybrid group), or does not hand rustls the one it was given.
+    #[test]
+    fn a_configuration_runs_on_the_provider_its_caller_passes() {
+        let issued = certified();
+        let authority = issued.cert.der().to_vec();
+        let roots = Roots::Only(alloc::vec![authority.clone()]);
+
+        let p384 = only(NamedGroup::secp384r1);
+        let narrowed_client = client_config(&roots, p384.clone()).unwrap();
+        assert!(Arc::ptr_eq(narrowed_client.crypto_provider(), &p384));
+        let default_server = server(
+            alloc::vec![authority.clone()],
+            issued.key_pair.serialize_der(),
+        )
+        .unwrap();
+        assert_eq!(
+            settled(narrowed_client, default_server),
+            [NamedGroup::secp384r1; 2]
+        );
+
+        let p256 = only(NamedGroup::secp256r1);
+        let narrowed_server = server_config(
+            alloc::vec![authority],
+            issued.key_pair.serialize_der(),
+            p256.clone(),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(narrowed_server.crypto_provider(), &p256));
+        assert_eq!(
+            settled(client(&roots).unwrap(), narrowed_server),
+            [NamedGroup::secp256r1; 2]
+        );
     }
 
     /// What `from` has to send, given to `to`.
@@ -318,29 +391,18 @@ mod tests {
     fn two_ends_settle_on_the_hybrid_key_exchange_and_a_classical_client_is_still_served() {
         let issued = certified();
         let authority = issued.cert.der().to_vec();
-        let server = server_config(
+        let served = server(
             alloc::vec![authority.clone()],
             issued.key_pair.serialize_der(),
         )
         .unwrap();
-        let client = client_config(&Roots::Only(alloc::vec![authority.clone()])).unwrap();
+        let roots = Roots::Only(alloc::vec![authority]);
         assert_eq!(
-            settled(client, server.clone()),
+            settled(client(&roots).unwrap(), served.clone()),
             [NamedGroup::X25519MLKEM768; 2]
         );
 
-        let mut classical = CryptoProvider::clone(&provider());
-        classical
-            .kx_groups
-            .retain(|group| group.name() == NamedGroup::X25519);
-        let classical = ClientConfig::builder_with_provider(Arc::new(classical))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(with_authorities(RootCertStore::empty(), &[authority]).unwrap())
-            .with_no_client_auth();
-        assert_eq!(
-            settled(Arc::new(classical), server),
-            [NamedGroup::X25519; 2]
-        );
+        let classical = client_config(&roots, only(NamedGroup::X25519)).unwrap();
+        assert_eq!(settled(classical, served), [NamedGroup::X25519; 2]);
     }
 }

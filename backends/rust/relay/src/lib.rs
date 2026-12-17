@@ -29,8 +29,9 @@
 //!   with a deadline and a cancellation, waiting out a relay's refusal for the rate on a clock.
 //! * `wss` (feature) - the WebSocket binding's client: the reference [`Transport`] a device reaches
 //!   a relay through, over `ws://` or `wss://`.
-//! * `tls` (with `wss`) - the TLS the binding runs on, shared with the Mesh's: `ring`'s
-//!   cryptography, and the authorities a client believes.
+//! * `tls` (with `wss`) - the TLS the binding runs on, shared with the Mesh's: the provider the
+//!   host passes to each configuration (`tls::default_provider` unless it brings its own), and the
+//!   authorities a client believes.
 //! * `serve` (feature) - the WebSocket binding's server, which carries the request and response
 //!   texts to a relay, and terminates TLS when it is given a certificate.
 //!
@@ -58,8 +59,8 @@ pub mod token;
 #[cfg(feature = "wss")]
 pub mod wss;
 
-// The TLS the WebSocket binding runs on, the Mesh's binding's too: one provider (`ring`), and the
-// authorities a client believes.
+// The TLS the WebSocket binding runs on, the Mesh's binding's too: the provider the host passes, and
+// the authorities a client believes.
 #[cfg(feature = "wss")]
 pub use sce_rust_mesh::tls;
 

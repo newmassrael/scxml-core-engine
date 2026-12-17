@@ -135,7 +135,7 @@ fn log_in(link: &mut WssLink, node: u64) -> String {
 fn a_device_logs_in_on_a_connection_with_no_token_and_dials_again_with_its_token() {
     let running = start(LoginPolicy::default(), Bounds::default(), Vec::new());
     let _keep = &running.runtime;
-    let mut link = WssLink::new(&running.base, "").unwrap();
+    let mut link = WssLink::new(&running.base, "", sce_rust_tls::default_provider()).unwrap();
     // With no token, the connection answers nothing of a session's.
     let refused = link.call(&Request::Heads).unwrap();
     assert!(
@@ -178,7 +178,7 @@ fn a_token_that_expired_opens_a_connection_a_device_logs_in_on() {
     let running = start(LoginPolicy::default(), Bounds::default(), Vec::new());
     let _keep = &running.runtime;
     let expired = running.authority.issue(LIST, 2, NOW - 1);
-    let mut link = WssLink::new(&running.base, &expired).unwrap();
+    let mut link = WssLink::new(&running.base, &expired, sce_rust_tls::default_provider()).unwrap();
     let refused = link.call(&Request::Heads).unwrap();
     match refused {
         Response::Refused {
@@ -190,7 +190,8 @@ fn a_token_that_expired_opens_a_connection_a_device_logs_in_on() {
     let token = log_in(&mut link, 2);
     assert!(running.authority.verify(&token, NOW).is_ok());
     // A token the relay never issued is refused at the upgrade still.
-    let mut stranger = WssLink::new(&running.base, "nonsense").unwrap();
+    let mut stranger =
+        WssLink::new(&running.base, "nonsense", sce_rust_tls::default_provider()).unwrap();
     assert!(matches!(
         stranger.exchange(&Request::Heads.to_json(), None, &Signal::new()),
         Err(TransportError::Unauthorized(_))
@@ -205,7 +206,7 @@ fn a_connection_with_no_token_makes_so_many_requests_and_is_closed() {
     };
     let running = start(LoginPolicy::default(), bounds, Vec::new());
     let _keep = &running.runtime;
-    let mut link = WssLink::new(&running.base, "").unwrap();
+    let mut link = WssLink::new(&running.base, "", sce_rust_tls::default_provider()).unwrap();
     let none = Signal::new();
     let heads = Request::Heads.to_json();
     for _ in 0..2 {
@@ -284,13 +285,13 @@ fn a_dial_refused_for_the_rate_is_the_relays_refusal_with_its_wait() {
     let _keep = &running.runtime;
     let none = Signal::new();
     let heads = Request::Heads.to_json();
-    let mut first = WssLink::new(&running.base, "").unwrap();
+    let mut first = WssLink::new(&running.base, "", sce_rust_tls::default_provider()).unwrap();
     assert!(
         first.exchange(&heads, None, &none).is_ok(),
         "the minute's one"
     );
 
-    let mut second = WssLink::new(&running.base, "").unwrap();
+    let mut second = WssLink::new(&running.base, "", sce_rust_tls::default_provider()).unwrap();
     match second.exchange(&heads, None, &none) {
         Err(TransportError::RateLimited {
             retry_after_ms,

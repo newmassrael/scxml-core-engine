@@ -2796,14 +2796,15 @@ fn value_source(shared: &Shared) -> Option<&str> {
 }
 
 /// A TLS configuration for the server: `chain` (each certificate DER, the server's own first)
-/// with `key` (DER: PKCS#8, PKCS#1 or SEC1), offering HTTP/2 and HTTP/1.1, on the cryptography
-/// every binding runs on ([`crate::tls::provider`]). With `client_authorities` (each DER) every
-/// client must present a certificate one of them issued, which is the `mtls` authenticator's
-/// half that TLS keeps.
+/// with `key` (DER: PKCS#8, PKCS#1 or SEC1), offering HTTP/2 and HTTP/1.1, on `provider`, the
+/// host's choice (docs/adr/0079, the amendments of 2026-12-18). With `client_authorities` (each
+/// DER) every client must present a certificate one of them issued, which is the `mtls`
+/// authenticator's half that TLS keeps, verified on the same provider.
 pub fn server_tls(
     chain: Vec<Vec<u8>>,
     key: Vec<u8>,
     client_authorities: Option<Vec<Vec<u8>>>,
+    provider: Arc<crate::tls::CryptoProvider>,
 ) -> Result<Arc<rustls::ServerConfig>, crate::tls::Error> {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use rustls::server::WebPkiClientVerifier;
@@ -2812,7 +2813,7 @@ pub fn server_tls(
     let key =
         PrivateKeyDer::try_from(key).map_err(|why| rustls::Error::General(why.to_string()))?;
     let chain: Vec<CertificateDer<'static>> = chain.into_iter().map(CertificateDer::from).collect();
-    let builder = ServerConfig::builder_with_provider(crate::tls::provider())
+    let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()?;
     let mut config = match client_authorities {
         None => builder.with_no_client_auth().with_single_cert(chain, key)?,
@@ -2821,12 +2822,9 @@ pub fn server_tls(
             for authority in authorities {
                 roots.add(CertificateDer::from(authority))?;
             }
-            let verifier = WebPkiClientVerifier::builder_with_provider(
-                Arc::new(roots),
-                crate::tls::provider(),
-            )
-            .build()
-            .map_err(|why| rustls::Error::General(why.to_string()))?;
+            let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .map_err(|why| rustls::Error::General(why.to_string()))?;
             builder
                 .with_client_cert_verifier(verifier)
                 .with_single_cert(chain, key)?
@@ -3560,10 +3558,13 @@ mod tests {
             }
         });
         let port = Arc::new(
-            HyperTransport::new(AdapterSettings {
-                proxy: ProxyPolicy::Direct,
-                ..AdapterSettings::default()
-            })
+            HyperTransport::new(
+                AdapterSettings {
+                    proxy: ProxyPolicy::Direct,
+                    ..AdapterSettings::default()
+                },
+                sce_rust_tls::default_provider(),
+            )
             .expect("an adapter"),
         );
         Serving {

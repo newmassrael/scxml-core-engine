@@ -20,8 +20,9 @@ publish = false
 
 [dependencies]
 sce-rust-trust = { path = "../trust" }
-# What a relay carries (the records a host's MLS device takes in).
-sce-rust-relay = { path = "../relay" }
+# What a relay carries (the records a host's MLS device takes in), without the default provider of
+# its TLS, which this crate does not use (docs/adr/0079, the amendments of 2026-12-18).
+sce-rust-relay = { path = "../relay", default-features = false }
 openmls = "0.9.1"
 openmls_rust_crypto = "0.6.0"
 openmls_traits = "0.6.0"

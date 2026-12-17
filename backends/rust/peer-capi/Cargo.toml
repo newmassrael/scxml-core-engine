@@ -40,6 +40,8 @@ log = { workspace = true, features = ["kv"] }
 sce-rust-runtime = { path = "../runtime", default-features = false, features = ["log"] }
 
 [dev-dependencies]
+# The default provider, which the tests pass to every configuration they make.
+sce-rust-tls = { path = "../tls" }
 # The relay's server, run in the tests' process and reached over a socket.
 sce-rust-relay = { path = "../relay", features = ["serve"] }
 tokio = { version = "1", default-features = false, features = ["net", "rt-multi-thread"] }

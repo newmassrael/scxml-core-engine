@@ -48,6 +48,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 sce-rust-trust = { path = "../trust" }
 
 [dev-dependencies]
+# The default provider, which the tests pass to every configuration they make.
+sce-rust-tls = { path = "../tls" }
 # A certificate made at test time, which a relay the probe tests reach over `wss://` presents.
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }
 

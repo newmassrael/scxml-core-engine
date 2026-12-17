@@ -82,19 +82,13 @@ impl Freshness {
         (step_ms > 0).then_some(Freshness { key, step_ms })
     }
 
-    /// The step of `step` long under a key drawn from the operating system's random source, through
-    /// the cryptography every TLS connection of the bindings runs on ([`crate::tls::provider`]):
-    /// a key of the server's own, which it never gives out. A server that starts again draws
-    /// another, and each client is refused once and signs the value of the new key.
+    /// The step of `step` long under a key drawn from the operating system's random source: a key
+    /// of the server's own, which it never gives out. A server that starts again draws another, and
+    /// each client is refused once and signs the value of the new key.
     #[cfg(feature = "https")]
     pub fn draw(step: Duration) -> Result<Self, crate::tls::Error> {
         let mut key = [0u8; 32];
-        crate::tls::provider()
-            .secure_random
-            .fill(&mut key)
-            .map_err(|_| {
-                crate::tls::Error::General("the random source could not be read".to_string())
-            })?;
+        super::draw(&mut key)?;
         Self::new(key, step).ok_or_else(|| {
             crate::tls::Error::General("a freshness step is a millisecond at least".to_string())
         })

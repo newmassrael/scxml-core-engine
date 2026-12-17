@@ -50,6 +50,11 @@ use sce_rust_host_features::destination::{Destination, DestinationPolicy, Scheme
 use sce_rust_host_features::{
     HttpRequest, HttpResponse, Transport, TransportFailure, HTTP_BODY_MAX_BYTES,
 };
+/// The default provider, for a host that has no reason to choose another.
+#[cfg(feature = "default-provider")]
+pub use sce_rust_tls::default_provider;
+/// The cryptography the transport's TLS runs on, which the host passes.
+pub use sce_rust_tls::CryptoProvider;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -163,12 +168,15 @@ pub struct NetworkTransport {
 }
 
 impl NetworkTransport {
-    /// A transport that reaches what `policy` admits, on `settings`.
+    /// A transport that reaches what `policy` admits, on `settings`, whose TLS runs on `provider`:
+    /// the host's choice (docs/adr/0079, the amendments of 2026-12-18), or `default_provider`.
     pub fn new(
         policy: DestinationPolicy,
         settings: NetworkSettings,
+        provider: Arc<CryptoProvider>,
     ) -> Result<Self, NetworkTransportError> {
-        let tls = client_tls(&settings.extra_authorities).map_err(NetworkTransportError::Tls)?;
+        let tls = client_tls(&settings.extra_authorities, provider)
+            .map_err(NetworkTransportError::Tls)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -435,11 +443,12 @@ async fn tunnel(
     Ok(version.starts_with(b"HTTP/1.") && code.len() == 3 && code.first() == Some(&b'2'))
 }
 
-/// The client's TLS: the cryptography every TLS connection of SCE runs on
-/// ([`sce_rust_tls::provider`]), the platform's verifier with `extra` beside
-/// it, and HTTP/1.1 alone offered.
-fn client_tls(extra: &[Vec<u8>]) -> Result<Arc<ClientConfig>, rustls::Error> {
-    let provider = sce_rust_tls::provider();
+/// The client's TLS, on `provider`: the platform's verifier with `extra`
+/// beside it, and HTTP/1.1 alone offered.
+fn client_tls(
+    extra: &[Vec<u8>],
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<ClientConfig>, rustls::Error> {
     let extra: Vec<CertificateDer<'static>> = extra
         .iter()
         .map(|der| CertificateDer::from(der.clone()))
@@ -470,21 +479,35 @@ mod tests {
     use super::*;
     use rustls::NamedGroup;
 
-    /// Red if the transport's TLS is built on a provider of its own choosing, or if the one
-    /// decided for every connection offers no post-quantum key exchange first.
+    fn names(provider: &CryptoProvider) -> Vec<NamedGroup> {
+        provider
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect()
+    }
+
+    /// The transport's TLS runs on the provider its caller passes: the default offers the
+    /// post-quantum key exchange first, and a provider narrowed to one classical group is the one
+    /// a configuration is built on. Red if the transport builds on a provider of its own choosing.
     #[test]
-    fn the_transport_offers_the_key_exchange_decided_for_every_tls_connection() {
-        let names = |provider: &rustls::crypto::CryptoProvider| -> Vec<NamedGroup> {
-            provider
-                .kx_groups
-                .iter()
-                .map(|group| group.name())
-                .collect()
-        };
-        let config = client_tls(&[]).expect("the platform's verifier");
-        let offered = names(config.crypto_provider());
-        assert_eq!(offered.first(), Some(&NamedGroup::X25519MLKEM768));
-        assert_eq!(offered, names(&sce_rust_tls::provider()));
+    fn the_transport_runs_on_the_provider_its_caller_passes() {
+        let default = sce_rust_tls::default_provider();
+        let config = client_tls(&[], Arc::clone(&default)).expect("the platform's verifier");
+        assert!(Arc::ptr_eq(config.crypto_provider(), &default));
+        assert_eq!(
+            names(config.crypto_provider()).first(),
+            Some(&NamedGroup::X25519MLKEM768)
+        );
+
+        let mut narrowed = CryptoProvider::clone(&default);
+        narrowed
+            .kx_groups
+            .retain(|group| group.name() == NamedGroup::secp256r1);
+        let narrowed = Arc::new(narrowed);
+        let config = client_tls(&[], Arc::clone(&narrowed)).expect("the platform's verifier");
+        assert!(Arc::ptr_eq(config.crypto_provider(), &narrowed));
+        assert_eq!(names(config.crypto_provider()), vec![NamedGroup::secp256r1]);
     }
 
     #[test]
@@ -495,6 +518,7 @@ mod tests {
                 extra_authorities: vec![b"not a certificate".to_vec()],
                 ..NetworkSettings::default()
             },
+            sce_rust_tls::default_provider(),
         );
         assert!(matches!(refused, Err(NetworkTransportError::Tls(_))));
     }

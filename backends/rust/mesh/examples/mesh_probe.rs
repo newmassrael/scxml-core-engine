@@ -37,6 +37,7 @@ use sce_rust_mesh::endpoint::{Endpoint, EngineCall, Environment, MESH_PROCESSOR_
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::outbound::OutboundBuffer;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
+use sce_rust_mesh::tls::{client_config, default_provider, Roots};
 use sce_rust_mesh::wss::{
     accept_authenticated_with, connect, deliver, LinkConfig, LinkEvent, WssTransport,
     DEFAULT_KEEPALIVE,
@@ -326,11 +327,12 @@ async fn device(base: String, name: String, events: usize, tally: Arc<Tally>) {
     let transport = WssTransport::new();
     let mut endpoint = Endpoint::new(router, transport.clone(), Clock::new(&name));
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let tls = client_config(&Roots::Public, default_provider()).expect("a client's TLS");
     let dial = {
         let name = name.clone();
-        tokio::spawn(
-            async move { connect(&base, &name, "hub", transport, tx, DEFAULT_KEEPALIVE).await },
-        )
+        tokio::spawn(async move {
+            connect(&base, &name, "hub", tls, transport, tx, DEFAULT_KEEPALIVE).await
+        })
     };
     while let Some(link) = rx.recv().await {
         let ready = matches!(link, LinkEvent::Ready(_));

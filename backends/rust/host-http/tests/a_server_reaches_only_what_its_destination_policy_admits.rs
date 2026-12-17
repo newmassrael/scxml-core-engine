@@ -154,7 +154,7 @@ fn get(url: String) -> HttpRequest {
 }
 
 fn transport(policy: DestinationPolicy, settings: NetworkSettings) -> NetworkTransport {
-    NetworkTransport::new(policy, settings).expect("a transport")
+    NetworkTransport::new(policy, settings, sce_rust_tls::default_provider()).expect("a transport")
 }
 
 #[test]

@@ -11,32 +11,49 @@ rust-version = "1.85"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The cryptography every TLS connection of SCE's Rust crates runs on, decided in one place: rustls on aws-lc-rs, offering the hybrid post-quantum key exchange X25519MLKEM768 first"
+description = "The cryptography SCE's Rust crates run TLS on by default, decided in one place: rustls on aws-lc-rs, offering the hybrid post-quantum key exchange X25519MLKEM768 first"
 publish = false
 
-# A crate of its own, not a module of the Mesh (docs/adr/0079, the amendment of 2026-12-18): the
+# A crate of its own, not a module of the Mesh (docs/adr/0079, the amendments of 2026-12-18): the
 # Mesh's bindings and the relay's reach it through `sce_rust_mesh::tls`, and a server's HTTP
 # transport (`sce-rust-host-http`) takes it directly, since the Mesh crate would bring that
 # transport the router, the session store's contract and a build of the generator for one function.
-# The provider is chosen in this manifest and in `src/lib.rs` and nowhere else: the crates that
-# configure TLS ask for rustls with no provider feature of their own.
+#
+# The provider is the application's choice. Every constructor of a TLS configuration in these
+# crates takes the one it runs on from its caller, and this crate holds the default an application
+# may pass (`default_provider`), behind the feature `default-provider`. The crates that use it ask
+# for it with `default-features = false` and turn it on through a feature of their own of the same
+# name, on by default, so an application that brings another provider (`ring`, a FIPS build, a
+# platform's) turns it off and compiles no AWS-LC. This manifest is the one that names a provider
+# feature of rustls; the crates that configure TLS ask for rustls with none of their own.
 
 [lib]
 path = "src/lib.rs"
 
+[[test]]
+name = "without_the_default_no_provider_is_compiled_in"
+path = "tests/without_the_default_no_provider_is_compiled_in.rs"
+
+[features]
+default = ["default-provider"]
+# The default provider (`default_provider`): rustls's `aws_lc_rs`, with `prefer-post-quantum`.
+default-provider = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
+
 [dependencies]
-# `aws_lc_rs` is the provider. `prefer-post-quantum` puts X25519MLKEM768 first in what it offers. In
-# 0.23.46 the order decides, since its server takes the first group of the client's list it has: two
-# ends whose lists hold the hybrid group last settle on a classical one. 0.23.49 calls the feature
-# obsolete, always has the hybrid group first, and its server prefers a post-quantum group wherever it
-# stands. The feature goes when the requirement no longer admits a release that reads it. Both are
-# named, since the defaults are off.
+# rustls with no provider of its own; `default-provider` names the one this crate gives.
+#
+# `aws_lc_rs` is the default provider. `prefer-post-quantum` puts X25519MLKEM768 first in what it
+# offers. In 0.23.46 the order decides, since its server takes the first group of the client's list
+# it has: two ends whose lists hold the hybrid group last settle on a classical one. 0.23.49 calls
+# the feature obsolete, always has the hybrid group first, and its server prefers a post-quantum
+# group wherever it stands. The feature goes when the requirement no longer admits a release that
+# reads it. Both are named, since the defaults are off.
 #
 # 0.23.44 is the first release that asks for aws-lc-rs 1.18. From 1.15 that crate takes its C
 # library with bindings that serve every target, so a build needs a C compiler and no CMake, bindgen
 # or Go; from 1.16.2 the C library (`aws-lc-sys` 0.39) holds nothing under the OpenSSL licence, whose
 # advertising clause the AGPL does not admit.
-rustls = { version = "0.23.44", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
+rustls = { version = "0.23.44", default-features = false, features = ["std", "tls12"] }
 
 [lints]
 workspace = true

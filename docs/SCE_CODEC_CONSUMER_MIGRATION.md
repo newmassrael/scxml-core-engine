@@ -8630,3 +8630,45 @@ cryptography is named, and is now the re-export of `sce_rust_tls::provider`, a n
 - **On the wire** a client offers X25519MLKEM768 first and X25519, P-256 and P-384 after it, so an end that does not know
   the hybrid is reached as before. The `ClientHello` is about 1.2 kB longer, past one TCP segment: a middlebox that
   takes it in one segment only is what to look at if a handshake stops where it did not.
+
+## The TLS provider is the application's, and SCE gives the default (ADR 0079, amendment of 2026-12-18)
+
+Landing: the commit that adds this section. It is for a consumer that builds `sce-rust-mesh` with `tls`, `wss` or
+`https`, `sce-rust-relay` with `wss` or `serve`, or `sce-rust-host-http`. Every constructor of a TLS configuration
+takes the `CryptoProvider` it runs on from its caller; none installs a process default or reads one.
+
+- **`tls::provider` is gone.** The default is `sce_rust_tls::default_provider()`, re-exported as
+  `sce_rust_mesh::tls::default_provider`, `sce_rust_relay::tls::default_provider` and
+  `sce_rust_host_http::default_provider`. It is one value for the process (`Arc`), rustls on `aws-lc-rs` offering
+  X25519MLKEM768 first, as before. The type is re-exported as `tls::CryptoProvider` and
+  `sce_rust_host_http::CryptoProvider`.
+- **Each constructor takes the provider as its last argument**:
+
+  | Was | Is |
+  |---|---|
+  | `tls::client_config(&roots)` | `tls::client_config(&roots, provider)` |
+  | `tls::server_config(chain, key)` | `tls::server_config(chain, key, provider)` |
+  | `https::server::server_tls(chain, key, client_authorities)` | `server_tls(chain, key, client_authorities, provider)` |
+  | `HyperTransport::new(settings)` | `HyperTransport::new(settings, provider)` |
+  | `NetworkTransport::new(policy, settings)` | `NetworkTransport::new(policy, settings, provider)` |
+  | `WssLink::new(base, token)` | `WssLink::new(base, token, provider)` |
+  | `WssLink::believing(base, token, &roots)` | `WssLink::believing(base, token, &roots, provider)` |
+
+  A host with no reason to choose passes `default_provider()`.
+- **`sce_rust_mesh::wss::connect` and `connect_authenticated` take the client's configuration**, made once with
+  `tls::client_config(&tls::Roots::Public, provider)`, after `server` (after `token` for the second), where they
+  made one on each dial. Keep it and pass a clone to every dial, so a dial again resumes the session of the last. A
+  `ws://` dial passes it unused. A host may now believe a private authority here too (`Roots::Only`).
+- **The public authorities are read once and shared**; a `Roots::Public` configuration is no longer one shared
+  value, so two calls of `client_config` answer two configurations.
+- **To bring another provider** (`ring`, a FIPS build of AWS-LC, a provider of the platform), take the crates with
+  `default-features = false` and pass yours to each constructor. `sce-rust-mesh`, `sce-rust-relay`,
+  `sce-rust-host-http` and `sce-rust-tls` each have the feature `default-provider`, on by default; with it off no
+  crate of SCE compiles AWS-LC or `ring` into them, and `default_provider` is not there. `sce-rust-trust`,
+  `sce-rust-peer` and `sce-rust-mls` take the Mesh and the relay without it. The Mesh's `https-conformance` kit
+  turns it on, for its own servers and proxies. Turn the default off in every SCE crate the build names: one that
+  keeps it compiles AWS-LC in again. `sce-rust-peer-capi` and `sce-rust-relay-server`, which are programs and the
+  library of the C ABI, run on the default.
+- **The HTTPS binding's secrets and incarnations** (`draw_install_secret`, `draw_epoch`, `Freshness::draw`) are drawn
+  from the operating system's random source (`getrandom`), whatever provider the TLS runs on; they read the
+  provider's `secure_random` before. Their signatures are unchanged.

@@ -323,7 +323,7 @@ impl Target {
         } else {
             None
         };
-        let tls = tls::client_config(roots).map_err(|why| {
+        let tls = tls::client_config(roots, tls::default_provider()).map_err(|why| {
             TargetError::Unusable(format!("the authorities to believe are not usable: {why}"))
         })?;
         wss::upgrade_request(&url, token).map_err(TargetError::Unusable)?;

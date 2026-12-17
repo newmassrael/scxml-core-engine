@@ -26,7 +26,9 @@ publish = false
 # taken out of it as it arrives at the next, so no machine holds one.
 
 [dependencies]
-sce-rust-mesh = { path = "../mesh" }
+# Without the default provider of its TLS, which this crate does not use: the application chooses
+# it (docs/adr/0079, the amendments of 2026-12-18).
+sce-rust-mesh = { path = "../mesh", default-features = false }
 # A person's key zeroes its seed when it is dropped (`zeroize`), as the keys of the epochs are.
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }
 # What keeps the content of a write from the hub: an authenticated cipher with a nonce long
