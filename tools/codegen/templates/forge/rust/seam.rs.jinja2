@@ -51,6 +51,9 @@ pub trait {{ world_trait }} {
 {% for line in item.doc %}
     {{ line }}
 {% endfor %}
+{% for line in item.attrs %}
+    {{ line }}
+{% endfor %}
     {{ item.decl }}
 {% endfor %}
 }
@@ -65,6 +68,9 @@ pub trait {{ operations_trait }}<W: {{ world_trait }}>: Sized {
 
 {% endif %}
 {% for line in item.doc %}
+    {{ line }}
+{% endfor %}
+{% for line in item.attrs %}
     {{ line }}
 {% endfor %}
     {{ item.decl }}
@@ -151,6 +157,9 @@ pub trait {{ calls_trait }}: {{ sealed_module }}::Sealed {
 
 {% endif %}
 {% for line in item.doc %}
+    {{ line }}
+{% endfor %}
+{% for line in item.attrs %}
     {{ line }}
 {% endfor %}
     fn {{ item.ident }}(&mut self{{ item.params }}) -> Result<{{ item.returns }}, {{ fault_type }}>;

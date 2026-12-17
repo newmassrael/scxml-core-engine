@@ -4025,6 +4025,19 @@ the outcome is `verified`; `subject`, `email` and `name` are personal
 values there, as the record marks them. No grammar, diagnostic
 or lane is added: the call is a call of a seam as above.
 
+Amended by: ADR 0239: a value of a schema drafted by a language model is
+the standard seam `sce:std/model/generation.scxml`. A statechart imports
+it and the enumeration `sce:std/model/generation_outcome.scxml` and calls
+`generate` (`provider`, `instruction`, bounded by the named bound
+`model_prompt`, `input`, the text of a value of the input schema, bounded
+by the named bound `model_input`, `input_schema`, `answer_schema`,
+`max_tokens`, not 0, `temperature_milli`, at most 2000, and `within_ms`,
+the milliseconds the document waits, from 1 to 600000). Its
+`done.invoke.<id>` holds `outcome`, `answer` (bounded by the named bound
+`model_answer`, empty unless the outcome is `answered`, and a personal
+value), `provider`, `model`, `model_version`, `input_schema` and
+`sent`. No grammar, diagnostic or lane is added.
+
 An `<invoke>` whose `type` names no processor this platform
 implements is **accepted, not rejected as malformed**: §scxml-6.4.1
 defines the case — the processor "MUST place error.execution in the

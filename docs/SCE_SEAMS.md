@@ -653,6 +653,16 @@ absent (`optional<int64>`, `optional<string[256]>`). "One of the classes asked f
 place of the list, each behind a test of its count (section 2.7). The host gives the world over its flow store,
 its HTTP and signature libraries and its clock; SCE ships none of them.
 
+A value of a schema drafted by a language model is the standard seam `sce:std/model/generation.scxml` (ADR 0239). It
+stands beside the host feature `sce-host-model-generate` rather than in its place: its operation `generate` names the
+provider by the id the host's configuration gives it, sends only the text of a value of the input schema the document
+declares, and answers the record `generation_answered`, an answer the host checked against the answer schema or one
+refusal of `sce:std/model/generation_outcome.scxml`, with the record of the call (the provider, the model and its
+version, the input schema, and whether the input was sent). Its world state says what left: a call that sent anything
+sent the document's input to the provider it named, once, and an `answered` call carries the text the host's check
+found a value of the schema. The answer is a personal value. Under the havoc of this contract a document's rules hold
+whatever the model answers (ADR 0169, D11), which is the point of the seam: the model decides nothing.
+
 ## 4. What is generated
 
 A seam document generates its interface for Rust and for C11, the languages of the checkers that prove its bodies

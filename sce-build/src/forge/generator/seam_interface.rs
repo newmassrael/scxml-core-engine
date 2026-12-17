@@ -1481,6 +1481,7 @@ fn caller_items(
                 },
                 names.fault_type()
             )]]),
+            "attrs": rust_fn_attrs(op.params.len() + 1),
             "ident": snake(&op.name),
             "operation": format!("{:?}", op.name),
             "params": spelled,
@@ -1504,7 +1505,31 @@ fn caller_items(
 
 /// An item of a trait: its documentation lines and its declaration.
 fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
-    serde_json::json!({ "doc": doc, "decl": decl })
+    serde_json::json!({ "doc": doc, "attrs": Vec::<String>::new(), "decl": decl })
+}
+
+/// Clippy's `too_many_arguments` threshold: it lints a function of more
+/// inputs than this, the receiver counted.
+const CLIPPY_ARGUMENT_THRESHOLD: usize = 7;
+
+/// The attributes of a Rust function of the unit that takes `arity` inputs,
+/// the receiver counted. Each parameter is one the document declares, spelled
+/// as the document spells it, so a signature past clippy's threshold is the
+/// document's and the lint is allowed on it, as on every generated function
+/// past it.
+fn rust_fn_attrs(arity: usize) -> Vec<String> {
+    if arity > CLIPPY_ARGUMENT_THRESHOLD {
+        vec!["#[allow(clippy::too_many_arguments)]".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A function of a Rust trait of the unit: its documentation lines, the
+/// attributes of a function of `arity` inputs ([`rust_fn_attrs`]) and its
+/// declaration.
+fn rust_fn_item(doc: Vec<String>, arity: usize, decl: String) -> serde_json::Value {
+    serde_json::json!({ "doc": doc, "attrs": rust_fn_attrs(arity), "decl": decl })
 }
 
 /// The Rust unit of a seam document (docs/adr/0170, D2, the Rust row): the
@@ -1605,7 +1630,7 @@ pub(super) fn render_seam_rust(
             .as_ref()
             .map(|ty| format!(" -> {}", names.slot(&l, ty)))
             .unwrap_or_default();
-        world_items.push(item(
+        world_items.push(rust_fn_item(
             rust_doc(&contract_paragraphs(
                 world_call_head(call),
                 &call.requires,
@@ -1613,6 +1638,7 @@ pub(super) fn render_seam_rust(
                 &[],
                 None,
             )),
+            call.params.len() + 1,
             format!("fn {ident}(&mut self{spelled}){returns};"),
         ));
     }
@@ -1677,7 +1703,7 @@ pub(super) fn render_seam_rust(
                  is [`{state_type}::initial`], or the declared failure the world refused it with."
             )
         };
-        operation_items.push(item(
+        operation_items.push(rust_fn_item(
             rust_doc(&contract_paragraphs(
                 what,
                 &init.requires,
@@ -1685,6 +1711,7 @@ pub(super) fn render_seam_rust(
                 &init.fails,
                 None,
             )),
+            init.params.len() + 1,
             format!("fn init(world: &mut W{spelled}) -> Result<Self, {outcome}>;"),
         ));
     }
@@ -1701,7 +1728,7 @@ pub(super) fn render_seam_rust(
             .as_ref()
             .map(|ty| format!(" -> {}", names.slot(&l, ty)))
             .unwrap_or_default();
-        operation_items.push(item(
+        operation_items.push(rust_fn_item(
             rust_doc(&contract_paragraphs(
                 format!("The operation `{}`.", op.name),
                 &op.requires,
@@ -1709,6 +1736,7 @@ pub(super) fn render_seam_rust(
                 &op.fails,
                 op.returns_within_us,
             )),
+            op.params.len() + 2,
             format!("fn {ident}(&mut self, world: &mut W{spelled}){returns};"),
         ));
     }

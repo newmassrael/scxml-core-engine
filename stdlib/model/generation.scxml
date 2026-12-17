@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/model/generation.scxml - a value of a schema drafted by a language
+  model (docs/adr/0239). The model decides nothing: what a statechart does
+  with an answer is the statechart's, and the answer is a value of the schema
+  the document named, checked by the host before the machine reads it, or one
+  refusal of sce:std/model/generation_outcome.scxml.
+
+  The operation generate is given the provider by the id the host's
+  configuration names it by (an external service or a model run in-house,
+  whose credential is a handle of the host's, docs/adr/0150, D5), the
+  instruction, the input, the ids of the input's schema and of the answer's,
+  the most tokens the answer may take, the sampling temperature in
+  thousandths, and the most milliseconds the document waits, from one to ten
+  minutes: each is the document's rule, and none has a default. The input is
+  the text of a value of the input schema, and its fields are the fields that
+  leave the host: the document chooses them, by their marks, when it declares
+  that schema, and every value of the deployment it sends travels in them.
+  It answers the record sce:std/model/generation_answered.scxml.
+
+  Below the seam is the world: the host's configuration of its providers,
+  each one's credential, its table of schemas, and the provider it speaks to,
+  over HTTP as docs/adr/0150 bounds an exchange. The world call admit says
+  whether the call may be sent, and judges what the host judges before
+  anything leaves; send hands the input to the provider and answers what the
+  provider did; model and model_version name what answered; answer is the
+  provider's text; and check says whether a text is a value of a schema the
+  host holds. A contract never reads a credential, a key or the provider's
+  own request.
+
+  What the seam promises is stated over the world state, history variables
+  (Abadi and Lamport, 1991) no deployment keeps: whether a call was admitted
+  and not yet sent, how many inputs were ever sent, the provider and the
+  input sent last, whether an answer awaits its check, and the text and the
+  schema checked last with what the check said. The promises:
+
+  - an answer is a value of the answer schema or nothing: `answered` carries
+    the text the host checked against the schema the document named, and
+    every refusal carries no answer;
+  - what left is what the document gave: a call that sent anything sent the
+    document's input to the provider it named, once, and a refusal of the
+    host's own sent nothing;
+  - the record of the call names the provider, the input's schema and, once
+    the input was sent, the model that was asked;
+  - an argument named by no name, a zero count of tokens, a temperature above
+    2000 thousandths or a wait outside one millisecond to ten minutes is
+    `invalid_argument`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="generation">
+  <sce:import kind="enum" src="sce:std/model/generation_outcome.scxml" as="generation_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/model/generation_answered.scxml" as="generation_answered"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="admitted" type="bool" initial="false"/>
+      <sce:field name="sends" type="uint64" initial="0"/>
+      <sce:field name="sent_provider" type="string[64]" initial=""/>
+      <sce:field name="sent_input" type="string[model_input=16384]" initial=""/>
+      <sce:field name="pending" type="bool" initial="false"/>
+      <sce:field name="checked" type="string[model_answer=4096]" initial=""/>
+      <sce:field name="checked_schema" type="string[128]" initial=""/>
+      <sce:field name="conformed" type="bool" initial="false"/>
+    </sce:world-state>
+    <sce:call name="admit" result="enum:generation_outcome">
+      <sce:param name="provider" type="string[64]"/>
+      <sce:param name="instruction" type="string[model_prompt=8192]"/>
+      <sce:param name="input" type="string[model_input=16384]"/>
+      <sce:param name="input_schema" type="string[128]"/>
+      <sce:param name="answer_schema" type="string[128]"/>
+      <sce:param name="max_tokens" type="uint32"/>
+      <sce:param name="temperature_milli" type="uint16"/>
+      <sce:param name="within_ms" type="uint32"/>
+      <sce:modifies field="admitted"/>
+      <sce:ensure cond="admitted === (result === generation_outcome.answered)"/>
+      <sce:ensure cond="result === generation_outcome.invalid_argument || result === generation_outcome.unknown_provider || result === generation_outcome.busy || result === generation_outcome.too_large || result === generation_outcome.answered"/>
+      <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(instruction) !== 0 &amp;&amp; len(input) !== 0 &amp;&amp; len(input_schema) !== 0 &amp;&amp; len(answer_schema) !== 0 &amp;&amp; max_tokens !== 0 &amp;&amp; temperature_milli &lt;= 2000 &amp;&amp; within_ms &gt;= 1 &amp;&amp; within_ms &lt;= 600000) || result === generation_outcome.invalid_argument"/>
+    </sce:call>
+    <sce:call name="send" result="enum:generation_outcome">
+      <sce:param name="provider" type="string[64]"/>
+      <sce:param name="instruction" type="string[model_prompt=8192]"/>
+      <sce:param name="input" type="string[model_input=16384]"/>
+      <sce:param name="input_schema" type="string[128]"/>
+      <sce:param name="answer_schema" type="string[128]"/>
+      <sce:param name="max_tokens" type="uint32"/>
+      <sce:param name="temperature_milli" type="uint16"/>
+      <sce:param name="within_ms" type="uint32"/>
+      <sce:require cond="admitted"/>
+      <sce:modifies field="admitted"/>
+      <sce:modifies field="sends"/>
+      <sce:modifies field="sent_provider"/>
+      <sce:modifies field="sent_input"/>
+      <sce:modifies field="pending"/>
+      <sce:ensure cond="!admitted &amp;&amp; pending === (result === generation_outcome.answered)"/>
+      <sce:ensure cond="sends === old(sends) + 1 &amp;&amp; sent_provider === provider &amp;&amp; sent_input === input"/>
+      <sce:ensure cond="result === generation_outcome.busy || result === generation_outcome.too_large || result === generation_outcome.timed_out || result === generation_outcome.provider_unreachable || result === generation_outcome.provider_refused || result === generation_outcome.answered"/>
+    </sce:call>
+    <sce:call name="model" result="string[128]">
+      <sce:require cond="sends !== 0"/>
+      <sce:ensure cond="len(result) !== 0"/>
+    </sce:call>
+    <sce:call name="model_version" result="string[64]">
+      <sce:require cond="sends !== 0"/>
+    </sce:call>
+    <sce:call name="answer" result="string[model_answer=4096]">
+      <sce:require cond="pending"/>
+    </sce:call>
+    <sce:call name="check" result="bool">
+      <sce:param name="schema" type="string[128]"/>
+      <sce:param name="candidate" type="string[model_answer=4096]"/>
+      <sce:require cond="pending"/>
+      <sce:modifies field="pending"/>
+      <sce:modifies field="checked"/>
+      <sce:modifies field="checked_schema"/>
+      <sce:modifies field="conformed"/>
+      <sce:ensure cond="!pending &amp;&amp; checked === candidate &amp;&amp; checked_schema === schema &amp;&amp; conformed === result"/>
+      <sce:ensure cond="!result || len(candidate) !== 0"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="generate" result="record:generation_answered">
+    <sce:param name="provider" type="string[64]"/>
+    <sce:param name="instruction" type="string[model_prompt=8192]"/>
+    <sce:param name="input" type="string[model_input=16384]"/>
+    <sce:param name="input_schema" type="string[128]"/>
+    <sce:param name="answer_schema" type="string[128]"/>
+    <sce:param name="max_tokens" type="uint32"/>
+    <sce:param name="temperature_milli" type="uint16"/>
+    <sce:param name="within_ms" type="uint32"/>
+    <sce:modifies field="world.admitted"/>
+    <sce:modifies field="world.sends"/>
+    <sce:modifies field="world.sent_provider"/>
+    <sce:modifies field="world.sent_input"/>
+    <sce:modifies field="world.pending"/>
+    <sce:modifies field="world.checked"/>
+    <sce:modifies field="world.checked_schema"/>
+    <sce:modifies field="world.conformed"/>
+    <sce:ensure cond="result.outcome === generation_outcome.answered ? len(result.answer) !== 0 : len(result.answer) === 0"/>
+    <sce:ensure cond="result.provider === provider &amp;&amp; result.input_schema === input_schema"/>
+    <sce:ensure cond="result.sent ? len(result.model) !== 0 : len(result.model) === 0 &amp;&amp; len(result.model_version) === 0"/>
+    <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(instruction) !== 0 &amp;&amp; len(input) !== 0 &amp;&amp; len(input_schema) !== 0 &amp;&amp; len(answer_schema) !== 0 &amp;&amp; max_tokens !== 0 &amp;&amp; temperature_milli &lt;= 2000 &amp;&amp; within_ms &gt;= 1 &amp;&amp; within_ms &lt;= 600000) || result.outcome === generation_outcome.invalid_argument"/>
+    <sce:ensure cond="!(result.outcome === generation_outcome.invalid_argument || result.outcome === generation_outcome.unknown_provider) || !result.sent"/>
+    <sce:ensure cond="!(result.outcome === generation_outcome.answered || result.outcome === generation_outcome.schema_not_met || result.outcome === generation_outcome.timed_out || result.outcome === generation_outcome.provider_unreachable || result.outcome === generation_outcome.provider_refused) || result.sent"/>
+    <sce:ensure cond="result.sent ? world.sends === old(world.sends) + 1 &amp;&amp; world.sent_provider === provider &amp;&amp; world.sent_input === input : world.sends === old(world.sends) &amp;&amp; world.sent_provider === old(world.sent_provider) &amp;&amp; world.sent_input === old(world.sent_input)"/>
+    <sce:ensure cond="result.outcome !== generation_outcome.answered || (world.conformed &amp;&amp; world.checked === result.answer &amp;&amp; world.checked_schema === answer_schema)"/>
+    <sce:ensure cond="!world.pending &amp;&amp; !world.admitted"/>
+  </sce:operation>
+</scxml>

@@ -5913,6 +5913,36 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
 - **SAML 2.0** is a later step under the same two operations, the same records and the same enumerations (ADR 0212,
   order step 4): a statechart written against this section does not change when an account's provider does.
 
+## A value a model drafts is a call of the standard seam `generation` (ADR 0239)
+
+Landing: the commits that add this section. Nothing a consumer compiles today changes: the seam, its record and its
+enumeration are new documents of `sce:std/model`, the host feature `sce-host-model-generate` keeps its form, and no
+diagnostic code is added. A statechart that drafts with a model moves to the seam where it needs what the feature does
+not give: a provider named by id, a record of what left, or a contract the judge replaces by its havoc.
+
+- **The imports.** `<sce:import kind="seam" src="sce:std/model/generation.scxml" as="generation"/>` and the
+  enumeration `sce:std/model/generation_outcome.scxml` under any alias.
+- **The call.** `<invoke type="sce:seam" id="draft" sce:operation="generation.generate">` with the `<param>`s
+  `provider` (the id the host's configuration names the provider by), `instruction` (the document's own text,
+  which holds none of the deployment's data), `input` (the text of a value of the input schema), `input_schema`
+  and `answer_schema` (the ids of the two schemas), `max_tokens`, `temperature_milli` and `within_ms` (how long
+  the document waits: its rule, with no default). Where the invoke of the feature named its answer schema with
+  `sce:answer`, the call names its id in `answer_schema`.
+- **What leaves** is the input and nothing else: choose its fields by declaring the input schema with them and their
+  marks. The host refuses an input that is no value of that schema, and an input schema with a field marked secret,
+  as `invalid_argument`, and records the names of the fields of every input it sent.
+- **The completion.** `done.invoke.draft` carries `_event.data.outcome`, and on `answered` `_event.data.answer`, a
+  text the host found a value of the answer schema; read it into a record with `<sce:lift>` as before, and keep the
+  lift's refusal as the document's own. `provider`, `model`, `model_version`, `input_schema` and `sent` are the
+  record of the call. A statechart that matches over the outcome matches all nine variants; the first, and the value
+  zero, is `invalid_argument`.
+- **The host.** `sce-rust-host-features` holds the providers' configuration, the checkers of the schemas by id and
+  the call log behind the world calls of the seam; a deployment registers a checker for each schema it names until
+  the build writes them (ADR 0239, order step 6), and a provider's protocol adapter is the host's, never the
+  application's.
+- **Lanes.** As every statechart that imports a seam, one that calls `generation` is generated for Rust, for C11 and
+  for C++ over a C11 body, and the interface of the seam for Rust and C11.
+
 ## A byte string's run may be one its sender walks: `RunWalk` and `FrameRun::walked` (ADR 0204)
 
 Landing: the commits that add this section. No byte any codec writes or reads changes, and no golden moves. A consumer

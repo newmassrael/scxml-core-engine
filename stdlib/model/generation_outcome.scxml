@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/model/generation_outcome.scxml - what became of a generation by a
+  language model (docs/adr/0239), the outcome of the record the operation
+  generate of the seam sce:std/model/generation.scxml answers and the result
+  of the world calls that admit, send and judge it:
+
+  - `invalid_argument`: the host took nothing from the call. The provider,
+    the instruction, the input or a schema is named by no name, the input is
+    no value of the input schema, a schema is none the host holds,
+    `max_tokens` is zero, the temperature is above 2000 thousandths, or the
+    time the document waits is no millisecond or more than ten minutes;
+  - `unknown_provider`: the host's configuration holds no provider of that
+    id;
+  - `busy`: the host or the provider serves as many generations as it may;
+  - `too_large`: the input is more than the provider takes, or the answer is
+    more than the record holds;
+  - `timed_out`: no answer came within the time the document gave;
+  - `provider_unreachable`: the provider could not be reached, or failed of
+    itself;
+  - `provider_refused`: the provider was reached and declined the request,
+    or refused the credential the host presented for it;
+  - `schema_not_met`: the provider answered, and its answer is no value of
+    the answer schema;
+  - `answered`: the answer is a value of the answer schema, checked by the
+    host before the machine reads it.
+
+  The first variant, and the value zero, is a refusal: a holder nobody
+  filled reads as no answer.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="generation_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="invalid_argument" value="0"/>
+      <sce:variant name="unknown_provider" value="1"/>
+      <sce:variant name="busy" value="2"/>
+      <sce:variant name="too_large" value="3"/>
+      <sce:variant name="timed_out" value="4"/>
+      <sce:variant name="provider_unreachable" value="5"/>
+      <sce:variant name="provider_refused" value="6"/>
+      <sce:variant name="schema_not_met" value="7"/>
+      <sce:variant name="answered" value="8"/>
+    </data>
+  </datamodel>
+</scxml>

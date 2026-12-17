@@ -210,7 +210,10 @@ Failure code: `unavailable`, for both.
   offset. `utc_offset_s` is seconds east of UTC in force at the instant the host
   answered, and for no other instant: a statechart that must convert another
   instant asks the host for its transition table and calls
-  `sce:std/time/utc_offset_at` and `utc_from_local`.
+  `sce:std/time/utc_offset_at` and `utc_from_local`, and the ISO 8601 week
+  an instant falls in on that zone's clock, with the instants it begins and
+  ends at, is `sce:std/time/iso_week_span_at` of the same table
+  (docs/adr/0239, D11).
 - Both operations are idempotent and change nothing.
 
 Left to the host: where the time comes from, its resolution (a host may round both
@@ -480,6 +483,13 @@ not an id of the machine's table of answer schemas.
 Left to the host: the provider (on the device or remote), its model, its
 decoding engine, its own timeouts, and whether a cancelled generation stops at
 once. Not provided here: any binding to a real provider.
+
+A statechart that needs a provider named by id, a record of what left the
+deployment, or a contract the judge reads calls the standard seam
+`sce:std/model/generation.scxml` in place of this feature (docs/adr/0239): its
+host sends only the text of a value of the input schema the document declares,
+checks the answer against the answer schema before the machine reads it, and
+records which fields left with each call.
 
 ## 7. What the build does
 

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/model/generation_answered.scxml - the record the operation generate
+  of the seam sce:std/model/generation.scxml answers (docs/adr/0239): what
+  became of the generation (sce:std/model/generation_outcome.scxml), the
+  answer, and the record of the call, which says what left the host and for
+  whom.
+
+  - `answer`: the text of a value of the answer schema, which the host
+    checked against it; empty unless the outcome is `answered`. It is a
+    model's text about the input, so it is marked personal: a log writes it
+    as its keyed digest.
+  - `provider`: the id of the provider the call named.
+  - `model` and `model_version`: the model the host asked of that provider
+    and the version the provider answered with, or the one its configuration
+    names; empty when nothing was sent.
+  - `input_schema`: the id of the schema the input is a value of, whose
+    fields are the fields that left when `sent` is true.
+  - `sent`: whether the host handed the input to the provider. A refusal of
+    the host's own (`invalid_argument`, `unknown_provider`, and `busy` or
+    `too_large` judged before sending) sent nothing; every other outcome
+    sent it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="generation_answered"
+       sce:event-name="model.generation-answered">
+  <sce:import kind="enum" src="sce:std/model/generation_outcome.scxml" as="generation_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:generation_outcome" sce:direction="in"/>
+    <data id="answer" sce:type="string[model_answer=4096]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="provider" sce:type="string[64]" sce:direction="in"/>
+    <data id="model" sce:type="string[128]" sce:direction="in"/>
+    <data id="model_version" sce:type="string[64]" sce:direction="in"/>
+    <data id="input_schema" sce:type="string[128]" sce:direction="in"/>
+    <data id="sent" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>
