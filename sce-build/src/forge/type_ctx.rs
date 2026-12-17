@@ -3014,6 +3014,12 @@ fn static_statechart<'a>(
     // (docs/adr/0113, D2). A lane that holds no origin refuses a document that
     // reads it, by its name.
     ctx.insert_var("_event.origin", InferredType::Str);
+    // Its `invokeid` is the id of the request the event is (SCE_MESH.md section
+    // 10.7), the RFC 4122 text of a wire id, or the id of the invocation it came
+    // from: a string, which a document keeps to name later the request it
+    // answers (`<send sce:answers>`, docs/adr/0240). A lane that holds no
+    // invokeid refuses a document that reads it, by its name.
+    ctx.insert_var("_event.invokeid", InferredType::Str);
     close_the_scope(&mut ctx);
     ctx
 }

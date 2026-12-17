@@ -960,12 +960,13 @@ pub(crate) fn owning_state(node: &roxmltree::Node) -> String {
     }
 }
 
-/// The member of `_event` an expression reads other than `data` and `origin`, when it reads
-/// one: `name` of `_event.name === 'x'`, outside the string literals the expression holds.
+/// The member of `_event` an expression reads other than `data`, `origin` and `invokeid`,
+/// when it reads one: `name` of `_event.name === 'x'`, outside the string literals the
+/// expression holds.
 fn event_metadata_member(expression: &str) -> Option<String> {
     /// The members of `_event` a machine of this data model holds: the payload, and the
-    /// origin of the event it processes.
-    const EVENT_MEMBERS_READ: [&str; 2] = ["data", "origin"];
+    /// origin and the invokeid of the event it processes.
+    const EVENT_MEMBERS_READ: [&str; 3] = ["data", "origin", "invokeid"];
     let bytes = expression.as_bytes();
     let mut quote: Option<u8> = None;
     let mut at = 0;
@@ -1300,24 +1301,25 @@ fn enforce_static_datamodel(
             continue;
         }
 
-        // An expression of this data model reads the payload of an event and its origin
-        // (docs/adr/0113, D2, amended; docs/adr/0214, the amendment of 2026-12-09, S15), and
-        // no other member of `_event`: the generated machine has no `_event` of its own to
-        // read the rest of the metadata (the name, the type…) from, so an expression that
-        // names one would be written into the code as it stands, and refused only by the
-        // compiler of the generated language, or not at all. The origin is the one the
-        // machine holds while it processes the event; a lane whose machine holds none refuses
-        // a document that reads it, by its name, where it lowers it
-        // (`crate::forge::static_lowering::refuse_event_origin`).
+        // An expression of this data model reads the payload of an event, its origin
+        // (docs/adr/0113, D2, amended; docs/adr/0214, the amendment of 2026-12-09, S15) and
+        // its invokeid (docs/adr/0240, D2), and no other member of `_event`: the generated
+        // machine has no `_event` of its own to read the rest of the metadata (the name, the
+        // type…) from, so an expression that names one would be written into the code as it
+        // stands, and refused only by the compiler of the generated language, or not at all.
+        // The origin and the invokeid are the ones the machine holds while it processes the
+        // event; a lane whose machine holds none refuses a document that reads one, by its
+        // name, where it lowers it (`crate::forge::static_lowering::refuse_event_origin` and
+        // `refuse_event_invokeid`).
         for attribute in ["cond", "expr"] {
             if let Some(written) = attribute_as_written(&node, attribute) {
                 if let Some(member) = event_metadata_member(written) {
                     return Err(refused(
                         format!("{attribute}=\"{written}\""),
                         "a machine of this data model reads the payload of an event \
-                         (`_event.data.<field>`) and its origin (`_event.origin`), and no other \
-                         member of `_event`: the rest of the metadata of an event is not \
-                         lowered, so it has nothing to read it from",
+                         (`_event.data.<field>`), its origin (`_event.origin`) and its invokeid \
+                         (`_event.invokeid`), and no other member of `_event`: the rest of the \
+                         metadata of an event is not lowered, so it has nothing to read it from",
                         &node,
                         Some(format!("_event.{member}")),
                     ));

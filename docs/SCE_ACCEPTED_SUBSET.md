@@ -2711,7 +2711,12 @@ script engine and no `_event` of its own: it reads the payload of an event,
 `_event.data.<field>`, and the origin of the event it processes, `_event.origin`, a text
 compared and stored as any text is (docs/adr/0113, D2, amended; docs/adr/0214, the
 amendment of 2026-12-09, S15), which the Rust machine holds and every other backend
-refuses by its name (`generate/unsupported-feature`). It reads no other member, so a
+refuses by its name (`generate/unsupported-feature`). It reads the invokeid of the event,
+`_event.invokeid`, the same way (docs/adr/0240, D2): a text, the RFC 4122 text of a
+request's wire id (36 bytes, so a `string` of `sce:capacity="36"` holds any a request
+carries) or the id of the invocation the event came from, empty for an event that carries
+none; the Rust machine holds it and every other backend, the Interpreter's lowering and the
+formal model refuse it by its name. It reads no other member, so a
 `cond` or an `expr` that names one (`_event.name`, `_event.origintype`, …) is refused
 where it is written (`scxml/static-datamodel-rule`), as it was not until 2026-10-17, when
 `check` accepted it and `generate` wrote it into the code of every language as it stood,

@@ -6794,6 +6794,18 @@ impl ContentBlockMut<'_> {
     }
 }
 
+/// Whether the text `written` reads the dotted `path`: the path, followed by no
+/// character a name goes on with, so `_event.origintype` is no read of
+/// `_event.origin`.
+pub fn reads_path_in(written: &str, path: &str) -> bool {
+    written.match_indices(path).any(|(at, _)| {
+        !written[at + path.len()..]
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_alphanumeric() || next == '_')
+    })
+}
+
 /// [`SCXMLModel::content_blocks`] over the two maps it reads, for a pass that
 /// holds other fields of the model while it walks.
 pub fn content_blocks<'a>(
@@ -7381,6 +7393,54 @@ impl SCXMLModel {
     /// [`Self::content_blocks`], for a pass that rewrites what it finds.
     pub fn content_blocks_mut(&mut self) -> Vec<ContentBlockMut<'_>> {
         content_blocks_mut(&mut self.states, &mut self.history_states)
+    }
+
+    /// Whether an expression of this document reads the dotted `path`, such as
+    /// `_event.origin` ([`reads_path_in`]): a condition of a transition, of an
+    /// `<if>` or of an `<elseif>`, or an expression or a location of a
+    /// statement. The one walk a pass asks which
+    /// member of `_event` a document reads by, so a lane that holds none of it
+    /// refuses exactly the document that reads it.
+    pub fn reads_path(&self, path: &str) -> bool {
+        let conditions = self
+            .states
+            .values()
+            .flat_map(|state| &state.transitions)
+            .any(|transition| reads_path_in(&transition.cond, path));
+        if conditions {
+            return true;
+        }
+        let mut found = false;
+        for block in self.content_blocks() {
+            for action in block.actions() {
+                action.walk(&mut |a| {
+                    let params = a
+                        .params
+                        .iter()
+                        .flat_map(|param| [param.expr.as_str(), param.location.as_str()]);
+                    let written = [
+                        a.expr.as_str(),
+                        a.location.as_str(),
+                        a.target.as_str(),
+                        a.targetexpr.as_str(),
+                        a.cond.as_str(),
+                        a.content.as_str(),
+                        a.contentexpr.as_str(),
+                        a.eventexpr.as_str(),
+                        a.namelist.as_str(),
+                        a.typeexpr.as_str(),
+                        a.idlocation.as_str(),
+                    ];
+                    found |= written
+                        .into_iter()
+                        .chain(params)
+                        .any(|text| reads_path_in(text, path))
+                        || a.branch_conditions()
+                            .any(|branch| reads_path_in(&branch.cond, path));
+                });
+            }
+        }
+        found
     }
 
     /// Every `<send>` written in the document, each with the state whose

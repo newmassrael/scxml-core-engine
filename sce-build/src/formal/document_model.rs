@@ -3854,54 +3854,17 @@ fn session_ids(model: &SCXMLModel) -> BTreeSet<String> {
 /// `<if>` or of an `<elseif>`, or an expression or a location of a
 /// statement. `_event.origintype` is no read of it.
 fn reads_event_origin(model: &SCXMLModel) -> bool {
-    let conditions = model
-        .states
-        .values()
-        .flat_map(|state| &state.transitions)
-        .any(|transition| reads_origin_in(&transition.cond));
-    if conditions {
-        return true;
-    }
-    let mut found = false;
-    for block in model.content_blocks() {
-        for action in block.actions() {
-            action.walk(&mut |a| {
-                let params = a
-                    .params
-                    .iter()
-                    .flat_map(|param| [param.expr.as_str(), param.location.as_str()]);
-                let written = [
-                    a.expr.as_str(),
-                    a.location.as_str(),
-                    a.target.as_str(),
-                    a.targetexpr.as_str(),
-                    a.cond.as_str(),
-                    a.content.as_str(),
-                    a.contentexpr.as_str(),
-                    a.eventexpr.as_str(),
-                    a.namelist.as_str(),
-                    a.typeexpr.as_str(),
-                    a.idlocation.as_str(),
-                ];
-                found |= written.into_iter().chain(params).any(reads_origin_in)
-                    || a.branch_conditions()
-                        .any(|branch| reads_origin_in(&branch.cond));
-            });
-        }
-    }
-    found
+    model.reads_path(EVENT_ORIGIN_PATH)
 }
+
+/// The path of the origin of the event being processed.
+const EVENT_ORIGIN_PATH: &str = "_event.origin";
 
 /// Whether the text `written` reads `_event.origin`: the path, followed by
 /// no character a name goes on with.
+#[cfg(test)]
 fn reads_origin_in(written: &str) -> bool {
-    const PATH: &str = "_event.origin";
-    written.match_indices(PATH).any(|(at, _)| {
-        !written[at + PATH.len()..]
-            .chars()
-            .next()
-            .is_some_and(|next| next.is_alphanumeric() || next == '_')
-    })
+    crate::model::reads_path_in(written, EVENT_ORIGIN_PATH)
 }
 
 /// The id of a session no target of a document names, among the non-empty

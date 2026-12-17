@@ -3601,6 +3601,14 @@ pub trait StaticTarget {
     fn event_origin(&self) -> Option<&'static str> {
         None
     }
+    /// What `_event.invokeid` reads on this target: the invokeid of the event being processed
+    /// (SCE_MESH.md section 10.7), as the target's text, empty for an event that carries none;
+    /// or `None` for a target whose machine holds no invokeid, which refuses a document that
+    /// reads it by its name ([`refuse_event_invokeid`]). What a document keeps to name later
+    /// the request it answers (`<send sce:answers>`, docs/adr/0240, D2).
+    fn event_invokeid(&self) -> Option<&'static str> {
+        None
+    }
     /// What `_x.principal` and `_x.quoted` read on this target (docs/adr/0116, D3 and D4):
     /// the machine's places that hold the person the event being processed was said for and
     /// the person a machine quoted with it, each an optional record of the declared schema; or
@@ -8092,6 +8100,12 @@ impl StaticTarget for RustTarget {
     // `populate_event_metadata`); empty for an event no processor stamped.
     fn event_origin(&self) -> Option<&'static str> {
         Some("self.pending_event_origin.as_ref().map_or(\"\", |origin| origin.address.as_str())")
+    }
+    // The invokeid the delivering processor wrote, which the machine holds while it
+    // processes the event (`pending_event_invokeid`, filled by
+    // `populate_event_metadata`); empty for an event that carries none.
+    fn event_invokeid(&self) -> Option<&'static str> {
+        Some("self.pending_event_invokeid.as_str()")
     }
     // The person the delivering edge told the event with (`StatePolicy::Principal`, beside
     // the event and no field of `_event`), which the machine holds while it processes it, and
@@ -12875,6 +12889,7 @@ pub fn lower(
         return Ok(StaticLowering::default());
     };
     refuse_event_origin(model, target)?;
+    refuse_event_invokeid(model, target)?;
     refuse_principal(model, target)?;
     // docs/adr/0206, D7: a machine with an open value is opened by a
     // constructor that takes the value and, with no heap, the storage the
@@ -32938,6 +32953,9 @@ fn renames<'a>(
     if let Some(origin) = target.event_origin() {
         map.insert("_event.origin", origin);
     }
+    if let Some(invokeid) = target.event_invokeid() {
+        map.insert(EVENT_INVOKEID, invokeid);
+    }
     if let Some((principal, quoted)) = target.event_principal() {
         map.insert(crate::forge::principal::PRINCIPAL, principal);
         map.insert(crate::forge::principal::QUOTED, quoted);
@@ -32982,6 +33000,34 @@ pub(crate) fn refuse_event_origin(
         "`_event.origin` in '{}' has no {} lowering under `datamodel=\"sce-static\"`: its \
          machine holds no origin of the event it processes; generate it with `--lang rust`, or \
          under a script data model",
+        model.name,
+        target.name()
+    )))
+}
+
+/// The path a `sce-static` expression reads the invokeid of the event being processed by.
+pub(crate) const EVENT_INVOKEID: &str = "_event.invokeid";
+
+/// Refuse, on a target whose machine holds no invokeid ([`StaticTarget::event_invokeid`]), a
+/// `sce-static` document that reads `_event.invokeid`, as [`refuse_event_origin`] refuses one
+/// that reads the origin.
+pub(crate) fn refuse_event_invokeid(
+    model: &SCXMLModel,
+    target: &dyn StaticTarget,
+) -> Result<(), GenerateError> {
+    // Read from the document, not from `needs_event_invokeid`: a machine with a
+    // host-served send keeps the invokeid to carry it out
+    // (`record_host_sends_read_invokeid`) whether or not the document reads it.
+    if model.datamodel != crate::model::Datamodel::SceStatic
+        || target.event_invokeid().is_some()
+        || !model.reads_path(EVENT_INVOKEID)
+    {
+        return Ok(());
+    }
+    Err(GenerateError::unsupported(format!(
+        "`_event.invokeid` in '{}' has no {} lowering under `datamodel=\"sce-static\"`: its \
+         machine holds no invokeid of the event it processes; generate it with `--lang rust`, \
+         or under a script data model",
         model.name,
         target.name()
     )))

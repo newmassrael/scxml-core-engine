@@ -41,9 +41,9 @@ PY
 # thing a document with no host behind it cannot afford.
 mutation_case "the scope is left open" <<'PY'
 edit("sce-build/src/forge/type_ctx.rs",
-     """    ctx.insert_var("_event.origin", InferredType::Str);
+     """    ctx.insert_var("_event.invokeid", InferredType::Str);
     close_the_scope(&mut ctx);""",
-     """    ctx.insert_var("_event.origin", InferredType::Str);""")
+     """    ctx.insert_var("_event.invokeid", InferredType::Str);""")
 PY
 
 # A computed type is chosen among the processors the document declares

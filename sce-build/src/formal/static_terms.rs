@@ -1507,6 +1507,15 @@ fn member(
                 Err(Untranslated::Instant)
             };
         }
+        // docs/adr/0240, D2: the invokeid a document reads is the id of the
+        // request the event is, which no event of the model carries: a model
+        // of the document is refused by it, by its name.
+        if path == crate::forge::static_lowering::EVENT_INVOKEID {
+            return Err(why(format!(
+                "`{path}` reads the invokeid of an event, which the events of the model carry \
+                 none of"
+            )));
+        }
         if path == EVENT_ORIGIN {
             return match reading.origin {
                 Some(read) => Ok(Computation::Origin(read.to_string())),
@@ -2738,6 +2747,28 @@ mod tests {
             Err(why(
                 "`_event.origin` reads the origin of an event, which the events of the model \
                  carry none of"
+            ))
+        );
+    }
+
+    /// docs/adr/0240, D2: `_event.invokeid` is read by no model, which names it
+    /// where a document reads it. Turns red if the path is read as anything
+    /// else, or taken.
+    #[test]
+    fn the_invokeid_of_the_event_is_refused_by_its_name() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let reading = Reading {
+            origin: Some("DocOriginOf(event)"),
+            ..bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types)
+        };
+        let read = crate::forge::expr::parse_to_ast("_event.invokeid").expect("a path");
+        assert_eq!(
+            computation(&read, &reading),
+            Err(why(
+                "`_event.invokeid` reads the invokeid of an event, which the events of the \
+                 model carry none of"
             ))
         );
     }
