@@ -1,9 +1,8 @@
 # ADR 0237 — The build graph is Bazel's: every generated file, gate image and test is a target, and bx keeps the landing queue, the fleet and the remote execution it serves
 
-- Status: Proposed (2026-12-17). Written at the owner's request for the textbook, long-term structure, cost not a
-  criterion. Nothing in this record is implemented, and no build file changes with it. The acceptance criterion of
-  each step of "Order of work" is fixed here, before any of it is measured. The four questions the draft left open
-  are decided in "Decided questions" (2026-12-17); the record as a whole stays Proposed.
+- Status: Accepted (2026-12-17). The owner accepted it the day it was proposed ("바젤이랑 동시에 진행해": proceed with Bazel at the same time as finishing ADR 0097), with the four questions decided as "Decided questions (2026-12-17)" states. Written at the owner's request for the textbook, long-term structure, cost not a consideration.
+  Nothing in this record is implemented yet; the acceptance criterion of each step of "Order of work" is fixed here,
+  before any of it is measured.
 - Amends, if accepted: ADR 0097 (answer 1, how the generator is named in a key; section 4, the hook of each language;
   answer 2, where the action manifest lives), ADR 0120 D2 (where a gate's inputs come from), ADR 0145 D1 and ADR 0215
   D1 to D3 (what an image is and who builds it), ADR 0196 (what a landing runs to judge).
