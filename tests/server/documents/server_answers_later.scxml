@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15; docs/adr/0240): a
+  session that answers a request in a later macrostep than the one that took it
+  (a_request_is_answered_later_by_the_id_it_came_with).
+
+  The client asks (service.request.relay) and the session keeps the request's
+  _event.invokeid in `asked`. A second request of the same client
+  (service.request.release) lets the answer go: the send names the request it
+  answers by sce:answers, since the event being processed then carries the id
+  of the release. The release is answered too, by the id of its own event.
+
+  Released again, the session answers a request that was answered already. The
+  host refuses it as error.communication and nothing of it is written
+  (SCE_MESH.md section 10.7). The session keeps that in its state, `denied`,
+  and tells the client `refused` with the answer to its next release.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="server_answers_later">
+  <datamodel>
+    <data id="asked" sce:type="string[36]" expr="''"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="service.request.relay" target="holding">
+      <assign location="asked" expr="_event.invokeid"/>
+    </transition>
+  </state>
+
+  <state id="holding">
+    <transition event="service.request.release" target="answered">
+      <send target="#client" event="service.response.relay" sce:answers="asked"/>
+      <send target="#client" event="service.response.release"/>
+    </transition>
+  </state>
+
+  <state id="answered">
+    <transition event="service.request.release" type="internal">
+      <send target="#client" event="service.response.relay" sce:answers="asked"/>
+      <send target="#client" event="service.response.release"/>
+    </transition>
+    <transition event="error.communication" target="denied"/>
+  </state>
+
+  <state id="denied">
+    <transition event="service.request.release" type="internal">
+      <send target="#client" event="refused"/>
+      <send target="#client" event="service.response.release"/>
+    </transition>
+  </state>
+</scxml>

@@ -44,6 +44,9 @@
 //! * `the_session_contract_holds` (docs/adr/0112): the ledger and the generated machines, served
 //!   by the library's adapter, each held to the kit of the session machine's contract
 //!   (`sce_rust_mesh::session_conformance`).
+//! * `a_request_is_answered_later_by_the_id_it_came_with` (docs/adr/0240): a generated machine
+//!   keeps the id of a request, and after its process stopped and another restored it answers that
+//!   request, named by `sce:answers`, while it processes another one; a second answer is refused.
 //! * `an_input_killed_at_every_write_makes_one_entry_or_none` (docs/adr/0114, D1): a ledger that
 //!   says each tag it takes into the event journal, killed at points of load, checkpoint and
 //!   delivery; each session's stream holds exactly the tags its saved state took, so a request
@@ -77,7 +80,8 @@
 //!   that serve them, driven a step at a time.
 //! * [`journal`]: the view that follows the journaling ledger, and what reads both back.
 //! * [`upgrade`] and [`machines`]: the document a server is upgraded between, its two versions
-//!   generated (the tree `rust-server-suite`) and served by `sce_rust_mesh::served`.
+//!   generated (the tree `rust-server-suite`, with the machine that answers later) and served by
+//!   `sce_rust_mesh::served`.
 //! * [`protocol`]: the lines a server process (this crate's binary, `sce-suite-server`) reads and
 //!   writes, and [`process`], the parent's handle on one: start it, feed it, read it, kill it.
 //! * [`campaign`]: the driver of a server killed again and again while its client keeps asking.
