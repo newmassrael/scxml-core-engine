@@ -1551,6 +1551,13 @@ impl ::sce_rust_runtime::saved_state::PersistentPolicy for RequestLifePolicy {
         <Engine<Self> as RequestLifePersist>::judge(saved)
     }
 
+    fn published(engine: &Engine<Self>) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
+        const PUBLISHED: &[&str] = &["holder", "attempt", "expiresAt", "outcome", "verdict"];
+        let mut variables = engine.policy().saved_variables();
+        variables.retain(|(id, _)| PUBLISHED.contains(&id.as_str()));
+        variables
+    }
+
     fn restore_in_place<'s>(
         slot: &'s mut ::core::mem::MaybeUninit<Engine<Self>>,
         init: impl FnOnce(
