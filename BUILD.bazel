@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The root package of the module (docs/adr/0237, step b): the files of the
+# checkout that live in no package of their own, named for the targets that read
+# them, and the generated trees declared as targets.
+
+load("//tools/bazel:sce_tree.bzl", "sce_tree")
+load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
+
+# The two files outside sce-build that the library compiles in by a path of the
+# checkout (`include_str!` in sce-build/src/parser.rs and
+# sce-build/src/formal/schedules.rs).
+exports_files(
+    [
+        "docs/formal/sim_schedule_inbox_service.json",
+        "tools/codegen/templates/state_machine.jinja2",
+    ],
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The members of the generator's witness that are in this package
+# (`WITNESS_FILES` and `WITNESS_TREES` of sce-build/src/generator_witness.rs),
+# which sce-build's build script reads to name the generator by its sources and
+# copies for the library to compile in. A member the script is not given would
+# leave the binary unnamed (`unavailable`), so the parity test
+# (sce-build/tests/the_bazel_trial_declares_what_the_generator_writes.rs) holds
+# every member to a filegroup that gives it.
+filegroup(
+    name = "witness",
+    srcs = [
+        "Cargo.lock",
+        "backends/go/tests/go.sum",
+        "backends/go/tests/harness/harness.go",
+        "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+        "backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt",
+        "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/VirtualDrive.kt",
+        "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CHttpTestBase.kt",
+        "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CTestBase.kt",
+        "backends/python/runtime/sce_runtime/policy.py",
+        "backends/python/tests/conftest.py",
+        "backends/rust/tests/src/harness.rs",
+        "docs/formal/AppendixD.tla",
+        "docs/formal/AppendixDTimed.tla",
+        "docs/formal/AtMostOnceService.tla",
+        "docs/formal/CausalGroup.tla",
+        "docs/formal/CausalLayer.cfg",
+        "docs/formal/CausalLayer.tla",
+        "docs/formal/CausalLayer_live.cfg",
+        "docs/formal/Checked.tla",
+        "docs/formal/CheckpointService.tla",
+        "docs/formal/CheckpointWrite.cfg",
+        "docs/formal/CheckpointWrite.tla",
+        "docs/formal/CheckpointWrite_live.cfg",
+        "docs/formal/CheckpointWrite_two_requests.cfg",
+        "docs/formal/Clock.tla",
+        "docs/formal/DocumentTables.tla",
+        "docs/formal/DurableReceipt.cfg",
+        "docs/formal/DurableReceipt.tla",
+        "docs/formal/DurableReceipt_live.cfg",
+        "docs/formal/DurableReceipt_window.cfg",
+        "docs/formal/Effects.tla",
+        "docs/formal/EventJournal.tla",
+        "docs/formal/JournalService.tla",
+        "docs/formal/LinkChannel.tla",
+        "docs/formal/Map.tla",
+        "docs/formal/OpenInstances.tla",
+        "docs/formal/OrderService.tla",
+        "docs/formal/OrderingBuffer.cfg",
+        "docs/formal/OrderingBuffer.tla",
+        "docs/formal/OrderingBuffer_durable.cfg",
+        "docs/formal/OrderingBuffer_live.cfg",
+        "docs/formal/OrderingBuffer_live_durable.cfg",
+        "docs/formal/ReceiptService.tla",
+        "docs/formal/Values.tla",
+        "docs/formal/View.tla",
+        "sce/include/scripting/ecma_semantics.lua",
+        "sce/include/scripting/json_builtins.lua",
+        "sce/include/static/StaticExecutionEngine.h",
+        "sce/src/parsing/scxml_content_model.json",
+        "tools/codegen/default.clang-format",
+    ] + glob(["stdlib/**"]),
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The run-time files the build script compiles in beside the witness: the
+# template tree (`RUN_TIME_TREE`) and the schemas a run validates against
+# (`RUN_TIME_SCHEMAS`).
+filegroup(
+    name = "run_time",
+    srcs = glob(["tools/codegen/templates/**/*.jinja2"]) + [
+        "schemas/sce-forge-ext.xsd",
+        "schemas/sce-forge.xsd",
+    ],
+    visibility = ["//sce-build:__pkg__"],
+)
+
+# The C11 runtime's generated headers (tools/codegen/trees/runtime-c.toml):
+# `bazel build //:runtime_c` generates them, and
+# `bazel test //:runtime_c_is_the_committed_tree` holds each to the committed
+# file.
+sce_tree(
+    name = "runtime_c",
+    tree = RUNTIME_C,
+)

@@ -268,10 +268,18 @@ backends/swift/**/.build/
 
 build_debug_qjs/
 
-# Bazel
+# Bazel. The root module is the repository's own (docs/adr/0237, step b); a
+# module file anywhere else is a consumer's scratch. The convenience links a
+# build leaves at the root are links, which a pattern ending in `/` does not
+# match. A build writes the lock, which stays ignored until the lock of a
+# measured run is committed (docs/adr/0237, the amendment of 2026-12-17), and
+# .bazelrc.user holds a machine's own settings, its remote endpoints among them.
 bazel-*/
+/bazel-*
 MODULE.bazel
+!/MODULE.bazel
 MODULE.bazel.lock
+.bazelrc.user
 
 # SCE Mesh §9.6.6: synth-invoke child SCXMLs are derived artefacts —
 # `sce-codegen generate` re-materialises them into the caller-supplied

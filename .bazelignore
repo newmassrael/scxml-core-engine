@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The directories Bazel does not read as packages of this module: the build
+# directories, the worktrees and tool state under the root, and the consumer
+# smoke's packages, which are packages of a consumer module of their own
+# (scripts/smoke_bazel_consumer.sh copies them into one).
+.bx
+.claude
+.git
+.gradle
+.kotlin
+.pytest_cache
+.serena
+Testing
+build
+build_conformance_c
+build_conformance_cpp
+build_debug
+build_debug_qjs
+build_lua
+build_python
+build_quickjs
+build_release
+build_round_trip_c
+build_round_trip_cpp
+build_thread_safe
+build_thread_safe_suites
+build_tsan
+build_wasm
+build_wasm_web
+embed
+target
+tests/bazel_consumer
+tmp

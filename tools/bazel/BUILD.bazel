@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The rules that declare the generated trees as targets (sce_tree.bzl,
+# docs/adr/0237, step b). A package so that its files can be loaded.

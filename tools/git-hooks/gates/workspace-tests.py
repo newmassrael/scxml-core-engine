@@ -286,6 +286,17 @@
         # holds to the tree manifests.
         "scripts/release.py",
         "tools/codegen/release.toml",
+        # The Bazel trial of docs/adr/0237 (step b) and the pins it is held
+        # to, which `the_bazel_trial_declares_what_the_generator_writes`
+        # reads: the module, its Bazel release and root package, the rules
+        # and the trial tree's declaration, the Bazel pins, and the manifest
+        # of the tree the trial declares.
+        "MODULE.bazel",
+        ".bazelversion",
+        "BUILD.bazel",
+        "tools/bazel/**",
+        "scripts/lib/bazel_pins.sh",
+        "tools/codegen/trees/runtime-c.toml",
     ],
     # The crate whose test suite this gate runs. `include-str-coverage`
     # in the self-test reads it: every file the sources under this root

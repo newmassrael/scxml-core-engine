@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The settings of a build of this repository's module (docs/adr/0237, step b).
+
+# Every action is given a fixed environment: the platform's static PATH, and no
+# LD_LIBRARY_PATH of the shell that started Bazel, so no action's key moves with
+# the shell. The default since Bazel 8, stated for a run on an older release.
+build --incompatible_strict_action_env
+
+# A workstation and a build machine are shared with other work: local actions
+# take at most half of the host's cores and memory (docs/adr/0237, Risks).
+build --local_resources=cpu=HOST_CPUS*.5
+build --local_resources=memory=HOST_RAM*.5
+
+# Remote cache and execution, which bx serves (docs/adr/0237, D5 and step h).
+# No endpoint and no credential is committed: a machine that has them writes them
+# in .bazelrc.user, which git ignores, under this config, as
+#
+#   build:remote --remote_executor=grpcs://<host>:<port>
+#   build:remote --remote_instance_name=<instance>
+#
+# and builds with `--config=remote`. What every such machine shares is below: it
+# fetches only the outputs it is asked for, and it never writes a result it ran
+# itself to the shared cache.
+build:remote --remote_download_minimal
+build:remote --remote_upload_local_results=false
+
+try-import %workspace%/.bazelrc.user

@@ -933,6 +933,15 @@ name = "a_declared_tree_reproduces_its_committed_tree"
 path = "tests/a_declared_tree_reproduces_its_committed_tree.rs"
 required-features = ["cli"]
 
+# The Bazel trial of docs/adr/0237 (step b), held without Bazel: the tree it
+# declares is its manifest's, and each generation, run by the real binary as
+# the Bazel action runs it, writes the files the trial declares and reads only
+# what the action is given.
+[[test]]
+name = "the_bazel_trial_declares_what_the_generator_writes"
+path = "tests/the_bazel_trial_declares_what_the_generator_writes.rs"
+required-features = ["cli"]
+
 # ADR 0097, amendment of 2026-11-29: a checkout that holds none of the
 # generator's sources (a package that pins SCE by a commit) is materialized by
 # the generator it links, from the templates and schemas compiled into it.

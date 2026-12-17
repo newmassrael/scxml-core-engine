@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The generator as a target (docs/adr/0237, D2 and step b): `sce-codegen`, the
+# binary every generation of a tree runs, and the library and build script it is
+# built from. The features are the ones cargo resolves for this package in
+# `cargo build --bin sce-codegen --features cli -p sce-build`, and an external
+# dependency is taken from crate_universe's reading of Cargo.lock.
+
+load("@crates//:defs.bzl", "crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+_FEATURES = [
+    "base64ct",
+    "clap",
+    "cli",
+    "default",
+    "libxml",
+    "object",
+    "sce-codegen-build",
+    "sce-rust-crypto",
+    "swift-reader",
+    "tree-sitter",
+    "tree-sitter-swift",
+    "xsd",
+]
+
+# This package's members of the generator's witness (src/generator_witness.rs).
+filegroup(
+    name = "witness",
+    srcs = [
+        "Cargo.toml",
+        "build.rs",
+    ] + glob([
+        "kind-examples/**",
+        "src/**",
+    ]),
+)
+
+# The build script names the generator by the digest of its witness and compiles
+# in the templates, the schemas and the standard library, each from the copy it
+# is given here: the witness of every package that holds a member of it, and the
+# run-time files. `CARGO_MANIFEST_DIR` is this package in the directory those
+# files are laid out in, so the script finds them where it finds them in a
+# checkout.
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    compile_data = ["src/generator_witness.rs"],
+    crate_features = _FEATURES,
+    data = [
+        ":witness",
+        "//:witness",
+        "//backends/rust/runtime:witness",
+        "//backends/rust/portable-bytes:witness",
+        "//backends/rust/decimal:witness",
+        "//backends/rust/regexp:witness",
+        "//backends/rust/json-text:witness",
+        "//backends/rust/contract-observer:witness",
+        "//backends/rust/view-reference:witness",
+        "//backends/rust/tensor-graph-reference:witness",
+        "//:run_time",
+    ],
+    edition = "2021",
+    pkg_name = "sce-build",
+    version = "0.1.0",
+    deps = crate_deps(["sha2"]),
+)
+
+rust_library(
+    name = "sce_build",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
+    # What the library compiles in by a path rather than as a module: the files
+    # of src and kind-examples that are not Rust, and the two files outside the
+    # package it names (`include_str!` in src/parser.rs and
+    # src/formal/schedules.rs).
+    compile_data = glob(
+        [
+            "kind-examples/**",
+            "src/**",
+        ],
+        exclude = ["src/**/*.rs"],
+    ) + [
+        "//:docs/formal/sim_schedule_inbox_service.json",
+        "//:tools/codegen/templates/state_machine.jinja2",
+    ],
+    crate_features = _FEATURES,
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    deps = [
+        ":build_script",
+        "//backends/rust/crypto:sce_rust_crypto",
+        "//backends/rust/decimal:sce_decimal",
+        "//backends/rust/regexp:sce_rust_regexp",
+        "//backends/rust/runtime:sce_rust_runtime",
+        "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
+        "//backends/rust/view-reference:sce_view_reference",
+        "//sce-codegen-build:sce_codegen_build",
+    ] + crate_deps([
+        "base64ct",
+        "clap",
+        "libxml",
+        "minijinja",
+        "minijinja-contrib",
+        "object",
+        "proc-macro2",
+        "prost",
+        "quote",
+        "regex",
+        "roxmltree",
+        "rustix",
+        "serde",
+        "serde_json",
+        "serde_yaml_ng",
+        "sha2",
+        "signal-hook",
+        "syn",
+        "thiserror",
+        "toml",
+        "tree-sitter",
+        "tree-sitter-swift",
+        "yaml-rust2",
+    ]),
+)
+
+rust_binary(
+    name = "sce-codegen",
+    srcs = ["src/bin/sce_codegen.rs"],
+    crate_features = _FEATURES,
+    crate_root = "src/bin/sce_codegen.rs",
+    edition = "2021",
+    version = "0.1.0",
+    visibility = ["//visibility:public"],
+    deps = [":sce_build"],
+)
