@@ -3838,6 +3838,11 @@ pub enum DiagnosticCode {
     /// not grandfathered (docs/adr/0169, D7).
     #[serde(rename = "formal/obligation-undischarged")]
     FormalObligationUndischarged,
+    /// A premise of a seams manifest no seam judges and no assumption names,
+    /// where the run refuses one: the build of a deployment (docs/adr/0238,
+    /// D3).
+    #[serde(rename = "formal/premise-unjudged")]
+    FormalPremiseUnjudged,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5646,6 +5651,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalDischargeUnattested,
         FormalDerivationNarrowed,
         FormalObligationUndischarged,
+        FormalPremiseUnjudged,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6139,6 +6145,7 @@ impl DiagnosticCode {
             FormalDischargeUnattested => Some("ADR 0169 D6"),
             FormalDerivationNarrowed => Some("ADR 0169 D7"),
             FormalObligationUndischarged => Some("ADR 0169 D7"),
+            FormalPremiseUnjudged => Some("ADR 0238 D3"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7768,6 +7775,7 @@ impl DiagnosticCode {
             | FormalDischargeUnattested
             | FormalDerivationNarrowed
             | FormalObligationUndischarged
+            | FormalPremiseUnjudged
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8638,6 +8646,7 @@ impl DiagnosticCode {
             FormalDischargeUnattested => "formal/discharge-unattested",
             FormalDerivationNarrowed => "formal/derivation-narrowed",
             FormalObligationUndischarged => "formal/obligation-undischarged",
+            FormalPremiseUnjudged => "formal/premise-unjudged",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26634,6 +26643,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:de1cdbfc524c75b8","code":"formal/obligation-undischarged","stage":"formal","spec":"ADR 0169 D7","message":"/cache: 1 obligation(s) with no passing discharge attested: inductive:lamp.scxml:/scxml:Safe:On: no record under its key","actual":"/cache"}"#,
             ),
+            (
+                "formal/premise-unjudged",
+                FormalError::PremiseUnjudged {
+                    manifest: "docs/formal/seams.json".into(),
+                    premises: vec![r#"charts/acting.scxml: <sce:action name="notify"> in the state waiting: a host operation no seam covers"#.into()],
+                },
+                r#"{"v":1,"id":"fnv1a:12c056bf127eb9af","code":"formal/premise-unjudged","stage":"formal","spec":"ADR 0238 D3","message":"docs/formal/seams.json: 1 premise(s) no seam judges and no assumption names: charts/acting.scxml: <sce:action name=\"notify\"> in the state waiting: a host operation no seam covers","actual":"docs/formal/seams.json"}"#,
+            ),
         ]
     }
 
@@ -28300,6 +28317,9 @@ mod tests {
             // The repair is the obligation's: discharge it, or change the document
             // so that it holds: no candidate list.
             | FormalObligationUndischarged
+            // The repair is the repository's: a seam that judges the premise,
+            // or an assumption that names it with its reason: no candidate list.
+            | FormalPremiseUnjudged
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -29407,6 +29427,7 @@ mod tests {
                 | FormalDischargeUnattested
                 | FormalDerivationNarrowed
                 | FormalObligationUndischarged
+                | FormalPremiseUnjudged
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -29708,9 +29729,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            755,
+            756,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 755 distinct variants to match the DiagnosticCode \
+             expected 756 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30751,6 +30772,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | FormalDischargeUnattested
             | FormalDerivationNarrowed
             | FormalObligationUndischarged
+            | FormalPremiseUnjudged
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.

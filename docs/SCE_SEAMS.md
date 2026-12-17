@@ -1307,8 +1307,21 @@ mutant is judged on every run (D6; "Amended in order step 3", item 10; "Amended 
 Beside the bodies, the judge lists, for every statechart the manifest's `statecharts` names, each premise no seam
 covers: each `<sce:action>` of a statechart that imports no seam, each host-run `<invoke>` of another type than
 `sce:seam`, and each seam a statechart imports of which the manifest declares no implementation; and every C11 body, as
-called from one context at a time. A premise is reported, not refused: it is what ADR 0156's third premise rests on and
-says in the open ("Amended in order step 6", item 10; "Amended in order step 4", item 6).
+called from one context at a time. Each is what ADR 0156's third premise rests on, said in the open ("Amended in order
+step 6", item 10; "Amended in order step 4", item 6).
+
+A premise the manifest takes on trust is named in its `assumed`, by what it is and with the reason it gives
+(docs/adr/0238, D3): `{"statechart": "<chart>", "act": "<name>", "reason": "..."}` names every `<sce:action>` of the
+name in the statechart, `"invocation": "<type>"` every host-run `<invoke>` of the type, `"seam": "<document>"` (from
+the work tree's root) a seam it imports, and `{"body": "<file>", "reason": "..."}` a C11 body the manifest declares.
+The judge lists a premise an entry names as `--   an assumed premise: ...; assumed: <reason>` and one no entry names as
+`--   an unjudged premise: ...`. An entry of a statechart the manifest does not name, of a file that is no C11 body it
+declares, named twice, or with no reason, and an entry that names no premise the judge finds, are `formal/declaration`:
+an exemption that waives nothing would hide the next premise of its name.
+
+Run with `--refuse-premises`, the judge refuses the judgement while a premise no entry names is left, before any tool
+is admitted: `formal/premise-unjudged` (exit 1), each premise said. That is the judge the build of a deployment runs;
+without the option a premise is listed and judges nothing.
 
 A statechart is read as its build reads it. A fragment it splices by name (`<xi:include href>`, `<sce:use template>`)
 is searched in the statechart's own directory and then in each directory `formal seams -I/--include-dir <DIR>` names,
@@ -1536,10 +1549,9 @@ lists the premises it can see (section 6.4), and the records name the rest.
   by a run of TLC ("Amended in order step 5", item 12).
 - **A UTF-8 text in C11.** The C11 harness's texts hold any bytes but the NUL, so that a C11 body which writes a byte
   into a text keeps it UTF-8 is not proved ("Amended for a C11 body that holds a text", item 8).
-- **The allowlist and the decision in a seam.** ADR 0169 D14's checker, which accepts only generated files and the
-  bodies of declared seams in a downstream repository, and D11's report of a decision found in a seam
-  (`formal/seam-decision`), are not in the tree: `sce-codegen formal` has no such command, and no diagnostic has that
-  code. `formal seams --list` is the list that checker is to read.
+- **The decision in a seam.** ADR 0169 D11's report of a decision found in a seam (`formal/seam-decision`) is not in
+  the tree: no diagnostic has that code. D14's checker is (`formal allowlist`, section 6.6), and a deployment's build
+  holding a verdict of every body and premise is the order of work of docs/adr/0238.
 - **The wire formats are `pre-release`.** The seams manifest (`schemas/sce-formal-seams.v1.schema.json`), the
   simulation schedule (`schemas/sce-sim-schedule.v1.schema.json`), the discharge record and the authoring grammar
   (`schemas/sce-forge-ext.xsd`) may still change shape non-additively under the policy of `SCE_WIRE_CONTRACTS.md`, which

@@ -18524,6 +18524,13 @@ enum FormalCommand {
         /// use, or `auto` (what this process may use).
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::memory_spec)]
         memory: crate::formal::tlaps::ProcessMemory,
+        /// Refuse the judgement, before any tool is admitted, while a premise
+        /// no seam judges is named by no entry of the manifest's `assumed`:
+        /// `formal/premise-unjudged` (exit 1). The build of a deployment runs
+        /// the judge with it (docs/adr/0238, D3); without it each such premise
+        /// is listed and judges nothing.
+        #[arg(long, conflicts_with = "list")]
+        refuse_premises: bool,
     },
     /// Judge every recorded run of the code a traces manifest declares a
     /// behaviour of the model it names, with the pinned TLC (docs/adr/0115, D4
@@ -19554,6 +19561,7 @@ fn cmd_formal(judge: FormalCommand) {
             include_dir,
             list,
             memory,
+            refuse_premises,
         } => {
             use crate::formal::{seams, tlaps};
             if list {
@@ -19573,6 +19581,7 @@ fn cmd_formal(judge: FormalCommand) {
                     )
                     .megabytes,
                     include_dirs: &include_dir,
+                    refuse_premises,
                 };
                 if let Err(err) = judged(|report| seams::check(&manifest, &options, report)) {
                     leave(err);

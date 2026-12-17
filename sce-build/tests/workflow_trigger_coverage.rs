@@ -2403,11 +2403,11 @@ struct LibraryItem {
 ///   through its arguments, not by a name. `cli::main` dispatches on the
 ///   command line, so `formal seams` reaches `seams::list` and
 ///   `seams::check` with no name of either in the test's source, and the
-///   test never names `cli::main` either. Checked 2026-12-03: no source
-///   under `sce-build/tests` runs `formal seams`; the `formal` runs there
-///   are `models`, `theorems`, `properties`, `paths`, `schedules` and
-///   `toolchain`. A test that starts running it has to be registered by
-///   hand;
+///   test never names `cli::main` either. Checked 2026-12-17: the
+///   `formal seams` runs under `sce-build/tests` (in `formal_judge`) judge
+///   a manifest of a temporary Git work tree they write, so what they read
+///   is theirs and no filter of this tree is outgrown. A test that runs it
+///   on this tree has to be registered by hand;
 /// - a trait method the language calls without its name: an operator, a
 ///   `for` loop, a `Drop`, a derive's expansion, `<T as Trait>::f`;
 /// - a module re-exported under another name, and a `#[path]` written

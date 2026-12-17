@@ -204,6 +204,22 @@ pub enum FormalError {
         refusals: Vec<String>,
     },
 
+    /// A premise of a seams manifest no seam judges and no assumption names,
+    /// where the run refuses one (`formal/premise-unjudged`; docs/adr/0238,
+    /// D3): an act of a statechart's host, a host-run invocation, a seam
+    /// imported with no implementation declared, or a C11 body admitted as
+    /// called from one context at a time. `premises` says each, in the order
+    /// found.
+    #[error(
+        "{manifest}: {} premise(s) no seam judges and no assumption names: {}",
+        premises.len(),
+        premises.join("; ")
+    )]
+    PremiseUnjudged {
+        manifest: String,
+        premises: Vec<String>,
+    },
+
     /// An import of a models manifest that resolves to no manifest the judge
     /// may read (`formal/import-unresolved`; docs/adr/0220, D4): no file at
     /// the path it names, a file outside the folder the judge is confined to,
@@ -434,6 +450,7 @@ impl ToDiagnostics for FormalError {
             | FormalError::ScheduleNotABehaviour { .. }
             | FormalError::SeamHarnessIncomplete { .. }
             | FormalError::Allowlist { .. }
+            | FormalError::PremiseUnjudged { .. }
             | FormalError::ImportUnresolved { .. }
             | FormalError::ImportUndeclared { .. }
             | FormalError::ImportClash { .. }
@@ -552,6 +569,11 @@ impl SingleDiagnostic for FormalError {
             FormalError::Allowlist { manifest, refusals } => (
                 DiagnosticCode::FormalAllowlist,
                 refusals.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::PremiseUnjudged { manifest, premises } => (
+                DiagnosticCode::FormalPremiseUnjudged,
+                premises.clone(),
                 Some(manifest.clone()),
             ),
             FormalError::ImportUnresolved { manifest, findings } => (

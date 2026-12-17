@@ -3632,6 +3632,156 @@ fn a_c11_manifest_whose_limits_are_not_its_header_s_is_refused() {
     );
 }
 
+/// A statechart of one state whose host acts and runs an invocation, and
+/// imports no seam: two premises no seam judges.
+const HOST_ACTING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" name="acting">
+  <state id="waiting">
+    <onentry>
+      <sce:action name="notify" effect="notice"/>
+    </onentry>
+    <invoke type="x-app-host" id="ask"/>
+  </state>
+</scxml>
+"#;
+
+/// The act of [`HOST_ACTING`] as the judge says it.
+const ACT_PREMISE: &str =
+    "charts/acting.scxml: <sce:action name=\"notify\"> in the state waiting: \
+                           a host operation no seam covers";
+
+/// The invocation of [`HOST_ACTING`] as the judge says it.
+const INVOCATION_PREMISE: &str =
+    "charts/acting.scxml: <invoke type=\"x-app-host\" id=\"ask\"> in the \
+                                  state waiting: a host-run invocation no seam covers";
+
+/// The build of a deployment runs the judge of seams with `--refuse-premises`
+/// (docs/adr/0238, D3): a premise no seam judges and no entry of `assumed`
+/// names is `formal/premise-unjudged`, exit 1, before any tool is admitted;
+/// one an entry names is listed with its reason; and an entry that names no
+/// premise the judge finds is `formal/declaration`. Without the option each
+/// premise is listed and the judge answers as before. The manifest declares
+/// no implementation, so no prover is admitted and none need be installed.
+/// Turns red if the option refuses nothing (the check of `refuse_premises`
+/// in `seams::check`), if an assumption does not waive the premise it names
+/// (`premises::held`), or if a stale assumption is let through.
+#[test]
+fn a_premise_no_assumption_names_refuses_the_judgement_of_a_deployment() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    let chart = root.join("charts/acting.scxml");
+    std::fs::create_dir_all(chart.parent().expect("a directory")).expect("made");
+    std::fs::write(&chart, HOST_ACTING).expect("written");
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .arg(root)
+        .status()
+        .expect("git runs");
+    assert!(git.success(), "the fixture is a Git work tree");
+    let manifest = root.join("seams.json");
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let judged = |assumed: serde_json::Value, refuse: bool| {
+        let mut declared = serde_json::json!({
+            "v": 1,
+            "implementations": [],
+            "statecharts": ["charts/acting.scxml"]
+        });
+        if !assumed.is_null() {
+            declared["assumed"] = assumed;
+        }
+        std::fs::write(&manifest, declared.to_string()).expect("written");
+        let mut args = vec!["seams", "--manifest", shown(&manifest)];
+        if refuse {
+            args.push("--refuse-premises");
+        }
+        formal(&args, &missing)
+    };
+
+    let (status, stdout, _) = judged(serde_json::Value::Null, false);
+    assert_eq!(
+        status,
+        Some(0),
+        "without the option a premise judges nothing: {stdout}"
+    );
+    for premise in [ACT_PREMISE, INVOCATION_PREMISE] {
+        assert!(
+            stdout.contains(&format!("--   an unjudged premise: {premise}")),
+            "{stdout}"
+        );
+    }
+
+    let (status, stdout, record) = judged(serde_json::Value::Null, true);
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/premise-unjudged", "{record}");
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        message.contains(ACT_PREMISE) && message.contains(INVOCATION_PREMISE),
+        "{record}"
+    );
+    assert!(
+        stdout.contains("FAIL 2 premise(s) no seam judges and no assumption names"),
+        "{stdout}"
+    );
+
+    let (status, stdout, record) = judged(
+        serde_json::json!([
+            {"statechart": "charts/acting.scxml", "act": "notify", "reason": "the host logs it"}
+        ]),
+        true,
+    );
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/premise-unjudged", "{record}");
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        !message.contains(ACT_PREMISE) && message.contains(INVOCATION_PREMISE),
+        "the premise an assumption names is waived, and the other is not: {record}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "--   an assumed premise: {ACT_PREMISE}; assumed: the host logs it"
+        )),
+        "{stdout}"
+    );
+
+    let (status, stdout, _) = judged(
+        serde_json::json!([
+            {"statechart": "charts/acting.scxml", "act": "notify", "reason": "the host logs it"},
+            {"statechart": "charts/acting.scxml", "invocation": "x-app-host", "reason": "the host asks"}
+        ]),
+        true,
+    );
+    assert_eq!(
+        status,
+        Some(0),
+        "every premise is named, so nothing refuses the judgement: {stdout}"
+    );
+    assert!(
+        stdout.contains("every implementation is as declared"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("an unjudged premise"), "{stdout}");
+
+    let (status, stdout, record) = judged(
+        serde_json::json!([
+            {"statechart": "charts/acting.scxml", "act": "notify", "reason": "the host logs it"},
+            {"statechart": "charts/acting.scxml", "invocation": "x-app-host", "reason": "the host asks"},
+            {"statechart": "charts/acting.scxml", "act": "erase", "reason": "gone"}
+        ]),
+        false,
+    );
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"].as_str().is_some_and(|m| m.contains(
+            "charts/acting.scxml: the act erase: assumed, and the judge finds no such premise"
+        )),
+        "an assumption that waives nothing is refused, with the option or without: {record}"
+    );
+}
+
 /// A document of the fixture the properties judge is run on, as the text
 /// a command line takes.
 fn properties_arg(name: &str) -> String {

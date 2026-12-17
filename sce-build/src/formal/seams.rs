@@ -81,8 +81,13 @@
 //! in the statecharts the manifest names (the amendment of order step 6, item
 //! 10): each `<sce:action>` of a statechart that imports no seam, each
 //! host-run `<invoke>` of another type than `sce:seam`, and each seam a
-//! statechart imports of which the manifest declares no implementation. A
-//! premise is reported, not refused.
+//! statechart imports of which the manifest declares no implementation; and
+//! beside them each C11 body, admitted under its premise. A premise the
+//! manifest's `assumed` names is listed with the reason it gives, and one it
+//! does not name refuses the judgement before any tool is admitted where the
+//! run asks for it (`--refuse-premises`, docs/adr/0238, D3): the build of a
+//! deployment holds no verdict that rests on a premise no one named
+//! ([`premises`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,6 +114,10 @@ use crate::forge::generator::{
     C11Harness, C11HarnessTarget, HarnessTarget, VerusTarget, HARNESS_MODULE,
 };
 use crate::limits::{LimitError, Limits};
+
+pub mod premises;
+
+use premises::Premise;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
 /// header of `schemas/sce-formal-seams.v1.schema.json` repeats.
@@ -180,6 +189,11 @@ pub struct Manifest {
     /// amendment of order step 6, item 10).
     #[serde(default)]
     pub statecharts: Option<Value>,
+    /// The premises the repository takes on trust, each named by what it is
+    /// with the reason it gives (docs/adr/0238, D3): held to their shape by
+    /// [`premises::problems`].
+    #[serde(default)]
+    pub assumed: Option<Value>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -293,6 +307,11 @@ pub struct Options<'a> {
     /// name, after its own directory: the directories its build searches
     /// (`generate --include-dir`), in their order.
     pub include_dirs: &'a [PathBuf],
+    /// Refuse the judgement, before any tool is admitted, while a premise no
+    /// seam judges is named by no assumption (`formal/premise-unjudged`,
+    /// docs/adr/0238, D3): the policy of a deployment's build. Without it each
+    /// such premise is listed and judges nothing.
+    pub refuse_premises: bool,
 }
 
 /// Read a manifest's text.
@@ -487,6 +506,7 @@ pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
             "the manifest's statecharts is {other}, and what it names is a list of paths from the work tree's root"
         )),
     }
+    problems.extend(premises::problems(manifest));
     let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     for entry in &manifest.implementations {
         let lane = text_of(entry, "lane").unwrap_or_default();
@@ -883,7 +903,7 @@ pub fn unjudged_premises(
     statecharts: &[String],
     implementations: &[Implementation],
     include_dirs: &[PathBuf],
-) -> Result<Vec<String>, Vec<String>> {
+) -> Result<Vec<Premise>, Vec<String>> {
     let implemented: BTreeSet<String> = implementations
         .iter()
         .map(|implementation| lexical(Path::new(&implementation.seam)))
@@ -904,7 +924,8 @@ pub fn unjudged_premises(
     }
 }
 
-/// The premises no seam covers in `model`, the statechart at `chart`, sorted:
+/// The premises no seam covers in `model`, the statechart at `chart`, sorted by
+/// what they say:
 /// each `<sce:action>` of a statechart that imports no seam, an operation of
 /// its host's own (one that imports a seam calls every action through one);
 /// each host-run `<invoke>` of another type than `sce:seam`; and each seam it
@@ -913,15 +934,19 @@ fn premises_of(
     chart: &str,
     model: &crate::model::SCXMLModel,
     implemented: &BTreeSet<String>,
-) -> Vec<String> {
-    let mut found: BTreeSet<String> = BTreeSet::new();
+) -> Vec<Premise> {
+    let mut found: BTreeMap<String, Premise> = BTreeMap::new();
+    let mut add = |premise: Premise| {
+        found.insert(premise.to_string(), premise);
+    };
     if model.imported_seams.is_empty() {
         crate::host_processor_analyzer::walk_model_actions(model, &mut |state, action| {
             if action.action_type == "native_action" {
-                found.insert(format!(
-                    "{chart}: <sce:action name=\"{}\"> in the state {state}: a host operation no seam covers",
-                    action.native_action_name
-                ));
+                add(Premise::Act {
+                    chart: chart.to_string(),
+                    state: state.to_string(),
+                    name: action.native_action_name.clone(),
+                });
             }
         });
     }
@@ -929,10 +954,12 @@ fn premises_of(
         for invoke in &held.invokes {
             if let crate::model::Invoke::Unsupported(info) = invoke {
                 if info.invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE {
-                    found.insert(format!(
-                        "{chart}: <invoke type=\"{}\" id=\"{}\"> in the state {state}: a host-run invocation no seam covers",
-                        info.invoke_type, info.base.invoke_id
-                    ));
+                    add(Premise::Invocation {
+                        chart: chart.to_string(),
+                        state: state.to_string(),
+                        kind: info.invoke_type.clone(),
+                        id: info.base.invoke_id.clone(),
+                    });
                 }
             }
         }
@@ -945,13 +972,14 @@ fn premises_of(
     {
         let seam = lexical(&beside.join(&import.src));
         if !implemented.contains(&seam) {
-            found.insert(format!(
-                "{chart}: the seam {seam}, imported as {}: no implementation of it is declared",
-                import.alias
-            ));
+            add(Premise::Seam {
+                chart: chart.to_string(),
+                seam,
+                alias: import.alias.clone(),
+            });
         }
     }
-    found.into_iter().collect()
+    found.into_values().collect()
 }
 
 /// The manifest at `manifest_path`, read and held to its declaration, and
@@ -1409,9 +1437,6 @@ trait Prover {
     /// The key of a discharge of the body the tree holds, whose harness is
     /// `harness`; or why no key covers it.
     fn discharge_key(&self, harness: &str) -> Result<Result<Key, String>, FormalError>;
-    /// The premises an admitted body is judged under, which the judge lists
-    /// as unjudged.
-    fn premises(&self) -> Vec<String>;
     /// The verdict `specified` of the body as the tree holds it, `source`,
     /// where a second checker judges it beside the harness: Verus, of a Rust
     /// body of a pure seam (the amendment in order step 7). No lane's other
@@ -1702,10 +1727,6 @@ impl Prover for RustProver<'_> {
                     .to_string(),
             ),
         })
-    }
-
-    fn premises(&self) -> Vec<String> {
-        Vec::new()
     }
 
     fn specify(
@@ -2080,10 +2101,6 @@ impl Prover for C11Prover<'_> {
         }
         Ok(Ok(inputs.key()))
     }
-
-    fn premises(&self) -> Vec<String> {
-        vec![seam_rule_c11::premise(&self.implementation.file)]
-    }
 }
 
 /// A seam as a lane reads it, or why it cannot be read; None where the file
@@ -2359,9 +2376,6 @@ impl Judge<'_> {
             Read::Admitted(Ok(harness)) => harness,
         };
         (report.out)(&format!("ok   {label}: complete"));
-        for premise in prover.premises() {
-            (report.out)(&format!("--   an unjudged premise: {premise}"));
-        }
 
         let key = match prover.discharge_key(&harness)? {
             Ok(key) => Some(key),
@@ -2775,7 +2789,7 @@ pub fn check(
         });
     }
     let implementations = implementations_of(&manifest);
-    let premises = unjudged_premises(
+    let mut found = unjudged_premises(
         &root,
         &statecharts_of(&manifest),
         &implementations,
@@ -2785,8 +2799,40 @@ pub fn check(
         manifest: shown.clone(),
         problems,
     })?;
-    for premise in &premises {
-        (report.out)(&format!("--   an unjudged premise: {premise}"));
+    found.extend(premises::of_bodies(&implementations));
+    let assumptions = premises::assumptions(&manifest);
+    let held = premises::held(&found, &assumptions);
+    if !held.stale.is_empty() {
+        let problems: Vec<String> = held.stale.iter().copied().map(premises::stale).collect();
+        for problem in &problems {
+            (report.out)(&format!("FAIL {problem}"));
+        }
+        return Err(FormalError::Declaration {
+            manifest: shown,
+            problems,
+        });
+    }
+    let mut unassumed: Vec<String> = Vec::new();
+    for (premise, reason) in &held.premises {
+        match reason {
+            Some(reason) => (report.out)(&format!(
+                "--   an assumed premise: {premise}; assumed: {reason}"
+            )),
+            None => {
+                (report.out)(&format!("--   an unjudged premise: {premise}"));
+                unassumed.push(premise.to_string());
+            }
+        }
+    }
+    if options.refuse_premises && !unassumed.is_empty() {
+        (report.out)(&format!(
+            "FAIL {} premise(s) no seam judges and no assumption names",
+            unassumed.len()
+        ));
+        return Err(FormalError::PremiseUnjudged {
+            manifest: shown,
+            premises: unassumed,
+        });
     }
     let pins = toolchain::pinned();
     let in_lane = |rust: bool| {
@@ -3101,6 +3147,32 @@ mod tests {
             validator.validate(&naming).is_ok(),
             "the schema admits a manifest that names a statechart"
         );
+        let mut assuming = naming.clone();
+        assuming["assumed"] = json!([
+            {"statechart": "charts/acting.scxml", "act": "notify", "reason": "the host logs it"},
+            {"statechart": "charts/acting.scxml", "invocation": "x-app-host", "reason": "r"},
+            {"statechart": "charts/acting.scxml", "seam": "charts/stock.scxml", "reason": "r"}
+        ]);
+        assert_eq!(
+            fixture.declared(&assuming),
+            Vec::<String>::new(),
+            "the declaration admits a manifest that takes a premise of each kind on trust"
+        );
+        assert!(
+            validator.validate(&assuming).is_ok(),
+            "the schema admits a manifest that takes a premise of each kind on trust"
+        );
+        let mut bodied = c11_example();
+        bodied["assumed"] = json!([{"body": "cbody/link_tx.c", "reason": "one thread calls it"}]);
+        assert_eq!(
+            fixture.declared(&bodied),
+            Vec::<String>::new(),
+            "the declaration admits a manifest that takes a C11 body's premise on trust"
+        );
+        assert!(
+            validator.validate(&bodied).is_ok(),
+            "the schema admits a manifest that takes a C11 body's premise on trust"
+        );
         // Before the interface is generated at other limits below: the mutant is
         // declared of the manifest with no limit, whose interface the tree holds.
         let mut framed = example();
@@ -3144,7 +3216,46 @@ mod tests {
             validator.validate(&whole).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 20] = [
+        let cases: [Mutation; 28] = [
+            ("assumed that is no list", |v| {
+                v["assumed"] = json!({"act": "notify"})
+            }),
+            (
+                "an assumption that gives no reason",
+                |v| v["assumed"] = json!([{"statechart": "charts/acting.scxml", "act": "notify"}]),
+            ),
+            (
+                "an assumption of a blank reason",
+                |v| {
+                    v["assumed"] = json!([{"statechart": "charts/acting.scxml", "act": "notify", "reason": " "}])
+                },
+            ),
+            ("an assumption that names two premises", |v| {
+                v["assumed"] = json!([{
+                    "statechart": "charts/acting.scxml",
+                    "act": "notify",
+                    "invocation": "x-app-host",
+                    "reason": "r"
+                }])
+            }),
+            (
+                "an assumption that names no premise",
+                |v| v["assumed"] = json!([{"statechart": "charts/acting.scxml", "reason": "r"}]),
+            ),
+            ("an act of no statechart", |v| {
+                v["assumed"] = json!([{"act": "notify", "reason": "r"}])
+            }),
+            ("a body of a statechart", |v| {
+                v["assumed"] = json!([{
+                    "statechart": "charts/acting.scxml",
+                    "body": "cbody/link_tx.c",
+                    "reason": "r"
+                }])
+            }),
+            (
+                "an assumption of an unknown key",
+                |v| v["assumed"] = json!([{"body": "cbody/link_tx.c", "reason": "r", "why": "r"}]),
+            ),
             ("statecharts that are no list", |v| {
                 v["statecharts"] = json!("charts/acting.scxml")
             }),
@@ -3421,6 +3532,11 @@ mod tests {
         assert_eq!(mutants[1].within.as_deref(), Some("seams/link_tx.scxml"));
     }
 
+    /// What each premise says, in their order.
+    fn texts(premises: Vec<Premise>) -> Vec<String> {
+        premises.iter().map(ToString::to_string).collect()
+    }
+
     /// Turns red if a premise no seam covers goes unlisted, or one a seam
     /// covers is listed: an act of a statechart that imports no seam, a
     /// host-run invocation of another type than `sce:seam`, and a seam
@@ -3438,6 +3554,7 @@ mod tests {
         ];
         assert_eq!(
             unjudged_premises(fixture.root(), &charts, &[], &[])
+                .map(texts)
                 .expect("both statecharts are read"),
             [
                 "charts/acting.scxml: <invoke type=\"x-app-host\" id=\"ask\"> in the state \
@@ -3466,6 +3583,7 @@ mod tests {
                 &[implemented],
                 &[]
             )
+            .map(texts)
             .expect("the statechart is read"),
             Vec::<String>::new(),
             "a seam an implementation is declared of, and an act through it, are no premise"
@@ -3526,6 +3644,7 @@ mod tests {
         let searched = [fixture.root().join("fragments")];
         assert_eq!(
             unjudged_premises(fixture.root(), &charts, &[], &searched)
+                .map(texts)
                 .expect("the fragment is found on the directory"),
             [
                 "charts/splicing.scxml: <sce:action name=\"notify\"> in the state waiting: a host \
