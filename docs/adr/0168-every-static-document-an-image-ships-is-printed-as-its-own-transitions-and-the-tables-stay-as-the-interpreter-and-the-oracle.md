@@ -894,6 +894,51 @@ construction there.
 **For the consumer's move to this SCE:** each tree is regenerated whole. Generated schemas of an older SCE name
 `KeyFeed`, which this SCE no longer has.
 
+### A reactive machine's printed body, asked again (2026-12-17)
+
+A downstream consumer measured one machine of the reactive class (three states, no `<history>`, no `<parallel>`,
+`REACTIVE_TURN`) in its compiled form on its embedded image: 110 B of code counted to the lines of
+`sce_rust_runtime::compiled`, 17 B to those of `sce_rust_runtime::place`, 92 B to the lines of `process_event` (224 B
+with what it inlines) and 111 B over four generated bodies, the entry and the effects, where a loop written by hand
+that does the same is 100 to 150 B. It asked that such a machine be printed as one `match` on the state and the event,
+called without a wrapper, so that `compiled` and `place` are not linked, and, as an option of the generation, that the
+effects be inlined into that `match`. The records already decide both, and nothing is built for the request:
+
+- **The form is the one asked for.** A flat state-event table compiled to a `match` is the standard lowering of a flat
+  Mealy machine, and it is ADR 0159's decision 3 as stage 1 of this record accepted it: `process_event` is one
+  function, out of line, whose body is the door, one `match` on the atomic state and in each arm one on the event, the
+  guards as `if`s in candidate order, the observer told and the effect taken. The template spells it as three
+  functions (`process_event`, `sce_deliver`, `sce_select`), one body for the deliveries with data and without, and
+  the compiler makes them one: the 224 B the consumer read are that body. No turn is in it.
+- **The class, exactly.** The run is `CompiledRun<State, Event>` and nothing more, and the printed body names nothing
+  of a turn, for a document of the compiled class (ADR 0159's decision 1, as stages 2 and 3 widen it) whose content
+  arms and cancels no delayed send and samples no turn, that takes no eventless transition and raises nothing for
+  itself, whose every `<final>` is a child of the `<scxml>` element and carries no `<donedata>`, that invokes nothing
+  and that has no `<parallel>` and no `<history>`: ADR 0148's reactive class, printed. A document of the compiled
+  class outside it is printed with the parts of the turn it uses and no others (stage 2: the clock of a turn, the
+  macrostep and its queue, the done data, the main loop of a machine that invokes; stage 3: the configuration). A
+  document outside the compiled class is `Engine` over its tables, whose `Turn` runs Appendix D's main loop (ADR 0135),
+  or its reactive turn where ADR 0148 proves the class from the tables.
+- **What the figures are.** Such an image links no symbol of the engine or of its turn, which the footprint probe holds
+  of its compiled form (`ENGINE_SYMBOL_PATTERN`, absent). The bytes counted to `compiled` are lines of the run inlined
+  into `process_event` and the effects: the run's flag, the atomic state, and the counts with their last events of the
+  events told a machine that does not run and of those no transition takes. A host reads them by the names `Engine`
+  answers and the differential tests hold them, so they are the machine's behaviour and not a wrapper's: a loop
+  written by hand that keeps none of them does less than the machine. The bytes counted to `place` are the policy's
+  fields written as the machine is built (`place::put`, inlined), paid once and not per event.
+- **The option is refused.** Every effect printed into every arm is ADR 0159's refused alternative, and decision 2
+  writes no inline attribute. An option of the generation would make the printed text a function of the option and not
+  of the document alone, the build mode ADR 0064's decision 6 refuses. The compiler inlines an effect where that is the
+  smaller: on the footprint probe every effect of the session is inside `process_event` (stage 2, step 1). The four
+  bodies the consumer's compiler kept are the blocks `initialize` and `process_event` both reach, which a copy printed
+  in each would hold twice.
+- **Held by** `sce-build/tests/a_reactive_machine_is_printed_as_one_match.rs`: the Rust machine of such a document,
+  hosted and bare-metal, is the compiled form with a run of no other part, `process_event` reaches the selection
+  through the door alone, the selection is one `match` on the state whose arms each match the event and call only
+  guards, the observer, effects and the count of an event no transition takes, and the printed machine names no part
+  of a turn. A document with an eventless transition is read beside it as the control. The C11 backend prints the same
+  class as one `switch` (section "C11, as built"), and no backend changes.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain
