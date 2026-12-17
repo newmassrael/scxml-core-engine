@@ -373,7 +373,9 @@ fn literal(ty: &ValueType, text: &str) -> Option<String> {
         TypeOf::Scalar(scalar) if scalar.int_bit_width().is_some() => {
             crate::forge::test_profile::decimal_integer(text).map(|n| n.to_string())
         }
-        TypeOf::Text { .. } => Some(crate::filters::ttcn3_charstring(text.to_string())),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(crate::filters::ttcn3_charstring(text.to_string()))
+        }
         TypeOf::Bytes { .. } => Some(format!("'{}'O", text.trim().to_ascii_uppercase())),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -631,7 +633,7 @@ impl<'r> Writer<'r> {
                 .map_err(|why| site.refuse(why.rule()))?;
             let scalar = match &ty {
                 TypeOf::Scalar(scalar) => !scalar.is_float(),
-                TypeOf::Text { .. } | TypeOf::Bytes { .. } => true,
+                TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } => true,
                 TypeOf::Optional { .. }
                 | TypeOf::Record { .. }
                 | TypeOf::Union { .. }
@@ -884,11 +886,14 @@ impl<'r> Writer<'r> {
     ) -> Result<String, Located<ForgeError>> {
         let (typed, value) = self.expression(text, message, site)?;
         match place {
-            TypeOf::Text { .. } if !matches!(typed.kind, ExprKind::StringLit { .. }) => Err(site
-                .refuse(format!(
+            TypeOf::Text { .. } | TypeOf::Regexp { .. }
+                if !matches!(typed.kind, ExprKind::StringLit { .. }) =>
+            {
+                Err(site.refuse(format!(
                     "`{text}` is a text whose length the place may not hold, which sce-static \
                      fails at run time and a TTCN-3 universal charstring does not bound"
-                ))),
+                )))
+            }
             TypeOf::Bytes { .. } => match &typed.kind {
                 ExprKind::BytesLit { bytes } => Ok(octetstring(bytes)),
                 ExprKind::StringLit { value } => Ok(octetstring(value.as_bytes())),
@@ -918,6 +923,7 @@ impl<'r> Writer<'r> {
                 Ok(value)
             }
             TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }

@@ -312,9 +312,9 @@ fn scalar_takes_key(taken: &SceType, held: Option<&CalleeEnum>, key: &AlgorithmV
 /// and the algorithm's slot takes. `None` for a type no key of a map is of.
 pub(crate) fn rust_argument(key_type: &AlgorithmValueType, key: &str) -> Option<String> {
     match key_type {
-        AlgorithmValueType::Text { .. } | AlgorithmValueType::Scalar(SceType::String) => {
-            Some(format!("{key}.as_str()"))
-        }
+        AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
+        | AlgorithmValueType::Scalar(SceType::String) => Some(format!("{key}.as_str()")),
         AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Scalar(SceType::Bytes) => {
             Some(format!("{key}.as_slice()"))
         }

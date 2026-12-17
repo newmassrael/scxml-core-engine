@@ -2115,6 +2115,7 @@ pub(crate) fn algorithm_optional_spelled(
                     elem,
                     AlgorithmValueType::Scalar(SceType::Enum(_))
                         | AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Regexp { .. }
                         | AlgorithmValueType::Record { .. }
                 )
         }
@@ -6045,7 +6046,9 @@ fn render_event_schema(
             use crate::forge::value_type::ValueType;
             let (bound, part) = ty.outermost_bound()?;
             let (unit, upper, pascal) = match part {
-                ValueType::Text { .. } => ("UTF-8 bytes", "MAX_SIZE", "MaxSize"),
+                ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                    ("UTF-8 bytes", "MAX_SIZE", "MaxSize")
+                }
                 ValueType::Bytes { .. } => ("bytes", "MAX_SIZE", "MaxSize"),
                 ValueType::List { .. } => ("elements", "MAX_COUNT", "MaxCount"),
                 // A map's bound is its most entries (docs/adr/0108, D1); an
@@ -44193,6 +44196,7 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             AlgorithmValueType::Scalar(ty) => !matches!(ty, SceType::Bytes | SceType::Enum(_)),
             AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. } => true,
             AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::List { .. }
@@ -50443,7 +50447,8 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         crate::forge::value_type::ValueType::Scalar(ty) => ty.clone(),
         // A text element, of a list a parameter alone holds, is a text read
         // as a `string` parameter is (docs/adr/0223, D6).
-        crate::forge::value_type::ValueType::Text { .. } => SceType::String,
+        crate::forge::value_type::ValueType::Text { .. }
+        | crate::forge::value_type::ValueType::Regexp { .. } => SceType::String,
         // A record element is typed by its schema and a union element by its
         // unit, which a caller resolves before asking for a scalar (the foreach
         // lowering does), and no list holds another element.
@@ -50744,7 +50749,7 @@ fn c11_algorithm_optional(
                 })
         };
     match elem {
-        AlgorithmValueType::Text { .. } => Err(refused(
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => Err(refused(
             " (it declares no bound for the buffer the optional text is held in)",
         )),
         AlgorithmValueType::Bytes { .. }
@@ -51242,7 +51247,9 @@ fn rust_unevaluated_at_build(m: &AlgorithmModel, imports: &[ImportContext]) -> O
         held(ty)
             || matches!(
                 ty,
-                AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Text { .. }
+                AlgorithmValueType::Bytes { .. }
+                    | AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Regexp { .. }
             )
             || ty.list_elem().is_some_and(held)
     };
@@ -51922,6 +51929,7 @@ fn c11_algorithm_map_held(
         AlgorithmValueType::Map { value, .. } => Some(&**value),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Record { .. }
@@ -52065,9 +52073,9 @@ fn c11_map_part_type(
         ))
         .into()),
         ValueType::Scalar(scalar) => Ok(l.type_name(scalar).into_owned()),
-        ValueType::Text { max } => Ok(crate::forge::static_lowering::c_string_storage_type(
-            max.max,
-        )),
+        ValueType::Text { max } | ValueType::Regexp { max } => Ok(
+            crate::forge::static_lowering::c_string_storage_type(max.max),
+        ),
         ValueType::Bytes { max } => {
             Ok(crate::forge::static_lowering::c_bytes_storage_type(max.max))
         }
@@ -53967,7 +53975,7 @@ impl<'a> ListSpelling<'a> {
             // `string` parameter is handed, the caller's text
             // (docs/adr/0223, D6): borrowed on Rust and C11, the language's
             // own string elsewhere.
-            AlgorithmValueType::Text { .. } => match l.lang {
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => match l.lang {
                 crate::generator::Language::Rust => rust_param_type(&SceType::String),
                 crate::generator::Language::Cpp
                 | crate::generator::Language::C11
@@ -54016,7 +54024,10 @@ impl<'a> ListSpelling<'a> {
     /// (docs/adr/0223, D6), held in the containers a record element is held in
     /// on Kotlin and in the runtime's view of texts on C11.
     fn is_text(&self) -> bool {
-        matches!(self.elem, AlgorithmValueType::Text { .. })
+        matches!(
+            self.elem,
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+        )
     }
 
     /// A read-only `list<T>` parameter: a borrowed view of the caller's
@@ -54379,6 +54390,7 @@ impl<'a> TickCount<'a> {
                 matches!(
                     param.sce_type,
                     AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Regexp { .. }
                         | AlgorithmValueType::Bytes { .. }
                         | AlgorithmValueType::List { .. }
                         | AlgorithmValueType::Map { .. }
@@ -54705,6 +54717,7 @@ fn algorithm_length_locals(m: &AlgorithmModel) -> std::collections::BTreeMap<Str
                         && matches!(
                             p.sce_type,
                             AlgorithmValueType::Text { .. }
+                                | AlgorithmValueType::Regexp { .. }
                                 | AlgorithmValueType::Bytes { .. }
                                 | AlgorithmValueType::List { .. }
                         )
@@ -55469,7 +55482,7 @@ fn c11_algorithm_map_part_value(
                 .get(name)
                 .map_or_else(|| ctx.l.local_id(name), |held| (*held).to_string()))
         }
-        ValueType::Text { max } => Ok(format!(
+        ValueType::Text { max } | ValueType::Regexp { max } => Ok(format!(
             "{}({})",
             crate::forge::static_lowering::c_string_storage_of(max.max),
             lowered(InferredType::Str)?
@@ -55763,7 +55776,7 @@ fn lower_c11_map_walk(
         |local: &str, held: &str, part: Option<crate::forge::value_path::Place>, read: &str| {
             let read_at = format!("{read}({walked}, {at})");
             let bound = match part.map(|part| part.ty) {
-                Some(ValueType::Text { .. }) => format!(
+                Some(ValueType::Text { .. } | ValueType::Regexp { .. }) => format!(
                     "const char *{local} = ((const {held} *){read_at})->{};",
                     crate::forge::expr::C_BUFFER_TEXT
                 ),
@@ -55910,7 +55923,10 @@ fn lower_rust_map_stmt(
             BoundedPart::Bytes => InferredType::Bytes,
         };
         let walked = type_ctx.value_of(name).is_some_and(|place| {
-            matches!(place.ty, ValueType::Text { .. } | ValueType::Bytes { .. })
+            matches!(
+                place.ty,
+                ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. }
+            )
         });
         if walked {
             let local = l.local_id(name);
@@ -55995,6 +56011,7 @@ fn lower_rust_map_stmt(
                 lower(written, spelling, InferredType::from_sce_type(scalar))
             }
             AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
@@ -57500,6 +57517,7 @@ fn lower_algorithm_stmt(
                         }
                     }
                     other @ (AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Regexp { .. }
                     | AlgorithmValueType::Bytes { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::List { .. }
@@ -57570,7 +57588,10 @@ fn lower_algorithm_stmt(
             // and Rust, which has no conversion that takes the proof, falls back
             // on a character the proof leaves unreached. Rust alone lowers it
             // ([`reject_text_buffer_in_unsupported_lang`]).
-            if matches!(buffer.ty, AlgorithmValueType::Text { .. }) {
+            if matches!(
+                buffer.ty,
+                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+            ) {
                 let code_point = rhs_ty.is_code_point();
                 if rhs_ty != InferredType::Str && !code_point {
                     let at = rhs_site.locate(Some(0..rhs.trim().len()));
@@ -58596,13 +58617,21 @@ fn lower_algorithm_stmt(
                 // buffer's does. Every return of such a body names it.
                 Some(rhs)
                     if append_buffers.values().any(|decl| {
-                        decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })
+                        decl.output
+                            && matches!(
+                                decl.ty,
+                                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                            )
                     }) =>
                 {
                     let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
                     let name = rhs.trim();
                     let is_the_buffer = append_buffers.get(name).is_some_and(|decl| {
-                        decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })
+                        decl.output
+                            && matches!(
+                                decl.ty,
+                                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                            )
                     });
                     if !is_the_buffer {
                         let at = site.locate(Some(0..name.len()));
@@ -59546,7 +59575,10 @@ fn lower_buffer_call(
              call of an algorithm that returns a text or a byte string"
         )));
     }
-    let text_buffer = matches!(buffer.ty, AlgorithmValueType::Text { .. });
+    let text_buffer = matches!(
+        buffer.ty,
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+    );
     if text_buffer && !call.returned.text {
         return Err(pipeline(format!(
             "the byte string `{alias}` returns reached an append to a text buffer"
@@ -62109,7 +62141,9 @@ impl<'a> AlgorithmTypes<'a> {
                         // An item over a list of texts, which a parameter alone
                         // holds, is a text of the element's bound, read as a
                         // `string` parameter is (docs/adr/0223, D6).
-                        Some(AlgorithmValueType::Text { .. }) => SceType::String,
+                        Some(
+                            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. },
+                        ) => SceType::String,
                         Some(AlgorithmValueType::Record { alias }) => {
                             record_list_items.push((
                                 name,
@@ -62491,6 +62525,7 @@ impl<'a> AlgorithmTypes<'a> {
                     ValueType::Scalar(SceType::Enum(reference)) => reference,
                     ValueType::Scalar(_)
                     | ValueType::Text { .. }
+                    | ValueType::Regexp { .. }
                     | ValueType::Bytes { .. }
                     | ValueType::Optional { .. }
                     | ValueType::Record { .. }
@@ -63383,7 +63418,9 @@ fn render_algorithm(
                 })?;
             for part in place.map_key().into_iter().chain(place.map_value()) {
                 c11_map_part_type(&l, imports, name, &part.ty)?;
-                if let crate::forge::value_type::ValueType::Text { max } = &part.ty {
+                if let crate::forge::value_type::ValueType::Text { max }
+                | crate::forge::value_type::ValueType::Regexp { max } = &part.ty
+                {
                     map_texts.insert(max.max);
                 } else if let crate::forge::value_type::ValueType::Bytes { max } = &part.ty {
                     map_bytes.insert(max.max);
@@ -63435,6 +63472,7 @@ fn render_algorithm(
                 }
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Union { .. }
                 | AlgorithmValueType::List { .. }
@@ -63730,11 +63768,22 @@ fn render_algorithm(
     // algorithm declares `may-fail`. The text is built where its caller holds
     // it. Every other backend builds it in a growable local of the body.
     let text_buffer = declared_return
-        .filter(|returned| matches!(returned, AlgorithmValueType::Text { .. }))
+        .filter(|returned| {
+            matches!(
+                returned,
+                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+            )
+        })
         .and_then(|_| {
             append_buffers
                 .iter()
-                .find(|(_, decl)| decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. }))
+                .find(|(_, decl)| {
+                    decl.output
+                        && matches!(
+                            decl.ty,
+                            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                        )
+                })
                 .map(|(name, decl)| (name.clone(), decl.cap))
         });
     let text_destination = match (lang, &text_buffer) {
@@ -63840,7 +63889,10 @@ fn render_algorithm(
     // text on the way, so a text return is a no-alloc one. A body that builds
     // its text in a text buffer is handed the destination as that buffer.
     let rust_text_destination = match (lang, declared_return) {
-        (Language::Rust, Some(AlgorithmValueType::Text { .. })) if rust_text_buffer.is_none() => {
+        (
+            Language::Rust,
+            Some(AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }),
+        ) if rust_text_buffer.is_none() => {
             let bound = m.signature.returns_max_size().ok_or_else(|| {
                 GenerateError::InvalidConfig(format!(
                     "algorithm '{}' returns a text that states no bound — the parser \
@@ -64947,9 +64999,13 @@ fn render_algorithm_test_vector_sidecar(
     let c11_destination = match return_kind {
         "bytes" => Some(c11_bytes_destination_type(&primary_symbol)),
         "text"
-            if algorithm_buffers(m)
-                .values()
-                .any(|decl| decl.output && matches!(decl.ty, AlgorithmValueType::Text { .. })) =>
+            if algorithm_buffers(m).values().any(|decl| {
+                decl.output
+                    && matches!(
+                        decl.ty,
+                        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                    )
+            }) =>
         {
             Some(c11_text_destination_type(&primary_symbol))
         }

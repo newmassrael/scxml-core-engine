@@ -467,7 +467,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
             scalar.as_attr(),
             scalar.as_attr().to_uppercase()
         )),
-        TypeOf::Text { .. } => Some(format!("{RUNTIME}.text_parameter(literal)")),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(format!("{RUNTIME}.text_parameter(literal)"))
+        }
         TypeOf::Bytes { .. } => Some(format!("{RUNTIME}.bytes_parameter(parameter_id, literal)")),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -509,7 +511,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
             &scalar.as_attr(),
             integer_literal(Language::Python, value)?,
         )),
-        TypeOf::Text { .. } => Some(write("string", literal(value))),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(write("string", literal(value))),
         TypeOf::Bytes { .. } => {
             let octets: String = hex_octets(value)?
                 .into_iter()

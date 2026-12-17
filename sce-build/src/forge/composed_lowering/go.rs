@@ -246,7 +246,7 @@ fn go_saved_writer(
             "sce.SavedWrite{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { .. } => "sce.SavedWriteString".to_string(),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => "sce.SavedWriteString".to_string(),
         ValueType::Bytes { .. } => "sce.SavedWriteBytes".to_string(),
         ValueType::Optional { elem } => format!(
             "func({element} {}) any {{ return optional.Wire({element}, {}) }}",
@@ -315,7 +315,9 @@ fn go_saved_reader(
             "sce.SavedRead{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { max } => format!("sce.SavedBoundedString({})", max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            format!("sce.SavedBoundedString({})", max.max)
+        }
         ValueType::Bytes { max } => format!("sce.SavedBoundedBytes({})", max.max),
         ValueType::Optional { elem } => {
             let present = typed(elem)?;
@@ -387,6 +389,13 @@ fn go_bound_check(
     let (inner_path, inner_value) = (format!("scePath{depth}"), format!("sceValue{depth}"));
     Ok(match ty {
         ValueType::Text { max } => Some(format!("sce.CheckText({path}, {value}, {})", max.max)),
+        // docs/adr/0149, D3: a regular expression a host builds is checked
+        // where it is made, as one a decode reads is.
+        ValueType::Regexp { max } => Some(format!(
+            "sce.CheckRegexp({path}, {value}, {}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
         ValueType::Bytes { max } => Some(format!("sce.CheckBytes({path}, {value}, {})", max.max)),
         // The count is held whatever the elements are; an element with
         // nothing of its own to check is handed to a literal that checks
@@ -661,6 +670,9 @@ impl ComposedSpelling for GoComposed<'_> {
     fn read_text(&self, max: u32, value: &str) -> String {
         format!("{value}.Text({max})")
     }
+    fn read_regexp(&self, max: u32, states: u32, value: &str) -> String {
+        format!("{value}.Regexp({max}, {states})")
+    }
     fn read_bytes(&self, max: u32, value: &str) -> String {
         format!("{value}.Bytes({max})")
     }
@@ -929,6 +941,7 @@ impl ComposedSpelling for GoComposed<'_> {
             | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -1461,6 +1474,7 @@ mod tests {
         assert_eq!(read("float32"), "sce.ValueFloat[float32](v)");
         assert_eq!(read("string[8]"), "v.Text(8)");
         assert_eq!(read("bytes[4]"), "v.Bytes(4)");
+        assert_eq!(read("regexp[8]"), "v.Regexp(8, 1024)");
         assert_eq!(
             read("optional<int64>"),
             "optional.Read(v, func(sceValue sce.PayloadValue) (int64, error) { return \
@@ -1699,6 +1713,12 @@ mod tests {
         assert_eq!(check("uint8", "n"), None);
         assert_eq!(check("enum:Level", "level"), None);
         assert_eq!(check("optional<int64>", "due"), None);
+        // docs/adr/0149, D3: a regular expression is held to its bound and
+        // its states where a host makes it.
+        assert_eq!(
+            check("regexp[4]", "rule"),
+            Some("sce.CheckRegexp(\"rule\", rule, 4, 1024)".to_string())
+        );
         assert_eq!(
             check("list<list<uint8>[2]>[2..3]", "grid"),
             Some(

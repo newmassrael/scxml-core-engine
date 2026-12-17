@@ -830,7 +830,7 @@ pub(crate) fn key_descriptor(
             SceType::Enum(_) => Some("'enum'".to_string()),
             SceType::Float32 | SceType::Float64 | SceType::String | SceType::Bytes => None,
         },
-        ValueType::Text { .. } => Some("'string'".to_string()),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Some("'string'".to_string()),
         ValueType::Bytes { .. } => Some("'bytes'".to_string()),
         ValueType::Record { alias } => {
             let record = scope?.records.get(alias)?;

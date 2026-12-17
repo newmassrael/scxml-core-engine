@@ -12769,6 +12769,7 @@ fn algorithm_record_slots(
         match ty {
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. } => ty.scalar().cloned().map(CalleeSlot::Scalar),
             AlgorithmValueType::Optional { elem } => match (elem.scalar(), elem.record_alias()) {
                 // An optional slot over a scalar (docs/adr/0055): the value of an
@@ -13131,6 +13132,7 @@ pub(crate) fn discover_stateless_signature(
                             }
                             forge::model::AlgorithmValueType::Scalar(_)
                             | forge::model::AlgorithmValueType::Text { .. }
+                            | forge::model::AlgorithmValueType::Regexp { .. }
                             | forge::model::AlgorithmValueType::Bytes { .. }
                             | forge::model::AlgorithmValueType::Optional { .. }
                             | forge::model::AlgorithmValueType::Record { .. }

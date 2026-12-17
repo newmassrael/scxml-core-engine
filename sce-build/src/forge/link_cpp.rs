@@ -592,7 +592,9 @@ fn made(
         ValueType::Scalar(_) => place.to_string(),
         // The explicit copy of the runtime's bounded type, whose bounds are
         // the codec's: a view of a frame's bytes made into the record's own.
-        ValueType::Text { max } => format!("{}({place})", spelling.text_type(max.max)),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            format!("{}({place})", spelling.text_type(max.max))
+        }
         ValueType::Bytes { max } => format!("{}({place})", spelling.bytes_type(max.max)),
         ValueType::Record { alias } => {
             let held = records.record(within, alias)?;

@@ -180,6 +180,7 @@ pub fn composed_defaults_wire(
                     // delivery lacks one (docs/adr/0108, D13 item 2).
                     ValueType::Scalar(_)
                     | ValueType::Text { .. }
+                    | ValueType::Regexp { .. }
                     | ValueType::Bytes { .. }
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
@@ -226,6 +227,7 @@ impl PresentEnum for ValueType {
                 ValueType::Scalar(SceType::Enum(reference)) => Some(reference),
                 ValueType::Scalar(_)
                 | ValueType::Text { .. }
+                | ValueType::Regexp { .. }
                 | ValueType::Bytes { .. }
                 | ValueType::Optional { .. }
                 | ValueType::Record { .. }
@@ -239,6 +241,7 @@ impl PresentEnum for ValueType {
             },
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -1099,6 +1102,7 @@ fn type_parting<'a>(
         (ValueType::Scalar(one), ValueType::Scalar(other)) => declared(one == other),
         // Another bound parts: no bound is raised (docs/adr/0086, section 10.4).
         (ValueType::Text { max: one }, ValueType::Text { max: other })
+        | (ValueType::Regexp { max: one }, ValueType::Regexp { max: other })
         | (ValueType::Bytes { max: one }, ValueType::Bytes { max: other }) => {
             declared(one.max == other.max && one.expr == other.expr)
         }

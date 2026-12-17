@@ -687,7 +687,7 @@ impl Table<'_> {
             TypeOf::Scalar(scalar) => {
                 self.scalar_checks(scopes, place, read, held, scalar, value, lines)
             }
-            TypeOf::Text { .. } => {
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
                 lines.push(text_check(place, read, held, value)?);
                 Ok(())
             }

@@ -248,6 +248,7 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
             TypeOf::Bytes { max } => Some((max.max, max.limit.clone().or_else(|| f.limit.clone()))),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -313,7 +314,7 @@ fn describe_value(
     use serde_json::json;
     Ok(match ty {
         TypeOf::Scalar(scalar) => describe_scalar(scalar, env)?,
-        TypeOf::Text { max } => json!({ "text": max.max }),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => json!({ "text": max.max }),
         TypeOf::Bytes { max } => json!({ "bytes": max.max }),
         TypeOf::Optional { elem } => json!({ "nullable": describe_value(elem, env, records)? }),
         TypeOf::List { elem, max } => json!({
@@ -694,7 +695,7 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         TypeOf::Scalar(SceType::Int64 | SceType::Uint64) => json!("0"),
         TypeOf::Scalar(_) => json!(0),
         TypeOf::Decimal(decimal) => json!(decimal.zero_text()),
-        TypeOf::Text { .. } | TypeOf::Bytes { .. } => json!(""),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } => json!(""),
         TypeOf::List { .. } => json!([]),
         TypeOf::Optional { .. }
         | TypeOf::Record { .. }

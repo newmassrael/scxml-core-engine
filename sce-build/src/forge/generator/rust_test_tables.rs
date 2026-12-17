@@ -305,7 +305,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
             "{RUNNER}::integer_parameter::<{}>(id, literal)",
             rust_type(scalar)
         )),
-        TypeOf::Text { .. } => Some(format!("Ok({RUNNER}::text_parameter(literal))")),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(format!("Ok({RUNNER}::text_parameter(literal))"))
+        }
         TypeOf::Bytes { .. } => Some(format!("{RUNNER}::bytes_parameter(id, literal)")),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -349,7 +351,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
             rust_type(scalar),
             integer_literal(Language::Rust, value)?
         )),
-        TypeOf::Text { .. } => Some(format!(
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(format!(
             "::sce_rust_runtime::json::Value::Text({})",
             owned(value)
         )),

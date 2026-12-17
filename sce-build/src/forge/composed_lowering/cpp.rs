@@ -254,6 +254,14 @@ fn cpp_bound_check(
     Ok(match ty {
         // The bound is the type's (section 7.4).
         ValueType::Text { .. } | ValueType::Bytes { .. } => None,
+        // docs/adr/0149, D3: what a regular expression is beside its bound is
+        // held by no type, so one a host builds is checked where it is made,
+        // as one a decode reads is.
+        ValueType::Regexp { max } => Some(format!(
+            "{bounds}::regexp({path}, {value}, {}u, {}u)",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
         // A lower count is held whatever the elements are, an element with
         // nothing of its own to check handed to a lambda that checks nothing;
         // a list without one is walked only for an element that holds one.
@@ -533,6 +541,9 @@ impl ComposedSpelling for CppComposed<'_> {
     }
     fn read_text(&self, max: u32, _value: &str) -> String {
         format!("{CPP_READER} {{ return sceValue.readText({max}u, sceInto); }}")
+    }
+    fn read_regexp(&self, max: u32, states: u32, _value: &str) -> String {
+        format!("{CPP_READER} {{ return sceValue.readRegexp({max}u, {states}u, sceInto); }}")
     }
     fn read_bytes(&self, max: u32, _value: &str) -> String {
         format!("{CPP_READER} {{ return sceValue.readBytes({max}u, sceInto); }}")
@@ -1271,7 +1282,9 @@ fn cpp_saved_writer(
             "::SCE::Saved::savedWrite{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { .. } => "::SCE::Saved::savedWriteString".to_string(),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            "::SCE::Saved::savedWriteString".to_string()
+        }
         ValueType::Bytes { .. } => "::SCE::Saved::savedWriteBytes".to_string(),
         ValueType::Optional { elem } => format!(
             "[](const auto &{element}) {{ return ::SCE::Saved::savedWriteOptional({element}, {}); \
@@ -1343,7 +1356,9 @@ fn cpp_saved_reader(
             "::SCE::Saved::savedRead{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { max } => format!("::SCE::Saved::savedOwnedText<{}>()", max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            format!("::SCE::Saved::savedOwnedText<{}>()", max.max)
+        }
         ValueType::Bytes { max } => format!("::SCE::Saved::savedOwnedBytes<{}>()", max.max),
         ValueType::Optional { elem } => format!(
             "{head} {{ return ::SCE::Saved::savedReadOptional({saved}, {what}, {}); }}",
@@ -1526,6 +1541,10 @@ mod tests {
         assert_eq!(
             read("bytes[4]"),
             format!("{R} {{ return sceValue.readBytes(4u, sceInto); }}")
+        );
+        assert_eq!(
+            read("regexp[8]"),
+            format!("{R} {{ return sceValue.readRegexp(8u, 1024u, sceInto); }}")
         );
         assert_eq!(
             read("optional<int64>"),
@@ -1784,7 +1803,8 @@ mod tests {
     /// lambda the runtime hands it to, each parameter named by its depth, and
     /// a list without one walked only for an element that holds one. A text,
     /// a byte string and a list's upper bound are their types', so a payload
-    /// of no lower count is not checked at all.
+    /// of no lower count is not checked at all; a regular expression is
+    /// checked against what no type holds of it (docs/adr/0149, D3).
     #[test]
     fn a_cpp_raise_seam_checks_each_lower_count_before_it_encodes() {
         let held = held();
@@ -1806,6 +1826,14 @@ mod tests {
         assert_eq!(check("optional<int64>", "due"), None);
         assert_eq!(check("string[4]", "note"), None);
         assert_eq!(check("bytes[4]", "blob"), None);
+        // docs/adr/0149, D3: what a regular expression is beside its bound
+        // no type holds, so it is checked against its bound and its states.
+        assert_eq!(
+            check("regexp[4]", "rule"),
+            Some(format!(
+                "{b}::regexp(::std::string(\"rule\"), rule, 4u, 1024u)"
+            ))
+        );
         assert_eq!(check("list<list<string[4]>[2]>[3]", "grid"), None);
         assert_eq!(
             check("list<list<uint8>[2]>[2..3]", "grid"),

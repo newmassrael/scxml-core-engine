@@ -101,7 +101,10 @@ pub(crate) fn swift_case_read(variant: &str) -> String {
 fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String, String> {
     let element = format!("sceSaved{depth}");
     Ok(match ty {
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. } => {
             format!("SavedValues.of({value})")
         }
         ValueType::Optional { elem } => format!(
@@ -185,7 +188,7 @@ impl SavedReader<'_, '_> {
             ValueType::Scalar(scalar) => {
                 format!("try SavedValues.{}({saved}, {what})", scalar.as_attr())
             }
-            ValueType::Text { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
                 format!(
                     "try SavedValues.string({saved}, {what}, capacity: {})",
                     max.max
@@ -384,6 +387,13 @@ fn swift_bound_check(
         ValueType::Text { max } => Some(format!(
             "try checkText({path}, {value}, bound: {})",
             max.max
+        )),
+        // docs/adr/0149, D3: a regular expression a host builds is checked
+        // where it is made, as one a decode reads is.
+        ValueType::Regexp { max } => Some(format!(
+            "try checkRegexp({path}, {value}, bound: {}, states: {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
         )),
         ValueType::Bytes { max } => Some(format!(
             "try checkBytes({path}, {value}, bound: {})",
@@ -633,6 +643,12 @@ impl ComposedSpelling for SwiftComposed<'_> {
     fn read_text(&self, max: u32, _value: &str) -> String {
         format!(
             "{} try {SWIFT_READ_BINDING}.text(bound: {max}) }}",
+            closure_head("String")
+        )
+    }
+    fn read_regexp(&self, max: u32, states: u32, _value: &str) -> String {
+        format!(
+            "{} try {SWIFT_READ_BINDING}.regexp(bound: {max}, states: {states}) }}",
             closure_head("String")
         )
     }
@@ -1379,6 +1395,13 @@ mod tests {
             format!("{} try sceValue.bytes(bound: 4) }}", head("[UInt8]"))
         );
         assert_eq!(
+            read("regexp[8]"),
+            format!(
+                "{} try sceValue.regexp(bound: 8, states: 1024) }}",
+                head("String")
+            )
+        );
+        assert_eq!(
             read("optional<int64>"),
             format!("{} try sceValue.optional({wide}) }}", head("Int64?"))
         );
@@ -1580,6 +1603,12 @@ mod tests {
         assert_eq!(check("uint8", "n"), None);
         assert_eq!(check("enum:Level", "level"), None);
         assert_eq!(check("optional<int64>", "due"), None);
+        // docs/adr/0149, D3: a regular expression is held to its bound and
+        // its states where a host makes it.
+        assert_eq!(
+            check("regexp[4]", "rule"),
+            Some("try checkRegexp(\"rule\", rule, bound: 4, states: 1024)".to_string())
+        );
         assert_eq!(
             check("list<list<uint8>[2]>[2..3]", "grid"),
             Some(

@@ -64,6 +64,14 @@ fn nfa_states() -> usize {
     crate::limits::resolve(NFA_STATES.0, NFA_STATES.1) as usize
 }
 
+/// The bound of the states of Thompson's automaton a value of `regexp[N]` is held to where it is
+/// made or read (docs/adr/0149, D3): the build's `regexp_nfa_states`, which a reader of every lane
+/// is handed as a number, so a text the build refuses as a literal is one every run refuses as a
+/// value.
+pub fn nfa_state_bound() -> u32 {
+    crate::limits::resolve(NFA_STATES.0, NFA_STATES.1)
+}
+
 /// `regexp` read and built into Thompson's automaton, refused as docs/adr/0149, D2, items 1 and
 /// 2 refuse it. Judged on every lane, so a document is refused alike whatever it is built for.
 pub fn compiled(regexp: &str) -> Result<Compiled, Refused> {

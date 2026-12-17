@@ -379,6 +379,13 @@ pub(crate) fn rust_read_text(max: u32, value: &str, storage: &str) -> String {
     format!("{value}.text::<{max}, {storage}>()")
 }
 
+/// [`rust_read_text`] for a regular expression supplied at run time
+/// (docs/adr/0149, D3): the runtime's reader checks the text against
+/// RFC 9485's grammar and the bound `states` of its Thompson automaton.
+pub(crate) fn rust_read_regexp(max: u32, states: u32, value: &str, storage: &str) -> String {
+    format!("{value}.regexp::<{max}, {storage}>({states})")
+}
+
 /// [`rust_read_text`] for a byte string of at most `max` bytes, answered as
 /// the portable `SceBytes` held in `storage`.
 pub(crate) fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
@@ -512,6 +519,7 @@ pub(crate) fn rust_saved_read(
         // its own `SavedValue` as a number is (docs/adr/0162, D9).
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -652,6 +660,11 @@ impl ComposedSpelling for RustComposed<'_> {
     // text type (docs/adr/0086, section 7.4), in the machine's storage.
     fn read_text(&self, max: u32, value: &str) -> String {
         rust_read_text(max, value, RUST_STORAGE)
+    }
+    // The runtime's reader checks the text by `sce_rust_regexp`'s own check
+    // (docs/adr/0149, D3) and answers it as the `SceString<N>` it is held in.
+    fn read_regexp(&self, max: u32, states: u32, value: &str) -> String {
+        rust_read_regexp(max, states, value, RUST_STORAGE)
     }
     // The runtime's reader answers the portable `SceBytes<N>` itself.
     fn read_bytes(&self, max: u32, value: &str) -> String {
@@ -1599,6 +1612,7 @@ mod tests {
         assert_eq!(read("bool"), "v.truth()");
         assert_eq!(read("string[8]"), "v.text::<8, SceStorage>()");
         assert_eq!(read("bytes[4]"), "v.bytes::<4, SceStorage>()");
+        assert_eq!(read("regexp[8]"), "v.regexp::<8, SceStorage>(1024)");
         assert_eq!(read("optional<int64>"), "v.optional(|v| v.signed64())");
         assert_eq!(
             read("list<list<uint8>[2]>[3]"),

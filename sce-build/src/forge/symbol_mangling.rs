@@ -771,6 +771,12 @@ fn push_type(out: &mut String, ty: &WrittenType) {
             out.push('t');
             push_written_bound(out, max.as_ref());
         }
+        // docs/adr/0149, D3: a type of its own, so a canonical argument of it
+        // names no instance a text's does.
+        TypeOf::Regexp { max } => {
+            out.push('x');
+            push_written_bound(out, max.as_ref());
+        }
         TypeOf::Bytes { max } => {
             out.push('y');
             push_written_bound(out, max.as_ref());
@@ -930,6 +936,9 @@ impl Reader<'_> {
             })),
             b'n' => TypeOf::Scalar(SceType::from_attr(&self.segment()?)?),
             b't' => TypeOf::Text {
+                max: self.written_bound()?,
+            },
+            b'x' => TypeOf::Regexp {
                 max: self.written_bound()?,
             },
             b'y' => TypeOf::Bytes {

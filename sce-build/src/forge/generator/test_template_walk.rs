@@ -697,6 +697,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             },
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -800,6 +801,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             TypeOf::List { elem, .. } => Ok((**elem).clone()),
             other @ (TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
@@ -999,6 +1001,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                 let range = match &at.ty {
                     TypeOf::Scalar(scalar) => scalar.int_value_range(),
                     TypeOf::Text { .. }
+                    | TypeOf::Regexp { .. }
                     | TypeOf::Bytes { .. }
                     | TypeOf::Optional { .. }
                     | TypeOf::Record { .. }
@@ -1077,7 +1080,10 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
     ) -> Result<Held<'s, B::At>, ForgeError> {
         let present = self.present(at);
         match &present.ty {
-            TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::List { .. } => {}
+            TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::List { .. } => {}
             other @ (TypeOf::Scalar(_)
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
@@ -1586,7 +1592,7 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
             spelling.integer(at, scalar)
         }
         TypeOf::Scalar(_) => return Err(formless(ty)),
-        TypeOf::Text { max } => spelling.text(at, max),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => spelling.text(at, max),
         TypeOf::Bytes { max } => spelling.bytes(at, max),
         TypeOf::Optional { .. } => return Err(optional_out_of_place(ty)),
         TypeOf::List { elem, max } => {
@@ -1601,6 +1607,7 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                 }
                 other @ (TypeOf::Scalar(_)
                 | TypeOf::Text { .. }
+                | TypeOf::Regexp { .. }
                 | TypeOf::Bytes { .. }
                 | TypeOf::Record { .. }
                 | TypeOf::Union { .. }
@@ -1632,6 +1639,7 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                         }
                         other @ (TypeOf::Scalar(_)
                         | TypeOf::Text { .. }
+                        | TypeOf::Regexp { .. }
                         | TypeOf::Bytes { .. }
                         | TypeOf::Record { .. }
                         | TypeOf::Union { .. }

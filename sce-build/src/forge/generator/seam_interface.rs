@@ -153,7 +153,12 @@ pub(super) fn c_string(text: &str) -> String {
 /// is.
 pub(super) fn by_pointer(ty: &SeamType) -> bool {
     match ty.value() {
-        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. }) => true,
+        Some(
+            TypeOf::Bytes { .. }
+            | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
+            | TypeOf::List { .. },
+        ) => true,
         Some(TypeOf::Optional { elem }) => in_a_buffer(elem),
         _ => false,
     }
@@ -162,7 +167,10 @@ pub(super) fn by_pointer(ty: &SeamType) -> bool {
 /// Whether a value of `ty` is held in a buffer of its bound: a byte string and
 /// a text, which no language copies as it copies a number.
 fn in_a_buffer(ty: &ValueType) -> bool {
-    matches!(ty, TypeOf::Bytes { .. } | TypeOf::Text { .. })
+    matches!(
+        ty,
+        TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }
+    )
 }
 
 /// A contract's condition on one line, as the documentation of its item
@@ -339,10 +347,12 @@ fn record_type(
         // of 2026-12-07).
         Some(record)
             if matches!(language, Language::Rust)
-                && record
-                    .fields
-                    .iter()
-                    .any(|(_, ty)| matches!(ty, TypeOf::Bytes { .. } | TypeOf::Text { .. })) =>
+                && record.fields.iter().any(|(_, ty)| {
+                    matches!(
+                        ty,
+                        TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }
+                    )
+                }) =>
         {
             format!(
                 "{}<::sce_forge_runtime::portable::Inline>",
@@ -416,7 +426,7 @@ pub(super) fn byte_bounds(m: &SeamModel) -> Vec<ByteBound> {
 /// and a text).
 pub(super) fn text_bounds(m: &SeamModel) -> Vec<ByteBound> {
     bounds_of(m, |ty| match ty {
-        TypeOf::Text { max } => Some(max),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => Some(max),
         _ => None,
     })
 }
@@ -464,7 +474,7 @@ pub(super) fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
 /// one. What spells a parameter and what passes an argument both ask here.
 pub(super) fn by_reference(ty: &SeamType) -> bool {
     match ty.value() {
-        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => true,
+        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }) => true,
         Some(TypeOf::List { max, .. }) => !fixed(max),
         Some(TypeOf::Optional { elem }) => in_a_buffer(elem),
         _ => false,
@@ -609,7 +619,7 @@ impl RustNames {
         match ty {
             TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
             TypeOf::Bytes { max } => self.bytes(&ByteBound::of(max)),
-            TypeOf::Text { max } => self.text(&ByteBound::of(max)),
+            TypeOf::Text { max } | TypeOf::Regexp { max } => self.text(&ByteBound::of(max)),
             TypeOf::List { elem, max } if fixed(max) => {
                 format!("[{}; {}]", self.value(l, elem), max.max)
             }
@@ -683,7 +693,7 @@ impl RustNames {
             (SeamLiteral::EmptyBytes, TypeOf::Bytes { max }) => {
                 format!("{}::new()", self.bytes(&ByteBound::of(max)))
             }
-            (SeamLiteral::EmptyText, TypeOf::Text { max }) => {
+            (SeamLiteral::EmptyText, TypeOf::Text { max } | TypeOf::Regexp { max }) => {
                 format!("{}::new()", self.text(&ByteBound::of(max)))
             }
             (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
@@ -743,7 +753,7 @@ pub(crate) fn seam_sequence_type(name: &str, unit: &str, ty: &ValueType) -> Opti
     };
     match ty {
         TypeOf::Bytes { max } => Some(names.bytes(&ByteBound::of(max))),
-        TypeOf::Text { max } => Some(names.text(&ByteBound::of(max))),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => Some(names.text(&ByteBound::of(max))),
         _ => None,
     }
 }
@@ -783,7 +793,7 @@ pub(crate) fn seam_c_sequence(m: &SeamModel, ty: &ValueType) -> Option<(String, 
                 )
             })
         }
-        TypeOf::Text { max } => {
+        TypeOf::Text { max } | TypeOf::Regexp { max } => {
             let bound = ByteBound::of(max);
             Some(if bound.limit.is_some() {
                 (names.text(&bound), names.text_of(&bound))
@@ -822,7 +832,7 @@ pub(crate) fn seam_c_list(m: &SeamModel, ty: &ValueType) -> Option<SeamCList> {
             ty: CNames::of(m).list(elem, max.max),
             bound: max.max,
             text: match &**elem {
-                TypeOf::Text { max } => Some(max.max),
+                TypeOf::Text { max } | TypeOf::Regexp { max } => Some(max.max),
                 _ => None,
             },
         }),
@@ -891,15 +901,15 @@ impl EntryCrossing {
             TypeOf::Scalar(SceType::Enum(_)) => Self::Number,
             TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Plain(c_type(scalar)),
             TypeOf::Bytes { .. } => Self::Bytes,
-            TypeOf::Text { .. } => Self::Text,
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Self::Text,
             TypeOf::Optional { elem } => match &**elem {
                 TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Absent(c_type(scalar)),
-                TypeOf::Text { .. } => Self::AbsentText,
+                TypeOf::Text { .. } | TypeOf::Regexp { .. } => Self::AbsentText,
                 _ => return None,
             },
             TypeOf::List { elem, max } if !fixed(max) => match &**elem {
                 TypeOf::Scalar(scalar) if Self::integer(scalar) => Self::Listed(c_type(scalar)),
-                TypeOf::Text { .. } => Self::ListedTexts,
+                TypeOf::Text { .. } | TypeOf::Regexp { .. } => Self::ListedTexts,
                 _ => return None,
             },
             _ => return None,
@@ -1860,7 +1870,7 @@ impl CNames {
             TypeOf::Scalar(SceType::Enum(reference)) => snake(&reference.alias),
             TypeOf::Scalar(scalar) => scalar.as_attr(),
             TypeOf::Bytes { max } => format!("bytes_{}", max.max),
-            TypeOf::Text { max } => format!("string_{}", max.max),
+            TypeOf::Text { max } | TypeOf::Regexp { max } => format!("string_{}", max.max),
             other => {
                 unreachable!("a seam's list holds no `{other}` (forge::seam::admits)")
             }
@@ -1881,7 +1891,9 @@ impl CNames {
         match elem {
             TypeOf::Scalar(scalar) => l.c11_codec_optional(scalar, None),
             TypeOf::Bytes { max } => l.c11_codec_optional(&SceType::Bytes, Some(max.max)),
-            TypeOf::Text { max } => l.c11_codec_optional(&SceType::String, Some(max.max)),
+            TypeOf::Text { max } | TypeOf::Regexp { max } => {
+                l.c11_codec_optional(&SceType::String, Some(max.max))
+            }
             other => unreachable!(
                 "a seam's value that may be absent holds no `{other}` (forge::seam::admits)"
             ),
@@ -1900,7 +1912,7 @@ impl CNames {
                     crate::forge::static_lowering::c_bytes_storage_type(bound.max)
                 }
             }
-            TypeOf::Text { max } => {
+            TypeOf::Text { max } | TypeOf::Regexp { max } => {
                 let bound = ByteBound::of(max);
                 if bound.limit.is_some() {
                     self.text(&bound)
@@ -2080,7 +2092,9 @@ impl CNames {
                 variant(l, &reference.alias, name)
             }
             (SeamLiteral::EmptyBytes, TypeOf::Bytes { .. }) => "{ { 0 }, 0 }".to_string(),
-            (SeamLiteral::EmptyText, TypeOf::Text { .. }) => "{ { 0 } }".to_string(),
+            (SeamLiteral::EmptyText, TypeOf::Text { .. } | TypeOf::Regexp { .. }) => {
+                "{ { 0 } }".to_string()
+            }
             (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => format!(
                 "{{ {{ {} }} }}",
                 items

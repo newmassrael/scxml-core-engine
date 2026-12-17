@@ -151,7 +151,7 @@ impl BoundedPart {
     /// value put into a map of it is built as.
     pub(crate) fn of(ty: &AlgorithmValueType) -> Option<Self> {
         match ty {
-            AlgorithmValueType::Text { .. } => Some(Self::Text),
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => Some(Self::Text),
             AlgorithmValueType::Bytes { .. } => Some(Self::Bytes),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Record { .. }
@@ -507,6 +507,7 @@ impl RustAlgorithmMaps {
             AlgorithmValueType::Set { key, .. } => ((**key).clone(), None),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
@@ -770,9 +771,9 @@ impl MapSpelling {
                 return Ok(part(held)?.map(|spelled| (spelled, None)));
             };
             let stated = match held {
-                AlgorithmValueType::Text { max } | AlgorithmValueType::Bytes { max } => {
-                    max.as_ref().map(|max| max.max.to_string())
-                }
+                AlgorithmValueType::Text { max }
+                | AlgorithmValueType::Regexp { max }
+                | AlgorithmValueType::Bytes { max } => max.as_ref().map(|max| max.max.to_string()),
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Record { .. }
                 | AlgorithmValueType::Union { .. }
@@ -821,6 +822,7 @@ impl MapSpelling {
             }),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }

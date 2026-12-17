@@ -256,7 +256,9 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     let held = expr::place_path(node).and_then(|path| ctx.declared_place(&path));
     if let Some(place) = held {
         if let ValueType::Optional { elem } = &place.ty {
-            if let ValueType::Text { max } | ValueType::Bytes { max } = elem.as_ref() {
+            if let ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } =
+                elem.as_ref()
+            {
                 return TextBound::Bounded(u64::from(max.max));
             }
         }
@@ -274,7 +276,7 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
         return TextBound::Unbounded(Unbounded::at(node, "reads no place a type bounds"));
     };
     if let Some(place) = ctx.declared_place(&path) {
-        if let ValueType::Text { max } = &place.ty {
+        if let ValueType::Text { max } | ValueType::Regexp { max } = &place.ty {
             return TextBound::Bounded(u64::from(max.max));
         }
     }
@@ -307,7 +309,9 @@ pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String>
     }
     let path = expr::place_path(node)?;
     if let Some(place) = ctx.declared_place(&path) {
-        if let ValueType::Text { max } | ValueType::Bytes { max } = place.ty {
+        if let ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } =
+            place.ty
+        {
             return max.limit;
         }
     }

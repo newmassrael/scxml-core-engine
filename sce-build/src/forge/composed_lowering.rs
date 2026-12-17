@@ -92,8 +92,8 @@ pub(crate) use python::{
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
     rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type,
-    rust_read_bytes, rust_read_text, rust_text_type, rust_union_member, rust_union_tag_method,
-    rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
+    rust_read_bytes, rust_read_regexp, rust_read_text, rust_text_type, rust_union_member,
+    rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -424,6 +424,7 @@ pub fn statechart_type(
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Union { .. }
         | ValueType::Decimal(_)
@@ -469,6 +470,7 @@ fn holds_map_through(
             }
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }
@@ -521,6 +523,7 @@ pub fn keyed_members(
             }
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -683,6 +686,12 @@ pub trait ComposedSpelling {
     fn read_enum(&self, held: &MachineEnum, value: &str) -> String;
     /// The reader of a text of at most `max` bytes.
     fn read_text(&self, max: u32, value: &str) -> String;
+    /// The reader of a regular expression supplied at run time
+    /// (docs/adr/0149, D3): a text of at most `max` bytes, read as
+    /// [`Self::read_text`] reads one, that is an I-Regexp (RFC 9485) whose
+    /// Thompson automaton has at most `states` states, refused by the
+    /// runtime's check otherwise (`invalidRegexp`, `regexpTooLarge`).
+    fn read_regexp(&self, max: u32, states: u32, value: &str) -> String;
     /// The reader of a byte string of at most `max` bytes.
     fn read_bytes(&self, max: u32, value: &str) -> String;
     /// The reader of a value that may be absent, `elem` the reader of its
@@ -1498,6 +1507,7 @@ fn plain(ty: &ValueType) -> bool {
         ValueType::Scalar(_) => true,
         ValueType::Optional { elem } => matches!(**elem, ValueType::Scalar(_)),
         ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -1601,6 +1611,7 @@ pub fn copier(
             ValueType::Optional { elem } => &**elem,
             other @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -1616,6 +1627,7 @@ pub fn copier(
             ValueType::Record { .. } => spelling.copy_record(held),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::List { .. }
@@ -1643,7 +1655,13 @@ pub fn copier(
         )
     };
     match (from, to) {
-        (ValueType::Text { .. }, ValueType::Text { max }) => Ok(spelling.copy_text(max.max, held)),
+        // docs/adr/0149, D3: a regular expression is copied into a text's
+        // place and into one of its own, never a text into a regular
+        // expression's, which only its check makes.
+        (ValueType::Text { .. } | ValueType::Regexp { .. }, ValueType::Text { max })
+        | (ValueType::Regexp { .. }, ValueType::Regexp { max }) => {
+            Ok(spelling.copy_text(max.max, held))
+        }
         (ValueType::Bytes { .. }, ValueType::Bytes { max }) => {
             Ok(spelling.copy_bytes(max.max, held))
         }
@@ -1712,7 +1730,7 @@ pub fn machine_type(
             machine_enum(enums, &reference.alias)?.ty.clone()
         }
         ValueType::Scalar(scalar) => spelling.scalar_type(scalar),
-        ValueType::Text { max } => spelling.text_type(max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => spelling.text_type(max.max),
         ValueType::Bytes { max } => spelling.bytes_type(max.max),
         ValueType::Optional { elem } => {
             spelling.optional_type(&machine_type(elem, within, records, enums, spelling)?)
@@ -1796,6 +1814,7 @@ pub fn held_records(
         }
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => {}
         ValueType::Optional { elem } | ValueType::List { elem, .. } => {
@@ -1888,6 +1907,7 @@ pub fn union_reached(
             ValueType::Union { .. } => Some(ty.clone()),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Decimal(_) => None,
             ValueType::Optional { elem } | ValueType::List { elem, .. } => {
@@ -2109,6 +2129,11 @@ pub fn reader(
         }
         ValueType::Scalar(scalar) => spelling.read_scalar(scalar, value),
         ValueType::Text { max } => spelling.read_text(max.max, value),
+        ValueType::Regexp { max } => spelling.read_regexp(
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound(),
+            value,
+        ),
         ValueType::Bytes { max } => spelling.read_bytes(max.max, value),
         ValueType::Optional { elem } => spelling.read_optional(
             value,
@@ -2248,7 +2273,7 @@ pub fn writer(
             spelling.write_enum_of(&reference.alias, held)
         }
         ValueType::Scalar(scalar) => spelling.write_scalar(scalar, held),
-        ValueType::Text { .. } => spelling.write_text(held),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => spelling.write_text(held),
         ValueType::Bytes { .. } => spelling.write_bytes(held),
         ValueType::Optional { elem } => spelling.write_optional(
             held,
@@ -2356,6 +2381,7 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
         ValueType::Set { key, .. } => names_a_declared_type(key),
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => false,
         ValueType::Param { .. } => {
@@ -2532,6 +2558,7 @@ fn part_from_unit(
         // machine.
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::List { .. } => spelling
@@ -2617,6 +2644,7 @@ fn field_from_unit(
                 .ok_or_else(|| unmade(&format!("`{ty}`"))),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -2629,6 +2657,7 @@ fn field_from_unit(
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::List { .. }

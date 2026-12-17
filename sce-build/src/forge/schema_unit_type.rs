@@ -125,7 +125,7 @@ pub(crate) fn unit_type(
     Ok(match lang {
         Language::Rust => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
                 format!(
                     "::sce_forge_runtime::portable::SceString<{}, {RUST_STORAGE}>",
                     max.max
@@ -156,7 +156,7 @@ pub(crate) fn unit_type(
         },
         Language::Kotlin => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { .. } => "String".to_string(),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => "String".to_string(),
             ValueType::Bytes { .. } => "ByteArray".to_string(),
             ValueType::Optional { elem } => format!("{}?", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
@@ -176,7 +176,9 @@ pub(crate) fn unit_type(
         },
         Language::Cpp => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { max } => crate::forge::composed_lowering::cpp_text_type(max.max),
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                crate::forge::composed_lowering::cpp_text_type(max.max)
+            }
             ValueType::Bytes { max } => crate::forge::composed_lowering::cpp_bytes_type(max.max),
             ValueType::Optional { elem } => format!("std::optional<{}>", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
@@ -198,7 +200,7 @@ pub(crate) fn unit_type(
         },
         Language::Go => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { .. } => "string".to_string(),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => "string".to_string(),
             ValueType::Bytes { .. } => "[]byte".to_string(),
             ValueType::Optional { elem } => format!("optional.Of[{}]", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
@@ -218,7 +220,7 @@ pub(crate) fn unit_type(
         },
         Language::Python => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { .. } => "str".to_string(),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => "str".to_string(),
             ValueType::Bytes { .. } => "bytes".to_string(),
             ValueType::Optional { elem } => format!("Optional[{}]", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
@@ -238,7 +240,7 @@ pub(crate) fn unit_type(
         },
         Language::Swift => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { .. } => "String".to_string(),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => "String".to_string(),
             ValueType::Bytes { .. } => "[UInt8]".to_string(),
             ValueType::Optional { elem } => format!("{}?", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
@@ -258,7 +260,7 @@ pub(crate) fn unit_type(
         },
         Language::C11 => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
                 c11.texts.insert(max.max);
                 crate::forge::static_lowering::c_string_storage_type(max.max)
             }
@@ -308,7 +310,7 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
             format!("enum_{}", names.enum_mangle(&reference.alias))
         }
         ValueType::Scalar(t) => t.as_attr(),
-        ValueType::Text { max } => format!("string_{}", max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => format!("string_{}", max.max),
         ValueType::Bytes { max } => format!("bytes_{}", max.max),
         ValueType::Optional { elem } => format!("opt_{}", c11_mangle(elem, names)),
         ValueType::Record { alias } => format!(
@@ -361,7 +363,10 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
 /// unit yet (docs/adr/0108, D13 item 2).
 pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
     match ty {
-        ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::List { .. } => true,
+        ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::List { .. } => true,
         ValueType::Map { .. } | ValueType::Set { .. } => true,
         ValueType::Optional { elem } => rust_holds_storage(elem, scope),
         ValueType::Record { alias } => scope
@@ -448,7 +453,9 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
         return value.to_string();
     }
     match ty {
-        ValueType::Text { .. } | ValueType::Bytes { .. } => format!("{value}.into_storage()"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. } => {
+            format!("{value}.into_storage()")
+        }
         ValueType::List { elem, .. } if !rust_holds_storage(elem, scope) => {
             format!("{value}.into_storage()")
         }

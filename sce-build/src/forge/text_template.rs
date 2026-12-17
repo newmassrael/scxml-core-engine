@@ -41,7 +41,7 @@ pub fn hole_kind(ty: &ValueType, trust: Option<HoleTrust>) -> Result<HoleKind, S
         }
     };
     match ty {
-        ValueType::Text { max } => match trust {
+        ValueType::Text { max } | ValueType::Regexp { max } => match trust {
             Some(trust) => Ok(HoleKind::Text {
                 max: max.clone(),
                 trust,

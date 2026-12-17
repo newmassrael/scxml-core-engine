@@ -354,7 +354,7 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Scalar(scalar) => {
             read_integer(scalar, at).unwrap_or_else(|| Err(Unread::NoForm(formless(ty))))
         }
-        TypeOf::Text { max } => at.held(from_canonical::text::<String>(
+        TypeOf::Text { max } | TypeOf::Regexp { max } => at.held(from_canonical::text::<String>(
             at.value,
             max.max as usize,
             &at.what,
@@ -459,6 +459,7 @@ fn read_list<'v>(
             }
             other @ (TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -495,6 +496,7 @@ fn read_record<'v>(alias: &str, at: &Place<'v>, scope: &TypeScope) -> Result<(),
             }
             held @ (TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }

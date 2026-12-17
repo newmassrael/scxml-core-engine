@@ -147,6 +147,7 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         // refused where the type is read (docs/adr/0164, D13).
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Inductive { .. } => None,
@@ -199,6 +200,7 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Inductive { .. } => None,
@@ -218,6 +220,7 @@ pub fn holds_float(ty: &ValueType) -> bool {
         TypeOf::Map { key, value, .. } => holds_float(key) || holds_float(value),
         TypeOf::Set { key, .. } => holds_float(key),
         TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -242,7 +245,7 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
     match ty {
         TypeOf::Scalar(scalar) => scalar_literal(scalar, text),
         TypeOf::Optional { elem } => literal_of(elem, text),
-        TypeOf::Text { max } => {
+        TypeOf::Text { max } | TypeOf::Regexp { max } => {
             if text.len() <= max.max as usize {
                 Ok(())
             } else {
@@ -340,6 +343,7 @@ pub fn present(ty: &ValueType) -> &ValueType {
         TypeOf::Optional { elem } => elem.as_ref(),
         other @ (TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -363,7 +367,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
     let admitted = match form {
         TestMatcherForm::Specific { .. } => match value {
             TypeOf::Scalar(scalar) => !scalar.is_float(),
-            TypeOf::Text { .. } | TypeOf::Bytes { .. } => true,
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } => true,
             TypeOf::Record { .. }
             | TypeOf::Union { .. }
             | TypeOf::List { .. }
@@ -419,7 +423,7 @@ pub fn attributes_admitted(
 ) -> Result<(), (&'static str, &'static str)> {
     let has_length = matches!(
         present(ty),
-        TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::List { .. }
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. } | TypeOf::List { .. }
     );
     if !has_length {
         if matcher.length_min.is_some() {
@@ -448,6 +452,7 @@ pub fn list_element(ty: &ValueType) -> Option<&ValueType> {
         TypeOf::List { elem, .. } => Some(elem.as_ref()),
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Record { .. }

@@ -1057,7 +1057,7 @@ fn harness_functions(
         for (at, param) in function.params.iter().enumerate() {
             let arg = format!("arg{at}");
             let (ty, held, value) = match param.sce_type.value() {
-                Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => {
+                Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }) => {
                     ("&[u8]", "Vec<u8>", format!("{arg}.to_vec()"))
                 }
                 Some(TypeOf::Scalar(SceType::Bool)) => ("bool", "bool", arg.clone()),
@@ -1160,7 +1160,7 @@ fn enum_alias_of(ty: &ValueType) -> Option<&str> {
 /// value that may be absent holds the loops of the value it holds.
 fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
-        TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => vec![max.max],
         TypeOf::List { elem, max } => {
             let mut all = lengths(elem);
             all.push(max.max.saturating_mul(bytewise_width(elem).unwrap_or(1)));

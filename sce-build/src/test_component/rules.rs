@@ -995,6 +995,7 @@ fn same_type(a: &ValueType, a_scope: &ImportScope, b: &ValueType, b_scope: &Impo
         }
         (TypeOf::Scalar(x), TypeOf::Scalar(y)) => x == y,
         (TypeOf::Text { max: x }, TypeOf::Text { max: y })
+        | (TypeOf::Regexp { max: x }, TypeOf::Regexp { max: y })
         | (TypeOf::Bytes { max: x }, TypeOf::Bytes { max: y }) => x.max == y.max && x.min == y.min,
         (TypeOf::Optional { elem: x }, TypeOf::Optional { elem: y }) => {
             same_type(x, a_scope, y, b_scope)
@@ -1394,6 +1395,7 @@ fn port_direction(
         TypeOf::Record { alias } => template.scope().document(alias),
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Union { .. }

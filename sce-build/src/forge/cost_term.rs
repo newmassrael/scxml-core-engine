@@ -822,7 +822,9 @@ fn param_length(name: &str, bound: Option<&Bound>) -> Term {
 fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<Fields>) -> Shape {
     match ty {
         TypeOf::Scalar(_) | TypeOf::Decimal(_) => Shape::Scalar,
-        TypeOf::Text { max } | TypeOf::Bytes { max } => Shape::Text(fixed_length(of, max.stated())),
+        TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => {
+            Shape::Text(fixed_length(of, max.stated()))
+        }
         TypeOf::Optional { elem } => shape_of(elem, of, records),
         TypeOf::Record { alias } => records(alias).map_or(Shape::Unknown, Shape::Record),
         TypeOf::List { elem, max } => Shape::Seq {

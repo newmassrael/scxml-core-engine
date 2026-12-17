@@ -128,7 +128,9 @@ fn record(plan: &CborPlan<'_>, imports: &[ImportContext], item: &CborItem<'_>) -
     let field = |f: &CborField| -> RecordField {
         let (id, ty) = (&f.id, &f.ty);
         let kind = match ty {
-            ValueType::Text { max } => RecordFieldKind::Text { max: max.max },
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                RecordFieldKind::Text { max: max.max }
+            }
             ValueType::Bytes { max } => RecordFieldKind::Bytes { max: max.max },
             ValueType::Scalar(t) => match cbor_codec::record_field(ty) {
                 Some(("bool", _)) => RecordFieldKind::Bool,

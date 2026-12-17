@@ -441,7 +441,10 @@ fn literal(text: &str, ty: &ValueType) -> Result<SeamLiteral, String> {
             if trimmed.is_empty() {
                 return Ok(SeamLiteral::Array(Vec::new()));
             }
-            if matches!(elem.as_ref(), TypeOf::Bytes { .. } | TypeOf::Text { .. }) {
+            if matches!(
+                elem.as_ref(),
+                TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::Regexp { .. }
+            ) {
                 return Err(format!(
                     "the empty list alone: a contract names no byte string and no text, so \
                      a list of `{elem}` starts with none"
@@ -494,7 +497,7 @@ fn literal(text: &str, ty: &ValueType) -> Result<SeamLiteral, String> {
         }
         // A text is explored as the byte string of its UTF-8 bytes, and starts
         // empty for the same reason.
-        TypeOf::Text { .. } => {
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
             if text.is_empty() {
                 Ok(SeamLiteral::EmptyText)
             } else {

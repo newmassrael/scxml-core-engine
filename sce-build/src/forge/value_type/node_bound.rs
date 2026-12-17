@@ -392,6 +392,7 @@ fn part(ty: &ValueType, fold: Fold, group: &ScopedGroup) -> Result<Part, SizeErr
         }
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_)
         | ValueType::Param { .. }

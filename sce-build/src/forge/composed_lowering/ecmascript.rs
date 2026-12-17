@@ -157,6 +157,9 @@ impl ComposedSpelling for JsComposed {
     fn read_text(&self, max: u32, _value: &str) -> String {
         format!("{{string: {max}}}")
     }
+    fn read_regexp(&self, max: u32, states: u32, _value: &str) -> String {
+        format!("{{regexp: {max}, states: {states}}}")
+    }
     fn read_bytes(&self, max: u32, _value: &str) -> String {
         format!("{{bytes: {max}}}")
     }
@@ -609,6 +612,7 @@ mod tests {
         assert_eq!(read("bool"), "'bool'");
         assert_eq!(read("string[8]"), "{string: 8}");
         assert_eq!(read("bytes[4]"), "{bytes: 4}");
+        assert_eq!(read("regexp[8]"), "{regexp: 8, states: 1024}");
         assert_eq!(read("enum:Level"), "['low', 'high']");
         assert_eq!(read("optional<uint16>"), "{optional: 'uint16'}");
         assert_eq!(

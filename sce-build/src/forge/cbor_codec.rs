@@ -103,6 +103,9 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
     let printed = match present {
         ValueType::Scalar(t) => t.is_unsigned() || matches!(t, SceType::Bool | SceType::Enum(_)),
         ValueType::Text { .. } | ValueType::Bytes { .. } => true,
+        // docs/adr/0149, D6: a regular expression is made only by its check,
+        // which no codec's reader runs, so no codec holds one.
+        ValueType::Regexp { .. } => false,
         ValueType::List { elem, .. } => matches!(**elem, ValueType::Record { .. }),
         // docs/adr/0166, D5: a parameter's part is its instance's, judged
         // where the instance is generated.
@@ -435,6 +438,7 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         ValueType::Text { max } => Some(("text", Some(max.max))),
         ValueType::Bytes { max } => Some(("bytes", Some(max.max))),
         ValueType::Scalar(_)
+        | ValueType::Regexp { .. }
         | ValueType::Optional { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -865,7 +869,9 @@ fn record_type_of(l: &LangCtx, imports: &[ImportContext], e: &CborEntry) -> Stri
 fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
     match ty {
         ValueType::Scalar(t) => l.type_name(t).into_owned(),
-        ValueType::Text { .. } => l.type_name(&SceType::String).into_owned(),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            l.type_name(&SceType::String).into_owned()
+        }
         ValueType::Bytes { .. } => l.type_name(&SceType::Bytes).into_owned(),
         ValueType::Optional { .. }
         | ValueType::Record { .. }
@@ -1027,7 +1033,9 @@ fn render_c(
     // byte string in the buffer of its bound beside its length
     // (`generator::c11_schema_bytes_capacity`).
     insert_cbor_records(&l, plan, imports, &mut ctx, &|ty| match ty {
-        ValueType::Text { max } => crate::forge::static_lowering::c_string_storage_type(max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            crate::forge::static_lowering::c_string_storage_type(max.max)
+        }
         ValueType::Bytes { max } => crate::forge::static_lowering::c_bytes_storage_type(max.max),
         other @ (ValueType::Scalar(_)
         | ValueType::Optional { .. }
@@ -1587,6 +1595,7 @@ fn record_contexts(
         let largest = match &f.ty {
             ValueType::Scalar(t) => int_max(t),
             ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }

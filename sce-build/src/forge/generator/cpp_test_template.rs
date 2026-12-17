@@ -825,7 +825,7 @@ impl CppSpelling {
     /// of anything else the walk counts.
     fn count(&self, at: &Position<'_, CppAt>) -> String {
         match &at.ty {
-            TypeOf::Text { .. } => {
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
                 self.counts_characters.set(true);
                 format!("{TEXT_LENGTH}({})", at.at.expr)
             }
@@ -940,7 +940,7 @@ impl TemplateSpelling for CppSpelling {
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
                 cpp_integer_literal(text).ok_or_else(refused)
             }
-            TypeOf::Text { max } => Ok(match purpose {
+            TypeOf::Text { max } | TypeOf::Regexp { max } => Ok(match purpose {
                 Use::Compare => filters::cpp_text_expression(text),
                 Use::Build => self.bounded(format!(
                     "{}::literal({})",

@@ -245,6 +245,7 @@ fn record_at<'s>(at: &Position<'s>) -> Option<&'s ScopedRecord> {
         TypeOf::Record { alias } => scope.records.get(alias),
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Optional { .. }
         | TypeOf::Union { .. }
@@ -286,7 +287,7 @@ fn matcher(
             TypeOf::Scalar(_) => Body::Integer {
                 value: decimal_integer(text).ok_or_else(unread)?.to_string(),
             },
-            TypeOf::Text { .. } => Body::Charstring { text: text.clone() },
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Body::Charstring { text: text.clone() },
             TypeOf::Bytes { .. } => Body::Octetstring {
                 hex: text.trim().to_ascii_uppercase(),
             },

@@ -528,6 +528,7 @@ pub fn scoped_lineage(
             ValueType::Scalar(SceType::Enum(reference)) => Some(reference.alias.clone()),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -541,6 +542,7 @@ pub fn scoped_lineage(
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }

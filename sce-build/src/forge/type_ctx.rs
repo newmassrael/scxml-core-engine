@@ -1623,6 +1623,7 @@ fn same_type(a: &AlgorithmValueType, b: &AlgorithmValueType) -> bool {
     match (a, b) {
         (AlgorithmValueType::Scalar(a), AlgorithmValueType::Scalar(b)) => a == b,
         (AlgorithmValueType::Text { max: a }, AlgorithmValueType::Text { max: b })
+        | (AlgorithmValueType::Regexp { max: a }, AlgorithmValueType::Regexp { max: b })
         | (AlgorithmValueType::Bytes { max: a }, AlgorithmValueType::Bytes { max: b }) => {
             bound(a) == bound(b)
         }
@@ -2347,6 +2348,7 @@ impl StaticScope {
                         ValueType::Map { .. } => place.map_value(),
                         ValueType::Scalar(_)
                         | ValueType::Text { .. }
+                        | ValueType::Regexp { .. }
                         | ValueType::Bytes { .. }
                         | ValueType::Optional { .. }
                         | ValueType::Record { .. }
@@ -2370,6 +2372,7 @@ impl StaticScope {
                             ),
                             other @ (ValueType::Scalar(_)
                             | ValueType::Text { .. }
+                            | ValueType::Regexp { .. }
                             | ValueType::Bytes { .. }
                             | ValueType::Optional { .. }
                             | ValueType::Record { .. }

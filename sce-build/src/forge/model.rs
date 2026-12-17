@@ -1634,6 +1634,9 @@ impl FieldStart {
             // docs/adr/0166, D3: a value of a type parameter has no literal of
             // every type, so it starts as its instance's argument does.
             ValueType::Param { .. } => FieldStart::Unstarted("a type parameter".to_string()),
+            // docs/adr/0149, D3: a regular expression is made only by its
+            // check, so none exists without a writer.
+            ValueType::Regexp { .. } => FieldStart::Unstarted("a regular expression".to_string()),
             // A scalar, a text and a byte string are one entry, taken above.
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
                 unreachable!("a field of a scalar, a text or a byte string is one entry")
@@ -4622,7 +4625,9 @@ impl CborEntry {
     pub fn text_bound(&self) -> Option<u32> {
         use crate::forge::value_type::ValueType;
         match self.present_type() {
-            ValueType::Text { max } | ValueType::Bytes { max } => Some(max.max),
+            ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } => {
+                Some(max.max)
+            }
             ValueType::Scalar(_)
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -7470,7 +7475,12 @@ impl AlgorithmModel {
         collect_buffers_and_returns(&self.body, &mut buffers, &mut returned);
         buffers
             .into_iter()
-            .filter(|(_, ty)| matches!(ty, AlgorithmValueType::Text { .. }))
+            .filter(|(_, ty)| {
+                matches!(
+                    ty,
+                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                )
+            })
             .map(|(name, _)| name)
             .collect()
     }
@@ -7709,7 +7719,10 @@ pub fn is_buffer_local(sce_type: &AlgorithmValueType, init: Option<&str>) -> boo
 /// empty and is filled only by `<sce:append>`, as a byte buffer is. A text local
 /// with an `init` is a value.
 pub fn is_text_buffer(sce_type: &AlgorithmValueType, init: Option<&str>) -> bool {
-    matches!(sce_type, AlgorithmValueType::Text { .. }) && init.is_none()
+    matches!(
+        sce_type,
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+    ) && init.is_none()
 }
 
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): the buffer local an algorithm
@@ -7734,7 +7747,7 @@ pub fn output_buffer_of<'a>(
 ) -> Option<&'a str> {
     let returns_text = match signature.return_type.as_ref() {
         Some(ty) if ty.is_append_buffer() => false,
-        Some(AlgorithmValueType::Text { .. }) => true,
+        Some(AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }) => true,
         _ => return None,
     };
     let mut buffers = Vec::new();
@@ -7742,7 +7755,13 @@ pub fn output_buffer_of<'a>(
     collect_buffers_and_returns(body, &mut buffers, &mut returned);
     let candidates: Vec<&str> = buffers
         .into_iter()
-        .filter(|(_, ty)| !returns_text || matches!(ty, AlgorithmValueType::Text { .. }))
+        .filter(|(_, ty)| {
+            !returns_text
+                || matches!(
+                    ty,
+                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                )
+        })
         .map(|(name, _)| name)
         .collect();
     returned

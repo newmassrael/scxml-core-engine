@@ -327,7 +327,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
             "{RUNNER}::integerParameter(id, literal, &{})",
             saved_writer(scalar)
         )),
-        TypeOf::Text { .. } => Some(format!("{RUNNER}::textParameter(literal)")),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(format!("{RUNNER}::textParameter(literal)"))
+        }
         TypeOf::Bytes { .. } => Some(format!("{RUNNER}::bytesParameter(id, literal)")),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -367,7 +369,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
             cpp_type(scalar),
             super::cpp_test_template::cpp_integer_literal(value)?
         )),
-        TypeOf::Text { .. } => Some(format!(
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(format!(
             "::SCE::Saved::savedWriteString({})",
             filters::cpp_text_expression(value)
         )),

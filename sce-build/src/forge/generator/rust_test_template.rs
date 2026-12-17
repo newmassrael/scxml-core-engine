@@ -622,6 +622,7 @@ fn passed_by_value(ty: &ValueType) -> bool {
         TypeOf::Scalar(_) | TypeOf::Decimal(_) => true,
         TypeOf::Optional { elem } => matches!(**elem, TypeOf::Scalar(_)),
         TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
@@ -762,6 +763,7 @@ impl JoinSpelling for RustSpelling {
             TypeOf::Bytes { .. } => format!("{}[..] {operator} {rhs}", at.at.base),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -785,7 +787,7 @@ impl JoinSpelling for RustSpelling {
             _ => {}
         }
         let counted = match &at.ty {
-            TypeOf::Text { .. } => format!("{base}.chars().count()"),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => format!("{base}.chars().count()"),
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
@@ -958,7 +960,7 @@ impl TemplateSpelling for RustSpelling {
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
                 integer_literal(Language::Rust, text).ok_or_else(refused)
             }
-            TypeOf::Text { max } => {
+            TypeOf::Text { max } | TypeOf::Regexp { max } => {
                 let literal = format!("\"{}\"", filters::escape_rust(text.to_string()));
                 Ok(match purpose {
                     Use::Compare => literal,

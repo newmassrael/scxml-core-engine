@@ -536,6 +536,13 @@ pub enum TypeOf<B> {
     Text { max: B },
     /// `bytes[B]`: a byte string of at most `max` bytes.
     Bytes { max: B },
+    /// `regexp[B]`: a regular expression supplied at run time, a text of at
+    /// most `max` bytes that is an I-Regexp (RFC 9485) whose Thompson
+    /// automaton has at most the build's `regexp_nfa_states` states
+    /// (docs/adr/0149, D3). It is held, sent and saved as a `string[B]` is,
+    /// and made only by `regexp(t)` or a decode, each of which checks it, so
+    /// no value of it is ever invalid.
+    Regexp { max: B },
     /// `optional<T>`: absent, or a value of `elem`. `elem` is never itself
     /// optional.
     Optional { elem: Box<TypeOf<B>> },
@@ -715,6 +722,10 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 Some(bound) => keyed(serializer, "string", bound),
                 None => SceType::String.serialize(serializer),
             },
+            Self::Regexp { max } => match max.stated() {
+                Some(bound) => keyed(serializer, "regexp", bound),
+                None => serializer.serialize_str("regexp"),
+            },
             Self::Bytes { max } => match max.stated() {
                 Some(bound) => keyed(serializer, "bytes", bound),
                 None => SceType::Bytes.serialize(serializer),
@@ -870,6 +881,7 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                 scalar,
                 {"type": "object", "required": ["string"], "properties": {"string": upper}},
                 {"type": "object", "required": ["bytes"], "properties": {"bytes": upper}},
+                {"type": "object", "required": ["regexp"], "properties": {"regexp": upper}},
                 {"type": "object", "required": ["optional"], "properties": {"optional": this}},
                 {"type": "object", "required": ["record"], "properties": {"record": {"type": "string"}}},
                 {"type": "object", "required": ["union"], "properties": {"union": {"type": "string"}}},
@@ -994,6 +1006,10 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 write!(f, "string")?;
                 bracket(f, max)
             }
+            Self::Regexp { max } => {
+                write!(f, "regexp")?;
+                bracket(f, max)
+            }
             Self::Bytes { max } => {
                 write!(f, "bytes")?;
                 bracket(f, max)
@@ -1043,6 +1059,7 @@ impl<B> TypeOf<B> {
         match self {
             Self::Scalar(t) => t.as_attr(),
             Self::Text { .. } => "string".to_string(),
+            Self::Regexp { .. } => "regexp".to_string(),
             Self::Bytes { .. } => "bytes".to_string(),
             Self::Optional { .. } => "optional".to_string(),
             Self::Record { .. } => "record".to_string(),
@@ -1077,6 +1094,7 @@ impl<B> TypeOf<B> {
             Self::Map { key, .. } | Self::Set { key, .. } => Some(key),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -1095,6 +1113,7 @@ impl<B> TypeOf<B> {
             Self::Map { order, .. } | Self::Set { order, .. } => Some(order),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -1140,6 +1159,7 @@ impl<B> TypeOf<B> {
             Self::Map { value, .. } => Some(value),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -1186,6 +1206,7 @@ impl<B> TypeOf<B> {
                 Self::Scalar(t) => WrittenType::list_elem_admitted(t),
                 Self::Record { .. } => true,
                 Self::Text { .. }
+                | Self::Regexp { .. }
                 | Self::Bytes { .. }
                 | Self::Optional { .. }
                 | Self::Union { .. }
@@ -1201,6 +1222,8 @@ impl<B> TypeOf<B> {
             // A decimal is held at a key where a lowering holds one (docs/adr/0162,
             // Order of work), and no lowering of a statechart's map does yet.
             Self::Decimal(_) => false,
+            // docs/adr/0149, D6: a regular expression is held by no slot yet.
+            Self::Regexp { .. } => false,
             // docs/adr/0166, D4: a parameter is held where its classes entail
             // it, which the check once decides; read alone, it is not.
             Self::Param { .. } => false,
@@ -1303,6 +1326,7 @@ impl<B> TypeOf<B> {
         self.walk(&mut |ty| {
             let stated = match ty {
                 Self::Text { max }
+                | Self::Regexp { max }
                 | Self::Bytes { max }
                 | Self::List { max, .. }
                 | Self::Map { max, .. }
@@ -1336,6 +1360,7 @@ impl<B> TypeOf<B> {
             // A member's fields are its own document's, as a record's are.
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -1355,6 +1380,7 @@ impl<B> TypeOf<B> {
             Self::Set { key, .. } => 1 + key.depth(),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -1372,7 +1398,7 @@ impl<B> TypeOf<B> {
     pub fn scalar(&self) -> Option<&SceType> {
         match self {
             Self::Scalar(t) => Some(t),
-            Self::Text { .. } => Some(&TEXT_SCALAR),
+            Self::Text { .. } | Self::Regexp { .. } => Some(&TEXT_SCALAR),
             Self::Bytes { .. } => Some(&BYTES_SCALAR),
             Self::List { .. }
             | Self::Map { .. }
@@ -1393,6 +1419,7 @@ impl<B> TypeOf<B> {
             Self::Optional { elem } => Some(elem),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::List { .. }
             | Self::Map { .. }
@@ -1438,6 +1465,7 @@ impl<B: BoundSlot> TypeOf<B> {
         self.walk(&mut |ty| {
             let max = match ty {
                 Self::Text { max }
+                | Self::Regexp { max }
                 | Self::Bytes { max }
                 | Self::List { max, .. }
                 | Self::Map { max, .. }
@@ -1469,6 +1497,7 @@ fn not_a_key_by_constructor<B>(key: &TypeOf<B>) -> Option<NotAKeyWhy> {
         TypeOf::Scalar(SceType::Float32 | SceType::Float64) => Some(NotAKeyWhy::Float),
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
         | TypeOf::Decimal(_) => None,
@@ -1851,6 +1880,7 @@ impl WrittenType {
     pub fn outer_bound(&self) -> Option<&Option<Bound>> {
         match self {
             Self::Text { max }
+            | Self::Regexp { max }
             | Self::Bytes { max }
             | Self::List { max, .. }
             | Self::Map { max, .. }
@@ -1874,6 +1904,7 @@ impl WrittenType {
     pub fn outermost_bounded(&self) -> Option<&Self> {
         match self {
             Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::List { .. }
             | Self::Map { .. }
@@ -1902,6 +1933,7 @@ impl WrittenType {
     fn set_outer(self, bound: Bound, place: &str) -> Result<Self, TypeRefusal> {
         match self {
             Self::Text { max: None } => Ok(Self::Text { max: Some(bound) }),
+            Self::Regexp { max: None } => Ok(Self::Regexp { max: Some(bound) }),
             Self::Bytes { max: None } => Ok(Self::Bytes { max: Some(bound) }),
             Self::List { elem, max: None } => Ok(Self::List {
                 elem,
@@ -1928,6 +1960,7 @@ impl WrittenType {
                 order,
             }),
             Self::Text { max: Some(_) }
+            | Self::Regexp { max: Some(_) }
             | Self::Bytes { max: Some(_) }
             | Self::List { max: Some(_), .. }
             | Self::Map { max: Some(_), .. }
@@ -1963,6 +1996,9 @@ impl WrittenType {
             Self::Scalar(t) => ValueType::Scalar(t),
             Self::Decimal(decimal) => ValueType::Decimal(decimal),
             Self::Text { max } => ValueType::Text {
+                max: required(max)?,
+            },
+            Self::Regexp { max } => ValueType::Regexp {
                 max: required(max)?,
             },
             Self::Bytes { max } => ValueType::Bytes {
@@ -2067,6 +2103,7 @@ impl WrittenType {
         match self {
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -2113,6 +2150,7 @@ impl WrittenType {
                 depth,
             },
             Self::Text { max } => Self::Text { max: bound(max)? },
+            Self::Regexp { max } => Self::Regexp { max: bound(max)? },
             Self::Bytes { max } => Self::Bytes { max: bound(max)? },
             Self::Optional { elem } => Self::Optional {
                 elem: Box::new(elem.bind_open_values(bind)?),
@@ -2184,6 +2222,7 @@ impl WrittenType {
                 depth: bound(depth.map(|depth| *depth)).map(Box::new),
             },
             Self::Text { max } => Self::Text { max: bound(max) },
+            Self::Regexp { max } => Self::Regexp { max: bound(max) },
             Self::Bytes { max } => Self::Bytes { max: bound(max) },
             Self::Optional { elem } => Self::Optional {
                 elem: Box::new(elem.resolve_limits(resolve)),
@@ -2244,7 +2283,11 @@ fn value_leaf(ty: &ValueType) -> Option<(SceType, Option<&Bound>)> {
         ValueType::Scalar(t) => Some((t.clone(), None)),
         ValueType::Text { max } => Some((SceType::String, Some(max))),
         ValueType::Bytes { max } => Some((SceType::Bytes, Some(max))),
-        ValueType::Optional { .. }
+        // docs/adr/0149, D3: a regular expression is a text that a check made,
+        // and the scalar `string` carries no check: it is read by the
+        // composed reader of its type, which checks it ([`Composition`]).
+        ValueType::Regexp { .. }
+        | ValueType::Optional { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::Param { .. }
@@ -2272,6 +2315,7 @@ impl ValueType {
                 .ok_or_else(|| Composition::of(&**elem)),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -2299,7 +2343,7 @@ impl ValueType {
     /// its own document.
     pub fn holds_text(&self) -> bool {
         let mut found = false;
-        self.walk(&mut |ty| found |= matches!(ty, Self::Text { .. }));
+        self.walk(&mut |ty| found |= matches!(ty, Self::Text { .. } | Self::Regexp { .. }));
         found
     }
 
@@ -2317,6 +2361,7 @@ impl ValueType {
             Self::Optional { elem } | Self::List { elem, .. } => elem.enum_leaf(),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -2335,6 +2380,7 @@ impl ValueType {
             Self::Optional { elem } | Self::List { elem, .. } => elem.enum_leaf_mut(),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -2353,6 +2399,7 @@ impl ValueType {
     pub fn outermost_bound(&self) -> Option<(&Bound, &Self)> {
         match self {
             Self::Text { max }
+            | Self::Regexp { max }
             | Self::Bytes { max }
             | Self::List { max, .. }
             | Self::Map { max, .. }
@@ -2374,6 +2421,9 @@ impl ValueType {
             Self::Scalar(t) => WrittenType::Scalar(t.clone()),
             Self::Decimal(decimal) => WrittenType::Decimal(*decimal),
             Self::Text { max } => WrittenType::Text {
+                max: Some(max.clone()),
+            },
+            Self::Regexp { max } => WrittenType::Regexp {
                 max: Some(max.clone()),
             },
             Self::Bytes { max } => WrittenType::Bytes {
@@ -2560,6 +2610,11 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
         "string" => {
             let max = read_bracket(cursor, start, Counted::Bytes)?;
             return Ok(WrittenType::Text { max });
+        }
+        // docs/adr/0149, D3: a text bounded in bytes, as `string[N]` is.
+        "regexp" => {
+            let max = read_bracket(cursor, start, Counted::Bytes)?;
+            return Ok(WrittenType::Regexp { max });
         }
         "bytes" => {
             let max = read_bracket(cursor, start, Counted::Bytes)?;
@@ -3042,10 +3097,17 @@ impl Composition {
         match self.constructor.as_str() {
             "map" | "set" => Some(MAP_LANDING),
             "decimal" => Some(DECIMAL_LANDING),
+            "regexp" => Some(REGEXP_LANDING),
             _ => None,
         }
     }
 }
+
+/// The record a refusal of a regular expression supplied at run time names,
+/// where a lowering reads it through no reader of its own type: the decision
+/// that holds the type, its decode check and `regexp(t)` on every lane
+/// (docs/adr/0149, D6).
+pub const REGEXP_LANDING: &str = "docs/adr/0149, D6";
 
 /// What a composition names the constructor of a value of a member of an
 /// inductive document by, before `record` or `union`: `inductive record`.
@@ -3287,6 +3349,7 @@ impl WrittenType {
             Self::List { elem, .. } => Some(elem),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
@@ -3317,6 +3380,7 @@ impl WrittenType {
             Self::Record { alias } => Some(alias),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Union { .. }
             | Self::List { .. }
@@ -3336,6 +3400,7 @@ impl WrittenType {
             Self::Union { alias } => Some(alias),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::List { .. }
@@ -3395,7 +3460,10 @@ impl WrittenType {
     /// set are held by no slot yet, at any depth (docs/adr/0108, D10): each
     /// is refused by name, its constructor naming the record that lands it
     /// ([`Composition::landing`]). So is a value of a member of an inductive
-    /// document, at any depth (docs/adr/0164, D13).
+    /// document, at any depth (docs/adr/0164, D13). So is a regular
+    /// expression supplied at run time, at any depth: a store into its slot
+    /// is made only by its check, which no slot's lowering spells yet
+    /// (docs/adr/0149, D6).
     pub fn slot_view(&self) -> Result<&Self, Composition> {
         match self {
             // docs/adr/0166, D4 and D5: a parameter stands where its classes
@@ -3406,7 +3474,8 @@ impl WrittenType {
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Param { .. } => Ok(self),
-            Self::Union { .. }
+            Self::Regexp { .. }
+            | Self::Union { .. }
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
@@ -3416,6 +3485,7 @@ impl WrittenType {
                 Self::Record { .. } | Self::Param { .. } => Ok(self),
                 other @ (Self::Scalar(_)
                 | Self::Text { .. }
+                | Self::Regexp { .. }
                 | Self::Bytes { .. }
                 | Self::Optional { .. }
                 | Self::Union { .. }
@@ -3431,7 +3501,8 @@ impl WrittenType {
                 | Self::Bytes { .. }
                 | Self::Record { .. }
                 | Self::Param { .. } => Ok(self),
-                other @ (Self::Optional { .. }
+                other @ (Self::Regexp { .. }
+                | Self::Optional { .. }
                 | Self::Union { .. }
                 | Self::List { .. }
                 | Self::Map { .. }
@@ -3460,6 +3531,7 @@ impl WrittenType {
             Self::List { .. } if texts && self.is_list_of_texts() => Ok(self),
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -3526,6 +3598,7 @@ impl WrittenType {
             }
             Self::Scalar(_)
             | Self::Text { .. }
+            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -3573,6 +3646,7 @@ impl WrittenType {
     pub fn split_outer_bound(self) -> (Self, Option<Bound>) {
         match self {
             Self::Text { max } => (Self::Text { max: None }, max),
+            Self::Regexp { max } => (Self::Regexp { max: None }, max),
             Self::Bytes { max } => (Self::Bytes { max: None }, max),
             Self::List { elem, max } => (Self::List { elem, max: None }, max),
             Self::Map {
@@ -4316,7 +4390,7 @@ fn size_term(
     match ty {
         ValueType::Scalar(t) => scalar_size(t, measure, env).map(natural),
         ValueType::Decimal(decimal) => Ok(natural(decimal.size(measure))),
-        ValueType::Text { max } | ValueType::Bytes { max } => {
+        ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } => {
             let b = max.term();
             match measure {
                 Measure::Json => json_string_max_term(&b),
@@ -5003,6 +5077,7 @@ fn depth_at(
     match ty {
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => Ok(0),
         ValueType::Optional { elem } => depth_at(elem, env, records),
@@ -5079,6 +5154,7 @@ fn pointer_at(
     match ty {
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => Ok((String::new(), 0)),
         ValueType::Optional { elem } => pointer_at(elem, env, records),
@@ -5392,7 +5468,7 @@ fn binding_site(
             // so, it is the unbounded text it would be, which has no size.
             SceType::String | SceType::Bytes => return Err(SizeError::Overflow.into()),
         },
-        ValueType::Text { .. } => JsonSite::Text,
+        ValueType::Text { .. } | ValueType::Regexp { .. } => JsonSite::Text,
         ValueType::Bytes { .. } => JsonSite::Bytes,
         ValueType::Decimal(decimal) => JsonSite::Decimal(*decimal),
         ValueType::Optional { elem } => {
@@ -6299,7 +6375,7 @@ fn json_schema(
         // `maxLength` counts characters (draft-bhutton-json-schema-validation-01,
         // section 6.3.1): a text of at most B bytes has at most B of them, so it
         // admits every value and some longer, which the reader refuses.
-        ValueType::Text { max } => SchemaObject::typed("string")
+        ValueType::Text { max } | ValueType::Regexp { max } => SchemaObject::typed("string")
             .with(Keyword::MaxLength, SchemaNode::value(max.max))
             .with(Keyword::MaxBytes, SchemaNode::value(max.max)),
         ValueType::Bytes { max } => SchemaObject::typed("string")
@@ -6880,7 +6956,7 @@ fn gbnf(
 ) -> Result<String, GrammarError> {
     Ok(match ty {
         ValueType::Scalar(t) => gbnf_scalar(t, env, rules)?,
-        ValueType::Text { max } => {
+        ValueType::Text { max } | ValueType::Regexp { max } => {
             rules.text = rules.text.max(Some(max.max));
             format!("{GBNF_QUOTE} t{} {GBNF_QUOTE}", max.max)
         }
@@ -7141,6 +7217,8 @@ impl Misfit {
 ///   enum ([`TypeIdentity::same_enum`]);
 /// - `string[a]` fits `string[b]`, and `bytes[a]` fits `bytes[b]`, when
 ///   `a <= b`;
+/// - `regexp[a]` fits `regexp[b]` and `string[b]` when `a <= b`, and no
+///   text fits `regexp[b]`, which only its check makes (docs/adr/0149, D3);
 /// - `list<S>[a]` fits `list<T>[b]` when `S` fits `T` and `a <= b`;
 /// - `map<K, S>[a]` fits `map<L, T>[b]` when `K` fits `L`, `S` fits `T` and
 ///   `a <= b`, and `set<K>[a]` fits `set<L>[b]` when `K` fits `L` and `a <= b`
@@ -7204,6 +7282,7 @@ pub fn count_left_to_send(from: &ValueType, to: &ValueType) -> Option<u32> {
         ValueType::Optional { elem } => elem.as_ref(),
         other @ (ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -7251,7 +7330,11 @@ fn fits_at(
                 Err(misfit(MisfitReason::Constructor))
             }
         }
-        (ValueType::Text { max: a }, ValueType::Text { max: b })
+        // docs/adr/0149, D3: a regular expression is a text, and fits a text's
+        // place; a text fits a regular expression's place only through
+        // `regexp(t)`, which checks it, so it is no fit here.
+        (ValueType::Text { max: a } | ValueType::Regexp { max: a }, ValueType::Text { max: b })
+        | (ValueType::Regexp { max: a }, ValueType::Regexp { max: b })
         | (ValueType::Bytes { max: a }, ValueType::Bytes { max: b }) => {
             if at_most(a, b) {
                 Ok(())
@@ -7397,6 +7480,7 @@ fn fits_at(
         (
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
@@ -8641,7 +8725,7 @@ mod tests {
                 }
                 SceType::String | SceType::Bytes => unreachable!("never a scalar"),
             },
-            ValueType::Text { max } | ValueType::Bytes { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } => {
                 format!("\"{}\"", "\\u0001".repeat(max.max as usize))
             }
             ValueType::Optional { elem } => {
@@ -8867,7 +8951,7 @@ mod tests {
                 }
                 SceType::String | SceType::Bytes => unreachable!("never a scalar"),
             },
-            ValueType::Text { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
                 let mut v = cbor_head(3, u64::from(max.max));
                 v.resize(v.len() + max.max as usize, b'a');
                 v
@@ -9178,7 +9262,9 @@ mod tests {
             ValueType::Scalar(s) => [s.as_attr()].into(),
             ValueType::Record { alias } => [format!("record:{}", document_of(alias))].into(),
             ValueType::Union { alias } => [format!("union:{}", document_of(alias))].into(),
-            ValueType::Text { max } => (0..=max.max).map(|n| format!("s{n}")).collect(),
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                (0..=max.max).map(|n| format!("s{n}")).collect()
+            }
             ValueType::Bytes { max } => (0..=max.max).map(|n| format!("b{n}")).collect(),
             ValueType::Optional { elem } => {
                 let mut out = values_of(elem);
@@ -9363,6 +9449,67 @@ mod tests {
             reasons.into_iter().collect::<Vec<_>>(),
             ["Bound", "Constructor", "Identity", "MayBeAbsent"]
         );
+    }
+
+    /// docs/adr/0149, D3: `regexp[N]` is read, printed and written as its own
+    /// constructor; a value of it fits a text's place, and a text fits no
+    /// regular expression's place, which only its check makes.
+    #[test]
+    fn a_run_time_regexp_is_a_type_of_its_own_that_fits_a_text_and_no_text_fits_it() {
+        let written = WrittenType::read("regexp[8]").unwrap();
+        assert_eq!(
+            written,
+            TypeOf::Regexp {
+                max: Some(Bound::of(8))
+            }
+        );
+        assert_eq!(written.to_string(), "regexp[8]");
+        assert_eq!(written.constructor(), "regexp");
+        assert_eq!(
+            serde_json::to_value(&written).unwrap(),
+            serde_json::json!({"regexp": 8})
+        );
+        assert_eq!(
+            serde_json::to_value(WrittenType::read("regexp").unwrap()).unwrap(),
+            serde_json::json!("regexp")
+        );
+        let pattern = ty("regexp[8]");
+        assert_eq!(pattern, ValueType::Regexp { max: Bound::of(8) });
+        assert_eq!(pattern.written().to_string(), "regexp[8]");
+        assert!(fits(&pattern, &ty("string[8]"), &Documents).is_ok());
+        assert!(fits(&pattern, &ty("regexp[16]"), &Documents).is_ok());
+        assert_eq!(
+            fits(&ty("regexp[16]"), &pattern, &Documents)
+                .unwrap_err()
+                .why,
+            MisfitReason::Bound
+        );
+        assert_eq!(
+            fits(&ty("string[8]"), &pattern, &Documents)
+                .unwrap_err()
+                .why,
+            MisfitReason::Constructor
+        );
+        // No leaf view reads it and no slot holds it yet: each refuses it by
+        // name, naming the decision that lands it.
+        for text in ["regexp[8]", "optional<regexp[8]>"] {
+            let refused = ty(text).entry().unwrap_err();
+            assert_eq!(
+                (refused.place.as_str(), refused.constructor.as_str()),
+                ("regexp[8]", "regexp"),
+                "{text}"
+            );
+            assert_eq!(refused.landing(), Some(REGEXP_LANDING), "{text}");
+            assert_eq!(
+                WrittenType::read(text)
+                    .unwrap()
+                    .slot_view()
+                    .unwrap_err()
+                    .constructor,
+                "regexp",
+                "{text}"
+            );
+        }
     }
 
     #[test]

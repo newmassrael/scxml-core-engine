@@ -3441,6 +3441,7 @@ fn parse_test_suite(
         let literal_type = match &parameter_type {
             crate::forge::value_type::TypeOf::Scalar(scalar) => !scalar.is_float(),
             crate::forge::value_type::TypeOf::Text { .. }
+            | crate::forge::value_type::TypeOf::Regexp { .. }
             | crate::forge::value_type::TypeOf::Bytes { .. } => true,
             crate::forge::value_type::TypeOf::Optional { .. }
             | crate::forge::value_type::TypeOf::Record { .. }
@@ -7158,7 +7159,11 @@ fn read_cbor_entry_type(
                 }));
             }
             let rule = match written.outermost_bounded() {
-                Some(WrittenType::Text { .. } | WrittenType::Bytes { .. }) => None,
+                Some(
+                    WrittenType::Text { .. }
+                    | WrittenType::Regexp { .. }
+                    | WrittenType::Bytes { .. },
+                ) => None,
                 Some(_) => Some(
                     "no size attribute on a list: its bound is written in its type, as \
                      `list<T>[N]`",
@@ -7202,6 +7207,7 @@ fn read_cbor_entry_type(
             }
             WrittenType::Scalar(_)
             | WrittenType::Text { .. }
+            | WrittenType::Regexp { .. }
             | WrittenType::Optional { .. }
             | WrittenType::Record { .. }
             | WrittenType::Union { .. }
@@ -17418,7 +17424,10 @@ pub(crate) fn parse_algorithm_stmt(
                 // A text local that states no `init` is a text buffer, empty and
                 // filled only by `<sce:append>` (docs/adr/0184, D3), its bound
                 // the type's; every other scalar starts at its `init`.
-                if matches!(sce_type, AlgorithmValueType::Text { .. }) {
+                if matches!(
+                    sce_type,
+                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+                ) {
                     node.attribute("init").map(str::to_string)
                 } else {
                     Some(require_attr(node, "init", "<sce:var>", doc_name)?)
@@ -17994,7 +18003,12 @@ fn validate_byte_buffer_build(
     }
     let texts: Vec<&str> = buffers
         .iter()
-        .filter(|b| matches!(b.ty, AlgorithmValueType::Text { .. }))
+        .filter(|b| {
+            matches!(
+                b.ty,
+                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
+            )
+        })
         .map(|b| b.name)
         .collect();
     refuse_text_buffer_writes(body, &texts, doc_name)
@@ -21358,8 +21372,10 @@ fn read_sensitivity(
         ));
     };
     let holds_text = match &field.sce_type {
-        ValueType::Text { .. } => true,
-        ValueType::Optional { elem } => matches!(**elem, ValueType::Text { .. }),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => true,
+        ValueType::Optional { elem } => {
+            matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. })
+        }
         ValueType::Scalar(_)
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
@@ -21786,6 +21802,7 @@ fn read_field_revision(
         ValueType::Optional { .. } => read_optional_since(data, &element, since, latest, doc_name)?,
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }

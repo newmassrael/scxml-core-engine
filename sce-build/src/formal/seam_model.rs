@@ -419,7 +419,9 @@ impl<'m> Writer<'m> {
     /// an element of a list of a count, the name of its own domain (`Bytes8`).
     fn stem(&self, ty: &ValueType) -> Result<String, ForgeError> {
         match ty {
-            TypeOf::Bytes { max } | TypeOf::Text { max } => Ok(format!("Bytes{}", max.max)),
+            TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => {
+                Ok(format!("Bytes{}", max.max))
+            }
             TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
             TypeOf::Scalar(SceType::Enum(reference)) => Ok(to_pascal_case(reference.alias.clone())),
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
@@ -472,11 +474,11 @@ impl<'m> Writer<'m> {
             // A text a statechart's model reads is its code points, of at
             // most the bound's UTF-8 bytes; in the contract module it is the
             // byte string of its UTF-8 bytes.
-            TypeOf::Text { max } if self.call => {
+            TypeOf::Text { max } | TypeOf::Regexp { max } if self.call => {
                 self.texts.insert(max.max);
                 Ok(format!("{}Text{}", self.prefix, max.max))
             }
-            TypeOf::Bytes { max } | TypeOf::Text { max } => {
+            TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => {
                 self.byte_strings.insert(max.max);
                 Ok(format!("{}Bytes{}", self.prefix, max.max))
             }
@@ -1350,7 +1352,7 @@ impl<'m> Writer<'m> {
                 ExprKind::Ident(name) => self.seam.function(name).is_some_and(|function| {
                     matches!(
                         function.result.as_ref().and_then(SeamType::value),
-                        Some(TypeOf::Text { .. })
+                        Some(TypeOf::Text { .. } | TypeOf::Regexp { .. })
                     )
                 }),
                 _ => false,
@@ -1419,7 +1421,9 @@ impl<'m> Writer<'m> {
             TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
             TypeOf::Scalar(SceType::Enum(_)) => Ok("Str".to_string()),
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => Ok("Int".to_string()),
-            TypeOf::Bytes { max } | TypeOf::Text { max } if max.expr.is_none() => {
+            TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max }
+                if max.expr.is_none() =>
+            {
                 Ok("Seq(Int)".to_string())
             }
             TypeOf::Record { alias } => {
@@ -1965,7 +1969,7 @@ pub(crate) struct CallPlaces<'p> {
 fn held_in_a_call(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Scalar(_) => true,
-        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => max.expr.is_none(),
         _ => false,
     }
 }
@@ -2290,7 +2294,7 @@ impl<'m> CallReader<'m> {
     /// field of the record `result` is that is one, by its path.
     fn texts(&self, params: &[SeamParam], result: Option<&SeamType>) -> BTreeSet<String> {
         let seam = self.writer.seam;
-        let is_text = |ty: &ValueType| matches!(ty, TypeOf::Text { .. });
+        let is_text = |ty: &ValueType| matches!(ty, TypeOf::Text { .. } | TypeOf::Regexp { .. });
         let mut texts: BTreeSet<String> = seam
             .state
             .iter()

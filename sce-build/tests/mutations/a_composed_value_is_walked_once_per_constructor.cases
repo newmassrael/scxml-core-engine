@@ -63,8 +63,12 @@ PY
 # the two were one type.
 mutation_case "a text is copied with no widening" <<'PY'
 edit("sce-build/src/forge/composed_lowering.rs",
-     r'''        (ValueType::Text { .. }, ValueType::Text { max }) => Ok(spelling.copy_text(max.max, held)),''',
-     r'''        (ValueType::Text { .. }, ValueType::Text { .. }) => Ok(spelling.copy_whole(held, false)),''')
+     r'''        | (ValueType::Regexp { .. }, ValueType::Regexp { max }) => {
+            Ok(spelling.copy_text(max.max, held))
+        }''',
+     r'''        | (ValueType::Regexp { .. }, ValueType::Regexp { max }) => {
+            Ok(spelling.copy_whole(held, max.max == 0))
+        }''')
 PY
 
 # An enum name the enum does not declare is not refused.

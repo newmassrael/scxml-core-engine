@@ -249,7 +249,10 @@ impl<'s> RustBinder<'s> {
             let (written, begun) = match &site.action {
                 SiteAction::Token { value, lower, .. } => {
                     let read = match (value, &ty) {
-                        (GrammarTokenValue::Text, ValueType::Text { .. }) => {
+                        (
+                            GrammarTokenValue::Text,
+                            ValueType::Text { .. } | ValueType::Regexp { .. },
+                        ) => {
                             format!("{RUST_TEXT}::text(lexeme, {lower})?")
                         }
                         (GrammarTokenValue::Decimal, ValueType::Scalar(_)) => {
@@ -419,7 +422,9 @@ impl<'s> RustBinder<'s> {
                 "<{}>::ZERO",
                 crate::forge::composed_lowering::rust_decimal_type(*decimal)
             ),
-            ValueType::Text { .. } => "::sce_forge_runtime::portable::SceString::new()".to_string(),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                "::sce_forge_runtime::portable::SceString::new()".to_string()
+            }
             ValueType::Bytes { .. } => "::sce_forge_runtime::portable::SceBytes::new()".to_string(),
             ValueType::Optional { .. } => "None".to_string(),
             ValueType::List { .. } => {

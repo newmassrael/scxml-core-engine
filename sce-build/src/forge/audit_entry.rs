@@ -175,9 +175,11 @@ pub fn marks_of<T>(schema: &crate::forge::model::EventSchemaModel<T>) -> String 
 /// a member of an inductive document at any depth.
 fn holds_composite(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => {
-            false
-        }
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Decimal(_) => false,
         TypeOf::Optional { elem } | TypeOf::List { elem, .. } => holds_composite(elem),
         TypeOf::Record { .. }
         | TypeOf::Union { .. }
@@ -225,7 +227,9 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
         TypeOf::Scalar(_) => NUMBER_JSON_MAX,
         // docs/adr/0162, D9: its canonical text, a string.
         TypeOf::Decimal(decimal) => decimal.json_max_len(),
-        TypeOf::Text { max } | TypeOf::Bytes { max } => 2 + ESCAPED_BYTE_MAX * u64::from(max.max),
+        TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => {
+            2 + ESCAPED_BYTE_MAX * u64::from(max.max)
+        }
         TypeOf::Optional { elem } => value_json_max(elem, record).max(4),
         TypeOf::List { elem, max } => {
             let each = value_json_max(elem, record) + 1;
@@ -254,7 +258,7 @@ fn request_text_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo, name: &s
         .into_iter()
         .find(|(id, _)| id == name)
         .and_then(|(_, ty)| match ty {
-            TypeOf::Text { max } => Some(max.max),
+            TypeOf::Text { max } | TypeOf::Regexp { max } => Some(max.max),
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }

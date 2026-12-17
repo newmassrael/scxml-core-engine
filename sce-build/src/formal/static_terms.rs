@@ -117,7 +117,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
         TypeOf::Decimal(_) => Err(Unheld::Decimal),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
-        TypeOf::Text { max } => held_text(max.stated()),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => held_text(max.stated()),
         TypeOf::Bytes { max } => held_bytes(max.stated()),
         // docs/adr/0055: absent, or present with a value of the element,
         // which is never itself optional.

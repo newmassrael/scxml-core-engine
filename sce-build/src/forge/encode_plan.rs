@@ -2094,7 +2094,7 @@ pub fn cbor_items<'m>(model: &'m CodecModel, env: &dyn TypeEnv) -> Vec<CborItem<
 fn shape_of(ty: &ValueType, env: &dyn TypeEnv, records: &mut Vec<String>) -> CborShape {
     match ty {
         ValueType::Scalar(t) => scalar_shape(t, env),
-        ValueType::Text { max } => CborShape::Text { max: max.max },
+        ValueType::Text { max } | ValueType::Regexp { max } => CborShape::Text { max: max.max },
         ValueType::Bytes { max } => CborShape::Bytes {
             max: max.max,
             exact: false,
@@ -2225,6 +2225,7 @@ pub fn lacked_value(
         ValueType::List { .. } => Some(vec![CBOR_EMPTY_ARRAY]),
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -2250,7 +2251,9 @@ const CBOR_EMPTY_ARRAY: u8 = 0x80;
 fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>> {
     use crate::forge::model::NumericLiteral;
     match ty {
-        ValueType::Text { .. } => Some(cbor_head_then(3, text.as_bytes())),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            Some(cbor_head_then(3, text.as_bytes()))
+        }
         ValueType::Bytes { .. } => Some(cbor_head_then(2, text.as_bytes())),
         ValueType::Scalar(SceType::Bool) => match text {
             "true" => Some(vec![0xf5]),

@@ -981,7 +981,8 @@ pub(crate) fn same_type(
 }
 
 /// Whether a token of conversion `value` binds a place of `ty` (D3): a text
-/// into a `string[N]`, a numeral into an integer.
+/// into a `string[N]`, a numeral into an integer. A lexeme binds no
+/// `regexp[N]`, which only its check makes (docs/adr/0149, D3).
 fn takes(value: GrammarTokenValue, ty: &ValueType) -> bool {
     match value {
         GrammarTokenValue::Text => matches!(ty, TypeOf::Text { .. }),
@@ -2254,7 +2255,7 @@ impl<'g> Analysis<'g> {
             };
             let name = &self.terminals[term as usize].name;
             let unprinted = match ty {
-                TypeOf::Text { max } => {
+                TypeOf::Text { max } | TypeOf::Regexp { max } => {
                     if *lower {
                         domain = domain
                             .intersection(&no_capitals(), bound)

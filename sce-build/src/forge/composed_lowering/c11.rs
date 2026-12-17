@@ -397,7 +397,7 @@ fn unit_element_as_it_is(
         ValueType::Scalar(SceType::Enum(reference)) => documents
             .get(&reference.alias)
             .is_some_and(|document| holds_enum_as_its_document(elem_ty, document)),
-        ValueType::Scalar(_) | ValueType::Text { .. } => true,
+        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Regexp { .. } => true,
         ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Record { .. }
@@ -631,6 +631,7 @@ pub(crate) fn c11_path_len(
     Ok(match ty {
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => 0,
         ValueType::Optional { elem } => c11_path_len(elem, within, records)?,
@@ -946,6 +947,23 @@ impl ComposedSpelling for C11Composed<'_> {
             )
         })
     }
+    // Into the buffer of the bound, as a text is, then checked by the
+    // runtime's RFC 9485 reader over frames of the reader's own, one for each
+    // byte the bound allows (docs/adr/0149, D3). A refusal of too many states
+    // names the bound of states it broke; any other names the bound of bytes.
+    fn read_regexp(&self, max: u32, states: u32, value: &str) -> String {
+        let ty = self.text_type(max);
+        let frames = max.max(1);
+        self.reader_of(&format!("{}_regexp", stem(&ty)), &ty, value, || {
+            format!(
+                "    sce_iregexp_frame_t sce_frames[{frames}u];\n    const char *const sce_refusal = \
+                 sce_payload_value_regexp(sce_value, sce_out->data, {max}u, {states}u, \
+                 sce_frames);\n    if (sce_refusal != NULL) {{\n        *{C11_BOUND} = sce_refusal == \
+                 SCE_PAYLOAD_REFUSE_REGEXP_TOO_LARGE ? {states}u : {max}u;\n    }}\n    return \
+                 sce_refusal;\n"
+            )
+        })
+    }
     fn read_bytes(&self, max: u32, value: &str) -> String {
         let ty = self.bytes_type(max);
         self.reader_of(stem(&ty), &ty, value, || {
@@ -1253,9 +1271,14 @@ impl ComposedSpelling for C11Composed<'_> {
     // no copy here.
     fn unit_whole(&self, held: &Held, ty: &ValueType) -> Option<String> {
         match ty {
-            ValueType::Scalar(_) | ValueType::Text { .. } => Some(value_of(held)),
+            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                Some(value_of(held))
+            }
             ValueType::Optional { elem }
-                if matches!(**elem, ValueType::Scalar(_) | ValueType::Text { .. }) =>
+                if matches!(
+                    **elem,
+                    ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Regexp { .. }
+                ) =>
             {
                 Some(value_of(held))
             }
@@ -1263,7 +1286,7 @@ impl ComposedSpelling for C11Composed<'_> {
             ValueType::List { elem, max } => {
                 let elem = match &**elem {
                     ValueType::Scalar(scalar) => self.scalar_type(scalar),
-                    ValueType::Text { max } => self.text_type(max.max),
+                    ValueType::Text { max } | ValueType::Regexp { max } => self.text_type(max.max),
                     ValueType::Bytes { .. }
                     | ValueType::Optional { .. }
                     | ValueType::Record { .. }
@@ -1306,14 +1329,20 @@ impl ComposedSpelling for C11Composed<'_> {
     // composition.
     fn unit_made_by_parts(&self, unit: &UnitPart<'_>) -> bool {
         match unit.ty {
-            ValueType::List { elem, .. } => {
-                !matches!(**elem, ValueType::Scalar(_) | ValueType::Text { .. })
-            }
+            ValueType::List { elem, .. } => !matches!(
+                **elem,
+                ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Regexp { .. }
+            ),
             ValueType::Optional { elem } => {
-                !(unit.entry && matches!(**elem, ValueType::Scalar(_) | ValueType::Text { .. }))
+                !(unit.entry
+                    && matches!(
+                        **elem,
+                        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Regexp { .. }
+                    ))
             }
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -2136,7 +2165,7 @@ fn c11_saved_writer(
         ValueType::Scalar(scalar) => {
             format!("{pad}sce_saved_write_{}(w, {value});\n", scalar.as_attr())
         }
-        ValueType::Text { .. } => format!("{pad}sce_saved_write_string(w, ({value}).data);\n"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => format!("{pad}sce_saved_write_string(w, ({value}).data);\n"),
         ValueType::Bytes { .. } => {
             format!("{pad}sce_saved_write_bytes(w, ({value}).data, ({value}).len);\n")
         }
@@ -2219,7 +2248,7 @@ fn c11_saved_reader(
             "sce_saved_read_{}({member}, {what}, &({dest}), err)",
             scalar.as_attr()
         )),
-        ValueType::Text { max } => refused(format!(
+        ValueType::Text { max } | ValueType::Regexp { max } => refused(format!(
             "sce_saved_read_string_bounded({member}, {what}, ({dest}).data, {}u, err)",
             max.max
         )),
@@ -2621,6 +2650,21 @@ mod tests {
                  *sce_bound = 4u;"
             ),
             "{readers}"
+        );
+        // A regular expression supplied at run time into the buffer of its
+        // bound, checked over frames of its own, each refusal naming the bound
+        // it broke (docs/adr/0149, D3).
+        let _ = read("regexp[8]");
+        let regexp = spelling.take_readers().join("\n");
+        assert!(
+            regexp.contains("sce_iregexp_frame_t sce_frames[8u];")
+                && regexp.contains(
+                    "sce_payload_value_regexp(sce_value, sce_out->data, 8u, 1024u, sce_frames);"
+                )
+                && regexp.contains(
+                    "*sce_bound = sce_refusal == SCE_PAYLOAD_REFUSE_REGEXP_TOO_LARGE ? 1024u : 8u;"
+                ),
+            "{regexp}"
         );
         // An enum by the names its document declares.
         let _ = read("enum:Level");

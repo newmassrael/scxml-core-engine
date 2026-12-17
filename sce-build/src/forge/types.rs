@@ -348,6 +348,7 @@ impl ListElem {
             ValueType::Union { alias } => Some(alias.as_str()),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -367,6 +368,7 @@ impl ListElem {
             ValueType::Scalar(SceType::Enum(reference)) => Some(reference.alias.as_str()),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -481,7 +483,7 @@ impl OptionalElem {
     pub fn of_element(elem: &ValueType) -> Self {
         match elem {
             ValueType::Scalar(ty) => Self::of(ty),
-            ValueType::Text { .. } => Self::Str,
+            ValueType::Text { .. } | ValueType::Regexp { .. } => Self::Str,
             ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Record { .. } => Self::Record,
             // A union, like a record, has no operand type and is read through
@@ -991,7 +993,7 @@ impl InferredType {
     pub fn of_value(ty: &ValueType) -> Self {
         match ty {
             ValueType::Scalar(t) => Self::from_sce_type(t),
-            ValueType::Text { .. } => Self::Str,
+            ValueType::Text { .. } | ValueType::Regexp { .. } => Self::Str,
             ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Optional { elem } => Self::Optional(OptionalElem::of_element(elem)),
             // A union is read through its tag and its cases' fields, as a
@@ -2212,6 +2214,7 @@ impl MapUnits {
             ValueType::Scalar(SceType::Enum(reference)) => self.enums.get(&reference.alias),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }
@@ -2234,6 +2237,7 @@ impl MapUnits {
             }
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Union { .. }
@@ -2356,6 +2360,7 @@ impl<'a> TypeCtx<'a> {
             ValueType::Record { alias } => self.map_units.records.get(&alias),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }

@@ -180,7 +180,7 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 /// every number but the written one.
 pub fn admits(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => max.expr.is_none(),
         TypeOf::Optional { elem } => admits_element(elem),
         TypeOf::List { elem, max } if fixed(max) => {
             written(max) && max.max > 0 && admits_scalar(elem)
@@ -213,7 +213,7 @@ pub(crate) fn fixed(bound: &Bound) -> bool {
 /// in C11.
 fn admits_element(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } | TypeOf::Text { max } => written(max),
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => written(max),
         other => admits_scalar(other),
     }
 }
@@ -225,7 +225,7 @@ fn admits_element(ty: &ValueType) -> bool {
 /// enumeration's answer is what a world call states with its contract.
 pub fn admits_in_function(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => max.expr.is_none(),
         TypeOf::Scalar(scalar) => {
             matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some()
         }
@@ -240,7 +240,7 @@ pub fn admits_in_function(ty: &ValueType) -> bool {
 /// amendment for a value that may be absent, item 1).
 fn admits_in_record(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => max.expr.is_none(),
         TypeOf::Optional { elem } => admits_element(elem),
         other => admits_scalar(other),
     }

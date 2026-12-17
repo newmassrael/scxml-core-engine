@@ -452,7 +452,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
             "{RUNTIME}.IntegerParameter(id, literal, {})",
             saved_writer(scalar)
         )),
-        TypeOf::Text { .. } => Some(format!("{RUNTIME}.TextParameter(literal)")),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(format!("{RUNTIME}.TextParameter(literal)"))
+        }
         TypeOf::Bytes { .. } => Some(format!("{RUNTIME}.BytesParameter(id, literal)")),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -495,7 +497,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
             saved_writer(scalar),
             integer_literal(Language::Go, value)?
         )),
-        TypeOf::Text { .. } => Some(write("String", literal(value))),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(write("String", literal(value))),
         TypeOf::Bytes { .. } => {
             let octets: Vec<String> = hex_octets(value)?
                 .into_iter()

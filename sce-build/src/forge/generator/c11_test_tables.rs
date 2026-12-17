@@ -403,7 +403,7 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
                 )
             }
         }
-        TypeOf::Text { .. } => {
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
             "sce_test_runner_text_parameter(id, literal, out, cap, err)".to_string()
         }
         TypeOf::Bytes { .. } => {
@@ -456,7 +456,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
                 n.to_string()
             }
         }
-        TypeOf::Text { .. } => text(value.to_string()),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => text(value.to_string()),
         TypeOf::Bytes { .. } => {
             let mut latin1 = String::new();
             for pair in hex_octets(value)? {

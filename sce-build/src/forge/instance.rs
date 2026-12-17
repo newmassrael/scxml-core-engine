@@ -444,6 +444,7 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
         })),
         TypeOf::Scalar(scalar) => TypeOf::Scalar(scalar.clone()),
         TypeOf::Text { max } => TypeOf::Text { max: bound(max) },
+        TypeOf::Regexp { max } => TypeOf::Regexp { max: bound(max) },
         TypeOf::Bytes { max } => TypeOf::Bytes { max: bound(max) },
         TypeOf::Optional { elem } => TypeOf::Optional {
             elem: Box::new(substituted(elem, at)),

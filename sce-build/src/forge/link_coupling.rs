@@ -920,7 +920,7 @@ fn made(
         // bound the codec states: the record a post queues owns its data, as
         // every queued event's does. The storage is the record's type's, in
         // place or on the heap ([`rust_heap_copies`]), which the call infers.
-        ValueType::Text { .. } => Made {
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Made {
             text: format!("{PORTABLE}::SceString::from_text(&{place}[..]).ok()?"),
             fallible: true,
         },
@@ -1060,7 +1060,7 @@ pub(crate) fn lent_row(
 /// Whether a value of `ty` holds a text or a byte string at any depth.
 fn holds_a_buffer(ty: &ValueType, model: &SCXMLModel) -> bool {
     match ty {
-        ValueType::Text { .. } | ValueType::Bytes { .. } => true,
+        ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. } => true,
         ValueType::Optional { elem } | ValueType::List { elem, .. } => holds_a_buffer(elem, model),
         ValueType::Record { alias } => {
             model
@@ -1127,7 +1127,7 @@ fn lent_member(
     };
     // The owned text and byte string deref to the slices the form holds.
     let borrowed = |ty: &ValueType| match ty {
-        ValueType::Text { .. } => Some("&'e str"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Some("&'e str"),
         ValueType::Bytes { .. } => Some("&'e [u8]"),
         _ => None,
     };
@@ -1193,9 +1193,14 @@ fn lent_made(
     spelling: &RustComposed<'_>,
 ) -> Result<String, String> {
     match ty {
-        ValueType::Text { .. } | ValueType::Bytes { .. } => return Ok(format!("&{place}[..]")),
+        ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. } => {
+            return Ok(format!("&{place}[..]"))
+        }
         ValueType::Optional { elem }
-            if matches!(**elem, ValueType::Text { .. } | ValueType::Bytes { .. }) =>
+            if matches!(
+                **elem,
+                ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. }
+            ) =>
         {
             return Ok(format!(
                 "{place}.as_option().map(|sce_present0| &sce_present0[..])"
@@ -1252,7 +1257,7 @@ pub(crate) fn rust_frame_held<'m>(
 pub(crate) fn frame_view(ty: &ValueType) -> Option<String> {
     const PORTABLE: &str = "::sce_rust_runtime::portable";
     let view = |ty: &ValueType| match ty {
-        ValueType::Text { .. } => Some("FrameText"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Some("FrameText"),
         ValueType::Bytes { .. } => Some("FrameBytes"),
         _ => None,
     };
@@ -1296,7 +1301,9 @@ pub(crate) fn rust_frame_views(
 pub(crate) fn heap_copy(ty: &ValueType) -> Option<String> {
     const PORTABLE: &str = "::sce_rust_runtime::portable";
     let copy = |ty: &ValueType| match ty {
-        ValueType::Text { max } => Some(format!("{PORTABLE}::SceString<{}, {RUST_HEAP}>", max.max)),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            Some(format!("{PORTABLE}::SceString<{}, {RUST_HEAP}>", max.max))
+        }
         ValueType::Bytes { max } => Some(format!("{PORTABLE}::SceBytes<{}, {RUST_HEAP}>", max.max)),
         _ => None,
     };
@@ -1327,6 +1334,12 @@ pub(crate) fn heap_read(
     let read = |ty: &ValueType, value: &str| match ty {
         ValueType::Text { max } => Some(crate::forge::composed_lowering::rust_read_text(
             max.max, value, RUST_HEAP,
+        )),
+        ValueType::Regexp { max } => Some(crate::forge::composed_lowering::rust_read_regexp(
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound(),
+            value,
+            RUST_HEAP,
         )),
         ValueType::Bytes { max } => Some(crate::forge::composed_lowering::rust_read_bytes(
             max.max, value, RUST_HEAP,
@@ -1442,7 +1455,7 @@ fn framed_made(
     spelling: &RustComposed<'_>,
 ) -> Result<String, String> {
     let view = |ty: &ValueType| match ty {
-        ValueType::Text { .. } => Some("text_of"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Some("text_of"),
         ValueType::Bytes { .. } => Some("bytes_of"),
         _ => None,
     };
@@ -2627,7 +2640,9 @@ impl C11Maker<'_> {
             },
             // A codec holds a text and a byte string as the bytes of the field
             // and their count beside them (`<field>_len`).
-            ValueType::Text { .. } => text(out, input, &format!("(size_t){input}_len"), pad),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                text(out, input, &format!("(size_t){input}_len"), pad)
+            }
             ValueType::Bytes { .. } => bytes(out, input, &format!("(size_t){input}_len"), pad),
             ValueType::Record { alias } => {
                 let record = self
@@ -2659,7 +2674,7 @@ impl C11Maker<'_> {
                         writes: format!("{inner}{out}.value = {input}.value;\n"),
                         texts: false,
                     },
-                    ValueType::Text { .. } => text(
+                    ValueType::Text { .. } | ValueType::Regexp { .. } => text(
                         &format!("{out}.value"),
                         &format!("(const char *){input}.value.data"),
                         &format!("{input}.value.len"),

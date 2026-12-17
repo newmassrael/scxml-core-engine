@@ -465,6 +465,7 @@ impl<'s> GoReading<'s> {
             TypeOf::Optional { elem } => Some(elem.as_ref()),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -517,6 +518,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             }),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Union { .. }
@@ -570,6 +572,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             TypeOf::Union { alias } => scope.unions.get(alias).map(|union| &union.scope),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
@@ -602,6 +605,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             TypeOf::List { elem, .. } => Some(elem.as_ref()),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Record { .. }
@@ -626,6 +630,7 @@ impl<'s> CanonicalForm for GoReading<'s> {
             TypeOf::Optional { elem } => Some(elem.as_ref()),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -1108,7 +1113,9 @@ impl JoinSpelling for GoSpelling {
         let operator = op.spelled(negated);
         let place = &at.at.expr;
         match &at.ty {
-            TypeOf::Text { .. } => format!("{TEXT_LENGTH}({place}) {operator} {n}"),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                format!("{TEXT_LENGTH}({place}) {operator} {n}")
+            }
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
@@ -1301,7 +1308,9 @@ impl TemplateSpelling for GoSpelling {
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
                 integer_literal(Language::Go, text).ok_or_else(refused)
             }
-            TypeOf::Text { .. } => Ok(format!("\"{}\"", filters::escape_go(text.to_string()))),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                Ok(format!("\"{}\"", filters::escape_go(text.to_string())))
+            }
             TypeOf::Bytes { .. } => {
                 let octets: Vec<String> = hex_octets(text)
                     .ok_or_else(refused)?
@@ -1355,6 +1364,7 @@ impl TemplateSpelling for GoSpelling {
             }
             other @ (TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -1381,6 +1391,7 @@ impl TemplateSpelling for GoSpelling {
             }
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }

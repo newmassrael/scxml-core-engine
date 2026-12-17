@@ -277,6 +277,7 @@ fn field_mark(
         }
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::List { .. }
@@ -323,6 +324,7 @@ fn marked_fields(
         match ty {
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. } => {}

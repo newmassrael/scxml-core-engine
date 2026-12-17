@@ -835,7 +835,9 @@ impl JoinSpelling for PythonSpelling {
         let operator = op.spelled(negated);
         let place = &at.at.expr;
         match &at.ty {
-            TypeOf::Text { .. } => format!("{TEXT_LENGTH}({place}) {operator} {n}"),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                format!("{TEXT_LENGTH}({place}) {operator} {n}")
+            }
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
@@ -1011,7 +1013,9 @@ impl TemplateSpelling for PythonSpelling {
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
                 integer_literal(Language::Python, text).ok_or_else(refused)
             }
-            TypeOf::Text { .. } => Ok(filters::py_string_literal(text.to_string())),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                Ok(filters::py_string_literal(text.to_string()))
+            }
             TypeOf::Bytes { .. } => {
                 let octets: String = hex_octets(text)
                     .ok_or_else(refused)?

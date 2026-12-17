@@ -508,7 +508,9 @@ impl<'o> Converters<'o> {
                 return Err(format!("a value of the type {ty}, which bounds none of it"))
             }
             ValueType::Scalar(_) => format!("Atom::Integer(i128::from({}))", place.copied()),
-            ValueType::Text { .. } => format!("Atom::text({}.as_str())", place.receiver()),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                format!("Atom::text({}.as_str())", place.receiver())
+            }
             ValueType::Bytes { .. } => format!("Atom::bytes({}.as_slice())", place.receiver()),
             ValueType::Optional { elem } => {
                 let present = format!("present{depth}");
@@ -576,7 +578,7 @@ impl<'o> Converters<'o> {
                 return Err(format!("a value of the type {ty}, which bounds none of it"))
             }
             ValueType::Scalar(_) => format!("{atom}.as_integer()"),
-            ValueType::Text { .. } => format!("vm::text_in({atom})"),
+            ValueType::Text { .. } | ValueType::Regexp { .. } => format!("vm::text_in({atom})"),
             ValueType::Bytes { .. } => format!("vm::bytes_in({atom})"),
             ValueType::Optional { elem } => {
                 let held = format!("held{depth}");
@@ -668,7 +670,7 @@ impl<'t> Typed<'t> {
                 SceType::String | SceType::Bytes => None,
                 _ => Some(Kind::Integer),
             },
-            Typed::Value(ValueType::Text { .. }, _) => Some(Kind::Text),
+            Typed::Value(ValueType::Text { .. } | ValueType::Regexp { .. }, _) => Some(Kind::Text),
             Typed::Value(ValueType::Bytes { .. }, _) => Some(Kind::Bytes),
             _ => None,
         }

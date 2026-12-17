@@ -1071,7 +1071,10 @@ impl Holds {
     ) -> Result<Self, UnreadType> {
         use crate::forge::value_type::ValueType;
         Ok(match ty {
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Decimal(_) => Self::Present,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
+            | ValueType::Decimal(_) => Self::Present,
             ValueType::Bytes { .. } => Self::Bytes,
             ValueType::Optional { elem } => Self::Optional(Box::new(Self::of_type(elem, scope)?)),
             ValueType::List { elem, .. } => Self::List(Box::new(Self::of_type(elem, scope)?)),
@@ -1184,6 +1187,7 @@ impl Holds {
             | Some(
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Decimal(_),
             ) => Self::Present,
             Some(AlgorithmValueType::Bytes { .. }) => Self::Bytes,
@@ -1211,6 +1215,7 @@ impl Holds {
                     AlgorithmValueType::Bytes { .. } => Self::Bytes,
                     other @ (AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Regexp { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Record { .. }
                     | AlgorithmValueType::List { .. }

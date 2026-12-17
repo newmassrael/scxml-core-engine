@@ -797,6 +797,7 @@ impl LentNames<'_> {
             }
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Decimal(_) => ty.clone(),
             AlgorithmValueType::Record { alias } => AlgorithmValueType::Record {
@@ -1028,7 +1029,9 @@ fn value_signature(
                 enum_slot(name, &reference.alias).map(StaticSlot::Scalar)
             }
             AlgorithmValueType::Scalar(t) => Ok(StaticSlot::Scalar(t.clone())),
-            AlgorithmValueType::Text { .. } => Ok(StaticSlot::Scalar(SceType::String)),
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
+                Ok(StaticSlot::Scalar(SceType::String))
+            }
             AlgorithmValueType::Bytes { .. } => Ok(StaticSlot::Scalar(SceType::Bytes)),
             AlgorithmValueType::Record { alias } => Ok(StaticSlot::Record(record(alias)?)),
             // A union crosses as a record does (docs/adr/0092, section 6.1 item
@@ -1060,6 +1063,7 @@ fn value_signature(
                     Ok(StaticSlot::TextList(bound.max))
                 }
                 other @ (AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Union { .. }
@@ -1093,7 +1097,9 @@ fn value_signature(
                     ty.as_attr()
                 )),
                 AlgorithmValueType::Scalar(t) => Ok(StaticSlot::Optional(t.clone())),
-                AlgorithmValueType::Text { .. } => Ok(StaticSlot::Optional(SceType::String)),
+                AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
+                    Ok(StaticSlot::Optional(SceType::String))
+                }
                 // An optional record is named, as a record is, by the alias the
                 // statechart imports the same schema under (docs/adr/0055, step 9).
                 AlgorithmValueType::Record { alias } => {
@@ -1149,6 +1155,7 @@ fn value_signature(
                 }
                 ty @ (AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Record { .. }
@@ -1169,6 +1176,7 @@ fn value_signature(
             }
             t @ (AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Record { .. }
@@ -1213,6 +1221,7 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
         AlgorithmValueType::Optional { elem } => elem.as_ref(),
         returned @ (AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Union { .. }

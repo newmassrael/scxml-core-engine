@@ -1911,9 +1911,10 @@ fn enforce_static_datamodel(
             // Seen through every `optional<…>`, the type a bound bounds; a list
             // inside an optional is a list the variable holds, bounded the same.
             let bounded = match written.as_ref().and_then(|w| w.outermost_bounded()) {
-                Some(crate::forge::value_type::WrittenType::Text { .. }) => {
-                    Some(("string", "UTF-8 bytes", "string[N]"))
-                }
+                Some(
+                    crate::forge::value_type::WrittenType::Text { .. }
+                    | crate::forge::value_type::WrittenType::Regexp { .. },
+                ) => Some(("string", "UTF-8 bytes", "string[N]")),
                 Some(crate::forge::value_type::WrittenType::Bytes { .. }) => {
                     Some(("bytes", "bytes", "bytes[N]"))
                 }

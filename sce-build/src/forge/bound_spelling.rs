@@ -73,6 +73,7 @@ impl Site {
                 WrittenType::List { .. } => Some((Some(SCE_NAMESPACE), "max-count")),
                 WrittenType::Scalar(_)
                 | WrittenType::Text { .. }
+                | WrittenType::Regexp { .. }
                 | WrittenType::Bytes { .. }
                 | WrittenType::Optional { .. }
                 | WrittenType::Record { .. }
@@ -89,9 +90,9 @@ impl Site {
             // A list's bound has no legacy attribute on a CBOR entry: the
             // parser refuses `sce:max-size` beside one.
             Self::CborEntry => match ty.outermost_bounded()? {
-                WrittenType::Text { .. } | WrittenType::Bytes { .. } => {
-                    Some((Some(SCE_NAMESPACE), "max-size"))
-                }
+                WrittenType::Text { .. }
+                | WrittenType::Regexp { .. }
+                | WrittenType::Bytes { .. } => Some((Some(SCE_NAMESPACE), "max-size")),
                 WrittenType::Scalar(_)
                 | WrittenType::Optional { .. }
                 | WrittenType::Record { .. }

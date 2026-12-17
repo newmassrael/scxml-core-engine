@@ -9339,6 +9339,7 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         crate::forge::value_type::ValueType::Optional { elem } => *elem,
                         other @ (crate::forge::value_type::ValueType::Scalar(_)
                         | crate::forge::value_type::ValueType::Text { .. }
+                        | crate::forge::value_type::ValueType::Regexp { .. }
                         | crate::forge::value_type::ValueType::Bytes { .. }
                         | crate::forge::value_type::ValueType::Record { .. }
                         | crate::forge::value_type::ValueType::Union { .. }
@@ -9352,7 +9353,11 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                     match held {
                         crate::forge::value_type::ValueType::Union { .. } => true,
                         crate::forge::value_type::ValueType::List { elem, .. } => {
-                            matches!(*elem, crate::forge::value_type::ValueType::Text { .. })
+                            matches!(
+                                *elem,
+                                crate::forge::value_type::ValueType::Text { .. }
+                                    | crate::forge::value_type::ValueType::Regexp { .. }
+                            )
                         }
                         record @ crate::forge::value_type::ValueType::Record { .. } => {
                             crate::forge::value_path::holds_composition(
@@ -9365,6 +9370,7 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         }
                         crate::forge::value_type::ValueType::Scalar(_)
                         | crate::forge::value_type::ValueType::Text { .. }
+                        | crate::forge::value_type::ValueType::Regexp { .. }
                         | crate::forge::value_type::ValueType::Bytes { .. }
                         | crate::forge::value_type::ValueType::Optional { .. }
                         | crate::forge::value_type::ValueType::Map { .. }
@@ -10734,6 +10740,7 @@ fn rust_unit_enum(
         ValueType::Optional { elem } => (elem.as_ref(), true),
         other @ (ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -11153,6 +11160,7 @@ fn c_unit_record<'c>(
             }
             crate::forge::value_type::ValueType::Scalar(_)
             | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Regexp { .. }
             | crate::forge::value_type::ValueType::Bytes { .. }
             | crate::forge::value_type::ValueType::Optional { .. }
             | crate::forge::value_type::ValueType::Union { .. }
@@ -11322,7 +11330,9 @@ fn c_map_probe(
             };
             (probe("&", key), raw(&feed))
         }
-        ValueType::Text { .. } => (probe("SCE_MAP_KEY_TEXT", key), raw("sce_map_key_text_at")),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            (probe("SCE_MAP_KEY_TEXT", key), raw("sce_map_key_text_at"))
+        }
         ValueType::Bytes { .. } => (
             probe("SCE_MAP_KEY_BYTES", key),
             raw("sce_map_key_bytes_view"),
@@ -11522,6 +11532,7 @@ fn judge_key(
         }
         other @ (ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Union { .. }
@@ -11970,6 +11981,7 @@ fn reject_undeclared_member(
             }
             other @ (crate::forge::value_type::ValueType::Scalar(_)
             | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Regexp { .. }
             | crate::forge::value_type::ValueType::Bytes { .. }
             | crate::forge::value_type::ValueType::Optional { .. }
             | crate::forge::value_type::ValueType::List { .. }

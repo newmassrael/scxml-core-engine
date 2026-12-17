@@ -224,6 +224,7 @@ impl Names<'_> {
             AlgorithmValueType::Scalar(t) => self.ty(t),
             // A type parameter names no import (docs/adr/0166, D1).
             AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Decimal(_)
             | AlgorithmValueType::Param { .. } => {}

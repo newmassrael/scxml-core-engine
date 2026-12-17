@@ -699,7 +699,7 @@ fn not_a_pattern(
                 .to_string(),
         ),
         TypeOf::Scalar(_) | TypeOf::Decimal(_) => None,
-        TypeOf::Text { max } | TypeOf::Bytes { max } => bracket(max),
+        TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => bracket(max),
         TypeOf::Optional { elem } => not_a_pattern(elem, types, bounds),
         TypeOf::List { elem, max } => not_a_pattern(elem, types, bounds).or_else(|| bracket(max)),
         TypeOf::Map { .. } | TypeOf::Set { .. } => {
@@ -1004,7 +1004,7 @@ impl Form {
                 SceType::Bytes => Form::Bytes,
                 SceType::Enum(_) => Form::Enum,
             },
-            TypeOf::Text { .. } => Form::Text,
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Form::Text,
             TypeOf::Bytes { .. } => Form::Bytes,
             TypeOf::Optional { .. } => Form::Optional,
             TypeOf::List { .. } => Form::List,
@@ -1079,7 +1079,8 @@ fn overlap(
         (TypeOf::Decimal(one), TypeOf::Decimal(other)) => {
             (one == other).then(|| format!("`{first}`"))
         }
-        (TypeOf::Text { max: one }, TypeOf::Text { max: other }) => {
+        (TypeOf::Text { max: one }, TypeOf::Text { max: other })
+        | (TypeOf::Regexp { max: one }, TypeOf::Regexp { max: other }) => {
             bounds_meet(one, other).then(|| Form::Text.word().to_string())
         }
         (TypeOf::Bytes { max: one }, TypeOf::Bytes { max: other }) => {
@@ -1176,6 +1177,7 @@ fn matched(pattern: &WrittenType, ty: &WrittenType, bindings: &mut Bindings) -> 
         (TypeOf::Scalar(one), TypeOf::Scalar(other)) => one == other,
         (TypeOf::Decimal(one), TypeOf::Decimal(other)) => one == other,
         (TypeOf::Text { max: bracket }, TypeOf::Text { max })
+        | (TypeOf::Regexp { max: bracket }, TypeOf::Regexp { max })
         | (TypeOf::Bytes { max: bracket }, TypeOf::Bytes { max }) => {
             bound_matched(bracket, max, bindings)
         }
@@ -1350,7 +1352,11 @@ fn viewed(arm: &roxmltree::Node, pattern: &str) -> String {
     else {
         return pattern.to_string();
     };
-    if ty.stated_outer_bound().is_none() || matches!(ty, TypeOf::Text { .. } | TypeOf::Bytes { .. })
+    if ty.stated_outer_bound().is_none()
+        || matches!(
+            ty,
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } | TypeOf::Bytes { .. }
+        )
     {
         return pattern.to_string();
     }

@@ -1027,6 +1027,7 @@ pub(crate) fn sites(ty: &WrittenType, slot: Slot) -> Vec<(&str, Site)> {
             TypeOf::Set { key, .. } => at(key, slot, depth + 1, Some(Site::Key), found),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -1583,7 +1584,7 @@ impl<'p> Generic<'p> {
             (bound.min > min).then(|| (bound.min, parameter.to_string(), min))
         };
         match ty {
-            TypeOf::Text { max } | TypeOf::Bytes { max } => past(max),
+            TypeOf::Text { max } | TypeOf::Regexp { max } | TypeOf::Bytes { max } => past(max),
             TypeOf::List { elem, max } => past(max).or_else(|| self.count_past_min(elem)),
             TypeOf::Map {
                 key, value, max, ..
@@ -2813,12 +2814,12 @@ impl Generic<'_> {
             TypeClass::Wire | TypeClass::Cbor => self.holds_a_map(ty, class),
             TypeClass::Key => match ty {
                 TypeOf::Scalar(t) if float(t) => no("a float, which is no key"),
-                TypeOf::Scalar(_) | TypeOf::Text { .. } => None,
+                TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Regexp { .. } => None,
                 TypeOf::Record { alias } => flat_record(alias, scope),
                 _ => no("no integer, bool, enum, bounded text or flat record"),
             },
             TypeClass::Entry => match ty {
-                TypeOf::Scalar(_) | TypeOf::Text { .. } => None,
+                TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Regexp { .. } => None,
                 _ => no("no fixed-width number, bool, enum or bounded text"),
             },
             TypeClass::Scalar => match ty {
@@ -2871,6 +2872,7 @@ impl Generic<'_> {
             TypeOf::Optional { elem } | TypeOf::List { elem, .. } => self.holds_a_map(elem, class),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -2894,7 +2896,7 @@ fn flat_record(alias: &str, scope: &TypeScope) -> Option<String> {
         .iter()
         .find(|(_, ty)| match ty {
             TypeOf::Scalar(SceType::Float32 | SceType::Float64) => true,
-            TypeOf::Scalar(_) | TypeOf::Text { .. } => false,
+            TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Regexp { .. } => false,
             _ => true,
         })
         .map(|(field, ty)| {

@@ -69,6 +69,7 @@ fn held_bound(ty: &ValueType) -> Option<&Bound> {
         }
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Record { .. }
@@ -94,7 +95,7 @@ fn holds_every_vertex(result: &Bound, nodes: &Bound) -> bool {
 /// by its name as the key of a map takes one ([`Judge::record_vertex`]).
 fn computed(ty: &ValueType) -> bool {
     match ty {
-        ValueType::Text { .. } => true,
+        ValueType::Text { .. } | ValueType::Regexp { .. } => true,
         ValueType::Scalar(scalar) => !matches!(scalar, SceType::Enum(_)),
         ValueType::Bytes { .. }
         | ValueType::Optional { .. }
@@ -860,6 +861,7 @@ impl Judge<'_> {
                     .is_some_and(|document| document.key == ORDER_OUTCOME_DOCUMENT),
                 ValueType::Scalar(_)
                 | ValueType::Text { .. }
+                | ValueType::Regexp { .. }
                 | ValueType::Bytes { .. }
                 | ValueType::Optional { .. }
                 | ValueType::Record { .. }

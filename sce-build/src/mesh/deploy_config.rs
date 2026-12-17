@@ -241,6 +241,7 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -255,7 +256,7 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
             )))
         }
         ValueType::Scalar(scalar) => scalar_json(value, scalar, env).map_err(fault),
-        ValueType::Text { max } => {
+        ValueType::Text { max } | ValueType::Regexp { max } => {
             let Yaml::String(text) = value else {
                 return Err(fault(format!("is {}, and `{ty}` is a text", kind(value))));
             };

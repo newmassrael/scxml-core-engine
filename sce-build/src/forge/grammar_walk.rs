@@ -188,7 +188,7 @@ pub fn blank(ty: &ValueType, scope: &TypeScope) -> Result<Value, String> {
             Value::Variant(first.name.clone())
         }
         ValueType::Scalar(scalar) if scalar.int_value_range().is_some() => Value::Number(0),
-        ValueType::Text { .. } => Value::Text(String::new()),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => Value::Text(String::new()),
         ValueType::Optional { .. } => Value::Optional(None),
         ValueType::List { .. } => Value::List(Vec::new()),
         ValueType::Record { alias } => {
@@ -290,7 +290,7 @@ fn written(site: &Site, root: &ValueType, root_scope: &TypeScope) -> Result<Writ
                 lower,
                 ..
             },
-            ValueType::Text { max },
+            ValueType::Text { max } | ValueType::Regexp { max },
         ) => Ok(Writes::Text {
             lower: *lower,
             bound: usize::try_from(max.max).unwrap_or(usize::MAX),

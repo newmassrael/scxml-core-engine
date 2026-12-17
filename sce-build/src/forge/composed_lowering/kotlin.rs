@@ -194,6 +194,13 @@ fn kotlin_bound_check(ty: &ValueType, path: &str, value: &str, depth: usize) -> 
             "{KOTLIN_BOUNDS}.text({path}, {value}, {})",
             max.max
         )),
+        // docs/adr/0149, D3: a regular expression a host builds is checked
+        // where it is made, as one a decode reads is.
+        ValueType::Regexp { max } => Some(format!(
+            "{KOTLIN_BOUNDS}.regexp({path}, {value}, {}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
         ValueType::Bytes { max } => Some(format!(
             "{KOTLIN_BOUNDS}.bytes({path}, {value}, {})",
             max.max
@@ -278,7 +285,10 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
         | ValueType::Union { .. } => {
             format!("{value}.toSaved()")
         }
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. } => {
             format!("SavedValues.of({value})")
         }
         ValueType::Optional { elem } => format!(
@@ -355,7 +365,9 @@ impl KotlinSavedReader<'_, '_> {
             ValueType::Scalar(scalar) => {
                 format!("SavedValues.{}({saved}, {what})", scalar.as_attr())
             }
-            ValueType::Text { max } => format!("SavedValues.string({saved}, {what}, {})", max.max),
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                format!("SavedValues.string({saved}, {what}, {})", max.max)
+            }
             ValueType::Bytes { max } => format!("SavedValues.bytes({saved}, {what}, {})", max.max),
             ValueType::Optional { elem } => format!(
                 "SavedValues.optional({saved}, {what}) {{ {inner_saved}, {inner_what} -> {} }}",
@@ -629,6 +641,9 @@ impl ComposedSpelling for KotlinComposed<'_> {
     }
     fn read_text(&self, max: u32, value: &str) -> String {
         format!("{value}.string({max})")
+    }
+    fn read_regexp(&self, max: u32, states: u32, value: &str) -> String {
+        format!("{value}.regexp({max}, {states})")
     }
     fn read_bytes(&self, max: u32, value: &str) -> String {
         format!("{value}.bytes({max})")
@@ -1311,6 +1326,13 @@ mod tests {
         assert_eq!(spelled("list<record:Item>[3]"), "List<MItemRecord>");
         assert_eq!(spelled("optional<list<uint8>[2]>"), "List<UByte>?");
         assert_eq!(spelled("list<optional<uint16>>[2]"), "List<UShort?>");
+        // docs/adr/0149, D3: a regular expression is held as a text, and
+        // checked against its bound and its states where a host makes it.
+        assert_eq!(spelled("regexp[4]"), "String");
+        assert_eq!(
+            kotlin_bound_check(&ty("regexp[4]"), "\"rule\"", "rule", 0),
+            Some("com.sce.runtime.ValueBounds.regexp(\"rule\", rule, 4, 1024)".to_string())
+        );
         let members = record_members("Item", &held, &enums, &KOTLIN).expect("members");
         let checks = record_checks("Item", &held, &KOTLIN).expect("checks");
         let def = KOTLIN.record_def("MItemRecord", "Item", &members, &checks);
@@ -1459,6 +1481,7 @@ mod tests {
         assert_eq!(read("float32"), "v.float32()");
         assert_eq!(read("string[8]"), "v.string(8)");
         assert_eq!(read("bytes[4]"), "v.bytes(4)");
+        assert_eq!(read("regexp[8]"), "v.regexp(8, 1024)");
         assert_eq!(read("optional<int64>"), "v.optional { it.int64() }");
         assert_eq!(
             read("list<list<uint8>[2]>[3]"),

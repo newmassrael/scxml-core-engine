@@ -831,9 +831,11 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
                         .find_map(|(_, field)| unwritten(field, &record.scope))
                 })
         }
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Union { .. } => {
-            None
-        }
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Union { .. } => None,
         // A template's type holds no map: it is refused where the template is
         // read, as no wire form holds one (docs/adr/0108, D7).
         TypeOf::Map { .. } | TypeOf::Set { .. } => Some(format!(
@@ -932,7 +934,9 @@ impl JoinSpelling for SwiftSpelling {
         let operator = op.spelled(negated);
         let place = &at.at.expr;
         match &at.ty {
-            TypeOf::Text { .. } => format!("{} {operator} {n}", text_length_call(place)),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                format!("{} {operator} {n}", text_length_call(place))
+            }
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
@@ -1123,7 +1127,7 @@ impl TemplateSpelling for SwiftSpelling {
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
                 integer_literal(Language::Swift, text).ok_or_else(refused)
             }
-            TypeOf::Text { .. } => Ok(swift_text_literal(text)),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Ok(swift_text_literal(text)),
             TypeOf::Bytes { .. } => swift_bytes_literal(text).ok_or_else(refused),
             TypeOf::Scalar(_)
             | TypeOf::Optional { .. }

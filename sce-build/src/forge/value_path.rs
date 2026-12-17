@@ -75,6 +75,7 @@ impl Place {
             // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. } => false,
@@ -88,6 +89,7 @@ impl Place {
             ValueType::List { max, .. } => Some(max.max),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -110,6 +112,7 @@ impl Place {
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -144,6 +147,7 @@ impl Place {
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -166,6 +170,7 @@ impl Place {
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -583,6 +588,7 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. } => false,
@@ -593,6 +599,7 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             .is_some_and(|record| record.fields.iter().any(|(_, ty)| composed(ty))),
         other @ (ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Union { .. }

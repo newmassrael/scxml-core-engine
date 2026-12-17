@@ -424,6 +424,7 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         AlgorithmValueType::Record { .. } => Some(BufferElement::Record),
                         AlgorithmValueType::Union { .. } => Some(BufferElement::Union),
                         AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Regexp { .. }
                         | AlgorithmValueType::Bytes { .. }
                         | AlgorithmValueType::Optional { .. }
                         | AlgorithmValueType::List { .. }
@@ -433,7 +434,9 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::Param { .. }
                         | AlgorithmValueType::Inductive { .. } => None,
                     },
-                    AlgorithmValueType::Text { .. } => Some(BufferElement::Text),
+                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
+                        Some(BufferElement::Text)
+                    }
                     AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Record { .. }
@@ -804,7 +807,7 @@ impl Body<'_> {
                     ))
                 }
             }
-            ValueType::Text { max } => Ok(format!(
+            ValueType::Text { max } | ValueType::Regexp { max } => Ok(format!(
                 "{RUNTIME_GLOBAL}.bounded({}, {})",
                 self.slot_at(written, InferredType::Str, proven)?,
                 max.max
@@ -1484,9 +1487,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         return false;
     }
     match ty {
-        AlgorithmValueType::Scalar(_) | AlgorithmValueType::Text { .. } => {
-            ty.scalar().is_some_and(has_a_value_form)
-        }
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. } => ty.scalar().is_some_and(has_a_value_form),
         // A byte string is the array of numbers an algorithm holds it as.
         AlgorithmValueType::Bytes { .. } => true,
         AlgorithmValueType::List { elem, .. } => match &**elem {
@@ -1496,6 +1499,7 @@ fn holds(ty: &AlgorithmValueType) -> bool {
             // an array of theirs.
             AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. } => true,
             AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::List { .. }
@@ -1546,6 +1550,7 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
     match elem {
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. } => elem.scalar().is_some_and(has_a_value_form),
         AlgorithmValueType::Record { .. } => true,
         AlgorithmValueType::List { .. }
@@ -1625,6 +1630,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
                 param.sce_type,
                 AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Regexp { .. }
                     | AlgorithmValueType::Optional { .. }
             )
         {
@@ -1723,7 +1729,11 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
                 format!("a return of type `{}`", ty.as_attr()),
             ))
         }
-        Some(ty @ (AlgorithmValueType::Scalar(_) | AlgorithmValueType::Text { .. })) => ty
+        Some(
+            ty @ (AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }),
+        ) => ty
             .scalar()
             .map_or(InferredType::Unknown, InferredType::from_sce_type),
         // A list and a union are returned by name, never judged as an operand

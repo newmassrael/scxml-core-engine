@@ -339,7 +339,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
              {RUNTIME}.FromCanonical.{}))",
             scalar.as_attr().to_uppercase()
         )),
-        TypeOf::Text { .. } => Some(format!("{RUNTIME}.textParameter(literal)")),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            Some(format!("{RUNTIME}.textParameter(literal)"))
+        }
         TypeOf::Bytes { .. } => Some(format!("{RUNTIME}.bytesParameter(id, literal)")),
         TypeOf::Scalar(_)
         | TypeOf::Optional { .. }
@@ -374,7 +376,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         },
         TypeOf::Scalar(SceType::Enum(_)) => return Some(literal(value.trim())),
         TypeOf::Scalar(scalar) => kotlin_integer_literal(scalar, value)?,
-        TypeOf::Text { .. } => filters::kotlin_text_expression(value),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => filters::kotlin_text_expression(value),
         TypeOf::Bytes { .. } => kotlin_bytes_literal(value)?,
         TypeOf::Optional { .. }
         | TypeOf::Record { .. }

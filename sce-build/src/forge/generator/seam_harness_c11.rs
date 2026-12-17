@@ -180,7 +180,7 @@ fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeE
 fn buffers(ty: &ValueType) -> Vec<u64> {
     match ty {
         TypeOf::Bytes { max } => vec![u64::from(max.max)],
-        TypeOf::Text { max } => vec![u64::from(max.max) + 1],
+        TypeOf::Text { max } | TypeOf::Regexp { max } => vec![u64::from(max.max) + 1],
         TypeOf::List { elem, max } => {
             let mut all = buffers(elem);
             all.push(u64::from(max.max));
@@ -259,7 +259,7 @@ impl WellFormed<'_> {
     ) -> Result<Option<String>, ForgeError> {
         match ty {
             TypeOf::Bytes { max } => Ok(Some(format!("(({place}).len <= {}u)", max.max))),
-            TypeOf::Text { .. } => Ok(Some(c_text_holds(place))),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Ok(Some(c_text_holds(place))),
             TypeOf::Scalar(SceType::Enum(reference)) => {
                 let Some(enumeration) = self.enums.get(&reference.alias) else {
                     return Err(refused(

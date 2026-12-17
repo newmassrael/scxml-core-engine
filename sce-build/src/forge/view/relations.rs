@@ -271,7 +271,7 @@ fn tuple_shape_refusal(types: &TypeScope, alias: &str) -> Option<String> {
     let is_name = |ty: &ValueType| {
         matches!(
             ty,
-            ValueType::Text { .. } | ValueType::Scalar(SceType::Enum(_))
+            ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Scalar(SceType::Enum(_))
         )
     };
     for name in ["object_type", "relation", "subject_type"] {
@@ -282,7 +282,10 @@ fn tuple_shape_refusal(types: &TypeScope, alias: &str) -> Option<String> {
             ));
         }
     }
-    if !matches!(field("subject_relation"), Some(ValueType::Text { .. })) {
+    if !matches!(
+        field("subject_relation"),
+        Some(ValueType::Text { .. } | ValueType::Regexp { .. })
+    ) {
         return Some(
             "the field subject_relation of a relation tuple is a text, empty where the subject \
              is a principal: a set of relation tuples is a set of keys, and an optional value is \

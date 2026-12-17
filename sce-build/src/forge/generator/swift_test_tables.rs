@@ -377,7 +377,7 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
              integerParameter(id, literal, {}.self))",
             swift_type(scalar)
         )),
-        TypeOf::Text { .. } => Some(format!(
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => Some(format!(
             "{SWIFT_TEST_RUNTIME_MODULE}.textParameter(literal)"
         )),
         TypeOf::Bytes { .. } => Some(format!(
@@ -430,7 +430,7 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
                 swift_type(scalar)
             )
         }
-        TypeOf::Text { .. } => swift_text_literal(value),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => swift_text_literal(value),
         TypeOf::Bytes { .. } => format!("{} as [UInt8]", swift_bytes_literal(value)?),
         TypeOf::Optional { .. }
         | TypeOf::Record { .. }

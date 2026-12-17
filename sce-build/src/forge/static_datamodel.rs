@@ -803,6 +803,7 @@ pub(crate) fn record_field_place(
         ValueType::Optional { elem } => matches!(**elem, ValueType::Record { .. }),
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Union { .. }
         | ValueType::List { .. }
@@ -1178,6 +1179,7 @@ pub(crate) fn holds_whole_union(ty: &crate::forge::value_type::ValueType) -> boo
         ValueType::Optional { elem } => matches!(**elem, ValueType::Union { .. }),
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::List { .. }
@@ -1199,6 +1201,7 @@ fn holds_a_collection(ty: &crate::forge::value_type::ValueType) -> bool {
         ValueType::Optional { elem } => holds_a_collection(elem),
         ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -1410,6 +1413,7 @@ fn enum_field_aliases(
             )) => Some(reference.alias.as_str()),
             crate::forge::value_type::ValueType::Scalar(_)
             | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Regexp { .. }
             | crate::forge::value_type::ValueType::Bytes { .. }
             | crate::forge::value_type::ValueType::Optional { .. }
             | crate::forge::value_type::ValueType::Record { .. }
@@ -1434,6 +1438,7 @@ fn enum_field_aliases(
             }),
             ty @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -3189,6 +3194,7 @@ impl<'a> Judge<'a> {
             }
             other @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }
@@ -3657,6 +3663,7 @@ impl<'a> Judge<'a> {
                     }
                     other @ (ValueType::Scalar(_)
                     | ValueType::Text { .. }
+                    | ValueType::Regexp { .. }
                     | ValueType::Bytes { .. }
                     | ValueType::Optional { .. }
                     | ValueType::Union { .. }
@@ -3863,6 +3870,7 @@ impl<'a> Judge<'a> {
             }
             other @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }
@@ -4086,6 +4094,7 @@ impl<'a> Judge<'a> {
                     crate::forge::model::AlgorithmValueType::Union { alias } => Some(alias.clone()),
                     crate::forge::model::AlgorithmValueType::Scalar(_)
                     | crate::forge::model::AlgorithmValueType::Text { .. }
+                    | crate::forge::model::AlgorithmValueType::Regexp { .. }
                     | crate::forge::model::AlgorithmValueType::Bytes { .. }
                     | crate::forge::model::AlgorithmValueType::Optional { .. }
                     | crate::forge::model::AlgorithmValueType::Record { .. }
@@ -4427,7 +4436,7 @@ impl<'a> Judge<'a> {
             ));
         }
         let bound = match ctx.value_of(location).map(|place| place.ty) {
-            Some(ValueType::Text { max }) => max.max,
+            Some(ValueType::Text { max } | ValueType::Regexp { max }) => max.max,
             other => {
                 return Err(print_location(
                     "location",
@@ -4943,6 +4952,7 @@ impl<'a> Judge<'a> {
             crate::forge::model::AlgorithmValueType::Set { key, .. } => (&**key, None),
             crate::forge::model::AlgorithmValueType::Scalar(_)
             | crate::forge::model::AlgorithmValueType::Text { .. }
+            | crate::forge::model::AlgorithmValueType::Regexp { .. }
             | crate::forge::model::AlgorithmValueType::Bytes { .. }
             | crate::forge::model::AlgorithmValueType::Optional { .. }
             | crate::forge::model::AlgorithmValueType::Record { .. }
@@ -5385,6 +5395,7 @@ impl<'a> Judge<'a> {
                 crate::forge::model::AlgorithmValueType::Union { alias } => (alias, true),
                 crate::forge::model::AlgorithmValueType::Scalar(_)
                 | crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Regexp { .. }
                 | crate::forge::model::AlgorithmValueType::Bytes { .. }
                 | crate::forge::model::AlgorithmValueType::Optional { .. }
                 | crate::forge::model::AlgorithmValueType::Record { .. }
@@ -5397,6 +5408,7 @@ impl<'a> Judge<'a> {
             },
             crate::forge::model::AlgorithmValueType::Scalar(_)
             | crate::forge::model::AlgorithmValueType::Text { .. }
+            | crate::forge::model::AlgorithmValueType::Regexp { .. }
             | crate::forge::model::AlgorithmValueType::Bytes { .. }
             | crate::forge::model::AlgorithmValueType::Record { .. }
             | crate::forge::model::AlgorithmValueType::List { .. }
@@ -5450,6 +5462,7 @@ impl<'a> Judge<'a> {
                     ValueType::Union { alias } => alias,
                     ValueType::Scalar(_)
                     | ValueType::Text { .. }
+                    | ValueType::Regexp { .. }
                     | ValueType::Bytes { .. }
                     | ValueType::Optional { .. }
                     | ValueType::Record { .. }
@@ -5644,6 +5657,7 @@ impl<'a> Judge<'a> {
             ValueType::Optional { elem } => (*elem, true),
             present @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -8846,6 +8860,7 @@ impl<'a> Judge<'a> {
             crate::forge::model::AlgorithmValueType::Map { value, .. } => Some(&**value),
             crate::forge::model::AlgorithmValueType::Scalar(_)
             | crate::forge::model::AlgorithmValueType::Text { .. }
+            | crate::forge::model::AlgorithmValueType::Regexp { .. }
             | crate::forge::model::AlgorithmValueType::Bytes { .. }
             | crate::forge::model::AlgorithmValueType::Optional { .. }
             | crate::forge::model::AlgorithmValueType::Record { .. }

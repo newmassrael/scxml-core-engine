@@ -747,6 +747,7 @@ impl JoinSpelling for KotlinSpelling {
             TypeOf::Optional { elem } => matches!(**elem, TypeOf::Bytes { .. }),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
             | TypeOf::List { .. }
@@ -771,7 +772,9 @@ impl JoinSpelling for KotlinSpelling {
         let operator = op.spelled(negated);
         let place = &at.at.expr;
         match &at.ty {
-            TypeOf::Text { .. } => format!("{TEXT_LENGTH}({place}) {operator} {n}"),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                format!("{TEXT_LENGTH}({place}) {operator} {n}")
+            }
             TypeOf::Scalar(_)
             | TypeOf::Bytes { .. }
             | TypeOf::Optional { .. }
@@ -957,7 +960,9 @@ impl TemplateSpelling for KotlinSpelling {
                 ))
             }
             TypeOf::Scalar(scalar) => kotlin_integer_literal(scalar, text).ok_or_else(refused),
-            TypeOf::Text { .. } => Ok(filters::kotlin_text_expression(text)),
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+                Ok(filters::kotlin_text_expression(text))
+            }
             TypeOf::Bytes { .. } => kotlin_bytes_literal(text).ok_or_else(refused),
             TypeOf::Optional { .. }
             | TypeOf::Record { .. }

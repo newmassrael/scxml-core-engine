@@ -1245,7 +1245,9 @@ mod tests {
                     Value::Number(longest.to_string())
                 }
             },
-            ValueType::Text { max } => Value::Text(full_text(max.max, fill)),
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                Value::Text(full_text(max.max, fill))
+            }
             // Byte zero, then the widest character of a byte string.
             ValueType::Bytes { max } => Value::Text(
                 std::iter::once('\0')
@@ -1308,7 +1310,9 @@ mod tests {
                 SceType::Enum(_) => Value::Text(names_of(t, env).variants[0].name.clone()),
                 _ => Value::Number("0".into()),
             },
-            ValueType::Text { .. } | ValueType::Bytes { .. } => Value::Text(String::new()),
+            ValueType::Text { .. } | ValueType::Regexp { .. } | ValueType::Bytes { .. } => {
+                Value::Text(String::new())
+            }
             ValueType::Optional { .. } => Value::Null,
             ValueType::Record { alias } => {
                 let (fields, scope) = record_of(alias, env);
@@ -1362,7 +1366,7 @@ mod tests {
     fn past_each_bound(ty: &ValueType, env: &dyn TypeEnv) -> Vec<(Value, JsonSchemaSees)> {
         match ty {
             ValueType::Scalar(_) => Vec::new(),
-            ValueType::Text { max } => {
+            ValueType::Text { max } | ValueType::Regexp { max } => {
                 let ascii = "a".repeat(max.max as usize - 1);
                 vec![
                     (Value::Text(format!("{ascii}aa")), JsonSchemaSees::Refused),

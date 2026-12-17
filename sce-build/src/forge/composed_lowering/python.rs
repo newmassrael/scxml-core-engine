@@ -163,7 +163,9 @@ fn python_saved_writer(
             )
         }
         ValueType::Scalar(scalar) => format!("sce_saved.saved_write_{}", scalar.as_attr()),
-        ValueType::Text { .. } => "sce_saved.saved_write_string".to_string(),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            "sce_saved.saved_write_string".to_string()
+        }
         ValueType::Bytes { .. } => "sce_saved.saved_write_bytes".to_string(),
         ValueType::Optional { elem } => format!(
             "lambda {element}: sce_saved.saved_write_optional({element}, {})",
@@ -229,7 +231,9 @@ fn python_saved_reader(
             )
         }
         ValueType::Scalar(scalar) => format!("sce_saved.saved_read_{}", scalar.as_attr()),
-        ValueType::Text { max } => format!("sce_saved.saved_bounded_string({})", max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            format!("sce_saved.saved_bounded_string({})", max.max)
+        }
         ValueType::Bytes { max } => format!("sce_saved.saved_bounded_bytes({})", max.max),
         ValueType::Optional { elem } => format!(
             "lambda {saved}, {what}: sce_saved.saved_read_optional({saved}, {what}, {})",
@@ -355,6 +359,13 @@ fn python_list_of(elem: &str, least: u32, max: u32) -> String {
 fn python_check_type(ty: &ValueType) -> Option<String> {
     match ty {
         ValueType::Text { max } => Some(format!("{PYTHON_PAYLOAD}.Text({})", max.max)),
+        // docs/adr/0149, D3: a regular expression a host builds is checked
+        // where it is made, as one a decode reads is.
+        ValueType::Regexp { max } => Some(format!(
+            "{PYTHON_PAYLOAD}.Regexp({}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
         ValueType::Bytes { max } => Some(format!("{PYTHON_PAYLOAD}.Bytes({})", max.max)),
         ValueType::Scalar(scalar) => python_whole(scalar),
         ValueType::List { elem, max } => {
@@ -490,6 +501,9 @@ impl ComposedSpelling for PythonComposed<'_> {
     }
     fn read_text(&self, max: u32, _value: &str) -> String {
         format!("{PYTHON_PAYLOAD}.Text({max})")
+    }
+    fn read_regexp(&self, max: u32, states: u32, _value: &str) -> String {
+        format!("{PYTHON_PAYLOAD}.Regexp({max}, {states})")
     }
     fn read_bytes(&self, max: u32, _value: &str) -> String {
         format!("{PYTHON_PAYLOAD}.Bytes({max})")
@@ -693,6 +707,7 @@ impl ComposedSpelling for PythonComposed<'_> {
             | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -1210,6 +1225,13 @@ mod tests {
         assert_eq!(spelled("list<record:Item>[3]"), "list[MItemRecord]");
         assert_eq!(spelled("optional<list<uint8>[2]>"), "Optional[list[int]]");
         assert_eq!(spelled("list<optional<uint16>>[2]"), "list[Optional[int]]");
+        // docs/adr/0149, D3: a regular expression is held as a text, and
+        // checked against its bound and its states where a host makes it.
+        assert_eq!(spelled("regexp[4]"), "str");
+        assert_eq!(
+            python_check_type(&ty("regexp[4]")),
+            Some(format!("{PYTHON_PAYLOAD}.Regexp(4, 1024)"))
+        );
         let members = record_members("Item", &held, &enums, &PYTHON).expect("members");
         let checks = record_checks("Item", &held, &PYTHON).expect("checks");
         let def = PYTHON.record_def("MItemRecord", "Item", &members, &checks);
@@ -1308,6 +1330,7 @@ mod tests {
         assert_eq!(read("float64"), "float");
         assert_eq!(read("string[8]"), format!("{p}.Text(8)"));
         assert_eq!(read("bytes[4]"), format!("{p}.Bytes(4)"));
+        assert_eq!(read("regexp[8]"), format!("{p}.Regexp(8, 1024)"));
         assert_eq!(
             read("optional<uint16>"),
             format!("{p}.OptionalOf({p}.Whole(0, 65535))")

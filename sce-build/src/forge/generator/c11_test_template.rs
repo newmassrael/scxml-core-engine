@@ -368,7 +368,9 @@ impl CSpelling {
 /// string, whose type [`HeldTypes::of`] refuses as the schema unit refuses it.
 fn equal_present(left: &str, right: &str, ty: &ValueType) -> String {
     match ty {
-        TypeOf::Text { .. } => format!("strcmp({left}.data, {right}.data) == 0"),
+        TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
+            format!("strcmp({left}.data, {right}.data) == 0")
+        }
         TypeOf::Scalar(_)
         | TypeOf::Bytes { .. }
         | TypeOf::Optional { .. }
@@ -390,7 +392,7 @@ impl JoinSpelling for CSpelling {
     fn compare(&self, at: &Position<'_, CAt>, op: Op, negated: bool, rhs: &str) -> String {
         let place = &at.at.expr;
         match (&at.ty, op) {
-            (TypeOf::Text { .. }, Op::Eq) => {
+            (TypeOf::Text { .. } | TypeOf::Regexp { .. }, Op::Eq) => {
                 format!("strcmp({place}.data, {rhs}) {} 0", Op::Eq.spelled(negated))
             }
             // `rhs` is the runtime's view of the other byte string, a literal's
@@ -434,7 +436,7 @@ impl JoinSpelling for CSpelling {
         let operator = op.spelled(negated);
         let place = &at.at.expr;
         match &at.ty {
-            TypeOf::Text { .. } => {
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => {
                 self.counts_characters.set(true);
                 format!("{TEXT_LENGTH}({place}.data) {operator} {n}u")
             }
@@ -602,8 +604,10 @@ impl TemplateSpelling for CSpelling {
     ) -> String {
         let param = c_parameter(name);
         match (purpose, ty, &at.ty) {
-            (Use::Compare, TypeOf::Text { .. }, _) => format!("{param}.data"),
-            (Use::Build, TypeOf::Text { .. }, TypeOf::Text { max }) => {
+            (Use::Compare, TypeOf::Text { .. } | TypeOf::Regexp { .. }, _) => {
+                format!("{param}.data")
+            }
+            (Use::Build, TypeOf::Text { .. }, TypeOf::Text { max } | TypeOf::Regexp { max }) => {
                 format!("{}({param}.data)", c_string_storage_of(max.max))
             }
             (Use::Compare, TypeOf::Bytes { .. }, _) => {
@@ -652,7 +656,7 @@ impl TemplateSpelling for CSpelling {
             }
             // A document's text holds no U+0000, which XML admits nowhere, so
             // the literal is a C string of every character it holds.
-            TypeOf::Text { max } => {
+            TypeOf::Text { max } | TypeOf::Regexp { max } => {
                 let literal = filters::c_text_expression(text);
                 Ok(match purpose {
                     Use::Compare => literal,

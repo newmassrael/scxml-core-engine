@@ -684,10 +684,15 @@ pub(crate) fn carried(
             imported.call_enum(&reference.alias).map(ValueType::Scalar)
         }
         Some(ValueType::Scalar(scalar)) if plain(scalar) => Ok(ValueType::Scalar(scalar.clone())),
-        Some(sequence @ (ValueType::Bytes { .. } | ValueType::Text { .. })) => Ok(sequence.clone()),
+        Some(
+            sequence
+            @ (ValueType::Bytes { .. } | ValueType::Text { .. } | ValueType::Regexp { .. }),
+        ) => Ok(sequence.clone()),
         Some(absent @ ValueType::Optional { elem }) => match (&**elem, carriage) {
             (ValueType::Scalar(scalar), _) if plain(scalar) => Ok(absent.clone()),
-            (ValueType::Text { .. }, Carriage::Answered) => Ok(absent.clone()),
+            (ValueType::Text { .. } | ValueType::Regexp { .. }, Carriage::Answered) => {
+                Ok(absent.clone())
+            }
             _ => Err(ABSENT.to_string()),
         },
         Some(list @ ValueType::List { elem, max }) if !crate::forge::seam::fixed(max) => {
@@ -707,7 +712,7 @@ pub(crate) fn carried(
 fn listed(elem: &ValueType) -> bool {
     match elem {
         ValueType::Scalar(scalar) => crate::forge::generator::EntryCrossing::integer(scalar),
-        ValueType::Text { .. } => true,
+        ValueType::Text { .. } | ValueType::Regexp { .. } => true,
         _ => false,
     }
 }
@@ -1352,7 +1357,7 @@ pub(crate) fn sequence_argument_bound(
             max.max,
             crate::forge::text_bound::byte_string_bound_of(written, ctx),
         )),
-        ValueType::Bytes { max } | ValueType::Text { max } => Some((
+        ValueType::Bytes { max } | ValueType::Text { max } | ValueType::Regexp { max } => Some((
             max.max,
             crate::forge::text_bound::text_bound_of(written, ctx),
         )),
@@ -1594,7 +1599,7 @@ pub(crate) fn rust_call_sites(
                 requested.push(name.clone());
                 if let Some(held) = rust_sequence_type(&imported.seam, ty) {
                     let read = match ty {
-                        ValueType::Text { .. } => "request_text_field",
+                        ValueType::Text { .. } | ValueType::Regexp { .. } => "request_text_field",
                         _ => "request_bytes_field",
                     };
                     bindings.push(format!(
@@ -1633,13 +1638,16 @@ pub(crate) fn rust_call_sites(
                         // machine's records choose, at the same bound, and a
                         // text as the engine's event text.
                         ValueType::Bytes { .. } => format!("{name}: {value}.into_storage()"),
-                        ValueType::Text { .. } => {
+                        ValueType::Text { .. } | ValueType::Regexp { .. } => {
                             format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
                         }
                         // A text that may be absent is the engine's event text
                         // where it is present.
                         ValueType::Optional { elem }
-                            if matches!(**elem, ValueType::Text { .. }) =>
+                            if matches!(
+                                **elem,
+                                ValueType::Text { .. } | ValueType::Regexp { .. }
+                            ) =>
                         {
                             format!(
                                 "{name}: {value}.as_ref().map(|present| \
@@ -1920,7 +1928,7 @@ impl C11Held {
     fn of(imported: &ImportedSeam, ty: &ValueType) -> Option<Self> {
         if let Some((held, _)) = crate::forge::generator::seam_c_sequence(&imported.seam, ty) {
             let fill = match ty {
-                ValueType::Text { max } => C11Fill::Text(max.max),
+                ValueType::Text { max } | ValueType::Regexp { max } => C11Fill::Text(max.max),
                 ValueType::Bytes { max } => C11Fill::Bytes(max.max),
                 _ => return None,
             };
@@ -2002,7 +2010,9 @@ fn c11_absent_type(elem: &ValueType) -> Option<String> {
         ValueType::Scalar(scalar) if plain(scalar) => {
             crate::forge::generator::c_type(scalar).to_string()
         }
-        ValueType::Text { max } => crate::forge::static_lowering::c_string_storage_type(max.max),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            crate::forge::static_lowering::c_string_storage_type(max.max)
+        }
         _ => return None,
     };
     crate::forge::static_lowering::c11_optional_type(&present)
@@ -2145,11 +2155,11 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
 /// as a text's is.
 fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
     match ty {
-        ValueType::Optional { elem } if matches!(**elem, ValueType::Text { .. }) => format!(
+        ValueType::Optional { elem } if matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. }) => format!(
             "{answered}.value.data[sizeof({answered}.value.data) - 1u] = '\\0'; \
              sce_record.{field} = {answered};"
         ),
-        ValueType::Text { .. } => format!(
+        ValueType::Text { .. } | ValueType::Regexp { .. } => format!(
             "{answered}.data[sizeof({answered}.data) - 1u] = '\\0'; \
              sce_record.{field} = {answered}.data;"
         ),
@@ -2537,7 +2547,9 @@ impl CppHeld {
                     &held.model,
                 ))
             }
-            (EntryCrossing::Text, ValueType::Text { max }) => Self::Text { max: max.max },
+            (EntryCrossing::Text, ValueType::Text { max } | ValueType::Regexp { max }) => {
+                Self::Text { max: max.max }
+            }
             (EntryCrossing::Bytes, ValueType::Bytes { max }) => Self::Bytes { max: max.max },
             (EntryCrossing::Absent(spelled), _) => Self::Absent(spelled),
             (EntryCrossing::Listed(spelled), _) => Self::Listed(spelled),
@@ -2546,7 +2558,9 @@ impl CppHeld {
             // a C++ machine names one.
             (EntryCrossing::ListedTexts, _) => return None,
             (EntryCrossing::AbsentText, ValueType::Optional { elem }) => match &**elem {
-                ValueType::Text { max } => Self::AbsentText { max: max.max },
+                ValueType::Text { max } | ValueType::Regexp { max } => {
+                    Self::AbsentText { max: max.max }
+                }
                 _ => return None,
             },
             (

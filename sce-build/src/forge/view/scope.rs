@@ -325,7 +325,7 @@ fn optional_of(ty: &ValueType) -> ValueType {
 /// The bound of a text `ty` holds, through an optional value.
 fn text_capacity(ty: &ValueType) -> Option<usize> {
     match ty {
-        ValueType::Text { max } => usize::try_from(max.max).ok(),
+        ValueType::Text { max } | ValueType::Regexp { max } => usize::try_from(max.max).ok(),
         ValueType::Optional { elem } => text_capacity(elem),
         _ => None,
     }
@@ -443,7 +443,7 @@ pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String
             )
         });
     }
-    if let ValueType::Text { max } = held {
+    if let ValueType::Text { max } | ValueType::Regexp { max } = held {
         if matches!(judged.tree.kind, ExprKind::NullLit) {
             return None;
         }

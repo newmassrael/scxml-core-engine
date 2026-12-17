@@ -617,7 +617,7 @@ fn collection_named(ty: &AlgorithmValueType) -> Option<&'static str> {
 /// ([`UNBOUNDED_PARAMETER`]).
 fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     match ty {
-        TypeOf::Bytes { max: None } | TypeOf::Text { max: None } => {
+        TypeOf::Bytes { max: None } | TypeOf::Text { max: None } | TypeOf::Regexp { max: None } => {
             Err(UNBOUNDED_PARAMETER.to_string())
         }
         TypeOf::Map {

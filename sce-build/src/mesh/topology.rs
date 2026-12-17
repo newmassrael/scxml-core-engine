@@ -5471,6 +5471,7 @@ fn position_in_requests(
             TypeOf::Optional { elem } => matches!(**elem, TypeOf::Scalar(SceType::Uint64)),
             TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }
@@ -5506,7 +5507,7 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
     use crate::forge::model::SceType;
     use crate::forge::value_type::TypeOf;
     match sce_type {
-        TypeOf::Text { max } => Some(max.max),
+        TypeOf::Text { max } | TypeOf::Regexp { max } => Some(max.max),
         TypeOf::Scalar(scalar) => match scalar {
             SceType::Uint8 => Some(3),
             SceType::Int8 => Some(4),

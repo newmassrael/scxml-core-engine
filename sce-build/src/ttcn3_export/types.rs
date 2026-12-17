@@ -259,7 +259,7 @@ pub(super) fn type_expr(
              (docs/SCE_TEST_PROFILE.md §6.3, §8.1)",
             scalar.as_attr()
         ))),
-        TypeOf::Text { max } => Ok(TypeExpr::Text {
+        TypeOf::Text { max } | TypeOf::Regexp { max } => Ok(TypeExpr::Text {
             max_utf8_bytes: max.max,
         }),
         TypeOf::Bytes { max } => Ok(TypeExpr::Octets {
@@ -428,6 +428,7 @@ fn record(
             TypeOf::Optional { elem } => (type_expr(elem, &document.scope, &site)?, true),
             other @ (TypeOf::Scalar(_)
             | TypeOf::Text { .. }
+            | TypeOf::Regexp { .. }
             | TypeOf::Bytes { .. }
             | TypeOf::Record { .. }
             | TypeOf::Union { .. }

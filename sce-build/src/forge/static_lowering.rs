@@ -6805,7 +6805,7 @@ fn rust_lent_map_type(
                 target.map_unit(spec.machine, part)?.ty
             }
             AlgorithmValueType::Scalar(scalar) => target.scalar_type(scalar),
-            AlgorithmValueType::Text { max } => format!(
+            AlgorithmValueType::Text { max } | AlgorithmValueType::Regexp { max } => format!(
                 "{}::SceString<{}, {}>",
                 crate::forge::composed_lowering::RUST_PORTABLE,
                 held_to(max, side),
@@ -6834,6 +6834,7 @@ fn rust_lent_map_type(
         AlgorithmValueType::Set { key, .. } => (part(key, "K")?, None),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Union { .. }
@@ -9119,6 +9120,7 @@ impl StaticTarget for RustTarget {
             ),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Record { .. }
@@ -9144,6 +9146,7 @@ impl StaticTarget for RustTarget {
             ),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Record { .. }
@@ -10628,6 +10631,7 @@ fn map_units_of(
                         }
                         held @ (AlgorithmValueType::Scalar(_)
                         | AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Regexp { .. }
                         | AlgorithmValueType::Bytes { .. }
                         | AlgorithmValueType::Optional { .. }
                         | AlgorithmValueType::Record { .. }
@@ -10641,6 +10645,7 @@ fn map_units_of(
                 AlgorithmValueType::Set { key, .. } => parts.push(key.as_ref()),
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Record { .. }
@@ -10676,6 +10681,7 @@ fn map_units_of(
                 }
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Union { .. }
@@ -11079,6 +11085,7 @@ fn held_whole_at_a_key(ty: &crate::forge::value_type::ValueType, rewrites: &Rewr
         }
         other @ (crate::forge::value_type::ValueType::Scalar(_)
         | crate::forge::value_type::ValueType::Text { .. }
+        | crate::forge::value_type::ValueType::Regexp { .. }
         | crate::forge::value_type::ValueType::Bytes { .. }
         | crate::forge::value_type::ValueType::Optional { .. }
         | crate::forge::value_type::ValueType::Union { .. }
@@ -11229,8 +11236,10 @@ fn map_part(
         // docs/adr/0206, D4 and D5 item 1: a value of a map whose values lie
         // in stripes is lent to the put, which holds it to the open width
         // where it writes the stripe and writes nothing past it.
-        ValueType::Text { max } | ValueType::Bytes { max } if max.open.is_some() => {
-            let read = if matches!(ty, ValueType::Text { .. }) {
+        ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max }
+            if max.open.is_some() =>
+        {
+            let read = if matches!(ty, ValueType::Text { .. } | ValueType::Regexp { .. }) {
                 InferredType::Str
             } else {
                 InferredType::Bytes
@@ -11248,7 +11257,7 @@ fn map_part(
                 can_fail: value.can_fail,
             })
         }
-        ValueType::Text { max } => {
+        ValueType::Text { max } | ValueType::Regexp { max } => {
             let value = lower_bounded(written, InferredType::Str)?;
             Ok(Receiving {
                 text: target.bounded_string(&value.text, max.max),
@@ -11487,6 +11496,7 @@ impl UnionStart {
             }
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Record { .. }
@@ -11541,6 +11551,7 @@ fn union_variable_field(
         ValueType::Optional { elem } => (**elem).clone(),
         other @ (ValueType::Scalar(_)
         | ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -14006,6 +14017,7 @@ pub fn lower(
                         }
                     }
                     other @ (AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Regexp { .. }
                     | AlgorithmValueType::Bytes { .. }
                     | AlgorithmValueType::Optional { .. }
                     | AlgorithmValueType::Union { .. }
@@ -15850,7 +15862,7 @@ impl<'t> TypeDeclarations<'t> {
                 self.unit_enum(&reference.alias).unwrap_or(ty)
             }
             AlgorithmValueType::Scalar(scalar) => target.scalar_type(scalar),
-            AlgorithmValueType::Text { max } => {
+            AlgorithmValueType::Text { max } | AlgorithmValueType::Regexp { max } => {
                 let storage = target
                     .string_storage(bound(max)?, "\"\"")
                     .ok_or_else(|| unheld(format!("{lang} holds no text of `{part}`")))?;
@@ -15975,9 +15987,12 @@ impl Striped {
         };
         match value.as_ref() {
             ValueType::Bytes { max } if max.open.is_some() => Some(Self::Bytes),
-            ValueType::Text { max } if max.open.is_some() => Some(Self::Text),
+            ValueType::Text { max } | ValueType::Regexp { max } if max.open.is_some() => {
+                Some(Self::Text)
+            }
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -16038,6 +16053,7 @@ fn striped_field(
         AlgorithmValueType::Text { max: Some(width) } => (true, width),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Record { .. }
@@ -16259,6 +16275,7 @@ impl PlaceTypes<'_, '_, '_> {
             }
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
             | AlgorithmValueType::Bytes { .. }
             | AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Record { .. }
@@ -16312,6 +16329,7 @@ impl PlaceTypes<'_, '_, '_> {
                 ValueType::Record { alias } => self.of_record(&at, alias)?,
                 ValueType::Scalar(_)
                 | ValueType::Text { .. }
+                | ValueType::Regexp { .. }
                 | ValueType::Bytes { .. }
                 | ValueType::Optional { .. }
                 | ValueType::Union { .. }
@@ -16348,6 +16366,7 @@ fn map_type_of(
         AlgorithmValueType::Set { key, .. } => (key.as_ref(), None),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Record { .. }
@@ -16479,6 +16498,7 @@ fn map_value_part(
                 }
                 other @ (AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Regexp { .. }
                 | AlgorithmValueType::Bytes { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Record { .. }
@@ -16521,6 +16541,7 @@ fn map_value_part(
         }
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Record { .. }
@@ -16847,6 +16868,7 @@ fn saved_composed_record(
             ValueType::List { elem, .. } | ValueType::Optional { elem } => any_bytes(elem),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
             | ValueType::Map { .. }
@@ -16863,6 +16885,7 @@ fn saved_composed_record(
             ValueType::Optional { elem } => (&**elem, true),
             other @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -16884,6 +16907,7 @@ fn saved_composed_record(
             }
             other @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
@@ -17016,6 +17040,7 @@ fn held_records(
             .collect(),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
@@ -17666,6 +17691,7 @@ fn records_held<'a, B>(
         // (docs/adr/0164, D13), and no saved state does.
         TypeOf::Scalar(_)
         | TypeOf::Text { .. }
+        | TypeOf::Regexp { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Decimal(_)
         | TypeOf::Inductive { .. } => {}
@@ -17748,6 +17774,7 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                         ValueType::Optional { .. } => "null".to_string(),
                         ValueType::Scalar(_)
                         | ValueType::Text { .. }
+                        | ValueType::Regexp { .. }
                         | ValueType::Bytes { .. }
                         | ValueType::Record { .. }
                         | ValueType::Union { .. }
@@ -18924,6 +18951,7 @@ impl Rewrites<'_> {
             }
             crate::forge::value_type::ValueType::Scalar(_)
             | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Regexp { .. }
             | crate::forge::value_type::ValueType::Bytes { .. }
             | crate::forge::value_type::ValueType::Optional { .. }
             | crate::forge::value_type::ValueType::Union { .. }
@@ -24721,7 +24749,7 @@ fn c11_map_order_def(
             format!("(const {held} *)a"),
             format!("(const {held} *)b"),
         ),
-        AlgorithmValueType::Text { .. } => (
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => (
             String::new(),
             format!("((const {held} *)a)->data"),
             format!("((const {held} *)b)->data"),
@@ -24864,7 +24892,9 @@ fn c11_record_crossed(
 fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> String {
     use crate::forge::value_type::ValueType;
     match ty {
-        ValueType::Text { max } => format!("{}({value})", c_string_storage_of(max.max)),
+        ValueType::Text { max } | ValueType::Regexp { max } => {
+            format!("{}({value})", c_string_storage_of(max.max))
+        }
         ValueType::Bytes { max } => format!("{}({value})", c_bytes_storage_of(max.max)),
         ValueType::Scalar(_)
         | ValueType::Optional { .. }
@@ -24892,7 +24922,10 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
 fn map_part_is_wide(ty: &crate::forge::value_type::ValueType) -> bool {
     use crate::forge::value_type::ValueType;
     match ty {
-        ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::Record { .. } => true,
+        ValueType::Text { .. }
+        | ValueType::Regexp { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. } => true,
         ValueType::Scalar(_)
         | ValueType::Optional { .. }
         | ValueType::Union { .. }
@@ -24963,7 +24996,9 @@ fn c11_map_key_feed(part: (&str, &crate::forge::model::AlgorithmValueType)) -> O
             "sce_map_key_{}(key, sink);",
             c11_scalar_word(crate::forge::generator::c_type(scalar))?
         ),
-        AlgorithmValueType::Text { .. } => "sce_map_key_text(key, sink);".to_string(),
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
+            "sce_map_key_text(key, sink);".to_string()
+        }
         AlgorithmValueType::Bytes { .. } => format!(
             "const {held} *bytes = (const {held} *)key;\n    \
              sce_map_feed_bytes(sink, bytes->data, bytes->len);"
@@ -24999,7 +25034,9 @@ fn c11_map_part_saved_write(
             c_saved_write(scalar, Some(held), value)
         }
         AlgorithmValueType::Scalar(scalar) => c_saved_write(scalar, None, value),
-        AlgorithmValueType::Text { .. } => c_saved_write(&SceType::String, None, value),
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => {
+            c_saved_write(&SceType::String, None, value)
+        }
         AlgorithmValueType::Bytes { .. } => c_saved_write(&SceType::Bytes, None, value),
         AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Map { .. }
@@ -25036,7 +25073,7 @@ fn c11_map_part_saved_read(
             c_saved_read(scalar, None, Some(held), member, what, dest)
         }
         AlgorithmValueType::Scalar(scalar) => c_saved_read(scalar, None, None, member, what, dest),
-        AlgorithmValueType::Text { max } => c_saved_read(
+        AlgorithmValueType::Text { max } | AlgorithmValueType::Regexp { max } => c_saved_read(
             &SceType::String,
             Some(max.as_ref()?.max),
             None,
@@ -25296,6 +25333,7 @@ fn c11_map_key_is_lent(ty: &crate::forge::model::AlgorithmValueType) -> bool {
     use crate::forge::model::AlgorithmValueType;
     match ty {
         AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Regexp { .. }
         | AlgorithmValueType::Bytes { .. }
         | AlgorithmValueType::Record { .. } => true,
         AlgorithmValueType::Scalar(_)
@@ -26119,7 +26157,9 @@ impl CTarget {
     fn map_part_whole(&self, ty: &crate::forge::value_type::ValueType, value: &str) -> String {
         use crate::forge::value_type::ValueType;
         match ty {
-            ValueType::Text { max } => self.record_string_runtime(max.max, value),
+            ValueType::Text { max } | ValueType::Regexp { max } => {
+                self.record_string_runtime(max.max, value)
+            }
             ValueType::Bytes { max } => self.bytes_made(max.max, value),
             ValueType::Scalar(_)
             | ValueType::Optional { .. }
@@ -26650,8 +26690,11 @@ impl StaticTarget for CTarget {
     // only as the field of a record, over the buffer of its `sce:max-size`, and
     // the slot of an algorithm declares no bound to hold one in.
     fn holds_algorithm_optional(&self, elem: &crate::forge::model::AlgorithmValueType) -> bool {
-        !matches!(elem, crate::forge::model::AlgorithmValueType::Text { .. })
-            && crate::forge::generator::algorithm_optional_spelled(Language::C11, elem)
+        !matches!(
+            elem,
+            crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Regexp { .. }
+        ) && crate::forge::generator::algorithm_optional_spelled(Language::C11, elem)
     }
     // A list is handed as the borrowed view of its elements, `{data, len}`, as the
     // algorithm's own list parameter is; a record or a payload as the struct it is.
@@ -27573,6 +27616,7 @@ impl StaticTarget for CTarget {
                         // held in (docs/adr/0086, section 7.3).
                         crate::forge::model::AlgorithmValueType::Text { max: Some(_) } => true,
                         crate::forge::model::AlgorithmValueType::Text { .. }
+                        | crate::forge::model::AlgorithmValueType::Regexp { .. }
                         | crate::forge::model::AlgorithmValueType::Bytes { .. }
                         | crate::forge::model::AlgorithmValueType::Optional { .. }
                         | crate::forge::model::AlgorithmValueType::Union { .. }
@@ -27624,6 +27668,7 @@ impl StaticTarget for CTarget {
                 crate::forge::model::AlgorithmValueType::Map { value, .. } => Some(value.as_ref()),
                 crate::forge::model::AlgorithmValueType::Scalar(_)
                 | crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Regexp { .. }
                 | crate::forge::model::AlgorithmValueType::Bytes { .. }
                 | crate::forge::model::AlgorithmValueType::Optional { .. }
                 | crate::forge::model::AlgorithmValueType::Record { .. }
@@ -34097,7 +34142,8 @@ fn lower_action(
                     }
                 };
                 let value = match field.ty {
-                    crate::forge::value_type::ValueType::Text { max } => {
+                    crate::forge::value_type::ValueType::Text { max }
+                    | crate::forge::value_type::ValueType::Regexp { max } => {
                         let value = lower_bounded(&action.expr, slot)?;
                         let proven = fitting_text_bound(&action.expr, ctx, max.max);
                         hold_member(
@@ -34366,6 +34412,7 @@ fn lower_action(
                                 Some((elem.clone(), *capacity))
                             }
                             crate::forge::model::AlgorithmValueType::Text { .. }
+                            | crate::forge::model::AlgorithmValueType::Regexp { .. }
                             | crate::forge::model::AlgorithmValueType::Bytes { .. }
                             | crate::forge::model::AlgorithmValueType::Optional { .. }
                             | crate::forge::model::AlgorithmValueType::Record { .. }
@@ -34706,6 +34753,7 @@ fn lower_action(
                     }
                 }
                 other @ (crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Regexp { .. }
                 | crate::forge::model::AlgorithmValueType::Bytes { .. }
                 | crate::forge::model::AlgorithmValueType::Optional { .. }
                 | crate::forge::model::AlgorithmValueType::Union { .. }
@@ -35271,6 +35319,7 @@ fn lower_action(
                 | crate::forge::value_type::ValueType::Set { max, .. } => Some(max.max),
                 crate::forge::value_type::ValueType::Scalar(_)
                 | crate::forge::value_type::ValueType::Text { .. }
+                | crate::forge::value_type::ValueType::Regexp { .. }
                 | crate::forge::value_type::ValueType::Bytes { .. }
                 | crate::forge::value_type::ValueType::Optional { .. }
                 | crate::forge::value_type::ValueType::Record { .. }
@@ -35432,7 +35481,7 @@ fn lower_action(
                 other => (other.clone(), false),
             };
             let text_bound = match ctx.value_of(action.lift_text.trim()).map(|place| place.ty) {
-                Some(ValueType::Text { max }) => max.max,
+                Some(ValueType::Text { max } | ValueType::Regexp { max }) => max.max,
                 _ => return Err(unlowered("its text names no string[N] this build typed")),
             };
             let refusal = action.lift_refusal.trim();
@@ -35759,9 +35808,11 @@ fn lower_action(
                 // read where the list holds it, as a loop over a list of texts a
                 // payload or the deployment holds walks it (docs/adr/0086,
                 // section 7.3).
-                Some((crate::forge::model::AlgorithmValueType::Text { .. }, _)) => {
-                    walked_place(&list, None, ctx, renames, rewrites)?
-                }
+                Some((
+                    crate::forge::model::AlgorithmValueType::Text { .. }
+                    | crate::forge::model::AlgorithmValueType::Regexp { .. },
+                    _,
+                )) => walked_place(&list, None, ctx, renames, rewrites)?,
                 Some((elem, capacity)) => {
                     // What a target that has to name the item's type and the list
                     // it copies is told: the element's type and the list's own.
@@ -35776,6 +35827,7 @@ fn lower_action(
                             (record_ty, list.ty)
                         }
                         other @ (crate::forge::model::AlgorithmValueType::Text { .. }
+                        | crate::forge::model::AlgorithmValueType::Regexp { .. }
                         | crate::forge::model::AlgorithmValueType::Bytes { .. }
                         | crate::forge::model::AlgorithmValueType::Optional { .. }
                         | crate::forge::model::AlgorithmValueType::Union { .. }
@@ -36309,6 +36361,7 @@ fn walk_copies(rewrites: &Rewrites<'_>, at: &crate::forge::value_path::Place) ->
                 .is_none()
         }),
         ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Union { .. }
@@ -36369,6 +36422,7 @@ impl EntryBinding {
             ValueType::Record { alias } => Some(alias.clone()),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Union { .. }
@@ -36552,7 +36606,7 @@ fn graph_vertex(
             .map_err(|refusal| refused(written, refusal))
     };
     let value = match ty {
-        ValueType::Text { .. } => lent(InferredType::Str)?,
+        ValueType::Text { .. } | ValueType::Regexp { .. } => lent(InferredType::Str)?,
         ValueType::Bytes { .. } => lent(InferredType::Bytes)?,
         ValueType::Scalar(_)
         | ValueType::Optional { .. }
@@ -36937,10 +36991,13 @@ fn lower_map_foreach(
         item: &item_local,
         item_copied: copied(&element),
         key: key_local.as_deref().zip(key_place.as_ref().map(&copied)),
-        item_is_text: matches!(element.ty, ValueType::Text { .. }),
+        item_is_text: matches!(
+            element.ty,
+            ValueType::Text { .. } | ValueType::Regexp { .. }
+        ),
         key_is_text: key_place
             .as_ref()
-            .is_some_and(|at| matches!(at.ty, ValueType::Text { .. })),
+            .is_some_and(|at| matches!(at.ty, ValueType::Text { .. } | ValueType::Regexp { .. })),
         item_is_wide: map_part_is_wide(&element.ty),
         key_is_wide: key_place
             .as_ref()
@@ -37560,6 +37617,7 @@ fn whole_composed_copy(
             .then_some(WholeKind::Record)?,
             ValueType::Scalar(_)
             | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
@@ -38936,6 +38994,7 @@ fn landing_field_type(
     match &landing_field(name, landing, rewrites)? {
         ValueType::Scalar(scalar) => Some(InferredType::from_sce_type(scalar)),
         ValueType::Text { .. }
+        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Optional { .. }
         | ValueType::Record { .. }

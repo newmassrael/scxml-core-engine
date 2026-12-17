@@ -190,7 +190,9 @@ impl Units {
                             ListElement::Named(l.type_name(scalar).into_owned())
                         }
                         TypeOf::Bytes { max } => ListElement::Bytes(u64::from(max.max)),
-                        TypeOf::Text { max } => ListElement::Text(u64::from(max.max)),
+                        TypeOf::Text { max } | TypeOf::Regexp { max } => {
+                            ListElement::Text(u64::from(max.max))
+                        }
                         other => {
                             unreachable!("a seam's list holds no `{other}` (forge::seam::admits)")
                         }

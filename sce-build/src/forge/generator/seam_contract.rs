@@ -273,7 +273,7 @@ impl Shape {
             TypeOf::Scalar(SceType::Enum(_)) => Shape::Enum,
             TypeOf::Scalar(_) => Shape::Int,
             TypeOf::Bytes { .. } => Shape::Bytes,
-            TypeOf::Text { .. } => Shape::Text,
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Shape::Text,
             TypeOf::List { elem, max } if crate::forge::seam::fixed(max) => {
                 Shape::List(Box::new(Shape::of_value(elem)))
             }
