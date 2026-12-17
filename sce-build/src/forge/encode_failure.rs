@@ -14,6 +14,7 @@
 // one count that differ) is no value of the codec, and no refusal names it:
 // the type refuses it before an encode is called.
 
+use crate::forge::codec_failure::CodecFailure;
 use crate::forge::codec_totality::RefusalKind;
 use crate::generator::Language;
 
@@ -32,15 +33,26 @@ pub enum EncodeFailure {
     /// encoding has no room for (docs/adr/0198 D5): the failure a decode
     /// answers a variable-length integer past its width with.
     VleWidthOverflow,
+    /// An integer the value presents lies outside the range the document
+    /// states for its element (`sce:range`, docs/adr/0100 §6): the failure a
+    /// decode answers the frame that holds it with.
+    ValueOutOfRange,
+    /// A byte string the value presents is empty or all zeros where the
+    /// document states it holds a byte other than zero (`sce:nonzero`,
+    /// docs/adr/0100 §6): the failure a decode answers the frame that holds
+    /// it with.
+    BytesAllZero,
 }
 
 impl EncodeFailure {
     /// Every refusal, in declaration order: the set `parse` accepts.
-    pub const ALL: [EncodeFailure; 4] = [
+    pub const ALL: [EncodeFailure; 6] = [
         EncodeFailure::LengthOutOfRange,
         EncodeFailure::PresentIfMismatch,
         EncodeFailure::InconsistentSource,
         EncodeFailure::VleWidthOverflow,
+        EncodeFailure::ValueOutOfRange,
+        EncodeFailure::BytesAllZero,
     ];
 
     /// The kebab-case name a refused case of the oracle states as its `error`.
@@ -50,6 +62,8 @@ impl EncodeFailure {
             EncodeFailure::PresentIfMismatch => "present-if-mismatch",
             EncodeFailure::InconsistentSource => "inconsistent-source",
             EncodeFailure::VleWidthOverflow => "vle-width-overflow",
+            EncodeFailure::ValueOutOfRange => "value-out-of-range",
+            EncodeFailure::BytesAllZero => "bytes-all-zero",
         }
     }
 
@@ -75,6 +89,23 @@ impl EncodeFailure {
             EncodeFailure::PresentIfMismatch => RefusalKind::PresentIfMismatch,
             EncodeFailure::InconsistentSource => RefusalKind::InconsistentSource,
             EncodeFailure::VleWidthOverflow => RefusalKind::VarintOutOfRange,
+            EncodeFailure::ValueOutOfRange => RefusalKind::ValueOutOfRange,
+            EncodeFailure::BytesAllZero => RefusalKind::BytesAllZero,
+        }
+    }
+
+    /// The decode failure of this refusal's name, which a decode answers the
+    /// frame that holds such a value with, or `None` for a refusal no decode
+    /// answers: a length, a gate or two numbers the value says otherwise are
+    /// what the frame derives, not what it holds.
+    pub fn decode_failure(self) -> Option<CodecFailure> {
+        match self {
+            EncodeFailure::VleWidthOverflow => Some(CodecFailure::VleWidthOverflow),
+            EncodeFailure::ValueOutOfRange => Some(CodecFailure::ValueOutOfRange),
+            EncodeFailure::BytesAllZero => Some(CodecFailure::BytesAllZero),
+            EncodeFailure::LengthOutOfRange
+            | EncodeFailure::PresentIfMismatch
+            | EncodeFailure::InconsistentSource => None,
         }
     }
 
@@ -82,10 +113,25 @@ impl EncodeFailure {
     /// whose encode of a source answers the runtime's typed error, or `None`
     /// where the backend has no name for this refusal: no harness of it can
     /// state the case, and a fold that meets one says so by name. Rust, C++,
-    /// Python, Swift, Kotlin, Go and C11 name every refusal.
+    /// Python, Swift, Kotlin, Go and C11 name every refusal their runtime
+    /// declares: a refusal of a decode failure's name is named where the
+    /// runtime declares that failure ([`CodecFailure::declared_on`]), so a
+    /// value constraint's two only where the backend prints one.
     pub fn symbol(self, lang: Language) -> Option<&'static str> {
+        if self
+            .decode_failure()
+            .is_some_and(|failure| !failure.declared_on(lang))
+        {
+            return None;
+        }
+        Some(self.spelled(lang))
+    }
+
+    /// The runtime's name of this refusal in `lang`, whether or not its runtime
+    /// declares it yet: [`EncodeFailure::symbol`] where it does.
+    fn spelled(self, lang: Language) -> &'static str {
         match lang {
-            Language::Rust => Some(match self {
+            Language::Rust => match self {
                 EncodeFailure::LengthOutOfRange => {
                     "::sce_forge_runtime::codec::CodecError::LengthOutOfRange"
                 }
@@ -98,32 +144,44 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => {
                     "::sce_forge_runtime::codec::CodecError::VleWidthOverflow"
                 }
-            }),
-            Language::Cpp => Some(match self {
+                EncodeFailure::ValueOutOfRange => {
+                    "::sce_forge_runtime::codec::CodecError::ValueOutOfRange"
+                }
+                EncodeFailure::BytesAllZero => {
+                    "::sce_forge_runtime::codec::CodecError::BytesAllZero"
+                }
+            },
+            Language::Cpp => match self {
                 EncodeFailure::LengthOutOfRange => "::SCE::Forge::CodecError::LengthOutOfRange",
                 EncodeFailure::PresentIfMismatch => "::SCE::Forge::CodecError::PresentIfMismatch",
                 EncodeFailure::InconsistentSource => "::SCE::Forge::CodecError::InconsistentSource",
                 EncodeFailure::VleWidthOverflow => "::SCE::Forge::CodecError::VleWidthOverflow",
-            }),
+                EncodeFailure::ValueOutOfRange => "::SCE::Forge::CodecError::ValueOutOfRange",
+                EncodeFailure::BytesAllZero => "::SCE::Forge::CodecError::BytesAllZero",
+            },
             // The runtime's exception class, which the harness names through
             // the module it imports whole.
-            Language::Python => Some(match self {
+            Language::Python => match self {
                 EncodeFailure::LengthOutOfRange => "sce_forge_runtime.codec.LengthOutOfRange",
                 EncodeFailure::PresentIfMismatch => "sce_forge_runtime.codec.PresentIfMismatch",
                 EncodeFailure::InconsistentSource => "sce_forge_runtime.codec.InconsistentSource",
                 EncodeFailure::VleWidthOverflow => "sce_forge_runtime.codec.VleWidthOverflow",
-            }),
+                EncodeFailure::ValueOutOfRange => "sce_forge_runtime.codec.ValueOutOfRange",
+                EncodeFailure::BytesAllZero => "sce_forge_runtime.codec.BytesAllZero",
+            },
             // The case of the runtime's typed `CodecError` a printed encode
             // throws (docs/adr/0099), which `#expect(throws:)` compares with.
-            Language::Swift => Some(match self {
+            Language::Swift => match self {
                 EncodeFailure::LengthOutOfRange => "CodecError.lengthOutOfRange",
                 EncodeFailure::PresentIfMismatch => "CodecError.presentIfMismatch",
                 EncodeFailure::InconsistentSource => "CodecError.inconsistentSource",
                 EncodeFailure::VleWidthOverflow => "CodecError.vleWidthOverflow",
-            }),
+                EncodeFailure::ValueOutOfRange => "CodecError.valueOutOfRange",
+                EncodeFailure::BytesAllZero => "CodecError.bytesAllZero",
+            },
             // The runtime's error object, which the harness names whole, as
             // it names every declaration of a case.
-            Language::Kotlin => Some(match self {
+            Language::Kotlin => match self {
                 EncodeFailure::LengthOutOfRange => {
                     "com.sce.forge.runtime.CodecError.LengthOutOfRange"
                 }
@@ -136,24 +194,32 @@ impl EncodeFailure {
                 EncodeFailure::VleWidthOverflow => {
                     "com.sce.forge.runtime.CodecError.VleWidthOverflow"
                 }
-            }),
+                EncodeFailure::ValueOutOfRange => {
+                    "com.sce.forge.runtime.CodecError.ValueOutOfRange"
+                }
+                EncodeFailure::BytesAllZero => "com.sce.forge.runtime.CodecError.BytesAllZero",
+            },
             // The runtime's sentinel of the refusal's name, which a printed
             // encode returns unwrapped (`go_source::refusal`), so the harness
             // compares it as the decode's rejection vectors compare theirs.
-            Language::Go => Some(match self {
+            Language::Go => match self {
                 EncodeFailure::LengthOutOfRange => "codec.ErrLengthOutOfRange",
                 EncodeFailure::PresentIfMismatch => "codec.ErrPresentIfMismatch",
                 EncodeFailure::InconsistentSource => "codec.ErrInconsistentSource",
                 // Go spells the initialism in capitals (`CodecFailure::runtime_name`).
                 EncodeFailure::VleWidthOverflow => "codec.ErrVLEWidthOverflow",
-            }),
+                EncodeFailure::ValueOutOfRange => "codec.ErrValueOutOfRange",
+                EncodeFailure::BytesAllZero => "codec.ErrBytesAllZero",
+            },
             // The C runtime's status codes (`sce/c/forge/codec.h`).
-            Language::C11 => Some(match self {
+            Language::C11 => match self {
                 EncodeFailure::LengthOutOfRange => "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE",
                 EncodeFailure::PresentIfMismatch => "SCE_FORGE_CODEC_PRESENT_IF_MISMATCH",
                 EncodeFailure::InconsistentSource => "SCE_FORGE_CODEC_INCONSISTENT_SOURCE",
                 EncodeFailure::VleWidthOverflow => "SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW",
-            }),
+                EncodeFailure::ValueOutOfRange => "SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE",
+                EncodeFailure::BytesAllZero => "SCE_FORGE_CODEC_BYTES_ALL_ZERO",
+            },
         }
     }
 }
@@ -178,8 +244,9 @@ mod tests {
         assert!(err.contains("present-if-mismatch"), "{err}");
     }
 
-    /// The symbol a harness compares with is the variant the totality analysis
-    /// names, which the printed encode returns: the two tables cannot drift.
+    /// The name of each refusal on each backend is the variant the totality
+    /// analysis names, which the printed encode returns: the two tables cannot
+    /// drift. Held of every name, one a runtime declares yet or not.
     #[test]
     fn a_symbol_names_the_variant_the_analysis_names() {
         for f in EncodeFailure::ALL {
@@ -188,17 +255,14 @@ mod tests {
                 .error_variant()
                 .expect("an encode refusal is one the encode returns itself");
             for lang in [Language::Rust, Language::Cpp] {
-                if let Some(symbol) = f.symbol(lang) {
-                    assert!(
-                        symbol.ends_with(&format!("CodecError::{variant}")),
-                        "{lang:?} {f:?}: `{symbol}` does not name `{variant}`"
-                    );
-                }
+                let symbol = f.spelled(lang);
+                assert!(
+                    symbol.ends_with(&format!("CodecError::{variant}")),
+                    "{lang:?} {f:?}: `{symbol}` does not name `{variant}`"
+                );
             }
             // A Python refusal is the runtime's exception class of that name.
-            let symbol = f
-                .symbol(Language::Python)
-                .expect("Python names every refusal");
+            let symbol = f.spelled(Language::Python);
             assert!(
                 symbol.ends_with(&format!("codec.{variant}")),
                 "Python {f:?}: `{symbol}` does not name `{variant}`"
@@ -210,28 +274,26 @@ mod tests {
                 .map(|first| first.to_lowercase().chain(chars).collect())
                 .unwrap_or_default();
             assert_eq!(
-                f.symbol(Language::Swift),
-                Some(format!("CodecError.{case}").as_str()),
+                f.spelled(Language::Swift),
+                format!("CodecError.{case}"),
                 "{f:?}"
             );
             // A Kotlin refusal is the runtime's object of that name.
-            let symbol = f
-                .symbol(Language::Kotlin)
-                .expect("Kotlin names every refusal");
+            let symbol = f.spelled(Language::Kotlin);
             assert!(
                 symbol.ends_with(&format!("CodecError.{variant}")),
                 "Kotlin {f:?}: `{symbol}` does not name `{variant}`"
             );
             // A Go refusal is the runtime's sentinel of that name, an
             // initialism in it spelled in capitals.
-            let symbol = f.symbol(Language::Go).expect("Go names every refusal");
+            let symbol = f.spelled(Language::Go);
             assert!(
                 symbol.eq_ignore_ascii_case(&format!("codec.Err{variant}")),
                 "Go {f:?}: `{symbol}` does not name `{variant}`"
             );
             // The C runtime names a status after the variant in upper snake
             // case (`LengthOutOfRange`, `SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE`).
-            let symbol = f.symbol(Language::C11).expect("C11 names every refusal");
+            let symbol = f.spelled(Language::C11);
             assert_eq!(
                 symbol
                     .strip_prefix("SCE_FORGE_CODEC_")
@@ -239,6 +301,30 @@ mod tests {
                 Some(variant.to_ascii_uppercase()),
                 "C11 {f:?}: `{symbol}` does not name `{variant}`"
             );
+        }
+    }
+
+    /// A refusal of a decode failure's name is spelled on every backend as the
+    /// runtime spells that failure (`CodecFailure::runtime_name`), so a
+    /// harness compares an encode's refusal and a decode's rejection with one
+    /// symbol.
+    ///
+    /// Turns red where a refusal's name is spelled apart from the decode's.
+    #[test]
+    fn a_refusal_of_a_decode_failures_name_is_spelled_as_the_runtime_spells_it() {
+        for f in EncodeFailure::ALL {
+            let Some(failure) = f.decode_failure() else {
+                continue;
+            };
+            assert_eq!(f.wire_name(), failure.wire_name());
+            for &lang in Language::ALL {
+                let name = failure.runtime_name(lang);
+                let symbol = f.spelled(lang);
+                assert!(
+                    symbol.ends_with(&name),
+                    "{lang:?}: `{symbol}` does not end in the runtime's `{name}`"
+                );
+            }
         }
     }
 
@@ -261,7 +347,6 @@ mod tests {
     /// the decode's.
     #[test]
     fn a_varint_past_its_encoding_is_refused_with_the_decode_failure_of_its_name() {
-        use crate::forge::codec_failure::CodecFailure;
         let refusal = EncodeFailure::VleWidthOverflow;
         let failure = CodecFailure::VleWidthOverflow;
         assert_eq!(refusal.wire_name(), failure.wire_name());
@@ -275,12 +360,29 @@ mod tests {
         }
     }
 
+    /// A backend names a refusal where its runtime declares it: every refusal
+    /// no decode answers, and one of a decode failure's name where the runtime
+    /// declares that failure, so a value constraint's two only where the
+    /// backend prints one (`CodecFailure::declared_on`).
+    ///
+    /// Turns red where `symbol` names a refusal its runtime does not declare,
+    /// or stops naming one it does.
     #[test]
     fn the_backends_that_name_a_refusal() {
         for f in EncodeFailure::ALL {
             for &lang in Language::ALL {
-                assert!(f.symbol(lang).is_some(), "{lang:?} {f:?}");
+                let declared = f
+                    .decode_failure()
+                    .is_none_or(|failure| failure.declared_on(lang));
+                assert_eq!(f.symbol(lang).is_some(), declared, "{lang:?} {f:?}");
             }
+        }
+        for lang in [Language::Rust, Language::C11] {
+            assert_eq!(
+                EncodeFailure::ValueOutOfRange.symbol(lang).is_some(),
+                crate::forge::generator::prints_value_constraint(lang),
+                "{lang:?}"
+            );
         }
     }
 }

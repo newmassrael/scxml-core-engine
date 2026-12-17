@@ -860,8 +860,12 @@ fn rust_refusal(
             to: value(reason, REASON_UNMATCHED)?,
         },
     ];
+    // A failure the Rust runtime does not declare is none a decode answers
+    // there (`CodecFailure::declared_on`), so the arm a refusal outside the
+    // vocabulary takes, `other`, holds it.
     let failures = CodecFailure::ALL
         .iter()
+        .filter(|failure| failure.declared_on(Language::Rust))
         .map(|failure| {
             Ok(CouplingArm {
                 from: format!(
@@ -2330,8 +2334,8 @@ impl C11Maker<'_> {
     /// machine declared for them, among `static_enums`: each path of the link
     /// is matched to the machine's value for it, each of the link's own two
     /// reasons to its, and a codec's refusal, the link's third reason, by its
-    /// status, one outside the vocabulary a decode answers
-    /// ([`CodecFailure::ALL`]) being the enum's `other`. How many bytes were
+    /// status, one outside the vocabulary the C runtime declares
+    /// ([`CodecFailure::declared_on`]) being the enum's `other`. How many bytes were
     /// read is held to the 32 bits of the record's, and the framer's value is
     /// made where the link's refusal points at one.
     fn refusal(
@@ -2436,7 +2440,12 @@ impl C11Maker<'_> {
             "    default:\n        /* A codec's own refusal, which `status` names. */\n        \
              switch (refusal->status) {\n",
         );
-        for failure in CodecFailure::ALL {
+        // A status the C runtime does not declare is no case of the switch
+        // (`CodecFailure::declared_on`): `other` holds it.
+        for failure in CodecFailure::ALL
+            .into_iter()
+            .filter(|failure| failure.declared_on(Language::C11))
+        {
             writes.push_str(&format!(
                 "        case {}:\n            _row->{REASON_FIELD} = {};\n            break;\n",
                 failure.symbol(Language::C11),

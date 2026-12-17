@@ -29,22 +29,24 @@
       <sce:variant name="capacityExceeded" value="8"/>
       <sce:variant name="variantArmNotBuilt" value="9"/>
       <sce:variant name="fixedValueMismatch" value="10"/>
-      <sce:variant name="cborMalformed" value="11"/>
-      <sce:variant name="cborWrongType" value="12"/>
-      <sce:variant name="cborDuplicateKey" value="13"/>
-      <sce:variant name="cborUnknownVariant" value="14"/>
-      <sce:variant name="cborUnionEntries" value="15"/>
-      <sce:variant name="cborRequiredKeyMissing" value="16"/>
-      <sce:variant name="cborWrongLength" value="17"/>
-      <sce:variant name="cborTooDeep" value="18"/>
-      <sce:variant name="cborOutOfRange" value="19"/>
-      <sce:variant name="lineMalformed" value="20"/>
-      <sce:variant name="lineRequiredMissing" value="21"/>
-      <sce:variant name="lineTooMany" value="22"/>
-      <sce:variant name="lineTooLong" value="23"/>
-      <sce:variant name="lineBadEscape" value="24"/>
-      <sce:variant name="lineBadValue" value="25"/>
-      <sce:variant name="other" value="26"/>
+      <sce:variant name="valueOutOfRange" value="11"/>
+      <sce:variant name="bytesAllZero" value="12"/>
+      <sce:variant name="cborMalformed" value="13"/>
+      <sce:variant name="cborWrongType" value="14"/>
+      <sce:variant name="cborDuplicateKey" value="15"/>
+      <sce:variant name="cborUnknownVariant" value="16"/>
+      <sce:variant name="cborUnionEntries" value="17"/>
+      <sce:variant name="cborRequiredKeyMissing" value="18"/>
+      <sce:variant name="cborWrongLength" value="19"/>
+      <sce:variant name="cborTooDeep" value="20"/>
+      <sce:variant name="cborOutOfRange" value="21"/>
+      <sce:variant name="lineMalformed" value="22"/>
+      <sce:variant name="lineRequiredMissing" value="23"/>
+      <sce:variant name="lineTooMany" value="24"/>
+      <sce:variant name="lineTooLong" value="25"/>
+      <sce:variant name="lineBadEscape" value="26"/>
+      <sce:variant name="lineBadValue" value="27"/>
+      <sce:variant name="other" value="28"/>
     </data>
   </datamodel>
 </scxml>

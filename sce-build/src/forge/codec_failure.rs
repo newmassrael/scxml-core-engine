@@ -95,6 +95,16 @@ pub enum CodecFailure {
     /// runtime declares it where its backend prints a fixed value
     /// ([`CodecFailure::declared_on`]).
     FixedValueMismatch,
+    /// An integer element holds a value outside the range the document states
+    /// for it (`sce:range`, docs/adr/0100 §6): refused where the decode reads
+    /// the element. A runtime declares it where its backend prints a value
+    /// constraint ([`CodecFailure::declared_on`]).
+    ValueOutOfRange,
+    /// A byte string the document states holds a byte other than zero
+    /// (`sce:nonzero`, docs/adr/0100 §6) is empty or all zeros: refused where
+    /// the decode reads it. Declared where [`CodecFailure::ValueOutOfRange`]
+    /// is.
+    BytesAllZero,
     /// An `sce:encoding="cbor"` codec (SCE_FORGE.md §4.6.1) read an item that
     /// is not well-formed (RFC 8949 Appendix F), or one of indefinite length,
     /// which the codec's profile of definite lengths does not hold
@@ -144,7 +154,7 @@ pub enum CodecFailure {
 
 impl CodecFailure {
     /// Every failure, in declaration order — the set `parse` accepts.
-    pub const ALL: [CodecFailure; 24] = [
+    pub const ALL: [CodecFailure; 26] = [
         CodecFailure::NeedMoreBytes,
         CodecFailure::LengthOutOfRange,
         CodecFailure::TooManyElements,
@@ -154,6 +164,8 @@ impl CodecFailure {
         CodecFailure::CapacityExceeded,
         CodecFailure::VariantArmNotBuilt,
         CodecFailure::FixedValueMismatch,
+        CodecFailure::ValueOutOfRange,
+        CodecFailure::BytesAllZero,
         CodecFailure::CborMalformed,
         CodecFailure::CborWrongType,
         CodecFailure::CborDuplicateKey,
@@ -184,6 +196,8 @@ impl CodecFailure {
             CodecFailure::CapacityExceeded => "capacity-exceeded",
             CodecFailure::VariantArmNotBuilt => "variant-arm-not-built",
             CodecFailure::FixedValueMismatch => "fixed-value-mismatch",
+            CodecFailure::ValueOutOfRange => "value-out-of-range",
+            CodecFailure::BytesAllZero => "bytes-all-zero",
             CodecFailure::CborMalformed => "cbor-malformed",
             CodecFailure::CborWrongType => "cbor-wrong-type",
             CodecFailure::CborDuplicateKey => "cbor-duplicate-key",
@@ -253,11 +267,16 @@ impl CodecFailure {
     /// raises it or not. A kind docs/adr/0100 §8 adds is declared by a runtime
     /// with the lowering that raises it, so that no runtime holds an error
     /// nothing returns: a fixed value's where the backend prints one
-    /// ([`crate::forge::generator::prints_fixed_value`]), the answer the
+    /// ([`crate::forge::generator::prints_fixed_value`]), and a value
+    /// constraint's two where it prints those
+    /// ([`crate::forge::generator::prints_value_constraint`]), the answer the
     /// generator's refusal and the conformance schedule read.
     pub fn declared_on(self, lang: Language) -> bool {
         match self {
             CodecFailure::FixedValueMismatch => crate::forge::generator::prints_fixed_value(lang),
+            CodecFailure::ValueOutOfRange | CodecFailure::BytesAllZero => {
+                crate::forge::generator::prints_value_constraint(lang)
+            }
             _ => true,
         }
     }
@@ -712,6 +731,39 @@ mod tests {
                 crate::forge::generator::prints_fixed_value(lang),
                 "{lang:?}"
             );
+        }
+    }
+
+    /// The two kinds docs/adr/0100 §6 adds for a value constraint, spelled on
+    /// each runtime by the rule every kind is, and declared exactly where the
+    /// backend prints a value constraint.
+    ///
+    /// Turns red where `declared_on` stops reading `prints_value_constraint`
+    /// for either kind, or a wire name is spelled otherwise.
+    #[test]
+    fn a_value_constraints_kinds_are_spelled_as_adr_0100_names_them() {
+        let range = CodecFailure::ValueOutOfRange;
+        let zero = CodecFailure::BytesAllZero;
+        assert_eq!(range.wire_name(), "value-out-of-range");
+        assert_eq!(zero.wire_name(), "bytes-all-zero");
+        assert_eq!(range.symbol(Language::Rust), "CodecError::ValueOutOfRange");
+        assert_eq!(zero.symbol(Language::Rust), "CodecError::BytesAllZero");
+        assert_eq!(
+            range.symbol(Language::C11),
+            "SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE"
+        );
+        assert_eq!(zero.symbol(Language::C11), "SCE_FORGE_CODEC_BYTES_ALL_ZERO");
+        assert_eq!(range.refusal_reason(), "valueOutOfRange");
+        assert_eq!(zero.refusal_reason(), "bytesAllZero");
+        for kind in [range, zero] {
+            assert!(!kind.is_cbor() && !kind.is_content_line());
+            for &lang in Language::ALL {
+                assert_eq!(
+                    kind.declared_on(lang),
+                    crate::forge::generator::prints_value_constraint(lang),
+                    "{kind:?} {lang:?}"
+                );
+            }
         }
     }
 }
