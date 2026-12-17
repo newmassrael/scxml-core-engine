@@ -37,6 +37,12 @@
 //! assert!(slug.search(b"An id"));
 //! ```
 //!
+//! # A regular expression supplied at run time
+//!
+//! A value of `regexp[N]` (docs/adr/0149, D3) is a text read by [`check_value`] where it is
+//! made or decoded, and tested with [`Space::matches_value`] and [`Space::search_value`], which
+//! build its automaton into storage its two bounds size and simulate it.
+//!
 //! # Tokens, and the operations a grammar is checked with
 //!
 //! A text codec's scanner reads tokens with a deterministic automaton over bytes in its printed
@@ -292,6 +298,16 @@ pub fn compile<'s>(regexp: &str, storage: Storage<'s>) -> Result<Regexp<'s>, Err
     ))
 }
 
+/// Reads `regexp` as a value of `regexp[TEXT]` is read where it is made or decoded
+/// (docs/adr/0149, D3): [`check`] with a frame for each of its `TEXT` bytes held inline, so a
+/// machine with no heap makes one. A text of more than `TEXT` bytes is no such value; its caller
+/// holds it to its type's bound first, as every store of a text into `string[TEXT]` does, and a
+/// longer one may find the frames short ([`Shortage::Frames`]).
+pub fn check_value<const TEXT: usize>(regexp: &str, bound: usize) -> Result<Measure, Error> {
+    let mut frames = [Frame::VACANT; TEXT];
+    check(regexp, bound, &mut frames)
+}
+
 /// Storage for one automaton of at most `STATES` states built from a text of at most `TEXT`
 /// bytes, held inline: the `regexp[N]` of a machine is `Space<B, N>` for its bound of states
 /// `B`.
@@ -329,6 +345,37 @@ impl<const STATES: usize, const TEXT: usize> Space<STATES, TEXT> {
                 frames: &mut self.frames,
             },
         )
+    }
+}
+
+impl<const STATES: usize, const TEXT: usize> Space<STATES, TEXT> {
+    /// Whether the whole of `text` is in the language of `regexp`, a value of `regexp[TEXT]`
+    /// held to `STATES` states (docs/adr/0149, D3): its automaton built into this storage and
+    /// simulated over `text`, as [`Regexp::matches`] reads it.
+    ///
+    /// The value was read by [`check_value`] where it was made or decoded, so it builds here;
+    /// one that does not breaks what its type holds, and stops the program rather than answer
+    /// for another language.
+    pub fn matches_value(&mut self, regexp: &str, text: &[u8]) -> bool {
+        self.value(regexp).matches(text)
+    }
+
+    /// Whether some part of `text` is in the language of `regexp`, a value of `regexp[TEXT]`
+    /// held to `STATES` states, as [`Regexp::search`] reads it (docs/adr/0149, D3). The value
+    /// builds as [`Space::matches_value`] says.
+    pub fn search_value(&mut self, regexp: &str, text: &[u8]) -> bool {
+        self.value(regexp).search(text)
+    }
+
+    /// The automaton of the value `regexp`, built into this storage.
+    fn value(&mut self, regexp: &str) -> Regexp<'_> {
+        match self.compile(regexp) {
+            Ok(automaton) => automaton,
+            Err(error) => panic!(
+                "a value of regexp[{TEXT}] is an I-Regexp of at most {STATES} states when it is \
+                 made, and this one is not: {error:?}"
+            ),
+        }
     }
 }
 
