@@ -1,0 +1,8 @@
+seq = 928
+id = "73bbc8205c54"
+
+[submit]
+commit = "a71526308b4b1bde22ed91c8321ea16fa1ce844a"
+base = "68a8d347b2903ea874086f957a320fef2abb7dde"
+machine = "mf977c53d872e"
+at = 1797546872
