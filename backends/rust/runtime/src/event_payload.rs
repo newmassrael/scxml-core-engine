@@ -258,6 +258,51 @@ pub fn lent_refusal(breach: crate::LentBreach) -> PayloadRefusal {
     .with_bound(bound)
 }
 
+/// Why a text of at most `N` UTF-8 bytes is no value of `regexp[N]` whose
+/// automaton has at most `states` states (docs/adr/0149, D3): the sentence a
+/// refusal says after the value's name, its code, and the bound of states it
+/// broke where it is past them.
+#[cfg(feature = "regexp")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegexpWhy {
+    /// What a refusal says of the value after its name.
+    pub sentence: String,
+    /// [`RefusalCode::InvalidRegexp`] or [`RefusalCode::RegexpTooLarge`].
+    pub code: RefusalCode,
+    /// The bound of states the value is past, for a value past it.
+    pub past: Option<usize>,
+}
+
+/// Why `text`, of at most `N` UTF-8 bytes, is no regular expression of at
+/// most `states` states, checked by `sce_rust_regexp::check_value`, the one
+/// check a decode and a restore hold it to; `None` for a text that is one.
+#[cfg(feature = "regexp")]
+pub fn regexp_why<const N: usize>(text: &str, states: usize) -> Option<RegexpWhy> {
+    match sce_forge_runtime::regexp::check_value::<N>(text, states) {
+        Ok(_) => None,
+        Err(sce_forge_runtime::regexp::Error::Invalid { offset, .. }) => Some(RegexpWhy {
+            sentence: format!("is no I-Regexp (RFC 9485): its grammar stops at byte {offset}"),
+            code: RefusalCode::InvalidRegexp,
+            past: None,
+        }),
+        Err(sce_forge_runtime::regexp::Error::TooLarge {
+            states: held,
+            bound,
+        }) => Some(RegexpWhy {
+            sentence: format!(
+                "is a regular expression of {held} states, past the {bound} its type holds"
+            ),
+            code: RefusalCode::RegexpTooLarge,
+            past: Some(bound),
+        }),
+        // A frame for each of the text's `N` bytes: the check of a text within
+        // its bound never runs short of them.
+        Err(sce_forge_runtime::regexp::Error::Storage(shortage)) => {
+            unreachable!("a check of a text within {N} bytes ran short of {shortage:?}")
+        }
+    }
+}
+
 /// `token` below the strict RFC 6901 pointer `prefix` (empty for the whole
 /// text): `/` and the token with `~` written `~0` and `/` written `~1`
 /// (RFC 6901, section 3).
@@ -1051,32 +1096,12 @@ impl<'a> PayloadValue<'a> {
         states: usize,
     ) -> Result<sce_portable_bytes::SceString<N, S>, PayloadRefusal> {
         let text = self.text_within(N)?;
-        match sce_forge_runtime::regexp::check_value::<N>(text, states) {
-            Ok(_) => {}
-            Err(sce_forge_runtime::regexp::Error::Invalid { offset, .. }) => {
-                return Err(self.refuse(
-                    RefusalCode::InvalidRegexp,
-                    &format!("is no I-Regexp (RFC 9485): its grammar stops at byte {offset}"),
-                ));
-            }
-            Err(sce_forge_runtime::regexp::Error::TooLarge {
-                states: held,
-                bound,
-            }) => {
-                return Err(self
-                    .refuse(
-                        RefusalCode::RegexpTooLarge,
-                        &format!(
-                            "is a regular expression of {held} states, past the {bound} its type holds"
-                        ),
-                    )
-                    .with_bound(bound));
-            }
-            // A frame for each of the text's `N` bytes: the check of a text
-            // within its bound never runs short of them.
-            Err(sce_forge_runtime::regexp::Error::Storage(shortage)) => {
-                unreachable!("a check of a text within {N} bytes ran short of {shortage:?}")
-            }
+        if let Some(why) = regexp_why::<N>(text, states) {
+            let refused = self.refuse(why.code, &why.sentence);
+            return Err(match why.past {
+                Some(bound) => refused.with_bound(bound),
+                None => refused,
+            });
         }
         sce_portable_bytes::SceString::<N, S>::from_text(text)
             .map_err(|_| self.past_bytes(text.len(), N))

@@ -735,6 +735,28 @@ TEST(SavedState, ATextAByteStringAndAListAreReadIntoTheTypeThatHoldsTheirBound) 
     EXPECT_FALSE(savedReadOptional(JsonValue(), "o", savedOwnedBytes<2>()).has_value());
 }
 
+// A regular expression is read back only if it is one within its bounds (docs/adr/0149, D3):
+// its bytes first, then RFC 9485's grammar and the states of its automaton.
+TEST(SavedState, ARegexpIsReadBackOnlyIfItIsOneWithinItsBounds) {
+    const auto message = [](const auto &read) {
+        try {
+            read();
+        } catch (const StateRefusal &err) {
+            return std::string(err.what());
+        }
+        return std::string();
+    };
+    EXPECT_EQ(savedReadRegexp(JsonValue("a+(b|c)"), "r", 8, 1024), "a+(b|c)");
+    EXPECT_EQ(message([] { savedReadRegexp(JsonValue("(a"), "r", 8, 1024); }),
+              "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2");
+    EXPECT_EQ(message([] { savedReadRegexp(JsonValue("abcd"), "r", 8, 4); }),
+              "'r' is a regular expression of 5 states, past the 4 its type holds");
+    EXPECT_EQ(message([] { savedReadOwnedRegexp<8, 1024>(JsonValue("abcdefghi"), "r"); }),
+              "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by");
+    const auto held = savedReadOptional(JsonValue("x*"), "o", savedOwnedRegexp<8, 1024>());
+    EXPECT_TRUE(held.has_value() && held->inner() == "x*");
+}
+
 // A list whose type states a lower count is read back only if it holds that many (docs/adr/0086,
 // section 15.6), the count held before any element is read, beside the bound its type holds.
 TEST(SavedState, AListIsHeldToTheLowerCountItsTypeStates) {

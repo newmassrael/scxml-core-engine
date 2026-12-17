@@ -365,9 +365,16 @@ impl KotlinSavedReader<'_, '_> {
             ValueType::Scalar(scalar) => {
                 format!("SavedValues.{}({saved}, {what})", scalar.as_attr())
             }
-            ValueType::Text { max } | ValueType::Regexp { max } => {
+            ValueType::Text { max } => {
                 format!("SavedValues.string({saved}, {what}, {})", max.max)
             }
+            // docs/adr/0149, D3: a regular expression read back is checked as
+            // one a decode reads is.
+            ValueType::Regexp { max } => format!(
+                "SavedValues.regexp({saved}, {what}, {}, {})",
+                max.max,
+                crate::forge::regexp_literal::nfa_state_bound()
+            ),
             ValueType::Bytes { max } => format!("SavedValues.bytes({saved}, {what}, {})", max.max),
             ValueType::Optional { elem } => format!(
                 "SavedValues.optional({saved}, {what}) {{ {inner_saved}, {inner_what} -> {} }}",
@@ -1416,6 +1423,24 @@ mod tests {
              sceWhat0, 2) { sceSaved1, sceWhat1 -> SavedValues.uint8(sceSaved1, sceWhat1) } }"
         );
         assert!(kotlin_saved_write(&ty("list<bytes[4]>[2]"), "x", 0).is_err());
+    }
+
+    /// docs/adr/0149, D3: a regular expression is read back from a saved state
+    /// checked as a decode checks it, by the runtime's `SavedValues.regexp`; a
+    /// text by `SavedValues.string`, which holds no grammar.
+    #[test]
+    fn a_kotlin_saved_regexp_is_read_back_checked() {
+        let held = held();
+        let enums = enums();
+        let reader = KotlinSavedReader {
+            spelling: &KOTLIN,
+            within: None,
+            records: &held,
+            enums: &enums,
+        };
+        let read = |text: &str| reader.read(&ty(text), "s", "w", 0).expect("a read");
+        assert_eq!(read("regexp[8]"), "SavedValues.regexp(s, w, 8, 1024)");
+        assert_eq!(read("string[8]"), "SavedValues.string(s, w, 8)");
     }
 
     /// A Kotlin record holds a host's value to every bound where it is made

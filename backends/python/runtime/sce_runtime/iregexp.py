@@ -263,3 +263,18 @@ def regexp_refused(text: str, states: int) -> Optional[Tuple[str, Optional[int]]
     if count > states:
         return "tooLarge", count
     return None
+
+
+def regexp_why(text: str, states: int) -> Optional[Tuple[str, bool]]:
+    """Why ``text`` is no value of a type whose automaton has at most ``states``
+    states, as a refusal says it after the value's path, and whether it is past
+    that bound; ``None`` for a value that is one. The stop is the byte the
+    grammar stops at, as sce-rust-regexp names it."""
+    refused = regexp_refused(text, states)
+    if refused is None:
+        return None
+    why, at = refused
+    if why == "invalid":
+        stop = len(text[:at].encode("utf-8"))
+        return f"is no I-Regexp (RFC 9485): its grammar stops at byte {stop}", False
+    return f"is a regular expression of {at} states, past the {states} its type holds", True

@@ -49,6 +49,7 @@ from sce_runtime.saved_values import (
     saved_read_int8,
     saved_read_int64,
     saved_read_list,
+    saved_read_regexp,
     saved_read_string,
     saved_read_uint8,
     saved_read_uint32,
@@ -871,6 +872,20 @@ def test_a_value_of_another_kind_or_another_width_is_refused_not_converted(text:
     with pytest.raises(StateRefusal) as refused:
         read(parse_json(text), "x")
     assert str(refused.value) == want
+
+
+def test_a_regexp_is_read_back_only_if_it_is_one_within_its_bounds() -> None:
+    assert saved_read_regexp("a+(b|c)", "r", 8, 1024) == "a+(b|c)"
+    with pytest.raises(StateRefusal) as invalid:
+        saved_read_regexp("(a", "r", 8, 1024)
+    assert str(invalid.value) == "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2"
+    with pytest.raises(StateRefusal) as past_states:
+        saved_read_regexp("abcd", "r", 8, 4)
+    assert str(past_states.value) == (
+        "'r' is a regular expression of 5 states, past the 4 its type holds")
+    with pytest.raises(StateRefusal) as past_bytes:
+        saved_read_regexp("abcdefghi", "r", 8, 1024)
+    assert str(past_bytes.value) == "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by"
 
 
 def test_a_text_and_a_list_are_held_to_the_bounds_the_machine_has() -> None:

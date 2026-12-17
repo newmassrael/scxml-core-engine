@@ -87,6 +87,13 @@ private func refusal<T>(_ read: () throws -> T) -> String? {
     #expect(try SavedValues.string(.text("éé"), "name", capacity: 4) == "éé")
 }
 
+@Test func aRegexpIsReadBackOnlyIfItIsOneWithinItsBounds() throws {
+    #expect(try SavedValues.regexp(.text("a+(b|c)"), "r", capacity: 8, states: 1024) == "a+(b|c)")
+    #expect(refusal { try SavedValues.regexp(.text("(a"), "r", capacity: 8, states: 1024) } == "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2")
+    #expect(refusal { try SavedValues.regexp(.text("abcd"), "r", capacity: 8, states: 4) } == "'r' is a regular expression of 5 states, past the 4 its type holds")
+    #expect(refusal { try SavedValues.regexp(.text("abcdefghi"), "r", capacity: 8, states: 1024) } == "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by")
+}
+
 private enum Shade: UInt8, SavedEnumeration {
     case light = 1
     case dark = 2

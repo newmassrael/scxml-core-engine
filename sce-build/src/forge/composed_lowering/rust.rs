@@ -515,11 +515,18 @@ pub(crate) fn rust_saved_read(
         // (`StaticRecordField::saved_map`), as a map variable is, and by no
         // read spelled here.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
+        // A regular expression is held in the type a text is, whose own
+        // `SavedValue` holds no grammar: it is read back checked as one a
+        // decode reads is (docs/adr/0149, D3).
+        ValueType::Regexp { max } => Some(format!(
+            "{RUST_SAVED}::regexp::<{}, {RUST_STORAGE}>({value}, {what}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
         // A decimal is a value of one type the machine holds whole, read by
         // its own `SavedValue` as a number is (docs/adr/0162, D9).
         ValueType::Scalar(_)
         | ValueType::Text { .. }
-        | ValueType::Regexp { .. }
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
@@ -1812,6 +1819,36 @@ mod tests {
             ))
         );
         assert_eq!(RUST.saved_field_read(&ty("list<uint8>[3]"), "picked"), None);
+    }
+
+    /// A regular expression is held in the type a text is, so its own
+    /// `SavedValue` would read back any text: it is read by the runtime's
+    /// `regexp`, checked as a decode checks it (docs/adr/0149, D3), at any
+    /// depth, where a text is left to its own `SavedValue`.
+    #[test]
+    fn a_rust_saved_regexp_is_read_back_checked() {
+        let s = "::sce_rust_runtime::saved_state";
+        let states = crate::forge::regexp_literal::nfa_state_bound();
+        let read = |text: &str| rust_saved_read(&ty(text), "v", "w", 0);
+        assert_eq!(
+            read("regexp[16]"),
+            Some(format!("{s}::regexp::<16, SceStorage>(v, w, {states})"))
+        );
+        assert_eq!(
+            read("optional<regexp[16]>"),
+            Some(format!(
+                "{s}::optional(v, |sce_present0| {s}::regexp::<16, SceStorage>(sce_present0, w, \
+                 {states}))"
+            ))
+        );
+        assert_eq!(read("string[16]"), None);
+        assert_eq!(
+            RUST.saved_field_read(&ty("regexp[16]"), "pattern"),
+            Some(format!(
+                "{s}::regexp::<16, SceStorage>({s}::record_member(value, what, \"pattern\")?, \
+                 &format!(\"{{what}}.pattern\"), {states})"
+            ))
+        );
     }
 
     /// docs/SCE_TEST_PROFILE.md §12.3: the machine's value of a message is

@@ -766,6 +766,27 @@ func TestAValueOfAnotherKindOrAnotherWidthIsRefusedNotConverted(t *testing.T) {
 	}
 }
 
+func TestARegexpIsReadBackOnlyIfItIsOneWithinItsBounds(t *testing.T) {
+	if got, err := SavedReadRegexp("a+(b|c)", "r", 8, 1024); err != nil || got != "a+(b|c)" {
+		t.Errorf("a regular expression within its bounds: %q, %v", got, err)
+	}
+	if _, err := SavedReadRegexp("(a", "r", 8, 1024); err == nil ||
+		err.Error() != "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2" {
+		t.Errorf("a text that is no I-Regexp: %v", err)
+	}
+	if _, err := SavedReadRegexp("abcd", "r", 8, 4); err == nil ||
+		err.Error() != "'r' is a regular expression of 5 states, past the 4 its type holds" {
+		t.Errorf("a regular expression past its states: %v", err)
+	}
+	if _, err := SavedReadRegexp("abcdefghi", "r", 8, 1024); err == nil ||
+		err.Error() != "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by" {
+		t.Errorf("a text past its bytes: %v", err)
+	}
+	if got, err := SavedRegexp(8, 1024)("x*", "r"); err != nil || got != "x*" {
+		t.Errorf("the reader as a function value: %q, %v", got, err)
+	}
+}
+
 func TestATextAndAListAreHeldToTheBoundsTheMachineHas(t *testing.T) {
 	if _, err := SavedReadBoundedString("héllo", "t", 5); err == nil ||
 		err.Error() != "'t' holds 6 UTF-8 bytes, past the 5 it is bounded by" {

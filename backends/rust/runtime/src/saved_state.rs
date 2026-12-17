@@ -3077,6 +3077,24 @@ pub fn bounded_string<const N: usize, S: crate::ListStorage>(
     })
 }
 
+/// A saved regular expression `value` (docs/adr/0149, D3), read back only if
+/// it is a text of at most `N` UTF-8 bytes, as [`bounded_string`] reads one,
+/// that is an I-Regexp whose automaton has at most `states` states — a machine
+/// never holds another, and a restored one must not be the first to. The check
+/// is the one a decode holds it to ([`crate::event_payload::regexp_why`]).
+#[cfg(feature = "regexp")]
+pub fn regexp<const N: usize, S: crate::ListStorage>(
+    value: &Value,
+    what: &str,
+    states: usize,
+) -> Result<sce_portable_bytes::SceString<N, S>, StateRefusal> {
+    let held = bounded_string::<N, S>(value, what)?;
+    match crate::event_payload::regexp_why::<N>(held.as_str(), states) {
+        Some(why) => Err(StateRefusal::new(format!("'{what}' {}", why.sentence))),
+        None => Ok(held),
+    }
+}
+
 /// A text a machine holds (docs/adr/0086, section 7.4), written as the text
 /// and read back held to its bound ([`bounded_string`]).
 impl<const N: usize, S: crate::ListStorage> SavedValue for sce_portable_bytes::SceString<N, S> {
@@ -6658,6 +6676,32 @@ mod tests {
         assert_eq!(
             optional_to_saved(Some(&b"\xffa"[..]), bytes_to_saved),
             bytes_to_saved(b"\xffa")
+        );
+    }
+
+    /// docs/adr/0149, D3: a regular expression is read back only if it is one
+    /// within its bounds: its bytes first, then RFC 9485's grammar and the
+    /// states of its automaton, in the sentences a decode refuses it with.
+    #[cfg(feature = "regexp")]
+    #[test]
+    fn a_regexp_is_read_back_only_if_it_is_one_within_its_bounds() {
+        let read = |text: &str, states: usize| {
+            regexp::<8, crate::portable::Heap>(&Value::Text(text.to_string()), "r", states)
+                .map(|held| held.as_str().to_string())
+                .map_err(|refused| refused.reason().to_string())
+        };
+        assert_eq!(read("a+(b|c)", 1024), Ok("a+(b|c)".to_string()));
+        assert_eq!(
+            read("(a", 1024),
+            Err("'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2".to_string())
+        );
+        assert_eq!(
+            read("abcd", 4),
+            Err("'r' is a regular expression of 5 states, past the 4 its type holds".to_string())
+        );
+        assert_eq!(
+            read("abcdefghi", 1024),
+            Err("'r' holds 9 UTF-8 bytes, past the 8 it is bounded by".to_string())
         );
     }
 

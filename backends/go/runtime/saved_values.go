@@ -325,6 +325,29 @@ func SavedBoundedString(capacity int) func(any, string) (string, error) {
 	}
 }
 
+// SavedReadRegexp is a regular expression read back (docs/adr/0149, D3): a text
+// held to capacity UTF-8 bytes, as [SavedReadBoundedString] reads one, that is
+// an I-Regexp whose automaton has at most states states. A machine never holds
+// another, and a restored one must not be the first to.
+func SavedReadRegexp(value any, what string, capacity, states int) (string, error) {
+	text, err := SavedReadBoundedString(value, what, capacity)
+	if err != nil {
+		return "", err
+	}
+	if why, _, _ := regexpRefusal(text, states); why != "" {
+		return "", refuse("'%s' %s", what, why)
+	}
+	return text, nil
+}
+
+// SavedRegexp is the reader of a regular expression ([SavedReadRegexp]), for a
+// place that reads through a function value ([SavedReadOptional]).
+func SavedRegexp(capacity, states int) func(any, string) (string, error) {
+	return func(value any, what string) (string, error) {
+		return SavedReadRegexp(value, what, capacity, states)
+	}
+}
+
 // SavedBoundedBytes is the reader of a byte string held to capacity bytes, for a
 // place that reads through a function value ([SavedReadOptional]).
 func SavedBoundedBytes(capacity int) func(any, string) ([]byte, error) {

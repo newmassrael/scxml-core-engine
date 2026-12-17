@@ -159,6 +159,17 @@ public enum SavedValues {
         }
         return found
     }
+
+    /// A regular expression read back (docs/adr/0149, D3): a text of at most `capacity` UTF-8 bytes, as
+    /// `string(_:_:capacity:)` reads one, that is an I-Regexp whose automaton has at most `states` states. A
+    /// machine never holds another, and a restored one must not be the first to.
+    public static func regexp(_ value: JSONValue, _ what: String, capacity: Int, states: Int) throws -> String {
+        let found = try string(value, what, capacity: capacity)
+        if let why = IRegexp.why(IRegexp.check(found), states: states) {
+            throw StateRefusal("'\(what)' \(why.sentence)")
+        }
+        return found
+    }
 }
 
 // MARK: Composed values

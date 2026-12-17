@@ -42,7 +42,7 @@ import math
 import struct
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .iregexp import regexp_refused
+from .iregexp import regexp_why
 from .number_text import number_text
 from .payload_reading import PayloadReading, payload_reading_of_text
 
@@ -157,17 +157,13 @@ def _regexp_refused(path: str, text: str,
     """Why the text ``text`` at ``path`` is no regular expression whose
     automaton has at most ``states`` states: the sentence, the code and the
     bound it broke; ``None`` for one that is."""
-    refused = regexp_refused(text, states)
-    if refused is None:
+    why = regexp_why(text, states)
+    if why is None:
         return None
-    why, at = refused
-    if why == "invalid":
-        # The byte the grammar stops at, as sce-rust-regexp names it.
-        stop = len(text[:at].encode("utf-8"))
-        return (f"{path!r} is no I-Regexp (RFC 9485): its grammar stops at byte {stop}",
-                RefusalCode.INVALID_REGEXP, None)
-    return (f"{path!r} is a regular expression of {at} states, past the {states} its type holds",
-            RefusalCode.REGEXP_TOO_LARGE, states)
+    sentence, past_states = why
+    if past_states:
+        return f"{path!r} {sentence}", RefusalCode.REGEXP_TOO_LARGE, states
+    return f"{path!r} {sentence}", RefusalCode.INVALID_REGEXP, None
 
 
 class Bytes:

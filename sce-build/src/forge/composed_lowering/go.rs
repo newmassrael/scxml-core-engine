@@ -315,9 +315,14 @@ fn go_saved_reader(
             "sce.SavedRead{}",
             crate::filters::to_pascal_case(scalar.as_attr())
         ),
-        ValueType::Text { max } | ValueType::Regexp { max } => {
-            format!("sce.SavedBoundedString({})", max.max)
-        }
+        ValueType::Text { max } => format!("sce.SavedBoundedString({})", max.max),
+        // docs/adr/0149, D3: a regular expression read back is checked as one
+        // a decode reads is.
+        ValueType::Regexp { max } => format!(
+            "sce.SavedRegexp({}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        ),
         ValueType::Bytes { max } => format!("sce.SavedBoundedBytes({})", max.max),
         ValueType::Optional { elem } => {
             let present = typed(elem)?;
@@ -2067,6 +2072,24 @@ mod tests {
         ] {
             assert!(text.contains(fragment), "expected `{fragment}` in:\n{text}");
         }
+    }
+
+    /// docs/adr/0149, D3: a regular expression is read back from a saved state
+    /// checked as a decode checks it, by the runtime's `SavedRegexp`, at any
+    /// depth; a text by `SavedBoundedString`, which holds no grammar.
+    #[test]
+    fn a_go_saved_regexp_is_read_back_checked() {
+        let held = held();
+        let enums = enums();
+        let read =
+            |text: &str| go_saved_reader(&ty(text), None, (&held, &enums), &GO, 0).expect("a read");
+        assert_eq!(read("regexp[8]"), "sce.SavedRegexp(8, 1024)");
+        assert!(
+            read("list<regexp[8]>[2]").ends_with("sce.SavedRegexp(8, 1024)) }"),
+            "{}",
+            read("list<regexp[8]>[2]")
+        );
+        assert_eq!(read("string[8]"), "sce.SavedBoundedString(8)");
     }
 
     /// A union a raise seam is handed is checked by the record of the case it

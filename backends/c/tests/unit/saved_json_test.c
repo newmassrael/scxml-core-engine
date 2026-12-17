@@ -326,6 +326,31 @@ static void a_value_of_another_kind_or_another_width_is_refused_not_converted(vo
           err.message);
 }
 
+static void a_regexp_is_read_back_only_if_it_is_one_within_its_bounds(void) {
+    sce_jv_t v;
+    sce_saved_error_t err;
+    char text[9];
+    sce_iregexp_frame_t frames[8];
+    CHECK(sce_json_parse("\"a+(b|c)\"", 9u, &v, &err), "%s", err.message);
+    CHECK(sce_saved_read_regexp(v, "r", text, 8u, 1024u, frames, 8u, &err) && strcmp(text, "a+(b|c)") == 0, "%s",
+          err.message);
+    CHECK(!sce_saved_read_regexp(v, "r", text, 8u, 1024u, frames, 0u, &err) &&
+              strcmp(err.message, "'r' opens more groups at once than the 0 frames its check was handed") == 0,
+          "%s", err.message);
+    CHECK(sce_json_parse("\"(a\"", 4u, &v, &err), "%s", err.message);
+    CHECK(!sce_saved_read_regexp(v, "r", text, 8u, 1024u, frames, 8u, &err) &&
+              strcmp(err.message, "'r' is no I-Regexp (RFC 9485): its grammar stops at byte 2") == 0,
+          "%s", err.message);
+    CHECK(sce_json_parse("\"abcd\"", 6u, &v, &err), "%s", err.message);
+    CHECK(!sce_saved_read_regexp(v, "r", text, 8u, 4u, frames, 8u, &err) &&
+              strcmp(err.message, "'r' is a regular expression of 5 states, past the 4 its type holds") == 0,
+          "%s", err.message);
+    CHECK(sce_json_parse("\"abcdefghi\"", 11u, &v, &err), "%s", err.message);
+    CHECK(!sce_saved_read_regexp(v, "r", text, 8u, 1024u, frames, 8u, &err) &&
+              strcmp(err.message, "'r' holds 9 UTF-8 bytes, past the 8 it is bounded by") == 0,
+          "%s", err.message);
+}
+
 static void a_text_a_byte_string_and_a_list_are_held_to_the_bounds_the_machine_has(void) {
     sce_jv_t v;
     sce_saved_error_t err;
@@ -674,6 +699,7 @@ int main(void) {
     every_value_type_is_written_as_its_saved_form_and_read_back_as_it_was();
     a_value_of_another_kind_or_another_width_is_refused_not_converted();
     a_text_a_byte_string_and_a_list_are_held_to_the_bounds_the_machine_has();
+    a_regexp_is_read_back_only_if_it_is_one_within_its_bounds();
     a_session_id_is_an_xml_nmtoken();
     a_variant_is_read_by_the_name_its_document_declares();
     a_union_is_saved_by_its_tag_and_read_back_by_it_first();

@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "common/IRegexp.h"
 #include "common/JsonText.h"
 #include "saved/SavedJson.h"
 #include "saved/SavedState.h"
@@ -459,6 +460,38 @@ auto savedReadOwnedListWithin(const JsonValue &value, const std::string &what, s
 /// value (savedReadOptional, a record's field).
 template <std::size_t Max> auto savedOwnedText() {
     return [](const JsonValue &value, const std::string &what) { return savedReadOwnedText<Max>(value, what); };
+}
+
+/// A regular expression read back (docs/adr/0149, D3): a text held to `capacity` UTF-8 bytes,
+/// as savedReadBoundedString reads one, that is an I-Regexp whose automaton has at most
+/// `states` states. A machine never holds another, and a restored one must not be the first to.
+inline std::string savedReadRegexp(const JsonValue &value, const std::string &what, std::size_t capacity,
+                                   std::uint64_t states) {
+    std::string text = savedReadBoundedString(value, what, capacity);
+    const std::string why = ::SCE::Common::IRegexp::why(::SCE::Common::IRegexp::check(text), states);
+    if (!why.empty()) {
+        detail::refuse("'" + what + "' " + why);
+    }
+    return text;
+}
+
+/// A regular expression read back into the `OwnedText<Max>` a machine holds it in: refused
+/// unless it is one of at most `States` states (savedReadRegexp), and refused where it is not
+/// well-formed UTF-8, as savedReadOwnedText refuses a text.
+template <std::size_t Max, std::uint64_t States>
+::SCE::Forge::OwnedText<Max> savedReadOwnedRegexp(const JsonValue &value, const std::string &what) {
+    auto held = ::SCE::Forge::OwnedText<Max>::make(savedReadRegexp(value, what, Max, States));
+    if (!held.has_value()) {
+        detail::refuse("'" + what + "' is not well-formed UTF-8");
+    }
+    return std::move(*held);
+}
+
+/// The reader of a regular expression held in `OwnedText<Max>`, for a place that reads through
+/// a function value (savedReadOptional, a record's field).
+template <std::size_t Max, std::uint64_t States> auto savedOwnedRegexp() {
+    return
+        [](const JsonValue &value, const std::string &what) { return savedReadOwnedRegexp<Max, States>(value, what); };
 }
 
 /// The reader of a byte string held in `OwnedBytes<Max>`, for a place that reads through a

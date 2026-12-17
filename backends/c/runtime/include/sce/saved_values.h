@@ -22,6 +22,7 @@
 #ifndef SCE_SAVED_VALUES_H
 #define SCE_SAVED_VALUES_H
 
+#include "sce/iregexp.h"
 #include "sce/number_text.h"
 #include "sce/saved_json.h"
 #include "sce/session_id.h"
@@ -328,6 +329,36 @@ static inline bool sce_saved_read_string_bounded(sce_jv_t v, const char *what, c
                                 (unsigned long)held, (unsigned long)capacity);
     }
     return sce_jv_string(v, out, capacity + 1u, NULL);
+}
+
+/* A regular expression read back (docs/adr/0149, D3): a text of at most
+ * `capacity` UTF-8 bytes, as `sce_saved_read_string_bounded` reads one, that is
+ * an I-Regexp whose automaton has at most `states` states. A machine never holds
+ * another, and a restored one must not be the first to. `frames` holds
+ * `frame_cap` frames, one per group the text opens at once: `capacity` of them
+ * is always enough. */
+static inline bool sce_saved_read_regexp(sce_jv_t v, const char *what, char *out, size_t capacity, uint32_t states,
+                                         sce_iregexp_frame_t *frames, size_t frame_cap, sce_saved_error_t *err) {
+    uint64_t counted = 0u;
+    size_t stop = 0u;
+    if (!sce_saved_read_string_bounded(v, what, out, capacity, err)) {
+        return false;
+    }
+    switch (sce_iregexp_check(out, sce_text_length(out), frames, frame_cap, &counted, &stop)) {
+    case SCE_IREGEXP_VALID:
+        if (counted > (uint64_t)states) {
+            return sce_saved_refuse(err, "'%s' is a regular expression of %llu states, past the %lu its type holds",
+                                    what, (unsigned long long)counted, (unsigned long)states);
+        }
+        return true;
+    case SCE_IREGEXP_INVALID:
+        return sce_saved_refuse(err, "'%s' is no I-Regexp (RFC 9485): its grammar stops at byte %lu", what,
+                                (unsigned long)stop);
+    case SCE_IREGEXP_SHORT:
+    default:
+        return sce_saved_refuse(err, "'%s' opens more groups at once than the %lu frames its check was handed", what,
+                                (unsigned long)frame_cap);
+    }
 }
 
 /* The decoded bytes of a string, with room to take back the bytes a malformed

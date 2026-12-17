@@ -1736,6 +1736,20 @@ object SavedValues {
     }
 
     /**
+     * A regular expression read back (docs/adr/0149, D3): a text of at most [capacity] UTF-8
+     * bytes, as [string] reads one, that is an I-Regexp whose automaton has at most [states]
+     * states — a machine never holds another, and a restored one must not be the first to.
+     */
+    fun regexp(value: Any?, what: String, capacity: Int, states: Int): String {
+        val text = string(value, what, capacity)
+        val why = IRegexp.why(IRegexp.check(text), states)
+        if (why != null) {
+            throw StateRefusal("'$what' ${why.first}")
+        }
+        return text
+    }
+
+    /**
      * A list read back element by element, only if it holds no more than the
      * [capacity] the machine bounds it by — a machine never holds more, and a
      * restored one must not be the first to.

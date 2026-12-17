@@ -20,6 +20,7 @@ import math
 import struct
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
+from .iregexp import regexp_why
 from .number_text import number_text
 from .saved_json import JsonNumber
 from .saved_state import StateRefusal
@@ -326,6 +327,24 @@ def saved_bounded_string(capacity: int) -> Callable[[Any, str], str]:
     """The reader of a text held to ``capacity`` UTF-8 bytes, for a place that
     reads through a function value (:func:`saved_read_optional`)."""
     return lambda value, what: saved_read_bounded_string(value, what, capacity)
+
+
+def saved_read_regexp(value: Any, what: str, capacity: int, states: int) -> str:
+    """A regular expression read back (docs/adr/0149, D3): a text held to
+    ``capacity`` UTF-8 bytes, as :func:`saved_read_bounded_string` reads one, that
+    is an I-Regexp whose automaton has at most ``states`` states. A machine never
+    holds another, and a restored one must not be the first to."""
+    text = saved_read_bounded_string(value, what, capacity)
+    why = regexp_why(text, states)
+    if why is not None:
+        raise StateRefusal(f"'{what}' {why[0]}")
+    return text
+
+
+def saved_regexp(capacity: int, states: int) -> Callable[[Any, str], str]:
+    """The reader of a regular expression (:func:`saved_read_regexp`), for a
+    place that reads through a function value (:func:`saved_read_optional`)."""
+    return lambda value, what: saved_read_regexp(value, what, capacity, states)
 
 
 def saved_bounded_bytes(capacity: int) -> Callable[[Any, str], bytes]:

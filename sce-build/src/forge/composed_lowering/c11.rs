@@ -2248,10 +2248,20 @@ fn c11_saved_reader(
             "sce_saved_read_{}({member}, {what}, &({dest}), err)",
             scalar.as_attr()
         )),
-        ValueType::Text { max } | ValueType::Regexp { max } => refused(format!(
+        ValueType::Text { max } => refused(format!(
             "sce_saved_read_string_bounded({member}, {what}, ({dest}).data, {}u, err)",
             max.max
         )),
+        // docs/adr/0149, D3: a regular expression read back is checked as one
+        // a decode reads is, over a frame for each byte its bound holds.
+        ValueType::Regexp { max } => format!(
+            "{pad}{{\n{pad}    sce_iregexp_frame_t frames_{depth}[{frames}u];\n{pad}    if \
+             (!sce_saved_read_regexp({member}, {what}, ({dest}).data, {bound}u, {states}u, \
+             frames_{depth}, {bound}u, err)) {{\n{pad}        return false;\n{pad}    }}\n{pad}}}\n",
+            frames = max.max.max(1),
+            bound = max.max,
+            states = crate::forge::regexp_literal::nfa_state_bound()
+        ),
         ValueType::Bytes { max } => refused(format!(
             "sce_saved_read_bytes({member}, {what}, ({dest}).data, {}u, &({dest}).len, err)",
             max.max
@@ -3363,6 +3373,39 @@ mod tests {
                 && batch.contains("        *out = value;\n")
                 && !batch.contains("*const value = out;"),
             "{batch}"
+        );
+    }
+
+    /// docs/adr/0149, D3: a regular expression is read back from a saved state
+    /// checked as a decode checks it, by the runtime's `sce_saved_read_regexp`
+    /// over a frame for each byte of its bound declared where it is read; a
+    /// text by `sce_saved_read_string_bounded`, which holds no grammar.
+    #[test]
+    fn a_c11_saved_regexp_is_read_back_checked() {
+        let held = held();
+        let enums = c11_enums();
+        let spelling = c11();
+        let read = |text: &str| {
+            c11_saved_reader(
+                &ty(text),
+                (&held, &enums, None),
+                &spelling,
+                ("member", "member_what"),
+                "value->rule",
+                1,
+            )
+            .expect("a read")
+        };
+        assert_eq!(
+            read("regexp[8]"),
+            "    {\n        sce_iregexp_frame_t frames_1[8u];\n        if \
+             (!sce_saved_read_regexp(member, member_what, (value->rule).data, 8u, 1024u, \
+             frames_1, 8u, err)) {\n            return false;\n        }\n    }\n"
+        );
+        assert_eq!(
+            read("string[8]"),
+            "    if (!sce_saved_read_string_bounded(member, member_what, (value->rule).data, 8u, \
+             err)) {\n        return false;\n    }\n"
         );
     }
 

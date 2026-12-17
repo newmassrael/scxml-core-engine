@@ -231,9 +231,14 @@ fn python_saved_reader(
             )
         }
         ValueType::Scalar(scalar) => format!("sce_saved.saved_read_{}", scalar.as_attr()),
-        ValueType::Text { max } | ValueType::Regexp { max } => {
-            format!("sce_saved.saved_bounded_string({})", max.max)
-        }
+        ValueType::Text { max } => format!("sce_saved.saved_bounded_string({})", max.max),
+        // docs/adr/0149, D3: a regular expression read back is checked as one
+        // a decode reads is.
+        ValueType::Regexp { max } => format!(
+            "sce_saved.saved_regexp({}, {})",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        ),
         ValueType::Bytes { max } => format!("sce_saved.saved_bounded_bytes({})", max.max),
         ValueType::Optional { elem } => format!(
             "lambda {saved}, {what}: sce_saved.saved_read_optional({saved}, {what}, {})",
@@ -1810,6 +1815,20 @@ mod tests {
         ] {
             assert!(text.contains(fragment), "expected `{fragment}` in:\n{text}");
         }
+    }
+
+    /// docs/adr/0149, D3: a regular expression is read back from a saved state
+    /// checked as a decode checks it, by the runtime's `saved_regexp`; a text
+    /// by `saved_bounded_string`, which holds no grammar.
+    #[test]
+    fn a_python_saved_regexp_is_read_back_checked() {
+        let held = held();
+        let enums = enums();
+        let read = |text: &str| {
+            python_saved_reader(&ty(text), None, (&held, &enums), &PYTHON, 0).expect("a read")
+        };
+        assert_eq!(read("regexp[8]"), "sce_saved.saved_regexp(8, 1024)");
+        assert_eq!(read("string[8]"), "sce_saved.saved_bounded_string(8)");
     }
 
     /// docs/SCE_TEST_PROFILE.md §12.3: the machine's value of a message is
