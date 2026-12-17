@@ -39,9 +39,11 @@
 // D17): the machine's variables once it is over, in the saved form a saved state
 // writes them in, where the policy writes one (`traceDatamodel`); the data of
 // the event an event step took, as its delivery carried it, for an event whose
-// data the model gives a type (`tracesEventData`); and the calls of the host it
-// made, which the policy tells as it hands each to its host (`tellTraceCalls`).
-// A policy written by hand declares none of the three, and its steps say none.
+// data the model gives a type (`traceEventData`, written by `saidData` of
+// core/TraceData.h, which the policy's machine includes under its own switch, so
+// this header reads no JSON); and the calls of the host it made, which the policy
+// tells as it hands each to its host (`tellTraceCalls`). A policy written by hand
+// declares none of the three, and its steps say none.
 //
 // The cross-language siblings are the Rust runtime's `trace_port` module
 // (feature `trace-port`) and the C11 runtime's `sce/trace_port.h` with
@@ -51,7 +53,6 @@
 #pragma once
 
 #include "common/JsonText.h"
-#include "saved/SavedJson.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -153,24 +154,6 @@ struct TraceCall {
 /// (`tellTraceCalls`, docs/adr/0156, D17): the act's name, and the JSON object
 /// of its arguments in the saved form, none for an act of no argument.
 using TraceCallTeller = std::function<void(const char *name, std::optional<std::string> arguments)>;
-
-/// The data a delivery carried, `data`, as a step says it (docs/adr/0156, D17):
-/// the JSON value its text is, written again as one compact value with each
-/// number in the spelling it came in, or none for a delivery that carried
-/// nothing. A text that is no JSON is said as the string it is, a text, which the
-/// judge holds to the type the model gives the event's data, one value
-/// (docs/adr/0156, the amendment of 2026-12-09): the step says what came, and
-/// does not guess at what was meant.
-inline std::optional<std::string> saidData(const std::string &data) {
-    if (data.empty()) {
-        return std::nullopt;
-    }
-    try {
-        return ::SCE::Saved::writeJson(::SCE::Saved::parseJson(data));
-    } catch (const ::SCE::Saved::JsonError &) {
-        return ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(data));
-    }
-}
 
 namespace detail {
 
@@ -453,13 +436,15 @@ template <typename P>
 struct TracePortTrait<P, std::void_t<decltype(P::TRACE_PORT)>> : std::bool_constant<static_cast<bool>(P::TRACE_PORT)> {
 };
 
-/// Whether a policy `P` says which events a run trace says the data of
-/// (`bool tracesEventData(Event) const`, docs/adr/0156, D17).
-template <typename P, typename = void> struct TracesEventDataTrait : std::false_type {};
+/// Whether a policy `P` says the data a delivery of an event carried, as a run trace
+/// says it (`std::optional<std::string> traceEventData(Event, const std::string &) const`,
+/// docs/adr/0156, D17): none for an event whose data the model gives no type, and
+/// otherwise the data as `saidData` (core/TraceData.h) writes them.
+template <typename P, typename = void> struct TraceEventDataTrait : std::false_type {};
 
 template <typename P>
-struct TracesEventDataTrait<
-    P, std::void_t<decltype(std::declval<const P &>().tracesEventData(std::declval<typename P::Event>()))>>
+struct TraceEventDataTrait<P, std::void_t<decltype(std::declval<const P &>().traceEventData(
+                                  std::declval<typename P::Event>(), std::declval<const std::string &>()))>>
     : std::true_type {};
 
 /// Whether a policy `P` writes its variables as a run trace says them

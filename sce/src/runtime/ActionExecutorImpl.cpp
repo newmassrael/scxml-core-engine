@@ -584,7 +584,7 @@ bool ActionExecutorImpl::executeLogAction(const LogAction &action) {
         // as the generated engines write it: "<label>: <value>", the value alone
         // with no label, and the label alone with no expr. The value is what the
         // expression returned, the empty text included (undefined and null read
-        // as empty, ScriptResultUtils::scalarText). Logging the expression's own
+        // as empty, ValueText::scalar). Logging the expression's own
         // source in its place made two expressions that both yield nothing read
         // as two different values, which is what W3C test 307 compares.
         std::string message = action.getLabel();

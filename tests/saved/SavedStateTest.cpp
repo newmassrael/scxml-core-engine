@@ -11,10 +11,10 @@
 #include "saved/SavedState.h"
 #include "common/IOProcessorHelper.h"
 #include "common/SCXMLConstants.h"
+#include "common/SessionId.h"
 #include "core/EventOrigin.h"
 #include "saved/SavedJson.h"
 #include "saved/SavedValues.h"
-#include "saved/SessionId.h"
 
 #include <filesystem>
 #include <fstream>
@@ -931,21 +931,21 @@ TEST(SavedState, ASessionIdIsAnXmlNmtokenAndADrawnOneIsAVersion4Uuid) {
                                  "\xC3\xA9"
                                  "1",
                                  "x\xC2\xB7y"}) {
-        EXPECT_FALSE(SessionId::refusalOf(id).has_value()) << id;
+        EXPECT_FALSE(::SCE::SessionId::refusalOf(id).has_value()) << id;
     }
-    EXPECT_EQ(SessionId::refusalOf("").value(),
+    EXPECT_EQ(::SCE::SessionId::refusalOf("").value(),
               "the session id is empty, and a session id is one name character or more (an XML Nmtoken)");
-    EXPECT_EQ(SessionId::refusalOf("a b").value(),
+    EXPECT_EQ(::SCE::SessionId::refusalOf("a b").value(),
               "the session id holds U+0020, which is not a name character: a session id is an XML Nmtoken "
               "(letters, digits, '.', '-', '_', ':')");
-    EXPECT_EQ(SessionId::refusalOf("\xFF").value(),
+    EXPECT_EQ(::SCE::SessionId::refusalOf("\xFF").value(),
               "the session id holds U+FFFD, which is not a name character: a session id is an XML Nmtoken "
               "(letters, digits, '.', '-', '_', ':')");
     const std::regex pattern("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
-    const std::string first = SessionId::draw();
-    const std::string second = SessionId::draw();
+    const std::string first = ::SCE::SessionId::draw();
+    const std::string second = ::SCE::SessionId::draw();
     EXPECT_TRUE(std::regex_match(first, pattern)) << first;
-    EXPECT_TRUE(SessionId::isNmtoken(first));
+    EXPECT_TRUE(::SCE::SessionId::isNmtoken(first));
     EXPECT_NE(first, second);
 }
 

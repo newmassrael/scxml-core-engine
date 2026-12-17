@@ -17,9 +17,9 @@
     void ensureSessionId() const {
         if (!sessionId_.has_value()) {
 {% if model.needs_parent_template %}
-            sessionId_ = childSessionId_.empty() ? ::SCE::Saved::SessionId::draw() : childSessionId_;
+            sessionId_ = childSessionId_.empty() ? ::SCE::SessionId::draw() : childSessionId_;
 {% else %}
-            sessionId_ = ::SCE::Saved::SessionId::draw();
+            sessionId_ = ::SCE::SessionId::draw();
 {% endif %}
         }
     }
@@ -38,7 +38,7 @@
     // no `const` member (docs/adr/0236, D1, "missing-const"): only a machine a caller
     // holds as its own binds an id.
     void bindSessionId(std::string id) {
-        if (const auto refusal = ::SCE::Saved::SessionId::refusalOf(id)) {
+        if (const auto refusal = ::SCE::SessionId::refusalOf(id)) {
             throw std::invalid_argument(*refusal);
         }
         sessionId_ = std::move(id);

@@ -7,7 +7,7 @@
 // The worker assembles a remote child's session id from two values the wire
 // carries, the parent machine (`source`) and the invoke id (`subject`), and the
 // parent writes that id as the sender of every event the child sends it
-// (docs/adr/0090). A session id is an XML Nmtoken (saved/SessionId.h), so a
+// (docs/adr/0090). A session id is an XML Nmtoken (common/SessionId.h), so a
 // wire-14 whose two halves make none brings no session up: the parent is told
 // as it is told of a child that failed to initialize (SCE_MESH.md §9.3),
 // wire-20 carrying the refusal, then wire-18.
@@ -17,9 +17,9 @@
 // `worker_session_f_wired` fixture, whose initial state is a `<final>`, so a
 // child brought up completes at once.
 
+#include "common/SessionId.h"
 #include "mesh/ChildSessionAdapter.h"
 #include "mesh/MeshEnvelope.h"
-#include "saved/SessionId.h"
 #include "worker_session_f_wired_sm.h"
 #include "worker_session_f_wired_transport.h"
 
@@ -85,8 +85,7 @@ TEST(WorkerSessionHostTest, AnInvokeIdThatMakesASessionIdBringsTheChildUp) {
 
 TEST(WorkerSessionHostTest, AnInvokeIdThatMakesNoSessionIdBringsNoSessionUp) {
     Host host("ecu1", "worker_session_f_wired");
-    const std::optional<std::string> refusal =
-        SCE::Saved::SessionId::refusalOf(std::string(kParentMachine) + ":remote inv");
+    const std::optional<std::string> refusal = SCE::SessionId::refusalOf(std::string(kParentMachine) + ":remote inv");
     ASSERT_TRUE(refusal.has_value()) << "the fixture's id is an Nmtoken, so it tests nothing";
 
     const std::vector<MeshEnvelope> published = startChild(host, "remote inv");

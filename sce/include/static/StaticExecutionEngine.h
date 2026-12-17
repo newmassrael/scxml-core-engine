@@ -1080,10 +1080,8 @@ private:
                 // docs/adr/0156, D17: the data the delivery carried, of an event
                 // whose data the model gives a type.
                 std::optional<std::string> data;
-                if constexpr (SCE::Core::TracesEventDataTrait<StatePolicy>::value) {
-                    if (policy_.tracesEventData(taken.event)) {
-                        data = SCE::Core::saidData(taken.data);
-                    }
+                if constexpr (SCE::Core::TraceEventDataTrait<StatePolicy>::value) {
+                    data = policy_.traceEventData(taken.event, taken.data);
                 }
                 this->traceRecorder_.begin(
                     kind, taken.name.empty() ? std::string(policy_.getEventName(taken.event)) : taken.name,

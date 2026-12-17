@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// SCE::Saved::SessionId — the id of a root session, the value of the system variable
-// `_sessionid` (docs/adr/0045, "Questions the owner answered" 2).
+// SCE::SessionId — the id of a root session, the value of the system variable
+// `_sessionid` (docs/adr/0045, "Questions the owner answered" 2). A session has its id
+// whether or not it is ever saved, so the id is no part of the saved-state runtime, and a
+// machine that never saves includes nothing of it (docs/adr/0236, D3).
 //
 // `_sessionid` is bound when a session is loaded and kept until it ends, and it is an XML
 // Nmtoken: another session addresses this one as `#_scxml_<id>`, and every child's id is
@@ -27,7 +29,7 @@
 #include <string>
 #include <string_view>
 
-namespace SCE::Saved::SessionId {
+namespace SCE::SessionId {
 
 namespace detail {
 
@@ -154,4 +156,4 @@ inline std::string draw() {
     return out;
 }
 
-}  // namespace SCE::Saved::SessionId
+}  // namespace SCE::SessionId

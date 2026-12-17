@@ -420,7 +420,7 @@ TEST(MeshDispatchTest, ChildEventWithoutASessionIdIsNotDelivered) {
     EXPECT_TRUE(engine.events.empty());
 }
 
-// A session id is an XML Nmtoken (saved/SessionId.h), and the parent writes a
+// A session id is an XML Nmtoken (common/SessionId.h), and the parent writes a
 // child's as the sender of the child's events, which a saved state refuses when
 // it is not one. A wire-16 whose `child_session_id` is no Nmtoken names no
 // session, as one without the field names none. The double admits the id as an

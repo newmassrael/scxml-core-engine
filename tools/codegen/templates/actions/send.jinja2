@@ -133,12 +133,12 @@ typedParams["{{ param.name | escape_cpp }}"].push_back(ScriptValue(std::string({
 {% endif %}
     } else {
         params["{{ param.name | escape_cpp }}"].push_back(
-            ::SCE::ScriptResultUtils::valueText(paramValue));
+            ::SCE::ValueText::of(paramValue));
         typedParams["{{ param.name | escape_cpp }}"].push_back(std::move(paramValue));
     }
 {% else %}
     params["{{ param.name | escape_cpp }}"].push_back(
-        ::SCE::ScriptResultUtils::valueText(paramValue));
+        ::SCE::ValueText::of(paramValue));
     typedParams["{{ param.name | escape_cpp }}"].push_back(std::move(paramValue));
 {% endif %}
 }
@@ -201,7 +201,7 @@ eventData = contentData;
 // `datamodel="sce-static"` (`Action::native_content`): the text is the value, as
 // the other backends write it — whitespace-normalised, since the helper quotes
 // what it is given and does not normalise it — and no engine reads it.
-::SCE::DoneDataHelper::emitContentLiteral({{ action.content | normalize_ws | cpp_text_expr }}, eventData, &typedData);
+::SCE::DoneDataValues::emitContentLiteral({{ action.content | normalize_ws | cpp_text_expr }}, eventData, &typedData);
 {% else %}
 // A value the text fixes on its own, finished at build time as the JSON the
 // event carries: a literal under ECMAScript, and with no value expressions
@@ -237,7 +237,7 @@ typedData = ::SCE::EventDataHelper::jsonStringToScriptValue(eventData);
         contentValue = ScriptValue(std::string());
     }
 {% endif %}
-    contentText = ::SCE::ScriptResultUtils::valueText(contentValue);
+    contentText = ::SCE::ValueText::of(contentValue);
     eventData = ::SCE::EventDataHelper::scriptValueToJsonString(contentValue);
     typedData = std::move(contentValue);
 }

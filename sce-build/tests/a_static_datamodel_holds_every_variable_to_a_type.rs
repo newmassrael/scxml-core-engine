@@ -4618,7 +4618,7 @@ fn a_cpp_basic_http_send_carries_its_params_as_the_text_a_form_does() {
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
     assert!(
-        source.contains("::SCE::ScriptResultUtils::valueText(paramValue)"),
+        source.contains("::SCE::ValueText::of(paramValue)"),
         "the pair's text is the lowered value's"
     );
     assert!(
@@ -4672,7 +4672,7 @@ fn a_cpp_mesh_request_reads_its_params_from_the_fields_and_asks_no_engine() {
     assert_eq!(generated.len(), 1, "one machine: {generated:?}");
     let source = std::fs::read_to_string(&generated[0]).expect("a generated machine");
     assert!(
-        source.contains("::SCE::ScriptResultUtils::valueText(paramValue)"),
+        source.contains("::SCE::ValueText::of(paramValue)"),
         "the pair's text is the lowered value's"
     );
     assert!(

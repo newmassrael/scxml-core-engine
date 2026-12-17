@@ -541,6 +541,135 @@ fn a_machine_traces_through_its_header_alone() {
     }
 }
 
+/// The `sce-static` fixtures that save nothing, each reaching a helper of the
+/// runtime the saving ones do not: a done event's data from its params, its
+/// content and a record; a `<send>`'s content, its params, its namelist and a
+/// BasicHTTP request; a child's params; a deployment; and a host's acts and
+/// invokers. A machine that signs its payload (`sce:payload`) is not among them:
+/// its record's canonical bytes are written by the saved-state JSON model, which
+/// it reaches for that and not for a save.
+const SAVING_NOTHING: [&str; 11] = [
+    "static_donedata",
+    "static_donedata_content",
+    "static_donedata_record",
+    "static_send_content",
+    "static_send_params",
+    "static_send_namelist",
+    "static_send_http",
+    "static_invoke_params",
+    "static_deployment",
+    "static_host_call",
+    "static_host_kv",
+];
+
+/// The files `g++ -MM` names for `source`, written to `dir/name`, against the
+/// engine's headers and every directory in `include`: every header the unit's
+/// include closure holds, the unit itself first.
+fn include_closure(
+    gpp: &Path,
+    dir: &Path,
+    name: &str,
+    source: &str,
+    include: &[PathBuf],
+) -> Vec<String> {
+    let path = dir.join(name);
+    std::fs::write(&path, source).expect("write the unit");
+    let output = gpp_command(gpp, include, &PLAIN, &[])
+        .arg("-MM")
+        .arg(&path)
+        .output()
+        .expect("run g++ -MM");
+    assert!(
+        output.status.success(),
+        "g++ -MM refused {name}:\n{source}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // `<object>: <unit> <header> ...`: the rule's target, then its prerequisites,
+    // each line but the last continued by a backslash, a word of its own.
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .skip(1)
+        .filter(|word| *word != "\\")
+        .map(str::to_string)
+        .collect()
+}
+
+/// A machine's header, included alone with the trace port off, holds nothing of
+/// the saved-state runtime nor of the script engine's interface in its include
+/// closure (docs/adr/0236, acceptance 1), and compiles alone with the port off
+/// and set: its session id is no part of a saved
+/// state (`common/SessionId.h`, D3), the data a traced step says is read under the
+/// trace port alone (`core/TraceData.h`), and a value's text, a done event's data
+/// and a `<send>`'s content are written by helpers that run no script
+/// (`common/ValueText.h`, `common/DoneDataValues.h`, D4).
+#[test]
+fn a_machines_header_reaches_nothing_of_saved_or_scripting() {
+    let Some(gpp) = toolchain::locate("g++") else {
+        toolchain::skipped(
+            "a_machines_header_reaches_nothing_of_saved_or_scripting: g++ not on PATH",
+        );
+        return;
+    };
+    let dir = scratch("closure");
+    for stem in SAVING_NOTHING.iter().chain(SAVING.iter()) {
+        let out = generate(&dir, stem);
+        let closure = include_closure(
+            &gpp,
+            &dir,
+            &format!("{stem}_closure.cpp"),
+            &unit(&[format!("{stem}_sm.h")], "int main() { return 0; }\n"),
+            &directories_under(&out),
+        );
+        // The control: the closure is the machine's, and reaches the runtime.
+        assert!(
+            closure
+                .iter()
+                .any(|file| file.ends_with(&format!("/{stem}_sm.h"))),
+            "{stem}: the closure does not hold the machine's header:\n{}",
+            closure.join("\n")
+        );
+        assert!(
+            closure
+                .iter()
+                .any(|file| file.ends_with("/static/StaticExecutionEngine.h")),
+            "{stem}: the closure does not reach the engine:\n{}",
+            closure.join("\n")
+        );
+        let refused: Vec<&String> = closure
+            .iter()
+            .filter(|file| {
+                file.contains("/sce/include/saved/") || file.contains("/sce/include/scripting/")
+            })
+            .collect();
+        // What the closure holds is complete: the unit compiles, with the trace
+        // port off and set, the data a traced step says included.
+        let source = unit(&[format!("{stem}_sm.h")], "int main() { return 0; }\n");
+        for (name, defines) in [
+            (format!("{stem}_alone.cpp"), &[] as &[&str]),
+            (format!("{stem}_traced.cpp"), &["SCE_TRACE_PORT=1"]),
+        ] {
+            compiles(
+                &gpp,
+                &dir,
+                &name,
+                &source,
+                &directories_under(&out),
+                &PLAIN,
+                defines,
+            );
+        }
+        assert!(
+            refused.is_empty(),
+            "{stem}: the header's include closure holds a header of saved/ or scripting/:\n{}",
+            refused
+                .iter()
+                .map(|file| file.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
 /// `sce-codegen generate -l cpp` of `document` into `out`, asserted to succeed.
 fn generates(out: &Path, document: &Path) {
     let output = Command::new(sce_codegen_bin())

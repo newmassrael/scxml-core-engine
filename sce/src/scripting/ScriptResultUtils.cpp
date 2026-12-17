@@ -25,13 +25,13 @@ std::string resultToString(const ScriptResult &result, IScriptEngine *engine, co
     const auto &value = result.getInternalValue();
 
     // §scxml-B-1 and §scxml-C-1: a scalar is its own text, with no engine.
-    // `scalarText` writes it (header-only, so generated code without a script
-    // engine reaches it without this library), and this function adds only the
-    // engine fallback for what is not a scalar.
+    // `ValueText::scalar` writes it (common/ValueText.h, header-only, so generated
+    // code without a script engine reaches it without this library), and this
+    // function adds only the engine fallback for what is not a scalar.
     // An integer-valued double used to be cast to `int64_t` here, which is
     // undefined for an infinity and for every finite double above 2^63;
     // `numberText` has no cast.
-    if (const auto text = scalarText(value)) {
+    if (const auto text = ValueText::scalar(value)) {
         return *text;
     } else if (engine && !sessionId.empty() && !originalExpression.text().empty()) {
         // JSON.stringify fallback using provided engine. Composed through the

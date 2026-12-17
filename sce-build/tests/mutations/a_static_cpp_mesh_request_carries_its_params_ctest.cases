@@ -39,8 +39,8 @@ mutation_oracles tests/mesh/test_mesh_static_invoke_request.cpp tests/mesh/brake
 # the strings, and the pair is published as an array of texts instead of the value.
 mutation_case "the text of a param that was read is put in the map twice" <<'PY'
 edit("tools/codegen/templates/entry_exit_actions.jinja2",
-     "                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ScriptResultUtils::valueText(paramValue));",
-     "                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ScriptResultUtils::valueText(paramValue));\n                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ScriptResultUtils::valueText(paramValue));")
+     "                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ValueText::of(paramValue));",
+     "                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ValueText::of(paramValue));\n                            _mesh_params_{{ invoke_info.invoke_id }}[\"{{ param.name | escape_cpp }}\"].push_back(\n                                ::SCE::ValueText::of(paramValue));")
 PY
 
 mutation_case "the typed value of a param that was read is not handed on" <<'PY'

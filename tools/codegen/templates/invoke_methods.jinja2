@@ -873,7 +873,7 @@
                             {% else %}
                             {
                                 const std::string paramText =
-                                    ::SCE::ScriptResultUtils::valueText(paramValue);
+                                    ::SCE::ValueText::of(paramValue);
                                 hostInvoke.params["{{ param.name | escape_cpp }}"].push_back(paramText);
                                 {% if not param.envelope_metadata %}
                                 payloadText["{{ param.name | escape_cpp }}"].push_back(paramText);

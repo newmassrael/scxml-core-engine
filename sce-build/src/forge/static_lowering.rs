@@ -20977,7 +20977,7 @@ impl StaticTarget for CppTarget {
             .include_stmt,
         )
     }
-    // The runtime's `ScriptValue`, which `DoneDataHelper::collectParams` writes
+    // The runtime's `ScriptValue`, which `DoneDataValues::collectParams` writes
     // as the pair's JSON value, built as the alternative it names: a narrow
     // integer widens to `int64_t` and a real to `double`, both exactly; a 64-bit
     // integer is the text of its digits.

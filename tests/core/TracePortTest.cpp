@@ -8,6 +8,7 @@
 // from another lane's, line for line, only where the runs do.
 
 #include "core/TracePort.h"
+#include "core/TraceData.h"
 
 #include <gtest/gtest.h>
 #include <optional>
@@ -76,8 +77,8 @@ struct UntracedPolicy {
 struct SaysDataPolicy {
     enum class Event { Go };
 
-    bool tracesEventData(Event) const {
-        return true;
+    std::optional<std::string> traceEventData(Event, const std::string &data) const {
+        return ::SCE::Core::saidData(data);
     }
 
     std::optional<std::string> traceDatamodel() const {
@@ -257,11 +258,10 @@ TEST(TracePortTest, AnEventStepSaysTheDataItsDeliveryCarried) {
 // A policy's hooks of the data a step says are each read where the policy
 // declares one, and a policy written by hand declares none (docs/adr/0156, D17).
 TEST(TracePortTest, APolicyThatDeclaresNoHookOfTheDataSaysNone) {
-    static_assert(::SCE::Core::TracesEventDataTrait<SaysDataPolicy>::value,
-                  "a policy that says which events have data");
+    static_assert(::SCE::Core::TraceEventDataTrait<SaysDataPolicy>::value, "a policy that says an event's data");
     static_assert(::SCE::Core::TraceDatamodelTrait<SaysDataPolicy>::value, "a policy that writes its variables");
     static_assert(::SCE::Core::TellTraceCallsTrait<SaysDataPolicy>::value, "a policy that tells its acts");
-    static_assert(!::SCE::Core::TracesEventDataTrait<NoSwitchPolicy>::value, "a hand-written policy says no data");
+    static_assert(!::SCE::Core::TraceEventDataTrait<NoSwitchPolicy>::value, "a hand-written policy says no data");
     static_assert(!::SCE::Core::TraceDatamodelTrait<NoSwitchPolicy>::value, "a hand-written policy writes none");
     static_assert(!::SCE::Core::TellTraceCallsTrait<NoSwitchPolicy>::value, "a hand-written policy tells no act");
     SUCCEED();

@@ -61,7 +61,7 @@
    already keys `activeInvokes_` on, not a session-local counter.
 
    The id is held to the rule for a session id where it is assembled: an
-   XML Nmtoken (`SessionId::refusalOf`, saved/SessionId.h). Both halves come
+   XML Nmtoken (`SessionId::refusalOf`, common/SessionId.h). Both halves come
    off the wire, and the parent writes the id as the `sender` of every event
    the child sends it (docs/adr/0090), which a saved state that holds such an
    event must restore. A wire-14 whose two halves make no Nmtoken brings no
@@ -667,7 +667,7 @@ dispatchToSession({{ env_name }}, {{ session_idx_expr }})
 #include "mesh/ChildSessionAdapter.h"
 #include "mesh/IChildSession.h"
 // The child session id is checked against the session-id rule where it is assembled.
-#include "saved/SessionId.h"
+#include "common/SessionId.h"
 // W3C SCXML B.1: WorkerSessionHost::onWire14 forwards the build-configured
 // script engine to each spawned child adapter before initialize() —
 // generated Policy::getScriptEngine() throws when unset.
@@ -1810,7 +1810,7 @@ struct TransportRouter {
             // session is brought up under it; the parent is told as it is told
             // of a child that failed to initialize, with the refusal as the
             // reason.
-            if (const auto refusal = ::SCE::Saved::SessionId::refusalOf(session_id)) {
+            if (const auto refusal = ::SCE::SessionId::refusalOf(session_id)) {
                 reportFailedBringUp(invoke_uuid, invoke_id_str, session_id, *refusal, send_ctp);
                 return;
             }

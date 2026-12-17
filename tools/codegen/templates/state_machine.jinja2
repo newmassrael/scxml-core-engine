@@ -36,6 +36,10 @@
    the session's helpers are included (`state_machine_inl.jinja2`). #}
 {% set takes_session_id = model.datamodel == "sce-static" %}
 {% set holds_session_id = model.needs_script_engine or model.invokes | scxml or model.invokes | hybrid or model.invokes | scxml_remote or static_saved_shape or model.host_invoker_types or takes_session_id %}
+{# docs/adr/0156, D17: whether a step of a traced run says the data a delivery of one of
+   the machine's events carried, which the model gives a type. #}
+{% set traced_data = namespace(any=false) %}
+{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
 {# docs/adr/0236, D1: guarded by the namespace the header declares in, from its first
    directive to its last line. #}
 #ifndef {{ header_guard }}
@@ -87,7 +91,8 @@
 {% endif %}
 {% if holds_session_id %}
 // docs/adr/0045: the id a session draws when its host gives none, and what an id may be.
-#include "saved/SessionId.h"
+// A session has it whether or not it is saved (docs/adr/0236, D3).
+#include "common/SessionId.h"
 {% endif %}
 {% if takes_simulated_host %}
 // docs/adr/0038: `SimulatedHost` and the refusal of a host that only simulates.
@@ -240,22 +245,23 @@
 {% if model.needs_send_helper %}
 #include "common/SendHelper.h"
 {% endif %}
-{% if model.needs_send_helper or model.needs_namelist_helper %}
+{% if (model.needs_send_helper or model.needs_namelist_helper) and model.needs_script_engine %}
 // §scxml-6.4.1: `namelist` reads the invoking session's locations, and
 // `<invoke>` spells that attribute as well as `<send>` does. Gating this
 // on the send flag alone let the include arrive only in documents that
 // also sent something — which every W3C IRP invoke-namelist test happens
 // to do — so a machine whose only namelist is on an `<invoke>` named the
-// helper with nothing declaring it.
+// helper with nothing declaring it. The helper reads the locations through
+// the script engine, so a machine that runs none includes nothing of
+// `scripting/` through it (docs/adr/0236, D4).
 #include "common/NamelistHelper.h"
 {% endif %}
-{% if ((model.invokes | mesh_rpc) or model.host_invoker_types) and not model.needs_script_engine %}
-// docs/adr/0005, decision 5: a Mesh request's `<param>`, and a host-run invoke's,
-// under `datamodel="sce-static"` is given its text by `ScriptResultUtils::valueText`,
-// a header-only helper. The include a machine with a script engine gets below is not
-// there for one without, and a machine whose only native params are on this
-// `<invoke>` has no send or namelist to bring it in through `NamelistHelper.h`.
-#include "scripting/ScriptResultUtils.h"
+{% if model.needs_send_helper or model.needs_namelist_helper or (model.invokes | mesh_rpc) or model.host_invoker_types %}
+// docs/adr/0005, decision 5: a `<send>`'s `<param>`, a Mesh request's and a host-run
+// invoke's, under `datamodel="sce-static"`, is given its text by
+// `ValueText::of`, the one spelling `ScriptResultUtils::valueText` also writes, which
+// a machine with no script engine reaches without `scripting/` (docs/adr/0236, D4).
+#include "common/ValueText.h"
 {% endif %}
 {% if model.needs_script_engine %}
 #include "common/FinalizeHelper.h"
@@ -313,7 +319,13 @@
 #include "common/EventPayloadLift.h"
 {% endif %}
 {% if model.needs_donedata_helper %}
+// §scxml-5.5, 5.7: the data of a done event and a `<send>`'s `<content>` from values
+// the machine holds; evaluating them through a script engine is `DoneDataHelper`'s,
+// which only a machine that runs one includes (docs/adr/0236, D4).
+#include "common/DoneDataValues.h"
+{% if model.needs_script_engine %}
 #include "common/DoneDataHelper.h"
+{% endif %}
 {% endif %}
 #include "common/InPredicateHelper.h"
 {% if model.invokes | mesh_rpc | selectattr('srcexpr') | list | length > 0 %}
@@ -375,6 +387,14 @@
    writers spell. #}
 #if ({{ model.name | upper }}_TRACE_PORT) != 0
 #include "saved/SavedValues.h"
+#endif
+{% endif %}
+{% if traced_data.any %}
+{# docs/adr/0156, D17: with its trace port set, a step says the data a delivery
+   carried, which this reads and writes again as JSON; with it off, the machine
+   reads no JSON (docs/adr/0236, D3). #}
+#if ({{ model.name | upper }}_TRACE_PORT) != 0
+#include "core/TraceData.h"
 #endif
 {% endif %}
 
@@ -1006,15 +1026,17 @@ struct {{ model.name }}Policy {
     }
 #endif
 {% endif %}
-{% set traced_data = namespace(any=false) %}
-{% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
 {% if traced_data.any %}
 
 #if ({{ model.name | upper }}_TRACE_PORT) != 0
-    // docs/adr/0156, D17: the events whose data the document's model gives a
-    // type, whose delivery's data a run trace says.
-    bool tracesEventData(Event event) const {
-        return {% for event_name in trace_data_events if event_name in model.events %}event == Event::{{ event_name | to_cpp_event_variant }}{{ " || " if not loop.last }}{% endfor %};
+    // docs/adr/0156, D17: the data a delivery of `event` carried, as a run trace
+    // says it, for an event whose data the document's model gives a type, and
+    // none for any other.
+    std::optional<std::string> traceEventData(Event event, const std::string& data) const {
+        if ({% for event_name in trace_data_events if event_name in model.events %}(event == Event::{{ event_name | to_cpp_event_variant }}){{ " || " if not loop.last }}{% endfor %}) {
+            return ::SCE::Core::saidData(data);
+        }
+        return std::nullopt;
     }
 #endif
 {% endif %}

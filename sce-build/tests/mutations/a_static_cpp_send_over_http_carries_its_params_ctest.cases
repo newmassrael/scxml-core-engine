@@ -27,13 +27,13 @@ mutation_oracles tests/integration/AStaticHttpSendTest.cpp sce-build/tests/fixtu
 
 mutation_case "the text of a param that cannot fail is not put in the map" <<'PY'
 edit("tools/codegen/templates/actions/send.jinja2",
-     "{% else %}\n    params[\"{{ param.name | escape_cpp }}\"].push_back(\n        ::SCE::ScriptResultUtils::valueText(paramValue));",
+     "{% else %}\n    params[\"{{ param.name | escape_cpp }}\"].push_back(\n        ::SCE::ValueText::of(paramValue));",
      "{% else %}\n    params[\"{{ param.name | escape_cpp }}\"].push_back(\n        std::string());")
 PY
 
 mutation_case "the text of a param that can fail is not put in the map" <<'PY'
 edit("tools/codegen/templates/actions/send.jinja2",
-     "    } else {\n        params[\"{{ param.name | escape_cpp }}\"].push_back(\n            ::SCE::ScriptResultUtils::valueText(paramValue));",
+     "    } else {\n        params[\"{{ param.name | escape_cpp }}\"].push_back(\n            ::SCE::ValueText::of(paramValue));",
      "    } else {\n        params[\"{{ param.name | escape_cpp }}\"].push_back(\n            std::string());")
 PY
 

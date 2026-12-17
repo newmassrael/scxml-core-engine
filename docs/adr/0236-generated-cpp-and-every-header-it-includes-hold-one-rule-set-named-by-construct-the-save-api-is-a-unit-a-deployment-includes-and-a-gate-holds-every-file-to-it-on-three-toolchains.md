@@ -115,7 +115,11 @@ headers under it:
   C++ target saves apart, as the C11 target does (`StaticTarget::saves_apart`).
 
 The machine's own header names `SCE::Saved` only by declarations of the types its members take and return, so it
-includes no `saved/` header and no JSON model.
+includes no `saved/` header and no JSON model. Two things it does use were held under `saved/` and are not saved
+state: the session id (`_sessionid`, ADR 0045), which every session has whether or not it is saved, is
+`SCE::SessionId` in `common/SessionId.h`; and the data a traced step says a delivery carried, which the JSON model
+reads and writes again, is `core/TraceData.h`, which the header includes under the trace port's switch and whose
+`saidData` its policy's `traceEventData` calls, so `core/TracePort.h` reads no JSON.
 
 What the machine itself calls is never a saved-unit function, since an inline function a unit uses is defined in that
 unit and a unit that runs the machine need not include the saved unit. With the trace port set (ADR 0156, D17), the
@@ -142,7 +146,10 @@ A machine whose datamodel runs no engine names `SCE::IScriptEngine` by a declara
 every machine, so a generic caller hands any machine an engine without detecting the member, and the caller that has
 an engine includes its interface. The text a value is sent as by a `<param>` or a host-run `<invoke>` is
 `SCE::ValueText::of` in `common/ValueText.h`, which `ScriptResultUtils::valueText` calls, so the one spelling
-has one definition and a static machine reaches it without `scripting/`.
+has one definition and a static machine reaches it without `scripting/`. In the same way the data of a done event
+and of a `<send>`'s `<content>` made from values the machine holds is `SCE::DoneDataValues` in
+`common/DoneDataValues.h`, the base of `DoneDataHelper`, which adds the evaluation through an engine; and
+`NamelistHelper`, which reads locations through an engine, is included only by a machine that runs one.
 
 ### D5. The printer holds the rule set where it writes
 
@@ -182,9 +189,9 @@ default warnings; this one holds the corpus to the rule set, in the same images.
 ## Order of work
 
 1. This ADR.
-2. D3 and D4: the saved unit, and no `scripting/` header for a machine without an engine. The half of D4 that
-   moves `valueText` to `common/ValueText.h` is a runtime header's change and comes with the runtime steps (7),
-   where the headers that call it are rewritten.
+2. D3 and D4: the saved unit, and no `saved/` and no `scripting/` header for a machine without a save API and an
+   engine. Acceptance 1 is met here, by the runtime headers it names (`common/SessionId.h`, `core/TraceData.h`,
+   `common/ValueText.h`, `common/DoneDataValues.h`), not deferred to the runtime steps (7).
 3. D5 for the generated production files: the guard, the casts and suffixes, the parentheses, the final `else`, the
    names of nested members, `std::array`, no static local, the base initializers, `const`, and the policy's
    methods written in its class body, so a machine is its header and its saved unit. The special members are held

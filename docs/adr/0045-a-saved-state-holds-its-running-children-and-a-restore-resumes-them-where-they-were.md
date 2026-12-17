@@ -917,7 +917,7 @@ Each step lands with a test that fails without it.
 
    *Where it stands: C++.* Done: the header-only runtime holds the format (`saved/SavedState.h`,
    over the ordered JSON reader and writer of `saved/SavedJson.h`, the per-type value readers
-   and writers of `saved/SavedValues.h` and the session id of `saved/SessionId.h`) and reads and
+   and writers of `saved/SavedValues.h` and the session id of `common/SessionId.h`, ADR 0236 D3) and reads and
    writes both formats. `SCE::Saved::EngineAccess` (`saved/SavedEngine.h`), a friend of
    `StaticExecutionEngine`, does what Go's `SaveSession`, `JudgeSession` and `EnterSession` do
    over the hooks a generated policy adds (`runningInvokes`, `invokeStarts`, `invokeOwner`,

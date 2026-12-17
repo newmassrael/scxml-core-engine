@@ -476,7 +476,7 @@ const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
         &[
             "    void bindSessionId(std::string id) {\n",
             "    std::string sessionId() const {\n",
-            "#include \"saved/SessionId.h\"",
+            "#include \"common/SessionId.h\"",
         ],
     ),
     (

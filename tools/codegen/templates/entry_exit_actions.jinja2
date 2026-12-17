@@ -281,7 +281,7 @@
 {% endif %}
                         {
                             _mesh_params_{{ invoke_info.invoke_id }}["{{ param.name | escape_cpp }}"].push_back(
-                                ::SCE::ScriptResultUtils::valueText(paramValue));
+                                ::SCE::ValueText::of(paramValue));
                             _mesh_typed_params_{{ invoke_info.invoke_id }}["{{ param.name | escape_cpp }}"].push_back(std::move(paramValue));
                         }
                     }
@@ -557,7 +557,7 @@
                     engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::LocationInvalid, "<donedata> <param name='{{ param.name | escape_cpp }}'> has an empty location"));
 {% endif %}
 {% endfor %}
-                    ::SCE::DoneDataHelper::collectParams(doneValues, eventData, &typedData);
+                    ::SCE::DoneDataValues::collectParams(doneValues, eventData, &typedData);
 {% else %}
                     // W3C SCXML 5.5: Evaluate <param> elements
                     this->assertScriptSession();

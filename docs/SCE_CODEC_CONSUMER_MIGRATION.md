@@ -8200,3 +8200,22 @@ its policy's methods does.
 - **A tool that read a machine's code from the `.inl`** reads `<stem>_sm.h`, which now holds it all.
 - **A diagnostic in the header after the policy's methods** is reported at the document's line the last of them names
   (`#line`), as one in the `.inl` after a method's marker was.
+
+## A C++ machine that saves nothing reaches no saved-state and no script header (ADR 0236, D3 and D4)
+
+Landing: the commit that adds this section. No value a machine holds, saves, traces or sends changes; the headers that
+hold four helpers do.
+
+- **The session id is `SCE::SessionId` in `common/SessionId.h`,** in place of `SCE::Saved::SessionId` in
+  `saved/SessionId.h`: `draw`, `isNmtoken` and `refusalOf` keep their signatures. Code that named the old header or
+  namespace names the new ones.
+- **A policy written by hand that says the data a traced step carried** declares
+  `std::optional<std::string> traceEventData(Event, const std::string &data) const` in place of
+  `bool tracesEventData(Event) const`, and writes the data with `SCE::Core::saidData` of `core/TraceData.h`, which
+  `core/TracePort.h` no longer includes. A generated machine declares it itself.
+- **`ScriptResultUtils::scalarText` is `SCE::ValueText::scalar` in `common/ValueText.h`,** beside `SCE::ValueText::of`,
+  which `ScriptResultUtils::valueText` calls.
+- **`emitContentLiteral` and `collectParams` are members of `SCE::DoneDataValues` in `common/DoneDataValues.h`,** the base
+  of `DoneDataHelper`, so `DoneDataHelper::emitContentLiteral` still names them.
+- **A host that includes a machine's header and neither saves nor traces** compiles no header of `saved/` or
+  `scripting/` through it; one that used such a header without including it includes it itself.

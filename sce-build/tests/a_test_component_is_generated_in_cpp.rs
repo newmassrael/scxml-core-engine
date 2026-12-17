@@ -381,7 +381,7 @@ fn a_component_names_its_session_after_itself() {
         for needle in [
             "    void bindSessionId(std::string id) {\n",
             "    std::string sessionId() const {\n        return machine_.sessionId();\n    }\n",
-            "#include \"saved/SessionId.h\"",
+            "#include \"common/SessionId.h\"",
         ] {
             assert!(header.contains(needle), "{name} holds `{needle}`");
         }

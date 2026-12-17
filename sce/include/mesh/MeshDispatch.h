@@ -43,7 +43,7 @@
 // meta.sender`, as on the local-invoke path.
 //
 // Wires 15 and 16 take `child_session_id` only when it names a session: a
-// session id is an XML Nmtoken (saved/SessionId.h), and the parent writes
+// session id is an XML Nmtoken (common/SessionId.h), and the parent writes
 // this one as the sender of the child's events, which a saved state refuses
 // when it is no Nmtoken. An envelope whose `child_session_id` is absent or
 // no Nmtoken names no session and is dropped, the one rule
@@ -86,13 +86,13 @@
 
 #include "common/MeshEndpoint.h"
 #include "common/SCXMLConstants.h"
+#include "common/SessionId.h"
 #include "common/Uuid.h"
 #include "core/EventNameResolver.h"
 #include "core/EventOrigin.h"
 #include "core/HostProcessor.h"
 #include "core/StatePolicyConcepts.h"
 #include "mesh/MeshEnvelope.h"
-#include "saved/SessionId.h"
 
 #include <string>
 #include <type_traits>
@@ -193,7 +193,7 @@ bool tryDeliverParallelRegionDone(const MeshEnvelope & /*env*/, Engine & /*engin
 
 /// Whether @p env names a child session in `child_session_id` (SCE_MESH.md,
 /// session establishment of a remote invoke): the field is present and holds
-/// an XML Nmtoken, which every session id is (saved/SessionId.h). The parent
+/// an XML Nmtoken, which every session id is (common/SessionId.h). The parent
 /// stamps the id into `activeInvokes_` from wire 15 and writes it as the
 /// sender of each wire-16 event (docs/adr/0090), and every saved-state reader
 /// refuses a sender that is no Nmtoken, so taking one in would let the parent
@@ -202,7 +202,7 @@ bool tryDeliverParallelRegionDone(const MeshEnvelope & /*env*/, Engine & /*engin
 /// envelope from any other carries one only by fault, and it names no
 /// session, as one without the field names none.
 inline bool namesChildSession(const MeshEnvelope &env) {
-    return env.child_session_id.has_value() && ::SCE::Saved::SessionId::isNmtoken(*env.child_session_id);
+    return env.child_session_id.has_value() && ::SCE::SessionId::isNmtoken(*env.child_session_id);
 }
 
 /// SFINAE probe: does `Engine` expose
