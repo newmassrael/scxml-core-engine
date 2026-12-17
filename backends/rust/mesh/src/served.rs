@@ -48,7 +48,7 @@ use core::mem::MaybeUninit;
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
 
-use crate::endpoint::{self, EngineCall, Environment, Transport};
+use crate::endpoint::{self, EngineCall, Environment, SharedEndpoint, Transport};
 use crate::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 
 /// The most ticks one run takes at one instant. A tick takes every event that
@@ -133,17 +133,13 @@ where
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
-        let mut engine = Engine::new_boxed_with(|slot| self.host.build_policy(key, slot))?;
-        // The engine's clock counts microseconds; it starts at the wall's.
-        engine.set_clock(SceClock::Manual(wall_now_ms.saturating_mul(1_000)));
-        endpoint::register(&mut engine, endpoint);
-        self.host.register(key, &mut engine);
-        engine
-            .initialize()
-            .map_err(|failure| format!("the machine of {key} did not start: {failure:?}"))?;
-        let mut machine = ServedMachine { engine };
-        machine.settle();
-        Ok(machine)
+        ServedMachine::start(
+            key,
+            |slot| self.host.build_policy(key, slot),
+            endpoint,
+            |engine| self.host.register(key, engine),
+            wall_now_ms,
+        )
     }
 
     fn restore(
@@ -167,23 +163,40 @@ where
 }
 
 impl<P: PersistentPolicy> ServedMachine<P> {
-    /// Tick while something is due at the engine's instant, at most
-    /// [`TICKS_PER_RUN`] times.
-    fn settle(&mut self) {
-        for _ in 0..TICKS_PER_RUN {
-            if self.engine.time_until_next_scheduled_ms() != Some(0) {
-                return;
-            }
-            self.engine.tick();
-        }
+    /// The machine `name` started (the module's steps 1 and 2): built in a box around the
+    /// policy `build` writes, its clock at the wall clock's `wall_now_ms`, served by `endpoint`
+    /// and then by the operations `register` registers, initialized and settled. Each session a
+    /// [`Served`] factory starts is one, and so is the machine a page's node hosts
+    /// (`crate::page`, docs/adr/0117, D11), over the endpoint of its own link. Refused, with the
+    /// reason, when the policy is not built or the machine does not start.
+    pub fn start<T, E>(
+        name: &str,
+        build: impl FnOnce(&mut MaybeUninit<P>) -> Result<&mut P, String>,
+        endpoint: &SharedEndpoint<T, E>,
+        register: impl FnOnce(&mut Engine<P>),
+        wall_now_ms: u64,
+    ) -> Result<Self, String>
+    where
+        T: Transport + 'static,
+        E: Environment + 'static,
+    {
+        let mut engine = Engine::new_boxed_with(build)?;
+        // The engine's clock counts microseconds; it starts at the wall's.
+        engine.set_clock(SceClock::Manual(wall_now_ms.saturating_mul(1_000)));
+        endpoint::register(&mut engine, endpoint);
+        register(&mut engine);
+        engine
+            .initialize()
+            .map_err(|failure| format!("the machine of {name} did not start: {failure:?}"))?;
+        let mut machine = ServedMachine { engine };
+        machine.settle();
+        Ok(machine)
     }
-}
 
-impl<P: PersistentPolicy> SessionMachine for ServedMachine<P>
-where
-    Engine<P>: Send,
-{
-    fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
+    /// Hand the engine `calls`, the endpoint's (`endpoint::apply_to`), move its clock to the
+    /// wall clock's `wall_now_ms` and tick it until nothing more is due at that instant (the
+    /// module's step 4): whether the engine was told anything or something came due.
+    pub fn drive(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
         let told = !calls.is_empty();
         endpoint::apply_to(&mut self.engine, calls);
         let now = self.engine.now_us();
@@ -201,6 +214,34 @@ where
         }
         self.settle();
         told || came_due
+    }
+
+    /// Raise the external event `name` with `data`, its JSON text, as a host raises one it
+    /// names (`Engine::raise_external_by_name`), and drive the machine at `wall_now_ms`: an
+    /// event the document takes from no one is not taken.
+    pub fn raise(&mut self, name: &str, data: &str, wall_now_ms: u64) {
+        self.engine.raise_external_by_name(name, data);
+        self.drive(Vec::new(), wall_now_ms);
+    }
+
+    /// Tick while something is due at the engine's instant, at most
+    /// [`TICKS_PER_RUN`] times.
+    fn settle(&mut self) {
+        for _ in 0..TICKS_PER_RUN {
+            if self.engine.time_until_next_scheduled_ms() != Some(0) {
+                return;
+            }
+            self.engine.tick();
+        }
+    }
+}
+
+impl<P: PersistentPolicy> SessionMachine for ServedMachine<P>
+where
+    Engine<P>: Send,
+{
+    fn run(&mut self, calls: Vec<EngineCall>, wall_now_ms: u64) -> bool {
+        self.drive(calls, wall_now_ms)
     }
 
     /// The generated `save_at` at the engine's own instant, not at `wall_now_ms`: the engine's

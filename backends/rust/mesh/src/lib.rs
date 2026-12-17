@@ -60,6 +60,8 @@ mod key;
 pub mod link;
 pub mod outbound;
 pub mod outbox;
+#[cfg(feature = "browser")]
+pub mod page;
 pub mod peers;
 pub mod pool;
 pub mod queues;
