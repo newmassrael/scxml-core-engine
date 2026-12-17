@@ -217,6 +217,42 @@ fn rust_golden_body_reads() -> &'static sce_build::forge::body_reads::BodyReadSi
     })
 }
 
+/// The module of shared bodies of the tree the goldens of
+/// `tests/forge/expected/` are (docs/adr/0225, D6), by its file and its text:
+/// every item the generation of a golden's document names of it, each once, as
+/// `generate --with-imports` writes it beside the codecs of a set. The text of
+/// one golden alone cannot hold it, since what a codec shares is printed in no
+/// codec's own file.
+fn rust_golden_shared_bodies() -> (String, String) {
+    let language = sce_build::generator::Language::Rust;
+    let shared: Vec<_> = rust_golden_documents()
+        .iter()
+        .flat_map(|document| {
+            let path = resource_dir().join(document);
+            let content = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("Cannot read {}: {e}", path.display()));
+            let stem = document
+                .strip_suffix(".scxml")
+                .expect("a golden's document is an .scxml");
+            sce_build::compile_forge_with_imports(
+                &content,
+                sce_build::DocumentLabel::symmetric(stem),
+                language,
+                &resource_dir(),
+                &golden_options_of_document(language, document),
+            )
+            .unwrap_or_else(|e| panic!("Forge codegen failed for {stem} ({language:?}): {e}"))
+            .shared
+        })
+        .collect();
+    sce_build::compile_rust_shared_bodies(&shared, &golden_options(language))
+        .unwrap_or_else(|e| panic!("the goldens' shared bodies: {e}"))
+        .files
+        .into_iter()
+        .next()
+        .expect("the chains of the goldens state one rule, so the goldens share a body")
+}
+
 /// [`golden_options_for`] of the golden of the one document `document` in
 /// `tests/forge/expected/`: a Rust golden takes views where the directory's
 /// tree needs them ([`rust_goldens_with_views`]), so the golden of a codec and
@@ -19609,7 +19645,8 @@ fn items_declared(file: &syn::File) -> std::collections::BTreeSet<String> {
 /// directory's crate does not hold, or that the module does not declare, as
 /// `<golden>.rs: super::<module>::<item>`. The crate is the one
 /// `scripts/check_clippy_codec.sh` builds of the directory: every `codec_*.rs`
-/// but a round-trip sidecar (`*_test.rs`), each a module named for its file.
+/// but a round-trip sidecar (`*_test.rs`), and the module of the bodies they
+/// share, each a module named for its file.
 fn names_no_golden_beside_declares(dir: &std::path::Path) -> Vec<String> {
     let mut modules = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
@@ -19621,7 +19658,8 @@ fn names_no_golden_beside_declares(dir: &std::path::Path) -> Vec<String> {
         else {
             continue;
         };
-        if !module.starts_with("codec_") || module.ends_with("_test") {
+        let codec = module.starts_with("codec_") && !module.ends_with("_test");
+        if !codec && module != sce_build::forge::shared_bodies::MODULE {
             continue;
         }
         let code =
@@ -19668,6 +19706,28 @@ fn every_rust_codec_golden_names_only_what_the_goldens_beside_it_declare() {
             undeclared.join("\n  ")
         );
     }
+}
+
+/// The goldens share bodies, which no golden of a codec holds (docs/adr/0225,
+/// D6): the module they name them in is a golden of its own, beside them.
+#[test]
+fn the_shared_bodies_of_the_rust_codec_goldens_match_their_golden() {
+    let (file, generated) = rust_golden_shared_bodies();
+    let expected_path = expected_dir().join(file);
+    if !goldens_on_disk_are_settled() {
+        std::fs::write(&expected_path, generated.trim().to_string() + "\n")
+            .unwrap_or_else(|e| panic!("Cannot write {}: {e}", expected_path.display()));
+        return;
+    }
+    let expected = std::fs::read_to_string(&expected_path)
+        .unwrap_or_else(|e| panic!("Cannot read expected {}: {e}", expected_path.display()));
+    assert_eq!(
+        generated.trim(),
+        expected.trim(),
+        "the shared bodies of the Rust codec goldens; {REFRESH_THE_GOLDENS}\n\
+         --- expected: {}\n+++ generated",
+        expected_path.display()
+    );
 }
 
 /// A HELLO's locators state no bound, so its golden is generated with views,

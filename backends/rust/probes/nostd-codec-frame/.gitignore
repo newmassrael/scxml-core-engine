@@ -5,4 +5,5 @@
 /target
 Cargo.lock
 /src/codec_*.rs
+/src/shared_bodies.rs
 /src/algorithm_*.rs

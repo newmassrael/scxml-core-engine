@@ -61,23 +61,30 @@ EOF
 # (those are test harnesses, not codecs). Each loads as its own
 # `#[path] mod` so the golden's leading `#![doc]` inner attribute stays
 # valid and any sibling `use super::<elem>` element-codec reference
-# resolves against the shared crate root.
+# resolves against the shared crate root. The bodies the codecs of the
+# directory share are a module of their own beside them, `shared_bodies`
+# (docs/adr/0225, D6); a directory whose codecs share none holds no such file.
+modules=()
+for f in "$EXPECTED"/codec_*.rs; do
+    b="$(basename "$f" .rs)"
+    case "$b" in *_test) continue;; esac
+    modules+=("$b")
+done
+count="${#modules[@]}"
+if [[ -f "$EXPECTED/shared_bodies.rs" ]]; then
+    modules+=(shared_bodies)
+fi
+
 {
     echo '#![allow(dead_code)]'
-    for f in "$EXPECTED"/codec_*.rs; do
-        b="$(basename "$f" .rs)"
-        case "$b" in *_test) continue;; esac
+    for b in "${modules[@]}"; do
         echo "#[path = \"${b}.rs\"]"
         echo "pub mod ${b};"
     done
 } > "$WORK/src/lib.rs"
 
-count=0
-for f in "$EXPECTED"/codec_*.rs; do
-    b="$(basename "$f" .rs)"
-    case "$b" in *_test) continue;; esac
-    cp "$f" "$WORK/src/${b}.rs"
-    count=$((count + 1))
+for b in "${modules[@]}"; do
+    cp "$EXPECTED/${b}.rs" "$WORK/src/${b}.rs"
 done
 
 echo "==> Linting ${count} generated codec goldens with cargo clippy -D warnings (alloc on)"

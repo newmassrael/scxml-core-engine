@@ -139,6 +139,8 @@ pub mod codec_zenoh_put;
 pub mod codec_zenoh_reply;
 #[path = "codec_zenoh_response.rs"]
 pub mod codec_zenoh_response;
+#[path = "shared_bodies.rs"]
+pub mod shared_bodies;
 
 // The algorithm golden, staged by the same script: a body that reads proven
 // indexes.
