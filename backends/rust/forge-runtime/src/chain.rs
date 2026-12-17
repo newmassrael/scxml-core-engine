@@ -927,7 +927,8 @@ impl ChainAdmit {
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
     /// refuses it, whatever the entry's mandatory flag says; then the identity,
     /// a known one by its repeat and then its body, an unknown one by its
-    /// mandatory flag where `set` refuses such an entry. The identity is
+    /// mandatory flag where `set` refuses such an entry, then for being
+    /// unknown where `set` refuses every such entry. The identity is
     /// whole, its mandatory flag among its bits, so an entry that bears another
     /// mark than a known identity's is an unknown one: its repeat is not
     /// noted and its body not read.
@@ -954,9 +955,10 @@ impl ChainAdmit {
                 }
                 self.read_body(set, site, id, bytes).map(|()| Some(rank))
             }
-            None if self.marked(id) && set.refuse_unknown_mandatory => {
+            None if self.marked(id) && (set.refuse_unknown_mandatory || set.refuse_unknown) => {
                 Err(Refusal::UnknownMandatory)
             }
+            None if set.refuse_unknown => Err(Refusal::Unknown),
             None => Ok(None),
         }
     }
@@ -2506,9 +2508,12 @@ mod tests {
                     ))
                 }
             }
-            None if (carrier >> mark) & 1 == 1 && set.refuse_unknown_mandatory => {
+            None if (carrier >> mark) & 1 == 1
+                && (set.refuse_unknown_mandatory || set.refuse_unknown) =>
+            {
                 Err(Refusal::UnknownMandatory)
             }
+            None if set.refuse_unknown => Err(Refusal::Unknown),
             None => Ok(None),
         }
     }
@@ -2521,7 +2526,8 @@ mod tests {
     /// entry as its stated list says, whichever form it holds the list in:
     /// each carrier from 0 to 255, so each identity of a seven and of an eight
     /// bit identity, read after each other such carrier, so that each repeat
-    /// rule is met, by the set that refuses every rule and by the document's.
+    /// rule is met, by the strict set, by the document's and by the document's
+    /// that refuses every unknown entry besides.
     /// An admission of identities below 128 read as seven bits holds them a bit
     /// each, the same identities read as eight bits are listed, and so are
     /// identities past 128; the first reserves bit 7, the value 1, which no
@@ -2557,7 +2563,11 @@ mod tests {
                 dense,
                 "{known:?}"
             );
-            for set in [&STRICT, &AdmissionSet::DOCUMENT] {
+            for set in [
+                &STRICT,
+                &AdmissionSet::DOCUMENT,
+                &AdmissionSet::DOCUMENT.refusing_unknown(),
+            ] {
                 for first in 0..=255u64 {
                     for second in 0..=255u64 {
                         let (mut held, mut expected) = (0u64, 0u64);
@@ -3228,6 +3238,7 @@ mod tests {
     /// The strict set: every rule refuses.
     static STRICT: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
+        refuse_unknown: false,
         refuse_reserved: true,
         refuse_unread_body: true,
         bodies: &[],
@@ -3334,6 +3345,50 @@ mod tests {
         );
     }
 
+    /// docs/adr/0199, amendment of 2026-12-17: a set that refuses every entry
+    /// its chain does not know refuses one not marked mandatory, and says so;
+    /// one marked is refused as it was, whether the set refuses the marked ones
+    /// besides or not; a known entry and an entry of the reserved value are
+    /// judged as by the set it was made of.
+    ///
+    /// Turns red where `ChainAdmit::judge` reads an unknown entry past without
+    /// asking `AdmissionSet::refuse_unknown`, or asks it before the entry's mark.
+    #[test]
+    fn a_set_may_refuse_every_entry_its_chain_does_not_know() {
+        static CLOSED: AdmissionSet = AdmissionSet::DOCUMENT.refusing_unknown();
+        static CLOSED_OF_READ_PAST: AdmissionSet = READ_PAST.refusing_unknown();
+        // 0x0C is identity 3, which the chain does not know, not marked.
+        let shown = |heads: &[u8]| heapless::Vec::from_slice(heads).unwrap();
+        assert_eq!(
+            scan_under(&AdmissionSet::DOCUMENT, &[0x0C, 0x08]),
+            (2, Ok(()), shown(&[0x08]), None)
+        );
+        for set in [&CLOSED, &CLOSED_OF_READ_PAST] {
+            assert_eq!(
+                scan_under(set, &[0x08, 0x0C]),
+                (
+                    1,
+                    Err(CodecError::ChainEntryRefused),
+                    shown(&[0x08]),
+                    refused(3, false, Refusal::Unknown)
+                )
+            );
+            assert_eq!(
+                scan_under(set, &[0x1C]),
+                (
+                    0,
+                    Err(CodecError::ChainEntryRefused),
+                    shown(&[]),
+                    refused(7, true, Refusal::UnknownMandatory)
+                )
+            );
+            assert_eq!(
+                scan_under(set, &[RESERVED | 0x08]),
+                (1, Ok(()), shown(&[0x68]), None)
+            );
+        }
+    }
+
     #[test]
     fn a_known_identitys_body_is_read_by_its_codec_and_its_refusal_is_the_frames() {
         // Identity 1 with its byte: a target of 2 is read, one of 3 refused as
@@ -3431,6 +3486,7 @@ mod tests {
     /// codec that reads none of it, every rule refusing.
     static EMPTY_BODY: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
+        refuse_unknown: false,
         refuse_reserved: true,
         refuse_unread_body: true,
         bodies: &[SetBody {
@@ -3445,6 +3501,7 @@ mod tests {
     /// document reads none of it.
     static TARGET_BODY: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
+        refuse_unknown: false,
         refuse_reserved: true,
         refuse_unread_body: true,
         bodies: &[SetBody {
@@ -3458,6 +3515,7 @@ mod tests {
     /// The same reads as [`EMPTY_BODY`]'s, of another chain.
     static ELSEWHERE: AdmissionSet = AdmissionSet {
         refuse_unknown_mandatory: true,
+        refuse_unknown: false,
         refuse_reserved: true,
         refuse_unread_body: true,
         bodies: &[SetBody {
@@ -3516,6 +3574,7 @@ mod tests {
     fn sets_are_compared_by_their_rules_and_the_codecs_they_read_by() {
         static AGAIN: AdmissionSet = AdmissionSet {
             refuse_unknown_mandatory: true,
+            refuse_unknown: false,
             refuse_reserved: true,
             refuse_unread_body: true,
             bodies: &[SetBody {

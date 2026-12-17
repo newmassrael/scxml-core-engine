@@ -2084,6 +2084,7 @@ pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> 
                  /// bytes a known body leaves unread {unread}.\n\
                  pub static {item}: {RUNTIME_CODEC}::AdmissionSet = {RUNTIME_CODEC}::AdmissionSet {{\n    \
                      refuse_unknown_mandatory: {},\n    \
+                     refuse_unknown: false,\n    \
                      refuse_reserved: {},\n    \
                      refuse_unread_body: {},\n    \
                      bodies: {bodies},\n\

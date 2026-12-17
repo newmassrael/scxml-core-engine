@@ -8,6 +8,7 @@
 - Amended: 2026-12-10, a known identity is whole and a set reads a body by a codec of its own (below).
 - Amended: 2026-12-17, a known body is read by the runtime's one read at the walk of its codec, once for each body
   codec (D4; below).
+- Amended: 2026-12-17, a reader's set may refuse every entry its chain does not know (below).
 - Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
   carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
   Its D2, amended 2026-12-17, carries the Rust backend's set and refusal in the cursor too, so what D1, D5 and D8
@@ -398,3 +399,26 @@ body to `read_body` at the body codec's walk and refuses a printed read function
 `a_set_prints_an_admission_its_chains_state_alike_once.rs` holds a shared admission and an admission printed alone
 to the same read; `shared_admissions.rs` holds the context of a shared admission to the read its codec answers;
 the runtime's `chain` tests read every known body by `read_body`.
+
+## Amendment (2026-12-17): a reader's set may refuse every entry its chain does not know (SR26)
+
+Requested by a downstream consumer, 2026-12-17, whose reader of one kind of frame admits nothing it has no name for
+and so kept a hand-written judge beside the sets. D1's sets say what an unknown entry marked mandatory does, and an
+unknown entry not marked is read past by every one of them.
+
+**Decision.** The Rust runtime's `AdmissionSet` gains `refuse_unknown`: an entry of an identity the chain does not
+know refuses the frame whether it is marked mandatory or not. `AdmissionSet::DOCUMENT` and every set a document names
+hold it `false`, so every read judges as it did. A reader makes the set that holds it of any set it has, in a
+constant: `static CLOSED: AdmissionSet = ADMISSION_STRICT.refusing_unknown();`, and names it on its cursor
+(ADR 0229, D2). The order of the judgement (D5) is unchanged: the rule is read where the identity was not found, after
+the mark, so a marked entry is refused as `Refusal::UnknownMandatory` as before, and one not marked as the new
+`Refusal::Unknown`.
+
+It is a reader's and not a document's: whether a peer may send what the document does not name is said by who reads,
+and the sets of a document are what its readers share. The other backends' runtimes do not hold it; a
+`<sce:admission-set>` attribute that states it is to be added with all of them at once, since a document's set reads
+the same on every backend.
+
+**Tests.** `a_set_may_refuse_every_entry_its_chain_does_not_know` and
+`an_admission_judges_alike_whether_it_holds_its_identities_as_bits_or_listed` of the runtime's `chain` tests, and
+`a_readers_set_may_refuse_every_entry_a_chain_does_not_know` of `forge_chain_admission_sets.rs`.

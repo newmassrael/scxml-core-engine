@@ -8433,3 +8433,16 @@ otherwise; where a reader says what it admits, and where it reads what was refus
 - **`TableHook` is `entry` alone,** and a generated `{Codec}Hook` declares `show_table_entry` alone; both are
   generated or the runtime's own. `Admits::admits` and `ChainAdmit::admit` take the reader in place of the hook and
   answer an `EntryAdmitted`; `Admits::noted` is gone.
+
+## A Rust reader's admission set may refuse every entry its chain does not know (ADR 0199, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No set a document names and no default judges otherwise.
+
+- **`AdmissionSet` gains `pub refuse_unknown: bool`,** `false` in `AdmissionSet::DOCUMENT` and in every generated
+  `ADMISSION_<NAME>`. A set written as a literal of every field adds `refuse_unknown: false`; one written
+  `..AdmissionSet::DOCUMENT` compiles unchanged.
+- **`AdmissionSet::refusing_unknown` is new,** a `const fn`: `static CLOSED: AdmissionSet =
+  codec_x::ADMISSION_STRICT.refusing_unknown();`. A reader that refused by hand each entry its chain has no name for
+  names it on its cursor, `SceCursor::new(frame).admitting(&CLOSED)`.
+- **`Refusal::Unknown` is new:** an entry not marked mandatory that such a set refused. A marked one stays
+  `Refusal::UnknownMandatory`. `Refusal` is `#[non_exhaustive]`, so no match breaks.

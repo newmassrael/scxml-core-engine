@@ -608,7 +608,7 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
         let [unknown, reserved, unread] = rules;
         let said = format!(
             "pub static ADMISSION_{name}: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
-             refuse_unknown_mandatory: {unknown}, refuse_reserved: {reserved}, \
+             refuse_unknown_mandatory: {unknown}, refuse_unknown: false, refuse_reserved: {reserved}, \
              refuse_unread_body: {unread}, bodies: &[], }};"
         );
         assert!(
@@ -1535,7 +1535,8 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
     for said in [
         format!(
             "pub static ADMISSION_AUDIT: {RUNTIME}AdmissionSet = {RUNTIME}AdmissionSet {{ \
-             refuse_unknown_mandatory: true, refuse_reserved: false, refuse_unread_body: true, \
+             refuse_unknown_mandatory: true, refuse_unknown: false, refuse_reserved: false, \
+             refuse_unread_body: true, \
              bodies: &[ {RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
              codec: \"codec_zenoh_ext_zint\", read: {ZINT_READ} }}, \
              ], }};"

@@ -339,6 +339,7 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
         push::ADMISSION_LENIENT,
         AdmissionSet {
             refuse_unknown_mandatory: false,
+            refuse_unknown: false,
             refuse_reserved: false,
             refuse_unread_body: false,
             bodies: &[],
@@ -348,6 +349,7 @@ fn each_set_is_a_static_of_the_codecs_module_and_each_site_a_constant() {
         push::ADMISSION_STRICT,
         AdmissionSet {
             refuse_unknown_mandatory: true,
+            refuse_unknown: false,
             refuse_reserved: true,
             refuse_unread_body: true,
             bodies: &[],
@@ -541,6 +543,29 @@ fn every_chain_of_a_frame_is_judged_by_the_set_its_cursor_carries() {
     assert_eq!(
         refusal_of(&both, &request::ADMISSION_LENIENT),
         (Ok(()), None)
+    );
+}
+
+/// A reader's own set, made of one its document names, refuses besides every
+/// entry a chain does not know, one not marked mandatory among them, and says
+/// why (docs/adr/0199, amendment of 2026-12-17).
+///
+/// Turns red where `ChainAdmit::judge` of the runtime's `chain.rs` reads an
+/// unknown entry past without asking `AdmissionSet::refuse_unknown`.
+#[test]
+fn a_readers_set_may_refuse_every_entry_a_chain_does_not_know() {
+    static CLOSED: AdmissionSet = push::ADMISSION_LENIENT.refusing_unknown();
+    assert_eq!(
+        read_push(&push_frame(&[SOURCE_INFO, UNKNOWN]), &CLOSED),
+        refused(0x05, false, Refusal::Unknown)
+    );
+    assert_eq!(
+        read_push(&push_frame(&[UNKNOWN_MANDATORY]), &CLOSED),
+        refused(0x15, true, Refusal::UnknownMandatory)
+    );
+    assert_eq!(
+        read_push(&push_frame(&[SOURCE_INFO, TIMESTAMP]), &CLOSED),
+        Verdict::Read(vec![0x43, 0x41])
     );
 }
 

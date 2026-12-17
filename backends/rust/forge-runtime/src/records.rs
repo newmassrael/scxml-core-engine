@@ -75,6 +75,11 @@ pub struct AdmissionSet {
     /// An entry of an identity the chain does not know and marked mandatory
     /// refuses the frame; otherwise it is read past and not shown.
     pub refuse_unknown_mandatory: bool,
+    /// An entry of an identity the chain does not know refuses the frame
+    /// whether it is marked mandatory or not. No set a document names says so:
+    /// a reader that admits nothing it has no name for makes the set that does
+    /// ([`AdmissionSet::refusing_unknown`]).
+    pub refuse_unknown: bool,
     /// An entry whose carrier holds the chain's reserved value refuses the
     /// frame, whatever its mandatory flag says.
     pub refuse_reserved: bool,
@@ -96,10 +101,28 @@ impl AdmissionSet {
     /// bytes read.
     pub const DOCUMENT: Self = Self {
         refuse_unknown_mandatory: true,
+        refuse_unknown: false,
         refuse_reserved: false,
         refuse_unread_body: false,
         bodies: &[],
     };
+
+    /// This set, refusing besides every entry of an identity its chain does
+    /// not know, marked mandatory or not: the `static` a reader that admits
+    /// nothing it has no name for makes of a set of its document's.
+    ///
+    /// ```
+    /// use sce_forge_runtime::codec::AdmissionSet;
+    ///
+    /// static CLOSED: AdmissionSet = AdmissionSet::DOCUMENT.refusing_unknown();
+    /// assert!(CLOSED.refuse_unknown && CLOSED.refuse_unknown_mandatory);
+    /// ```
+    pub const fn refusing_unknown(self) -> Self {
+        Self {
+            refuse_unknown: true,
+            ..self
+        }
+    }
 
     /// The read of the body of an entry of the known identity `id` of the
     /// chain at `site` this set names, if it names one.
@@ -163,8 +186,12 @@ impl Default for AdmissionSet {
 #[non_exhaustive]
 pub enum Refusal {
     /// The chain does not know the entry's identity, the entry is marked
-    /// mandatory, and the set refuses such an entry.
+    /// mandatory, and the set refuses such an entry, or every unknown one.
     UnknownMandatory,
+    /// The chain does not know the entry's identity, the entry is not marked
+    /// mandatory, and the set refuses every entry the chain does not know
+    /// ([`AdmissionSet::refuse_unknown`]).
+    Unknown,
     /// The entry's carrier holds the chain's reserved value, and the set
     /// refuses it.
     Reserved,
