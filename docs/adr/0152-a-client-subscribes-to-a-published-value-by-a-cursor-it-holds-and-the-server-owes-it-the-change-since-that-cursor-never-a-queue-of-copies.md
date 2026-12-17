@@ -636,6 +636,11 @@ Steps 5 and 6, the server and the client (2026-12-09).
     `subscribe` hands it a snapshot (D7). A `field.notify.X` of no schema with a field is refused, as its value has
     no type; a machine that subscribes to none has the surface it had. Which values a node may subscribe to stays the
     deployment's (D1), and the node's `subscribe` is how the page asks for one.
+23. **The page's node presents the values its machine subscribes to** (2026-12-17, ADR 0117 D11). The node hosts its
+    page's machine, whose `<send target="#kit" event="event.subscribe.X"/>` is the node's subscription and whose
+    `field.notify.X` is the node's `notified`, and holds the last value of each for the port's `subscribeValue`, so a
+    page bound to the surface of item 22 is handed the value its machine is told, by one carrier. A fence lets go of
+    the values the store held under the incarnation, and the port presents them again when the new one is owed them.
 
 ## Sources
 

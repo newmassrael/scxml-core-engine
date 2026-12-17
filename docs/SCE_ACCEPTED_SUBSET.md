@@ -10166,7 +10166,10 @@ byte string a text of one character for each byte, an absent value `null`.
 No rule of the document is in it: the machine the page holds is reached
 through a port the page's node gives (`MachinePort`: `raise(name, data)` with
 the JSON text of the payload, `subscribe(listener)` with the JSON text of each
-snapshot). A page in TypeScript that raises an event the machine does not
+snapshot, and `subscribeValue(name, listener)` with the JSON text of each value
+the machine subscribes to). The node hosts the machine in its module and serves
+that port, `node.port()` (ADR 0117, D11): the surface binds to it, and the
+machine's requests and subscriptions go through the node. A page in TypeScript that raises an event the machine does not
 take, or data its payload does not hold, does not compile; a page in
 JavaScript is refused at the boundary, by the payload schema the event's
 schema unit declares (docs/adr/0087, section 1, the text `payload-schema`
