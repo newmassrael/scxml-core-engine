@@ -118,10 +118,11 @@ impl SharedItem {
         }
     }
 
-    /// An admission of the module, `text` its `static` and the constant and the
-    /// functions it points at, named `name` (docs/adr/0229, D9), which names
-    /// no `Self` and carries no `use` line: it names the runtime by its path.
-    pub(crate) fn admission(name: String, text: String) -> Self {
+    /// A `static` of the module, `text` it and the constants it points at,
+    /// named `name`: an admission (docs/adr/0229, D9) or a chain's rule
+    /// (docs/adr/0225, D3). It names no `Self` and carries no `use` line: it
+    /// names the runtime by its path.
+    pub(crate) fn data(name: String, text: String) -> Self {
         Self::function(name, text)
     }
 

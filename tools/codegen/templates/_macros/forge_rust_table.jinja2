@@ -69,9 +69,9 @@ pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ chai
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it
     ends, its depth, the bits of its entry's carrier that end it, the inputs
     each entry is handed and the carrier's place among the entry's fields. The
-    site its entries are shown to a hook at is no part of it: a scan is handed
-    its site and a row holds it, so chains of one rule share one table
-    (docs/adr/0225). #}
+    site its entries are shown to a hook at and what the chain admits are no
+    part of it: a scan is handed both and a row holds both, so chains of one
+    rule share one table (docs/adr/0225, D3). #}
 {%- macro chain_scan_new(s) -%}
 ::sce_forge_runtime::codec::ChainScanTable::new(
     ::sce_forge_runtime::codec::ChainTable::new(
@@ -129,10 +129,14 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
     const {{ chain.admit.name }}: &'static ::sce_forge_runtime::codec::ChainAdmit = &{{ chain_admit_new(chain.admit) | indent(4) }};
 
 {% endif %}
+{# docs/adr/0225, D3: a chain whose set shares its rule names that `static` in
+   its row, and the table states no rule of its own. #}
+{% if not chain.shared %}
     /// How the table scans the chain `{{ chain.field }}` (docs/adr/0180, D4):
     /// where it ends, its depth and the bits of its entry's carrier that end it.
     const {{ chain.name }}: &'static ::sce_forge_runtime::codec::ChainScanTable = &{{ chain_scan_new(chain) | indent(4) }};
 
+{% endif %}
 {% endfor %}
     /// The rows of the value's table, one per field in wire order
     /// (docs/adr/0180, D3).

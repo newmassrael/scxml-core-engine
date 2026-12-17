@@ -3,9 +3,10 @@
 
 //! A view scans each `<sce:tlv-chain>` whose rule is a bit range of a carrier its
 //! entry answers by one routine of the runtime, `walk_chain_with`, handed the
-//! chain's rule as data: a `static` scan table that says the site its entries are
-//! shown at, how it ends, its depth, the bits of the entry's carrier that end it
-//! and the carrier's place among the entry's fields (docs/adr/0173 decision 4).
+//! chain's rule as data: a `static` scan table that says how it ends, its depth,
+//! the bits of the entry's carrier that end it and the carrier's place among the
+//! entry's fields (docs/adr/0173 decision 4), and beside it what the chain admits
+//! and the site its entries are shown at (docs/adr/0225, D3).
 //! The routine is generic over the walk and the hook alone, so every chain of
 //! one entry read with one hook is one instance of it, whatever its codec. A
 //! chain whose rule is no such range keeps its rule as a type, read by
@@ -72,7 +73,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let upper = name.to_uppercase();
         let call = format!(
             "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, \
-             {upper}_EXTENSIONS_SITE, _hook, \
+             {RUNTIME}AdmitsEvery, {upper}_EXTENSIONS_SITE, _hook, \
              {RUNTIME}ChainScan {{ args: [] }}, {RUNTIME}Kept::nothing(), None)"
         );
         assert!(
@@ -125,7 +126,8 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
     for said in [
         format!(
             "{RUNTIME}walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, 0>(cursor, \
-             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, _hook,"
+             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, {RUNTIME}AdmitsEvery, \
+             CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, _hook,"
         ),
         format!(
             "{RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Frame, Some(8), \

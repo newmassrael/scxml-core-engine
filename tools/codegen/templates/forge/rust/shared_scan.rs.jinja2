@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{%- import '_macros/forge_rust_table.jinja2' as layout_table %}
+{#- docs/adr/0225, D3: the rule two chains or more of a set are scanned by, an
+    item of the set's module of shared bodies. It is rendered from the rule's
+    value alone (`s`, the context `SharedScan::context` writes) and names the
+    runtime by its path, so every chain that states it renders one text and the
+    item carries no `use` line. #}
+/// How the chains of the set that state this rule alike are scanned
+/// (docs/adr/0173, docs/adr/0225 D3): where they end, their depth, the bits of
+/// the entry's carrier that end them and the place of that carrier, as data the
+/// runtime's one scan reads, handed beside what each chain admits and the site
+/// its entries are shown to a hook at.
+#[allow(dead_code)]
+pub(super) static {{ s.name }}: ::sce_forge_runtime::codec::ChainScanTable = {{ layout_table.chain_scan_new(s) }};

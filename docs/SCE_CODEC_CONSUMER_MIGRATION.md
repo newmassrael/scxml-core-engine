@@ -8392,3 +8392,20 @@ it was, and a text to the end of its frame was refused at the parse before it.
   its UTF-8 and nothing after it.
 - **The Rust and the C11 printer print one.** Every other backend refuses a codec that holds one by name
   (`generate/unsupported-feature`, the field named), and so is every document that imports it.
+
+## A Rust scan is handed what its chain admits beside its rule, and a set prints each rule once (ADR 0225, D1 and D3, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no chain is judged
+otherwise; where a chain's rule is printed and what its scan is handed change.
+
+- **`ChainScanTable` holds a rule alone and takes no type parameter.** `ChainScanTable::admitting` is gone. Code that
+  wrote `ChainScanTable<&'static ChainAdmit>` writes `ChainScanTable`.
+- **`walk_chain_with` takes the admission after the rule:** `&ADMIT`, or `AdmitsEvery` for a chain that states none.
+  Regenerated codecs pass it already; code that called the scan with `&SCAN.admitting(&ADMIT)` passes `&SCAN, &ADMIT`.
+- **A rule two chains or more of a set state is `CHAIN_SCAN_<digest>` of `super::shared_bodies`,** in place of the
+  entry codec's module, whatever codec the chains' entries are of. A set that shares no body may now share a rule and
+  so write `shared_bodies.rs`: its consumer declares `mod shared_bodies` beside its codec modules, under no codec's
+  feature, as for a shared body (ADR 0225, D6). `generate --with-imports` writes the file; a build that generates one
+  document at a time writes `compile_rust_shared_bodies` of the `GeneratedOutput::shared` it collects.
+- **The digest in the name of a shared rule moves,** since the admission is no part of it. No code but the generated
+  names one.

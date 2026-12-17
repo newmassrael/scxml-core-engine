@@ -1,36 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The scan tables the chains of a generated set state alike, each printed once
-//! (docs/adr/0225, D3).
+//! The rules the chains of a generated set are scanned by, each rule several
+//! chains state printed once (docs/adr/0225, D3, amendment of 2026-12-17).
 //!
 //! A chain whose rule is a bit range of its entry's carrier is scanned by the
 //! runtime's one scan over a `static` `ChainScanTable` (docs/adr/0173 decision
 //! 4): where the chain ends, its depth, the bits of the carrier that end it, the
-//! inputs each entry is handed, the carrier's place among the entry's fields and
-//! the admission each entry is judged by. The site a hook is shown each entry at
-//! is handed to the scan beside the table, so the table is a value of the chain's
-//! rule alone, and two chains of one entry codec that state one rule are scanned
-//! alike. A Rust `static` is never merged with another, so a set whose chains
-//! each print their own holds the one table as many times as it has such chains.
+//! inputs each entry is handed and the carrier's place among the entry's fields.
+//! The site a hook is shown each entry at and the admission each entry is judged
+//! by are handed to the scan beside the table, so the table is a value of the
+//! chain's rule alone and names no codec: two chains that state one rule are
+//! scanned alike, whatever codec their entries are of and whatever each admits.
+//! A Rust `static` is never merged with another, so a set whose chains each print
+//! their own holds the one table as many times as it has such chains.
 //!
-//! The tables are counted once per set, beside the admissions
-//! ([`crate::forge::shared_admissions`]), as the bodies a set reads twice are
-//! (docs/adr/0137). A table two chains or more of one entry codec state is
-//! printed once, in that entry codec's module, named by the digest of its value
-//! ([`SharedScan::name`]). A table that judges its entries by an admission is
-//! shared only where the admission is: it points at the admission printed in the
-//! same module. A document generated alone is a set of one, which shares nothing.
+//! The tables are counted once per set, as the bodies a set reads twice are
+//! (docs/adr/0137). A table two chains or more of the set state is printed once,
+//! in the set's module of shared bodies ([`crate::forge::shared_bodies`],
+//! docs/adr/0225, D6), which no codec's gate covers, named by the digest of its
+//! value ([`SharedScan::name`]). A document generated alone is a set of one,
+//! which shares nothing.
 
 use std::collections::BTreeMap;
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::model::BitSize;
-use crate::forge::shared_admissions::{reads_a_body_by_a_set, SetAdmissions, SharedAdmission};
 
 /// The scan table of a chain, whole, as its set compares it with another's: what
-/// the printed `ChainScanTable` is made of, and nothing of the chain's site
-/// (docs/adr/0225, D3).
+/// the printed `ChainScanTable` is made of, and nothing of the chain's site or of
+/// what it admits (docs/adr/0225, D3).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SharedScan {
     /// Whether the chain ends on the flag of its entries, and not with its frame.
@@ -43,21 +42,18 @@ pub(crate) struct SharedScan {
     carrier: u8,
     /// How many inputs an entry is handed.
     inputs: usize,
-    /// What each entry is judged by, where the chain states it.
-    admit: Option<SharedAdmission>,
 }
 
 impl SharedScan {
     /// The table of a chain that ends on its entries' flag where `flag`, holds
     /// at most `depth` entries, ends on the bits `follows` of the carrier at
-    /// `carrier`, hands each entry `inputs` inputs and judges each by `admit`.
+    /// `carrier` and hands each entry `inputs` inputs.
     pub(crate) fn new(
         flag: bool,
         depth: Option<u32>,
         follows: (u32, u32),
         carrier: u8,
         inputs: usize,
-        admit: Option<SharedAdmission>,
     ) -> Self {
         Self {
             flag,
@@ -65,21 +61,14 @@ impl SharedScan {
             follows,
             carrier,
             inputs,
-            admit,
         }
     }
 
-    /// The admission the table judges each entry by, where it judges any.
-    pub(crate) fn admission(&self) -> Option<&SharedAdmission> {
-        self.admit.as_ref()
-    }
-
     /// The table's value as one text, each part named, which its name is the
-    /// digest of. The admission is named by its own digest, which is of its
-    /// value.
+    /// digest of.
     fn canonical(&self) -> String {
         format!(
-            "end={};depth={};follows={}:{};carrier={};inputs={};admit={}",
+            "end={};depth={};follows={}:{};carrier={};inputs={}",
             if self.flag { "flag" } else { "frame" },
             self.depth
                 .map(|depth| depth.to_string())
@@ -88,10 +77,6 @@ impl SharedScan {
             self.follows.1,
             self.carrier,
             self.inputs,
-            self.admit
-                .as_ref()
-                .map(SharedAdmission::name)
-                .unwrap_or_default(),
         )
     }
 
@@ -103,15 +88,14 @@ impl SharedScan {
         crate::forge::shared_bodies::upper_digest(&self.canonical())
     }
 
-    /// The name of the `static` the table is printed as in its entry codec's
-    /// module: `CHAIN_SCAN_` and its digest.
+    /// The name of the `static` the table is printed as in the set's module of
+    /// shared bodies: `CHAIN_SCAN_` and its digest.
     pub(crate) fn name(&self) -> String {
         format!("CHAIN_SCAN_{}", self.digest())
     }
 
     /// What the template prints the table from, in the shape the macro
-    /// `chain_scan_new` reads, with the name of the admission it points at,
-    /// which its entry codec's module prints beside it.
+    /// `chain_scan_new` reads.
     pub(crate) fn context(&self) -> serde_json::Value {
         serde_json::json!({
             "name": self.name(),
@@ -123,26 +107,28 @@ impl SharedScan {
             "follows_width": self.follows.1,
             "carrier": self.carrier,
             "inputs": self.inputs,
-            "admit": self.admit.as_ref().map(SharedAdmission::name),
         })
     }
 }
 
-/// The scan tables the chains of a set state, by the name of their entry codec,
-/// each with the number of chains that state it (docs/adr/0225, D3).
+/// The scan tables the chains of a set state, each with the number of chains that
+/// state it (docs/adr/0225, D3).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetScans {
-    by_entry: BTreeMap<String, BTreeMap<SharedScan, u32>>,
+    counted: BTreeMap<SharedScan, u32>,
 }
 
 impl SetScans {
     /// The scan tables the chains of `set` state, each chain of a codec
     /// generated with its view whose entry codec is one of the set and whose
-    /// scan reads its rule as data, `admissions` being what the set shares of
-    /// the admissions they judge by: a table whose admission the set does not
-    /// share is not counted, since its admission is printed with its chain.
-    pub(crate) fn count(set: &[SetCodec<'_>], admissions: &SetAdmissions) -> Self {
-        let mut by_entry: BTreeMap<String, BTreeMap<SharedScan, u32>> = BTreeMap::new();
+    /// scan reads its rule as data. A set a codec of which bears the name of the
+    /// module of shared bodies ([`crate::forge::shared_bodies::MODULE`]) has no
+    /// room for that module beside its codecs, and shares no table.
+    pub(crate) fn count(set: &[SetCodec<'_>]) -> Self {
+        let mut counted: BTreeMap<SharedScan, u32> = BTreeMap::new();
+        if crate::forge::shared_bodies::names_the_module(set) {
+            return Self { counted };
+        }
         for parent in set.iter().filter(|member| member.views) {
             for field in &parent.codec.fields {
                 if !matches!(field.bit_size, BitSize::TlvChain { .. }) {
@@ -154,63 +140,27 @@ impl SetScans {
                 else {
                     continue;
                 };
-                let Some(scan) = crate::forge::generator::chain_shared_scan(
+                if let Some(scan) = crate::forge::generator::chain_shared_scan(
                     field,
                     &entry.codec.fields,
                     entry.codec.flag_inputs.len(),
-                    reads_a_body_by_a_set(&parent.codec.admission_sets, &field.id),
-                ) else {
-                    continue;
-                };
-                if let Some(admission) = scan.admission() {
-                    if admissions.shared(&entry.codec.name, admission).is_none() {
-                        continue;
-                    }
+                ) {
+                    *counted.entry(scan).or_default() += 1;
                 }
-                *by_entry
-                    .entry(entry.codec.name.clone())
-                    .or_default()
-                    .entry(scan)
-                    .or_default() += 1;
             }
         }
-        Self { by_entry }
+        Self { counted }
     }
 
-    /// The scan tables the entry codec `entry` holds for its set: each two
-    /// chains or more of the set state, and whose name no other table of
-    /// `entry` that is shared has (a digest two values share leaves both with
-    /// their chains).
-    pub(crate) fn shared_of(&self, entry: &str) -> Vec<&SharedScan> {
-        let Some(counted) = self.by_entry.get(entry) else {
-            return Vec::new();
-        };
-        let twice: Vec<&SharedScan> = counted
-            .iter()
-            .filter(|(_, chains)| **chains >= 2)
-            .map(|(scan, _)| scan)
-            .collect();
-        twice
-            .iter()
-            .filter(|scan| {
-                twice
-                    .iter()
-                    .filter(|other| other.digest() == scan.digest())
-                    .count()
-                    == 1
+    /// Whether the set prints `scan` once for its chains: two chains or more
+    /// of it state it, and no other table two chains or more state has its name
+    /// (a digest two values share leaves both with their chains).
+    pub(crate) fn shares(&self, scan: &SharedScan) -> bool {
+        let twice = |chains: &u32| *chains >= 2;
+        self.counted.get(scan).is_some_and(twice)
+            && !self.counted.iter().any(|(other, chains)| {
+                other != scan && twice(chains) && other.digest() == scan.digest()
             })
-            .copied()
-            .collect()
-    }
-
-    /// The name of the scan table of the entry codec `entry` a chain that
-    /// states `scan` is scanned by, where its set shares it
-    /// ([`Self::shared_of`]); `None` where the chain prints its own.
-    pub(crate) fn shared(&self, entry: &str, scan: &SharedScan) -> Option<String> {
-        self.shared_of(entry)
-            .into_iter()
-            .find(|shared| *shared == scan)
-            .map(SharedScan::name)
     }
 }
 
@@ -219,80 +169,54 @@ mod tests {
     use super::*;
 
     /// A table of a chain that ends on its entries' flag at bit 7 of the
-    /// carrier at `carrier`, judging no entry.
+    /// carrier at `carrier`.
     fn scan(carrier: u8) -> SharedScan {
-        SharedScan::new(true, None, (7, 1), carrier, 0, None)
+        SharedScan::new(true, None, (7, 1), carrier, 0)
     }
 
-    /// The tables `counted` of the entry codec `entry`.
-    fn set_of(entry: &str, counted: &[(SharedScan, u32)]) -> SetScans {
-        SetScans {
-            by_entry: BTreeMap::from([(
-                entry.to_string(),
-                counted.iter().cloned().collect::<BTreeMap<_, _>>(),
-            )]),
-        }
-    }
-
-    /// A table two chains state is shared by its name; one a single chain
-    /// states is not, nor is one of another entry codec.
+    /// A table two chains state is shared; one a single chain states is not,
+    /// nor is one no chain of the set states.
     #[test]
     fn a_scan_two_chains_state_is_shared_and_one_chain_keeps_its_own() {
         let twice = scan(0);
         let once = scan(1);
-        let set = set_of("entry", &[(twice.clone(), 2), (once.clone(), 1)]);
-        assert_eq!(set.shared_of("entry"), vec![&twice]);
-        assert_eq!(set.shared("entry", &twice), Some(twice.name()));
-        assert_eq!(set.shared("entry", &once), None);
-        assert_eq!(set.shared("other", &twice), None);
+        let set = SetScans {
+            counted: BTreeMap::from([(twice.clone(), 2), (once.clone(), 1)]),
+        };
+        assert!(set.shares(&twice));
+        assert!(!set.shares(&once));
+        assert!(!set.shares(&scan(2)));
     }
 
     /// The name is the digest of the value: equal values are one name, and a
-    /// value that differs in any part, its admission among them, is another.
+    /// value that differs in any part is another.
     #[test]
     fn the_name_of_a_scan_is_the_digest_of_its_value() {
         let one = scan(0);
         assert_eq!(one.name(), scan(0).name());
         assert!(one.name().starts_with("CHAIN_SCAN_"));
         assert_eq!(one.name().len(), "CHAIN_SCAN_".len() + 16);
-        let admission = SharedAdmission::of(
-            &crate::forge::generator::AdmissionSpans {
-                carrier: "header".to_string(),
-                id_shift: 0,
-                id_mask: 0x1f,
-                stated_shift: 0,
-                mandatory: 4,
-                known: Vec::new(),
-                reserved: None,
-                body_at: None,
-                gates_read_identity: true,
-            },
-            false,
-            |_| None,
-        );
         for other in [
-            SharedScan::new(false, None, (7, 1), 0, 0, None),
-            SharedScan::new(true, Some(4), (7, 1), 0, 0, None),
-            SharedScan::new(true, None, (6, 1), 0, 0, None),
-            SharedScan::new(true, None, (7, 1), 1, 0, None),
-            SharedScan::new(true, None, (7, 1), 0, 1, None),
-            SharedScan::new(true, None, (7, 1), 0, 0, admission),
+            SharedScan::new(false, None, (7, 1), 0, 0),
+            SharedScan::new(true, Some(4), (7, 1), 0, 0),
+            SharedScan::new(true, None, (6, 1), 0, 0),
+            SharedScan::new(true, None, (7, 1), 1, 0),
+            SharedScan::new(true, None, (7, 1), 0, 1),
         ] {
             assert_ne!(one.name(), other.name(), "{other:?}");
         }
     }
 
-    /// What the template prints a table from names the admission it points
-    /// at, and states the table as the macro reads it.
+    /// What the template prints a table from states the table as the macro
+    /// reads it.
     #[test]
     fn a_shared_scan_is_printed_from_its_value() {
-        let context = SharedScan::new(true, Some(8), (7, 1), 2, 1, None).context();
+        let context = SharedScan::new(true, Some(8), (7, 1), 2, 1).context();
         assert_eq!(context["end"], "Flag");
         assert_eq!(context["depth"], "Some(8)");
         assert_eq!(context["follows_shift"], 7);
         assert_eq!(context["follows_width"], 1);
         assert_eq!(context["carrier"], 2);
         assert_eq!(context["inputs"], 1);
-        assert!(context["admit"].is_null());
     }
 }

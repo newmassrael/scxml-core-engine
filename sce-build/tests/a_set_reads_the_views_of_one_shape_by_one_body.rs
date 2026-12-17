@@ -119,7 +119,8 @@ fn declared_types(module: &str) -> Vec<String> {
 /// The three views of one shape are read by one body, a type of the set's
 /// module of shared bodies that each calls with its own chain's site and that
 /// names none of them; the view of another shape reads by its own body, and
-/// scans its chain itself.
+/// scans its chain itself, by the one rule of the set its chain states too
+/// (docs/adr/0225, D3).
 ///
 /// Turns red where `shape_key` of `shared_view_reads.rs` keeps a codec's name
 /// or a flag's default in the key or leaves the identifier's width out, where
@@ -180,7 +181,9 @@ fn the_views_of_one_shape_are_read_by_one_body() {
     }
     let narrow = flat(set.code("codec_decl_narrow"));
     assert!(
-        !narrow.contains("shared_bodies") && narrow.contains("walk_chain_with"),
+        !narrow.contains("ShapedView")
+            && narrow.contains("walk_chain_with")
+            && narrow.contains("(cursor, &super::shared_bodies::CHAIN_SCAN_"),
         "codec_decl_narrow, of another shape, does not read by its own body:\n{narrow}"
     );
 }

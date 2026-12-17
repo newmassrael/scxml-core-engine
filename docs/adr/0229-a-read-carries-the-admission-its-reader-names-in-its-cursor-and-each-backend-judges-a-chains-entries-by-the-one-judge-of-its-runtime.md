@@ -201,8 +201,8 @@ own admission, its rules and the read of each body.
 - The value two admissions are compared and named by (`SharedAdmission`) holds each body's codec by its name, not by
   the alias a document imports it under, so two documents that read one codec under two aliases state one
   admission. An admission that reads no body by a codec has the value, the name and the place it had.
-- A scan table whose admission reads a body by a codec stays with its chain: D3 shares a table only beside the
-  admission it points at, in the entry codec's module.
+- The rule such a chain is scanned by is shared whatever the chain admits, in the same module: a scan is handed its
+  admission beside its rule (docs/adr/0225, D3, amendment of 2026-12-17).
 - A codec whose bodies are its own (`render_codec_sharing_bodies`, where an item would name something of the
   codec's module) prints such an admission itself, as it prints every other body.
 - The table of a chain's view (ADR 0180) names the shared admission in its row too, whether the view is read by it
@@ -264,7 +264,8 @@ distinct admission, are what a set holds.
 
 - A Rust admission whose identities lie below 128 and whose document reads no body by a codec, and every rules
   constant, is read-only data with no relocation (D8). One whose document reads a body by a codec keeps one reference,
-  so it stays in `.data.rel.ro` on a position-independent image, as do the scan tables that point at an admission.
+  so it stays in `.data.rel.ro` on a position-independent image. A scan's rule points at no admission (docs/adr/0225,
+  D3, amendment of 2026-12-17).
   A consumer that builds a `table::Form::Chain` by hand names `kept`.
 - The C11 and C++ lanes owe D8: a C11 `sce_forge_chain_rules_t` holds its site's two strings and its table of
   known identities by pointer, and so do the C++ rules, so a position-independent C or C++ image places every

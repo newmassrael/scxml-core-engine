@@ -251,7 +251,7 @@ fn rust_of_admitted_chain() -> String {
 }
 
 #[test]
-fn the_rust_scan_table_of_a_chain_holds_its_admission() {
+fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
     let code = rust_of_admitted_chain();
     let runtime = "::sce_forge_runtime::codec::";
     for said in [
@@ -261,18 +261,16 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
              (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x7f }}, \
              {runtime}Span::range(4, 1), );"
         ),
-        // The scan table's admission is its type, so the scan of a chain that
-        // states none calls no judgement (docs/adr/0173 decision 4).
+        // The rule states nothing of what the chain admits, which the scan is
+        // handed beside it (docs/adr/0225, D3, amendment of 2026-12-17).
         format!(
-            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN: \
-             {runtime}ChainScanTable<&'static {runtime}ChainAdmit> = \
+            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN: {runtime}ChainScanTable = \
              {runtime}ChainScanTable::new("
         ),
-        ".admitting(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT);".to_string(),
         format!(
             "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
              _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, \
-             CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook,"
+             &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook,"
         ),
     ] {
         assert!(

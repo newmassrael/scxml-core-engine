@@ -20,6 +20,8 @@
   signature names no codec of its group, and a function's name holds its digest in lower case).
 - Amended: 2026-12-17 (D2: the scan keeps and notes by the rank its admission reads, at a downstream consumer's
   request SR19).
+- Amended: 2026-12-17 (D1 and D3: a scan is handed its admission beside its rule, and a set prints each rule its
+  chains state once, in its module of shared bodies, at a downstream consumer's request SR25).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -68,7 +70,7 @@ An admission two chains or more of one entry codec state is printed once, in tha
 `pub(super) static CHAIN_ADMIT_<digest>` with its rules `CHAIN_RULES_<digest>` where it has any. The digest is
 the first 64 bits of the SHA-256 of the value's canonical text, so the name of an admission does not move when a
 chain joins or leaves the set. Every chain over an entry codec already names its module as a sibling
-(`super::<entry>`), which is where the chain's scan table and keep name the shared admission; the chain prints
+(`super::<entry>`), which is where the chain's scan and keep name the shared admission; the chain prints
 no `static` of its own. Two values of one entry whose digests agree are both left with their chains.
 
 An admission one chain states stays with that chain, as it was: moving it would save nothing. An admission that
@@ -143,6 +145,29 @@ whose admission stays with its chain stays with it too. A table one chain states
 as a type, a chain whose view the build states as a table, and every chain of a document generated alone print
 what they printed. The shared `static` is `#[allow(dead_code)]` for the reason D1 gives.
 
+Amendment of 2026-12-17, at a downstream consumer's request (SR25): the table above held the admission beside the
+rule, so two chains shared one only where they admitted alike, and a set whose chains are scanned alike and admit
+differently held the rule once per admission: about 20 tables of one image repeated the same 40 bytes. What a chain
+admits is no more part of how it is scanned than its site is. `ChainScanTable` holds the rule alone, the
+`ChainTable` and the carrier's place, and `walk_chain_with` is handed the admission as a value after it, an
+`impl Admits`: `&'static ChainAdmit`, or `AdmitsEvery` where the document states none, so the scan of such a chain
+still links no judgement. `ChainScanTable::admitting` and the type parameter the admission was are gone.
+
+The rule names no codec: its ranges are bits of a number and its carrier is a place among an entry's fields. So the
+set counts each rule over all its chains, whatever codec their entries are of and whatever each admits, and one two
+chains or more state is printed once, as `pub(super) static CHAIN_SCAN_<digest>` in the set's module of shared
+bodies (D6), which no codec's gate covers, handed up by each codec that names it as a shared admission that reads a
+body is (docs/adr/0229, D9). The entry codec's module, where this decision printed the table, would have held the
+rule once per entry codec. Every form of a chain names it: the view's printed scan, the one body of the views read
+alike (D4), and the row of each table of the codec, the owned value's, the view's and the parts', which printed
+`LAYOUT_<CHAIN>_SCAN` each. A chain alone in its rule, a set one of whose codecs bears the module's name, and a
+document generated alone print the rule with the chain, as before. A codec's shape (D4) asks of each chain that its
+set share its rule and share its admission or state none, each apart, so views whose chains read a body by a codec
+may now be read by one body too.
+
+No answer of a scan moves: the same rule ends the chain at the same entry, and the same admission judges each. A
+scan takes one argument more, a constant address its caller passes.
+
 ### D4. The views of a set read alike are read by one body
 
 Amendment of 2026-12-13, at the same consumer's request: a set of message bodies of one wire form (a header, a
@@ -155,7 +180,8 @@ a frame alike. The shape is counted with the set (`SetViewReads`, beside D1 and 
 view whose read names its own codec only by its chains' sites is keyed by that model and those imports, each
 import by the codec it names, and the codecs of one key are a group. A codec is keyed only where its read names
 nothing of its own beyond its sites: no variant, grammar, CBOR map, content line, admission set, repeat or
-enumerated field, and each chain scanned by a table its set shares (D3), whose admission is shared with it (D1).
+enumerated field, and each chain scanned by a rule its set shares (D3) and judged by an admission its set shares
+(D1), or by none.
 
 At its generation each codec of a group reads, of the set, which codecs of its group its build prints alike: none
 hot (docs/adr/0140), a table (docs/adr/0180) or inlined at every site (docs/adr/0136), each printed in the crate of
@@ -260,8 +286,9 @@ codec of the group imports. A consumer declares the module under no codec's feat
 codecs those bodies read wherever it compiles the module; a codec it gates is never one of them unless every codec
 of a group is gated with it. A set one of whose codecs bears the module's name shares no body (`names_the_module`).
 
-The shared admissions and scan tables (D1, D3) stay in the entry codec's module: every chain that names one imports
-that module already, so no gate of a codec that names them separates them from it.
+The shared admissions that read no body (D1) stay in the entry codec's module: every chain that names one imports
+that module already, so no gate of a codec that names them separates them from it. A shared rule (D3, amendment of
+2026-12-17) is an item of the shared module, since the chains that state it may read entries of different codecs.
 
 Only the Rust lane prints a body a set shares: the Go, Kotlin, Swift, C, C++ and Python codecs print each body in
 the codec's own unit, and no item of theirs is named by a digest. Their units are not gated module by module by a
@@ -300,8 +327,10 @@ build feature either, so nothing there takes this rule.
   reads a body by a codec its document names is never shared.
 - `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs`: a set of two chains of one admission
   and one of another prints one admission in the entry's module, which both chains' scans and keep name, and the
-  one scan table both state, pointing at it, which each scans by at its own site (D3), and the third prints its
-  own; no chain of the set declares a judge, the one that keeps nothing keeping its first entry by
+  one rule all three state in its module of shared bodies, which each scans by, handed its admission and its own
+  site (D3), and the third prints its own admission; chains over two entry codecs name one rule, and each compiles
+  beside the shared module without the other; the tables of a codec name the shared rule and state none; no chain
+  of the set declares a judge, the one that keeps nothing keeping its first entry by
   `KeepFirst`; a set where one chain states it and a document generated alone share nothing; the set
   compiles with `rustc` and its chains are judged by the shared admission as each would be by its own.
 - `sce-build/tests/a_chain_states_which_entries_it_admits.rs` and
@@ -324,8 +353,9 @@ build feature either, so nothing there takes this rule.
   generated alone by its own `write_envelope`; the set compiles with `rustc` and each envelope writes again the
   frame it read.
 - `sce-build/src/forge/shared_scans.rs`, `tests`: a scan table two chains state is shared and one a single chain
-  states is not; the name is the digest of the value, and each part of the value, its admission among them, moves
-  it.
+  states is not; the name is the digest of the value, and each part of the value moves it.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests`: one table of a rule scans two chains that admit differently,
+  each by the admission its scan is handed.
 - `backends/rust/forge-conformance`'s `forge_chain_admission` and `forge_chain_admission_sets` read the views
   that keep, with and without the `gated-known` feature.
 - `sce-build/src/forge/shared_bodies.rs`, `tests` (D6): a function's name takes the digest in lower case and a
@@ -346,8 +376,8 @@ build feature either, so nothing there takes this rule.
   slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
   the site neither judges by a law nor notes a kind, and holds `KeepFirst` where it does.
 - Every generated Rust codec with a chain its view scans or its table states moves: its scan table names no site,
-  and its scan or its row names it. A set whose chains of one entry codec state one table prints it once in the
-  entry's module, and each such chain prints none.
+  and its scan or its row names it. A set whose chains state one rule prints it once in its module of shared bodies,
+  and each such chain and each table of its codec prints none.
 - A generated tree whose set holds two codecs or more of one shape moves: the first prints the one body and each
   calls it. No golden of the tree holds such a set.
 - A generated tree whose set holds two envelopes or more of one head shape moves: the first prints the one head and

@@ -1694,11 +1694,14 @@ impl ChainNotes<'_> {
 pub(super) enum ScanBy<'a> {
     /// As data: the `static` of the chain's scan table ([`ChainScanPlan`]), read
     /// by the runtime's `walk_chain_with`, one function for every chain of one
-    /// entry walk, hook and admission, and the site its entries are shown to a
-    /// hook at, which the scan is handed beside its table (docs/adr/0225).
+    /// entry walk, hook and admission, and what the chain admits and the site its
+    /// entries are shown to a hook at, which the scan is handed beside its table
+    /// (docs/adr/0225).
     Table {
         /// The path of the scan table.
         scan: &'a str,
+        /// The expression of what each entry is judged by ([`scan_admission`]).
+        admit: &'a str,
         /// The expression of the site the scan is handed: the chain's public
         /// constant ([`chain_site_name`]).
         site: &'a str,
@@ -1708,6 +1711,16 @@ pub(super) enum ScanBy<'a> {
     /// ([`chain_scan_rule_item`]), at which the runtime's `walk_chain` is
     /// instantiated.
     Rule(&'a str),
+}
+
+/// The expression a chain's scan by its table is handed as what the chain
+/// admits: the admission whose `static` is at `path`, or the runtime's admission
+/// of every entry where the chain states none (docs/adr/0173 decision 5).
+pub(super) fn scan_admission(path: Option<&str>) -> String {
+    match path {
+        Some(path) => format!("&{path}"),
+        None => format!("{RUNTIME_CODEC}::AdmitsEvery"),
+    }
 }
 
 /// Why the scan of a view's chain reads its rule as a type and not as data
@@ -1934,31 +1947,16 @@ impl ChainScanPlan {
     }
 
     /// The table this scan reads as its set compares it with another's
-    /// (docs/adr/0225, D3), a set of its chain's document reading a body of
-    /// it where `set_reads`; `None` where its admission reads a body by a
-    /// codec the document names. A shared table is printed in its entry
-    /// codec's module beside the admission it points at, and such an admission
-    /// is printed in the set's module of shared bodies, where the table could
-    /// not point at it in every build (docs/adr/0229, D9), so its chains each
-    /// print their own table: the admission is no admission of a shared table,
-    /// whose alias names no codec here.
-    pub(super) fn shared(&self, set_reads: bool) -> Option<crate::forge::shared_scans::SharedScan> {
-        let admit = match &self.admit {
-            Some(spans) => Some(crate::forge::shared_admissions::SharedAdmission::of(
-                spans,
-                set_reads,
-                |_| None,
-            )?),
-            None => None,
-        };
-        Some(crate::forge::shared_scans::SharedScan::new(
+    /// (docs/adr/0225, D3): the chain's rule and nothing it admits, which the
+    /// scan is handed beside it.
+    pub(super) fn shared(&self) -> crate::forge::shared_scans::SharedScan {
+        crate::forge::shared_scans::SharedScan::new(
             self.flag,
             self.depth,
             self.follows,
             self.carrier,
             self.inputs,
-            admit,
-        ))
+        )
     }
 
     /// This scan as the eager read of an owned value makes it: one that judges
@@ -2334,8 +2332,8 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let headed = list.headed();
     let (noted, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
     let call = match *by {
-        ScanBy::Table { scan: table, site } => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {keep}, {judge})",
+        ScanBy::Table { scan: table, admit, site } => format!(
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {admit}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {keep}, {judge})",
             args = list.start_args(),
             keep = notes.keep(),
         ),

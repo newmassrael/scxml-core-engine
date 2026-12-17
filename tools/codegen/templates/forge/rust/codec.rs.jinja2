@@ -121,20 +121,6 @@ const _: () = assert!(
    the build names is no error. #}
 {{ layout_table.shared_admission(a) }}
 {% endfor %}
-{% for s in shared_scans %}
-
-{# docs/adr/0225, D3: a scan table two chains or more of the set state alike
-   over this codec as their entry, printed once, named by the digest of its
-   value, and pointing at the admission printed above where it judges by one;
-   each such chain's scan names it here beside its own site. #}
-/// How the chains of the set over this codec that state it alike are scanned
-/// (docs/adr/0173, docs/adr/0225 D3): where they end, their depth and the bits
-/// of the entry's carrier that end them, as data the runtime's one scan reads,
-/// handed beside the site of each chain.
-#[allow(dead_code)]
-pub(super) static {{ s.name }}: ::sce_forge_runtime::codec::ChainScanTable{% if s.admit %}<&'static ::sce_forge_runtime::codec::ChainAdmit>{% endif %} = {{ layout_table.chain_scan_new(s) }}{% if s.admit %}
-.admitting(&{{ s.admit }}){% endif %};
-{% endfor %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -1080,20 +1066,14 @@ static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ layout_table.cha
 
 {% endif %}
 {% if s.shared %}
-// The chain `{{ s.field }}` is scanned by the table other chains of its set state
-// alike, printed once in its entry codec's module (docs/adr/0225, D3).
+// The chain `{{ s.field }}` is scanned by the rule other chains of its set state
+// alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
 {% else %}
-{% if s.admit and s.admit.shared %}
-/// What the chain `{{ s.field }}` admits is the admission other chains of its set
-/// state alike, printed once in its entry codec's module (docs/adr/0225, D1).
-///
-{% endif %}
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
 /// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, handed beside the site its entries are shown to a
-/// hook at.
-static {{ s.name }}: {{ runtime_codec }}::ChainScanTable{% if s.admit %}<&'static {{ runtime_codec }}::ChainAdmit>{% endif %} = {{ layout_table.chain_scan_new(s) }}{% if s.admit %}
-.admitting(&{{ s.admit.name }}){% endif %};
+/// runtime's one scan reads, handed beside what the chain admits and the site
+/// its entries are shown to a hook at.
+static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ layout_table.chain_scan_new(s) }};
 {% endif %}
 {% endif %}
 {% endfor %}

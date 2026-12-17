@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::model::{BitSize, CodecModel, ForgeImport, SceType};
-use crate::forge::shared_admissions::reads_a_body_by_a_set;
+use crate::forge::shared_admissions::SetAdmissions;
 use crate::forge::shared_scans::SetScans;
 
 /// The key of the shape of `codec`, whose imports are `imports` and whose
@@ -128,12 +128,17 @@ pub(crate) struct SetViewReads {
 impl SetViewReads {
     /// The groups of `set`: each codec generated with its view whose shape has
     /// a key ([`shape_key`]) and each of whose chains is scanned by a table
-    /// its set shares (`scans`, docs/adr/0225 D3), so its read names no table
-    /// of its own; a key two codecs or more have is a group. A set a codec of
+    /// its set shares (`scans`, docs/adr/0225 D3) and judged by an admission
+    /// its set shares (`admissions`, D1) or by none, so its read names no table
+    /// and no admission of its own; a key two codecs or more have is a group. A set a codec of
     /// which bears the name of the module of shared bodies
     /// ([`crate::forge::shared_bodies::MODULE`]) has no room for that module
     /// beside its codecs, and shares no read.
-    pub(crate) fn count(set: &[SetCodec<'_>], scans: &SetScans) -> Self {
+    pub(crate) fn count(
+        set: &[SetCodec<'_>],
+        scans: &SetScans,
+        admissions: &SetAdmissions,
+    ) -> Self {
         if crate::forge::shared_bodies::names_the_module(set) {
             return Self::default();
         }
@@ -153,9 +158,9 @@ impl SetViewReads {
                     field,
                     &entry.codec.fields,
                     entry.codec.flag_inputs.len(),
-                    reads_a_body_by_a_set(&member.codec.admission_sets, &field.id),
                 )
-                .is_some_and(|scan| scans.shared(&entry.codec.name, &scan).is_some())
+                .is_some_and(|scan| scans.shares(&scan))
+                    && admissions.shares_the_chain_s(member, field, entry.codec)
             });
             if !chains_shared {
                 continue;
@@ -244,13 +249,15 @@ mod tests {
         let reads = SetViewReads::count(
             &[member(&one, &none), member(&two, &none)],
             &SetScans::default(),
+            &SetAdmissions::default(),
         );
         assert_eq!(reads.group("decl_one").map(BTreeSet::len), Some(2));
         let named = codec("shared_bodies", 0x04, 64);
         assert_eq!(
             SetViewReads::count(
                 &[member(&one, &none), member(&named, &none)],
-                &SetScans::default()
+                &SetScans::default(),
+                &SetAdmissions::default()
             ),
             SetViewReads::default()
         );

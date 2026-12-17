@@ -3,17 +3,19 @@
 
 //! docs/adr/0225, D1 and D3: an admission two chains or more of a generated set
 //! state alike over one entry codec is printed once, in the entry codec's
-//! module, named by the digest of its value, and so is the scan table those
-//! chains state alike, which points at it; each such chain's scan names the
-//! table there beside its own site, and its keep names the admission. A chain
-//! whose admission no other chain of its set states, and every chain of a
+//! module, named by the digest of its value; and the rule two chains or more of
+//! the set are scanned by is printed once, in the set's module of shared bodies,
+//! whatever codec their entries are of and whatever each admits (amendment of
+//! 2026-12-17). Each such chain's scan names the rule there beside the admission
+//! it states and its own site, and its keep names the admission. A chain whose
+//! admission or rule no other chain of its set states, and every chain of a
 //! document generated alone, prints its own.
 //!
 //! The set is written to a scratch folder: the entry codec of the tree's
 //! fixtures (`codec_chain_admit_entry`) and chains over it, two of which state
 //! one admission, one keeping entries and one not, and one of which states
 //! another. Its sites are counted as a build counts them
-//! ([`BodyReadSites::of_documents`]), and each document is generated with its
+//! ([`shared_set::generated`]), and each document is generated with its
 //! view and the set's count, as `generate --with-imports --views` generates it.
 //! The set is then compiled with `rustc` and read, so the admission printed in
 //! one module judges the chains of the others.
@@ -29,9 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::shared_set;
-use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
-use sce_build::generator::Language;
-use sce_build::{DocumentLabel, ForgeCompileOptions};
+use sce_build::forge::body_reads::{ColdCodecs, InlineDecode};
+use sce_build::ForgeCompileOptions;
 
 /// The tree's fixtures, where the entry codec is.
 fn resources() -> PathBuf {
@@ -107,60 +108,16 @@ fn documents(chains: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The Rust of each document of `set`, by its codec's name, each generated
-/// with its view, the set written to `dir` and its sites counted as one set
-/// where `as_a_set`, and as a document generated alone where not.
-fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> Vec<(String, String)> {
-    let paths: Vec<String> = set
-        .iter()
-        .map(|(name, text)| {
-            let path = dir.join(format!("{name}.scxml"));
-            std::fs::write(&path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
-            path.display().to_string()
-        })
-        .collect();
-    let body_reads = if as_a_set {
-        BodyReadSites::of_documents(&paths, &[], |_| true)
-    } else {
-        BodyReadSites::default()
-    };
-    let options = ForgeCompileOptions {
-        views: true,
-        body_reads,
-        ..ForgeCompileOptions::default()
-    };
-    set.iter()
-        .map(|(name, text)| {
-            let output = sce_build::compile_forge_with_imports(
-                text,
-                DocumentLabel::symmetric(name),
-                Language::Rust,
-                dir,
-                &options,
-            )
-            .unwrap_or_else(|e| panic!("{name} generates for Rust: {e:?}"));
-            let code: String = output
-                .files
-                .iter()
-                .filter(|(file, _)| file.ends_with(".rs"))
-                .map(|(_, code)| code.as_str())
-                .collect();
-            (name.clone(), code)
-        })
-        .collect()
+/// The Rust of each document of `set` and the module of the set's shared
+/// bodies ([`shared_set::generated`]).
+fn generated(dir: &Path, set: &[(String, String)], as_a_set: bool) -> shared_set::GeneratedSet {
+    shared_set::generated(dir, set, as_a_set)
 }
 
-/// The code of the document named `name` of `codes`, its whitespace read as
-/// one space.
-fn flat(codes: &[(String, String)], name: &str) -> String {
-    codes
-        .iter()
-        .find(|(document, _)| document == name)
-        .unwrap_or_else(|| panic!("the set holds {name}"))
-        .1
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+/// The code of the document named `name` of `set`, its whitespace read as one
+/// space.
+fn flat(set: &shared_set::GeneratedSet, name: &str) -> String {
+    shared_set::flat(set.code(name))
 }
 
 /// The names of the admissions the entry codec's module `entry` prints.
@@ -181,17 +138,19 @@ fn shared_of(entry: &str, prefix: &str) -> Vec<String> {
 }
 
 /// A set whose two chains state one admission prints it once, in the entry
-/// codec's module, with the one scan table both state, which points at it; each
-/// of the two scans by that table, handed its own site, and keeps by the
-/// admission; the chain that states another prints its own admission and
-/// table, and no chain declares a judge of its own (docs/adr/0225, D2 and D3).
+/// codec's module, and the one rule all three chains state once, in its module
+/// of shared bodies; each chain scans by that rule, handed the admission it
+/// states and its own site, and keeps by the admission; the chain that states
+/// another admission prints its own and names the same rule, and no chain
+/// declares a judge of its own (docs/adr/0225, D2 and D3).
 ///
 /// Turns red where `SetAdmissions::count` of `shared_admissions.rs` or
 /// `SetScans::count` of `shared_scans.rs` counts a chain under another entry
 /// or not at all, where `SharedAdmission::of` or `ChainScanPlan::shared` takes
 /// a part of the chain's site (its kept fields, its name) into the value, where
+/// `ChainScanPlan::shared` takes what the chain admits into the rule, where
 /// `codec.rs.jinja2` prints a shared chain's own `static`, where
-/// `tlv_chain_decode_stmt` hands the shared table another site, or where
+/// `tlv_chain_decode_stmt` hands the shared rule another admission or site, or where
 /// `ChainNotes::judge` of `rust_view.rs` declares `Noted` for a chain that
 /// keeps nothing but its first entry.
 #[test]
@@ -206,16 +165,30 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         "the entry codec prints one admission for its set:\n{entry}"
     );
     let shared = format!("super::{ENTRY}::{}", names[0]);
-    let scans = shared_of(&entry, "CHAIN_SCAN_");
+    let module = shared_set::flat(&codes.shared);
+    let scans = shared_of(&module, "CHAIN_SCAN_");
     assert_eq!(
         scans.len(),
         1,
-        "the entry codec prints one scan table for its set:\n{entry}"
+        "the module of shared bodies prints one rule for the set:\n{module}"
     );
-    assert!(
-        entry.contains(&format!(".admitting(&{});", names[0])),
-        "the shared scan table does not point at the shared admission:\n{entry}"
+    assert_eq!(
+        module.matches("ChainScanTable::new(").count(),
+        1,
+        "the rule of the set is printed once:\n{module}"
     );
+    for name in [
+        ENTRY,
+        "codec_twin_keeping",
+        "codec_twin_bare",
+        "codec_other",
+    ] {
+        let code = flat(&codes, name);
+        assert!(
+            !code.contains("ChainScanTable::new("),
+            "{name} prints a rule its set shares:\n{code}"
+        );
+    }
     for (twin, own) in [
         ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS"),
         ("codec_twin_bare", "CODEC_TWIN_BARE_EXTENSIONS"),
@@ -223,10 +196,10 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         let code = flat(&codes, twin);
         assert!(
             code.contains(&format!(
-                "(cursor, &super::{ENTRY}::{}, {own}_SITE, _hook,",
+                "(cursor, &super::shared_bodies::{}, &{shared}, {own}_SITE, _hook,",
                 scans[0]
             )),
-            "{twin} does not scan by the table its set shares, at its own site:\n{code}"
+            "{twin} does not scan by the rule and the admission its set shares, at its own site:\n{code}"
         );
         assert!(
             !code.contains(&format!("static {own}_ADMIT"))
@@ -250,13 +223,13 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     assert!(
         other.contains(
             "static CODEC_OTHER_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
-        ) && other.contains(".admitting(&CODEC_OTHER_EXTENSIONS_ADMIT);")
-            && other.contains(
-                "(cursor, &CODEC_OTHER_EXTENSIONS_SCAN, CODEC_OTHER_EXTENSIONS_SITE, _hook,"
-            )
-            && !other.contains("CHAIN_ADMIT_")
-            && !other.contains("CHAIN_SCAN_"),
-        "codec_other, whose admission no other chain states, does not print its own:\n{other}"
+        ) && other.contains(&format!(
+            "(cursor, &super::shared_bodies::{}, &CODEC_OTHER_EXTENSIONS_ADMIT, \
+             CODEC_OTHER_EXTENSIONS_SITE, _hook,",
+            scans[0]
+        )) && !other.contains("CHAIN_ADMIT_"),
+        "codec_other, whose admission no other chain states, does not judge by its own and \
+         scan by the rule its set shares:\n{other}"
     );
     // A chain that keeps entries keeps them by its scan, by the shared
     // admission's ranks; each chain keeps its first entry by the runtime's keep
@@ -302,9 +275,10 @@ fn an_admission_one_chain_states_is_printed_with_its_chain() {
     let alone = tempfile::tempdir().expect("a scratch folder");
     let codes = generated(alone.path(), &documents(&CHAINS), false);
     assert_eq!(shared_names(&flat(&codes, ENTRY)), Vec::<String>::new());
-    assert_eq!(
-        shared_of(&flat(&codes, ENTRY), "CHAIN_SCAN_"),
-        Vec::<String>::new()
+    assert!(
+        codes.shared.is_empty(),
+        "a document generated alone shares an item:\n{}",
+        codes.shared
     );
     for (twin, admit) in [
         ("codec_twin_keeping", "CODEC_TWIN_KEEPING_EXTENSIONS_ADMIT"),
@@ -388,10 +362,7 @@ fn the_chains_that_share_an_admission_are_judged_by_it() {
     }
     let dir = tempfile::tempdir().expect("a scratch folder");
     let codes = generated(dir.path(), &documents(&CHAINS), true);
-    let modules: Vec<(&str, &str)> = codes
-        .iter()
-        .map(|(name, code)| (name.as_str(), code.as_str()))
-        .collect();
+    let modules: Vec<(&str, &str)> = codes.modules();
     // The kind byte, an entry of 0x1 with Z set, an entry of 0x2, the trailer;
     // and the same frame with a second entry of 0x2 in place of the first.
     let printed = probe(
@@ -491,6 +462,12 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         1,
         "the module of shared bodies prints one admission for the set:\n{module}"
     );
+    let rules = shared_of(&module, "CHAIN_SCAN_");
+    assert_eq!(
+        rules.len(),
+        1,
+        "the module of shared bodies prints the one rule of the two chains:\n{module}"
+    );
     let shared = &names[0];
     let read = "::sce_forge_runtime::codec::read_body::<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk>";
     assert!(
@@ -518,7 +495,11 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         let code = shared_set::flat(set.code(name));
         let own = name.to_ascii_uppercase();
         assert!(
-            code.contains(&format!(".admitting(&super::shared_bodies::{shared});")),
+            code.contains(&format!(
+                "(cursor, &super::shared_bodies::{}, &super::shared_bodies::{shared}, \
+                 {own}_EXTENSIONS_SITE, _hook,",
+                rules[0]
+            )),
             "{name} does not judge by the admission its set shares:\n{code}"
         );
         assert!(
@@ -608,16 +589,18 @@ fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
     })
 }
 
-/// The layout of a view whose chain shares an admission that reads a body is
-/// judged by that one admission, whether the view is printed beside its
+/// The layout of a view whose chain shares its rule and an admission that reads
+/// a body scans by that one rule and is judged by that one admission, whether the view is printed beside its
 /// layout or read by it: its row names the admission in the set's module of
-/// shared bodies, and the view's table states no admission, rules or read of
+/// shared bodies, and no table of the codec states a rule, an admission, rules or read of
 /// a body of its own, so it names no read its module does not print
 /// (docs/adr/0229, D9). The set compiles, and each chain admits, keeps and
 /// refuses by it.
 ///
 /// Turns red where `lower_view` of `rust_table.rs` names the table's own
 /// `LAYOUT_<CHAIN>_ADMIT` for a chain whose set shares its admission, where
+/// `lower`, `lower_parts` or `lower_view` names a `LAYOUT_<CHAIN>_SCAN` for one
+/// whose set shares its rule, where
 /// `forge_rust_table.jinja2` prints that admission's rules, which name the
 /// chain's own reads, or where the generator hands the table no admission the
 /// view names.
@@ -636,8 +619,11 @@ fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
         let shared = &names[0];
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));
+            let rules = shared_of(&module, "CHAIN_SCAN_");
+            assert_eq!(rules.len(), 1, "hot {hot}: one rule of the set:\n{module}");
             for said in [
                 "::sce_forge_runtime::table::TableType for ".to_string(),
+                format!("Form::Chain {{ scan: &super::shared_bodies::{}, site: ", rules[0]),
                 format!("admit: Some(&super::shared_bodies::{shared}), kept: Self::LAYOUT_EXTENSIONS_KEPT,"),
             ] {
                 assert!(
@@ -648,6 +634,7 @@ fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
             for unsaid in [
                 "LAYOUT_EXTENSIONS_ADMIT",
                 "LAYOUT_EXTENSIONS_RULES",
+                "LAYOUT_EXTENSIONS_SCAN",
                 "_extensions_body_0x1",
             ] {
                 assert!(
@@ -697,4 +684,78 @@ fn main() {
             "hot {hot}"
         );
     }
+}
+
+/// Chains over two entry codecs that state one rule name one `static` of it: a
+/// rule is bits of a number and a place among an entry's fields, and no part of
+/// it is the codec whose fields they are (docs/adr/0225, D3, amendment of
+/// 2026-12-17). The set compiles with one of the chains left out of it, since
+/// the module the rule is printed in is no codec's, and each chain reads its
+/// frame by it.
+///
+/// Turns red where `SetScans::count` of `shared_scans.rs` counts a rule under
+/// the entry codec of its chain, or where `rust_chain_scans` of `generator.rs`
+/// prints it in a codec's module.
+#[test]
+fn chains_over_two_entry_codecs_name_one_rule() {
+    const TWIN_ENTRY: &str = "codec_chain_admit_entry_twin";
+    let mut set = documents(&[CHAINS[0]]);
+    let twin_entry = set[0].1.replace(
+        &format!("name=\"{ENTRY}\""),
+        &format!("name=\"{TWIN_ENTRY}\""),
+    );
+    assert_ne!(twin_entry, set[0].1, "the entry's twin is named for itself");
+    set.push((TWIN_ENTRY.to_string(), twin_entry));
+    set.push((
+        "codec_over_twin".to_string(),
+        chain_codec("codec_over_twin", CHAINS[2].1).replace(ENTRY, TWIN_ENTRY),
+    ));
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let codes = generated(dir.path(), &set, true);
+    let module = shared_set::flat(&codes.shared);
+    let scans = shared_of(&module, "CHAIN_SCAN_");
+    assert_eq!(scans.len(), 1, "one rule of the two chains:\n{module}");
+    for name in ["codec_twin_keeping", "codec_over_twin"] {
+        let code = flat(&codes, name);
+        let own = name.to_ascii_uppercase();
+        assert!(
+            code.contains(&format!(
+                "(cursor, &super::shared_bodies::{}, &{own}_EXTENSIONS_ADMIT, \
+                 {own}_EXTENSIONS_SITE, _hook,",
+                scans[0]
+            )),
+            "{name} does not scan by the one rule:\n{code}"
+        );
+    }
+    if !shared_set::rustc_present() {
+        return;
+    }
+    for (alone, entry) in [
+        ("codec_twin_keeping", ENTRY),
+        ("codec_over_twin", TWIN_ENTRY),
+    ] {
+        if let Err(refusal) =
+            shared_set::compile_alone(&dir.path().join(alone), &codes, &[entry, alone])
+        {
+            panic!("{alone} does not compile beside the shared rule alone:\n{refusal}");
+        }
+    }
+    let printed = probe(
+        &dir.path().join("build"),
+        &codes.modules(),
+        r#"
+fn main() {
+    let read = [0x00u8, 0x81, 0xAA, 0x02, 0xBB, 0x07];
+    let repeated = [0x00u8, 0x82, 0x01, 0x02, 0x02, 0x07];
+    for frame in [&read, &repeated] {
+        println!(
+            "{} {}",
+            verdict(codec_twin_keeping::CodecTwinKeepingView::decode(&mut SceCursor::new(frame))),
+            verdict(codec_over_twin::CodecOverTwinView::decode(&mut SceCursor::new(frame)))
+        );
+    }
+}
+"#,
+    );
+    assert_eq!(printed, ["ok ok", "ChainEntryRefused ok"]);
 }

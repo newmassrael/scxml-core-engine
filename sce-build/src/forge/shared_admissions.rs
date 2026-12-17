@@ -5,7 +5,7 @@
 //! (docs/adr/0225, D1).
 //!
 //! A chain that states which entries it admits is judged by a `ChainAdmit` its
-//! view's scan table points at (docs/adr/0173 decision 5). The admission is a
+//! view's scan is handed beside its rule (docs/adr/0173 decision 5). The admission is a
 //! value: the identities the chain knows, each with its repeat rule and the
 //! feature it is known under, the bits of the entry's carrier an identity is,
 //! the flag that marks an entry mandatory, the value of the carrier it
@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 
 use crate::forge::body_reads::SetCodec;
 use crate::forge::generator::AdmissionSpans;
-use crate::forge::model::{AdmissionSetDecl, BitSize};
+use crate::forge::model::{AdmissionSetDecl, BitSize, CodecField, CodecModel};
 
 /// One identity a shared admission knows: the identity whole, whether a second
 /// entry of it refuses the frame, and the build feature it is known under.
@@ -278,31 +278,16 @@ impl SetAdmissions {
         let mut by_entry: BTreeMap<String, BTreeMap<SharedAdmission, u32>> = BTreeMap::new();
         for parent in set.iter().filter(|member| member.views) {
             for field in &parent.codec.fields {
-                let BitSize::TlvChain {
-                    admission: Some(admission),
-                    entry_id: Some(identifier),
-                    ..
-                } = &field.bit_size
-                else {
+                if !states_an_admission(field) {
                     continue;
-                };
+                }
                 let Some(entry) = crate::forge::codec_totality::child_alias(field)
                     .and_then(|alias| parent.imports.get(alias))
                     .and_then(|name| set.iter().find(|member| &member.codec.name == name))
                 else {
                     continue;
                 };
-                let Ok(spans) = crate::forge::generator::resolve_chain_admission(
-                    identifier,
-                    admission,
-                    &entry.codec.fields,
-                ) else {
-                    continue;
-                };
-                let set_reads = reads_a_body_by_a_set(&parent.codec.admission_sets, &field.id);
-                if let Some(shared) = SharedAdmission::of(&spans, set_reads, |alias| {
-                    parent.imports.get(alias).cloned()
-                }) {
+                if let Some(shared) = admission_of(parent, field, entry.codec) {
                     *by_entry
                         .entry(entry.codec.name.clone())
                         .or_default()
@@ -349,6 +334,58 @@ impl SetAdmissions {
             .find(|shared| *shared == admission)
             .map(SharedAdmission::name)
     }
+
+    /// Whether the chain `chain` of `parent`, over the entry codec `entry`,
+    /// states no admission or one its set shares ([`Self::shared`]): a read of
+    /// the chain then names no admission of its own codec's module.
+    pub(crate) fn shares_the_chain_s(
+        &self,
+        parent: &SetCodec<'_>,
+        chain: &CodecField,
+        entry: &CodecModel,
+    ) -> bool {
+        !states_an_admission(chain)
+            || admission_of(parent, chain, entry)
+                .is_some_and(|admission| self.shared(&entry.name, &admission).is_some())
+    }
+}
+
+/// Whether the chain `chain` states which entries it admits
+/// (docs/adr/0173 decision 5).
+fn states_an_admission(chain: &CodecField) -> bool {
+    matches!(
+        &chain.bit_size,
+        BitSize::TlvChain {
+            admission: Some(_),
+            ..
+        }
+    )
+}
+
+/// The admission the chain `chain` of `parent`, over the entry codec `entry`,
+/// states; `None` where it states none, or one its entry codec or an import of
+/// `parent` does not resolve, which its own generation refuses by name.
+fn admission_of(
+    parent: &SetCodec<'_>,
+    chain: &CodecField,
+    entry: &CodecModel,
+) -> Option<SharedAdmission> {
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        entry_id: Some(identifier),
+        ..
+    } = &chain.bit_size
+    else {
+        return None;
+    };
+    let spans =
+        crate::forge::generator::resolve_chain_admission(identifier, admission, &entry.fields)
+            .ok()?;
+    SharedAdmission::of(
+        &spans,
+        reads_a_body_by_a_set(&parent.codec.admission_sets, &chain.id),
+        |alias| parent.imports.get(alias).cloned(),
+    )
 }
 
 /// Whether one of the admission sets `sets` a codec names reads a body of its
