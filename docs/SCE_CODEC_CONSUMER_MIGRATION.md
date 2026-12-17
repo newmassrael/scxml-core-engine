@@ -8492,3 +8492,15 @@ it, change.
   answers. Such a document's `<MACHINE>_FORM` is now `Compiled`, and `<Machine>Machine` the machine printed as its own
   body where it was `Engine<P>`. A host that needs a call only `Engine` has names `Engine<{Machine}Policy>`.
 - **The C11 backend** keeps its scheduler, and a document that asks `In()` on its tables, as before.
+## A regular expression a run-time value carries is refused by two new codes (ADR 0149, D3)
+
+Landing: the commits that add this section. A value of `regexp[N]`, a regular expression supplied at run time, is a
+text of at most N bytes that is an I-Regexp (RFC 9485) whose automaton has at most the build's `regexp_nfa_states`
+states; every runtime's reader holds a delivered one to both where it reads it.
+
+- **Two new refusal codes, `invalidRegexp` (22) and `regexpTooLarge` (23).** `sce:std/lift/refusal_code.scxml`
+  declares them in its fourth revision. A host that matches the refusal code exhaustively, in Rust (`RefusalCode`),
+  C++ (`RefusalCode`), Kotlin, Swift, Go, Python or C, adds their arms; 15, 16, 18, 20 and 21 are no code's. A
+  refusal of `regexpTooLarge` names the states its type holds as its bound; one of `invalidRegexp` names none.
+- **Rust: `PayloadValue::regexp` is behind the feature `regexp` of `sce-rust-runtime`**, which turns on the
+  forge runtime's `regexp` and so asks for Rust 1.87. A consumer that reads no `regexp[N]` names nothing new.

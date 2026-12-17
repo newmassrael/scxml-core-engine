@@ -106,6 +106,18 @@ object EventPayload {
          * is no code's.
          */
         NOT_IN_LANGUAGE(19, "notInLanguage"),
+
+        /**
+         * A text where a regular expression stands that is no I-Regexp (RFC 9485;
+         * docs/adr/0149, D3). The numbers 20 and 21 are no code's.
+         */
+        INVALID_REGEXP(22, "invalidRegexp"),
+
+        /**
+         * A regular expression whose automaton has more states than its type holds, the
+         * build's `regexp_nfa_states` (docs/adr/0149, D3).
+         */
+        REGEXP_TOO_LARGE(23, "regexpTooLarge"),
         ;
 
         companion object {
@@ -362,6 +374,25 @@ object EventPayload {
             val size = text.encodeToByteArray().size
             if (size > bound) {
                 throw pastBytes(size, bound)
+            }
+            return text
+        }
+
+        /**
+         * A regular expression supplied at run time (docs/adr/0149, D3): a text of at most
+         * [bound] UTF-8 bytes, as [string] reads one, that is an I-Regexp (RFC 9485) whose
+         * automaton has at most [states] states, the build's `regexp_nfa_states`.
+         */
+        fun regexp(bound: Int, states: Int): String {
+            val text = string(bound)
+            val why = IRegexp.why(IRegexp.check(text), states)
+            if (why != null) {
+                val (sentence, pastStates) = why
+                throw if (pastStates) {
+                    refuse(RefusalCode.REGEXP_TOO_LARGE, sentence, states)
+                } else {
+                    refuse(RefusalCode.INVALID_REGEXP, sentence)
+                }
             }
             return text
         }
@@ -907,6 +938,18 @@ object ValueBounds {
         val size = value.encodeToByteArray().size
         if (size > bound) {
             throw BoundExceeded("'$path' is $size bytes, past the $bound its type declares")
+        }
+    }
+
+    /**
+     * A regular expression a host or a machine built (docs/adr/0149, D3): a text of at most
+     * [bound] UTF-8 bytes that is an I-Regexp whose automaton has at most [states] states.
+     */
+    fun regexp(path: String, value: String, bound: Int, states: Int) {
+        text(path, value, bound)
+        val why = IRegexp.why(IRegexp.check(value), states)
+        if (why != null) {
+            throw BoundExceeded("'$path' ${why.first}")
         }
     }
 

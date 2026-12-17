@@ -741,8 +741,8 @@ private func runSequence(_ table: JSONValue, _ classes: [JSONValue], _ sequence:
             codes.insert(code)
         }
     }
-    // The sixteen codes, notInLanguage the last (docs/adr/0185, section D5).
-    #expect(codes.count == 16, "every refusal code is reached or deferred: \(codes.sorted())")
+    // The eighteen codes, regexpTooLarge the last (docs/adr/0149, D3).
+    #expect(codes.count == 18, "every refusal code is reached or deferred: \(codes.sorted())")
 }
 
 /// The cases of the reference harness's scenario (docs/adr/0087, section 9.1 item 8), one
@@ -812,7 +812,7 @@ private func harnessVariables(_ policy: StaticModelHarnessPolicy) -> [String: ()
     }
 }
 
-/// The codes of the application's own checks, after the sixteen of the lift its enum repeats
+/// The codes of the application's own checks, after the eighteen of the lift its enum repeats
 /// (enum_harness_code.scxml), each named for the class that reaches it.
 private let harnessApplicationCodes = ["notOffered"]
 
@@ -1025,7 +1025,7 @@ private func runHarness(_ table: JSONValue, _ classes: [JSONValue], _ sequence: 
             expectedCodes.insert(code)
         }
     }
-    #expect(expectedCodes.count == 17, "the sixteen lift codes and the application's own: \(expectedCodes.sorted())")
+    #expect(expectedCodes.count == 19, "the eighteen lift codes and the application's own: \(expectedCodes.sorted())")
     let neverReached = expectedCodes.subtracting(codes).subtracting(deferred).sorted()
     #expect(neverReached.isEmpty, "every refusal code is reached; never reached: \(neverReached)")
     let unknown = codes.subtracting(expectedCodes).sorted()

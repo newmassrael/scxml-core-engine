@@ -46,6 +46,8 @@ class PayloadRefusalTest {
                 type.containsKey("optional") -> v.optional { read(type["optional"], it) }
                 type.containsKey("string") -> v.string(bound(type["string"]))
                 type.containsKey("bytes") -> v.bytes(bound(type["bytes"]))
+                // Its bound of states, the build's `regexp_nfa_states` (docs/adr/0149, D3).
+                type.containsKey("regexp") -> v.regexp(bound(type["regexp"]), bound(type["states"]))
                 // The lower count, where the case states one (docs/adr/0086, section 15).
                 type.containsKey("list") -> v.listWithin(
                     if (type.containsKey("min")) bound(type["min"]) else 0,

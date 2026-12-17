@@ -49,6 +49,9 @@ private func readDescribed(_ type: Any, _ v: PayloadValue) throws {
         _ = try v.text(bound: bound)
     } else if let bound = described["bytes"] as? Int {
         _ = try v.bytes(bound: bound)
+    } else if let bound = described["regexp"] as? Int, let states = described["states"] as? Int {
+        // Its bound of states, the build's `regexp_nfa_states` (docs/adr/0149, D3).
+        _ = try v.regexp(bound: bound, states: states)
     } else if let inner = described["list"], let bound = described["max"] as? Int {
         // The lower count, where the case states one (docs/adr/0086, section 15).
         let least = described["min"] as? Int ?? 0

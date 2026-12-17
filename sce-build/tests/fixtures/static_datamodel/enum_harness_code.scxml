@@ -5,9 +5,9 @@
   Why the reference harness `static_model_harness.scxml` refused an answer
   (docs/adr/0087, section 6.1 item 2): the application's own numbered code enum.
 
-  It repeats the sixteen codes of sce:std/lift/refusal_code.scxml with the same
+  It repeats the eighteen codes of sce:std/lift/refusal_code.scxml with the same
   names and the same numbers, and numbers its own from 15, which no code of that
-  enum takes (its last, `notInLanguage`, is 19), so that a lift's
+  enum takes (its last, `regexpTooLarge`, is 23), so that a lift's
   refusal is carried into the application's record by its number
   (`HarnessCode.fromNumber(LiftRefusalCode.toNumber(why.value.code))`) and one
   repair template takes the lift's refusals and the application's checks alike.
@@ -38,6 +38,8 @@
       <sce:variant name="notOffered" value="15"/>
       <sce:variant name="unexpected" value="17"/>
       <sce:variant name="notInLanguage" value="19"/>
+      <sce:variant name="invalidRegexp" value="22"/>
+      <sce:variant name="regexpTooLarge" value="23"/>
     </data>
   </datamodel>
 </scxml>

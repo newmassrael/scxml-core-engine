@@ -62,6 +62,12 @@ public enum RefusalCode: UInt8, CaseIterable, Equatable {
     /// finite has no JSON number (docs/adr/0185, section D4). No lift answers it; the
     /// number 18 is no code's.
     case notInLanguage = 19
+    /// A text where a regular expression stands that is no I-Regexp (RFC 9485;
+    /// docs/adr/0149, D3). The numbers 20 and 21 are no code's.
+    case invalidRegexp = 22
+    /// A regular expression whose automaton has more states than its type holds, the
+    /// build's `regexp_nfa_states` (docs/adr/0149, D3).
+    case regexpTooLarge = 23
 
     /// The name the enum declares the code by: the case's own name.
     public var declaredName: String {
@@ -727,6 +733,19 @@ public struct PayloadValue {
         return text
     }
 
+    /// A regular expression supplied at run time (docs/adr/0149, D3): a text of at most
+    /// `bound` UTF-8 bytes, as `text(bound:)` reads one, that is an I-Regexp (RFC 9485)
+    /// whose automaton has at most `states` states, the build's `regexp_nfa_states`.
+    public func regexp(bound: Int, states: Int) throws -> String {
+        let pattern = try self.text(bound: bound)
+        if let why = IRegexp.why(IRegexp.check(pattern), states: states) {
+            throw why.pastStates
+                ? refuse(.regexpTooLarge, why.sentence, bound: states)
+                : refuse(.invalidRegexp, why.sentence)
+        }
+        return pattern
+    }
+
     /// A byte string of at most `bound` bytes.
     ///
     /// JSON has no byte string, so the wire carries the byte-exact Latin-1 text the
@@ -865,6 +884,16 @@ public func checkText(_ path: String, _ value: String, bound: Int) throws {
     let size = value.utf8.count
     if size > bound {
         throw BoundExceeded("'\(path)' is \(size) bytes, past the \(bound) its type declares")
+    }
+}
+
+/// Holds a regular expression a host or a machine built to its type (docs/adr/0149, D3):
+/// a text within `bound` bytes that is an I-Regexp whose automaton has at most `states`
+/// states (see `checkText`).
+public func checkRegexp(_ path: String, _ value: String, bound: Int, states: Int) throws {
+    try checkText(path, value, bound: bound)
+    if let why = IRegexp.why(IRegexp.check(value), states: states) {
+        throw BoundExceeded("'\(path)' \(why.sentence)")
     }
 }
 

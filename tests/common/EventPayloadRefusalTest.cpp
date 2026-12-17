@@ -121,6 +121,11 @@ Refusal readDescribed(const nlohmann::json &ty, const EventPayloadValue &v) {
         std::vector<uint8_t> bytes;
         return v.readBytes(ty["bytes"].get<size_t>(), bytes);
     }
+    if (ty.contains("regexp")) {
+        // Its bound of states, the build's `regexp_nfa_states` (docs/adr/0149, D3).
+        std::string text;
+        return v.readRegexp(ty["regexp"].get<size_t>(), ty["states"].get<uint32_t>(), text);
+    }
     if (ty.contains("list")) {
         std::vector<int> items;
         // The lower count, where the case states one (docs/adr/0086, section 15).
@@ -220,9 +225,9 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
          at = document.find("<sce:variant ", at + 1)) {
         ++declared;
     }
-    // The numbers are not dense (15, 16 and 18 are no code's), so the codes are the numbers up
-    // to notInLanguage, the last, that this runtime names.
-    const auto last = static_cast<unsigned>(RefusalCode::NotInLanguage);
+    // The numbers are not dense (15, 16, 18, 20 and 21 are no code's), so the codes are the
+    // numbers up to regexpTooLarge, the last, that this runtime names.
+    const auto last = static_cast<unsigned>(RefusalCode::RegexpTooLarge);
     size_t named = 0;
     for (unsigned number = 1; number <= last; ++number) {
         const std::string name = Refusal::codeName(static_cast<RefusalCode>(number));
@@ -236,7 +241,7 @@ TEST(EventPayloadRefusal, EveryCodeIsTheVariantTheStandardEnumDeclares) {
         EXPECT_NE(document.find(variant), std::string::npos) << variant;
     }
     EXPECT_EQ(declared, named);
-    EXPECT_EQ(declared, 17u);
+    EXPECT_EQ(declared, 18u);
 }
 
 // RFC 6901: `/` before each token, `~` written `~0` and `/` written `~1`, `~` escaped

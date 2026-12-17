@@ -110,11 +110,17 @@ pub enum RefusalCode {
     /// answers it; it is declared so that the machine's enum of the standard
     /// document, which a print's refusal is written into, is matched whole.
     NotInLanguage = 19,
+    /// A text where a regular expression stands that is no I-Regexp (RFC
+    /// 9485; docs/adr/0149, D3). The numbers 20 and 21 are no code's.
+    InvalidRegexp = 22,
+    /// A regular expression whose automaton has more states than its type
+    /// holds, the build's `regexp_nfa_states` (docs/adr/0149, D3).
+    RegexpTooLarge = 23,
 }
 
 impl RefusalCode {
     /// Every code, in the order of their numbers.
-    pub const ALL: [RefusalCode; 16] = [
+    pub const ALL: [RefusalCode; 18] = [
         RefusalCode::NotJson,
         RefusalCode::NotObject,
         RefusalCode::TooDeep,
@@ -131,6 +137,8 @@ impl RefusalCode {
         RefusalCode::TooFew,
         RefusalCode::Unexpected,
         RefusalCode::NotInLanguage,
+        RefusalCode::InvalidRegexp,
+        RefusalCode::RegexpTooLarge,
     ];
 
     /// The number the enum declares the code at.
@@ -157,6 +165,8 @@ impl RefusalCode {
             RefusalCode::TooFew => "tooFew",
             RefusalCode::Unexpected => "unexpected",
             RefusalCode::NotInLanguage => "notInLanguage",
+            RefusalCode::InvalidRegexp => "invalidRegexp",
+            RefusalCode::RegexpTooLarge => "regexpTooLarge",
         }
     }
 
@@ -1029,6 +1039,49 @@ impl<'a> PayloadValue<'a> {
         Ok(text)
     }
 
+    /// A regular expression supplied at run time (docs/adr/0149, D3): a text
+    /// of at most `N` UTF-8 bytes, as [`Self::text`] reads one, that is an
+    /// I-Regexp (RFC 9485) whose automaton has at most `states` states, the
+    /// build's `regexp_nfa_states`. It is checked by
+    /// `sce_rust_regexp::check_value`, the check every runtime's reader is held
+    /// to (tests/json_text/payload_refusal.json), and held as the text it is.
+    #[cfg(feature = "regexp")]
+    pub fn regexp<const N: usize, S: ListStorage>(
+        &self,
+        states: usize,
+    ) -> Result<sce_portable_bytes::SceString<N, S>, PayloadRefusal> {
+        let text = self.text_within(N)?;
+        match sce_forge_runtime::regexp::check_value::<N>(text, states) {
+            Ok(_) => {}
+            Err(sce_forge_runtime::regexp::Error::Invalid { offset, .. }) => {
+                return Err(self.refuse(
+                    RefusalCode::InvalidRegexp,
+                    &format!("is no I-Regexp (RFC 9485): its grammar stops at byte {offset}"),
+                ));
+            }
+            Err(sce_forge_runtime::regexp::Error::TooLarge {
+                states: held,
+                bound,
+            }) => {
+                return Err(self
+                    .refuse(
+                        RefusalCode::RegexpTooLarge,
+                        &format!(
+                            "is a regular expression of {held} states, past the {bound} its type holds"
+                        ),
+                    )
+                    .with_bound(bound));
+            }
+            // A frame for each of the text's `N` bytes: the check of a text
+            // within its bound never runs short of them.
+            Err(sce_forge_runtime::regexp::Error::Storage(shortage)) => {
+                unreachable!("a check of a text within {N} bytes ran short of {shortage:?}")
+            }
+        }
+        sce_portable_bytes::SceString::<N, S>::from_text(text)
+            .map_err(|_| self.past_bytes(text.len(), N))
+    }
+
     /// A byte string of at most `N` bytes.
     ///
     /// JSON has no byte string, so the wire carries the byte-exact Latin-1 text
@@ -1502,6 +1555,19 @@ mod tests {
                         "3" => v.text::<3, sce_portable_bytes::Inline>().map(|_| ()),
                         "8" => v.text::<8, sce_portable_bytes::Inline>().map(|_| ()),
                         other => panic!("the table's bounds are 2, 3 and 8, not {other}"),
+                    };
+                }
+                if ty.member("regexp").is_some() {
+                    // Its bound of states, the build's `regexp_nfa_states`
+                    // (docs/adr/0149, D3).
+                    let states = bound("states").parse::<usize>().expect("a bound of states");
+                    return match bound("regexp").as_str() {
+                        "8" => v
+                            .regexp::<8, sce_portable_bytes::Inline>(states)
+                            .map(|_| ()),
+                        other => {
+                            panic!("the table's bound of a regular expression is 8, not {other}")
+                        }
                     };
                 }
                 if ty.member("bytes").is_some() {

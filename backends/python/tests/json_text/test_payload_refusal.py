@@ -26,6 +26,7 @@ from sce_runtime.event_payload import (
     OptionalOf,
     RecordOf,
     RefusalCode,
+    Regexp,
     Single,
     Text,
     TypedPayloadError,
@@ -89,6 +90,9 @@ def _declared(ty: Any) -> Any:
         return Text(ty["string"])
     if "bytes" in ty:
         return Bytes(ty["bytes"])
+    if "regexp" in ty:
+        # Its bound of states, the build's `regexp_nfa_states` (docs/adr/0149, D3).
+        return Regexp(ty["regexp"], ty["states"])
     if "list" in ty:
         # The lower count, where the case states one (docs/adr/0086, section 15).
         return ListOf(_declared(ty["list"]), ty["max"], ty.get("min", 0))

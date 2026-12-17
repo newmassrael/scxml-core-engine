@@ -104,6 +104,12 @@ func readDescribed(ty any, v PayloadValue) error {
 			_, err := v.Bytes(int(bound))
 			return err
 		}
+		if bound, ok := t["regexp"].(float64); ok {
+			// Its bound of states, the build's regexp_nfa_states (docs/adr/0149, D3).
+			states, _ := t["states"].(float64)
+			_, err := v.Regexp(int(bound), int(states))
+			return err
+		}
 		if inner, ok := t["list"]; ok {
 			bound, _ := t["max"].(float64)
 			// The lower count, where the case states one (docs/adr/0086, section 15).
@@ -233,8 +239,8 @@ func TestEveryCodeIsTheVariantTheStandardEnumDeclares(t *testing.T) {
 		t.Fatalf("the standard refusal code: %v", err)
 	}
 	document := string(raw)
-	// The numbers are not dense (15, 16 and 18 are no code's), so the codes are the
-	// numbers this runtime names.
+	// The numbers are not dense (15, 16, 18, 20 and 21 are no code's), so the codes
+	// are the numbers this runtime names.
 	var codes []RefusalCode
 	for number := range refusalCodeNames {
 		if code := RefusalCode(number); code.Name() != "" {

@@ -4329,6 +4329,7 @@ dependencies = [
  "sce-forge-runtime",
  "sce-json-text",
  "sce-portable-bytes",
+ "sce-rust-runtime",
  "thiserror 2.0.18",
 ]
 

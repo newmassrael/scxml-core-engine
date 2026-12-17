@@ -92,6 +92,14 @@ http-send = ["std"]
 # Deterministic fake-clock scheduler for tests (swaps PullScheduler impl)
 test-clock = []
 
+# The reader of a regular expression supplied at run time, a value of
+# `regexp[N]` (docs/adr/0149, D3): `PayloadValue::regexp`, which holds the
+# text it reads to RFC 9485's grammar and to a bound of states by the check of
+# `sce-rust-regexp`, through the forge runtime's `regexp`. That crate needs
+# Rust 1.87, past this crate's 1.85, so only a build that reads one asks for it,
+# and that build declares the newer Rust. It only adds (docs/adr/0053).
+regexp = ["sce-forge-runtime/regexp"]
+
 # The runtime's own diagnostics through the `log` facade: the `sce_log_debug!`
 # family writes each record under the target `sce`, and the crate re-exports
 # `log` as `sce_rust_runtime::log`, the path those macros expand to.
@@ -282,6 +290,10 @@ getrandom = "0.2"
 [dev-dependencies]
 # Env-based log output during tests
 env_logger = "0.11"
+# The crate's tests replay the shared refusal table, whose regular expressions
+# are read by the reader the `regexp` feature compiles, so they see the crate
+# with it.
+sce-rust-runtime = { path = ".", features = ["regexp"] }
 
 # The bounded inbox queue's memory-model checker (docs/adr/0147, D5): present
 # only when the crate's tests are compiled with `--cfg loom`, which swaps the

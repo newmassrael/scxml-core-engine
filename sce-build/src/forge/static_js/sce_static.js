@@ -737,7 +737,9 @@
      the array of its names, and a composed type by an object with one key that
      names its constructor: {optional: T}, {list: T, max: B}, with min: M beside
      a list that states a lower count, {record: {id: T, ...}, defaults: {...}},
-     {string: B}, {bytes: B} (docs/adr/0086, sections 4.3 and 15), and
+     {string: B}, {bytes: B} (docs/adr/0086, sections 4.3 and 15), {regexp: B,
+     states: S}, a text of at most B bytes that is an I-Regexp of at most S
+     states (docs/adr/0149, D3), and
      {union: {tag: K, cases: {variant: null or a record's descriptor, ...}}},
      the tag's enum the cases' names (docs/adr/0092, section 4). */
   function kindOf(type) {
@@ -745,7 +747,7 @@
       return 'enum';
     }
     if (type !== null && typeof type === 'object') {
-      var keys = ['optional', 'list', 'record', 'union', 'string', 'bytes'];
+      var keys = ['optional', 'list', 'record', 'union', 'string', 'bytes', 'regexp'];
       for (var i = 0; i < keys.length; i++) {
         if (Object.prototype.hasOwnProperty.call(type, keys[i])) {
           return keys[i] === 'string' ? 'bounded-string' : keys[i] === 'bytes' ? 'bounded-bytes' : keys[i];
@@ -920,6 +922,16 @@
       }
       return value;
     }
+    if (kind === 'regexp') {
+      /* A text first, held to its bound of bytes, then read as an I-Regexp
+         and its automaton counted (docs/adr/0149, D3). */
+      readValue(value, { string: type.regexp }, path, pointer);
+      var refusal = regexpRefusal(value, where, type.states);
+      if (refusal !== null) {
+        refuse(refusal.code, pointer, refusal.reason, refusal.bound === null ? undefined : refusal.bound);
+      }
+      return value;
+    }
     if (kind === 'bytes' || kind === 'bounded-bytes') {
       /* The wire spells a byte string as its byte-exact Latin-1 text, one
          character to a byte, so the value is the text, held to the bound its
@@ -994,6 +1006,272 @@
       }
     }
     return value;
+  }
+
+  /* A regular expression supplied at run time, checked where it enters
+     (docs/adr/0149, D3): a value of regexp[N] is a text of at most N UTF-8
+     bytes that is an I-Regexp (RFC 9485) whose Thompson automaton has at most
+     the build's regexp_nfa_states states. The automaton is counted from the
+     text alone, without being built: one state per character, dot or class,
+     one split per alternative, ?, * and +, every counted repetition expanded,
+     and one accepting state. A class is one state whatever its ranges, so the
+     check reads no Unicode data. The reading and the count are
+     sce-rust-regexp's check, the one every runtime's reader is held to by
+     tests/json_text/payload_refusal.json. A count stops at the ceiling, past
+     every bound a build names, so one that reaches it is past the bound
+     whatever its exact value. */
+  var IREGEXP_CEILING = Math.pow(2, 40);
+
+  function iregexpAdd(a, b) {
+    return Math.min(a + b, IREGEXP_CEILING);
+  }
+
+  function iregexpTimes(a, b) {
+    if (a === 0 || b === 0) {
+      return 0;
+    }
+    return a > IREGEXP_CEILING / b ? IREGEXP_CEILING : Math.min(a * b, IREGEXP_CEILING);
+  }
+
+  /* The General Category values and groups RFC 9485's IsCategory names, each
+     letter of a group to the second letters of its values. */
+  var IREGEXP_CATEGORIES = { L: 'lmotu', M: 'cen', N: 'dlo', P: 'cdefios', Z: 'lps', S: 'ckmo', C: 'cfno' };
+
+  var IREGEXP_SINGLE = '()*+-.?[\\]^{|}nrt';
+
+  /* text read by RFC 9485's grammar (section 3), and the states of its
+     automaton counted: { states: n }, or { stop: i }, the code point where the
+     grammar stops. A group is a frame of an explicit stack, not a call. */
+  function iregexpStates(text) {
+    var cps = Array.from(text);
+    var at = 0;
+    var stop = -1;
+    function peek(k) {
+      return cps[at + (k || 0)];
+    }
+    function fail(where) {
+      if (stop < 0) {
+        stop = where;
+      }
+      return false;
+    }
+    function expect(want) {
+      if (peek() === want) {
+        at += 1;
+        return true;
+      }
+      return fail(at);
+    }
+    function single() {
+      var from = at;
+      var c = cps[at];
+      if (c === undefined || IREGEXP_SINGLE.indexOf(c) < 0) {
+        return fail(from);
+      }
+      at += 1;
+      return c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c;
+    }
+    function category() {
+      at += 1;
+      if (!expect('{')) {
+        return false;
+      }
+      var major = cps[at];
+      var minors = major === undefined ? undefined : IREGEXP_CATEGORIES[major];
+      if (minors === undefined) {
+        return fail(at);
+      }
+      at += 1;
+      if (peek() !== '}') {
+        var minor = cps[at];
+        if (minor === undefined || minors.indexOf(minor) < 0) {
+          return fail(at);
+        }
+        at += 1;
+      }
+      return expect('}');
+    }
+    function classChar() {
+      var from = at;
+      var c = cps[at];
+      if (c === undefined || c === '[' || c === ']' || c === '-') {
+        return fail(from);
+      }
+      at += 1;
+      return c === '\\' ? single() : c;
+    }
+    function classExpr() {
+      at += 1;
+      if (peek() === '^') {
+        at += 1;
+      }
+      var items = 0;
+      if (peek() === '-') {
+        at += 1;
+        items += 1;
+      }
+      for (;;) {
+        var from = at;
+        var c = peek();
+        if (c === ']') {
+          if (items === 0) {
+            return fail(from);
+          }
+          at += 1;
+          return true;
+        }
+        if (c === '-') {
+          at += 1;
+          if (peek() !== ']') {
+            return fail(at);
+          }
+        } else if (c === '\\' && (peek(1) === 'p' || peek(1) === 'P')) {
+          at += 1;
+          if (!category()) {
+            return false;
+          }
+          items += 1;
+        } else {
+          var first = classChar();
+          if (first === false) {
+            return false;
+          }
+          if (peek() === '-' && peek(1) !== undefined && peek(1) !== ']') {
+            at += 1;
+            var last = classChar();
+            if (last === false) {
+              return false;
+            }
+            if (last.codePointAt(0) < first.codePointAt(0)) {
+              return fail(from);
+            }
+          }
+          items += 1;
+        }
+      }
+    }
+    function count() {
+      var from = at;
+      var value = 0;
+      while (peek() !== undefined && peek() >= '0' && peek() <= '9') {
+        value = iregexpAdd(iregexpTimes(value, 10), Number(peek()));
+        at += 1;
+      }
+      if (at === from) {
+        return fail(at);
+      }
+      return { value: value, digits: cps.slice(from, at).join('').replace(/^0+/, '') };
+    }
+    function less(a, b) {
+      return a.length < b.length || (a.length === b.length && a < b);
+    }
+    function piece(atom) {
+      var from = at;
+      var c = peek();
+      if (c === '*' || c === '+' || c === '?') {
+        at += 1;
+        return atom === 0 ? 0 : iregexpAdd(atom, 1);
+      }
+      if (c !== '{') {
+        return atom;
+      }
+      at += 1;
+      var low = count();
+      if (low === false) {
+        return false;
+      }
+      var high = low;
+      if (peek() === ',') {
+        at += 1;
+        high = peek() === '}' ? null : count();
+        if (high === false) {
+          return false;
+        }
+      }
+      if (!expect('}')) {
+        return false;
+      }
+      if (high !== null && less(high.digits, low.digits)) {
+        return fail(from);
+      }
+      if (atom === 0) {
+        return 0;
+      }
+      var copies = high === null ? Math.max(low.value, 1) : high.value;
+      if (copies === 0) {
+        return 0;
+      }
+      var splits = high === null ? 1 : high.value - low.value;
+      return iregexpAdd(iregexpTimes(copies, atom), splits);
+    }
+    function close(group) {
+      return group.alternatives === null ? group.branch : iregexpAdd(iregexpAdd(group.alternatives, group.branch), 1);
+    }
+    var frames = [];
+    var group = { alternatives: null, branch: 0 };
+    while (at < cps.length) {
+      var c = cps[at];
+      var atom;
+      if (c === '|') {
+        at += 1;
+        group.alternatives = group.alternatives === null ? group.branch : iregexpAdd(iregexpAdd(group.alternatives, group.branch), 1);
+        group.branch = 0;
+        continue;
+      }
+      if (c === '(') {
+        at += 1;
+        frames.push(group);
+        group = { alternatives: null, branch: 0 };
+        continue;
+      }
+      if (c === ')') {
+        if (frames.length === 0) {
+          return { stop: at };
+        }
+        at += 1;
+        atom = close(group);
+        group = frames.pop();
+      } else if (c === '*' || c === '+' || c === '?' || c === '{' || c === ']' || c === '}') {
+        return { stop: at };
+      } else if (c === '[') {
+        if (!classExpr()) {
+          return { stop: stop };
+        }
+        atom = 1;
+      } else if (c === '\\') {
+        at += 1;
+        if ((peek() === 'p' || peek() === 'P') ? !category() : single() === false) {
+          return { stop: stop };
+        }
+        atom = 1;
+      } else {
+        at += 1;
+        atom = 1;
+      }
+      atom = piece(atom);
+      if (atom === false) {
+        return { stop: stop };
+      }
+      group.branch = iregexpAdd(group.branch, atom);
+    }
+    if (frames.length > 0) {
+      return { stop: at };
+    }
+    return { states: iregexpAdd(close(group), 1) };
+  }
+
+  /* Why a text value is no regular expression whose automaton has at most
+     states states, after where its path stands; null for one that is. A stop
+     is named by its byte, as sce-rust-regexp names it. */
+  function regexpRefusal(value, where, states) {
+    var checked = iregexpStates(value);
+    if (checked.states === undefined) {
+      return { code: 'invalidRegexp', bound: null, reason: where + 'is no I-Regexp (RFC 9485): its grammar stops at byte ' + String(utf8Length(Array.from(value).slice(0, checked.stop).join(''))) };
+    }
+    if (checked.states > states) {
+      return { code: 'regexpTooLarge', bound: states, reason: where + 'is a regular expression of ' + String(checked.states) + ' states, past the ' + String(states) + ' its type holds' };
+    }
+    return null;
   }
 
   /* The UTF-8 bytes a string is, which is what a string's bound counts and what

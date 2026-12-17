@@ -60,6 +60,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sce/iregexp.h"
 #include "sce/portability.h"
 #include "sce/real_text.h"
 #include "sce/text.h"
@@ -96,7 +97,13 @@ typedef enum {
     /* A value with no text in the language a print writes, as a float that is not finite
        has no JSON number (docs/adr/0185, section D4). No lift answers it; the number 18 is
        no code's. */
-    SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE = 19
+    SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE = 19,
+    /* A text where a regular expression stands that is no I-Regexp (RFC 9485;
+       docs/adr/0149, D3). The numbers 20 and 21 are no code's. */
+    SCE_PAYLOAD_CODE_INVALID_REGEXP = 22,
+    /* A regular expression whose automaton has more states than its type holds, the
+       build's `regexp_nfa_states` (docs/adr/0149, D3). */
+    SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE = 23
 } sce_payload_code_t;
 
 /* Each sentence is one array, so a refusal is told by the storage it points at and
@@ -145,6 +152,10 @@ SCE_C_UNUSED static const char sce_payload_refuse_bad_defaults[] =
 SCE_C_UNUSED static const char sce_payload_refuse_empty_text[] = "the text is empty";
 SCE_C_UNUSED static const char sce_payload_refuse_too_deep[] =
     "the text opens a container deeper than a value of its schema holds";
+/* A regular expression supplied at run time (docs/adr/0149, D3). */
+SCE_C_UNUSED static const char sce_payload_refuse_invalid_regexp[] = "is no I-Regexp (RFC 9485)";
+SCE_C_UNUSED static const char sce_payload_refuse_regexp_too_large[] =
+    "is a regular expression of more states than its type holds";
 
 #define SCE_PAYLOAD_REFUSE_NO_DATA sce_payload_refuse_no_data
 #define SCE_PAYLOAD_REFUSE_NOT_OBJECT sce_payload_refuse_not_object
@@ -173,6 +184,8 @@ SCE_C_UNUSED static const char sce_payload_refuse_too_deep[] =
 #define SCE_PAYLOAD_REFUSE_SHORT_COUNT sce_payload_refuse_short_count
 #define SCE_PAYLOAD_REFUSE_PAST_BOUND sce_payload_refuse_past_bound
 #define SCE_PAYLOAD_REFUSE_BAD_DEFAULTS sce_payload_refuse_bad_defaults
+#define SCE_PAYLOAD_REFUSE_INVALID_REGEXP sce_payload_refuse_invalid_regexp
+#define SCE_PAYLOAD_REFUSE_REGEXP_TOO_LARGE sce_payload_refuse_regexp_too_large
 
 /* The most bytes a sentence above holds, its NUL not counted (docs/adr/0086, section 8.6 (b)). A
    generated machine quotes a refusal in the reason it raises, and the generator sizes the machine's
@@ -212,6 +225,8 @@ SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_past_bound), "a re
 SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_bad_defaults), "a refusal is past its bound");
 SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_empty_text), "a refusal is past its bound");
 SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_too_deep), "a refusal is past its bound");
+SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_invalid_regexp), "a refusal is past its bound");
+SCE_STATIC_ASSERT(SCE_PAYLOAD_REFUSAL_FITS(sce_payload_refuse_regexp_too_large), "a refusal is past its bound");
 
 /* The class of `refusal`, a sentence a reader of this header answered, told by its
    storage; 0 for NULL, which is no refusal, and for any other text. */
@@ -251,6 +266,8 @@ SCE_C_UNUSED static inline uint8_t sce_payload_refusal_code(const char *refusal)
         {sce_payload_refuse_bad_defaults, SCE_PAYLOAD_CODE_NOT_JSON},
         {sce_payload_refuse_empty_text, SCE_PAYLOAD_CODE_NOT_JSON},
         {sce_payload_refuse_too_deep, SCE_PAYLOAD_CODE_TOO_DEEP},
+        {sce_payload_refuse_invalid_regexp, SCE_PAYLOAD_CODE_INVALID_REGEXP},
+        {sce_payload_refuse_regexp_too_large, SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE},
     };
 
     for (size_t i = 0u; i < sizeof(classes) / sizeof(classes[0]); ++i) {
@@ -298,17 +315,22 @@ SCE_C_UNUSED static inline const char *sce_payload_code_name(uint8_t code) {
         return "unexpected";
     case SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE:
         return "notInLanguage";
+    case SCE_PAYLOAD_CODE_INVALID_REGEXP:
+        return "invalidRegexp";
+    case SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE:
+        return "regexpTooLarge";
     default:
         return "";
     }
 }
 
 /* Whether a refusal of class `code` names the bound the value broke: the bound the
-   caller handed the reader, for a text or byte string (bytes) or a list (elements: its
-   bound past which it holds too many, or its lower count short of which too few). */
+   caller handed the reader, for a text or byte string (bytes), a list (elements: its
+   bound past which it holds too many, or its lower count short of which too few) or a
+   regular expression (the states its type holds). */
 SCE_C_UNUSED static inline bool sce_payload_code_has_bound(uint8_t code) {
     return code == SCE_PAYLOAD_CODE_TOO_LONG || code == SCE_PAYLOAD_CODE_TOO_MANY || code == SCE_PAYLOAD_CODE_TOO_FEW ||
-           code == SCE_PAYLOAD_CODE_TOO_DEEP;
+           code == SCE_PAYLOAD_CODE_TOO_DEEP || code == SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE;
 }
 
 /* The fields an event's data names — a borrowed view, valid only while the
@@ -1406,6 +1428,41 @@ SCE_C_UNUSED static inline const char *sce_payload_read_text(const sce_payload_f
    bound is refused at whatever depth it stands, and never cut. */
 SCE_C_UNUSED static inline const char *sce_payload_value_text(const char *p, char *out, size_t bound) {
     return sce_payload_text_into(p, out, bound + 1u, true);
+}
+
+/* Why the `n` bytes of `text` are no regular expression whose automaton has at most
+   `states` states (docs/adr/0149, D3), or NULL for a text that is one. `frames` holds
+   the groups the text opens at once, at least one for each of its bytes: a reader of a
+   `regexp[N]` hands N. What a reader answers of a text it read, and what the check of a
+   value a host or a machine built answers. */
+SCE_C_UNUSED static inline const char *sce_payload_regexp_refusal(const char *text, size_t n, uint32_t states,
+                                                                  sce_iregexp_frame_t *frames, size_t frame_cap) {
+    uint64_t counted = 0u;
+    size_t stop = 0u;
+    switch (sce_iregexp_check(text, n, frames, frame_cap, &counted, &stop)) {
+    case SCE_IREGEXP_VALID:
+        return counted > (uint64_t)states ? SCE_PAYLOAD_REFUSE_REGEXP_TOO_LARGE : NULL;
+    case SCE_IREGEXP_SHORT:
+        /* Fewer frames than bytes: no reader of this header hands them, so the text is
+           refused as no value rather than read past what was checked. */
+    case SCE_IREGEXP_INVALID:
+    default:
+        return SCE_PAYLOAD_REFUSE_INVALID_REGEXP;
+    }
+}
+
+/* A regular expression supplied at run time (docs/adr/0149, D3): a text of at most
+   `bound` UTF-8 bytes, read into `out` as `sce_payload_value_text` reads one, that is
+   an I-Regexp (RFC 9485) whose automaton has at most `states` states, the build's
+   `regexp_nfa_states`. `frames` holds `bound` frames. A refusal of too many states
+   names `states` as the bound it broke; one past `bound` bytes names `bound`. */
+SCE_C_UNUSED static inline const char *sce_payload_value_regexp(const char *p, char *out, size_t bound, uint32_t states,
+                                                                sce_iregexp_frame_t *frames) {
+    const char *refusal = sce_payload_value_text(p, out, bound);
+    if (refusal != NULL) {
+        return refusal;
+    }
+    return sce_payload_regexp_refusal(out, sce_text_length(out), states, frames, bound);
 }
 
 /* A byte-string field, copied into a caller-owned buffer of `cap` bytes, with

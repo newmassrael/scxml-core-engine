@@ -42,6 +42,7 @@ import math
 import struct
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .iregexp import regexp_refused
 from .number_text import number_text
 from .payload_reading import PayloadReading, payload_reading_of_text
 
@@ -133,6 +134,40 @@ class Text:
 
     def __repr__(self) -> str:
         return f"Text({self.bound})"
+
+
+class Regexp:
+    """Names ``regexp[bound]``: a text of at most ``bound`` UTF-8 bytes that is an
+    I-Regexp (RFC 9485) whose Thompson automaton has at most ``states`` states,
+    the build's ``regexp_nfa_states`` (docs/adr/0149, D3). Read as a text, then
+    by RFC 9485's grammar."""
+
+    __slots__ = ("bound", "states")
+
+    def __init__(self, bound: int, states: int) -> None:
+        self.bound = bound
+        self.states = states
+
+    def __repr__(self) -> str:
+        return f"Regexp({self.bound}, {self.states})"
+
+
+def _regexp_refused(path: str, text: str,
+                    states: int) -> Optional[Tuple[str, "RefusalCode", Optional[int]]]:
+    """Why the text ``text`` at ``path`` is no regular expression whose
+    automaton has at most ``states`` states: the sentence, the code and the
+    bound it broke; ``None`` for one that is."""
+    refused = regexp_refused(text, states)
+    if refused is None:
+        return None
+    why, at = refused
+    if why == "invalid":
+        # The byte the grammar stops at, as sce-rust-regexp names it.
+        stop = len(text[:at].encode("utf-8"))
+        return (f"{path!r} is no I-Regexp (RFC 9485): its grammar stops at byte {stop}",
+                RefusalCode.INVALID_REGEXP, None)
+    return (f"{path!r} is a regular expression of {at} states, past the {states} its type holds",
+            RefusalCode.REGEXP_TOO_LARGE, states)
 
 
 class Bytes:
@@ -264,6 +299,12 @@ class RefusalCode(enum.IntEnum):
     #: not finite has no JSON number (docs/adr/0185, section D4). No lift
     #: answers it; the number 18 is no code's.
     NOT_IN_LANGUAGE = 19
+    #: A text where a regular expression stands that is no I-Regexp (RFC 9485;
+    #: docs/adr/0149, D3). The numbers 20 and 21 are no code's.
+    INVALID_REGEXP = 22
+    #: A regular expression whose automaton has more states than its type
+    #: holds, the build's ``regexp_nfa_states`` (docs/adr/0149, D3).
+    REGEXP_TOO_LARGE = 23
 
     @property
     def declared_name(self) -> str:
@@ -348,8 +389,8 @@ def read_value(path: str, declared: Any, value: Any, pointer: str) -> Any:
 
     ``declared`` is what a field spec names a type by: a scalar (``int``,
     ``bool``, ``float``, ``Single``, ``str``, ``bytes``, an enum type), or one of
-    ``Whole``, ``WideOf``, ``Text``, ``Bytes``, ``OptionalOf``, ``ListOf``,
-    ``RecordOf`` and ``UnionOf``, composed to any depth. A value outside its type is refused
+    ``Whole``, ``WideOf``, ``Text``, ``Regexp``, ``Bytes``, ``OptionalOf``,
+    ``ListOf``, ``RecordOf`` and ``UnionOf``, composed to any depth. A value outside its type is refused
     before anything of it is kept, the refusal naming the path."""
     if isinstance(declared, OptionalOf):
         # Absence is the one JSON `null` (docs/adr/0055, section 4).
@@ -415,6 +456,12 @@ def read_value(path: str, declared: Any, value: Any, pointer: str) -> Any:
                 f"{path!r} is {size} bytes, past the {declared.bound} its type declares",
                 RefusalCode.TOO_LONG, pointer, declared.bound)
         return text
+    if isinstance(declared, Regexp):
+        text = read_value(path, Text(declared.bound), value, pointer)
+        refused = _regexp_refused(path, text, declared.states)
+        if refused is not None:
+            raise TypedPayloadError(refused[0], refused[1], pointer, refused[2])
+        return text
     if isinstance(declared, Bytes):
         held_bytes = _as(path, bytes, value, pointer)
         if len(held_bytes) > declared.bound:
@@ -475,6 +522,12 @@ def check_value(path: str, declared: Any, value: Any) -> None:
         if size > declared.bound:
             raise BoundError(
                 f"{path!r} is {size} bytes, past the {declared.bound} its type declares")
+        return
+    if isinstance(declared, Regexp):
+        check_value(path, Text(declared.bound), value)
+        refused = _regexp_refused(path, value, declared.states)
+        if refused is not None:
+            raise BoundError(refused[0])
         return
     if isinstance(declared, Bytes):
         if len(value) > declared.bound:

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #pragma once
 
+#include "common/IRegexp.h"
 #include "common/JsonText.h"
 #include "common/Latin1Bytes.h"
 #include "core/LogMacros.h"
@@ -54,6 +55,16 @@ enum class RefusalCode : uint8_t {
      * no code's.
      */
     NotInLanguage = 19,
+    /**
+     * A text where a regular expression stands that is no I-Regexp (RFC 9485; docs/adr/0149,
+     * D3). The numbers 20 and 21 are no code's.
+     */
+    InvalidRegexp = 22,
+    /**
+     * A regular expression whose automaton has more states than its type holds, the build's
+     * `regexp_nfa_states` (docs/adr/0149, D3)
+     */
+    RegexpTooLarge = 23,
 };
 
 /**
@@ -158,6 +169,10 @@ public:
             return "unexpected";
         case RefusalCode::NotInLanguage:
             return "notInLanguage";
+        case RefusalCode::InvalidRegexp:
+            return "invalidRegexp";
+        case RefusalCode::RegexpTooLarge:
+            return "regexpTooLarge";
         }
         return "";
     }
@@ -905,6 +920,42 @@ public:
         }
         out = std::move(bytes);
         return {};
+    }
+
+    /**
+     * @brief A regular expression supplied at run time (docs/adr/0149, D3): a text of at most
+     * `bound` UTF-8 bytes, as `readText` reads one, that is an I-Regexp (RFC 9485) whose
+     * automaton has at most `states` states, the build's `regexp_nfa_states`
+     */
+    EventPayloadRefusal readRegexp(size_t bound, uint32_t states, std::string &out) const {
+        std::string text;
+        EventPayloadRefusal refusal = readText(bound, text);
+        if (!refusal.empty()) {
+            return refusal;
+        }
+        const IRegexp::Verdict verdict = IRegexp::check(text);
+        const std::string why = IRegexp::why(verdict, states);
+        if (!why.empty()) {
+            return verdict.valid ? refuse(RefusalCode::RegexpTooLarge, why, states)
+                                 : refuse(RefusalCode::InvalidRegexp, why);
+        }
+        out = std::move(text);
+        return {};
+    }
+
+    /**
+     * @brief A regular expression read into the `OwnedText<Max>` a machine holds it in,
+     * refused as `readRegexp` refuses, past `bound`, which is the place's `Max`
+     */
+    template <std::size_t Max, std::size_t Min>
+    EventPayloadRefusal readRegexp(size_t bound, uint32_t states,
+                                   ::SCE::Forge::Bounded<std::string, Max, Min> &out) const {
+        std::string text;
+        EventPayloadRefusal refusal = readRegexp(bound < Max ? bound : Max, states, text);
+        if (!refusal.empty()) {
+            return refusal;
+        }
+        return hold(std::move(text), out);
     }
 
     /**
@@ -1843,6 +1894,18 @@ public:
 
     static std::string bytes(const std::string &path, const std::vector<uint8_t> &value, size_t bound) {
         return length(path, value.size(), bound);
+    }
+
+    /**
+     * A regular expression a host or a machine built (docs/adr/0149, D3): a text within
+     * `bound` bytes that is an I-Regexp whose automaton has at most `states` states.
+     */
+    static std::string regexp(const std::string &path, const std::string &value, size_t bound, uint32_t states) {
+        if (value.size() > bound) {
+            return past(path, value.size(), bound);
+        }
+        const std::string why = IRegexp::why(IRegexp::check(value), states);
+        return why.empty() ? std::string{} : "'" + path + "' " + why;
     }
 
     /**

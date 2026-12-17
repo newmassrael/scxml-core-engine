@@ -103,6 +103,14 @@ const (
 	// (docs/adr/0185, section D4). No lift answers it; the number 18 is no
 	// code's.
 	RefusalNotInLanguage RefusalCode = 19
+	// RefusalInvalidRegexp: a text where a regular expression stands that is
+	// no I-Regexp (RFC 9485; docs/adr/0149, D3). The numbers 20 and 21 are no
+	// code's.
+	RefusalInvalidRegexp RefusalCode = 22
+	// RefusalRegexpTooLarge: a regular expression whose automaton has more
+	// states than its type holds, the build's regexp_nfa_states
+	// (docs/adr/0149, D3).
+	RefusalRegexpTooLarge RefusalCode = 23
 )
 
 // refusalCodeNames are the names the enum declares the codes by, indexed by
@@ -124,6 +132,8 @@ var refusalCodeNames = [...]string{
 	RefusalTooFew:          "tooFew",
 	RefusalUnexpected:      "unexpected",
 	RefusalNotInLanguage:   "notInLanguage",
+	RefusalInvalidRegexp:   "invalidRegexp",
+	RefusalRegexpTooLarge:  "regexpTooLarge",
 }
 
 // Name is the name the enum declares the code by; "" for a number it does not
@@ -984,6 +994,25 @@ func (v PayloadValue) Text(bound int) (string, error) {
 	return s, nil
 }
 
+// Regexp reads a regular expression supplied at run time (docs/adr/0149, D3):
+// a text of at most bound UTF-8 bytes, as Text reads one, that is an I-Regexp
+// (RFC 9485) whose automaton has at most states states, the build's
+// regexp_nfa_states.
+func (v PayloadValue) Regexp(bound, states int) (string, error) {
+	s, err := v.Text(bound)
+	if err != nil {
+		return "", err
+	}
+	if why, code, named := regexpRefusal(s, states); why != "" {
+		refusal := v.refuse(code, why)
+		if named {
+			refusal = refusal.withBound(states)
+		}
+		return "", refusal
+	}
+	return s, nil
+}
+
 // Bytes reads a byte string of at most bound bytes.
 //
 // JSON has no byte string, so the wire carries the byte-exact Latin-1 text the
@@ -1356,6 +1385,19 @@ func BytesAsPayloadText(b []byte) string {
 func CheckText(path, value string, bound int) error {
 	if len(value) > bound {
 		return fmt.Errorf("'%s' is %d bytes, past the %d its type declares", path, len(value), bound)
+	}
+	return nil
+}
+
+// CheckRegexp holds a regular expression a host or a machine built to its
+// type (docs/adr/0149, D3): a text within bound bytes that is an I-Regexp whose
+// automaton has at most states states (see CheckText).
+func CheckRegexp(path, value string, bound, states int) error {
+	if err := CheckText(path, value, bound); err != nil {
+		return err
+	}
+	if why, _, _ := regexpRefusal(value, states); why != "" {
+		return fmt.Errorf("'%s' %s", path, why)
 	}
 	return nil
 }

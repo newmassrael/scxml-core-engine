@@ -147,6 +147,17 @@ static const char *read_described(const char *type, const char *value, const cha
         at->bound = bound;
         return refuse_at(refusal, pointer, at);
     }
+    if (member(type, "regexp") != NULL) {
+        /* Its bound of states, the build's `regexp_nfa_states` (docs/adr/0149, D3): the
+           bound a refusal of too many states names, as the bytes are a refusal past them. */
+        const uint32_t bound = bound_of(type, "regexp");
+        const uint32_t states = bound_of(type, "states");
+        char text[FIELD_CAP];
+        sce_iregexp_frame_t frames[FIELD_CAP];
+        const char *refusal = sce_payload_value_regexp(value, text, bound, states, frames);
+        at->bound = (refusal == SCE_PAYLOAD_REFUSE_REGEXP_TOO_LARGE) ? states : bound;
+        return refuse_at(refusal, pointer, at);
+    }
     if (member(type, "bytes") != NULL) {
         const uint32_t bound = bound_of(type, "bytes");
         uint8_t bytes[FIELD_CAP];
@@ -346,10 +357,10 @@ static int check_codes(void) {
     for (const char *at = strstr(document, "<sce:variant "); at != NULL; at = strstr(at + 1, "<sce:variant ")) {
         declared++;
     }
-    /* The numbers are not dense (15, 16 and 18 are no code's), so the codes are the numbers up to
-       SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE, the last, that this runtime names. */
+    /* The numbers are not dense (15, 16, 18, 20 and 21 are no code's), so the codes are the
+       numbers up to SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE, the last, that this runtime names. */
     int named = 0;
-    for (uint8_t code = SCE_PAYLOAD_CODE_NOT_JSON; code <= SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE; ++code) {
+    for (uint8_t code = SCE_PAYLOAD_CODE_NOT_JSON; code <= SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE; ++code) {
         if (sce_payload_code_name(code)[0] == '\0') {
             continue;
         }
@@ -364,8 +375,8 @@ static int check_codes(void) {
             failures++;
         }
     }
-    if (sce_payload_code_name(SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE + 1)[0] != '\0') {
-        fprintf(stderr, "FAIL: a code past notInLanguage is named\n");
+    if (sce_payload_code_name(SCE_PAYLOAD_CODE_REGEXP_TOO_LARGE + 1)[0] != '\0') {
+        fprintf(stderr, "FAIL: a code past regexpTooLarge is named\n");
         failures++;
     }
     if (declared != named) {
