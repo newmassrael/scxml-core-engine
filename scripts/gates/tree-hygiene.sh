@@ -182,6 +182,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # does not know is a NEW kind, in a tree a filter over today's files would not
 # name.
 #
+# `a_tree_that_is_not_committed_is_in_no_commit` reads every committed file
+# under the roots of each tree declared `committed = false`
+# (tools/codegen/trees), in the directories of every language, and
+# `.gitignore`, which no lane's filter names.
+#
 # `a_documents_tables_are_its_tree_in_document_order` parses every committed
 # `*.scxml` the generator accepts and holds its tables (ADR 0064) to the
 # numbering the Rust runtime's Appendix D core relies on: states in document
@@ -348,6 +353,7 @@ hygiene_part cargo test -p sce-build --features cli,ffi \
     --test script_engine_census \
     --test hybrid_stubs_are_written_only_by_the_generator \
     --test a_regeneration_removes_what_it_no_longer_writes \
+    --test a_tree_that_is_not_committed_is_in_no_commit \
     --test a_cpp_test_unit_compiles_a_bounded_number_of_machines \
     --test a_documents_tables_are_its_tree_in_document_order \
     --test a_workflow_names_the_image_it_runs_on \

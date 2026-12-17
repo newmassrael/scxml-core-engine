@@ -1234,6 +1234,30 @@ same reason: what each writes is a statement a test judges code by, and section 
 
 *Rollback*: revert, which puts both actions back into the derive.
 
+## Amendment (2026-12-17): the Mesh libraries' trees are build outputs
+
+Landing 7 is begun, after the release pipeline of landing 6 that carries these trees to a consumer without the
+generator. Measured as steps of their own on 2026-11-23, the Mesh trees were the longest of the derive after the
+goldens: `mesh-swift-wss` 204 s, `mesh-swift` 194 s, `mesh-rust` 133 s, `mesh-kotlin` 81 s, `mesh-cpp` 72 s.
+
+- **A library is written where it is compiled, and a release carries it there.** The tree of a library package keeps
+  its place among the package's sources, and git ignores it. A checkout of a commit holds it once the build or the
+  consumer has written it (`scripts/materialize.sh <tree>`, or `sce-codegen materialize <tree> --into <checkout>`); a
+  release archive and a release commit hold it already (`tools/codegen/release.toml`), at the same paths, with its
+  provenance. One place for both means one package definition, whichever way a consumer takes the library.
+- **Swift: no build tool plugin in a library.** The Swift row of section 4 asks for a plugin, and the test package has
+  one (amendment of 2026-12-16). A plugin of a library runs in every consumer's build: it would ask each for the
+  generator, where section 7 promises that a release needs none, and Xcode asks each to trust it. So the trees
+  `mesh-swift` and `mesh-swift-wss` are written before the packages are built: by `scripts/test_swift_backend.sh` in
+  the lane, which already wrote them first, and by a consumer of a commit as `docs/SCE_CODEC_CONSUMER_MIGRATION.md`
+  told it before this landing. The packages' own `generate.sh` scripts, a second spelling of the manifests, are gone.
+- **What holds it.** `a_tree_that_is_not_committed_is_in_no_commit` reads every manifest that says `committed = false`:
+  no file the generator wrote is tracked under its roots, and git ignores what each of its generations and index rules
+  writes. It names no tree, so each tree that leaves the repository next is held by it. The drift tests read the trees
+  where their actions write them (`b9_drift_detection`).
+
+*Rollback*: revert, which restores the committed trees, the steps, the actions and their places in the derive.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

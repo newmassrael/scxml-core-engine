@@ -14,9 +14,9 @@
 # (backends/swift/tests/Plugins/MaterializeTree) writes each declared tree a target compiles at the
 # start of every build, so what is tested is what the templates write today (docs/adr/0097, the
 # amendment of 2026-12-16). The plugin runs the generator SCE_CODEGEN names, which this script
-# resolves below as every other consumer does. The Mesh core's standard documents are still
-# committed and written first by its own script (`bx --action regen-trees` brings them back from a
-# build machine).
+# resolves below as every other consumer does. The Mesh packages' generated parts are not committed
+# either: this script writes them into the packages with `scripts/materialize.sh` before it builds
+# one, as a consumer of a commit does (docs/adr/0097, the amendment on the Mesh libraries).
 #
 # Usage (from repo root):
 #   scripts/test_swift_backend.sh [package ...]    # runtime, forge-runtime, host-features, tests,
@@ -24,7 +24,7 @@
 #                                                  # forge, w3c, ecma262-lowered
 #
 # `mesh` is the package `backends/swift/mesh`, whose standard documents
-# `backends/swift/mesh/generate.sh` writes first: the router core a host puts between an engine and
+# `scripts/materialize.sh mesh-swift` writes first: the router core a host puts between an engine and
 # its transports (SCE_MESH.md section 6.4), held to the Kotlin and Rust cores' tests. It is among the
 # default list.
 #
@@ -183,21 +183,21 @@ for package in "${PACKAGES[@]}"; do
             # The host Mesh core (`backends/swift/mesh`, SCE_MESH.md section 6.4): the standard Mesh
             # documents written from `stdlib/mesh` first, so what is compiled is what the templates
             # write today, then the router core that applies them and its tests.
-            backends/swift/mesh/generate.sh
+            scripts/materialize.sh mesh-swift
             echo "== swift test: backends/swift/mesh"
-            swift_test backends/swift/mesh --first backends/swift/mesh/generate.sh
+            swift_test backends/swift/mesh --first "scripts/materialize.sh mesh-swift"
             ;;
         mesh-wss)
             # The WebSocket binding's client (`backends/swift/mesh-wss`, SCE_MESH.md section 18) over
             # SwiftNIO, which SwiftPM resolves from the exact versions its manifest names. Its
             # loopback test dials the Rust core's server machine (`wss_peer`), built here from the
             # current sources, so the Swift and Rust cores are run against each other on every run
-            # and not against a binary somebody left behind; the generated peer table both sides
-            # build their routers from is written first.
-            backends/swift/mesh-wss/generate.sh
+            # and not against a binary somebody left behind; the core the package depends on and the
+            # generated peer table both sides build their routers from are written first.
+            scripts/materialize.sh mesh-swift mesh-swift-wss
             cargo build -p sce-rust-mesh --features wss --example wss_peer
             echo "== swift test: backends/swift/mesh-wss"
-            swift_test backends/swift/mesh-wss --first backends/swift/mesh-wss/generate.sh \
+            swift_test backends/swift/mesh-wss --first "scripts/materialize.sh mesh-swift mesh-swift-wss" \
                 --first "cargo build -p sce-rust-mesh --features wss --example wss_peer" \
                 --env "SCE_MESH_WSS_PEER=$REPO_ROOT/${CARGO_TARGET_DIR:-target}/debug/examples/wss_peer"
             ;;

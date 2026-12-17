@@ -165,7 +165,10 @@ sce_generated_tree_clear() {
 # (gradle/sce-generated-trees.gradle.kts, docs/adr/0097, the amendment of
 # 2026-12-17). Nor have the Go integration trees: generate.sh beside them
 # writes them before the tests that compile them run (`go generate
-# ./integration`, the same amendment).
+# ./integration`, the same amendment). Nor have the trees of the Swift Mesh
+# packages: scripts/materialize.sh writes them into the packages before they are
+# built, and a release carries them (the same record, the amendment on the Mesh
+# libraries).
 sce_regen_steps() {
     printf '%s\n' \
         runtime-rust \
@@ -182,8 +185,6 @@ sce_regen_steps() {
         mesh-rust \
         mesh-cpp \
         mesh-kotlin \
-        mesh-swift \
-        mesh-swift-wss \
         specs \
         forge-goldens \
         embed-manifest \
@@ -271,12 +272,6 @@ sce_generated_trees() {
             printf '%s\n' \
                 backends/kotlin/mesh/src/commonMain/kotlin/generated \
                 backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated
-            ;;
-        mesh-swift)
-            printf '%s\n' backends/swift/mesh/Sources/SceMesh/Generated
-            ;;
-        mesh-swift-wss)
-            printf '%s\n' backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated
             ;;
         specs)
             # A glob: one tree for each machine of the specs crate.

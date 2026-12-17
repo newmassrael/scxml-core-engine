@@ -269,6 +269,11 @@ backends/swift/feature-conformance/Sources/
 # here, in no target's directory, so the copy `scripts/materialize.sh swift-<tree>` writes into the
 # checkout to be read is compiled by nothing and kept out of git.
 backends/swift/tests/Generated/
+# The generated parts of the Swift Mesh packages (tools/codegen/trees/mesh-swift.toml,
+# mesh-swift-wss.toml), which `scripts/materialize.sh` writes where the packages compile them and a
+# release carries (docs/adr/0097, the amendment of 2026-12-17 on the Mesh libraries).
+backends/swift/mesh/Sources/SceMesh/Generated/
+backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/
 
 # Python AOT integration trees: a build output of the declared tree
 # tools/codegen/trees/python-integration.toml (`committed = false`,

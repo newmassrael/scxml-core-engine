@@ -1021,6 +1021,10 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     are no step either: backends/go/tests/integration/generate.sh writes them before the tests
 #     that compile them run (`go generate ./integration`, docs/adr/0097, the amendment of
 #     2026-12-17).
+#   - The Swift Mesh packages' trees (tools/codegen/trees/mesh-swift.toml, mesh-swift-wss.toml) are no
+#     step either: scripts/materialize.sh writes them into the packages before the Swift lane or a
+#     consumer of a commit builds them, and a release carries them (docs/adr/0097, the amendment of
+#     2026-12-17 on the Mesh libraries).
 #   - `python-integration`: declared trees that each write a directory into one tree
 #     (tools/codegen/trees/python-*.toml), the static datamodel's into static_datamodel/generated.
 #     The W3C Python tree is a directory of its own, and a step of its own.
@@ -1189,7 +1193,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
 #     written by hand and compiled into the generator, are in the generator's block of every action.
 [actions.regen-trees]
-run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-rust mesh-cpp mesh-kotlin mesh-swift mesh-swift-wss specs formal-models runtime-rust'
+run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-rust mesh-cpp mesh-kotlin specs formal-models runtime-rust'
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1300,10 +1304,6 @@ inputs = [
     "sce/src/mesh/generate_envelope.sh",
     # mesh-kotlin
     "backends/kotlin/mesh/generate.sh",
-    # mesh-swift
-    "backends/swift/mesh/generate.sh",
-    # mesh-swift-wss
-    "backends/swift/mesh-wss/generate.sh",
     # specs
     "sce-specs/machines/**",
     # formal-models
@@ -1342,10 +1342,6 @@ outputs = [
     # mesh-kotlin
     "backends/kotlin/mesh/src/commonMain/kotlin/generated/**",
     "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/**",
-    # mesh-swift
-    "backends/swift/mesh/Sources/SceMesh/Generated/*",
-    # mesh-swift-wss
-    "backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/*",
     # specs
     "sce-specs/src/*/generated/**",
     # formal-models

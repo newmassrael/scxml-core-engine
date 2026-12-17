@@ -282,15 +282,10 @@ step_mesh_kotlin() {
     backends/kotlin/mesh/generate.sh
 }
 
-step_mesh_swift() {
-    stage "Mesh Swift tree"
-    backends/swift/mesh/generate.sh
-}
-
-step_mesh_swift_wss() {
-    stage "Mesh Swift loopback peer table"
-    backends/swift/mesh-wss/generate.sh
-}
+# The Swift Mesh packages' trees (tools/codegen/trees/mesh-swift.toml,
+# mesh-swift-wss.toml) have no step: scripts/materialize.sh writes them before the
+# packages are built, and they are not committed (ADR 0097, the amendment of
+# 2026-12-17 on the Mesh libraries).
 
 # ── specs: the specs crate's request machines ──────────────────────────
 #

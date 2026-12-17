@@ -2909,9 +2909,10 @@ that landing rather than at it.
 
 - **What moves.** The generated part of each Mesh library (`backends/rust/mesh/src/generated`,
   `backends/kotlin/mesh/src/commonMain/kotlin/generated`, `backends/swift/mesh/Sources/SceMesh/Generated`,
-  `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated`, `sce/src/mesh/generated`) is committed today and will
-  be a build output: written by the build from the trees `tools/codegen/trees/mesh-*.toml` declare, and not in a
-  checkout of a commit.
+  `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated`, `sce/src/mesh/generated`) was committed when this
+  section was written and becomes a build output: written by the build from the trees `tools/codegen/trees/mesh-*.toml`
+  declare, and not in a checkout of a commit. "A Mesh library's generated part is not in a commit" below says which
+  have moved.
 - **A release.** A tag `v<major>.<minor>.<patch>` on `main` publishes, as that tag's release, one source archive
   per package (`sce-rust-mesh`, `sce-kotlin-mesh`, `SceMesh`, `SceMeshWss`, `sce-cpp`;
   `tools/codegen/release.toml`), each with its generated trees materialized inside it and a
@@ -8504,3 +8505,15 @@ states; every runtime's reader holds a delivered one to both where it reads it.
   refusal of `regexpTooLarge` names the states its type holds as its bound; one of `invalidRegexp` names none.
 - **Rust: `PayloadValue::regexp` is behind the feature `regexp` of `sce-rust-runtime`**, which turns on the
   forge runtime's `regexp` and so asks for Rust 1.87. A consumer that reads no `regexp[N]` names nothing new.
+## A Mesh library's generated part is not in a commit (ADR 0097, landing 7)
+
+Landing: the commits that add to this section. It is the move "A Mesh library is taken from a release, or from a
+commit with the generator" above told a consumer to prepare for. No type, function or file name changes; a consumer of
+a release, or of a release commit, changes nothing.
+
+- **Swift.** `backends/swift/mesh/Sources/SceMesh/Generated` and
+  `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated` are ignored by git. In a checkout of a commit, write the
+  core's before the package is built: `sce-codegen materialize mesh-swift --into <checkout> --replace`, or
+  `scripts/materialize.sh mesh-swift` from the checkout, which builds the generator when it is missing. Write it again
+  whenever the pin moves. `backends/swift/mesh/generate.sh` is gone: the manifest
+  `tools/codegen/trees/mesh-swift.toml` and that command say what it said.

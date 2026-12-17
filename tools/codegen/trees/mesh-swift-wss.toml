@@ -4,10 +4,15 @@
 # The Swift WebSocket transport's test peer table (ADR 0097): the loopback
 # client's peers, generated over the fixture directory, which the transport's
 # tests build their router from.
+#
+# Not committed, as the core's tree is not (mesh-swift.toml):
+# `scripts/materialize.sh mesh-swift mesh-swift-wss` writes both before the
+# transport's tests are built.
 
 [tree]
 name = "mesh-swift-wss"
 roots = ["backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated"]
+committed = false
 
 [[generation]]
 arguments = [

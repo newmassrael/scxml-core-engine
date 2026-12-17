@@ -394,6 +394,10 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // file, in whichever tree a generator writes it into next, and neither the
     // helper under `scripts/lib/` nor bx.toml is in any lane's filter.
     "a_regeneration_removes_what_it_no_longer_writes",
+    // Asks `git ls-files` for every committed file under the roots of each tree
+    // declared `committed = false`. The file that breaks it is one added in a
+    // directory of any language, where that language's lane reads it as source.
+    "a_tree_that_is_not_committed_is_in_no_commit",
     // Asks `git ls-files` for every C++ unit and counts the generated machines each
     // includes. The unit that breaks the bound is one an author writes next, in a
     // directory no C++ lane's filter needs to name, and the lane that would show it

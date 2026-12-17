@@ -182,8 +182,6 @@ REGEN_SECONDS: dict[str, float] = {
     "mesh-rust": 133,
     "mesh-cpp": 72,
     "mesh-kotlin": 81,
-    "mesh-swift": 194,
-    "mesh-swift-wss": 204,
     "specs": 73,
     "forge-goldens": 374,
     "embed-manifest": 122,

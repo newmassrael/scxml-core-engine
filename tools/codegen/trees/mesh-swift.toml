@@ -2,11 +2,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # The Swift Mesh package's generated part (ADR 0097): every standard Mesh
-# document (`sce:std/mesh`) generated for Swift into the SceMesh target.
+# document (`sce:std/mesh`) generated for Swift into the SceMesh target, one
+# file named for each document (`Envelope.swift`, `DedupAdmit.swift`).
+#
+# Not committed: `scripts/materialize.sh mesh-swift` writes it into the package
+# before the Swift lane, or a consumer that pins a commit, builds it, and a
+# release carries it (tools/codegen/release.toml; docs/adr/0097, the amendment of
+# 2026-12-17 on the Mesh libraries).
 
 [tree]
 name = "mesh-swift"
 roots = ["backends/swift/mesh/Sources/SceMesh/Generated"]
+committed = false
 
 [[generation]]
 each = { files = "stdlib/mesh/*.scxml", as = "document" }

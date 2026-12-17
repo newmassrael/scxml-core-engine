@@ -987,8 +987,11 @@ fn verify_passes_on_real_committed_mesh_peer_tables() {
             "backends/kotlin/mesh/generate.sh",
         ),
         (
-            workspace.join("backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated"),
-            "backends/swift/mesh-wss/generate.sh",
+            materialized(
+                "mesh-swift-wss",
+                "backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated",
+            ),
+            "scripts/materialize.sh mesh-swift-wss",
         ),
     ] {
         let result = Command::new(env_bin())
@@ -1143,23 +1146,16 @@ fn verify_passes_on_real_committed_mesh_kotlin_tree() {
 }
 
 #[test]
-fn verify_passes_on_real_committed_mesh_swift_tree() {
-    let workspace = workspace_root();
-    let target = workspace
-        .join("backends")
-        .join("swift")
-        .join("mesh")
-        .join("Sources")
-        .join("SceMesh")
-        .join("Generated");
-    let input_root = workspace.join("stdlib").join("mesh");
+fn verify_passes_on_the_materialized_mesh_swift_tree() {
+    let target = materialized(
+        "mesh-swift",
+        "backends/swift/mesh/Sources/SceMesh/Generated",
+    );
+    let input_root = workspace_root().join("stdlib").join("mesh");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Swift Mesh tree. A failure here \
-         means a stdlib/mesh/*.scxml or a Swift forge template changed \
-         without refreshing backends/swift/mesh/Sources/SceMesh/Generated/. \
-         Run `backends/swift/mesh/generate.sh` and commit the result. \
+        "verify must pass on the Swift Mesh tree as its actions write it. \
          stderr:\n{stderr}"
     );
 }
