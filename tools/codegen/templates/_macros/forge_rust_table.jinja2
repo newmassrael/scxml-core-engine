@@ -18,14 +18,18 @@
     the context `rust_view::ChainScanPlan::context` gives it: its known
     identities ascending, each with what a second entry of it does, the bits of
     the entry's carrier an identity is, and the flag that marks an entry
-    mandatory. The `static` a printed view scans by and the constant a table
-    names are this one expression. #}
+    mandatory. An identity known only under a build feature is stated in every
+    build, so that its rank is one number in all of them, and said to be left
+    out in a build without the feature (docs/adr/0199, D3; docs/adr/0229, D8,
+    amendment of 2026-12-17). The `static` a printed view scans by and the
+    constant a table names are this one expression. #}
 {%- macro chain_admit_new(admit) -%}
 ::sce_forge_runtime::codec::ChainAdmit::new(
-    &[{% for k in admit.known %}{% if k.cfg %}{{ k.cfg }} {% endif %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
+    &[{% for k in admit.known %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
     ::sce_forge_runtime::codec::Span { shift: {{ admit.id_shift }}, mask: {{ admit.id_mask }} },
     ::sce_forge_runtime::codec::Span::range({{ admit.mandatory }}, 1),
-){% if admit.rules %}
+){% if admit.lacking %}
+.lacking(&[{% for k in admit.lacking %}{{ k.cfg_off }} {{ k.id }}{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}{% if admit.rules %}
 .ruled({{ admit.rules.at }}){% endif %}
 {%- endmacro %}
 
@@ -95,21 +99,20 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
 {% for chain in table.chains %}
 {% if chain.admit and chain.admit.kept %}
     /// The fields the view keeps the entry of a known identity of the chain
-    /// `{{ chain.field }}` in (docs/adr/0180, D6): each identity, the place of
-    /// its field and of the entry within the field's `Maybe`, which the
-    /// chain's row names beside its admission.
-    const {{ chain.admit.kept_name }}: &'static [::sce_forge_runtime::codec::KeptEntry] = &[
+    /// `{{ chain.field }}` in (docs/adr/0180, D6), which the chain's row names
+    /// beside its admission: the field of each rank, made by the admission, and
+    /// the place of each field and of the entry within its `Maybe`.
+    const {{ chain.admit.kept_name }}: &'static ::sce_forge_runtime::codec::KeptPlaces = &::sce_forge_runtime::codec::KeptPlaces {
+        slot_of: &const { {{ chain.admit.kept_by }}.kept_by_rank::<{{ chain.admit.known | length }}>(&[{% for kept in chain.admit.kept %}({{ kept.id }}, {{ loop.index0 }}){% if not loop.last %}, {% endif %}{% endfor %}]) },
+        places: &[
 {% for kept in chain.admit.kept %}
-{% if kept.cfg %}
-        {{ kept.cfg }}
-{% endif %}
-        ::sce_forge_runtime::codec::KeptEntry {
-            id: {{ kept.id }},
-            at: ::core::mem::offset_of!(Self, {{ kept.field }}),
-            value_at: <{{ kept.ty }}>::VALUE_OFFSET,
-        },
+            ::sce_forge_runtime::codec::KeptEntry {
+                at: ::core::mem::offset_of!(Self, {{ kept.field }}),
+                value_at: <{{ kept.ty }}>::VALUE_OFFSET,
+            },
 {% endfor %}
-    ];
+        ],
+    };
 
 {% endif %}
 {# docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set shares its

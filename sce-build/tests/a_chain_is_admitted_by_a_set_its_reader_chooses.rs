@@ -687,14 +687,17 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 }
 
 /// docs/adr/0199, D3: an identity known only in a build with a feature is
-/// under the feature's cfg in its admission's table, and the view keeps its
-/// entry where the build knows it: the admission makes the view's table of
-/// slots by rank and leaves out an identity the build does not know, so the
+/// stated by its admission in every build and left out by one without the
+/// feature, so its rank is one number in all of them (docs/adr/0229, D8,
+/// amendment of 2026-12-17), and the view keeps its entry where the build knows
+/// it: the admission makes the view's table of slots by rank and keeps an
+/// identity the build does not know in none, so the
 /// view names every kept identity in every build (docs/adr/0225, D2,
 /// amendment of 2026-12-17); its field is in every build.
 ///
-/// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` drops the
-/// known identity's `cfg`, or where `ChainNotes::keep` in `rust_view.rs`
+/// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` or
+/// `rust_identities_left_out` of `generator.rs` drops what the build leaves
+/// out, or where `ChainNotes::keep` in `rust_view.rs`
 /// counts the identities otherwise than as the document knows them.
 #[test]
 fn rust_knows_a_featured_identity_only_under_its_feature() {
@@ -706,11 +709,12 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
     ));
     for said in [
         format!(
-            "&[(0x1, {RUNTIME}Repeat::Last), #[cfg(feature = \"transport-shm\")] \
-             (0x2, {RUNTIME}Repeat::Last)]"
+            "&[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
+             {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
+             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
         ),
         format!(
-            "{RUNTIME}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
+            "{RUNTIME}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
              &mut _slots_exts)"
         ),
         "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
@@ -745,11 +749,12 @@ fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
     for said in [
         format!(
             "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
-             &[#[cfg(feature = \"transport-shm\")] (0x2, {RUNTIME}Repeat::Last), \
+             &[(0x2, {RUNTIME}Repeat::Last), \
              (0x3, {RUNTIME}Repeat::Last), (0x11, {RUNTIME}Repeat::Last)], \
-             {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), );"
+             {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
+             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
         ),
-        "by_rank::<3>(&[(0x11, 0), (0x3, 1)]) }, &mut _slots_exts)".to_string(),
+        "kept_by_rank::<3>(&[(0x11, 0), (0x3, 1)]) }, &mut _slots_exts)".to_string(),
     ] {
         assert!(
             code.contains(&said),
@@ -881,16 +886,18 @@ fn push_message_dir(xml: &str) -> PathBuf {
 }
 
 /// docs/adr/0199 on a view read by its table (docs/adr/0180): the rules are a
-/// constant of the value's table its admission names through `Self`, a kept
-/// entry of a featured identity is under the feature's cfg, the chain's row
+/// constant of the value's table its admission names through `Self`, the
+/// kept places are by the rank that admission makes, an identity known under a
+/// feature among them in every build (docs/adr/0229, D8), the chain's row
 /// names the site's constant, and the hook the table is handed answers the
 /// entries it is shown and nothing of what the chain admits, which is judged
 /// by the set the reader carries (docs/adr/0229, D2).
 ///
 /// Turns red where `read_of` of `rust_table.rs` leaves the rules' `at`
-/// unqualified or the kept entry's `cfg` out, where `layout` of
-/// `forge_rust_table.jinja2` prints no rules, or where `hook_item` or
-/// `table_answers` of `rust_view.rs` answers a set or a refusal.
+/// unqualified or the kept places' admission out, where `layout` of
+/// `forge_rust_table.jinja2` prints no rules or keeps by the identity, or
+/// where `hook_item` or `table_answers` of `rust_view.rs` answers a set or a
+/// refusal.
 #[test]
 fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     let code = flat_rust_by_tables(&chain(
@@ -907,7 +914,12 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
              .reading(1, &[{RUNTIME}KnownBody {{ id: 0x1, read: {ZINT_READ} }}]);"
         ),
         ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
-        format!("#[cfg(feature = \"transport-shm\")] {RUNTIME}KeptEntry {{ id: 0x2,"),
+        ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]).ruled(Self::LAYOUT_EXTS_RULES)"
+            .to_string(),
+        "slot_of: &const { Self::LAYOUT_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) },"
+            .to_string(),
+        format!("{RUNTIME}KeptEntry {{ at: ::core::mem::offset_of!(Self, shm_ext),"),
+        "kept: Some(Self::LAYOUT_EXTS_KEPT),".to_string(),
         "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
         format!("return Some(<Self as {RUNTIME}ChainHook<'f, {entry}>>::entry("),
         "<H as PushMessageHook<'f>>::show_table_entry(self.0, site, bytes, entry)".to_string(),
@@ -932,7 +944,7 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
 ///
 /// Turns red where `read_of` of `rust_table.rs` loses the rules of a chain
 /// only a set reads a body of, where `chain_rules_new` prints no read for it,
-/// or where the table's `KeptEntry` names the identity with its mark clear.
+/// or where the table's `KeptPlaces` names the identity with its mark clear.
 #[test]
 fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
     let code = flat_rust_by_tables(&chain(
@@ -947,7 +959,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
              .reading(1, &[]);"
         ),
         ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
-        format!("{RUNTIME}KeptEntry {{ id: 0x11,"),
+        "Self::LAYOUT_EXTS_ADMIT.kept_by_rank::<2>(&[(0x11, 0)])".to_string(),
         format!(
             "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
              codec: \"codec_zenoh_ext_zint\", read: {ZINT_READ} }}"

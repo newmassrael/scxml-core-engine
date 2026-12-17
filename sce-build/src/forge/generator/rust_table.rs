@@ -549,7 +549,8 @@ fn lower_with(
                     admit
                         .as_ref()
                         .map_or_else(|| "None".to_string(), |admit| format!("Some({admit})")),
-                    kept.as_deref().unwrap_or("&[]"),
+                    kept.as_ref()
+                        .map_or_else(|| "None".to_string(), |kept| format!("Some({kept})")),
                     site = rule["site"].as_str().unwrap_or_default(),
                 )
             }
@@ -1229,18 +1230,19 @@ fn read_of(
                             "id": format!("{:#x}", k.identity),
                             "field": k.id,
                             "ty": k.ty(),
-                            // docs/adr/0199, D3: an identity known only in a
-                            // build with a feature is kept only there.
-                            "cfg": k
-                                .feature
-                                .as_deref()
-                                .map(super::rust_feature_cfg)
-                                .unwrap_or_default(),
                         })
                     })
                     .collect();
                 admitted["kept"] = serde_json::Value::Array(fields);
                 admitted["kept_name"] = kept_name.clone().into();
+                // The admission makes the table of the fields by rank, an
+                // identity this build leaves out kept in none (docs/adr/0199,
+                // D3; docs/adr/0229, D8).
+                admitted["kept_by"] = admit
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim_start_matches('&')
+                    .into();
             }
             let kept = (scan.admits() && !kept.is_empty()).then(|| format!("Self::{kept_name}"));
             Ok((
@@ -2237,7 +2239,7 @@ mod tests {
         assert!(!owned.rows[0].contains(".deriving("), "{}", owned.rows[0]);
         assert!(
             owned.rows[1].contains(&format!(
-                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: &CODEC_LAID_EXTENSIONS_SITE, admit: None, kept: &[], entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
+                "{t}::Form::Chain {{ scan: Self::LAYOUT_EXTENSIONS_SCAN, site: &CODEC_LAID_EXTENSIONS_SITE, admit: None, kept: None, entry: <super::entry::Entry as {t}::TableType>::TABLE, held: <S as {t}::StatesList<CodecLaidExtensionsField>>::LIST }}"
             )),
             "{}",
             owned.rows[1]
@@ -2267,7 +2269,7 @@ mod tests {
         assert_eq!(view.rows[0], owned.rows[0]);
         assert!(
             view.rows[1].contains(&format!(
-                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), kept: &[], entry: <super::entry::EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
+                "admit: Some(Self::LAYOUT_EXTENSIONS_ADMIT), kept: None, entry: <super::entry::EntryView as {t}::TableType>::TABLE, held: <{list} as {t}::StatedContainer>::HELD }}"
             )),
             "{}",
             view.rows[1]
@@ -2290,7 +2292,7 @@ mod tests {
         )
         .expect("a table states the view");
         assert!(
-            view.rows[1].contains(&format!("admit: Some(&{shared}), kept: &[], ")),
+            view.rows[1].contains(&format!("admit: Some(&{shared}), kept: None, ")),
             "{}",
             view.rows[1]
         );

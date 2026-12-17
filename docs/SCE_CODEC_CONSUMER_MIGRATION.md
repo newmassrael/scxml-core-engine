@@ -8446,3 +8446,24 @@ Landing: the commit that adds this section. No set a document names and no defau
   names it on its cursor, `SceCursor::new(frame).admitting(&CLOSED)`.
 - **`Refusal::Unknown` is new:** an entry not marked mandatory that such a set refused. A marked one stays
   `Refusal::UnknownMandatory`. `Refusal` is `#[non_exhaustive]`, so no match breaks.
+
+## A Rust view's kept places are by rank, and the rank of an identity is one number in every build (ADR 0229, D8, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, no frame is judged otherwise, and
+no field of a generated view is named otherwise. Regenerated codecs need nothing; code that states an admission or a
+table by hand does.
+
+- **An admission states every identity in every build.** A `ChainAdmit::new` list that held an element under
+  `#[cfg(feature = "x")]` holds it plain, and `.lacking(&[#[cfg(not(feature = "x"))] 0x2])` after `new` names it where
+  the build leaves it out. `ChainAdmit::knows` answers `false` for it there, as before, and `ChainAdmit::rank` its place.
+- **`ChainAdmit::by_rank` refuses, where its constant is made,** a table of another count than the identities the
+  admission states, and one that places an identity it does not state or places one twice. It answered `NO_PLACE`
+  for an identity the build did not know, and now answers the place given: it is the table of the kinds a gate asks
+  for. The table of the slots of kept entries is `ChainAdmit::kept_by_rank`, which gives such an identity none.
+- **`KeptEntry` has no `id`,** and `table::Form::Chain.kept` is `Option<&'static KeptPlaces>`: `kept: &[]` is
+  `kept: None`, and `kept: &[KeptEntry { id, at, value_at }]` is `Some(&KeptPlaces { slot_of, places })` with
+  `slot_of: &ADMIT.kept_by_rank::<N>(&[(id, 0)])` and `places: &[KeptEntry { at, value_at }]`.
+- **No generated view declares a `Noted`.** A tool that bounds an image's stack by the callees of a scan's judge
+  names the runtime's in its place: the law's `judge`, `KeepFirst`, `NoteKinds` and the pair of two judges.
+- **`NoteKinds::<Asked, N>`, `Asked` a type with `EntryKinds` that says the `N` kinds, and `Judge` for `&mut J` and
+  for a pair, are new.** Code with a judge of its own keeps it.

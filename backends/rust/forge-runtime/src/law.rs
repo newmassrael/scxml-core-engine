@@ -338,6 +338,28 @@ impl<E: ?Sized> Judge<E> for () {
     fn judge(&mut self, _: &E) {}
 }
 
+/// A judge lent: what it makes of the entries is its owner's once the scan is
+/// done.
+impl<E: ?Sized, J: Judge<E> + ?Sized> Judge<E> for &mut J {
+    #[inline(always)]
+    fn judge(&mut self, entry: &E) {
+        (**self).judge(entry);
+    }
+}
+
+/// Two judges as one, each handed every entry, the first before the second: a
+/// scan whose list has a law and whose view notes what else its read asks of
+/// the entries is handed the two, or three as a pair of one and a pair, and the
+/// view declares no judge of its own (docs/adr/0225, D2, amendment of
+/// 2026-12-17).
+impl<E: ?Sized, A: Judge<E>, B: Judge<E>> Judge<E> for (A, B) {
+    #[inline(always)]
+    fn judge(&mut self, entry: &E) {
+        self.0.judge(entry);
+        self.1.judge(entry);
+    }
+}
+
 /// The law `A` run over a list's entries as the scan that counts them reads
 /// them, one at a time, so that the list it makes is held to its law without
 /// being read again (docs/adr/0065 §6 R8).

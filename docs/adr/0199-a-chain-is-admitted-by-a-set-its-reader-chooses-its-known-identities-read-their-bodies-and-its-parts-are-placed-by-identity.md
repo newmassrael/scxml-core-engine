@@ -9,6 +9,7 @@
 - Amended: 2026-12-17, a known body is read by the runtime's one read at the walk of its codec, once for each body
   codec (D4; below).
 - Amended: 2026-12-17, a reader's set may refuse every entry its chain does not know (below).
+- Amended: 2026-12-17, an identity a build leaves out keeps its rank and is noted (D3; ADR 0229, D8).
 - Amended by: ADR 0229 (2026-12-14): a backend whose decode walks a cursor judges a chain in that walk, the admission
   carried in the read's cursor, by the one judge of its runtime; D6's tie of the judgement to a hook is withdrawn.
   Its D2, amended 2026-12-17, carries the Rust backend's set and refusal in the cursor too, so what D1, D5 and D8
@@ -85,7 +86,9 @@ the same grammar and read by the same rule. In a build without it the identity i
 when marked mandatory and read past otherwise, and the view keeps no entry of it. The Rust backend writes the
 feature's `#[cfg]` through the helper ADR 0072 writes an arm's with on the identity's element of every table of the
 admission (its known identities, the bodies it reads, the entries the view keeps); the view's `keep` field exists
-in every build, so no public type depends on the build's features.
+in every build, so no public type depends on the build's features. Since 2026-12-17 the Rust admission states every
+identity in every build and is told those it leaves out (`ChainAdmit::lacking`, ADR 0229 D8): the verdicts are those
+above, and the scan notes the entry of such an identity, so a gate on it (`has`) reads one shape in every build.
 
 **D4. A known identity may name the codec its body is read by.** `<sce:known id body="alias">` names an imported
 codec, one whose decode takes no input. The body is the bytes the entry occupies after its identifier carrier,

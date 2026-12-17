@@ -14,7 +14,7 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 
 use super::*;
 use crate::__private::Sealed;
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, Repeat};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, KeptPlaces, Repeat};
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
 use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry};
@@ -2310,7 +2310,7 @@ const EXTS_ROWS: [CodecRow; 2] = [
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
             admit: None,
-            kept: &[],
+            kept: None,
             entry: &EXT,
             held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
         },
@@ -2412,7 +2412,7 @@ const SINGLE_ROWS: [CodecRow; 1] = [CodecRow::new(
         scan: &ONE_SCAN,
         site: &EXTS_SITE,
         admit: None,
-        kept: &[],
+        kept: None,
         entry: &EXT,
         held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
     },
@@ -2495,7 +2495,7 @@ const JUDGED_ROWS: [CodecRow; 2] = [
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
-            kept: &[],
+            kept: None,
             entry: &EXT,
             held: <BoundedList<Ext, 2, Inline> as StatedContainer>::HELD,
         },
@@ -2579,7 +2579,7 @@ const HOPS_ROWS: [CodecRow; 2] = [
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
-            kept: &[],
+            kept: None,
             entry: &HOP,
             held: <HopChain<'static> as StatedContainer>::HELD,
         },
@@ -2737,19 +2737,23 @@ struct KeptHops<'f> {
     two: Maybe<Hop>,
 }
 
-/// Where [`KeptHops`] keeps the last entry of each identity its chain knows.
-const KEPT_HOPS_PLACES: &[KeptEntry] = &[
+/// The fields [`KeptHops`] keeps entries in.
+const KEPT_HOPS_FIELDS: &[KeptEntry] = &[
     KeptEntry {
-        id: 1,
         at: offset_of!(KeptHops<'static>, one),
         value_at: Maybe::<Hop>::VALUE_OFFSET,
     },
     KeptEntry {
-        id: 2,
         at: offset_of!(KeptHops<'static>, two),
         value_at: Maybe::<Hop>::VALUE_OFFSET,
     },
 ];
+
+/// Where [`KeptHops`] keeps the last entry of each identity its chain knows.
+const KEPT_HOPS_PLACES: &KeptPlaces = &KeptPlaces {
+    slot_of: &const { EXTS_ADMIT.kept_by_rank::<2>(&[(1, 0), (2, 1)]) },
+    places: KEPT_HOPS_FIELDS,
+};
 
 const KEPT_HOPS_ROWS: [CodecRow; 2] = [
     CodecRow::new(
@@ -2758,7 +2762,7 @@ const KEPT_HOPS_ROWS: [CodecRow; 2] = [
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
-            kept: KEPT_HOPS_PLACES,
+            kept: Some(KEPT_HOPS_PLACES),
             entry: &HOP,
             held: <HopChain<'static> as StatedContainer>::HELD,
         },
@@ -2825,22 +2829,31 @@ fn kept_hops_table(rows: &'static [CodecRow]) -> CodecTable {
     )
 }
 
-/// The place of [`KeptHops`]'s first kept field, for the identity 3, which
-/// [`EXTS_ADMIT`] does not know.
-const KEPT_THREE: &[KeptEntry] = &[KeptEntry {
-    id: 3,
-    at: offset_of!(KeptHops<'static>, one),
-    value_at: Maybe::<Hop>::VALUE_OFFSET,
-}];
-
-// docs/adr/0180, D6: a view keeps the entry of an identity its chain knows, so
-// a table whose chain's row keeps another does not compile. The places are the
-// row's and no part of the admission (docs/adr/0229, amendment of 2026-12-15),
-// which the table checks them against.
+// docs/adr/0180, D6: a view keeps the entry of an identity by the rank its
+// chain's admission answers, so a table whose chain's row holds a slot for
+// another count of identities does not compile. The places are the row's and
+// no part of the admission (docs/adr/0229, D8), which the table checks them
+// against.
 #[test]
-#[should_panic(expected = "a chain keeps the entry of an identity it knows")]
-fn a_view_that_keeps_an_identity_its_chain_does_not_know_is_refused() {
-    const ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_ADMIT), KEPT_THREE);
+#[should_panic(expected = "a chain keeps its entries by the rank of each identity it states")]
+fn a_view_that_keeps_by_another_count_of_identities_than_its_chain_states_is_refused() {
+    const ONE_RANK: &KeptPlaces = &KeptPlaces {
+        slot_of: &[0],
+        places: KEPT_HOPS_FIELDS,
+    };
+    const ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_ADMIT), Some(ONE_RANK));
+    let _ = kept_hops_table(&ROWS);
+}
+
+// A slot names one of the view's fields, or none.
+#[test]
+#[should_panic(expected = "a chain keeps an identity in one of its view's fields")]
+fn a_view_that_keeps_an_identity_past_its_fields_is_refused() {
+    const PAST: &KeptPlaces = &KeptPlaces {
+        slot_of: &[0, 2],
+        places: KEPT_HOPS_FIELDS,
+    };
+    const ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_ADMIT), Some(PAST));
     let _ = kept_hops_table(&ROWS);
 }
 
@@ -2851,27 +2864,19 @@ fn a_view_that_keeps_an_identity_its_chain_does_not_know_is_refused() {
     expected = "a chain keeps the entry of an identity only where it states its admission"
 )]
 fn a_view_that_keeps_an_entry_of_a_chain_that_states_no_admission_is_refused() {
-    const ROWS: [CodecRow; 2] = kept_hops_rows!(None, KEPT_HOPS_PLACES);
+    const ROWS: [CodecRow; 2] = kept_hops_rows!(None, Some(KEPT_HOPS_PLACES));
     let _ = kept_hops_table(&ROWS);
 }
 
-// Each identity is kept in one field.
+// Each field keeps the entries of one identity.
 #[test]
-#[should_panic(expected = "a chain keeps the entry of each identity in one field")]
-fn a_view_that_keeps_an_identity_in_two_fields_is_refused() {
-    const TWICE: &[KeptEntry] = &[
-        KeptEntry {
-            id: 1,
-            at: offset_of!(KeptHops<'static>, one),
-            value_at: Maybe::<Hop>::VALUE_OFFSET,
-        },
-        KeptEntry {
-            id: 1,
-            at: offset_of!(KeptHops<'static>, two),
-            value_at: Maybe::<Hop>::VALUE_OFFSET,
-        },
-    ];
-    const ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_ADMIT), TWICE);
+#[should_panic(expected = "a chain keeps the entries of one identity in each field")]
+fn a_view_that_keeps_two_identities_in_one_field_is_refused() {
+    const SHARED: &KeptPlaces = &KeptPlaces {
+        slot_of: &[0, 0],
+        places: KEPT_HOPS_FIELDS,
+    };
+    const ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_ADMIT), Some(SHARED));
     let _ = kept_hops_table(&ROWS);
 }
 
@@ -2912,6 +2917,59 @@ fn a_view_keeps_the_last_entry_of_each_identity_its_chain_names() {
     assert_eq!(view.two.as_option(), None);
     let (_, verdict, _) = hops_read::<KeptHops<'_>>(&twice);
     assert_eq!(verdict, Err(CodecError::ChainEntryRefused));
+}
+
+/// [`EXTS_ADMIT`] in a build without the feature its identity 2 is stated
+/// under (docs/adr/0199, D3).
+const EXTS_LACKING: ChainAdmit = EXTS_ADMIT.lacking(&[2]);
+
+/// [`KeptHops`] in that build: the same fields, the places of both stated in
+/// every build.
+#[repr(transparent)]
+#[derive(Debug, PartialEq)]
+struct KeptHopsLacking<'f>(KeptHops<'f>);
+
+/// Where it keeps entries: as [`KEPT_HOPS_PLACES`] states, by the admission
+/// the build makes.
+const LACKING_PLACES: &KeptPlaces = &KeptPlaces {
+    slot_of: &const { EXTS_LACKING.kept_by_rank::<2>(&[(1, 0), (2, 1)]) },
+    places: KEPT_HOPS_FIELDS,
+};
+const LACKING_ROWS: [CodecRow; 2] = kept_hops_rows!(Some(&EXTS_LACKING), Some(LACKING_PLACES));
+const LACKING_HOPS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "KeptHopsLacking",
+        form: TableForm::View,
+    },
+    size_of::<KeptHopsLacking<'static>>(),
+    align_of::<KeptHopsLacking<'static>>(),
+    &LACKING_ROWS,
+);
+impl Sealed for KeptHopsLacking<'_> {}
+// SAFETY: as [`KeptHops`]'s, whose layout this transparent type has.
+unsafe impl TableType for KeptHopsLacking<'_> {
+    const TABLE: &'static CodecTable = &LACKING_HOPS;
+}
+// SAFETY: the chain's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for KeptHopsLacking<'f> {}
+
+// A build that leaves an identity out keeps its field none whatever the frame
+// holds, the field written as every other, and the others kept as before
+// (docs/adr/0229, D8, amendment of 2026-12-17). It turns red where the walker
+// keeps by the identity rather than by the slot of its rank, or where
+// `decode` clears no field of an identity the build leaves out.
+#[test]
+fn a_view_keeps_no_entry_of_an_identity_its_build_leaves_out() {
+    let frame = [0x82, 0x10, 0x01, 0x20, 0xAA];
+    let (view, verdict, shown) = hops_read::<KeptHopsLacking<'_>>(&frame);
+    assert_eq!((verdict, shown), (Ok(()), 1));
+    assert_eq!(view.0.one.as_option(), Some(&hop(0x01, 0x20)));
+    assert_eq!(view.0.two.as_option(), None);
+    let (view, verdict, shown) = hops_observed::<KeptHopsLacking<'_>>(&frame);
+    assert_eq!((verdict, shown), (Ok(()), 2));
+    assert_eq!(view.0.one.as_option(), Some(&hop(0x01, 0x20)));
+    assert_eq!(view.0.two.as_option(), None);
 }
 
 /// A list of one tick or more a view reads, its first held apart.
@@ -3049,7 +3107,7 @@ const HOPPED_ROWS: [CodecRow; 3] = [
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
             admit: Some(&EXTS_ADMIT),
-            kept: &[],
+            kept: None,
             entry: &HOP,
             held: <HopRun<'static> as StatedContainer>::HELD,
         },

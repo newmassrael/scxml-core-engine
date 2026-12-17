@@ -37,7 +37,8 @@
 use core::marker::PhantomData;
 
 use crate::bounded::{BoundedIter, Entries};
-use crate::codec::CodecError;
+use crate::codec::{CodecError, EntryKinds};
+use crate::law::Judge;
 use crate::storage::{HeldList, SceList};
 
 /// A kind of entry: which entries of a chain a gate names. Generated, one for
@@ -201,6 +202,49 @@ impl<const N: usize> ChainNotes<N> {
 impl<const N: usize> Default for ChainNotes<N> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The judge that notes of each entry a scan counts which kinds the gates on
+/// its chain ask for it is of, where the chain's admission reads no identity
+/// that says so (a chain that states none, or a gate that asks for part of an
+/// identity): `Asked` says the kinds, in the order the notes hold them, as the
+/// eager read of a chain asks them of each entry ([`EntryKinds`]), a type and
+/// so no function the scan is handed (docs/adr/0136). The one judge for every
+/// such chain, so a view declares none (docs/adr/0225, D2, amendment of
+/// 2026-12-17); a chain whose admission states its kinds is noted by rank
+/// (`crate::codec::Kept::noting`).
+pub struct NoteKinds<'n, Asked, const N: usize> {
+    notes: &'n mut ChainNotes<N>,
+    asked: PhantomData<Asked>,
+}
+
+impl<'n, Asked, const N: usize> NoteKinds<'n, Asked, N> {
+    /// The judge that notes in `notes` which of the kinds `Asked` each entry
+    /// is of.
+    #[inline]
+    pub fn new(notes: &'n mut ChainNotes<N>) -> Self {
+        Self {
+            notes,
+            asked: PhantomData,
+        }
+    }
+}
+
+impl<E, Asked: EntryKinds<E>, const N: usize> Judge<E> for NoteKinds<'_, Asked, N> {
+    #[inline]
+    fn judge(&mut self, entry: &E) {
+        const {
+            assert!(
+                <Asked as EntryKinds<E>>::COUNT == N,
+                "the notes hold each kind asked of an entry"
+            );
+        }
+        let mut kinds = [false; N];
+        for (kind, is) in kinds.iter_mut().enumerate() {
+            *is = Asked::is(entry, kind);
+        }
+        self.notes.note(kinds);
     }
 }
 
@@ -1065,6 +1109,59 @@ mod tests {
         fn matches(entry: &&u8) -> bool {
             **entry % 2 == 0
         }
+    }
+
+    /// docs/adr/0225, D2, amendment of 2026-12-17: the runtime's judge of the
+    /// kinds notes what notes taken entry by entry say, alone and as one of a
+    /// pair, each of which is handed every entry in order.
+    ///
+    /// Turns red where `NoteKinds::judge` notes an entry otherwise than its
+    /// tests say, or where the pair of `law.rs` hands an entry to one of the two
+    /// alone.
+    #[test]
+    fn the_judge_of_the_kinds_notes_each_entry_by_its_tests() {
+        struct Sum(u32);
+        impl Judge<u8> for Sum {
+            fn judge(&mut self, entry: &u8) {
+                self.0 = self.0 * 10 + u32::from(*entry);
+            }
+        }
+        struct EvenOrFive;
+        impl EntryKinds<u8> for EvenOrFive {
+            const COUNT: usize = 2;
+
+            fn is(entry: &u8, kind: usize) -> bool {
+                match kind {
+                    0 => entry % 2 == 0,
+                    1 => *entry == 5,
+                    _ => false,
+                }
+            }
+        }
+        let mut by_hand = ChainNotes::<2>::new();
+        let mut alone = ChainNotes::<2>::new();
+        let mut paired = ChainNotes::<2>::new();
+        let mut sum = Sum(0);
+        {
+            let mut judge = NoteKinds::<EvenOrFive, 2>::new(&mut alone);
+            let mut pair = (&mut sum, NoteKinds::<EvenOrFive, 2>::new(&mut paired));
+            let handed: [&mut dyn Judge<u8>; 2] = [&mut judge, &mut pair];
+            for judge in handed {
+                for entry in [1u8, 5, 4, 5, 2] {
+                    judge.judge(&entry);
+                }
+            }
+        }
+        for entry in [1u8, 5, 4, 5, 2] {
+            by_hand.note([entry % 2 == 0, entry == 5]);
+        }
+        assert_eq!(alone, by_hand);
+        assert_eq!(paired, by_hand);
+        assert_eq!(
+            (alone.count(), alone.first(0), alone.first(1)),
+            (5, Some(2), Some(1))
+        );
+        assert_eq!(sum.0, 15452);
     }
 
     /// The kind of a number below 3, beside [`Even`] as a second kind one

@@ -124,6 +124,12 @@ counted, and a part is placed where it was. Held by `chain::tests` in the runtim
 `a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_rank` in
 `sce-build/tests/a_chain_states_which_entries_it_admits.rs`.
 
+Amendment of 2026-12-17, at the same consumer's request (SR27; docs/adr/0229, D8): the rank is an identity's place
+among those the document states, in every build, so a gate on an identity known under a feature is noted by rank as
+any other, and `by_rank` gives an identity the build leaves out its kind; `kept_by_rank` gives it no slot. A site that
+also judges by the list's law, or whose gates ask for what no rank says, hands the scan the runtime's judges, alone
+or as a pair, and declares no struct: `Noted` is gone from every generated view.
+
 ### D3. A chain's scan is handed its site beside its table
 
 Amendment of 2026-12-13, at the same consumer's request: the scan tables of ten chains of one image differed only
@@ -372,8 +378,7 @@ build feature either, so nothing there takes this rule.
 
 - A generated tree whose set holds two chains or more of one admission over one entry codec moves: the entry's
   module gains the shared admission and each such chain loses its own. No golden of the tree holds such a set.
-- Every printed view that keeps an entry moves: its `Noted` is gone or holds the keep, and its kept locals are
-  slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
+- Every printed view that keeps an entry moves: its `Noted` is gone, and its kept locals are slots. A printed view that keeps its chain's first entry and nothing else moves too: its `Noted` is gone where
   the site neither judges by a law nor notes a kind, and holds `KeepFirst` where it does.
 - Every generated Rust codec with a chain its view scans or its table states moves: its scan table names no site,
   and its scan or its row names it. A set whose chains state one rule prints it once in its module of shared bodies,

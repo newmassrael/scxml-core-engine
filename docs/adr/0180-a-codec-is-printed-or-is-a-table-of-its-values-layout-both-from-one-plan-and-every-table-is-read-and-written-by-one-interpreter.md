@@ -85,7 +85,9 @@
   `OfKind` stay for what reads a list a value holds and no scan: the eager read, a value made by default and a
   projection from one form to another. Every other backend refuses a document that states `keep`, naming the
   `<sce:known>`, before the admission it refuses. A known identity whose entry is kept under `repeat="last"` is
-  kept as the last read whole, whether or not a participant's hook was shown it.
+  kept as the last read whole, whether or not a participant's hook was shown it. Since 2026-12-17 the places are the
+  table's row's, by the rank the admission answers, and a printed view declares no `Noted` (docs/adr/0229, D8;
+  docs/adr/0225, D2).
 - Step 6, D5 built (2026-12-03): a positional codec's parts, `{Codec}Parts<'a>`, are `#[repr(C)]` with each gated
   field a `Maybe`, and carry a table of their own (`TableForm::Parts`), which the encode alone reads: a number or a
   flag at its place, a byte string as `Bounded<FrameRun<'a>, ..>` (a row of `Form::Run`, written and never read), a

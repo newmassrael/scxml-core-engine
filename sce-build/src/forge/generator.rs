@@ -363,6 +363,27 @@ pub(crate) fn rust_feature_cfg_off(feature: &str) -> String {
     format!("#[cfg(not(feature = \"{feature}\"))]")
 }
 
+/// The identities of a chain's admission a build leaves out, of those it
+/// states, `known`, each with the build feature it is known under: each of them
+/// known under one, with the attribute of an element a build without the
+/// feature has (docs/adr/0199, D3), which the macro `chain_admit_new` prints as
+/// what the admission of that build lacks. An admission states every identity in
+/// every build, so each has one rank in all of them (docs/adr/0229, D8,
+/// amendment of 2026-12-17).
+pub(crate) fn rust_identities_left_out<'a>(
+    known: impl Iterator<Item = (u64, Option<&'a str>)>,
+) -> Vec<serde_json::Value> {
+    known
+        .filter_map(|(id, feature)| {
+            let feature = feature?;
+            Some(serde_json::json!({
+                "id": format!("{id:#x}"),
+                "cfg_off": rust_feature_cfg_off(feature),
+            }))
+        })
+        .collect()
+}
+
 /// The keys of the arm `arm`, an enumerated arm or the catch-all, that say the
 /// build feature it is compiled under (docs/adr/0072): the guard of each of its
 /// items on the backends that drop the arm from a build without it, and the

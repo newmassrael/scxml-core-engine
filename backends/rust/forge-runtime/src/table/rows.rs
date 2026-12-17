@@ -31,7 +31,7 @@ use sce_portable_bytes::raw;
 
 use super::layout::{FrameRun, FrameSlice};
 use super::{Bits, Gate, Source, ROW_INPUTS};
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptPlaces, NO_PLACE};
 use crate::records::ChainSite;
 
 /// How many numbers the walker keeps for the rows after the ones that read
@@ -475,11 +475,11 @@ pub enum Form {
         /// states it.
         admit: Option<&'static ChainAdmit>,
         /// The places a view keeps the entry of each known identity it names a
-        /// field for in (docs/adr/0180, D6), each an identity `admit` knows,
-        /// named once; empty where it keeps none. A fact of the view, not of
+        /// field for in (docs/adr/0180, D6), by the rank `admit` answers for
+        /// the identity; `None` where it keeps none. A fact of the view, not of
         /// what the chain admits, so the admission is numbers alone
-        /// (docs/adr/0229, amendment of 2026-12-15).
-        kept: &'static [KeptEntry],
+        /// (docs/adr/0229, D8).
+        kept: Option<&'static KeptPlaces>,
         /// The entry's table.
         entry: &'static CodecTable,
         /// Its place.
@@ -1609,39 +1609,47 @@ const fn check_chain(scan: &ChainScanTable, entry: &CodecTable, held: Held) {
 
 /// Check the places `kept` a view keeps the entries of a chain's known
 /// identities in (docs/adr/0180, D6), the chain admitting by `admit`: a chain
-/// keeps entries only where it states its admission and a view reads it, each
-/// of an identity it knows, named once, of an entry that owns nothing, so a
-/// kept entry is a copy of its bytes; and each place is a `Maybe` of the entry
+/// keeps entries only where it states its admission and a view reads it, by a
+/// table of a slot for each identity its document states, each slot one of the
+/// places and of one identity, of an entry that owns nothing, so a kept entry
+/// is a copy of its bytes; and each place is a `Maybe` of the entry
 /// inside the value, at the entry's alignment, past its flag, and overlaps no
 /// field a row writes.
 const fn check_kept(
-    (admit, kept): (Option<&ChainAdmit>, &[KeptEntry]),
+    (admit, kept): (Option<&ChainAdmit>, Option<&KeptPlaces>),
     entry: &CodecTable,
     held: Held,
     rows: &[CodecRow],
     value: Layout,
 ) {
-    if kept.is_empty() {
+    let Some(kept) = kept else {
         return;
-    }
+    };
     let Some(admit) = admit else {
         panic!("a chain keeps the entry of an identity only where it states its admission");
     };
-    let mut k = 0;
-    while k < kept.len() {
+    let slot_of = kept.slot_of;
+    let kept = kept.places;
+    assert!(
+        slot_of.len() == admit.stated(),
+        "a chain keeps its entries by the rank of each identity it states"
+    );
+    let mut rank = 0;
+    while rank < slot_of.len() {
+        let slot = slot_of[rank];
         assert!(
-            admit.knows(kept[k].id),
-            "a chain keeps the entry of an identity it knows"
+            slot == NO_PLACE || (slot as usize) < kept.len(),
+            "a chain keeps an identity in one of its view's fields"
         );
         let mut before = 0;
-        while before < k {
+        while before < rank {
             assert!(
-                kept[before].id != kept[k].id,
-                "a chain keeps the entry of each identity in one field"
+                slot == NO_PLACE || slot_of[before] != slot,
+                "a chain keeps the entries of one identity in each field"
             );
             before += 1;
         }
-        k += 1;
+        rank += 1;
     }
     assert!(
         matches!(held, Held::Span { .. } | Held::Headed { .. }),

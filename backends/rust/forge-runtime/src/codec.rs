@@ -346,7 +346,7 @@ pub use crate::chain::{
     read_body, read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead,
     ChainAdmit, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScan, ChainScanRule,
     ChainScanTable, ChainScanned, EntryAdmitted, EntryCarriers, KeepFirst, Kept, KeptEntry,
-    KnownBody, Repeat, KNOWN_IDENTITIES, NO_PLACE,
+    KeptPlaces, KnownBody, Repeat, KNOWN_IDENTITIES, NO_PLACE,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).
@@ -373,8 +373,8 @@ pub use crate::bounded::{
     FromEntries, LentRun, PlacedEntries, PlacedWalk, RunBytes, Text, TextRun, Unfilled,
 };
 pub use crate::membership::{
-    place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,
-    SkipAt, Slot, Slots, Without,
+    place_first, place_noted, Chain, ChainNotes, Key, Kinds, NoteKinds, NotedKey, NotedKinds,
+    OfKind, Placed, SkipAt, Slot, Slots, Without,
 };
 // The doors a generated decode reads a chain into its arm through, a decode's
 // alone (docs/adr/0065 §6 R6, amendment of 2026-11-05).

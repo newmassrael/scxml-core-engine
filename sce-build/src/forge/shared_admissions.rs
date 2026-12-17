@@ -213,17 +213,18 @@ impl SharedAdmission {
         let known: Vec<serde_json::Value> = self
             .known
             .iter()
-            .map(|(id, refuse, feature)| {
+            .map(|(id, refuse, _)| {
                 serde_json::json!({
                     "id": format!("{id:#x}"),
                     "repeat": if *refuse { "Refuse" } else { "Last" },
-                    "cfg": feature
-                        .as_deref()
-                        .map(crate::forge::generator::rust_feature_cfg)
-                        .unwrap_or_default(),
                 })
             })
             .collect();
+        let lacking = crate::forge::generator::rust_identities_left_out(
+            self.known
+                .iter()
+                .map(|(id, _, feature)| (*id, feature.as_deref())),
+        );
         let bodies = self
             .body_reads()
             .into_iter()
@@ -255,6 +256,7 @@ impl SharedAdmission {
         Some(serde_json::json!({
             "name": self.name(),
             "known": known,
+            "lacking": lacking,
             "id_shift": self.id_shift,
             "id_mask": format!("{:#x}", self.id_mask),
             "mandatory": self.mandatory,

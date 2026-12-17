@@ -13,6 +13,8 @@
   at its codec's walk, ADR 0199 amendment of 2026-12-17), at a downstream consumer's request.
 - Amended: 2026-12-17 (D2: the Rust backend carries a read's admission in its cursor and its reader too, and a hook
   answers nothing of it), at a downstream consumer's request.
+- Amended: 2026-12-17 (D8: a view's kept places are a row by the rank its admission answers, and that rank is one
+  number in every build), at a downstream consumer's request.
 - Amends: ADR 0199 (D6, "only a backend that shows a chain's entries to a hook has a participant's read to judge
   them in"; D8, where each construct is printed), ADR 0225 (D1 and D2 speak of the Rust printer; the other backends
   print each set and each chain's rules as constants of the codec's own header, D3 below).
@@ -212,6 +214,41 @@ most seven words (56 bytes on a 64-bit target), held as read-only data no reloca
 under each repeat rule, and the corpus of verdicts (D6) is unchanged. An admission no rules were handed now asks the
 set for a body it names of the chain, where it asked none; no generated set names one, since a set that reads a body
 of a chain rules the chain (ADR 0199, amendment of 2026-12-10).
+
+Amendment of 2026-12-17, at a downstream consumer's request (SR27): one judge of an entry decides what is kept and
+what is noted, and it decides the same in every build. ADR 0225 D2, amended the same day, had the scan of a printed
+view keep and note by the rank its admission reads. Three places still asked a second time which entry one is: the
+table's walker looked a kept entry up by its identity, a view declared a judge of its own (`Noted`) beside its
+scan where it judged by a law too, and a gate on an identity known under a feature was noted by a test of each
+entry, since a build without the feature had no rank for it.
+
+- The rank of an identity is its place among those the document states, not among those the build knows.
+  `ChainAdmit` is made of every stated identity, with no `cfg` on one, and `ChainAdmit::lacking` is told those the
+  build leaves out, one word of bits by rank. An identity a build leaves out is judged as before: unknown, refused
+  where its entry is marked and the set refuses such an entry, read past otherwise, shown to no hook and kept
+  nowhere (ADR 0199, D3). It is noted in the scan's `seen` and its rank is answered, so a gate that asks for it
+  reads what the frame holds. The shape of what follows a chain is what the sender laid out by the marker it
+  wrote; a build that does not know the marker reads that shape like any other.
+- `table::Form::Chain` names its kept places as `KeptPlaces`, a slot for each rank and the places, `None` where the
+  view keeps none. `KeptEntry` names no identity. The table of the slots is made in a constant by
+  `ChainAdmit::kept_by_rank`, which gives an identity the build leaves out `NO_PLACE`, and the table of the kinds a
+  gate asks for by `ChainAdmit::by_rank`, which gives every stated identity its kind. A table that places an identity
+  the chain does not state, or one twice, or is of another count than the stated identities, does not compile, and
+  `CodecTable::new` refuses a row whose slots are of another count, name no place, or name one twice.
+- A walk clears the field of every kept identity before its chain is read, in every build. In a build without an
+  identity's feature the walker wrote that identity's field nowhere, so it held what its place held before the read.
+- No view declares a judge. What a scan is handed beside its kept entries is the runtime's: the law's, the first
+  entry's (`KeepFirst`), the kinds' where the chain states no admission or the gate asks for part of an identity
+  (`NoteKinds`), or a pair of them, which `Judge` is for. The kinds are said to `NoteKinds` by a type, `Asked`,
+  with the runtime's `EntryKinds`, as the eager read is told them (ADR 0136), and not by a closure, so the scan is
+  handed no function.
+
+No verdict moves, and no value a build read before. An admission holds one word more. Held by
+`an_identity_a_build_leaves_out_keeps_its_rank_and_is_kept_nowhere` and
+`a_build_without_a_feature_notes_the_identity_it_leaves_out_and_shows_none_of_it` of the runtime's `chain.rs`, by
+`a_view_keeps_no_entry_of_an_identity_its_build_leaves_out` of its `table/walker_tests.rs`, and by
+`forge_chain_gated_marker.rs` of the conformance crate, which reads the same frames in a build with the feature and in
+one without.
 
 
 ### D9. An admission the chains of a set state alike is one constant, whatever bodies it reads

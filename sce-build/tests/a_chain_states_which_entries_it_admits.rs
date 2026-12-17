@@ -409,7 +409,7 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
         // flag is clear, so it holds one entry or more, and the runtime's keep
         // of the first entry holds its first.
         format!(
-            "{runtime}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.by_rank::<2>(\
+            "{runtime}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(\
              &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
              Some(&mut {runtime}KeepFirst::<{entry}>::new(&mut _first)))"
         ),
@@ -429,10 +429,8 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
 /// declares no judge of its own: no struct beside its scan and no impl of the
 /// runtime's `Judge`, which the runtime's keep is the one impl of.
 ///
-/// Turns red where `ChainNotes::judge` of `rust_view.rs` declares `Noted`
-/// for a site whose only step is the keep of its first entry
-/// (`if headed && steps.is_empty()`), or keeps the entries it keeps by
-/// identity by a step of its own.
+/// Turns red where `ChainNotes::judge` of `rust_view.rs` declares a struct or
+/// keeps the entries it keeps by identity by a judge of its own.
 #[test]
 fn a_view_that_only_keeps_declares_no_judge() {
     let code = rust_of_admitted_chain();
@@ -561,12 +559,13 @@ fn gated_by(asked: &str) -> String {
 /// docs/adr/0225, D2, amendment of 2026-12-17: a gate after a chain that
 /// asks for an identity its admission knows is read from the notes the scan
 /// takes by the rank it reads each entry's identity at, beside the entries it
-/// keeps, so the view declares no judge to note it; a gate that asks for an
-/// identity the admission does not know is noted entry by entry, as before.
+/// keeps; a gate that asks for an identity the admission does not state is
+/// noted by its test of each entry, by the runtime's judge of the kinds beside
+/// its keep of the first entry. The view declares no judge for either.
 ///
 /// Turns red where `chain_ranked_kinds` of `rust_view.rs` answers a kind
-/// whose identity the admission does not know, where `ChainNotes::judge`
-/// keeps the step that notes a kind the scan notes by rank, or where
+/// whose identity the admission does not state, where `ChainNotes::judge`
+/// hands a test of a kind the scan notes by rank or declares a struct, or where
 /// `tlv_chain_decode_stmt` makes the notes of anything but the scan's count
 /// and the first entry it noted of each kind.
 #[test]
@@ -576,7 +575,7 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
     for said in [
         "let mut _noted_kinds = [None::<usize>; 1];".to_string(),
         format!(
-            "{runtime}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x1, 0)]) }}, \
+            "{runtime}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }}, \
              &mut _slots_exts).noting(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) }}, \
              &mut _noted_kinds)"
         ),
@@ -588,17 +587,67 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
             "push_message does not print `{said}`:\n{code}"
         );
     }
-    for unsaid in ["struct Noted", ".note([", "Judge<"] {
+    for unsaid in ["struct Noted", "NoteKinds", "Judge<"] {
         assert!(
             !code.contains(unsaid),
             "push_message notes a kind its scan notes by rank (`{unsaid}`):\n{code}"
         );
     }
-    // Identity 3 is no identity the admission knows: the scan's judge tests
-    // each entry for it.
+    // Identity 3 is no identity the admission states: the runtime's judge of
+    // the kinds tests each entry for it, beside the keep of the first entry.
     let code = rust_with_views("push_message", &gated_by("0x3"));
-    assert!(
-        code.contains("struct Noted") && code.contains(".note([") && !code.contains(".noting("),
-        "push_message does not note a kind its admission does not know entry by entry:\n{code}"
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+    let asked = format!("impl {runtime}EntryKinds<{entry}> for Asked {{");
+    let judges = format!(
+        "Some(&mut ({runtime}NoteKinds::<Asked, 1>::new(&mut _notes_exts), \
+         {runtime}KeepFirst::<{entry}>::new(&mut _first)))"
     );
+    assert!(
+        code.contains(&asked) && code.contains(&judges) && !code.contains(".noting("),
+        "push_message does not note a kind its admission does not state entry by entry:\n{code}"
+    );
+    assert!(
+        !code.contains("struct Noted") && !code.contains("Judge<"),
+        "push_message declares a judge of its own:\n{code}"
+    );
+}
+
+/// docs/adr/0229, D8, amendment of 2026-12-17: a gate on an identity the
+/// document states under a build feature is read from the notes the scan takes
+/// by rank, in every build, since the admission states the identity in every
+/// build and says which of them a build leaves out: the fields the gate decides
+/// follow the entries of the frame and not the build.
+///
+/// Turns red where `chain_ranked_kinds` of `rust_view.rs` tests a featured
+/// identity entry by entry, or where `chain_admit_new` of
+/// `forge_rust_table.jinja2` states an identity under a `cfg`, so that its rank
+/// moves with the build.
+#[test]
+fn a_gate_on_an_identity_known_under_a_feature_is_noted_by_its_rank_in_every_build() {
+    let runtime = "::sce_forge_runtime::codec::";
+    let code = rust_with_views(
+        "push_message",
+        &gated_by("0x2").replace(
+            r#"mandatory="false" repeat="refuse"/>"#,
+            r#"mandatory="false" repeat="refuse" feature="transport-shm"/>"#,
+        ),
+    );
+    for said in [
+        format!("&[(0x1, {runtime}Repeat::Last), (0x2, {runtime}Repeat::Refuse)],"),
+        ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2])".to_string(),
+        ".noting(&const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) }, &mut _noted_kinds)"
+            .to_string(),
+        format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+    for unsaid in ["NoteKinds", "#[cfg(feature = \"transport-shm\")]"] {
+        assert!(
+            !code.contains(unsaid),
+            "push_message notes a featured kind by the build (`{unsaid}`):\n{code}"
+        );
+    }
 }

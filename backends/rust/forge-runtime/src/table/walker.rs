@@ -51,7 +51,7 @@ use super::rows::{
 };
 use super::{Bits, ChainTable, Gate, Source, ROW_INPUTS};
 use crate::bounded::write_walked;
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, RuleScan};
+use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, EntryAdmitted, KeptPlaces, RuleScan};
 use crate::codec::{
     put_quic_varint, put_vle, widen_usize, ByteSink, CodecError, SinkRefused, QUIC_VARINT_MAX,
 };
@@ -466,8 +466,11 @@ pub(crate) unsafe fn decode<'f>(
         // A view keeps the entry of each identity its chain names in a field
         // of its own (docs/adr/0180, D6), which holds none until the chain's
         // read keeps one: an absent chain keeps none.
-        if let Form::Chain { kept: places, .. } = row.form {
-            for entry in places {
+        if let Form::Chain {
+            kept: Some(places), ..
+        } = row.form
+        {
+            for entry in places.places {
                 // SAFETY: `CodecTable::new` holds each kept place inside the
                 // value, a `Maybe` whose flag is first.
                 unsafe { offset(out, entry.at).cast::<bool>().as_ptr().write(false) };
@@ -698,7 +701,7 @@ struct Link {
     scan: &'static ChainScanTable,
     site: &'static ChainSite,
     admit: Option<&'static ChainAdmit>,
-    kept: &'static [KeptEntry],
+    kept: Option<&'static KeptPlaces>,
     entry: &'static CodecTable,
 }
 
@@ -875,8 +878,9 @@ unsafe fn decode_chain<'f>(
 /// where the chain's admission, if its document states one, admits it by the
 /// set `reader` carries (docs/adr/0173 decision 5, docs/adr/0229, D2): an
 /// entry the admission refuses has its refusal recorded in the reader, and one
-/// it reads past is not shown. An entry read whole of an identity the admission keeps
-/// is copied into its field of `value`, the view the chain is a field of,
+/// it reads past is not shown. An entry read whole of an identity the view keeps,
+/// told by the rank the admission answered as it judged it (docs/adr/0229,
+/// D8), is copied into its field of `value`, the view the chain is a field of,
 /// over the one kept before it (docs/adr/0180, D6). Answers the entry's
 /// carrier.
 ///
@@ -904,20 +908,23 @@ unsafe fn chain_entry<'f>(
     let admitted = match link.admit {
         Some(admit) => {
             let bytes = reader.since(at);
-            admit.admit(reader, *link.site, carrier, bytes, seen).shown
+            admit.admit(reader, *link.site, carrier, bytes, seen)
         }
-        None => true,
+        None => EntryAdmitted {
+            shown: true,
+            rank: None,
+        },
     };
-    if admitted {
+    if admitted.shown {
         // SAFETY: the slot holds a value of the entry's type, read from the
         // frame of `'f`, live and not written while the hook is shown it.
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };
         show_entry(reader, &mut Shown(hook), *link.site, &entry, at);
     }
-    let kept = link.admit.and_then(|admit| {
-        let id = admit.identity(carrier);
-        link.kept.iter().find(|kept| kept.id == id)
-    });
+    let kept = link
+        .kept
+        .zip(admitted.rank)
+        .and_then(|(kept, rank)| kept.of(rank));
     if let (Some(kept), false) = (kept, reader.failed()) {
         // SAFETY: `CodecTable::new` holds the kept place inside the value, a
         // `Maybe` of the entry's type whose value lies `value_at` past its

@@ -354,19 +354,42 @@ const fn range_in_place(shift: u8, width: u8) -> u64 {
     }
 }
 
-/// A known identity whose entry the view that reads the chain keeps
-/// (docs/adr/0180, D6): the identity, the offset of the view's field that
-/// keeps it, a `Maybe` of the entry's view, its flag first, and the offset of
-/// that `Maybe`'s value from its flag. A view its table reads names them in its
-/// chain's row, beside the admission whose identities they are.
+/// A field of a view its table reads that keeps the last entry of one known
+/// identity of a chain (docs/adr/0180, D6): the offset of the field, a `Maybe`
+/// of the entry's view, its flag first, and the offset of that `Maybe`'s value
+/// from its flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptEntry {
-    /// The identity, one the chain knows.
-    pub id: u64,
     /// The offset of the field within the view.
     pub at: usize,
     /// The offset of the entry within the field (`Maybe::VALUE_OFFSET`).
     pub value_at: usize,
+}
+
+/// The fields a view its table reads keeps the entries of a chain's known
+/// identities in, which the chain's row names beside its admission
+/// (docs/adr/0180, D6; docs/adr/0229, D8): each field, and the place among
+/// them of the one each rank's entries are kept in, the table a printed view's
+/// scan keeps by ([`Kept`]), made alike ([`ChainAdmit::kept_by_rank`]). An
+/// entry's identity is read once, by the admission that judges it, and the
+/// walker keeps the entry by the rank it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptPlaces {
+    /// The place in [`Self::places`] of each rank, [`NO_PLACE`] where the view
+    /// keeps no entry of its identity.
+    pub slot_of: &'static [u8],
+    /// The fields, each of one identity.
+    pub places: &'static [KeptEntry],
+}
+
+impl KeptPlaces {
+    /// The field the entries of the identity of the rank `rank` are kept in,
+    /// where the view keeps them.
+    #[inline]
+    pub(crate) fn of(&self, rank: u32) -> Option<&'static KeptEntry> {
+        let slot = *self.slot_of.get(usize::try_from(rank).ok()?)?;
+        self.places.get(usize::from(slot))
+    }
 }
 
 /// What a chain admits of the entries it reads, as its document states it
@@ -388,8 +411,13 @@ pub struct KeptEntry {
 /// is handed and checks them, and [`ChainAdmit::ruled`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainAdmit {
-    /// The identities the chain knows, and what a second entry of each does.
+    /// The identities the chain's document states, and what a second entry of
+    /// each does.
     known: Known,
+    /// Those of them this build does not know, a bit each by their rank: the
+    /// ones the document states under a build feature it leaves out
+    /// (docs/adr/0199, D3).
+    unbuilt: u64,
     /// The reserved value, where it lies in the carrier; zero where the chain
     /// reserves none.
     reserved_bits: u64,
@@ -589,8 +617,10 @@ impl ChainRules {
 }
 
 impl ChainAdmit {
-    /// The admission that knows `known` (ascending, distinct, at most
-    /// [`KNOWN_IDENTITIES`], each within the bits `id` reads), reads an entry's
+    /// The admission that knows `known`, every identity the chain's document
+    /// states (ascending, distinct, at most [`KNOWN_IDENTITIES`], each within the
+    /// bits `id` reads), but for those [`Self::lacking`] says the build leaves
+    /// out, reads an entry's
     /// identity as the range `id` of its carrier and its mark as the one bit
     /// `mandatory`, which lies within `id`: an identity is whole, its mark one
     /// of its bits, so an entry that bears another mark than a known identity
@@ -657,6 +687,7 @@ impl ChainAdmit {
         };
         Self {
             known,
+            unbuilt: 0,
             reserved_bits: 0,
             rules: None,
             id_shift: id.shift,
@@ -664,6 +695,29 @@ impl ChainAdmit {
             reserved_shift: 0,
             reserved_width: 0,
             body_at: 0,
+        }
+    }
+
+    /// This admission in a build that does not know the identities `unbuilt`,
+    /// each one the chain's document states under a build feature the build
+    /// leaves out (docs/adr/0199, D3). An entry of one is judged as of an
+    /// identity the chain does not know and kept nowhere; its rank stays, so
+    /// the scan notes it in every build and each rank is one number in all of
+    /// them. Made in the constant that holds it, so an identity the document
+    /// does not state does not compile.
+    pub const fn lacking(self, unbuilt: &[u64]) -> Self {
+        let mut bits = self.unbuilt;
+        let mut at = 0;
+        while at < unbuilt.len() {
+            let Some(rank) = self.rank(unbuilt[at]) else {
+                panic!("a build leaves out an identity its chain's document states");
+            };
+            bits |= 1u64 << rank;
+            at += 1;
+        }
+        Self {
+            unbuilt: bits,
+            ..self
         }
     }
 
@@ -760,19 +814,29 @@ impl ChainAdmit {
 
     /// Whether this build of the admission knows the identity `id`: an
     /// identity the document knows only under a build feature is known only in
-    /// a build with it (docs/adr/0199, D3), and a printed view's scan keeps an
-    /// entry of such an identity where this says the build knows it.
+    /// a build with it (docs/adr/0199, D3).
     pub const fn knows(&self, id: u64) -> bool {
-        self.rank(id).is_some()
+        match self.rank(id) {
+            Some(rank) => (self.unbuilt >> rank) & 1 == 0,
+            None => false,
+        }
     }
 
-    /// The rank of the identity `id` among those this build of the admission
-    /// knows, ascending, and `None` where it knows none: the place of the
-    /// identity in a view's tables of the slots it keeps entries in and of the
-    /// kinds its gates ask for ([`Self::by_rank`]). An
-    /// identity the document knows only under a build feature has a rank only
-    /// in a build with it, and every identity above it ranks one higher there
-    /// (docs/adr/0199, D3), so a rank is read in the build that compiles it.
+    /// How many identities the chain's document states.
+    pub(crate) const fn stated(&self) -> usize {
+        match self.known {
+            Known::Dense { known, .. } => (known[0].count_ones() + known[1].count_ones()) as usize,
+            Known::Listed { known, .. } => known.len(),
+        }
+    }
+
+    /// The rank of the identity `id` among those the chain's document states,
+    /// ascending, and `None` where it states none: the place of the identity in
+    /// a view's tables of the slots it keeps entries in and of the kinds its
+    /// gates ask for ([`Self::kept_by_rank`], [`Self::by_rank`]). It is one
+    /// number in every build: an identity the document states under a build
+    /// feature has it in a build without the feature too, where
+    /// [`Self::knows`] says the build does not know it (docs/adr/0199, D3).
     pub const fn rank(&self, id: u64) -> Option<u32> {
         match self.known {
             Known::Dense { known, .. } => {
@@ -801,18 +865,20 @@ impl ChainAdmit {
         }
     }
 
-    /// A view's table of the places of this admission's known identities, by
-    /// rank ([`Self::rank`]): `placed` names identities, whole, each with its
-    /// place, the slot a view keeps its entries in or the kind a gate on the
-    /// chain asks for, and each rank no identity of it names is [`NO_PLACE`].
-    /// An identity this build does not know is left out, so one statement of
-    /// the table serves every build of the document (docs/adr/0199, D3). `R`
-    /// is the count of the identities the document knows, which is at least
-    /// the count this build knows. The scan reads each entry's place by the
-    /// rank it found its identity at ([`Kept`], docs/adr/0225, D2, amendment
-    /// of 2026-12-17). Made in a constant, so a table that breaks these does
-    /// not compile.
+    /// A view's table of the places of the identities the chain's document
+    /// states, by rank ([`Self::rank`]): `placed` names identities, whole, each
+    /// once, with its place, the kind a gate on the chain asks for, and each
+    /// rank no identity of it names is [`NO_PLACE`]. `R` is the count of the
+    /// identities the document states. It is the same table in every build: the
+    /// fields a gate decides follow the entries of the frame and not the
+    /// build, so an entry of an identity the build does not know is noted as
+    /// one it knows is (docs/adr/0229, D8, amendment of 2026-12-17). Made in a
+    /// constant, so a table that breaks these does not compile.
     pub const fn by_rank<const R: usize>(&self, placed: &[(u64, u8)]) -> [u8; R] {
+        assert!(
+            R == self.stated(),
+            "a view's table has a place for each identity the chain states"
+        );
         let mut places = [NO_PLACE; R];
         let mut at = 0;
         while at < placed.len() {
@@ -821,21 +887,39 @@ impl ChainAdmit {
                 place != NO_PLACE,
                 "an identity is placed in one of the view's places"
             );
-            if let Some(rank) = self.rank(id) {
-                assert!(
-                    (rank as usize) < R,
-                    "a view's table has a place for each identity the chain knows"
-                );
-                places[rank as usize] = place;
-            }
+            let Some(rank) = self.rank(id) else {
+                panic!("a view places an identity its chain states");
+            };
+            assert!(
+                places[rank as usize] == NO_PLACE,
+                "a view places each identity once"
+            );
+            places[rank as usize] = place;
             at += 1;
         }
         places
     }
 
-    /// The rank of the known identity `id` among the identities the chain
-    /// knows, below [`KNOWN_IDENTITIES`], and whether a second entry of it
-    /// refuses the frame; `None` where the chain does not know it.
+    /// [`Self::by_rank`] of the slots a view keeps entries in: an identity
+    /// this build does not know is kept in none, so one statement of the table
+    /// serves every build of the document (docs/adr/0199, D3). The scan and
+    /// the walker of a table read each entry's slot by the rank the admission
+    /// found its identity at ([`Kept`], [`KeptPlaces`]).
+    pub const fn kept_by_rank<const R: usize>(&self, placed: &[(u64, u8)]) -> [u8; R] {
+        let mut places = self.by_rank::<R>(placed);
+        let mut rank = 0;
+        while rank < R {
+            if (self.unbuilt >> rank) & 1 != 0 {
+                places[rank] = NO_PLACE;
+            }
+            rank += 1;
+        }
+        places
+    }
+
+    /// The rank of the identity `id` among those the chain's document states,
+    /// below [`KNOWN_IDENTITIES`], and whether a second entry of it refuses the
+    /// frame where the build knows it; `None` where the document states none.
     ///
     /// An admission that holds its identities a bit each answers by the bit
     /// and counts the bits below it; one that holds them listed searches them
@@ -918,11 +1002,11 @@ impl ChainAdmit {
     }
 
     /// Judge the entry of the chain at `site` whose identifier carrier is
-    /// `carrier` and which occupies `bytes` by `set`, `seen` holding the known
-    /// identities the chain has read before it, a bit each by its rank, which
-    /// this notes: `Ok(Some(rank))` where it is shown, the rank of its identity
-    /// among those the chain knows, `Ok(None)` where it is read past, and why
-    /// where it is refused.
+    /// `carrier` and which occupies `bytes` by `set`, `seen` holding the
+    /// identities the document states the chain has read before it, a bit each
+    /// by its rank, which this notes: whether it is shown or read past, with the
+    /// rank of its identity where the document states it, and why where it is
+    /// refused.
     ///
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
     /// refuses it, whatever the entry's mandatory flag says; then the identity,
@@ -931,7 +1015,10 @@ impl ChainAdmit {
     /// unknown where `set` refuses every such entry. The identity is
     /// whole, its mandatory flag among its bits, so an entry that bears another
     /// mark than a known identity's is an unknown one: its repeat is not
-    /// noted and its body not read.
+    /// noted and its body not read. One the document states under a feature the
+    /// build leaves out is unknown too (docs/adr/0199, D3): it is noted, for
+    /// its identity is stated, its repeat refuses nothing and its body is not
+    /// read.
     fn judge(
         &self,
         set: &AdmissionSet,
@@ -939,33 +1026,44 @@ impl ChainAdmit {
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<Option<u32>, Refusal> {
+    ) -> Result<EntryAdmitted, Refusal> {
         if set.refuse_reserved && self.reserved(carrier) {
             return Err(Refusal::Reserved);
         }
         let id = self.identity(carrier);
-        match self.find(id) {
-            Some((rank, refuses)) => {
-                // `rank` is below KNOWN_IDENTITIES, the width of `seen`.
-                let bit = 1u64 << rank;
-                let again = *seen & bit != 0;
-                *seen |= bit;
+        let found = self.find(id);
+        if let Some((rank, refuses)) = found {
+            // `rank` is below KNOWN_IDENTITIES, the width of `seen`.
+            let bit = 1u64 << rank;
+            let again = *seen & bit != 0;
+            *seen |= bit;
+            if self.unbuilt & bit == 0 {
                 if again && refuses {
                     return Err(Refusal::Repeated);
                 }
-                self.read_body(set, site, id, bytes).map(|()| Some(rank))
+                return self
+                    .read_body(set, site, id, bytes)
+                    .map(|()| EntryAdmitted {
+                        shown: true,
+                        rank: Some(rank),
+                    });
             }
-            None if self.marked(id) && (set.refuse_unknown_mandatory || set.refuse_unknown) => {
-                Err(Refusal::UnknownMandatory)
-            }
-            None if set.refuse_unknown => Err(Refusal::Unknown),
-            None => Ok(None),
         }
+        if self.marked(id) && (set.refuse_unknown_mandatory || set.refuse_unknown) {
+            return Err(Refusal::UnknownMandatory);
+        }
+        if set.refuse_unknown {
+            return Err(Refusal::Unknown);
+        }
+        Ok(EntryAdmitted {
+            shown: false,
+            rank: found.map(|(rank, _)| rank),
+        })
     }
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier` and which occupies `bytes` is shown to the hook of the read,
-    /// and the rank of its identity among those the chain knows
+    /// and the rank of its identity among those the chain's document states
     /// ([`EntryAdmitted`]), judged by the set `reader` carries (docs/adr/0229,
     /// D2): a participant's says what [`Self::judge`] says, an entry it refuses
     /// recorded in `reader` as the frame's refusal (docs/adr/0199, D5) and not
@@ -997,10 +1095,7 @@ impl ChainAdmit {
             };
         };
         match self.judge(set, site, carrier, bytes, seen) {
-            Ok(rank) => EntryAdmitted {
-                shown: rank.is_some(),
-                rank,
-            },
+            Ok(admitted) => admitted,
             Err(why) => {
                 let identity = self.identity(carrier);
                 let mandatory = self.marked(identity);
@@ -1061,8 +1156,9 @@ impl<E: Clone> Judge<E> for KeepFirst<'_, E> {
 /// places by the rank its admission found the entry's identity at as it
 /// judged or noted it ([`EntryAdmitted`]), so the identity is read once, by the
 /// admission: the view states the place of each rank as a constant its
-/// admission makes ([`ChainAdmit::by_rank`]), an identity known only in a
-/// build with a feature ranked in that build alone (docs/adr/0199, D3). The
+/// admission makes ([`ChainAdmit::kept_by_rank`], [`ChainAdmit::by_rank`]), so
+/// an identity known only in a build with a feature is kept only there and
+/// noted in every build (docs/adr/0199, D3). The
 /// entry is moved into its slot once the scan is done with it, so the keep
 /// copies nothing and calls nothing. One type for every view whose chain's
 /// entries are of one type, so no view declares a judge to keep or note
@@ -1085,7 +1181,7 @@ pub struct Kept<'n, E> {
 impl<'n, E> Kept<'n, E> {
     /// The keep that puts each entry the scan counts in the slot of `slots`
     /// that `slot_of` names for the rank of its identity
-    /// ([`ChainAdmit::by_rank`]): each slot one of them.
+    /// ([`ChainAdmit::kept_by_rank`]): each slot one of them.
     #[inline]
     pub fn new(slot_of: &'n [u8], slots: &'n mut [Maybe<E>]) -> Self {
         debug_assert!(
@@ -1164,7 +1260,7 @@ pub trait Admits: sealed::Sealed + Copy {
     /// `carrier` and which occupies `bytes` is shown to the hook of the read,
     /// judged by the set `reader` carries (docs/adr/0229, D2), `seen` holding
     /// what the scan noted of the entries before it, and the rank of its
-    /// identity among those the chain knows ([`EntryAdmitted`]); an entry
+    /// identity among those the document states ([`EntryAdmitted`]); an entry
     /// refused is recorded in `reader` as the frame's refusal (docs/adr/0128,
     /// docs/adr/0199) and not shown.
     fn admits(
@@ -1179,14 +1275,17 @@ pub trait Admits: sealed::Sealed + Copy {
 
 /// What the admission of a chain answers of an entry a scan has read
 /// ([`Admits::admits`]): whether the entry is shown to the hook, and the rank
-/// of its identity among those the chain knows ([`ChainAdmit::rank`]), by which
-/// the scan keeps it ([`Kept`]), `None` for an identity it does not know
-/// (docs/adr/0225, D2, amendment of 2026-12-17).
+/// of its identity among those the chain's document states
+/// ([`ChainAdmit::rank`]), by which the scan keeps and notes it ([`Kept`]) and a
+/// table's walker keeps it ([`KeptPlaces`]), `None` for an identity it does not
+/// state (docs/adr/0225, D2, amendment of 2026-12-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryAdmitted {
     /// Whether the entry is shown to the hook.
     pub shown: bool,
-    /// The rank of its identity among those the chain knows.
+    /// The rank of its identity among those the document states, in a build
+    /// that leaves the identity out too, where the entry is read past and kept
+    /// in no slot.
     pub rank: Option<u32>,
 }
 
@@ -1222,8 +1321,8 @@ impl Admits for AdmitsEvery {
 }
 
 impl Admits for &'static ChainAdmit {
-    /// The known identities the scan has read, a bit each by its place among
-    /// them.
+    /// The identities the chain's document states the scan has read, a bit each
+    /// by its rank among them, in a build that leaves some of them out too.
     type Seen = u64;
 
     #[inline(always)]
@@ -2476,7 +2575,7 @@ mod tests {
         assert!(matches!(RULED.known, Known::Dense { .. }) && RULED.rules.is_some());
         let wide = ChainAdmit::new(&HIGH_LAST, Span::range(0, 8), Span::range(6, 1));
         assert!(matches!(wide.known, Known::Listed { .. }));
-        assert!(core::mem::size_of::<ChainAdmit>() <= 7 * core::mem::size_of::<u64>());
+        assert!(core::mem::size_of::<ChainAdmit>() <= 8 * core::mem::size_of::<u64>());
     }
 
     /// What an admission of the identities `known`, read as the range `id` of
@@ -2490,7 +2589,7 @@ mod tests {
         set: &AdmissionSet,
         carrier: u64,
         seen: &mut u64,
-    ) -> Result<Option<u32>, Refusal> {
+    ) -> Result<EntryAdmitted, Refusal> {
         if set.refuse_reserved && reserved != 0 && carrier & reserved == reserved {
             return Err(Refusal::Reserved);
         }
@@ -2503,9 +2602,10 @@ mod tests {
                 if again && known[at].1 == Repeat::Refuse {
                     Err(Refusal::Repeated)
                 } else {
-                    Ok(Some(
-                        u32::try_from(at).expect("a chain knows at most 64 identities"),
-                    ))
+                    Ok(EntryAdmitted {
+                        shown: true,
+                        rank: Some(u32::try_from(at).expect("a chain knows at most 64 identities")),
+                    })
                 }
             }
             None if (carrier >> mark) & 1 == 1
@@ -2514,7 +2614,10 @@ mod tests {
                 Err(Refusal::UnknownMandatory)
             }
             None if set.refuse_unknown => Err(Refusal::Unknown),
-            None => Ok(None),
+            None => Ok(EntryAdmitted {
+                shown: false,
+                rank: None,
+            }),
         }
     }
 
@@ -2594,7 +2697,7 @@ mod tests {
     /// its second, by the rank [`ADMIT`] holds each at, as a printed view
     /// states it (docs/adr/0225, D2, amendment of 2026-12-17): [`ADMIT`]
     /// knows three identities, and 5 is kept in no slot.
-    const KEPT_ONE_TWO: [u8; 3] = ADMIT.by_rank::<3>(&[(1, 0), (2, 1)]);
+    const KEPT_ONE_TWO: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(1, 0), (2, 1)]);
 
     /// The table of a view whose gates ask for identity 5, its first kind,
     /// and 2, its second.
@@ -2653,17 +2756,16 @@ mod tests {
         (count, r.verdict(), keeps)
     }
 
-    /// A rank is an identity's place among those the admission knows,
-    /// ascending, in either form it holds them in, and a view's table of
-    /// places is read by it; an identity the build does not know has no rank
-    /// and is left out of the table (docs/adr/0225, D2, amendment of
+    /// A rank is an identity's place among those the chain's document states,
+    /// ascending, in either form the admission holds them in, and a view's
+    /// table of places is read by it (docs/adr/0225, D2, amendment of
     /// 2026-12-17).
     ///
     /// Turns red where `ChainAdmit::rank` counts the bits of a dense
     /// admission otherwise than below the identity's own, or where
     /// `ChainAdmit::by_rank` puts a place at another rank than its identity's.
     #[test]
-    fn a_rank_is_an_identitys_place_among_those_the_chain_knows() {
+    fn a_rank_is_an_identitys_place_among_those_the_chain_states() {
         assert!(matches!(ADMIT.known, Known::Dense { .. }));
         assert_eq!(
             [1, 2, 3, 5].map(|id| ADMIT.rank(id)),
@@ -2671,9 +2773,6 @@ mod tests {
         );
         assert_eq!(KEPT_ONE_TWO, [0, 1, NO_PLACE]);
         assert_eq!(NOTED_FIVE_TWO, [NO_PLACE, 1, 0]);
-        // An identity the build does not know, 3, is left out.
-        const TWO_FIRST: [u8; 3] = ADMIT.by_rank::<3>(&[(2, 0), (5, 1), (3, 2)]);
-        assert_eq!(TWO_FIRST, [NO_PLACE, 0, 1]);
         // Identities past 128 are listed and ranked by their place.
         static LISTED: ChainAdmit = ChainAdmit::new(
             &[
@@ -2689,7 +2788,7 @@ mod tests {
             [3, 200, 201, 4].map(|id| LISTED.rank(id)),
             [Some(0), Some(1), Some(2), None]
         );
-        const LISTED_KEPT: [u8; 3] = LISTED.by_rank::<3>(&[(201, 0), (3, 1)]);
+        const LISTED_KEPT: [u8; 3] = LISTED.kept_by_rank::<3>(&[(201, 0), (3, 1)]);
         assert_eq!(LISTED_KEPT, [1, NO_PLACE, 0]);
         // An identity in the second word of a dense admission ranks above
         // those of the first.
@@ -2703,6 +2802,146 @@ mod tests {
             [3, 70, 100, 64].map(|id| HIGH.rank(id)),
             [Some(0), Some(1), Some(2), None]
         );
+    }
+
+    /// [`ADMIT`] as a build without the feature its identities 2 and 5 are
+    /// stated under makes it (docs/adr/0199, D3): it knows 1 alone.
+    static FEATURE_OFF: ChainAdmit = ADMIT.lacking(&[2, 5]);
+
+    /// docs/adr/0229, D8, amendment of 2026-12-17: an identity the document
+    /// states under a feature the build leaves out has its rank in that build
+    /// too, so a view's gates note it at the same rank in every build, and the
+    /// view keeps no entry of it.
+    ///
+    /// Turns red where `ChainAdmit::lacking` moves a rank,
+    /// `ChainAdmit::kept_by_rank` keeps an identity the build leaves out, or
+    /// `ChainAdmit::by_rank` leaves one out.
+    #[test]
+    fn an_identity_a_build_leaves_out_keeps_its_rank_and_is_kept_nowhere() {
+        for id in 0..8 {
+            assert_eq!(FEATURE_OFF.rank(id), ADMIT.rank(id), "{id}");
+            assert_eq!(FEATURE_OFF.knows(id), id == 1, "{id}");
+        }
+        const KEPT: [u8; 3] = FEATURE_OFF.kept_by_rank::<3>(&[(1, 0), (2, 1)]);
+        assert_eq!(KEPT, [0, NO_PLACE, NO_PLACE]);
+        const NOTED: [u8; 3] = FEATURE_OFF.by_rank::<3>(&[(5, 0), (2, 1)]);
+        assert_eq!(NOTED, NOTED_FIVE_TWO);
+        // Nothing left out is the admission itself.
+        assert_eq!(ADMIT.lacking(&[]), ADMIT);
+    }
+
+    /// A build that leaves an identity out judges its entries as of an
+    /// identity the chain does not know, whatever the document states of it,
+    /// notes where the first of them stands as a build that knows it does, and
+    /// keeps none: the fields a gate on the identity decides follow the frame
+    /// and not the build.
+    ///
+    /// Turns red where `ChainAdmit::judge` answers no rank of an identity the
+    /// build leaves out, shows its entry, or refuses its repeat.
+    #[test]
+    fn a_build_without_a_feature_notes_the_identity_it_leaves_out_and_shows_none_of_it() {
+        let scan_in = |admit: &'static ChainAdmit, observe: bool, bytes: &'static [u8]| {
+            let mut slots = [Maybe::none(), Maybe::none()];
+            let mut kinds = [None; 2];
+            let mut hook = below_all();
+            let mut r = SceReader::new(bytes);
+            if observe {
+                r = r.observing();
+            }
+            let slot_of = admit.kept_by_rank::<3>(&[(1, 0), (2, 1)]);
+            let kind_of = admit.by_rank::<3>(&[(5, 0), (2, 1)]);
+            let count = walk_chain_with::<Walk, _, _, 1>(
+                &mut r,
+                &FRAME_ANY,
+                admit,
+                SITE,
+                &mut hook,
+                scan(),
+                Kept::new(&slot_of, &mut slots).noting(&kind_of, &mut kinds),
+                None,
+            )
+            .count;
+            (
+                (count, r.verdict()),
+                kinds,
+                kept_heads(&slots),
+                heapless::Vec::<u8, 8>::from_slice(&hook.seen).expect("at most eight entries"),
+            )
+        };
+        let heads = |heads: &[u8]| {
+            heapless::Vec::<u8, 8>::from_slice(heads).expect("at most eight entries")
+        };
+        // 0x04 is identity 1 and 0x08 is 2, whose repeat the document refuses.
+        let frame: &'static [u8] = &[0x04, 0x08];
+        assert_eq!(
+            scan_in(&ADMIT, false, frame),
+            (
+                (2, Ok(())),
+                [None, Some(1)],
+                [Some(0x04), Some(0x08)],
+                heads(&[0x04, 0x08])
+            )
+        );
+        assert_eq!(
+            scan_in(&FEATURE_OFF, false, frame),
+            (
+                (2, Ok(())),
+                [None, Some(1)],
+                [Some(0x04), None],
+                heads(&[0x04])
+            )
+        );
+        // An observer is shown every entry, and notes and keeps alike.
+        assert_eq!(
+            scan_in(&FEATURE_OFF, true, frame),
+            (
+                (2, Ok(())),
+                [None, Some(1)],
+                [Some(0x04), None],
+                heads(&[0x04, 0x08])
+            )
+        );
+        // A second entry of 2 refuses the frame only where the build knows 2.
+        let twice: &'static [u8] = &[0x08, 0x08];
+        assert_eq!(
+            scan_in(&ADMIT, false, twice).0,
+            (1, Err(CodecError::ChainEntryRefused))
+        );
+        assert_eq!(scan_in(&FEATURE_OFF, false, twice).0, (2, Ok(())));
+        // 0x14 is 5, marked mandatory: unknown in the build without it, so it
+        // refuses the frame there.
+        assert_eq!(scan_in(&ADMIT, false, &[0x14]).0, (1, Ok(())));
+        assert_eq!(
+            scan_in(&FEATURE_OFF, false, &[0x14]).0,
+            (0, Err(CodecError::ChainEntryRefused))
+        );
+    }
+
+    // A view's table and a build's leavings name identities the document
+    // states, each once: a name of another is a defect of the one who wrote
+    // it, in every build alike.
+    #[test]
+    #[should_panic(expected = "a view places an identity its chain states")]
+    fn a_views_table_that_places_an_identity_its_chain_does_not_state_is_refused() {
+        let _ = ADMIT.by_rank::<3>(&[(3, 0)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a view places each identity once")]
+    fn a_views_table_that_places_an_identity_twice_is_refused() {
+        let _ = ADMIT.kept_by_rank::<3>(&[(1, 0), (1, 1)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a view's table has a place for each identity the chain states")]
+    fn a_views_table_of_another_count_than_the_stated_identities_is_refused() {
+        let _ = ADMIT.by_rank::<2>(&[(1, 0)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a build leaves out an identity its chain's document states")]
+    fn a_build_that_leaves_out_an_identity_its_chain_does_not_state_is_refused() {
+        let _ = ADMIT.lacking(&[3]);
     }
 
     /// A printed view keeps the last entry of each identity it names, by the
@@ -2761,7 +3000,7 @@ mod tests {
     /// identity 5, which a view that keeps 1 does not keep in 1's slot.
     #[test]
     fn a_view_keeps_an_entry_by_its_whole_identity() {
-        const KEPT_ONE: [u8; 3] = ADMIT.by_rank::<3>(&[(1, 0)]);
+        const KEPT_ONE: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(1, 0)]);
         let (_, _, keeps) = scan_keeping(&[0x14], &mut below_all(), &KEPT_ONE);
         assert_eq!(kept_heads(&keeps.slots), [None, None]);
         assert_eq!(keeps.kinds, [Some(0), None]);
@@ -2812,7 +3051,7 @@ mod tests {
     /// declares a judge.
     #[test]
     fn two_views_keep_their_entries_by_one_function_and_two_tables() {
-        const KEPT_TWO_FIRST: [u8; 3] = ADMIT.by_rank::<3>(&[(2, 0), (1, 1)]);
+        const KEPT_TWO_FIRST: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(2, 0), (1, 1)]);
         let (_, _, one) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_ONE_TWO);
         let (_, _, two) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_TWO_FIRST);
         assert_eq!(kept_heads(&one.slots), [Some(0x04), Some(0x08)]);

@@ -561,30 +561,19 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     // The list is one entry or more, held as its first entry and the list
-    // after it: the scan hands each entry to one value the read declares,
-    // which judges it by the law and hands it to the runtime's keep of the
-    // first entry, and the list is made of that entry and of where the scan
+    // after it: the scan hands each entry to the judgement of the law and to
+    // the runtime's keep of the first entry, one pair of them and no judge of
+    // the view's own, and the list is made of that entry and of where the scan
     // says it ended, so no entry is read again (docs/adr/0180, D6;
     // docs/adr/0225, D2).
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, Some(&mut Noted {{ law: &mut _law, "
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, Some(&mut (&mut _law, {RUNTIME}KeepFirst::<super::codec_chain_prev_entry::CodecChainPrevEntryView>::new(&mut _first))))"
     );
     assert!(
         body.contains(&said),
         "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
     );
     for noted in [
-        format!(
-            "impl<'n, L: {RUNTIME}Judge<super::codec_chain_prev_entry::CodecChainPrevEntryView>> \
-             {RUNTIME}Judge<super::codec_chain_prev_entry::CodecChainPrevEntryView> for Noted<'n, L> {{"
-        ),
-        format!("{RUNTIME}Judge::judge(&mut *self.law, _e);"),
-        format!(
-            "struct Noted<'n, L> {{ law: &'n mut L, \
-             first: {RUNTIME}KeepFirst<'n, super::codec_chain_prev_entry::CodecChainPrevEntryView>, }}"
-        ),
-        format!("{RUNTIME}Judge::judge(&mut self.first, _e);"),
-        format!("first: {RUNTIME}KeepFirst::new(&mut _first) }}"),
         format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {
@@ -636,12 +625,14 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
          cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, \
          CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook, \
          {RUNTIME}ChainScan {{ args: [] }}, \
-         {RUNTIME}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.by_rank::<2>(\
+         {RUNTIME}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(\
          &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
          Some(&mut {RUNTIME}KeepFirst::<super::codec_chain_admit_entry::CodecChainAdmitEntryView>\
          ::new(&mut _first)))"
     );
-    let prev_first = format!("first: {RUNTIME}KeepFirst::new(&mut _first) }})");
+    let prev_first = format!(
+        "Some(&mut (&mut _law, {RUNTIME}KeepFirst::<super::codec_chain_prev_entry::CodecChainPrevEntryView>::new(&mut _first)))"
+    );
     // Each codec, the chain the gates after it ask of, and what its read
     // builds of the scan's notes.
     let cases: [(&str, Option<&str>, &[&str]); 6] = [

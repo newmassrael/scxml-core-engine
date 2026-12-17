@@ -151,8 +151,7 @@ fn shared_of(entry: &str, prefix: &str) -> Vec<String> {
 /// `ChainScanPlan::shared` takes what the chain admits into the rule, where
 /// `codec.rs.jinja2` prints a shared chain's own `static`, where
 /// `tlv_chain_decode_stmt` hands the shared rule another admission or site, or where
-/// `ChainNotes::judge` of `rust_view.rs` declares `Noted` for a chain that
-/// keeps nothing but its first entry.
+/// `ChainNotes::judge` of `rust_view.rs` declares a judge of the view's own.
 #[test]
 fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -211,7 +210,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     }
     let keeping = flat(&codes, "codec_twin_keeping");
     let keep = format!(
-        "::sce_forge_runtime::codec::Kept::new(&const {{ {shared}.by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
+        "::sce_forge_runtime::codec::Kept::new(&const {{ {shared}.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
          &mut _slots_extensions), Some(&mut ::sce_forge_runtime::codec::KeepFirst::\
          <super::{ENTRY}::CodecChainAdmitEntryView>::new(&mut _first))"
     );
@@ -624,7 +623,7 @@ fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
             for said in [
                 "::sce_forge_runtime::table::TableType for ".to_string(),
                 format!("Form::Chain {{ scan: &super::shared_bodies::{}, site: ", rules[0]),
-                format!("admit: Some(&super::shared_bodies::{shared}), kept: Self::LAYOUT_EXTENSIONS_KEPT,"),
+                format!("admit: Some(&super::shared_bodies::{shared}), kept: Some(Self::LAYOUT_EXTENSIONS_KEPT),"),
             ] {
                 assert!(
                     code.contains(&said),
