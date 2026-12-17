@@ -310,7 +310,7 @@ pub trait CodecPresentIfStringForm: ::sce_forge_runtime::__private::Form {
     /// The `carrier` field.
     fn carrier(&self) -> u8;
     /// The `text` field.
-    fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>>;
+    fn text(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 32>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -322,7 +322,7 @@ impl<T: CodecPresentIfStringForm + ?Sized> CodecPresentIfStringForm for &T {
     fn carrier(&self) -> u8 {
         (**self).carrier()
     }
-    fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>> {
+    fn text(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 32>> {
         (**self).text()
     }
     #[inline]
@@ -342,7 +342,7 @@ pub trait CodecPresentIfStringSource {
     /// The `carrier` field.
     fn carrier(&self) -> u8;
     /// The `text` field.
-    fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>>;
+    fn text(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'_>, 32>>;
 }
 
 /// A value of `CodecPresentIfString` held in the types a caller already has, which the
@@ -357,7 +357,7 @@ pub struct CodecPresentIfStringParts<'a> {
     /// The `carrier` field.
     pub carrier: u8,
     /// The `text` field.
-    pub text: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Text<'a, 32>>,
+    pub text: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 32>>,
 }
 
 impl<'a> ::sce_forge_runtime::__private::Form for CodecPresentIfStringParts<'a> {}
@@ -366,7 +366,7 @@ impl<'a> CodecPresentIfStringForm for CodecPresentIfStringParts<'a> {
     fn carrier(&self) -> u8 {
         self.carrier
     }
-    fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>> {
+    fn text(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 32>> {
         self.text.as_option().copied()
     }
     #[inline]
@@ -416,7 +416,7 @@ impl<S: CodecPresentIfStringWrite> CodecPresentIfStringForm for CodecPresentIfSt
     fn carrier(&self) -> u8 {
         self.carrier
     }
-    fn text(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 32>> {
+    fn text(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 32>> {
         self.text.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
     #[inline]
@@ -460,7 +460,7 @@ impl CodecPresentIfStringWire {
             w.write_u8(_d_text_len)?;
         }
         if let Some(_v) = src.text() {
-            w.write_bytes(_v.into_inner().as_bytes())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }
@@ -484,7 +484,7 @@ impl CodecPresentIfStringWire {
             _n += 1;
         }
         if let Some(_v) = src.text() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         _n
     }

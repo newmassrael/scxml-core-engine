@@ -564,7 +564,7 @@ pub trait CodecZenohResponseEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `key_id` field.
     fn key_id(&self) -> u32;
     /// The `suffix` field.
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>>;
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>>;
     /// The `extensions` field.
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
 }
@@ -604,7 +604,7 @@ impl<T: CodecZenohResponseEnvelopeForm + ?Sized> CodecZenohResponseEnvelopeForm 
     fn key_id(&self) -> u32 {
         (**self).key_id()
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>> {
         (**self).suffix()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
@@ -637,7 +637,7 @@ pub trait CodecZenohResponseEnvelopeSource {
     /// The `key_id` field.
     fn key_id(&self) -> u32;
     /// The `suffix` field.
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>>;
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'_>, 65535>>;
     /// The `extensions` field.
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'_>>, { usize::MAX }, 1>>;
 }
@@ -678,7 +678,7 @@ pub struct CodecZenohResponseParts<'a> {
     /// The `key_id` field.
     pub key_id: u32,
     /// The `suffix` field.
-    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Text<'a, 65535>>,
+    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 65535>>,
     /// The `extensions` field.
     pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'a>>, { usize::MAX }, 1>>,
     /// The arm of the variant this value holds.
@@ -699,7 +699,7 @@ pub struct CodecZenohResponseEnvelopeParts<'a> {
     /// The `key_id` field.
     pub key_id: u32,
     /// The `suffix` field.
-    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Text<'a, 65535>>,
+    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 65535>>,
     /// The `extensions` field.
     pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'a>>, { usize::MAX }, 1>>,
 }
@@ -718,7 +718,7 @@ impl<'a> CodecZenohResponseEnvelopeForm for CodecZenohResponseParts<'a> {
     fn key_id(&self) -> u32 {
         self.key_id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>> {
         self.suffix.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
@@ -750,7 +750,7 @@ impl<'a> CodecZenohResponseEnvelopeForm for CodecZenohResponseEnvelopeParts<'a> 
     fn key_id(&self) -> u32 {
         self.key_id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>> {
         self.suffix.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
@@ -829,7 +829,7 @@ impl<S: CodecZenohResponseWrite> CodecZenohResponseEnvelopeForm for CodecZenohRe
     fn key_id(&self) -> u32 {
         self.key_id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>> {
         self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
@@ -863,7 +863,7 @@ impl<'a> CodecZenohResponseEnvelopeForm for CodecZenohResponseView<'a> {
     fn key_id(&self) -> u32 {
         self.key_id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>> {
         self.suffix.as_option().copied()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
@@ -933,7 +933,7 @@ impl CodecZenohResponseWire {
     /// returned it: one copy for the values whose fields have these types,
     /// whatever arm each holds (docs/adr/0126).
     #[inline(never)]
-    fn write_envelope<K: SceSink>(_s_header: u8, _s_request_id: u64, _s_key_id: u32, _s_suffix: Option<::sce_forge_runtime::codec::Text<'_, 65535>>, _s_extensions: Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>, w: &mut K, over: &CodecZenohResponseOverrides) -> Result<(), K::Error> {
+    fn write_envelope<K: SceSink>(_s_header: u8, _s_request_id: u64, _s_key_id: u32, _s_suffix: Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 65535>>, _s_extensions: Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>, w: &mut K, over: &CodecZenohResponseOverrides) -> Result<(), K::Error> {
         let _k_extensions: usize = _s_extensions.clone().map_or(0, |_l| _l.len());
         let _p_header_n_0: bool = _s_suffix.is_some();
         let _p_header_z_0: bool = _s_extensions.clone().is_some();
@@ -954,7 +954,7 @@ impl CodecZenohResponseWire {
             w.write_vle_u64(_d_suffix_len)?;
         }
         if let Some(_v) = _s_suffix {
-            w.write_bytes(_v.into_inner().as_bytes())?;
+            _v.write_to(w)?;
         }
         if let Some(_v) = _s_extensions.clone() {
             for (_i, _e) in _v.enumerate() {
@@ -997,7 +997,7 @@ impl CodecZenohResponseWire {
             _n += ::sce_forge_runtime::codec::vle_width(_d_suffix_len, 64);
         }
         if let Some(_v) = src.suffix() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         if let Some(_v) = src.extensions() {
             for (_i, _e) in _v.enumerate() {
@@ -1064,7 +1064,7 @@ impl CodecZenohResponseWire {
             _n += ::sce_forge_runtime::codec::vle_width(_d_suffix_len, 64);
         }
         if let Some(_v) = src.suffix() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         if let Some(_v) = src.extensions() {
             for (_i, _e) in _v.enumerate() {
@@ -1127,7 +1127,7 @@ impl CodecZenohResponseWire {
             _n += ::sce_forge_runtime::codec::vle_width(_d_suffix_len, 64);
         }
         if let Some(_v) = src.suffix() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         if let Some(_v) = src.extensions() {
             for (_i, _e) in _v.enumerate() {
@@ -1192,7 +1192,7 @@ impl CodecZenohResponseWire {
             _n += ::sce_forge_runtime::codec::vle_width(_d_suffix_len, 64);
         }
         if let Some(_v) = src.suffix() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         if let Some(_v) = src.extensions() {
             for (_i, _e) in _v.enumerate() {
@@ -1562,7 +1562,7 @@ impl<'a> CodecZenohResponseView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &super::codec_zenoh_ext_entry::CHAIN_SCAN_0C22E35667DEEFA5, CODEC_ZENOH_RESPONSE_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, None);
+            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &super::codec_zenoh_ext_entry::CHAIN_SCAN_0C22E35667DEEFA5, CODEC_ZENOH_RESPONSE_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, ::sce_forge_runtime::codec::Kept::nothing(), None);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;

@@ -292,7 +292,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorIn<S> {
 #[doc(hidden)]
 pub trait CodecZenohLocatorForm: ::sce_forge_runtime::__private::Form {
     /// The `locator` field.
-    fn locator(&self) -> ::sce_forge_runtime::codec::Text<'_, 255>;
+    fn locator(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -306,7 +306,7 @@ pub trait CodecZenohLocatorForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecZenohLocatorForm + ?Sized> CodecZenohLocatorForm for &T {
-    fn locator(&self) -> ::sce_forge_runtime::codec::Text<'_, 255> {
+    fn locator(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255> {
         (**self).locator()
     }
     #[inline]
@@ -327,7 +327,7 @@ impl<T: CodecZenohLocatorForm + ?Sized> CodecZenohLocatorForm for &T {
 /// computes those from what is.
 pub trait CodecZenohLocatorSource {
     /// The `locator` field.
-    fn locator(&self) -> ::sce_forge_runtime::codec::Text<'_, 255>;
+    fn locator(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'_>, 255>;
 }
 
 /// A value of `CodecZenohLocator` held in the types a caller already has, which the
@@ -340,13 +340,13 @@ pub trait CodecZenohLocatorSource {
 #[derive(Debug, Clone)]
 pub struct CodecZenohLocatorParts<'a> {
     /// The `locator` field.
-    pub locator: ::sce_forge_runtime::codec::Text<'a, 255>,
+    pub locator: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 255>,
 }
 
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohLocatorParts<'a> {}
 
 impl<'a> CodecZenohLocatorForm for CodecZenohLocatorParts<'a> {
-    fn locator(&self) -> ::sce_forge_runtime::codec::Text<'_, 255> {
+    fn locator(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255> {
         self.locator
     }
     #[inline]
@@ -387,14 +387,14 @@ impl<'a> CodecZenohLocatorParts<'a> {
     /// slot of a list it stages: the build decided each fact a
     /// constructor of it would check.
     pub const VACANT: Self = Self {
-        locator: <::sce_forge_runtime::codec::Text<'a, 255>>::empty(),
+        locator: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 255>>::empty(),
     };
 }
 
 impl<S: CodecZenohLocatorWrite> ::sce_forge_runtime::__private::Form for CodecZenohLocatorOwned<S> {}
 
 impl<S: CodecZenohLocatorWrite> CodecZenohLocatorForm for CodecZenohLocatorOwned<S> {
-    fn locator(&self) -> ::sce_forge_runtime::codec::Text<'_, 255> {
+    fn locator(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255> {
         self.locator.as_text()
     }
     #[inline]
@@ -402,7 +402,8 @@ impl<S: CodecZenohLocatorWrite> CodecZenohLocatorForm for CodecZenohLocatorOwned
         CodecZenohLocatorWire::write_printed(self, w)
     }
     fn lowered<R>(&self, then: impl FnOnce(&CodecZenohLocatorParts<'_>) -> R) -> R {
-        then(&CodecZenohLocatorParts { locator: self.locator.as_text(), })
+        let _r_locator = self.locator.as_text();
+        then(&CodecZenohLocatorParts { locator: ::sce_forge_runtime::codec::Bounded::lent(&_r_locator), })
     }
 }
 
@@ -439,7 +440,7 @@ impl CodecZenohLocatorWire {
         let _n_d_locator_len_0: usize = src.locator().len();
         let _d_locator_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_locator_len_0);
         w.write_vle_u64(_d_locator_len)?;
-        w.write_bytes(src.locator().into_inner().as_bytes())?;
+        src.locator().write_to(w)?;
         Ok(())
     }
 
@@ -457,7 +458,7 @@ impl CodecZenohLocatorWire {
         let _n_d_locator_len_0: usize = src.locator().len();
         let _d_locator_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_locator_len_0);
         _n += ::sce_forge_runtime::codec::vle_width(_d_locator_len, 64);
-        _n += src.locator().into_inner().len();
+        _n += src.locator().len();
         _n
     }
 }

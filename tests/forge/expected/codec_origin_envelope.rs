@@ -349,7 +349,7 @@ pub trait CodecOriginEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `hdr` field.
     fn hdr(&self) -> u8;
     /// The `note` field.
-    fn note(&self) -> ::sce_forge_runtime::codec::Text<'_, 16>;
+    fn note(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 16>;
     /// The `required` field.
     fn required(&self) -> &impl super::codec_origin_leaf::CodecOriginLeafForm;
     /// The `optional` field.
@@ -367,7 +367,7 @@ impl<T: CodecOriginEnvelopeForm + ?Sized> CodecOriginEnvelopeForm for &T {
     fn hdr(&self) -> u8 {
         (**self).hdr()
     }
-    fn note(&self) -> ::sce_forge_runtime::codec::Text<'_, 16> {
+    fn note(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 16> {
         (**self).note()
     }
     fn required(&self) -> &impl super::codec_origin_leaf::CodecOriginLeafForm {
@@ -396,7 +396,7 @@ pub trait CodecOriginEnvelopeSource {
     /// The `hdr` field.
     fn hdr(&self) -> u8;
     /// The `note` field.
-    fn note(&self) -> ::sce_forge_runtime::codec::Text<'_, 16>;
+    fn note(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'_>, 16>;
     /// The `required` field.
     fn required(&self) -> super::codec_origin_leaf::CodecOriginLeafParts<'_>;
     /// The `optional` field.
@@ -417,7 +417,7 @@ pub struct CodecOriginEnvelopeParts<'a> {
     /// The `hdr` field.
     pub hdr: u8,
     /// The `note` field.
-    pub note: ::sce_forge_runtime::codec::Text<'a, 16>,
+    pub note: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 16>,
     /// The `required` field.
     pub required: super::codec_origin_leaf::CodecOriginLeafParts<'a>,
     /// The `optional` field.
@@ -432,7 +432,7 @@ impl<'a> CodecOriginEnvelopeForm for CodecOriginEnvelopeParts<'a> {
     fn hdr(&self) -> u8 {
         self.hdr
     }
-    fn note(&self) -> ::sce_forge_runtime::codec::Text<'_, 16> {
+    fn note(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 16> {
         self.note
     }
     fn required(&self) -> &impl super::codec_origin_leaf::CodecOriginLeafForm {
@@ -484,7 +484,7 @@ impl<'a> CodecOriginEnvelopeParts<'a> {
     /// constructor of it would check.
     pub const VACANT: Self = Self {
         hdr: 0,
-        note: <::sce_forge_runtime::codec::Text<'a, 16>>::empty(),
+        note: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 16>>::empty(),
         required: <super::codec_origin_leaf::CodecOriginLeafParts<'a>>::VACANT,
         optional: ::sce_forge_runtime::codec::Maybe::none(),
         items: <::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_origin_leaf::CodecOriginLeafParts<'a>>, 3>>::empty(),
@@ -497,7 +497,7 @@ impl<S: CodecOriginEnvelopeWrite> CodecOriginEnvelopeForm for CodecOriginEnvelop
     fn hdr(&self) -> u8 {
         self.hdr
     }
-    fn note(&self) -> ::sce_forge_runtime::codec::Text<'_, 16> {
+    fn note(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 16> {
         self.note.as_text()
     }
     fn required(&self) -> &impl super::codec_origin_leaf::CodecOriginLeafForm {
@@ -545,7 +545,7 @@ impl CodecOriginEnvelopeWire {
         let _c_hdr: u8 = (src.hdr() & !0x1) | u8::from(_p_hdr_has_opt_0);
         w.write_u8(_c_hdr)?;
         w.write_u8(_d_note_len)?;
-        w.write_bytes(src.note().into_inner().as_bytes())?;
+        src.note().write_to(w)?;
         w.write_u8(_d_m)?;
         super::codec_origin_leaf::CodecOriginLeafForm::write_form(src.required(), w)?;
         if let Some(_v) = src.optional() {
@@ -570,7 +570,7 @@ impl CodecOriginEnvelopeWire {
         let _d_m: u8 = _k_items as u8;
         let _c_hdr: u8 = (src.hdr() & !0x1) | u8::from(_p_hdr_has_opt_0);
         _n += 2;
-        _n += src.note().into_inner().len();
+        _n += src.note().len();
         _n += 1;
         _n += super::codec_origin_leaf::CodecOriginLeafWire::size_of(src.required());
         if let Some(_v) = src.optional() {

@@ -325,7 +325,7 @@ pub trait CodecZenohEncodingForm: ::sce_forge_runtime::__private::Form {
     /// The `packed_id` field.
     fn packed_id(&self) -> u32;
     /// The `schema` field.
-    fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>>;
+    fn schema(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -337,7 +337,7 @@ impl<T: CodecZenohEncodingForm + ?Sized> CodecZenohEncodingForm for &T {
     fn packed_id(&self) -> u32 {
         (**self).packed_id()
     }
-    fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>> {
+    fn schema(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255>> {
         (**self).schema()
     }
     #[inline]
@@ -357,7 +357,7 @@ pub trait CodecZenohEncodingSource {
     /// The `packed_id` field.
     fn packed_id(&self) -> u32;
     /// The `schema` field.
-    fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>>;
+    fn schema(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'_>, 255>>;
 }
 
 /// A value of `CodecZenohEncoding` held in the types a caller already has, which the
@@ -372,7 +372,7 @@ pub struct CodecZenohEncodingParts<'a> {
     /// The `packed_id` field.
     pub packed_id: u32,
     /// The `schema` field.
-    pub schema: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Text<'a, 255>>,
+    pub schema: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 255>>,
 }
 
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohEncodingParts<'a> {}
@@ -381,7 +381,7 @@ impl<'a> CodecZenohEncodingForm for CodecZenohEncodingParts<'a> {
     fn packed_id(&self) -> u32 {
         self.packed_id
     }
-    fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>> {
+    fn schema(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255>> {
         self.schema.as_option().copied()
     }
     #[inline]
@@ -431,7 +431,7 @@ impl<S: CodecZenohEncodingWrite> CodecZenohEncodingForm for CodecZenohEncodingOw
     fn packed_id(&self) -> u32 {
         self.packed_id
     }
-    fn schema(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 255>> {
+    fn schema(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::TextRun, 255>> {
         self.schema.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
     #[inline]
@@ -476,7 +476,7 @@ impl CodecZenohEncodingWire {
             w.write_vle_u64(_d_schema_len)?;
         }
         if let Some(_v) = src.schema() {
-            w.write_bytes(_v.into_inner().as_bytes())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }
@@ -500,7 +500,7 @@ impl CodecZenohEncodingWire {
             _n += ::sce_forge_runtime::codec::vle_width(_d_schema_len, 64);
         }
         if let Some(_v) = src.schema() {
-            _n += _v.into_inner().len();
+            _n += _v.len();
         }
         _n
     }
