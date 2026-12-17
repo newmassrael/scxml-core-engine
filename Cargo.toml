@@ -55,6 +55,9 @@ members = [
     # (docs/adr/0109, decision D4).
     "backends/rust/host-http",
     "backends/rust/crypto",
+    # The cryptography every TLS connection runs on (docs/adr/0079, the amendment of 2026-12-18),
+    # which the Mesh's bindings, the relay's and the host's HTTP transport take from here.
+    "backends/rust/tls",
     # The metrics port a server reports through, with its reference OpenMetrics adapter
     # (docs/adr/0109, decision D16).
     "backends/rust/metrics",

@@ -2321,6 +2321,7 @@ inputs = [
     "backends/rust/session-store/**",
     "backends/rust/metrics/**",
     "backends/rust/crypto/**",
+    "backends/rust/tls/**",
     "backends/rust/decimal/**",
     "backends/rust/json-text/**",
     "backends/rust/contract-observer/**",

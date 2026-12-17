@@ -790,8 +790,9 @@ Every binding names one of four authenticators (SCE_MESH.md section 22.5; `Authe
   operator removes its pin (`PinStore::unpin(name)`), as with `install`.
 - **TLS.** `server_tls(chain, key, client_authorities)` builds the server's TLS: `chain` each certificate in DER, the
   server's own first; `key` in DER as PKCS#8, PKCS#1 or SEC1; `client_authorities`, each DER, for `mtls` only. It
-  offers HTTP/2 and HTTP/1.1 (ALPN) on rustls with `ring`. `HttpsServer::serve(listener, None)` serves without TLS,
-  which is for a loopback test; a client reaches `http://` only on a loopback host (section 2.1).
+  offers HTTP/2 and HTTP/1.1 (ALPN) on rustls with `aws-lc-rs`, and exchanges keys by X25519MLKEM768 with a client
+  that offers it, by X25519 or a NIST curve with one that does not. `HttpsServer::serve(listener, None)` serves
+  without TLS, which is for a loopback test; a client reaches `http://` only on a loopback host (section 2.1).
 
 ## 6. One active process and a standby
 

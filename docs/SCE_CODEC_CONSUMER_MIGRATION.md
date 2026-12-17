@@ -8606,3 +8606,27 @@ A build prints a codec unless it names its hot codecs (`ForgeCompileOptions::inl
   whichever codecs it names; the accessors of `{Codec}Source` are a printed codec's or a table's. A consumer that
   implements a codec's source and wants one implementation for every build states `sce:source="in-place"` on the
   codec and on each codec it holds: no build reads such a codec by its table. The statement asks for nothing else.
+
+## The Rust TLS runs on `aws-lc-rs` and offers a post-quantum key exchange (ADR 0079, amendment of 2026-12-18)
+
+Landing: the commit that adds this section. It is for a consumer that builds `sce-rust-mesh` with `wss`, `https` or
+`tls`, `sce-rust-relay` with `wss` or `serve`, `sce-rust-relay-server`, `sce-rust-peer-capi` or
+`sce-rust-host-http`. No function or type a host calls changes: `sce_rust_mesh::tls::provider` is still where the
+cryptography is named, and is now the re-export of `sce_rust_tls::provider`, a new crate.
+
+- **What the build needs.** The C library behind `aws-lc-rs` (AWS-LC) is compiled where `ring`'s C and assembly was:
+  by a C compiler for the target, found as before (`CC_<target>`, the NDK's clang, Xcode's), with no CMake, bindgen or
+  Go. Three targets differ. For `x86_64-unknown-linux-musl` the compiler must read musl's headers (`musl-gcc`); the
+  host's own `gcc`, which served `ring`, does not. For Windows on aarch64 it is `clang-cl`. For Windows i686, NASM is on
+  PATH; for x86_64 NASM is used where it is there and is not needed.
+- **An application that uses rustls itself** and left its provider to be inferred, with `ring` as the only one compiled
+  in, now has two in its build: `ClientConfig::builder()` and `ServerConfig::builder()` then panic, naming
+  `CryptoProvider::install_default`. Turn off `ring` in the application's own rustls feature list, install a default
+  when the program starts (`CryptoProvider::clone(&sce_rust_mesh::tls::provider()).install_default()`), or pass a
+  provider to `builder_with_provider`. An application that named `rustls::crypto::ring` and had the module only because
+  these crates turned it on asks for rustls's feature `ring` itself.
+- **rustls is 0.23.44 or later**, with `aws-lc-rs` 1.18 or later, whose C library holds nothing under the OpenSSL
+  licence. A lock that holds an older rustls moves with `cargo update -p rustls`.
+- **On the wire** a client offers X25519MLKEM768 first and X25519, P-256 and P-384 after it, so an end that does not know
+  the hybrid is reached as before. The `ClientHello` is about 1.2 kB longer, past one TCP segment: a middlebox that
+  takes it in one segment only is what to look at if a handshake stops where it did not.

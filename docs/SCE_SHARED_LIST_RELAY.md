@@ -556,19 +556,24 @@ on each exchange, giving `Connected` and `Lost` notices, dialling again after an
 come to a response and when the network's signal moved. `DirectLink` is a relay in the same process,
 which never blocks. A host's own transport is reached through the C ABI (`sce_peer_link_host`).
 
-**TLS (decided 2026-11-02).** The relay's WebSocket binding and the Mesh's run TLS as one module
-configures it, `sce-rust-mesh`'s `tls` (feature `tls`, which both bindings' `wss` features turn on;
-re-exported as `sce_rust_relay::tls`), so that which cryptography runs and which authorities a client
-believes are decided in one place.
+**TLS (decided 2026-11-02; the cryptography 2026-12-18).** The relay's WebSocket binding and the
+Mesh's run TLS as one module configures it, `sce-rust-mesh`'s `tls` (feature `tls`, which both
+bindings' `wss` features turn on; re-exported as `sce_rust_relay::tls`), so that which cryptography
+runs and which authorities a client believes are decided in one place.
 
-- **The cryptography is `ring`'s**, which the owner chose over `aws-lc-rs` as the simpler of the two to
-  cross-build for Android and iOS. rustls is built with its `ring` feature and no other provider, so
-  no `aws-lc-rs` is in the workspace's graph. The provider is passed to rustls in every configuration
-  the module makes (`ClientConfig::builder_with_provider`, the same for `ServerConfig`), not installed
-  as the process's default: rustls infers a default only when exactly one of its providers is compiled
-  in, and an application that links another library asking for `aws-lc-rs` would make the inference
-  fail and the first `wss://` exchange panic. So no host installs anything, in Rust or through the C
-  ABI.
+- **The cryptography is `aws-lc-rs`'s**, decided in one crate, `sce-rust-tls` (`provider`), which the
+  module re-exports and a server's HTTP transport takes too. It offers X25519MLKEM768, the hybrid of
+  X25519 and ML-KEM-768 (FIPS 203), first, so a connection recorded today is not opened by a quantum
+  computer later, and X25519 and the NIST curves P-256 and P-384 after it, for an end that does not
+  know the hybrid. It was `ring`'s until 2026-12-18, chosen as the simpler of the two to cross-build
+  for Android and iOS; `ring` has no post-quantum key exchange, and `aws-lc-rs` has since come to
+  build with a C compiler alone, as `ring` does (`docs/adr/0079`, the amendment of 2026-12-18, judges
+  each target). rustls is built with that one provider. The provider is passed to rustls in every
+  configuration the module makes (`ClientConfig::builder_with_provider`, the same for
+  `ServerConfig`), not installed as the process's default: rustls infers a default only when exactly
+  one of its providers is compiled in, and an application that links another library asking for
+  `ring` would make the inference fail and the first `wss://` exchange panic. So no host installs
+  anything, in Rust or through the C ABI.
 - **A client believes Mozilla's certificate authorities**, compiled in from `webpki-roots`
   (`WssLink::new`, and the Mesh's client), **or only the authorities a deployment names**, for a relay
   under a private one (`WssLink::believing` with `tls::Roots::Only`, each a DER certificate), **or

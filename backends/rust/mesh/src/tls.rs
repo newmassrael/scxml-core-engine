@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The TLS the WebSocket bindings run on: rustls, with `ring`'s cryptography.
+//! The TLS the WebSocket bindings run on: rustls, with the cryptography `sce-rust-tls` decides.
 //!
 //! Every TLS connection the bindings make or accept is configured here, the Mesh's ([`crate::wss`])
-//! and the relay's (`sce_rust_relay::wss` and `serve`), so that which cryptography runs and which
-//! authorities a client believes are decided once. The cryptography is passed to rustls explicitly
-//! ([`provider`]) rather than read from the process: rustls picks a process-wide default only when
-//! exactly one of its providers is compiled in, and a host that links another library asking for
-//! the other one would otherwise turn every `wss://` dial into a panic. `ring` was chosen over
-//! `aws-lc-rs` (owner decision 2026-11-02) because it is the simpler of the two to cross-build for
-//! Android and iOS.
+//! and the relay's (`sce_rust_relay::wss` and `serve`), so that which authorities a client believes
+//! is decided once. Which cryptography runs is decided once for these and for a server's HTTP
+//! transport together, by [`provider`], and passed to rustls explicitly rather than read from the
+//! process: rustls picks a process-wide default only when exactly one of its providers is compiled
+//! in, and a host that links another library asking for the other one would otherwise turn every
+//! `wss://` dial into a panic. It is `aws-lc-rs`, which offers the hybrid post-quantum key exchange
+//! X25519MLKEM768 first (docs/adr/0079, the amendment of 2026-12-18).
 //!
 //! A client believes the public certificate authorities ([`Roots::Public`]: Mozilla's set, compiled
 //! in from `webpki-roots`), only the authorities a deployment names ([`Roots::Only`]), for a server
@@ -27,12 +27,13 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use std::sync::OnceLock;
 
-use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::RootCertStore;
 
 pub use rustls::{ClientConfig, Error, ServerConfig};
+/// The cryptography every TLS connection of the bindings runs on.
+pub use sce_rust_tls::provider;
 
 /// The authorities a client believes a server's certificate from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,11 +81,6 @@ pub fn authorities(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
         return Err(Error::General("the PEM holds no certificate".to_string()));
     }
     Ok(certificates)
-}
-
-/// The cryptography every TLS connection of the bindings runs on: `ring`'s.
-pub fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// A client's configuration believing `roots`. The public one is made once and shared by every
@@ -152,6 +148,9 @@ pub fn server_config(chain: Vec<Vec<u8>>, key: Vec<u8>) -> Result<Arc<ServerConf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::crypto::CryptoProvider;
+    use rustls::pki_types::ServerName;
+    use rustls::{ClientConnection, Connection, NamedGroup, ServerConnection};
 
     fn certified() -> rcgen::CertifiedKey {
         rcgen::generate_simple_self_signed(alloc::vec!["127.0.0.1".to_string()]).unwrap()
@@ -262,15 +261,15 @@ mod tests {
     }
 
     /// The process's default is not what a binding runs on: a host may install one of its own
-    /// (here, `ring` narrowed to one cipher suite), and the bindings' connections still run on the
-    /// provider this module names.
+    /// (here, the bindings' provider narrowed to one cipher suite), and the bindings' connections
+    /// still run on the provider this module names.
     #[test]
-    fn a_configuration_runs_on_rings_cryptography_whatever_the_process_installed() {
-        let mut narrowed = rustls::crypto::ring::default_provider();
+    fn a_configuration_runs_on_the_bindings_provider_whatever_the_process_installed() {
+        let mut narrowed = CryptoProvider::clone(&provider());
         narrowed.cipher_suites.truncate(1);
         // Installed once per process: a second install is refused, and the first stays.
         let _ = narrowed.install_default();
-        let ours = rustls::crypto::ring::default_provider().cipher_suites;
+        let ours = provider().cipher_suites.clone();
         assert!(ours.len() > 1);
 
         let client = client_config(&Roots::Only(Vec::new())).unwrap();
@@ -282,5 +281,66 @@ mod tests {
         )
         .unwrap();
         assert_eq!(server.crypto_provider().cipher_suites, ours);
+    }
+
+    /// What `from` has to send, given to `to`.
+    fn carry(from: &mut Connection, to: &mut Connection) {
+        let mut sent = Vec::new();
+        while from.wants_write() {
+            from.write_tls(&mut sent).unwrap();
+        }
+        let mut unread = sent.as_slice();
+        while !unread.is_empty() {
+            to.read_tls(&mut unread).unwrap();
+            to.process_new_packets().unwrap();
+        }
+    }
+
+    /// The key exchange a handshake between the two configurations settles on, as each end says.
+    fn settled(client: Arc<ClientConfig>, server: Arc<ServerConfig>) -> [NamedGroup; 2] {
+        let name = ServerName::try_from("127.0.0.1").unwrap();
+        let mut client = Connection::Client(ClientConnection::new(client, name).unwrap());
+        let mut server = Connection::Server(ServerConnection::new(server).unwrap());
+        // A handshake of TLS 1.3 is two flights of the client and one of the server; a retry adds
+        // one of each.
+        for _ in 0..4 {
+            carry(&mut client, &mut server);
+            carry(&mut server, &mut client);
+        }
+        assert!(!client.is_handshaking() && !server.is_handshaking());
+        [client, server].map(|end| end.negotiated_key_exchange_group().unwrap().name())
+    }
+
+    /// Two ends of the bindings exchange keys by the hybrid of X25519 and ML-KEM-768, and a client
+    /// that knows no post-quantum group is still served, on X25519. Red if the provider has no such
+    /// group (`ring`): the two ends then settle on a classical one.
+    #[test]
+    fn two_ends_settle_on_the_hybrid_key_exchange_and_a_classical_client_is_still_served() {
+        let issued = certified();
+        let authority = issued.cert.der().to_vec();
+        let server = server_config(
+            alloc::vec![authority.clone()],
+            issued.key_pair.serialize_der(),
+        )
+        .unwrap();
+        let client = client_config(&Roots::Only(alloc::vec![authority.clone()])).unwrap();
+        assert_eq!(
+            settled(client, server.clone()),
+            [NamedGroup::X25519MLKEM768; 2]
+        );
+
+        let mut classical = CryptoProvider::clone(&provider());
+        classical
+            .kx_groups
+            .retain(|group| group.name() == NamedGroup::X25519);
+        let classical = ClientConfig::builder_with_provider(Arc::new(classical))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(with_authorities(RootCertStore::empty(), &[authority]).unwrap())
+            .with_no_client_auth();
+        assert_eq!(
+            settled(Arc::new(classical), server),
+            [NamedGroup::X25519; 2]
+        );
     }
 }

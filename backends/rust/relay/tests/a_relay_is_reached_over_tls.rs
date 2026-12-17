@@ -5,7 +5,7 @@
 // at the upgrade as over `ws://`; a link that believes the public authorities refuses that
 // certificate and says so as the failure of its link, never as a panic of the library; and an
 // authority that is not a certificate is refused when the link is made. Both ends run on the one
-// provider the bindings name (`ring`).
+// provider the bindings name (`tls::provider`).
 
 use std::sync::{Arc, Mutex};
 

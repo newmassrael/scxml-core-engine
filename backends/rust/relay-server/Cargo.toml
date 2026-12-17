@@ -49,7 +49,7 @@ sce-rust-trust = { path = "../trust" }
 
 [dev-dependencies]
 # A certificate made at test time, which a relay the probe tests reach over `wss://` presents.
-rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }
 
 [lints]
 workspace = true

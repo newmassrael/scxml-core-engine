@@ -3,6 +3,8 @@
 - Status: Accepted (2026-11-02). Written and accepted at the owner's order of that day, under the rule of
   2026-10-26 and 2026-10-27: the most long-term correct structure, textbook in its foundations, cost ignored. The
   order of work below starts with ADR 0042's own steps, which this ADR does not change.
+- Amended 2026-12-18: the cryptography of the bindings' TLS is `aws-lc-rs`'s, with a post-quantum key exchange, where
+  it was `ring`'s (the last entry of "Status of the plan").
 - Date: 2026-11-02
 - Related:
   - ADR 0034 (a shared list is held by its members, and the hub only relays), whose section 6 already rules that
@@ -294,11 +296,12 @@ when it is called production.
   adapter is written in that transport's own repository against `sce-rust-relay-transport`; nothing of it is
   here. `wss://` runs since 2026-11-02: both WebSocket bindings take their TLS from one module
   (`sce-rust-mesh`'s `tls`, re-exported as `sce_rust_relay::tls`), rustls with `ring`'s cryptography, which the
-  owner chose over `aws-lc-rs` as the simpler of the two to cross-build for Android and iOS; the provider is
-  passed to rustls in each configuration rather than installed for the process, so no host installs anything
-  and a library elsewhere in the application that asks for `aws-lc-rs` cannot make the choice ambiguous. A
-  client believes Mozilla's certificate authorities compiled into the library, or a deployment's own
-  (`WssLink::believing`), and the relay's server terminates TLS with the deployer's certificate (`serve_tls`).
+  owner chose over `aws-lc-rs` as the simpler of the two to cross-build for Android and iOS (`aws-lc-rs` since
+  2026-12-18, by the amendment at the end of this section); the provider is passed to rustls in each
+  configuration rather than installed for the process, so no host installs anything and a library elsewhere in
+  the application that asks for another provider cannot make the choice ambiguous. A client believes Mozilla's
+  certificate authorities compiled into the library, or a deployment's own (`WssLink::believing`), and the
+  relay's server terminates TLS with the deployer's certificate (`serve_tls`).
   The operating system's trust store is not read, for the reasons `docs/SCE_SHARED_LIST_RELAY.md` section 9
   gives. Not done: a lane's replay of a run over a link (the Rust tests hold it through the ABI); a call of the
   ABI that names a private authority; and a relay that pushes, which protocol version 1 does not.
@@ -426,6 +429,63 @@ when it is called production.
   a key, a signature or anything a list holds; `sce-relay` writes them to the journal at the level
   `SCE_RELAY_LOG` says, and a host installs a sink through the C ABI (`sce_peer_set_log_sink`). The
   ABI is version 6 (`docs/SCE_SHARED_LIST_PEER_ABI.md` sections 11 and 14).
+- **Amendment (2026-12-18): the TLS of the bindings runs on `aws-lc-rs`, decided in a crate of its own.** rustls
+  0.23.48 deprecates `ring`'s provider, "no support for post-quantum algorithms". The note is right about what the
+  step 5 choice costs: a connection whose keys are exchanged by X25519 alone can be recorded today and opened by
+  whoever has a quantum computer later, and what crosses these links (login tokens, what a machine's clients say, a
+  list's metadata) may have to stay secret for that long. So the choice is judged again, against its own reasons.
+  - *Its reason, the cross-build for Android and iOS, no longer tells the two apart.* On 2026-11-02 `ring` was taken
+    as the simpler build. From `aws-lc-rs` 1.15 the C library behind it (`aws-lc-sys` 0.33) carries bindings that
+    serve every target, where a target outside a list needed bindgen before, and is compiled by the `cc` crate from
+    generated sources: a build needs a C compiler for the target and no CMake, bindgen or Go. That is what `ring`
+    needs, found through the same variables (`CC_<target>`), so an NDK's clang or Xcode's builds either.
+
+    | Target | `ring` 0.17 | `aws-lc-rs` 1.20 |
+    |---|---|---|
+    | Linux, glibc or musl | a C compiler | the same, with the target's C headers: for musl `musl-gcc`, where the host's gcc served `ring` |
+    | Android, iOS, macOS | the NDK's or Xcode's clang | the same |
+    | Windows x86_64 | MSVC | MSVC; the assembly is assembled by NASM where it is on PATH, and is the crate's own prebuilt objects where it is not (`prebuilt-nasm`, which rustls turns on) |
+    | Windows aarch64 | clang | clang-cl, a component of Visual Studio |
+    | Windows i686 | MSVC | MSVC and NASM |
+    | wasm32 | not built | not built: the `browser` feature of the Mesh links no TLS, and no crate built for that target reaches rustls (`cargo tree --target wasm32-unknown-unknown`) |
+
+    No target these crates are built for stands in the way. Every lane that builds them runs on
+    Linux; the Windows lane builds the generator, which links no TLS; Android, iOS and macOS are an application's
+    builds. Windows i686 is the one target that asks for a tool `ring` did not, and nothing here is built for it.
+  - *Licence.* `aws-lc-rs` is `ISC AND (Apache-2.0 OR ISC)`. `aws-lc-sys` is under ISC, Apache-2.0, MIT and
+    BSD-3-Clause terms (some files offer MIT-0 as well), each of which both licences of this repository admit. Through
+    0.38 it also held code under the OpenSSL licence, whose advertising clause the AGPL does not admit. The
+    requirement is therefore written as rustls 0.23.44, the first release that asks for `aws-lc-rs` 1.18 (`aws-lc-sys`
+    0.44), so no resolution gives a build the older terms. The repository has no gate over the licences of its Rust
+    dependencies: its licence gates read the C++ dependencies and the visualizer's, so this is a reading of each
+    crate's manifest and `LICENSE`.
+  - *One crate decides it.* `sce-rust-tls` holds the provider (`provider`) and is the one manifest that names a
+    provider feature of rustls. `sce_rust_mesh::tls` re-exports it, for the Mesh's bindings and the relay's, and
+    `sce-rust-host-http`, which had its own spelling of the choice, takes it from there. That crate does not depend on
+    `sce-rust-mesh` for it: a server's HTTP transport would then link the Mesh's router and compile the generator in a
+    build script for one function. `sce-rust-crypto` is not its place either: the generator links that crate, and its
+    sources are part of the generator's digest. No target has a provider of its own, so there is no `cfg`.
+  - *What is offered.* X25519MLKEM768 first, and after it X25519, P-256 and P-384 in the order rustls gives them, so
+    an end that knows no post-quantum group is reached as before. The first place matters to a server that
+    takes the first group of the client's list it has, as rustls 0.23.46 does; that release puts the hybrid last unless
+    the feature `prefer-post-quantum` is on. 0.23.49 always puts it first, and its server prefers a post-quantum group
+    wherever it stands. The requirement admits both, so the feature is named.
+    Held by `the_hybrid_post_quantum_group_is_offered_first_and_the_classical_ones_after_it` (`sce-rust-tls`),
+    `two_ends_settle_on_the_hybrid_key_exchange_and_a_classical_client_is_still_served` (a handshake of the Mesh's
+    configurations) and `the_transport_offers_the_key_exchange_decided_for_every_tls_connection`
+    (`sce-rust-host-http`). Signatures stay classical: a certificate is judged when the connection is made, so nothing
+    recorded is opened by breaking one later, and no public authority the bindings believe issues a post-quantum one.
+  - *What it costs.* A client's first message grows by the 1184 bytes of the ML-KEM key, past one TCP segment, which
+    a middlebox that expects a `ClientHello` in one segment may drop; a cold build compiles AWS-LC, a larger
+    library than `ring`. The certificates tests make (`rcgen`) are signed with `aws-lc-rs` too, so no build of
+    the workspace compiles `ring`; `Cargo.lock` still names it, as an option of `rustls-webpki` that nothing
+    turns on. AWS-LC's build script links an AWS-LC that `OPENSSL_DIR` or pkg-config names instead of the source
+    the lock holds, where the machine has one; `AWS_LC_SYS_USE_SYSTEM=0` refuses that.
+  - *Alternatives.* `ring` with the warning silenced, or rustls held below 0.23.48: each keeps a key exchange whose
+    recordings are opened later, and the second also gives up the fixes of rustls. `ring` on the targets that are
+    harder to build and `aws-lc-rs` elsewhere: no target is harder, and two providers would give two behaviours to
+    test. An ML-KEM of another crate beside `ring` (`rustls-post-quantum` is itself `aws-lc-rs`, and any other is a
+    key exchange this repository would write): code that most needs one well-read implementation, written here.
 
 ## Alternatives considered
 
