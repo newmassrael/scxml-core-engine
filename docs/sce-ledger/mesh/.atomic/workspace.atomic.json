@@ -3421,10 +3421,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/rust/mesh/examples/generated/server_mesh_peers.rs",
-          "kind": "references"
-        },
-        {
           "file": "backends/rust/mesh/examples/wss_peer.rs",
           "kind": "references"
         },
@@ -3438,10 +3434,6 @@
         },
         {
           "file": "backends/rust/mesh/src/peers.rs",
-          "kind": "references"
-        },
-        {
-          "file": "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/client/ClientMeshPeers.kt",
           "kind": "references"
         },
         {
@@ -5832,6 +5824,18 @@
       "target_kind": "section",
       "target_id": "mesh-9.6.2",
       "reason": "ADR 0236 acceptance 1 moved emitContentLiteral and collectParams from DoneDataHelper.h to DoneDataValues.h"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "mesh-19",
+      "reason": "the file is a build output since docs/adr/0097 took the Mesh trees out of the repository"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "mesh-19",
+      "reason": "the file is a build output since docs/adr/0097 took the Mesh trees out of the repository"
     }
   ],
   "frames": {},
