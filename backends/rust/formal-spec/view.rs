@@ -1323,7 +1323,7 @@ pub proof fn lemma_read_after(contents: spec_fn(int) -> Seq<int>, limits: spec_f
         assert(page[a] == rest[a]);
         assert(page[b] == rest[b]);
     }
-    assert forall|a: int| 0 <= a < page.len() implies (after.0 ==> #[trigger] page[a] > after.1) by {
+    assert forall|a: int| 0 <= a < page.len() && after.0 implies #[trigger] page[a] > after.1 by {
         assert(page[a] == rest[a]);
     }
 }
