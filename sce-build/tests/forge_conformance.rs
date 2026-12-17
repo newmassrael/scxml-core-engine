@@ -4484,7 +4484,8 @@ const CHAIN_HAS_VIEW_SET: &[&str] = &[
 /// inference there (E0283) at the calls on it, `SceList::last_mut` and
 /// `try_project_bounded_into`. Every list the generated sets make empty is
 /// bound at the profile's list of its entries, and where the nightly the gates
-/// pin is installed each set is compiled under that solver as well.
+/// pin is installed each set is compiled under that solver as well, once the
+/// set with its lists left to inference is refused there (E0283).
 #[test]
 fn a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver() {
     use sce_build::generator::Language;
@@ -4556,6 +4557,33 @@ fn a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver() {
         rustflags: "-Znext-solver=globally --cap-lints=warn",
         target_dir: "sce_rustc_check_next_solver",
     };
+    // The set with each list left to inference, as it was generated before,
+    // must be refused there first: on a toolchain whose solver read the
+    // entries back, the sets below would compile whatever they bind.
+    let untyped: Vec<(String, String)> = sets[0]
+        .1
+        .iter()
+        .map(|(name, body)| (name.clone(), untyped_lists(body)))
+        .collect();
+    let probe = "chain_next_solver_probe";
+    match rustc_run_generated_set_on(untyped, probe, "build", RustcProfile::Alloc, Some(&nightly)) {
+        Ok(()) => panic!(
+            "the next trait solver took a chain's list left to inference, so a compile \
+             under it proves nothing of the bindings"
+        ),
+        Err(e) => {
+            // A refused build keeps its project for a reader; this one is
+            // refused on purpose.
+            if let Some(dir) = e.lines().find_map(|line| line.strip_prefix("proj_dir: ")) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            assert!(
+                e.contains("E0283"),
+                "the chain set with its lists left to inference is refused, but not as \
+                 the next trait solver refuses an entry type it cannot read (E0283):\n{e}"
+            );
+        }
+    }
     for (views, files) in sets {
         let id = if views {
             "chain_next_solver_views"
@@ -4567,6 +4595,25 @@ fn a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver() {
                 panic!("views {views}: the chain set compiles under the next trait solver:\n{e}")
             });
     }
+}
+
+/// `body` with each list it makes empty left to inference, as the generator
+/// bound it before the amendment of 2026-12-17 (docs/adr/0077 §7).
+fn untyped_lists(body: &str) -> String {
+    const EMPTY: &str = " = ::sce_forge_runtime::codec::SceList::empty()";
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find("let mut _v: ") {
+        let typed = &rest[at..];
+        let end = typed
+            .find(EMPTY)
+            .expect("a list bound at its type is made empty");
+        out.push_str(&rest[..at]);
+        out.push_str("let mut _v");
+        rest = &typed[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The directory of the nightly the gates pin (`SCE_RUST_NIGHTLY` in
