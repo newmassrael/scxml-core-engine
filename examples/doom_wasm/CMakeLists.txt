@@ -252,17 +252,22 @@ set_target_properties(doom_sce PROPERTIES
     SUFFIX ".html"
 )
 
+# The ports of Emscripten the program asks for: SDL2, and SDL2_mixer playing MIDI
+# alone. One list for the compile and the link, since emcc fetches and builds the
+# ports a command names when it runs it: a compile that names no format asks for
+# the default one, and with it for the ports ogg and vorbis, which nothing links.
+# An SDK whose cache is frozen holds the ports of this list and no other
+# (scripts/install_emsdk.sh).
+set(DOOM_PORTS -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid)
+
 target_compile_options(doom_sce PRIVATE
     -O2
     -DFEATURE_SOUND=0
-    -sUSE_SDL=2
-    -sUSE_SDL_MIXER=2
+    ${DOOM_PORTS}
 )
 
 target_link_options(doom_sce PRIVATE
-    -sUSE_SDL=2
-    -sUSE_SDL_MIXER=2
-    "-sSDL2_MIXER_FORMATS=[\"mid\"]"
+    ${DOOM_PORTS}
     -sALLOW_MEMORY_GROWTH=1
     -sFORCE_FILESYSTEM=1
     -lidbfs.js  # Enable IndexedDB filesystem for persistent saves

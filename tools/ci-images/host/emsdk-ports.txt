@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The sources of the Emscripten ports the gates' builds ask for (./Containerfile,
+# the emsdk of the host image): for -sUSE_SDL=2 -sUSE_SDL_MIXER=2
+# -sSDL2_MIXER_FORMATS=mid, which the DOOM example of visualizer-wasm is built
+# with, SDL2 and SDL2_mixer, one line `<sha256> <URL>` each for
+# `sce_fetch_list` (fetch_by_digest.sh). Each is the archive the release of
+# emsdk the image installs names for the port (upstream/emscripten/tools/ports),
+# which gives its SHA-512; the image holds the archive to that too. GitHub
+# publishes no digest for it: the SHA-256 is the one it had on 2026-08-11 and
+# on 2026-12-17. A new release of emsdk that names another archive is a new
+# list, and the image does not build until it is.
+7a3c207b8509edc487d658df357ad764cd852d68fe248d307b25c0741d52fdf0 https://github.com/libsdl-org/SDL/archive/release-2.32.10.zip
+3aa9b3abd7cefb3e7952ec2d0acf38c70947f04be14d74ed45f57155c7457386 https://github.com/libsdl-org/SDL_mixer/archive/release-2.8.0.zip

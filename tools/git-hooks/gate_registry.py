@@ -2053,6 +2053,82 @@ def image_wheel_failures(requirements: str, wheels: str) -> list[str]:
     return failures
 
 
+# A port of Emscripten is a library emcc fetches and builds the first time a
+# command asks for it, with a setting (`-sUSE_SDL=2`, and the formats a port is
+# built for) or with `--use-port=`. An SDK whose cache is frozen refuses one it
+# does not hold, so each `emsdk` this repository installs is given the ports its
+# builds ask for before the cache is frozen, by the link of a program that asks
+# for them (tools/ci-images/host/Containerfile, scripts/install_emsdk.sh).
+EMSCRIPTEN_PORT = re.compile(
+    r"(?<![\w-])(?:-s\s*((?:USE_[A-Z0-9_]+|SDL2_[A-Z]+_FORMATS)(?:=(?:\[[^\]]*\]|[^\s\"')]+))?)"
+    r"|(--use-port=[^\s\"')]+))")
+# The `USE_` settings of emcc that name no port.
+EMSCRIPTEN_NO_PORT = frozenset({"USE_PTHREADS", "USE_WEBGL2", "USE_WEBGPU",
+                                "USE_ES6_IMPORT_META", "USE_OFFSET_CONVERTER"})
+EMSDK_INSTALL = "scripts/install_emsdk.sh"
+
+
+def emscripten_ports(command: str) -> frozenset:
+    """The ports one command asks emcc for, each as its setting with the quotes
+    and brackets of a list dropped (`SDL2_MIXER_FORMATS=mid`)."""
+    asked = set()
+    for found in EMSCRIPTEN_PORT.finditer(command):
+        setting = re.sub(r"[\[\]\\\"']", "", found.group(1) or found.group(2))
+        if setting.partition("=")[0] not in EMSCRIPTEN_NO_PORT:
+            asked.add(setting)
+    return frozenset(asked)
+
+
+def emscripten_port_failures(builds: dict[str, str], sdks: dict[str, str]) -> list[str]:
+    """What `a-build-asks-for-no-port-the-image-lacks` refuses: a command of a
+    file of `builds` (path to text: CMake list files and shell scripts) whose
+    ports are not the ports an `emsdk` of `sdks` (path to text: Containerfiles
+    and the install script) links from its frozen cache. The whole set of one
+    command is compared, since a setting left out is a port asked for: a
+    compile that names SDL2_mixer and no format asks for the default one."""
+    failures: list[str] = []
+    held: dict[str, set] = {}
+    for path, text in sorted(sdks.items()):
+        if path.endswith("Containerfile"):
+            commands = [part for instruction in containerfile_instructions(text)
+                        for part in instruction.split("&&")]
+        else:
+            commands = containerfile_instructions(text)
+        frozen = next((i for i, part in enumerate(commands)
+                       if re.search(r"FROZEN_CACHE = True.*>>", part)), None)
+        if frozen is None:
+            failures.append(f"{path} installs emsdk and freezes no cache, or the reader "
+                            f"does not find where it does")
+            continue
+        # A script names the ports once, in a list both its links take.
+        named = [part for i, part in enumerate(commands)
+                 if i > frozen or not path.endswith("Containerfile")]
+        held[path] = {ports for ports in map(emscripten_ports, named) if ports}
+    read = 0
+    for path, text in sorted(builds.items()):
+        commands = ([(line, line) for line in containerfile_instructions(text)]
+                    if path.endswith(".sh")
+                    else [(name, args) for _, name, args in cmake_commands(text)])
+        for shown, command in commands:
+            asked = emscripten_ports(command)
+            if not asked:
+                continue
+            read += 1
+            for sdk, sets in sorted(held.items()):
+                if asked not in sets:
+                    failures.append(
+                        f"{path}: `{shown[:40]}` asks emcc for the "
+                        f"ports {sorted(asked)}, and {sdk} links "
+                        f"{sorted(map(sorted, sets))} from its frozen cache; emcc ends a "
+                        f"build that asks for another (\"FROZEN_CACHE is set\"): name the "
+                        f"same ports, every setting of them, in each, and their sources "
+                        f"in tools/ci-images/host/emsdk-ports.txt")
+    if not read:
+        failures.append("no build of the tree asks for a port of Emscripten, and the DOOM "
+                        "example does; the reader is broken")
+    return failures
+
+
 # The build job's steps of .github/workflows/gate-images.yml in the order a
 # build writes (docs of the job): the image by its digest, its signature,
 # GitHub's attestation, the provenance a reader checks, and last the address.
@@ -8564,9 +8640,57 @@ def self_test(repo_root: Path) -> int:
                 "emsdk: no workflow or gate image names an `emsdk install` "
                 "release, so this case read nothing")
 
+    # a-build-asks-for-no-port-the-image-lacks. The cache of the emsdk a gate
+    # builds with is frozen, so a port a build asks for is in it or the build
+    # ends. From 2026-11-27, when the visualizer's gates moved into the image,
+    # the DOOM example asked for SDL2 and SDL2_mixer, which the image did not
+    # hold, and its compile for the ogg format beside, which its link did not:
+    # the lane was red on every push until the image held the ports. The
+    # fixtures hold the reader to each of those.
+    cases += 1
+    port_builds = {path: (repo_root / path).read_text(encoding="utf-8", errors="replace")
+                   for path in tracked_paths(repo_root, "*CMakeLists.txt", "*.cmake", "*.sh")
+                   if not path.startswith("third_party/") and path != EMSDK_INSTALL
+                   and (repo_root / path).is_file()}
+    port_sdks = {}
+    for rel in sorted({EMSDK_INSTALL, *(spec["container"] for spec in GATES.values()
+                                        if isinstance(spec.get("container"), str))}):
+        if (repo_root / rel).is_file():
+            text = (repo_root / rel).read_text(encoding="utf-8")
+            if rel == EMSDK_INSTALL or re.search(r"emsdk install \S", text):
+                port_sdks[rel] = text
+    failures.extend(f"emscripten-ports: {f}"
+                    for f in emscripten_port_failures(port_builds, port_sdks))
+    port_settings = "-sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid"
+    port_image = ("RUN --network=none emsdk install 1.0.0 \\\n"
+                  f"    && emcc /tmp/ports.c {port_settings} -o /tmp/ports.js \\\n"
+                  "    && printf 'FROZEN_CACHE = True\\n' >>/opt/emsdk/.emscripten \\\n"
+                  f"    && emcc /tmp/ports.c {port_settings} -o /tmp/ports.js\n")
+    port_list = (f"set(PORTS {port_settings})  # SDL2 alone (and its mixer)\n"
+                 "target_compile_options(x PRIVATE -sUSE_PTHREADS=1 ${PORTS})\n")
+    for label, build, image, refused in (
+            ("the ports the image links", port_list, port_image, False),
+            ("the same ports, the format as a list",
+             'target_link_options(x PRIVATE -sUSE_SDL=2 -sUSE_SDL_MIXER=2\n'
+             '    "-sSDL2_MIXER_FORMATS=[\\"mid\\"]")\n', port_image, False),
+            ("a compile that names no format, and so asks for ogg",
+             port_list + "target_compile_options(x PRIVATE -sUSE_SDL=2 -sUSE_SDL_MIXER=2)\n",
+             port_image, True),
+            ("a port the image does not hold",
+             port_list + "target_link_options(x PRIVATE --use-port=zlib)\n", port_image, True),
+            ("an image that links no port",
+             port_list, re.sub(r"(?m)^    && emcc .*$", "    && true \\\\", port_image), True),
+            ("an image that links them before it freezes its cache alone",
+             port_list, port_image.rsplit("    && emcc", 1)[0] + "    && true\n", True),
+            ("no build that asks for a port", "add_library(x y.c)\n", port_image, True)):
+        got = emscripten_port_failures({"x/CMakeLists.txt": build}, {"i/Containerfile": image})
+        if bool(got) != refused:
+            failures.append(f"emscripten-ports: {label} was "
+                            f"{'taken' if not got else f'refused: {got}'}")
+
     # a-cache-is-seeded-from-what-the-sdk-holds. A gate's home outlives the SDK
     # its emscripten cache was seeded from, so an SDK of one release whose cache
-    # gained a library (a port, SDL2) is given a seed of its own, and one
+    # gained a library (the ports above) is given a seed of its own, and one
     # whose cache did not change is given the seed it has. Run over the
     # function as scripts/gates/lib.sh holds it, with an SDK that is not there
     # to write.
