@@ -17,6 +17,9 @@
 - Amended 2026-12-11: the term of a bound and a cost gains three kernels, the least, a CBOR head's argument and a
   quotient rounded up, each monotone in its part, and a codec's frame is computed as a term (section "Amended
   2026-12-11: the frame of a codec in the one algebra, and three kernels").
+- Amended 2026-12-17: D9's command is built, `sce-codegen param-bounds`, the least bound every call of a set of
+  documents hands a parameter that states none, by a census of the calls with `algorithm/param-unbounded`
+  deferred; a bound parameter stays instantiated per import, never per call site (section "Amended 2026-12-17").
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.
@@ -1671,6 +1674,87 @@ amendment replaces the one it wrote.
    `every_fixture_codec_is_sized_by_a_term_of_its_limits` (`sce-build/src/lib.rs`) every codec of the fixtures.
    Red without them: an operation that falls where its part rises, or a bound counted at its number and not at its
    limit, which no test of a size at one setting finds.
+
+## Amended 2026-12-17: the bound a parameter's callers hand it, proposed by a census of the calls
+
+A downstream consumer read its tree with `sce-codegen model`: every document was refused while read (exit 3) at the
+first parameter that states no bound (D2.4), `<sce:param name="lanes" type="list<uint32>"/>` among them, 528 such
+parameters in 233 of its 612 documents. It asked two questions, answered here from this record and the tree, with
+what was built to close the gap they found.
+
+1. **Does a command propose a parameter's bound from its callers?** Not before this amendment. D9 promised it ("the
+   command prints, for each, the largest bound any document of the tree passes to it, and a person chooses for a
+   parameter a host calls"), and the amendment of 2026-12-09 that landed the refusal built no command: its record
+   has no `fix` ("the bound is the most any caller hands the parameter, which the author chooses"), and the
+   parameters of the standard library were bounded by reading their callers by hand. The census below is that
+   command.
+2. **Is a bound parameter taken from the caller (`list<T>[$N]`, `N` given per call site) the form for an algorithm
+   called from several places with different capacities?** No, and this record and ADR 0166 already say why:
+   - **A parameter is a view, and a smaller bound fits a larger one.** A call hands any argument whose bound is at
+     most the parameter's (ADR 0192 D3; ADR 0086 §5.1's `fits`), and no copy is made (SCE_FORGE.md §4.12). The cost
+     of a call is the callee's term read at the lengths of that call's own arguments (D2.5), so a caller of small
+     capacity is charged for its own length, never for the parameter's bound. The relation is subtyping of bounds,
+     and the bound the parameter states is the least upper bound of what its callers hand it.
+   - **Bound polymorphism is in the language where a bound flows into another type.** A size variable instantiated
+     per use (Xi and Pfenning 1999's index terms; C++'s non-type template parameters; Rust's const generics) is
+     ADR 0166's bound parameter with ADR 0192's expressions, and is the form where the argument's bound decides
+     another type of the signature or the body: a return (`hex`'s `string[2 * $N]`), a local, a loop's `max-iter`.
+     It is instantiated per import, never per call site: an argument inferred at a call would make each call site's
+     instance depend on its operands (ADR 0166, Open question 8), and two capacities that need two returns are two
+     imports. A parameter that is only read needs no instance per capacity, and "Bound polymorphism by default"
+     (Alternatives rejected) stands: at a host's call no document supplies the size.
+3. **The decision: a bound is derived by inference over the calls, and written by its author.** The proposal is the
+   least upper bound of the lengths the calls of a set of documents hand the parameter, computed as the least fixed
+   point over the calls (Kildall 1973; Cousot and Cousot 1977): an argument that is itself a parameter of its caller
+   stating no bound hands what that parameter is proposed. A parameter no call bounds stays refused, and is listed
+   with the calls that reach it. The proposal is printed, never written into the document, for the reasons D9
+   gives: a host's call supplies no size (order step 1a holds it by a view that carries the bound), and a bound
+   inferred at every build would make a callee's contract move with its callers, the dependency ADR 0166 Open
+   question 8 rejects for instances.
+4. **What was built.**
+   - `sce-codegen param-bounds <documents or directories> [-I DIR] [--json]`
+     (`sce-build/src/forge/param_bounds.rs`, `census`). It reads the documents named, each `.scxml` under a
+     directory named, and every algorithm their calls reach through their imports, with `algorithm/param-unbounded`
+     deferred: such a parameter is read as the view of any bound it was before the rule. The deferral is an input of
+     the generation (docs/adr/0189, D1, `Read::ParamBoundsDeferred`), so no parse made under a census is given
+     again to a read that refuses.
+   - What a call hands is read where the cost of the call is read (`cost_term::called`), the one reading of an
+     argument's length the cost obligation uses: in an algorithm's body (`algorithm_cost`) and in every block of a
+     statechart's content (`MacrostepCost::of`). A call made by the body of an imported document is that document's
+     own, observed when it is read, never its importer's (`param_bounds::apart`).
+   - Each parameter is listed with each call (its caller, its argument as written, the term of its length and what
+     the term is at most) and one of four outcomes: the type with the least bound every call fits, spelled by a
+     named limit where every call that hands the most names the same limit, so a build that moves the limit moves
+     the bound (ADR 0050); no bound, where a call hands a length no bound states or one past `u32::MAX`, naming it;
+     none yet, where each call hands a parameter of its caller that no call bounds; none, where no call of the set
+     reaches it, so a host calls it. Each document that cannot be read is listed with its refusal.
+   - The refusal `algorithm/param-unbounded` names the command. Its `id` excludes the message and does not move.
+5. **Not read yet, and listed as no call where it is the only caller.** The calls of an algorithm declared inline in
+   a statechart, of a kind other than an algorithm or a statechart, of a script, of an `<invoke>`'s parameters,
+   and of an instance of a generic, whose parameters state the bounds its arguments give it.
+6. **Order of work.**
+   1. The census and the command, and the refusal that names it (this amendment).
+   2. The calls of every other kind that calls an algorithm, read where its cost is read, or, where no cost of it is
+      read, by a walk of its expressions over the scope its reader types them in.
+   3. The refusal in a document set (`check` and `generate` given every caller) carries the proposal as its fix, a
+      replace of the `type` attribute, where every call of the parameter is in the set and each hands a bound; a
+      lone document's refusal keeps no fix, since no caller is read. A change of a diagnostic's `fix` shape is read
+      against `SCE_ERROR_CONTRACT.md` first.
+7. **Tests.** `sce-build/tests/a_parameters_bound_is_proposed_from_its_callers.rs`:
+   `the_least_bound_every_call_fits_is_the_most_a_call_hands` (red where the join takes the least, or where a call is
+   not handed to the census), `a_parameter_handed_on_takes_the_bound_its_first_caller_hands` (red where the
+   proposals stop after one round), `a_parameter_no_call_bounds_has_no_proposal`,
+   `a_statechart_hands_its_variable_at_its_bound`, `a_list_parameter_is_proposed_the_bound_of_the_list_handed_to_it`
+   and `the_census_defers_the_refusal_only_while_it_reads` (red where the reader does not record the deferral as a
+   read); the unit tests of `param_bounds`, each outcome of no bound and the naming of the most by its limit; and
+   `sce-build/tests/param_bounds_prints_what_each_call_hands.rs`, the command's text, its JSON and its refusal of a
+   path JSON cannot hold.
+
+Sources of this amendment: Kildall 1973 ("A unified approach to global program optimization", POPL, the least fixed
+point of a monotone system over the flow graph by iteration from the least element); Cousot and Cousot 1977
+("Abstract interpretation: a unified lattice model for static analysis of programs by construction or approximation
+of fixpoints", POPL); Xi and Pfenning 1999 ("Dependent types in practical programming", POPL, index terms kept apart
+from the terms of the program).
 
 ## Sources
 
