@@ -138,6 +138,10 @@ off its schema, and a deployment may retry another provider by its own rule. The
 with `<sce:lift>` (ADR 0087), and the lift's refusal is the machine's own validator where a result enters it (ADR
 0169, D12): two readings of one schema, the host's to answer the outcome, the machine's to keep the value.
 
+No text of a document holds U+0000 (ADR 0087, section 2.3), so a machine refuses at its door a completion that
+carries one. The host therefore answers `schema_not_met` for a provider's text that holds it, whatever the checker
+says, and cuts a model's version before it.
+
 There is one reader of a schema, not two. The checker the host holds for an id is the one the build writes from the
 schema document the lift reads (order step 6); until that step lands a deployment registers the checker of each
 schema it names, and SCE ships no general JSON Schema validator in a runtime, which would be a second reader of a

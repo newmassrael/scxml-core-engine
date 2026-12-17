@@ -218,6 +218,27 @@ fn an_answer_off_its_schema_is_not_handed_on() {
     assert_eq!(host.answer(), "", "no answer waits after its check");
 }
 
+/// What a provider says with U+0000 in it is held as no text of a document:
+/// an answer with one is `schema_not_met` though its checker admits it, and a
+/// version with one ends before it. Red if `check` hands a text with U+0000 on,
+/// or if `held` stops cutting a text at its first U+0000.
+#[test]
+fn a_text_with_u0000_is_not_handed_on() {
+    let (mut host, _) = host([ProviderAnswer::Answered {
+        text: format!("{DRAFT}\0"),
+        model_version: Some("2026-12\0rc".to_string()),
+    }]);
+    host.hold_answer_schema("week_draft", Box::new(|_| true));
+    let (outcome, answer, sent) = generate(&mut host, &call(INPUT));
+    assert_eq!(
+        (outcome, answer.as_str(), sent),
+        (GenerationOutcome::SchemaNotMet, "", true)
+    );
+    assert_eq!(host.model_version(), "2026-12");
+    assert_eq!(host.log()[0].model_version, "2026-12");
+    assert_eq!(host.log()[0].outcome, GenerationOutcome::SchemaNotMet);
+}
+
 /// Each bound of the parameters is `invalid_argument`, judged before the
 /// provider is named, and nothing reaches the provider. Red if a bound of
 /// `GenerationCall::within_bounds` is dropped.

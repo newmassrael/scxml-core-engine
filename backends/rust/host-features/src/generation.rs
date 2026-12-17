@@ -427,7 +427,7 @@ impl GenerationHost {
             within_ms: call.within_ms,
         };
         let answer = provider.adapter.generate(&request);
-        self.model = bounded(&provider.config.model, MODEL_MAX_BYTES);
+        self.model = held(&provider.config.model, MODEL_MAX_BYTES);
         let (outcome, version) = match answer {
             ProviderAnswer::Answered {
                 text,
@@ -446,7 +446,7 @@ impl GenerationHost {
                 (refusal.outcome(), provider.config.model_version.clone())
             }
         };
-        self.model_version = bounded(&version, MODEL_VERSION_MAX_BYTES);
+        self.model_version = held(&version, MODEL_VERSION_MAX_BYTES);
         self.log.push(CallRecord {
             provider: call.provider.to_string(),
             model: self.model.clone(),
@@ -477,12 +477,15 @@ impl GenerationHost {
     }
 
     /// The world call `check`: whether `candidate` is a non-empty value of
-    /// the answer schema `schema`. It ends the wait of the pending answer, and
-    /// a text found no value of its schema makes the call's record
-    /// `schema_not_met`.
+    /// the answer schema `schema`. A text that holds U+0000 is a value of none,
+    /// whatever its checker says: no text of a document holds it (docs/adr/0087,
+    /// section 2.3), so a machine would refuse the completion that carried it.
+    /// It ends the wait of the pending answer, and a text found no value of its
+    /// schema makes the call's record `schema_not_met`.
     pub fn check(&mut self, schema: &str, candidate: &str) -> bool {
         self.pending = None;
         let conformed = !candidate.is_empty()
+            && !candidate.contains('\0')
             && self
                 .answer_schemas
                 .get(schema)
@@ -516,8 +519,11 @@ fn fields_of(input: &str, schema: &InputSchema) -> Option<Vec<String>> {
     Some(fields)
 }
 
-/// `text` cut at the last character boundary within `max` bytes.
-fn bounded(text: &str, max: usize) -> String {
+/// `text` as a document holds it: cut at its first U+0000, which no text holds
+/// (docs/adr/0087, section 2.3), and at the last character boundary within
+/// `max` bytes.
+fn held(text: &str, max: usize) -> String {
+    let text = text.split('\0').next().unwrap_or("");
     if text.len() <= max {
         return text.to_string();
     }
