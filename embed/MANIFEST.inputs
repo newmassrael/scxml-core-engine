@@ -6,7 +6,7 @@
 # is refused (scripts/gates/embed-manifest-stamp.sh).
 321033662b469ffb7a8c7949a76779d128f8d5b0 backends/cpp/forge-runtime/include/sce/forge/ProcedureServiceTypes.h
 a409c9d1c60b4128dc5c7d63b1047d9a21e1f2e6 backends/cpp/forge-runtime/include/sce/forge/ProcedureStateMachine.h
-0a11e12548bb69c92b0a9be3e2c2473179a0f43d backends/cpp/forge-runtime/include/sce/forge/algorithm.h
+0d22883ab69fe3533b51f367036ee293fa4ca49a backends/cpp/forge-runtime/include/sce/forge/algorithm.h
 1e1ee298d0f54622c88c06e9efad2a82a134d8cb backends/cpp/forge-runtime/include/sce/forge/bounded.h
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
 c89db24e1b5a3ae9d1137faa7c51f453c6c5259e backends/cpp/forge-runtime/include/sce/forge/broadcast_log_narrow.h
@@ -59,7 +59,7 @@ bcf6eade86877a22f50ab6588f8ac3c747bf09bf sce/include/common/DoneDataValues.h
 0a9d520ea9625bb90e26e473959b519a554a82a8 sce/include/common/ErrorData.h
 5ec67542d1f521edd8a7079802d1dd5a200a1a9e sce/include/common/EventDataHelper.h
 c05096cbfc79319ba4f2fba9169687bf4cccf832 sce/include/common/EventMetadataHelper.h
-85a7c0e575858fb17e1656ae2983e7df76f5dd81 sce/include/common/EventPayloadLift.h
+2200ce4282e4864c6b8f7524143ceaa3549c9681 sce/include/common/EventPayloadLift.h
 10713232ca1b857f30ae4b070d657a1a25d372cd sce/include/common/EventTypeHelper.h
 5086502fb526976cd97e345d4554eee72331d7b8 sce/include/common/ExternTemplates.h
 cc1fd78fe0dcc9474f7dd52d42cc9e8ae5ddee59 sce/include/common/FileLoadingHelper.h
@@ -69,6 +69,7 @@ f1020e7b01acf81267de34e82823bc26673e42cb sce/include/common/ForwardedEvent.h
 9e89e5dc8d6c16780a8896cc42f894699f14a492 sce/include/common/GuardHelper.h
 7da417696bc82c52c422cd37bb9e2b72a59f9e4f sce/include/common/ILoggerBackend.h
 964a0e7fd0c46f8b3edeece28c8f9e2fb3455676 sce/include/common/IOProcessorHelper.h
+63d61a56574017ed0ec9d37188af0c0321c3500b sce/include/common/IRegexp.h
 ca63431853398e5338ad6dec584a85bcc7c149c0 sce/include/common/InPredicateHelper.h
 df18d210b2425e8b736f1a23562f63d8fea9a3f5 sce/include/common/JsonText.h
 569718f2400a4a3e335e4d431a4b0fc412291498 sce/include/common/Latin1Bytes.h
@@ -196,7 +197,7 @@ d6e0075c39f72e26e18bdff57e3ab690e6519f0a sce/include/runtime/StateMachineBuilder
 800f8aa044fed399101aa09f7fa104fd27457679 sce/include/saved/SavedEngine.h
 cb36d357bda7176a8c7fc77135548b2f44c97c3f sce/include/saved/SavedJson.h
 388a0568acb7965ba053592c16a61fdc17698e8b sce/include/saved/SavedState.h
-17c0e3d375b53e0f957935d5df55a6665338717a sce/include/saved/SavedValues.h
+a074760a847ef811ca7bb7896d68d94f8bcbe9f8 sce/include/saved/SavedValues.h
 b631e81cb52538532a5c5fe633c1c0f0d2bdb5eb sce/include/scripting/ClassBinding.h
 794b7e609fd7ab8c34736d5e928f89f52219b7b1 sce/include/scripting/DOMBinding.h
 6d5287e41b08711beafaab7a8168eb9301b15d94 sce/include/scripting/GenericClassBinder.h

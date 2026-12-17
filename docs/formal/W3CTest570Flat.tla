@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module W3CTest570 instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: 862df37478795a1597c6fe08990d5d4da932c96e540e509164a4d9caa920f4e4
+\* sce-semantics-sha256: e8edf656b8b73a5719b23c0a911890ec8d3f7bdf5f994fe2f3b55d0af919ebf8
 EXTENDS DocumentTables, Effects, W3CTest570Assumptions
 
 (*

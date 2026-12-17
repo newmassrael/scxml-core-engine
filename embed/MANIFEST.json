@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "b874dba",
+  "embed_version": "27fbbe3",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 878,
+  "symbol_count": 882,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -249,7 +249,9 @@
         "NulInText",
         "TooFew",
         "Unexpected",
-        "NotInLanguage"
+        "NotInLanguage",
+        "InvalidRegexp",
+        "RegexpTooLarge"
       ]
     },
     {
@@ -339,6 +341,12 @@
         "field std::string name"
       ],
       "name": "SCE::IOProcessorDescriptor"
+    },
+    {
+      "header": "common/IRegexp.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Common::IRegexp"
     },
     {
       "header": "common/InPredicateHelper.h",
@@ -3877,13 +3885,13 @@
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedBoundedBytes",
-      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:400:9) (std::size_t)"
+      "signature": " SCE::Saved::savedBoundedBytes(lambda at saved/SavedValues.h:401:9) (std::size_t)"
     },
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
       "name": "SCE::Saved::savedBoundedString",
-      "signature": " SCE::Saved::savedBoundedString(lambda at saved/SavedValues.h:391:12) (std::size_t)"
+      "signature": " SCE::Saved::savedBoundedString(lambda at saved/SavedValues.h:392:12) (std::size_t)"
     },
     {
       "header": "saved/SavedValues.h",
@@ -3896,6 +3904,12 @@
       "kind": "function",
       "name": "SCE::Saved::savedOwnedBytes<T>",
       "signature": "auto SCE::Saved::savedOwnedBytes<T>()"
+    },
+    {
+      "header": "saved/SavedValues.h",
+      "kind": "function",
+      "name": "SCE::Saved::savedOwnedRegexp<T>",
+      "signature": "auto SCE::Saved::savedOwnedRegexp<T>()"
     },
     {
       "header": "saved/SavedValues.h",
@@ -3990,8 +4004,20 @@
     {
       "header": "saved/SavedValues.h",
       "kind": "function",
+      "name": "SCE::Saved::savedReadOwnedRegexp<T>",
+      "signature": "::SCE::Forge::OwnedText<Max> SCE::Saved::savedReadOwnedRegexp<T>(const JsonValue &, const std::string &)"
+    },
+    {
+      "header": "saved/SavedValues.h",
+      "kind": "function",
       "name": "SCE::Saved::savedReadOwnedText<T>",
       "signature": "::SCE::Forge::OwnedText<Max> SCE::Saved::savedReadOwnedText<T>(const JsonValue &, const std::string &)"
+    },
+    {
+      "header": "saved/SavedValues.h",
+      "kind": "function",
+      "name": "SCE::Saved::savedReadRegexp",
+      "signature": "std::string SCE::Saved::savedReadRegexp(const JsonValue &, const std::string &, std::size_t, std::uint64_t)"
     },
     {
       "header": "saved/SavedValues.h",
@@ -4218,7 +4244,9 @@
         "DivideByZero",
         "CapacityExceeded",
         "Precondition",
-        "OutOfRange"
+        "OutOfRange",
+        "InvalidRegexp",
+        "RegexpTooLarge"
       ]
     },
     {

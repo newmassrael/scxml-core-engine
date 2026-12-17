@@ -5,7 +5,7 @@
 \* SingleRegionDeepHistoryFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
-\* sce-semantics-sha256: 862df37478795a1597c6fe08990d5d4da932c96e540e509164a4d9caa920f4e4
+\* sce-semantics-sha256: e8edf656b8b73a5719b23c0a911890ec8d3f7bdf5f994fe2f3b55d0af919ebf8
 EXTENDS Naturals
 
 CONSTANTS
