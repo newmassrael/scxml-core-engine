@@ -88,6 +88,15 @@ pub trait PersistentPolicy: StatePolicy {
     /// document could restore it, building nothing.
     fn judge(saved: &SavedState) -> Result<(), StateRefusal>;
 
+    /// The variables the document publishes (`sce:direction="out"`), each by
+    /// its id with its value in the saved form, in document order: what a
+    /// host that is generic over the document tells of the machine beside its
+    /// configuration, as the snapshot of a page's surface (docs/adr/0117,
+    /// D11). Read at any boundary of a macrostep, one stopped at the
+    /// microstep ceiling among them, where [`save_at`](Self::save_at)
+    /// refuses; a document that publishes nothing answers none.
+    fn published(engine: &Engine<Self>) -> Vec<(String, Value)>;
+
     /// `<Machine>Persist::restore_in_place`: a machine built in `slot` around
     /// the policy `init` writes (or refuses), standing where `saved` left one,
     /// carried by the migration the document declares when an earlier version

@@ -2196,6 +2196,21 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
         <Engine<Self> as {{ machine_name }}Persist>::judge(saved)
     }
 
+{# docs/adr/0117, D11: the published variables by the writer a saved state
+   holds them by, so a page is told each in the form its surface reads. #}
+    fn published(
+        {% if static_published %}engine{% else %}_engine{% endif %}: &Engine<Self>,
+    ) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
+{% if static_published %}
+        const PUBLISHED: &[&str] = &[{% for field in static_published %}"{{ field.id | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}];
+        let mut variables = engine.policy().saved_variables();
+        variables.retain(|(id, _)| PUBLISHED.contains(&id.as_str()));
+        variables
+{% else %}
+        Vec::new()
+{% endif %}
+    }
+
     fn restore_in_place<'s>(
         slot: &'s mut ::core::mem::MaybeUninit<Engine<Self>>,
         init: impl FnOnce(&mut ::core::mem::MaybeUninit<Self>) -> Result<&mut Self, ::sce_rust_runtime::saved_state::StateRefusal>,
