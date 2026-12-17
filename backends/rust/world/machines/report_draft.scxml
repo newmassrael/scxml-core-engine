@@ -5,11 +5,11 @@
   A weekly report a model may draft and a person submits (docs/adr/0239,
   D10). The machine asks the standard seam sce:std/model/generation.scxml for
   a draft, and keeps the answer only when it reads as a value of
-  week_draft.scxml; any refusal, an answer that does not read, and a breach
-  of the seam's contract leave no draft, and the person writes the report.
-  The model decides nothing: the report is submitted only on the person's
-  `report.submit`, and never after `report.deadline`, whatever the call
-  answered.
+  week_draft.scxml; any refusal, an answer that does not read, a completion
+  its door refuses and a breach of the seam's contract leave no draft, and the
+  person writes the report. The model decides nothing: the report is submitted
+  only on the person's `report.submit`, and never after `report.deadline`,
+  whatever the call answered.
 
   The states say what became of the draft, so a test reads it without the
   data model: `kept` holds a draft, `blank` none, and `breached` none after
@@ -44,6 +44,10 @@
       <transition event="done.invoke.ask" target="blank"/>
       <transition event="error.seam.contract" target="breached"/>
       <transition event="error.seam.timeout" target="blank"/>
+      <!-- A completion whose data does not fit its record is refused at the
+           door, and this stands in its place: no answer leaves the report
+           where the person can not submit it. -->
+      <transition event="error.execution" target="blank"/>
     </state>
     <state id="sorting">
       <transition cond="draft !== null" target="kept"/>

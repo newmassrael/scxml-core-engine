@@ -183,7 +183,10 @@ record of the call in the answer (D4) is the part of it the document reads.
 ADR 0169, D11 is held of this seam by a test of a statechart that drafts and submits (`sce-rust-world`): its rules
 (a draft is kept only when the lift reads it; nothing is submitted but on the person's event; nothing after the
 deadline) hold under every record the contract admits, as the havoc of D10 of that record answers it, and under the
-reference body over the simulated world of the contract (ADR 0178, D6), every answer of every world call tried.
+reference body over the simulated world of the contract (ADR 0178, D6), every answer of every world call tried. The
+machine also takes `error.execution` while it drafts, which its door puts in place of a completion whose data does not
+fit the record: a body that answers what no text can be leaves the report blank, not waiting for an answer that was
+refused.
 
 ### D11. The weeks of ISO 8601 in a time zone
 

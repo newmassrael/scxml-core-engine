@@ -11,14 +11,15 @@
 //! # What is held
 //!
 //! - Under the havoc of the seam: a body that answers any record at all,
-//!   every outcome with an empty answer, a draft, a text of another shape and
-//!   one that is no JSON, sent or not, a model named or not, for the provider
-//!   the call named or another. The checked caller refuses a record its
-//!   contract does not admit, which the machine takes as
+//!   every outcome with an empty answer, a draft, a text of another shape, one
+//!   that is no JSON and one no text can be, sent or not, a model named or
+//!   not, for the provider the call named or another. The checked caller
+//!   refuses a record its contract does not admit, which the machine takes as
 //!   `error.seam.contract`; it keeps a draft exactly when the record is one
-//!   the contract admits, `answered`, and its answer reads as a draft; and,
-//!   for every record, nothing is submitted without the person's event or
-//!   after the deadline.
+//!   the contract admits, `answered`, and its answer reads as a draft; an
+//!   answer no text can be is refused at the machine's door and leaves the
+//!   report blank; and, for every record, nothing is submitted without the
+//!   person's event or after the deadline.
 //! - Under the reference body over the simulated world of the contract: every
 //!   answer of every world call the contract admits, tried one run each, ends
 //!   in no breach of the contract, reaches every outcome, and holds the same
@@ -186,14 +187,17 @@ fn unasked() -> Chooser {
 const DRAFT: &str = r#"{"summary":"Two deliveries late.","late":2}"#;
 
 /// The answers of the havoc: none, a draft, a draft of the wrong types, a
-/// draft that lacks a field, and a text that is no JSON. Only the second
-/// reads as a draft.
-const ANSWERS: [&str; 5] = [
+/// draft that lacks a field, a text that is no JSON, and a draft with U+0000
+/// after it, which no text holds (docs/adr/0087, section 2.3), so the machine's
+/// door refuses the completion that carries it. Only the second reads as a
+/// draft.
+const ANSWERS: [&str; 6] = [
     "",
     DRAFT,
     r#"{"summary":2,"late":"two"}"#,
     r#"{"summary":"Two deliveries late."}"#,
     "Here is the summary you asked for.",
+    "{\"summary\":\"Two deliveries late.\",\"late\":2}\0",
 ];
 
 /// Whether the checked caller admits `record` of the call the machine makes:
@@ -255,8 +259,10 @@ fn record(
 /// does not admit is a breach; and nothing is submitted without the person
 /// or after the deadline. Red if the checked caller stops checking a clause
 /// over the record (a breach then reaches the machine as a completion), if
-/// the machine keeps an answer its lift refuses, or if any completion moves
-/// the report past the person's event or the deadline.
+/// the machine keeps an answer its lift refuses, if it stops taking the
+/// `error.execution` its door puts in a refused completion's place (it then
+/// waits in `drafting`, where the person can not submit), or if any completion
+/// moves the report past the person's event or the deadline.
 #[test]
 fn every_answer_of_the_havoc_keeps_the_reports_rules() {
     let mut records = 0;
@@ -293,7 +299,7 @@ fn every_answer_of_the_havoc_keeps_the_reports_rules() {
             }
         }
     }
-    assert_eq!(records, 9 * 5 * 2 * 2 * 2);
+    assert_eq!(records, 9 * ANSWERS.len() * 2 * 2 * 2);
     assert!(
         kept > 0 && breached > 0,
         "the havoc reached a kept draft and a breach"
