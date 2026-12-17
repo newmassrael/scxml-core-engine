@@ -354,25 +354,29 @@ impl<Slices: Default, Value: Default> Default for CodecZenohValueZbufAfterShm<Sl
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohValueZbuf` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohValueZbufSource`], by filling the
-/// parts ([`CodecZenohValueZbufParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohValueZbufForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohValueZbuf` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohValueZbufSource {
     /// The fields `after_shm` decides, held together (docs/adr/0065 §6 R4).
     fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohValueZbufWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohValueZbufSource as CodecZenohValueZbufForm;
 
 impl<T: CodecZenohValueZbufForm + ?Sized> CodecZenohValueZbufForm for &T {
     fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
@@ -384,18 +388,6 @@ impl<T: CodecZenohValueZbufForm + ?Sized> CodecZenohValueZbufForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohValueZbuf` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohValueZbufParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohValueZbufSource {
-    /// The fields `after_shm` decides, held together (docs/adr/0065 §6 R4).
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShmParts<'_>;
-}
-
 /// The group `CodecZenohValueZbufAfterShm` as `CodecZenohValueZbufParts` holds it.
 #[allow(dead_code)]
 pub type CodecZenohValueZbufAfterShmParts<'a> = CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_zenoh_value_slice::CodecZenohValueSliceParts<'a>>, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 4294967295>>;
@@ -403,8 +395,9 @@ pub type CodecZenohValueZbufAfterShmParts<'a> = CodecZenohValueZbufAfterShm<::sc
 /// A value of `CodecZenohValueZbuf` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -413,8 +406,6 @@ pub struct CodecZenohValueZbufParts<'a> {
     pub after_shm: CodecZenohValueZbufAfterShmParts<'a>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufParts<'a> {}
-
 impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufParts<'a> {
     fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         match &self.after_shm {
@@ -422,23 +413,10 @@ impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufParts<'a> {
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: *value },
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohValueZbufWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohValueZbufParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohValueZbufSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohValueZbufSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            after_shm: src.after_shm(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -447,8 +425,6 @@ impl<'a> CodecZenohValueZbufParts<'a> {
     }
 }
 
-impl<S: CodecZenohValueZbufWrite> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufOwned<S> {}
-
 impl<S: CodecZenohValueZbufWrite> CodecZenohValueZbufForm for CodecZenohValueZbufOwned<S> {
     fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         match &self.after_shm {
@@ -456,13 +432,7 @@ impl<S: CodecZenohValueZbufWrite> CodecZenohValueZbufForm for CodecZenohValueZbu
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: value.as_bytes() },
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohValueZbufWire::write_printed(self, w)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufView<'a> {}
 
 impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufView<'a> {
     fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
@@ -470,10 +440,6 @@ impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufView<'a> {
             CodecZenohValueZbufAfterShm::AfterShm { encoding, slices, value_len } => CodecZenohValueZbufAfterShm::AfterShm { encoding: *encoding, slices: slices.iter(), value_len: *value_len },
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: *value },
         }
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohValueZbufWire::write_printed(self, w)
     }
 }
 

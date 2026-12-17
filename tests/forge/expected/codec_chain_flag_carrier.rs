@@ -326,27 +326,31 @@ impl<E: super::codec_chain_flag_entry::CodecChainFlagEntryForm + ?Sized> ::sce_f
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecChainFlagCarrier` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecChainFlagCarrierSource`], by filling the
-/// parts ([`CodecChainFlagCarrierParts::of`]).
-#[doc(hidden)]
-pub trait CodecChainFlagCarrierForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecChainFlagCarrier` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecChainFlagCarrierSource {
     /// The `head` field.
     fn head(&self) -> u8;
     /// The `entries` field.
     fn entries(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagCarrierEntriesLaw>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecChainFlagCarrierWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecChainFlagCarrierSource as CodecChainFlagCarrierForm;
 
 impl<T: CodecChainFlagCarrierForm + ?Sized> CodecChainFlagCarrierForm for &T {
     fn head(&self) -> u8 {
@@ -361,25 +365,12 @@ impl<T: CodecChainFlagCarrierForm + ?Sized> CodecChainFlagCarrierForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecChainFlagCarrier` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecChainFlagCarrierParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecChainFlagCarrierSource {
-    /// The `head` field.
-    fn head(&self) -> u8;
-    /// The `entries` field.
-    fn entries(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_chain_flag_entry::CodecChainFlagEntryParts>, 4, 1>, CodecChainFlagCarrierEntriesLaw>;
-}
-
 /// A value of `CodecChainFlagCarrier` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -390,8 +381,6 @@ pub struct CodecChainFlagCarrierParts<'a> {
     pub entries: ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'a, super::codec_chain_flag_entry::CodecChainFlagEntryParts>, 4, 1>, CodecChainFlagCarrierEntriesLaw>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecChainFlagCarrierParts<'a> {}
-
 impl<'a> CodecChainFlagCarrierForm for CodecChainFlagCarrierParts<'a> {
     fn head(&self) -> u8 {
         self.head
@@ -399,24 +388,10 @@ impl<'a> CodecChainFlagCarrierForm for CodecChainFlagCarrierParts<'a> {
     fn entries(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagCarrierEntriesLaw> {
         self.entries.walk()
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecChainFlagCarrierWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecChainFlagCarrierParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecChainFlagCarrierSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecChainFlagCarrierSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            head: src.head(),
-            entries: src.entries(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -425,18 +400,12 @@ impl<'a> CodecChainFlagCarrierParts<'a> {
     }
 }
 
-impl<S: CodecChainFlagCarrierWrite> ::sce_forge_runtime::__private::Form for CodecChainFlagCarrierOwned<S> {}
-
 impl<S: CodecChainFlagCarrierWrite> CodecChainFlagCarrierForm for CodecChainFlagCarrierOwned<S> {
     fn head(&self) -> u8 {
         self.head
     }
     fn entries(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4, 1>, CodecChainFlagCarrierEntriesLaw> {
         self.entries.list_walk()
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecChainFlagCarrierWire::write_printed(self, w)
     }
 }
 

@@ -391,17 +391,14 @@ impl CodecZenohErrOverrides {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohErr` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohErrSource`], by filling the
-/// parts ([`CodecZenohErrParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohErrForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohErr` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohErrSource {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The `encoding` field.
@@ -413,16 +410,24 @@ pub trait CodecZenohErrForm: ::sce_forge_runtime::__private::Form {
 
     /// [`Self::write_form`] with the flags a parent sets in place of the
     /// ones the value holds.
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohErrOverrides) -> Result<(), K::Error>;
+    #[doc(hidden)]
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohErrOverrides) -> Result<(), K::Error> {
+        CodecZenohErrWire::write_printed_in(self, w, over)
+    }
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
     #[inline]
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         self.write_form_in(w, &CodecZenohErrOverrides::default())
     }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohErrSource as CodecZenohErrForm;
 
 impl<T: CodecZenohErrForm + ?Sized> CodecZenohErrForm for &T {
     fn header(&self) -> u8 {
@@ -443,29 +448,12 @@ impl<T: CodecZenohErrForm + ?Sized> CodecZenohErrForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohErr` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohErrParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohErrSource {
-    /// The `header` field.
-    fn header(&self) -> u8;
-    /// The `encoding` field.
-    fn encoding(&self) -> Option<super::codec_zenoh_encoding::CodecZenohEncodingParts<'_>>;
-    /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'_>>, { usize::MAX }, 1>>;
-    /// The `payload` field.
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 4294967295>;
-}
-
 /// A value of `CodecZenohErr` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -480,8 +468,6 @@ pub struct CodecZenohErrParts<'a> {
     pub payload: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 4294967295>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohErrParts<'a> {}
-
 impl<'a> CodecZenohErrForm for CodecZenohErrParts<'a> {
     fn header(&self) -> u8 {
         self.header
@@ -495,26 +481,10 @@ impl<'a> CodecZenohErrForm for CodecZenohErrParts<'a> {
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohErrOverrides) -> Result<(), K::Error> {
-        CodecZenohErrWire::write_printed_in(self, w, over)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohErrParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohErrSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohErrSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            header: src.header(),
-            encoding: src.encoding().into(),
-            extensions: src.extensions().into(),
-            payload: src.payload(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -540,8 +510,6 @@ impl<'a> CodecZenohErrParts<'a> {
     };
 }
 
-impl<S: CodecZenohErrWrite> ::sce_forge_runtime::__private::Form for CodecZenohErrOwned<S> {}
-
 impl<S: CodecZenohErrWrite> CodecZenohErrForm for CodecZenohErrOwned<S> {
     fn header(&self) -> u8 {
         self.header
@@ -555,13 +523,7 @@ impl<S: CodecZenohErrWrite> CodecZenohErrForm for CodecZenohErrOwned<S> {
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload.as_bytes()
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohErrOverrides) -> Result<(), K::Error> {
-        CodecZenohErrWire::write_printed_in(self, w, over)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohErrView<'a> {}
 
 impl<'a> CodecZenohErrForm for CodecZenohErrView<'a> {
     fn header(&self) -> u8 {
@@ -575,10 +537,6 @@ impl<'a> CodecZenohErrForm for CodecZenohErrView<'a> {
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
-    }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohErrOverrides) -> Result<(), K::Error> {
-        CodecZenohErrWire::write_printed_in(self, w, over)
     }
 }
 

@@ -381,17 +381,14 @@ impl<S: CodecZenohMsgPutStorage> CodecZenohMsgPutIn<S> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohMsgPut` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohMsgPutSource`], by filling the
-/// parts ([`CodecZenohMsgPutParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohMsgPutForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohMsgPut` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohMsgPutSource {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The `timestamp` field.
@@ -403,11 +400,18 @@ pub trait CodecZenohMsgPutForm: ::sce_forge_runtime::__private::Form {
     /// The `payload` field.
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecZenohMsgPutWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohMsgPutSource as CodecZenohMsgPutForm;
 
 impl<T: CodecZenohMsgPutForm + ?Sized> CodecZenohMsgPutForm for &T {
     fn header(&self) -> u8 {
@@ -431,31 +435,12 @@ impl<T: CodecZenohMsgPutForm + ?Sized> CodecZenohMsgPutForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohMsgPut` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohMsgPutParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohMsgPutSource {
-    /// The `header` field.
-    fn header(&self) -> u8;
-    /// The `timestamp` field.
-    fn timestamp(&self) -> Option<super::codec_zenoh_timestamp::CodecZenohTimestampParts<'_>>;
-    /// The `encoding` field.
-    fn encoding(&self) -> Option<super::codec_zenoh_encoding::CodecZenohEncodingParts<'_>>;
-    /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameSlice<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'_>>, { usize::MAX }, 1>>;
-    /// The `payload` field.
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 4294967295>;
-}
-
 /// A value of `CodecZenohMsgPut` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -471,8 +456,6 @@ pub struct CodecZenohMsgPutParts<'a> {
     /// The `payload` field.
     pub payload: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 4294967295>,
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohMsgPutParts<'a> {}
 
 impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutParts<'a> {
     fn header(&self) -> u8 {
@@ -490,27 +473,10 @@ impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutParts<'a> {
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohMsgPutWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohMsgPutParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohMsgPutSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohMsgPutSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            header: src.header(),
-            timestamp: src.timestamp().into(),
-            encoding: src.encoding().into(),
-            extensions: src.extensions().into(),
-            payload: src.payload(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -537,8 +503,6 @@ impl<'a> CodecZenohMsgPutParts<'a> {
     };
 }
 
-impl<S: CodecZenohMsgPutWrite> ::sce_forge_runtime::__private::Form for CodecZenohMsgPutOwned<S> {}
-
 impl<S: CodecZenohMsgPutWrite> CodecZenohMsgPutForm for CodecZenohMsgPutOwned<S> {
     fn header(&self) -> u8 {
         self.header
@@ -555,13 +519,7 @@ impl<S: CodecZenohMsgPutWrite> CodecZenohMsgPutForm for CodecZenohMsgPutOwned<S>
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload.as_bytes()
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohMsgPutWire::write_printed(self, w)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohMsgPutView<'a> {}
 
 impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutView<'a> {
     fn header(&self) -> u8 {
@@ -578,10 +536,6 @@ impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutView<'a> {
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecZenohMsgPutWire::write_printed(self, w)
     }
 }
 

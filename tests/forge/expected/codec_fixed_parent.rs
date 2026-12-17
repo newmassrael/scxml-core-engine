@@ -220,35 +220,40 @@ impl<'s, A0: ?Sized, A1: ?Sized> CodecFixedParentVariantForm<'s, A0, A1> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// What a form of `CodecFixedParent` says beside the arm of its variant: its presented
-/// fields, which the entry of an arm (`CodecFixedParentWire::encode_{arm}`) reads
-/// apart from the arm's body (docs/adr/0171).
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecFixedParentSource`], by filling the
-/// parts ([`CodecFixedParentParts::of`]).
-#[doc(hidden)]
-pub trait CodecFixedParentEnvelopeForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecFixedParent` says beside the arm of its variant: its
+/// presented fields, which the entry of an arm (`CodecFixedParentWire::encode_{arm}`)
+/// reads apart from the arm's body (docs/adr/0171).
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecFixedParentEnvelopeSource {
 }
 
-/// The forms of `CodecFixedParent` its printed body writes: their fields
-/// ([`CodecFixedParentEnvelopeForm`]) and the arm of the variant each holds, written by the
-/// form the build gives the codec.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecFixedParentSource`], by filling the
-/// parts ([`CodecFixedParentParts::of`]).
-#[doc(hidden)]
-pub trait CodecFixedParentForm: CodecFixedParentEnvelopeForm {
+/// What a value of `CodecFixedParent` says: its presented fields
+/// ([`CodecFixedParentEnvelopeSource`]) and the arm of its variant it holds, each
+/// arm's body a source of the arm's codec.
+pub trait CodecFixedParentSource: CodecFixedParentEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecFixedParentVariantForm<'_, impl super::codec_fixed::CodecFixedForm, impl super::codec_fixed_other::CodecFixedOtherForm>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecFixedParentWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecFixedParentEnvelopeSource as CodecFixedParentEnvelopeForm;
+
+#[doc(hidden)]
+pub use self::CodecFixedParentSource as CodecFixedParentForm;
 
 impl<T: CodecFixedParentEnvelopeForm + ?Sized> CodecFixedParentEnvelopeForm for &T {
 }
@@ -261,23 +266,6 @@ impl<T: CodecFixedParentForm + ?Sized> CodecFixedParentForm for &T {
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         (**self).write_form(w)
     }
-}
-
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecFixedParent` says beside the arm of its variant: its presented
-/// fields, each in the type its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecFixedParentParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecFixedParentEnvelopeSource {
-}
-
-/// What a value of `CodecFixedParent` says: its presented fields ([`CodecFixedParentEnvelopeSource`]) and
-/// the arm of its variant it holds, as its parts hold it.
-pub trait CodecFixedParentSource: CodecFixedParentEnvelopeSource {
-    /// The arm of the variant this value holds.
-    fn body(&self) -> CodecFixedParentPartsBody;
 }
 
 /// The arm of `CodecFixedParent`'s variant that [`CodecFixedParentParts`] holds, its body in place.
@@ -294,8 +282,9 @@ pub enum CodecFixedParentPartsBody {
 /// A value of `CodecFixedParent` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -313,10 +302,6 @@ pub struct CodecFixedParentParts {
 pub struct CodecFixedParentEnvelopeParts {
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecFixedParentParts {}
-
-impl ::sce_forge_runtime::__private::Form for CodecFixedParentEnvelopeParts {}
-
 impl CodecFixedParentEnvelopeForm for CodecFixedParentParts {
 }
 
@@ -327,10 +312,6 @@ impl CodecFixedParentForm for CodecFixedParentParts {
             CodecFixedParentPartsBody::CodecFixedOther(_b) => CodecFixedParentVariantForm::CodecFixedOther(_b),
         }
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecFixedParentWire::write_printed(self, w)
-    }
 }
 
 impl CodecFixedParentEnvelopeForm for CodecFixedParentEnvelopeParts {
@@ -338,31 +319,11 @@ impl CodecFixedParentEnvelopeForm for CodecFixedParentEnvelopeParts {
 
 #[allow(dead_code)]
 impl CodecFixedParentParts {
-    /// The parts of what `src` says, each accessor of [`CodecFixedParentSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecFixedParentSource + ?Sized>(src: &S) -> Self {
-        Self {
-            body: src.body(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         CodecFixedParentWire::encode_form(self, w)
-    }
-}
-
-#[allow(dead_code)]
-impl CodecFixedParentEnvelopeParts {
-    /// The parts of what `src` says, each accessor of [`CodecFixedParentEnvelopeSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecFixedParentEnvelopeSource + ?Sized>(_src: &S) -> Self {
-        Self {
-        }
     }
 }
 
@@ -380,8 +341,6 @@ impl CodecFixedParentParts {
     };
 }
 
-impl ::sce_forge_runtime::__private::Form for CodecFixedParent {}
-
 impl CodecFixedParentEnvelopeForm for CodecFixedParent {
 }
 
@@ -391,10 +350,6 @@ impl CodecFixedParentForm for CodecFixedParent {
             CodecFixedParentVariant::CodecFixed(_b) => CodecFixedParentVariantForm::CodecFixed(_b),
             CodecFixedParentVariant::CodecFixedOther(_b) => CodecFixedParentVariantForm::CodecFixedOther(_b),
         }
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecFixedParentWire::write_printed(self, w)
     }
 }
 
@@ -450,13 +405,13 @@ impl CodecFixedParentWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_fixed<K: SceSink>(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed::CodecFixedParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_fixed<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed::CodecFixedForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_fixed(src, body, w)
     }
 
     /// [`Self::encode_codec_fixed`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_fixed<K: SceSink>(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed::CodecFixedParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_fixed<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed::CodecFixedForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         super::codec_fixed::CodecFixedForm::write_form(body, w)?;
         Ok(())
@@ -467,7 +422,7 @@ impl CodecFixedParentWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_fixed(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed::CodecFixedParts) -> usize {
+    pub fn count_codec_fixed<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed::CodecFixedForm + ?Sized>(src: &S, body: &B) -> usize {
         let _ = src;
         let mut _n: usize = 0;
         _n += super::codec_fixed::CodecFixedWire::size_of(body);
@@ -479,13 +434,13 @@ impl CodecFixedParentWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_fixed_other<K: SceSink>(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed_other::CodecFixedOtherParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_fixed_other<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed_other::CodecFixedOtherForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_fixed_other(src, body, w)
     }
 
     /// [`Self::encode_codec_fixed_other`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_fixed_other<K: SceSink>(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed_other::CodecFixedOtherParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_fixed_other<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed_other::CodecFixedOtherForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         let _ = src;
         super::codec_fixed_other::CodecFixedOtherForm::write_form(body, w)?;
         Ok(())
@@ -496,7 +451,7 @@ impl CodecFixedParentWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_fixed_other(src: &CodecFixedParentEnvelopeParts, body: &super::codec_fixed_other::CodecFixedOtherParts) -> usize {
+    pub fn count_codec_fixed_other<S: CodecFixedParentEnvelopeForm + ?Sized, B: super::codec_fixed_other::CodecFixedOtherForm + ?Sized>(src: &S, body: &B) -> usize {
         let _ = src;
         let mut _n: usize = 0;
         _n += super::codec_fixed_other::CodecFixedOtherWire::size_of(body);

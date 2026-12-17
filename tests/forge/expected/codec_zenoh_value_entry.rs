@@ -475,44 +475,50 @@ impl CodecZenohValueEntryOverrides {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// What a form of `CodecZenohValueEntry` says beside the arm of its variant: its presented
-/// fields, which the entry of an arm (`CodecZenohValueEntryWire::encode_{arm}`) reads
-/// apart from the arm's body (docs/adr/0171).
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohValueEntrySource`], by filling the
-/// parts ([`CodecZenohValueEntryParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohValueEntryEnvelopeForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohValueEntry` says beside the arm of its variant: its
+/// presented fields, which the entry of an arm (`CodecZenohValueEntryWire::encode_{arm}`)
+/// reads apart from the arm's body (docs/adr/0171).
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohValueEntryEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
 }
 
-/// The forms of `CodecZenohValueEntry` its printed body writes: their fields
-/// ([`CodecZenohValueEntryEnvelopeForm`]) and the arm of the variant each holds, written by the
-/// form the build gives the codec.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohValueEntrySource`], by filling the
-/// parts ([`CodecZenohValueEntryParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohValueEntryForm: CodecZenohValueEntryEnvelopeForm {
+/// What a value of `CodecZenohValueEntry` says: its presented fields
+/// ([`CodecZenohValueEntryEnvelopeSource`]) and the arm of its variant it holds, each
+/// arm's body a source of the arm's codec.
+pub trait CodecZenohValueEntrySource: CodecZenohValueEntryEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecZenohValueEntryVariantForm<'_, impl super::codec_zenoh_ext_unit::CodecZenohExtUnitForm, impl super::codec_zenoh_ext_zint::CodecZenohExtZintForm, impl super::codec_zenoh_value_zbuf::CodecZenohValueZbufForm, impl super::codec_zenoh_ext_unit::CodecZenohExtUnitForm>;
 
     /// [`Self::write_form`] with the flags a parent sets in place of the
     /// ones the value holds.
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error>;
+    #[doc(hidden)]
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
+        CodecZenohValueEntryWire::write_printed_in(self, w, over)
+    }
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
     #[inline]
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         self.write_form_in(w, &CodecZenohValueEntryOverrides::default())
     }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohValueEntryEnvelopeSource as CodecZenohValueEntryEnvelopeForm;
+
+#[doc(hidden)]
+pub use self::CodecZenohValueEntrySource as CodecZenohValueEntryForm;
 
 impl<T: CodecZenohValueEntryEnvelopeForm + ?Sized> CodecZenohValueEntryEnvelopeForm for &T {
     fn header(&self) -> u8 {
@@ -528,25 +534,6 @@ impl<T: CodecZenohValueEntryForm + ?Sized> CodecZenohValueEntryForm for &T {
     fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
         (**self).write_form_in(w, over)
     }
-}
-
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohValueEntry` says beside the arm of its variant: its presented
-/// fields, each in the type its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohValueEntryParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohValueEntryEnvelopeSource {
-    /// The `header` field.
-    fn header(&self) -> u8;
-}
-
-/// What a value of `CodecZenohValueEntry` says: its presented fields ([`CodecZenohValueEntryEnvelopeSource`]) and
-/// the arm of its variant it holds, as its parts hold it.
-pub trait CodecZenohValueEntrySource: CodecZenohValueEntryEnvelopeSource {
-    /// The arm of the variant this value holds.
-    fn body(&self) -> CodecZenohValueEntryPartsBody<'_>;
 }
 
 /// The arm of `CodecZenohValueEntry`'s variant that [`CodecZenohValueEntryParts`] holds, its body in place.
@@ -566,8 +553,9 @@ pub enum CodecZenohValueEntryPartsBody<'a> {
 /// A value of `CodecZenohValueEntry` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -589,10 +577,6 @@ pub struct CodecZenohValueEntryEnvelopeParts {
     pub header: u8,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueEntryParts<'a> {}
-
-impl ::sce_forge_runtime::__private::Form for CodecZenohValueEntryEnvelopeParts {}
-
 impl<'a> CodecZenohValueEntryEnvelopeForm for CodecZenohValueEntryParts<'a> {
     fn header(&self) -> u8 {
         self.header
@@ -608,10 +592,6 @@ impl<'a> CodecZenohValueEntryForm for CodecZenohValueEntryParts<'a> {
             CodecZenohValueEntryPartsBody::Default { tag, body } => CodecZenohValueEntryVariantForm::Default { tag: *tag, body },
         }
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
-        CodecZenohValueEntryWire::write_printed_in(self, w, over)
-    }
 }
 
 impl CodecZenohValueEntryEnvelopeForm for CodecZenohValueEntryEnvelopeParts {
@@ -622,33 +602,11 @@ impl CodecZenohValueEntryEnvelopeForm for CodecZenohValueEntryEnvelopeParts {
 
 #[allow(dead_code)]
 impl<'a> CodecZenohValueEntryParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohValueEntrySource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohValueEntrySource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            header: src.header(),
-            body: src.body(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
     pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         CodecZenohValueEntryWire::encode_form(self, w)
-    }
-}
-
-#[allow(dead_code)]
-impl CodecZenohValueEntryEnvelopeParts {
-    /// The parts of what `src` says, each accessor of [`CodecZenohValueEntryEnvelopeSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohValueEntryEnvelopeSource + ?Sized>(src: &S) -> Self {
-        Self {
-            header: src.header(),
-        }
     }
 }
 
@@ -667,8 +625,6 @@ impl<'a> CodecZenohValueEntryParts<'a> {
     };
 }
 
-impl<S: CodecZenohValueEntryWrite> ::sce_forge_runtime::__private::Form for CodecZenohValueEntryOwned<S> {}
-
 impl<S: CodecZenohValueEntryWrite> CodecZenohValueEntryEnvelopeForm for CodecZenohValueEntryOwned<S> {
     fn header(&self) -> u8 {
         self.header
@@ -684,13 +640,7 @@ impl<S: CodecZenohValueEntryWrite> CodecZenohValueEntryForm for CodecZenohValueE
             CodecZenohValueEntryOwnedVariant::Default { tag, body } => CodecZenohValueEntryVariantForm::Default { tag: *tag, body },
         }
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
-        CodecZenohValueEntryWire::write_printed_in(self, w, over)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueEntryView<'a> {}
 
 impl<'a> CodecZenohValueEntryEnvelopeForm for CodecZenohValueEntryView<'a> {
     fn header(&self) -> u8 {
@@ -706,10 +656,6 @@ impl<'a> CodecZenohValueEntryForm for CodecZenohValueEntryView<'a> {
             CodecZenohValueEntryViewVariant::CodecZenohValueZbuf(_b) => CodecZenohValueEntryVariantForm::CodecZenohValueZbuf(_b),
             CodecZenohValueEntryViewVariant::Default { tag, body } => CodecZenohValueEntryVariantForm::Default { tag: *tag, body },
         }
-    }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
-        CodecZenohValueEntryWire::write_printed_in(self, w, over)
     }
 }
 
@@ -808,20 +754,20 @@ impl CodecZenohValueEntryWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_zenoh_ext_unit<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_zenoh_ext_unit<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_ext_unit(src, body, w)
     }
 
     /// [`Self::encode_codec_zenoh_ext_unit`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_ext_unit<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_ext_unit<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_ext_unit_in(src, body, w, &CodecZenohValueEntryOverrides::default())
     }
 
     /// [`Self::write_codec_zenoh_ext_unit`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_ext_unit_in<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_ext_unit_in<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
         let _d_header_enc: u8 = 0;
         let mut _c_header: u8 = (src.header() & !0x60) | (_d_header_enc << 5);
         if let Some(_o) = over.header_m {
@@ -840,7 +786,7 @@ impl CodecZenohValueEntryWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_zenoh_ext_unit(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts) -> usize {
+    pub fn count_codec_zenoh_ext_unit<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized>(src: &S, body: &B) -> usize {
         let over = &CodecZenohValueEntryOverrides::default();
         let mut _n: usize = 0;
         let _d_header_enc: u8 = 0;
@@ -861,20 +807,20 @@ impl CodecZenohValueEntryWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_zenoh_ext_zint<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_zint::CodecZenohExtZintParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_zenoh_ext_zint<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_zint::CodecZenohExtZintForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_ext_zint(src, body, w)
     }
 
     /// [`Self::encode_codec_zenoh_ext_zint`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_ext_zint<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_zint::CodecZenohExtZintParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_ext_zint<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_zint::CodecZenohExtZintForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_ext_zint_in(src, body, w, &CodecZenohValueEntryOverrides::default())
     }
 
     /// [`Self::write_codec_zenoh_ext_zint`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_ext_zint_in<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_zint::CodecZenohExtZintParts, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_ext_zint_in<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_zint::CodecZenohExtZintForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
         let _d_header_enc: u8 = 1;
         let mut _c_header: u8 = (src.header() & !0x60) | (_d_header_enc << 5);
         if let Some(_o) = over.header_m {
@@ -893,7 +839,7 @@ impl CodecZenohValueEntryWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_zenoh_ext_zint(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_ext_zint::CodecZenohExtZintParts) -> usize {
+    pub fn count_codec_zenoh_ext_zint<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_zint::CodecZenohExtZintForm + ?Sized>(src: &S, body: &B) -> usize {
         let over = &CodecZenohValueEntryOverrides::default();
         let mut _n: usize = 0;
         let _d_header_enc: u8 = 1;
@@ -914,20 +860,20 @@ impl CodecZenohValueEntryWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_codec_zenoh_value_zbuf<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_value_zbuf::CodecZenohValueZbufParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_codec_zenoh_value_zbuf<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_value_zbuf::CodecZenohValueZbufForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_value_zbuf(src, body, w)
     }
 
     /// [`Self::encode_codec_zenoh_value_zbuf`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_value_zbuf<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_value_zbuf::CodecZenohValueZbufParts<'_>, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_value_zbuf<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_value_zbuf::CodecZenohValueZbufForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_codec_zenoh_value_zbuf_in(src, body, w, &CodecZenohValueEntryOverrides::default())
     }
 
     /// [`Self::write_codec_zenoh_value_zbuf`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_codec_zenoh_value_zbuf_in<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_value_zbuf::CodecZenohValueZbufParts<'_>, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
+    pub fn write_codec_zenoh_value_zbuf_in<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_value_zbuf::CodecZenohValueZbufForm + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
         let _d_header_enc: u8 = 2;
         let mut _c_header: u8 = (src.header() & !0x60) | (_d_header_enc << 5);
         if let Some(_o) = over.header_m {
@@ -946,7 +892,7 @@ impl CodecZenohValueEntryWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_codec_zenoh_value_zbuf(src: &CodecZenohValueEntryEnvelopeParts, body: &super::codec_zenoh_value_zbuf::CodecZenohValueZbufParts<'_>) -> usize {
+    pub fn count_codec_zenoh_value_zbuf<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_value_zbuf::CodecZenohValueZbufForm + ?Sized>(src: &S, body: &B) -> usize {
         let over = &CodecZenohValueEntryOverrides::default();
         let mut _n: usize = 0;
         let _d_header_enc: u8 = 2;
@@ -967,20 +913,20 @@ impl CodecZenohValueEntryWire {
     /// [`Self::encode_form`] writes for a value that holds that arm,
     /// written by this arm's entry, which reaches no other arm's codec
     /// (docs/adr/0171).
-    pub fn encode_default<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, tag: CodecZenohValueEntryUnknownTag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn encode_default<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, tag: CodecZenohValueEntryUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_default(src, tag, body, w)
     }
 
     /// [`Self::encode_default`] without the guard a parent has already made.
     #[doc(hidden)]
-    pub fn write_default<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, tag: CodecZenohValueEntryUnknownTag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K) -> Result<(), K::Error> {
+    pub fn write_default<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, tag: CodecZenohValueEntryUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
         Self::write_default_in(src, tag, body, w, &CodecZenohValueEntryOverrides::default())
     }
 
     /// [`Self::write_default`] with the flags a parent sets in place of the
     /// ones `src` holds.
     #[doc(hidden)]
-    pub fn write_default_in<K: SceSink>(src: &CodecZenohValueEntryEnvelopeParts, tag: CodecZenohValueEntryUnknownTag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
+    pub fn write_default_in<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized, K: SceSink>(src: &S, tag: CodecZenohValueEntryUnknownTag, body: &B, w: &mut K, over: &CodecZenohValueEntryOverrides) -> Result<(), K::Error> {
         let _d_header_enc: u8 = tag.get();
         let mut _c_header: u8 = (src.header() & !0x60) | (_d_header_enc << 5);
         if let Some(_o) = over.header_m {
@@ -999,7 +945,7 @@ impl CodecZenohValueEntryWire {
     /// (docs/adr/0200).
     #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
-    pub fn count_default(src: &CodecZenohValueEntryEnvelopeParts, tag: CodecZenohValueEntryUnknownTag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts) -> usize {
+    pub fn count_default<S: CodecZenohValueEntryEnvelopeForm + ?Sized, B: super::codec_zenoh_ext_unit::CodecZenohExtUnitForm + ?Sized>(src: &S, tag: CodecZenohValueEntryUnknownTag, body: &B) -> usize {
         let over = &CodecZenohValueEntryOverrides::default();
         let mut _n: usize = 0;
         let _d_header_enc: u8 = tag.get();

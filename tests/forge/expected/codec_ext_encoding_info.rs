@@ -319,27 +319,31 @@ impl<Schema: Default> Default for CodecExtEncodingInfoCombinedIdHasSchema<Schema
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecExtEncodingInfo` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecExtEncodingInfoSource`], by filling the
-/// parts ([`CodecExtEncodingInfoParts::of`]).
-#[doc(hidden)]
-pub trait CodecExtEncodingInfoForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecExtEncodingInfo` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecExtEncodingInfoSource {
     /// The `combined_id` field.
     fn combined_id(&self) -> u32;
     /// The fields `combined_id.has_schema` decides, held together (docs/adr/0065 §6 R4).
     fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecExtEncodingInfoWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecExtEncodingInfoSource as CodecExtEncodingInfoForm;
 
 impl<T: CodecExtEncodingInfoForm + ?Sized> CodecExtEncodingInfoForm for &T {
     fn combined_id(&self) -> u32 {
@@ -354,20 +358,6 @@ impl<T: CodecExtEncodingInfoForm + ?Sized> CodecExtEncodingInfoForm for &T {
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecExtEncodingInfo` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecExtEncodingInfoParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecExtEncodingInfoSource {
-    /// The `combined_id` field.
-    fn combined_id(&self) -> u32;
-    /// The fields `combined_id.has_schema` decides, held together (docs/adr/0065 §6 R4).
-    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchemaParts<'_>;
-}
-
 /// The group `CodecExtEncodingInfoCombinedIdHasSchema` as `CodecExtEncodingInfoParts` holds it.
 #[allow(dead_code)]
 pub type CodecExtEncodingInfoCombinedIdHasSchemaParts<'a> = CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 64>>;
@@ -375,8 +365,9 @@ pub type CodecExtEncodingInfoCombinedIdHasSchemaParts<'a> = CodecExtEncodingInfo
 /// A value of `CodecExtEncodingInfo` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -386,8 +377,6 @@ pub struct CodecExtEncodingInfoParts<'a> {
     /// The fields `combined_id.has_schema` decides, held together (docs/adr/0065 §6 R4).
     pub combined_id_has_schema: CodecExtEncodingInfoCombinedIdHasSchemaParts<'a>,
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecExtEncodingInfoParts<'a> {}
 
 impl<'a> CodecExtEncodingInfoForm for CodecExtEncodingInfoParts<'a> {
     fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
@@ -399,24 +388,10 @@ impl<'a> CodecExtEncodingInfoForm for CodecExtEncodingInfoParts<'a> {
     fn combined_id(&self) -> u32 {
         self.combined_id
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecExtEncodingInfoWire::write_printed(self, w)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecExtEncodingInfoParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecExtEncodingInfoSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecExtEncodingInfoSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            combined_id: src.combined_id(),
-            combined_id_has_schema: src.combined_id_has_schema(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -424,8 +399,6 @@ impl<'a> CodecExtEncodingInfoParts<'a> {
         CodecExtEncodingInfoWire::encode_form(self, w)
     }
 }
-
-impl<S: CodecExtEncodingInfoWrite> ::sce_forge_runtime::__private::Form for CodecExtEncodingInfoOwned<S> {}
 
 impl<S: CodecExtEncodingInfoWrite> CodecExtEncodingInfoForm for CodecExtEncodingInfoOwned<S> {
     fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
@@ -436,10 +409,6 @@ impl<S: CodecExtEncodingInfoWrite> CodecExtEncodingInfoForm for CodecExtEncoding
     }
     fn combined_id(&self) -> u32 {
         self.combined_id
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecExtEncodingInfoWire::write_printed(self, w)
     }
 }
 

@@ -276,17 +276,14 @@ impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicIn<S> {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecDmaAlignedBasic` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecDmaAlignedBasicSource`], by filling the
-/// parts ([`CodecDmaAlignedBasicParts::of`]).
-#[doc(hidden)]
-pub trait CodecDmaAlignedBasicForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecDmaAlignedBasic` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecDmaAlignedBasicSource {
     /// The `msg_id` field.
     fn msg_id(&self) -> u8;
     /// The `reserved` field.
@@ -294,16 +291,18 @@ pub trait CodecDmaAlignedBasicForm: ::sce_forge_runtime::__private::Form {
     /// The `aligned_payload` field.
     fn aligned_payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>;
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error>;
-
-    /// The value read into the parts ([`CodecDmaAlignedBasicParts`]), handed to `then`: the
-    /// one form the printed body of a codec that lowers its values writes
-    /// (docs/adr/0058).
-    fn lowered<R>(&self, then: impl FnOnce(&CodecDmaAlignedBasicParts<'_>) -> R) -> R;
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
+    #[inline]
+    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecDmaAlignedBasicWire::write_printed(self, w)
+    }
 }
+
+#[doc(hidden)]
+pub use self::CodecDmaAlignedBasicSource as CodecDmaAlignedBasicForm;
 
 impl<T: CodecDmaAlignedBasicForm + ?Sized> CodecDmaAlignedBasicForm for &T {
     fn msg_id(&self) -> u8 {
@@ -319,32 +318,14 @@ impl<T: CodecDmaAlignedBasicForm + ?Sized> CodecDmaAlignedBasicForm for &T {
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         (**self).write_form(w)
     }
-    fn lowered<R>(&self, then: impl FnOnce(&CodecDmaAlignedBasicParts<'_>) -> R) -> R {
-        (**self).lowered(then)
-    }
-}
-
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecDmaAlignedBasic` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecDmaAlignedBasicParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecDmaAlignedBasicSource {
-    /// The `msg_id` field.
-    fn msg_id(&self) -> u8;
-    /// The `reserved` field.
-    fn reserved(&self) -> u8;
-    /// The `aligned_payload` field.
-    fn aligned_payload(&self) -> ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'_>, 64>;
 }
 
 /// A value of `CodecDmaAlignedBasic` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -357,8 +338,6 @@ pub struct CodecDmaAlignedBasicParts<'a> {
     pub aligned_payload: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 64>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecDmaAlignedBasicParts<'a> {}
-
 impl<'a> CodecDmaAlignedBasicForm for CodecDmaAlignedBasicParts<'a> {
     fn msg_id(&self) -> u8 {
         self.msg_id
@@ -369,28 +348,10 @@ impl<'a> CodecDmaAlignedBasicForm for CodecDmaAlignedBasicParts<'a> {
     fn aligned_payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64> {
         self.aligned_payload
     }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecDmaAlignedBasicWire::write_printed(self, w)
-    }
-    fn lowered<R>(&self, then: impl FnOnce(&CodecDmaAlignedBasicParts<'_>) -> R) -> R {
-        then(self)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecDmaAlignedBasicParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecDmaAlignedBasicSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecDmaAlignedBasicSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            msg_id: src.msg_id(),
-            reserved: src.reserved(),
-            aligned_payload: src.aligned_payload(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -415,8 +376,6 @@ impl<'a> CodecDmaAlignedBasicParts<'a> {
     };
 }
 
-impl<S: CodecDmaAlignedBasicWrite> ::sce_forge_runtime::__private::Form for CodecDmaAlignedBasicOwned<S> {}
-
 impl<S: CodecDmaAlignedBasicWrite> CodecDmaAlignedBasicForm for CodecDmaAlignedBasicOwned<S> {
     fn msg_id(&self) -> u8 {
         self.msg_id
@@ -426,14 +385,6 @@ impl<S: CodecDmaAlignedBasicWrite> CodecDmaAlignedBasicForm for CodecDmaAlignedB
     }
     fn aligned_payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64> {
         self.aligned_payload.as_bytes()
-    }
-    #[inline]
-    fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
-        CodecDmaAlignedBasicWire::write_printed(self, w)
-    }
-    fn lowered<R>(&self, then: impl FnOnce(&CodecDmaAlignedBasicParts<'_>) -> R) -> R {
-        let _r_aligned_payload = self.aligned_payload.as_bytes();
-        then(&CodecDmaAlignedBasicParts { msg_id: self.msg_id, reserved: self.reserved, aligned_payload: ::sce_forge_runtime::codec::Bounded::lent(&_r_aligned_payload), })
     }
 }
 
@@ -457,16 +408,8 @@ impl CodecDmaAlignedBasicWire {
     }
 
     /// [`Self::encode_form`] without the guard a parent has already made.
-    /// `src` is read once into its parts, whatever form it is in, and the
-    /// wire is written from that one form (`write_parts`).
     #[doc(hidden)]
     pub fn write_printed<S: CodecDmaAlignedBasicForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
-        src.lowered(|_p| Self::write_parts(_p, w))
-    }
-
-    /// The wire of `src`, the one form every form of this codec is read
-    /// into: one writer for each sink, however many forms are written.
-    fn write_parts<K: SceSink>(src: &CodecDmaAlignedBasicParts<'_>, w: &mut K) -> Result<(), K::Error> {
         w.write_u8(src.msg_id())?;
         w.write_u8(src.reserved())?;
         while w.position() < 32 {
@@ -479,13 +422,8 @@ impl CodecDmaAlignedBasicWire {
     /// The bytes [`Self::encode_form`] writes for `src`, found without
     /// writing them: the sum of the widths of its fields, each codec it
     /// holds by its own `size_of` (docs/adr/0200).
-    pub fn size_of<S: CodecDmaAlignedBasicForm + ?Sized>(src: &S) -> usize {
-        src.lowered(Self::size_parts)
-    }
-
-    /// The bytes the parts writer writes for the parts `src`.
     #[allow(unused_variables, unused_assignments)]
-    fn size_parts(src: &CodecDmaAlignedBasicParts<'_>) -> usize {
+    pub fn size_of<S: CodecDmaAlignedBasicForm + ?Sized>(src: &S) -> usize {
         let mut _n: usize = 0;
         _n += 2;
         _n = _n.max(32);

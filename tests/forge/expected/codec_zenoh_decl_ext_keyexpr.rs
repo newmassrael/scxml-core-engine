@@ -325,17 +325,14 @@ impl CodecZenohDeclExtKeyexprOverrides {
     }
 }
 
-// ── Form (docs/adr/0180, D5) ─────────────────────────────────────────
-/// The forms of `CodecZenohDeclExtKeyexpr` its printed body writes, each read through these
-/// accessors and written by the form the build gives the codec. A length,
-/// a count or the flag a gated field is announced by is not among them;
-/// the encode computes those from what is.
-/// Sealed: the codec's own unit alone implements it, for its value, its view
-/// and its parts, so no writer is generic over a consumer's type; a
-/// consumer's value reaches the encode through [`CodecZenohDeclExtKeyexprSource`], by filling the
-/// parts ([`CodecZenohDeclExtKeyexprParts::of`]).
-#[doc(hidden)]
-pub trait CodecZenohDeclExtKeyexprForm: ::sce_forge_runtime::__private::Form {
+// ── Source (docs/adr/0232) ───────────────────────────────────────────
+/// What a value of `CodecZenohDeclExtKeyexpr` says: its presented fields.
+/// The codec's writer reads each accessor once where the value lies and
+/// builds no parts (docs/adr/0232). A consumer's type implements it, as
+/// the codec's own value, view and parts do. A length, a count or the
+/// flag a gated field is announced by is not among them; the encode
+/// computes those from what is.
+pub trait CodecZenohDeclExtKeyexprSource {
     /// The `outer_header` field.
     fn outer_header(&self) -> u8;
     /// The `inner` field.
@@ -343,16 +340,24 @@ pub trait CodecZenohDeclExtKeyexprForm: ::sce_forge_runtime::__private::Form {
 
     /// [`Self::write_form`] with the flags a parent sets in place of the
     /// ones the value holds.
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error>;
+    #[doc(hidden)]
+    #[inline]
+    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error> {
+        CodecZenohDeclExtKeyexprWire::write_printed_in(self, w, over)
+    }
 
-    /// Write the value into `w` by the form the build gives the codec: its
-    /// printed body, or its table. A parent writes a value it holds
-    /// through this, whatever form the value is in.
+    /// Write the value into `w` by the codec's printed body, which reads
+    /// each accessor where the value lies. A parent writes a value it
+    /// holds through this, whatever type holds it.
+    #[doc(hidden)]
     #[inline]
     fn write_form<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
         self.write_form_in(w, &CodecZenohDeclExtKeyexprOverrides::default())
     }
 }
+
+#[doc(hidden)]
+pub use self::CodecZenohDeclExtKeyexprSource as CodecZenohDeclExtKeyexprForm;
 
 impl<T: CodecZenohDeclExtKeyexprForm + ?Sized> CodecZenohDeclExtKeyexprForm for &T {
     fn outer_header(&self) -> u8 {
@@ -367,25 +372,12 @@ impl<T: CodecZenohDeclExtKeyexprForm + ?Sized> CodecZenohDeclExtKeyexprForm for 
     }
 }
 
-// ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohDeclExtKeyexpr` says: its presented fields, each in the type
-/// its parts hold it in.
-/// A consumer's type implements it, and its value reaches the encode through
-/// the parts it fills ([`CodecZenohDeclExtKeyexprParts::of`]), the one way in. A length, a count or
-/// the flag a gated field is announced by is not among them; the encode
-/// computes those from what is.
-pub trait CodecZenohDeclExtKeyexprSource {
-    /// The `outer_header` field.
-    fn outer_header(&self) -> u8;
-    /// The `inner` field.
-    fn inner(&self) -> super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerParts<'_>;
-}
-
 /// A value of `CodecZenohDeclExtKeyexpr` held in the types a caller already has, which the
 /// encode alone reads (docs/adr/0180, D5): each list a slice of its
 /// entries' parts within its bound, each body its own parts in place and
-/// each byte string a run of slices. A consumer's value is read into it
-/// by [`Self::of`], the one way it reaches the encode.
+/// each byte string a run of slices. It is one form of the value, written
+/// by the codec's source trait as a consumer's own value is
+/// (docs/adr/0232).
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone)]
@@ -396,8 +388,6 @@ pub struct CodecZenohDeclExtKeyexprParts<'a> {
     pub inner: super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerParts<'a>,
 }
 
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclExtKeyexprParts<'a> {}
-
 impl<'a> CodecZenohDeclExtKeyexprForm for CodecZenohDeclExtKeyexprParts<'a> {
     fn outer_header(&self) -> u8 {
         self.outer_header
@@ -405,24 +395,10 @@ impl<'a> CodecZenohDeclExtKeyexprForm for CodecZenohDeclExtKeyexprParts<'a> {
     fn inner(&self) -> &impl super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerForm {
         &self.inner
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error> {
-        CodecZenohDeclExtKeyexprWire::write_printed_in(self, w, over)
-    }
 }
 
 #[allow(dead_code)]
 impl<'a> CodecZenohDeclExtKeyexprParts<'a> {
-    /// The parts of what `src` says, each accessor of [`CodecZenohDeclExtKeyexprSource`] read
-    /// once: the one way a consumer's value reaches the encode
-    /// (docs/adr/0180, D5).
-    pub fn of<S: CodecZenohDeclExtKeyexprSource + ?Sized>(src: &'a S) -> Self {
-        Self {
-            outer_header: src.outer_header(),
-            inner: src.inner(),
-        }
-    }
-
     /// Encode the parts into the caller-owned sink: the bytes the codec's
     /// `encode` writes for the value they hold, by the form the build gives
     /// the codec.
@@ -446,8 +422,6 @@ impl<'a> CodecZenohDeclExtKeyexprParts<'a> {
     };
 }
 
-impl<S: CodecZenohDeclExtKeyexprWrite> ::sce_forge_runtime::__private::Form for CodecZenohDeclExtKeyexprOwned<S> {}
-
 impl<S: CodecZenohDeclExtKeyexprWrite> CodecZenohDeclExtKeyexprForm for CodecZenohDeclExtKeyexprOwned<S> {
     fn outer_header(&self) -> u8 {
         self.outer_header
@@ -455,13 +429,7 @@ impl<S: CodecZenohDeclExtKeyexprWrite> CodecZenohDeclExtKeyexprForm for CodecZen
     fn inner(&self) -> &impl super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerForm {
         &self.inner
     }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error> {
-        CodecZenohDeclExtKeyexprWire::write_printed_in(self, w, over)
-    }
 }
-
-impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohDeclExtKeyexprView<'a> {}
 
 impl<'a> CodecZenohDeclExtKeyexprForm for CodecZenohDeclExtKeyexprView<'a> {
     fn outer_header(&self) -> u8 {
@@ -469,10 +437,6 @@ impl<'a> CodecZenohDeclExtKeyexprForm for CodecZenohDeclExtKeyexprView<'a> {
     }
     fn inner(&self) -> &impl super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerForm {
         &self.inner
-    }
-    #[inline]
-    fn write_form_in<K: SceSink>(&self, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error> {
-        CodecZenohDeclExtKeyexprWire::write_printed_in(self, w, over)
     }
 }
 
