@@ -104,7 +104,7 @@ fn a_connection_needs_a_token_the_relay_issued_and_asks_again_when_it_expires() 
     // Refused at the upgrade, and read as the relay's refusal of the token, which is what it says
     // to one that expires on a connection that stays open (below).
     let refused = |token: &str| {
-        let answer = WssLink::new(&running.base, token)
+        let answer = WssLink::new(&running.base, token, sce_rust_tls::default_provider())
             .unwrap()
             .call(&Request::Heads);
         matches!(
@@ -123,7 +123,7 @@ fn a_connection_needs_a_token_the_relay_issued_and_asks_again_when_it_expires() 
 
     // A token that is good is answered, and the relay says what it is not told yet.
     let token = running.authority.issue(LIST, 1, 1_000);
-    let mut link = WssLink::new(&running.base, &token).unwrap();
+    let mut link = WssLink::new(&running.base, &token, sce_rust_tls::default_provider()).unwrap();
     let response = link.call(&Request::Entries { from: 0 }).unwrap();
     assert_eq!(
         response,
@@ -166,7 +166,12 @@ fn two_hosts_that_never_meet_carry_a_write_through_the_relay_over_a_socket() {
         .unwrap();
     let mut alice_courier = Courier::new(
         alice,
-        WssLink::new(&running.base, &running.authority.issue(LIST, 1, u64::MAX)).unwrap(),
+        WssLink::new(
+            &running.base,
+            &running.authority.issue(LIST, 1, u64::MAX),
+            sce_rust_tls::default_provider(),
+        )
+        .unwrap(),
     );
     let round = alice_courier.sync().unwrap();
     assert_eq!(round.pushed, 3 + 1, "the log and the write");
@@ -177,7 +182,12 @@ fn two_hosts_that_never_meet_carry_a_write_through_the_relay_over_a_socket() {
     bob.append(&host(2).entries()[0]).unwrap();
     let mut bob_courier = Courier::new(
         bob,
-        WssLink::new(&running.base, &running.authority.issue(LIST, 2, u64::MAX)).unwrap(),
+        WssLink::new(
+            &running.base,
+            &running.authority.issue(LIST, 2, u64::MAX),
+            sce_rust_tls::default_provider(),
+        )
+        .unwrap(),
     );
     let round = bob_courier.sync().unwrap();
     assert!(round.refused.is_empty(), "{:?}", round.refused);
@@ -199,10 +209,16 @@ fn the_transport_tells_its_host_of_its_connection_and_dials_again_when_the_netwo
     let request = Request::Entries { from: 0 }.to_json();
 
     assert!(
-        WssLink::new("http://127.0.0.1:1", "token").is_err(),
+        WssLink::new(
+            "http://127.0.0.1:1",
+            "token",
+            sce_rust_tls::default_provider()
+        )
+        .is_err(),
         "an address that is no WebSocket's"
     );
-    let mut stranger = WssLink::new(&running.base, "nonsense").unwrap();
+    let mut stranger =
+        WssLink::new(&running.base, "nonsense", sce_rust_tls::default_provider()).unwrap();
     assert!(
         matches!(
             stranger.exchange(&request, None, &none),
@@ -213,7 +229,7 @@ fn the_transport_tells_its_host_of_its_connection_and_dials_again_when_the_netwo
     assert!(stranger.take_notices().is_empty(), "it never connected");
 
     let token = running.authority.issue(LIST, 1, u64::MAX);
-    let mut link = WssLink::new(&running.base, &token).unwrap();
+    let mut link = WssLink::new(&running.base, &token, sce_rust_tls::default_provider()).unwrap();
     let answer = link.exchange(&request, None, &none).unwrap();
     assert_eq!(
         Response::from_json(&answer),
@@ -259,7 +275,7 @@ fn an_exchange_that_waits_ends_when_cancelled_when_its_deadline_passes_and_when_
 ) {
     let (_listener, base) = silent();
     let request = Request::Heads.to_json();
-    let mut link = WssLink::new(&base, "token").unwrap();
+    let mut link = WssLink::new(&base, "token", sce_rust_tls::default_provider()).unwrap();
 
     let cancel = Signal::new();
     let raiser = raise_later(cancel.clone(), Duration::from_millis(200));

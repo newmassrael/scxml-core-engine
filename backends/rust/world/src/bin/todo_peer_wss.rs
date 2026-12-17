@@ -44,6 +44,7 @@ use sce_rust_mesh::endpoint::{self, CausalVerdict, Endpoint, Environment, Shared
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::relay::GroupRelay;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
+use sce_rust_mesh::tls;
 use sce_rust_mesh::wss::{self, LinkEvent, WssTransport, DEFAULT_KEEPALIVE};
 use sce_rust_runtime::Engine;
 use serde_json::Value;
@@ -335,12 +336,16 @@ async fn run_copy(name: &str, node: &str, address: &str) {
     {
         let (base, own) = (address.to_string(), name.to_string());
         let transport = transport.clone();
+        // One configuration for every dial, so a dial again resumes the session of the last.
+        let tls = tls::client_config(&tls::Roots::Public, tls::default_provider())
+            .expect("a client's TLS");
         tokio::spawn(async move {
             loop {
                 let _ = wss::connect(
                     &base,
                     &own,
                     PEOPLE,
+                    tls.clone(),
                     transport.clone(),
                     link_tx.clone(),
                     DEFAULT_KEEPALIVE,

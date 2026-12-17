@@ -59,6 +59,8 @@ sce-rust-mesh = { path = "../../backends/rust/mesh", features = ["https-conforma
 # The key an instance signs its exchanges with under the `key` authenticator, for the scenario of
 # the person an instance acts for (docs/adr/0116).
 sce-rust-crypto = { path = "../../backends/rust/crypto" }
+# The default provider, which the scenarios pass to every TLS configuration they make.
+sce-rust-tls = { path = "../../backends/rust/tls" }
 # The runtime the HTTPS server and the kit's proxies run on.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "time"] }
 

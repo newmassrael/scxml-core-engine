@@ -305,7 +305,8 @@ impl Bench {
             .expect("the kit's runtime");
         let authority = TestAuthority::new("SCE kit server authority");
         let (chain, key) = authority.issue("127.0.0.1");
-        let tls = server_tls(chain, key, None).expect("the server's TLS");
+        let tls =
+            server_tls(chain, key, None, crate::tls::default_provider()).expect("the server's TLS");
         let side = Arc::new(Mutex::new(ServerSide {
             endpoint: None,
             log: ServerLog::default(),
@@ -810,8 +811,11 @@ fn intercepting_proxy(
         .block_on(TcpListener::bind("127.0.0.1:0"))
         .expect("a loopback port");
     let address = listener.local_addr().expect("its address");
-    let upstream_tls = crate::tls::client_config(&crate::tls::Roots::Only(alloc::vec![upstream]))
-        .expect("the proxy's TLS to the server");
+    let upstream_tls = crate::tls::client_config(
+        &crate::tls::Roots::Only(alloc::vec![upstream]),
+        crate::tls::default_provider(),
+    )
+    .expect("the proxy's TLS to the server");
     runtime.spawn(async move {
         while let Ok((mut client, _)) = listener.accept().await {
             let log = Arc::clone(&log);
@@ -839,7 +843,7 @@ fn intercepting_proxy(
                 }
                 // HTTP/1.1 only, on both legs, so that what it reads is one request after another.
                 let (chain, key) = authority.issue(&host);
-                let Ok(made) = server_tls(chain, key, None) else {
+                let Ok(made) = server_tls(chain, key, None, crate::tls::default_provider()) else {
                     return;
                 };
                 let mut facing = (*made).clone();
@@ -1276,7 +1280,7 @@ mod tests {
         let authority = TestAuthority::new("one");
         let (chain, key) = authority.issue("127.0.0.1");
         assert_eq!(chain.len(), 1);
-        assert!(server_tls(chain, key, None).is_ok());
+        assert!(server_tls(chain, key, None, crate::tls::default_provider()).is_ok());
         assert_ne!(authority.der(), TestAuthority::new("two").der());
     }
 }

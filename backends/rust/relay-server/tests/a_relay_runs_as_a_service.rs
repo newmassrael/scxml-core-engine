@@ -256,7 +256,12 @@ impl Running {
     }
 
     fn link(&self, token: &str) -> WssLink {
-        WssLink::new(&format!("ws://{}", self.address), token).unwrap()
+        WssLink::new(
+            &format!("ws://{}", self.address),
+            token,
+            sce_rust_tls::default_provider(),
+        )
+        .unwrap()
     }
 
     /// Send SIGTERM, as a service manager stops a service, and wait for the relay to exit: its

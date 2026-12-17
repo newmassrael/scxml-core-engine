@@ -23,7 +23,9 @@ publish = false
 
 [dependencies]
 sce-rust-trust = { path = "../trust" }
-sce-rust-relay = { path = "../relay" }
+# Without the default provider of its TLS, which this crate does not use: the application chooses
+# it (docs/adr/0079, the amendments of 2026-12-18).
+sce-rust-relay = { path = "../relay", default-features = false }
 sce-rust-mls = { path = "../mls" }
 serde_json = "1"
 # What the core decides (an exchange ended, what the relay is owed given or kept, a login or a join

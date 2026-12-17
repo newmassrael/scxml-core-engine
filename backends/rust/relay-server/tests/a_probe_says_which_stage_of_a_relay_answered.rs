@@ -129,7 +129,9 @@ fn start<S: Store + Send + 'static>(
     let address = listener.local_addr().unwrap();
     let base = match certified {
         Some((certificate, key)) => {
-            let config = tls::server_config(vec![certificate], key).unwrap();
+            let config =
+                tls::server_config(vec![certificate], key, sce_rust_tls::default_provider())
+                    .unwrap();
             runtime.spawn(serve_tls(listener, config, relay.clone(), clock, 64 * 1024));
             format!("wss://{address}")
         }

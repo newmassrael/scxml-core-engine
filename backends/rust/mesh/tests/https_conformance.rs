@@ -18,13 +18,16 @@ impl Harness for Hyper {
     type Transport = HyperTransport;
 
     fn transport(&self, authorities: &[Vec<u8>], proxy: Option<&str>) -> HyperTransport {
-        HyperTransport::new(AdapterSettings {
-            extra_authorities: authorities.to_vec(),
-            proxy: proxy.map_or(ProxyPolicy::Direct, |proxy| {
-                ProxyPolicy::Through(proxy.to_string())
-            }),
-            client_identity: None,
-        })
+        HyperTransport::new(
+            AdapterSettings {
+                extra_authorities: authorities.to_vec(),
+                proxy: proxy.map_or(ProxyPolicy::Direct, |proxy| {
+                    ProxyPolicy::Through(proxy.to_string())
+                }),
+                client_identity: None,
+            },
+            sce_rust_tls::default_provider(),
+        )
         .expect("the reference adapter")
     }
 }

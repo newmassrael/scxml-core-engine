@@ -386,7 +386,8 @@ where
 }
 
 /// [`serve`] over TLS: each connection's TLS handshake is completed with `tls` (made by
-/// [`crate::tls::server_config`] from the deployer's certificate and key) before its upgrade, and a
+/// [`crate::tls::server_config`] from the deployer's certificate and key, on the provider the host
+/// chose) before its upgrade, and a
 /// connection whose handshake fails is closed and not run.
 pub async fn serve_tls<H>(
     listener: TcpListener,

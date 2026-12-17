@@ -430,6 +430,7 @@ fn a_wss_link_refuses_a_certificate_no_public_authority_issued_and_says_why() {
     let tls = sce_rust_relay::tls::server_config(
         vec![issued.cert.der().to_vec()],
         issued.key_pair.serialize_der(),
+        sce_rust_tls::default_provider(),
     )
     .unwrap();
     let authority = Authority::new([4; 32], "the-relay");
@@ -508,6 +509,7 @@ fn a_wss_link_believes_the_authority_it_is_given_through_the_abi() {
     let tls = sce_rust_relay::tls::server_config(
         vec![certificate.clone()],
         issued.key_pair.serialize_der(),
+        sce_rust_tls::default_provider(),
     )
     .unwrap();
     let authority = Authority::new([4; 32], "the-relay");

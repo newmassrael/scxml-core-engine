@@ -68,14 +68,20 @@ name = "https_signature_cross_language"
 required-features = ["https"]
 
 [features]
+# The default provider of the TLS the bindings run on (`sce_rust_tls::default_provider`, re-exported
+# as `tls::default_provider`), compiled in only where `tls` is on. Every configuration takes its
+# provider from the host (docs/adr/0079, the amendments of 2026-12-18), so a host that brings its own
+# takes this crate with `default-features = false` and links no AWS-LC.
+default = ["default-provider"]
+default-provider = ["sce-rust-tls?/default-provider"]
 # The WebSocket binding (SCE_MESH.md §mesh-18): a server that accepts and a
 # client that dials, moving bytes and readiness between a socket and the
 # core. Off by default: the core is transport-free, and a host that brings
 # its own transport should not link an async runtime for it.
 wss = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "tls"]
-# The TLS the WebSocket bindings run on (`tls`): rustls with the cryptography `sce-rust-tls` decides,
-# passed to it explicitly, and the public certificate authorities or a deployment's own. The relay's
-# binding takes it from here too, so that both decide it in one place.
+# The TLS the WebSocket bindings run on (`tls`): rustls on the provider the host passes to each
+# configuration, and the public certificate authorities or a deployment's own. The relay's binding
+# takes it from here too, so that both decide it in one place.
 tls = ["dep:rustls", "dep:sce-rust-tls", "dep:webpki-roots"]
 # The Zenoh binding (SCE_MESH.md §mesh-20): a client session on a Zenoh network, moving bytes and
 # readiness between it and the core. Off by default for the reason `wss` is. The session is
@@ -105,12 +111,14 @@ https = [
     "dep:sha2",
     "dep:base64",
     "dep:sce-rust-crypto",
+    "dep:getrandom",
     "tls",
 ]
 # The behaviour every adapter of the HTTPS port is held to (SCE_MESH.md section 22.7): a local
 # server, an explicit proxy, a proxy that inspects TLS, a response lost after the server acted and
-# an exchange held past its bound, each under a test authority the kit makes (`rcgen`).
-https-conformance = ["https", "dep:rcgen"]
+# an exchange held past its bound, each under a test authority the kit makes (`rcgen`), its own
+# servers and proxies on the default provider.
+https-conformance = ["https", "default-provider", "dep:rcgen"]
 # The HTTPS binding's dialing side in a browser (docs/adr/0117, D2): the client's core and the
 # half of the browser shell that runs in the page's WebAssembly module (`https::browser`), which
 # steps the core and hands the page's script, as JSON, what to carry with `fetch`, sign with
@@ -148,11 +156,11 @@ sce-rust-metrics = { path = "../metrics" }
 tokio = { version = "1", optional = true, default-features = false, features = ["net", "rt", "sync", "time", "macros"] }
 tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", optional = true, default-features = false, features = ["sink", "std"] }
-# The `tls` feature: rustls with no provider of its own, the provider (`sce-rust-tls`, docs/adr/0079,
-# the amendment of 2026-12-18), and Mozilla's certificate authorities for a client that dials a
-# public host.
+# The `tls` feature: rustls with no provider of its own, the default provider behind the feature
+# `default-provider` (`sce-rust-tls`, docs/adr/0079, the amendments of 2026-12-18), and Mozilla's
+# certificate authorities for a client that dials a public host.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "tls12"] }
-sce-rust-tls = { path = "../tls", optional = true }
+sce-rust-tls = { path = "../tls", optional = true, default-features = false }
 webpki-roots = { version = "1", optional = true }
 # The `zenoh` feature's session. Pinned to the protocol version the binding names (§mesh-20.4), so
 # a client of this binding and a router of that version speak one protocol. TCP only: the binding's links are a client's dial to a router, and QUIC, TLS and
@@ -177,6 +185,9 @@ base64 = { version = "0.22", optional = true, default-features = false, features
 # The `https` feature's server: the one comparison of a secret (a pin, a token's name), and the
 # reference check of bearer tokens over a credential store (ADR 0109, D3).
 sce-rust-crypto = { path = "../crypto", optional = true }
+# The `https` feature's secrets and incarnations, drawn from the operating system's random source,
+# whatever provider the host's TLS runs on.
+getrandom = { version = "0.2", optional = true }
 # The `https-conformance` kit's test authority and the certificates it issues.
 rcgen = { version = "0.13", optional = true, default-features = false, features = ["crypto", "aws_lc_rs"] }
 # The `browser` feature: what the page's script and the module hand each other, as JSON.
@@ -190,6 +201,8 @@ serde_json = { version = "1", optional = true }
 sce-build = { path = "../../../sce-build", features = ["cli"] }
 
 [dev-dependencies]
+# The default provider, which the tests pass to every configuration they make.
+sce-rust-tls = { path = "../tls" }
 tokio = { version = "1", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros"] }
 # A certificate made at test time, and a TLS server that presents it, for the `wss://` tests.
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }

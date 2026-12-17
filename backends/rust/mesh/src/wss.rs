@@ -13,10 +13,10 @@
 //!
 //! The server accepts on any stream the host hands it — a TCP stream, or one
 //! its TLS acceptor already wrapped — and the client dials a `ws://` or
-//! `wss://` URL, with rustls for the latter, configured by [`crate::tls`]:
-//! `ring`'s cryptography, believing the public certificate authorities. Both
-//! ends are tokio-tungstenite, the Rust row of the implementations table
-//! (§mesh-18.4).
+//! `wss://` URL, with rustls for the latter, on the configuration the host
+//! made with [`crate::tls::client_config`]: the provider and the authorities it
+//! chose. Both ends are tokio-tungstenite, the Rust row of the implementations
+//! table (§mesh-18.4).
 
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
@@ -384,25 +384,34 @@ fn route_upgrade<'a>(
 
 /// Dial the server machine `server` at `base` (a `ws://` or `wss://` URL,
 /// before the binding's path) as `own`, and run the link until it ends. A
-/// client reconnects by calling this again, on its own backoff (§mesh-18.3).
+/// `wss://` dial runs TLS on `tls`, the configuration the host made with
+/// [`crate::tls::client_config`] and keeps for every dial, so that a dial again
+/// resumes the session of the last; a `ws://` dial passes it unused. A client
+/// reconnects by calling this again, on its own backoff (§mesh-18.3).
 pub async fn connect(
     base: &str,
     own: &str,
     server: &str,
+    tls: Arc<crate::tls::ClientConfig>,
     transport: WssTransport,
     events: mpsc::UnboundedSender<LinkEvent>,
     keepalive: Duration,
 ) -> Result<(), WssError> {
-    connect_authenticated(base, own, server, None, transport, events, keepalive).await
+    connect_authenticated(base, own, server, None, tls, transport, events, keepalive).await
 }
 
 /// [`connect`] with the bearer token the server's host issued, sent as the `Authorization`
 /// header of the upgrade ([`accept_authenticated`] reads it).
+// What a dial names (the server, the client's name, its token and TLS) and what its link runs
+// with (the core's transport, the host's events, the keepalive) are each the caller's; a struct
+// of them would be one more type a host fills for a call it makes in one place.
+#[allow(clippy::too_many_arguments)]
 pub async fn connect_authenticated(
     base: &str,
     own: &str,
     server: &str,
     token: Option<&str>,
+    tls: Arc<crate::tls::ClientConfig>,
     transport: WssTransport,
     events: mpsc::UnboundedSender<LinkEvent>,
     keepalive: Duration,
@@ -421,11 +430,8 @@ pub async fn connect_authenticated(
             .headers_mut()
             .insert(http::header::AUTHORIZATION, value);
     }
-    // The TLS a `wss://` dial runs on is named here, never left to the process's default; a
-    // `ws://` dial passes it unused.
-    let tls = crate::tls::client_config(&crate::tls::Roots::Public).map_err(|error| {
-        WssError::Handshake(tokio_tungstenite::tungstenite::Error::Tls(error.into()))
-    })?;
+    // The TLS a `wss://` dial runs on is the host's configuration, never left to the process's
+    // default; a `ws://` dial passes it unused.
     let (ws, _) = tokio_tungstenite::connect_async_tls_with_config(
         request,
         None,
@@ -537,6 +543,12 @@ mod tests {
     use crate::router::{PeerConfig, Responders, Router};
     use sce_rust_runtime::HostSendRequest;
     use tokio::net::TcpListener;
+
+    /// A client's TLS believing the public certificate authorities, on the default provider.
+    fn public_tls() -> Arc<crate::tls::ClientConfig> {
+        crate::tls::client_config(&crate::tls::Roots::Public, sce_rust_tls::default_provider())
+            .unwrap()
+    }
 
     /// A clock that counts, and ids that count.
     #[derive(Default)]
@@ -773,7 +785,16 @@ mod tests {
         let dialing = transport.clone();
         let base = base.to_string();
         tokio::spawn(async move {
-            let _ = connect(&base, name, "people", dialing, tx, DEFAULT_KEEPALIVE).await;
+            let _ = connect(
+                &base,
+                name,
+                "people",
+                public_tls(),
+                dialing,
+                tx,
+                DEFAULT_KEEPALIVE,
+            )
+            .await;
         });
         (transport, events)
     }
@@ -950,6 +971,7 @@ mod tests {
                 &dial_base,
                 "client",
                 "server",
+                public_tls(),
                 dialing,
                 client_tx,
                 DEFAULT_KEEPALIVE,
@@ -1007,6 +1029,7 @@ mod tests {
             &base,
             "stranger",
             "server",
+            public_tls(),
             WssTransport::new(),
             client_tx,
             DEFAULT_KEEPALIVE,
@@ -1051,6 +1074,7 @@ mod tests {
                     "client",
                     "server",
                     token,
+                    public_tls(),
                     WssTransport::new(),
                     client_tx,
                     DEFAULT_KEEPALIVE,
@@ -1083,6 +1107,7 @@ mod tests {
             "client",
             "server",
             Some("line\nbreak"),
+            public_tls(),
             WssTransport::new(),
             tx,
             DEFAULT_KEEPALIVE,
@@ -1115,6 +1140,7 @@ mod tests {
                 &base,
                 "client",
                 "server",
+                public_tls(),
                 dialing,
                 client_tx,
                 DEFAULT_KEEPALIVE,
@@ -1148,7 +1174,7 @@ mod tests {
         );
     }
 
-    /// A `wss://` dial runs TLS on the bindings' own cryptography and believes the public
+    /// A `wss://` dial runs TLS on the configuration the host passed, here believing the public
     /// certificate authorities: a server presenting a certificate none of them issued is refused in
     /// the TLS handshake, as the dial's error and not a panic of the library.
     #[tokio::test]
@@ -1158,6 +1184,7 @@ mod tests {
         let tls = crate::tls::server_config(
             alloc::vec![issued.cert.der().to_vec()],
             issued.key_pair.serialize_der(),
+            sce_rust_tls::default_provider(),
         )
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1171,6 +1198,7 @@ mod tests {
             &base,
             "client",
             "server",
+            public_tls(),
             WssTransport::new(),
             client_tx,
             DEFAULT_KEEPALIVE,

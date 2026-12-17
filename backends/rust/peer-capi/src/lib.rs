@@ -1913,7 +1913,7 @@ pub unsafe extern "C" fn sce_peer_link_wss(
     made(|| {
         // SAFETY: the promises in the function's contract.
         let (base, token) = unsafe { (text(base)?, token_or_none(token)?) };
-        let link = WssLink::new(base, token).map_err(|error| {
+        let link = WssLink::new(base, token, tls::default_provider()).map_err(|error| {
             fail(
                 SCE_PEER_ERR_BAD_ARGUMENT,
                 format!("no link to the relay: {error}"),
@@ -1964,12 +1964,13 @@ pub unsafe extern "C" fn sce_peer_link_wss_believing(
                 ))
             }
         };
-        let link = WssLink::believing(base, token, &roots).map_err(|error| {
-            fail(
-                SCE_PEER_ERR_BAD_ARGUMENT,
-                format!("no link to the relay: {error}"),
-            )
-        })?;
+        let link =
+            WssLink::believing(base, token, &roots, tls::default_provider()).map_err(|error| {
+                fail(
+                    SCE_PEER_ERR_BAD_ARGUMENT,
+                    format!("no link to the relay: {error}"),
+                )
+            })?;
         Ok(ScePeerLink::over(Box::new(link)))
     })
 }

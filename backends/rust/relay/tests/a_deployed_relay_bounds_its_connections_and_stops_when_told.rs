@@ -119,11 +119,21 @@ fn a_connection_past_the_bound_is_closed_and_one_is_taken_when_a_place_is_free()
     let _keep = &running.runtime;
     let none = Signal::new();
 
-    let mut first = WssLink::new(&running.base, &running.token).unwrap();
+    let mut first = WssLink::new(
+        &running.base,
+        &running.token,
+        sce_rust_tls::default_provider(),
+    )
+    .unwrap();
     let answer = first.exchange(&entries(), None, &none).unwrap();
     assert_eq!(Response::from_json(&answer), empty_log());
 
-    let mut second = WssLink::new(&running.base, &running.token).unwrap();
+    let mut second = WssLink::new(
+        &running.base,
+        &running.token,
+        sce_rust_tls::default_provider(),
+    )
+    .unwrap();
     let refused = second.exchange(&entries(), None, &none);
     assert!(
         matches!(refused, Err(TransportError::Link(_))),
@@ -182,7 +192,12 @@ fn an_open_connection_that_asks_nothing_for_longer_than_its_bound_is_closed() {
     );
     let _keep = &running.runtime;
 
-    let mut link = WssLink::new(&running.base, &running.token).unwrap();
+    let mut link = WssLink::new(
+        &running.base,
+        &running.token,
+        sce_rust_tls::default_provider(),
+    )
+    .unwrap();
     let asked = Instant::now();
     link.exchange(&entries(), None, &Signal::new()).unwrap();
     assert_eq!(
@@ -214,7 +229,12 @@ fn a_link_whose_connection_the_relay_closed_for_its_idleness_dials_again_and_is_
     );
     let _keep = &running.runtime;
 
-    let mut link = WssLink::new(&running.base, &running.token).unwrap();
+    let mut link = WssLink::new(
+        &running.base,
+        &running.token,
+        sce_rust_tls::default_provider(),
+    )
+    .unwrap();
     link.exchange(&entries(), None, &Signal::new()).unwrap();
     assert_eq!(link.take_notices(), vec![Notice::Connected]);
     once(&running.server, "the idle one was closed", |counts| {
@@ -243,7 +263,7 @@ fn a_stop_closes_the_listener_and_each_connection_once_it_has_answered() {
 
     let (base, token) = (running.base.clone(), running.token.clone());
     let asking = std::thread::spawn(move || {
-        let mut link = WssLink::new(&base, &token).unwrap();
+        let mut link = WssLink::new(&base, &token, sce_rust_tls::default_provider()).unwrap();
         link.exchange(&entries(), None, &Signal::new())
     });
     // The relay has begun to answer: the stop comes in the middle of it.

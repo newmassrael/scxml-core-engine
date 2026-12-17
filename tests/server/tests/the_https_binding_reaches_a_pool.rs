@@ -221,7 +221,8 @@ impl Served {
             .expect("the suite's runtime");
         let authority = TestAuthority::new("SCE server suite authority");
         let (chain, key) = authority.issue("127.0.0.1");
-        let tls = server_tls(chain, key, None).expect("the server's TLS");
+        let tls = server_tls(chain, key, None, sce_rust_tls::default_provider())
+            .expect("the server's TLS");
 
         let pool: Arc<OnceLock<HttpsPool>> = Arc::new(OnceLock::new());
         let received = Arc::new(AtomicUsize::new(0));
@@ -306,11 +307,14 @@ impl Served {
 /// The reference adapter, believing `authorities` beside the operating system's, reaching every
 /// server through the proxy at `proxy`.
 fn adapter(authorities: &[Vec<u8>], proxy: SocketAddr) -> HyperTransport {
-    HyperTransport::new(AdapterSettings {
-        extra_authorities: authorities.to_vec(),
-        proxy: ProxyPolicy::Through(format!("http://{proxy}")),
-        client_identity: None,
-    })
+    HyperTransport::new(
+        AdapterSettings {
+            extra_authorities: authorities.to_vec(),
+            proxy: ProxyPolicy::Through(format!("http://{proxy}")),
+            client_identity: None,
+        },
+        sce_rust_tls::default_provider(),
+    )
     .expect("the reference adapter")
 }
 

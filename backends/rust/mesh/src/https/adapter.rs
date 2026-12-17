@@ -105,9 +105,13 @@ pub struct HyperTransport {
 }
 
 impl HyperTransport {
-    /// An adapter with `settings`.
-    pub fn new(settings: AdapterSettings) -> Result<HyperTransport, AdapterError> {
-        let tls = client_tls(&settings).map_err(AdapterError::Tls)?;
+    /// An adapter with `settings`, whose TLS runs on `provider` (docs/adr/0079, the amendments of
+    /// 2026-12-18): the host's choice, or `tls::default_provider`.
+    pub fn new(
+        settings: AdapterSettings,
+        provider: Arc<crate::tls::CryptoProvider>,
+    ) -> Result<HyperTransport, AdapterError> {
+        let tls = client_tls(&settings, provider).map_err(AdapterError::Tls)?;
         let proxies = match &settings.proxy {
             ProxyPolicy::System => Some(Matcher::from_system()),
             ProxyPolicy::Through(proxy) => Some(Matcher::builder().https(proxy.as_str()).build()),
@@ -414,12 +418,14 @@ async fn tunnel(
     }
 }
 
-/// The client's TLS: the platform's verifier with `extra_authorities` beside it, the identity of
-/// an `mtls` client, and HTTP/2 offered before HTTP/1.1.
-fn client_tls(settings: &AdapterSettings) -> Result<Arc<ClientConfig>, rustls::Error> {
+/// The client's TLS, on `provider`: the platform's verifier with `extra_authorities` beside it, the
+/// identity of an `mtls` client, and HTTP/2 offered before HTTP/1.1.
+fn client_tls(
+    settings: &AdapterSettings,
+    provider: Arc<crate::tls::CryptoProvider>,
+) -> Result<Arc<ClientConfig>, rustls::Error> {
     // §mesh-22.6: the adapter believes the authorities the operating system believes, so a
     // network that inspects TLS is honoured exactly where the user's machine trusts it.
-    let provider = crate::tls::provider();
     let extra: Vec<CertificateDer<'static>> = settings
         .extra_authorities
         .iter()
@@ -496,10 +502,13 @@ mod tests {
     }
 
     fn adapter() -> HyperTransport {
-        HyperTransport::new(AdapterSettings {
-            proxy: ProxyPolicy::Direct,
-            ..AdapterSettings::default()
-        })
+        HyperTransport::new(
+            AdapterSettings {
+                proxy: ProxyPolicy::Direct,
+                ..AdapterSettings::default()
+            },
+            sce_rust_tls::default_provider(),
+        )
         .unwrap()
     }
 
@@ -600,10 +609,26 @@ mod tests {
 
     #[test]
     fn an_authority_that_is_not_a_certificate_is_refused_at_construction() {
-        let refused = HyperTransport::new(AdapterSettings {
-            extra_authorities: alloc::vec![b"not a certificate".to_vec()],
-            ..AdapterSettings::default()
-        });
+        let refused = HyperTransport::new(
+            AdapterSettings {
+                extra_authorities: alloc::vec![b"not a certificate".to_vec()],
+                ..AdapterSettings::default()
+            },
+            sce_rust_tls::default_provider(),
+        );
         assert!(matches!(refused, Err(AdapterError::Tls(_))));
+    }
+
+    /// The adapter's TLS runs on the provider its caller passes, here the default narrowed to one
+    /// key exchange group. Red if the adapter builds on a provider of its own choosing.
+    #[test]
+    fn the_adapter_runs_on_the_provider_its_caller_passes() {
+        let mut narrowed = crate::tls::CryptoProvider::clone(&sce_rust_tls::default_provider());
+        narrowed.kx_groups.truncate(1);
+        let narrowed = Arc::new(narrowed);
+        let made = client_tls(&AdapterSettings::default(), Arc::clone(&narrowed))
+            .expect("the platform's verifier");
+        assert!(Arc::ptr_eq(made.crypto_provider(), &narrowed));
+        assert_eq!(made.crypto_provider().kx_groups.len(), 1);
     }
 }

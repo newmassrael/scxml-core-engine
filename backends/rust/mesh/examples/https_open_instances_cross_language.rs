@@ -497,10 +497,13 @@ impl Instance {
             "key" => Credential::Key(RequestSigner::new(KeyPair::from_seed(&KEY_SEED))),
             other => return Err(format!("{other} is not one of {AUTHENTICATORS:?}")),
         };
-        let port = HyperTransport::new(AdapterSettings {
-            proxy: ProxyPolicy::Direct,
-            ..AdapterSettings::default()
-        })
+        let port = HyperTransport::new(
+            AdapterSettings {
+                proxy: ProxyPolicy::Direct,
+                ..AdapterSettings::default()
+            },
+            sce_rust_mesh::tls::default_provider(),
+        )
         .map_err(|error| format!("the reference adapter: {error:?}"))?;
         let (sender, events) = mpsc::channel();
         let settings = ClientSettings {

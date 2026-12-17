@@ -263,10 +263,13 @@ impl Suite {
             .fence;
         let (runtime, values, address) = serve(&store, "127.0.0.1:0");
         let port = Arc::new(
-            HyperTransport::new(AdapterSettings {
-                proxy: ProxyPolicy::Direct,
-                ..AdapterSettings::default()
-            })
+            HyperTransport::new(
+                AdapterSettings {
+                    proxy: ProxyPolicy::Direct,
+                    ..AdapterSettings::default()
+                },
+                sce_rust_tls::default_provider(),
+            )
             .expect("an adapter"),
         );
         let (told, events) = mpsc::channel();

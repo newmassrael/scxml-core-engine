@@ -296,18 +296,20 @@ impl Credential {
     }
 }
 
-/// A fresh installation secret: 32 bytes from the operating system's random source, through the
-/// cryptography every TLS connection of the bindings runs on ([`crate::tls::provider`]).
+/// A fresh installation secret: 32 bytes from the operating system's random source, whatever
+/// provider the host's TLS runs on.
 #[cfg(feature = "https")]
 pub fn draw_install_secret() -> Result<[u8; 32], crate::tls::Error> {
     let mut secret = [0u8; 32];
-    crate::tls::provider()
-        .secure_random
-        .fill(&mut secret)
-        .map_err(|_| {
-            crate::tls::Error::General("the random source could not be read".to_string())
-        })?;
+    draw(&mut secret)?;
     Ok(secret)
+}
+
+/// `bytes` filled from the operating system's random source.
+#[cfg(feature = "https")]
+pub(crate) fn draw(bytes: &mut [u8]) -> Result<(), crate::tls::Error> {
+    getrandom::getrandom(bytes)
+        .map_err(|_| crate::tls::Error::General("the random source could not be read".to_string()))
 }
 
 /// A fresh mailbox incarnation (section 22.3): 16 bytes from the operating system's random
@@ -317,12 +319,7 @@ pub fn draw_install_secret() -> Result<[u8; 32], crate::tls::Error> {
 pub fn draw_epoch() -> Result<String, crate::tls::Error> {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0u8; 16];
-    crate::tls::provider()
-        .secure_random
-        .fill(&mut bytes)
-        .map_err(|_| {
-            crate::tls::Error::General("the random source could not be read".to_string())
-        })?;
+    draw(&mut bytes)?;
     let mut epoch = String::with_capacity(32);
     for byte in bytes {
         epoch.push(char::from(DIGITS[usize::from(byte >> 4)]));

@@ -31,10 +31,11 @@
 //! in on (ADR 0080); the token its login earned is given to it with [`Transport::set_token`], and
 //! the connection made without it, or with another, is given up for one that presents it.
 //!
-//! A `wss://` link runs TLS as `crate::tls` configures it: its cryptography (`tls::provider`), named
-//! to rustls rather than taken from the process, and the public certificate authorities
+//! A `wss://` link runs TLS as `crate::tls` configures it: on the provider the host passes, named
+//! to rustls rather than taken from the process, and believing the public certificate authorities
 //! ([`WssLink::new`]) or the ones a deployment names ([`WssLink::believing`]). A certificate they
-//! did not issue fails the exchange as the link's failure.
+//! did not issue fails the exchange as the link's failure. The link keeps its configuration for
+//! every dial it makes, so a dial again resumes the session of the last.
 
 use std::io;
 use std::sync::Arc;
@@ -51,7 +52,7 @@ use tokio_tungstenite::tungstenite::{http, Error as WsError, Message};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::protocol::CLOSE_UNREAD;
-use crate::tls::{self, ClientConfig, Roots};
+use crate::tls::{self, ClientConfig, CryptoProvider, Roots};
 
 /// The path a device connects to.
 pub const PATH: &str = "/sce-relay/1";
@@ -99,19 +100,25 @@ enum Waited {
 
 impl WssLink {
     /// A link to the relay at `base` (`ws://host:port` or `wss://host:port`) with `token` (the empty
-    /// one for none), which believes the public certificate authorities. Nothing is dialled until
-    /// the first exchange; an address that is not a WebSocket's is refused here.
-    pub fn new(base: &str, token: &str) -> io::Result<Self> {
-        Self::believing(base, token, &Roots::Public)
+    /// one for none), whose TLS runs on `provider` (the host's choice, or `tls::default_provider`)
+    /// and believes the public certificate authorities. Nothing is dialled until the first
+    /// exchange; an address that is not a WebSocket's is refused here.
+    pub fn new(base: &str, token: &str, provider: Arc<CryptoProvider>) -> io::Result<Self> {
+        Self::believing(base, token, &Roots::Public, provider)
     }
 
     /// [`WssLink::new`] believing `roots` for a `wss://` relay's certificate: a relay under a
     /// private authority is reached with [`Roots::Only`] and that authority's certificate, and a
     /// deployment whose relays are under either a private authority or a public one with
     /// [`Roots::PublicAnd`]. An authority that is not a certificate is refused here.
-    pub fn believing(base: &str, token: &str, roots: &Roots) -> io::Result<Self> {
+    pub fn believing(
+        base: &str,
+        token: &str,
+        roots: &Roots,
+        provider: Arc<CryptoProvider>,
+    ) -> io::Result<Self> {
         let url = endpoint(base)?;
-        let tls = tls::client_config(roots).map_err(|error| {
+        let tls = tls::client_config(roots, provider).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("the authorities to believe are not usable: {error}"),

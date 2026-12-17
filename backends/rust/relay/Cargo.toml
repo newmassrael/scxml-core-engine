@@ -53,7 +53,12 @@ path = "tests/a_device_logs_in_over_a_websocket.rs"
 required-features = ["serve"]
 
 [features]
-default = []
+default = ["default-provider"]
+# The default provider of the binding's TLS (`tls::default_provider`, the Mesh's), compiled in only
+# where `wss` is on. Every configuration takes its provider from the host (docs/adr/0079, the
+# amendments of 2026-12-18), so a host that brings its own takes this crate with
+# `default-features = false` and links no AWS-LC.
+default-provider = ["sce-rust-mesh/default-provider"]
 # The client side of the WebSocket binding: the transport (`WssLink`) a device reaches the relay
 # through, which a peer core's native library links. Off by default: the core links no async runtime.
 wss = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "sce-rust-mesh/tls"]
@@ -65,8 +70,9 @@ serve = ["wss", "dep:tokio-rustls"]
 # The contract every transport of the relay protocol implements, the WebSocket binding among them.
 sce-rust-relay-transport = { path = "../relay-transport" }
 sce-rust-trust = { path = "../trust" }
-# The seam a host that has no hub puts behind its machine (`Keep`).
-sce-rust-mesh = { path = "../mesh" }
+# The seam a host that has no hub puts behind its machine (`Keep`). Without its default provider,
+# which `default-provider` asks for.
+sce-rust-mesh = { path = "../mesh", default-features = false }
 serde_json = "1"
 # Every decision of the relay, its client side and the driver is a record of the facade, its counts
 # and codes as key-value pairs (`kv`, which needs no `std` and pulls no crate); the program that runs
@@ -84,6 +90,8 @@ futures-util = { version = "0.3", optional = true, default-features = false, fea
 tokio-rustls = { version = "0.26", optional = true, default-features = false }
 
 [dev-dependencies]
+# The default provider, which the tests pass to every configuration they make.
+sce-rust-tls = { path = "../tls" }
 # A certificate made at test time, which the `wss://` test's server presents and its client trusts.
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "aws_lc_rs"] }
 
