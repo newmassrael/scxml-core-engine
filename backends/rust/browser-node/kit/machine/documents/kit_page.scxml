@@ -9,8 +9,13 @@
     look         a page's event: ask the server `service.request.look` with
                  `<invoke type="sce:mesh-rpc">` and wait for its answer.
     answered     1 for each answer that came back.
-    failed       1 for each request that ended without one: a fence of the
-                 incarnation it was sent under ends it, its outcome unknown.
+    failed       1 for each request that ended without one: the server answered
+                 it with an error (`error.invoke.look`), or the link reported
+                 it can no longer be answered (`error.communication`), as a
+                 fence of the incarnation it was sent under does, its outcome
+                 unknown (SCE_MESH.md section 16.7, row 20). The router forgets
+                 such a request but the invocation is the document's to end,
+                 so the machine leaves `asking`, which cancels it.
     seen         the value `board` the server publishes, as it was last told:
                  the machine subscribes to it when it starts.
 -->
@@ -43,6 +48,9 @@
         <assign location="answered" expr="answered + 1"/>
       </transition>
       <transition event="error.invoke.look" target="idle">
+        <assign location="failed" expr="failed + 1"/>
+      </transition>
+      <transition event="error.communication" target="idle">
         <assign location="failed" expr="failed + 1"/>
       </transition>
     </state>

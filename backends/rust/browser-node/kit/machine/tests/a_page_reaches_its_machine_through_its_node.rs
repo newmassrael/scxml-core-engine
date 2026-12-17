@@ -187,9 +187,10 @@ fn snapshot_text(effects: &[Value]) -> String {
 }
 
 /// docs/adr/0113, D4, and docs/adr/0117, D6: a fence of the incarnation a request was accepted
-/// under ends it with its outcome unknown, so the machine is told the request failed, and a
-/// request after the node joined anew is answered. Red if `link_event` drops a fence, or reads
-/// its envelopes as anything but what the node let go of.
+/// under ends it with its outcome unknown (`error.communication`, SCE_MESH.md section 16.7
+/// row 20), on which the page's document gives the request up, and a request after the node
+/// joined anew is answered. Red if `link_event` drops a fence, or reads its envelopes as
+/// anything but what the node let go of.
 #[test]
 fn a_fence_ends_the_request_it_held_and_the_next_is_answered() {
     let mut page = started(&settings()).expect("the page's machine");

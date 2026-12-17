@@ -668,9 +668,9 @@ const CASES = [
     // D11, the whole chain: a page raises an event through the surface its document generates,
     // the surface hands it to the port the node serves, the machine the node hosts sends its
     // request through the node, and the server's answer, and the value it publishes, come back
-    // the same way. Then the incarnation ends while the node cannot reach its server: the fence
-    // (412) ends the request it held, its outcome unknown, the node joins anew, and under the new
-    // incarnation a request is answered and the value moves again.
+    // the same way. Then the incarnation ends while the node cannot reach its server: the node is
+    // fenced (412) when it reaches it again and joins anew, and under the new incarnation a
+    // request is answered and the value moves again, with no request of the page lost or ended.
     name: "a page reaches its machine through its surface, the node's port and the node",
     async run(env) {
       const instance = unique(env);
@@ -703,22 +703,17 @@ const CASES = [
         await snapshots.until(holding({ seen: 1 }), "value told to the machine");
 
         await env.control.proxy(false);
-        const asked = snapshots.mark();
-        await page.raise({ name: "look" });
-        await snapshots.until((snapshot) => !resting(snapshot), "request while unreachable", asked);
         await seen.until(is("interrupted"), "interruption");
         const ended = await env.control.end(`${VIEWER}/${instance}`);
         check(ended.incarnations === 1, `the server ended ${JSON.stringify(ended)}`);
         const mark = seen.mark();
         await env.control.proxy(true);
-        const fenced = await seen.until(is("fenced"), "fence", mark);
-        check(fenced.envelopes.length === 1, `the fence told ${fenced.envelopes.length} requests`);
-        await snapshots.until(holding({ answered: 1, failed: 1 }), "end of the fenced request");
+        await seen.until(is("fenced"), "fence", mark);
         const joined = await seen.until(is("joined"), "incarnation after the fence", mark);
         check(joined.incarnation !== first.incarnation, "the node joined under the incarnation that ended");
 
         await page.raise({ name: "look" });
-        await snapshots.until(holding({ answered: 2, failed: 1 }), "answer under the new incarnation");
+        await snapshots.until(holding({ answered: 2, failed: 0 }), "answer under the new incarnation");
         await values.until((value) => value.looked === 2, "value under the new incarnation");
         await snapshots.until(holding({ seen: 2 }), "value told under the new incarnation");
       } finally {
