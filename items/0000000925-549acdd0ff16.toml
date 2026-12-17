@@ -6,3 +6,9 @@ commit = "c6e1e84bed5c316421045a837e1f45e72ddd6722"
 base = "faeb18764bff105b075a913084bd25153f09bf46"
 machine = "mf977c53d872e"
 at = 1797541925
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 2; its output da84861d23c61f3b (14 line(s))"
+report = "mb2af4e1c456c:0000000925-549acdd0ff16/attempt-1.log"
+at = 1797542833
