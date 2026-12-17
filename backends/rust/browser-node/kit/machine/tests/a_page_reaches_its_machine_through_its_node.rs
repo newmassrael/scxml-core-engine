@@ -38,7 +38,10 @@ fn started(settings: &Value) -> Result<Page<KitPagePolicy>, PageError> {
         &VIEWER,
         &settings.to_string(),
         [7; 32],
-        |slot| Ok(KitPagePolicy::new_in_place(slot)),
+        |slot, session_id| {
+            KitPagePolicy::new_with_session_id_in_place(slot, session_id)
+                .map_err(|refusal| refusal.to_string())
+        },
         |_| {},
         1_000,
     )
