@@ -2772,5 +2772,13 @@ name = "a_generated_cpp_file_holds_the_rule_set"
 path = "tests/a_generated_cpp_file_holds_the_rule_set.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l rust` and reads the machine of a reactive document as
+# one match on its state and event, beside a control that completes a macrostep
+# (docs/adr/0168, the note of 2026-12-17), so it carries the `cli` gate.
+[[test]]
+name = "a_reactive_machine_is_printed_as_one_match"
+path = "tests/a_reactive_machine_is_printed_as_one_match.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
