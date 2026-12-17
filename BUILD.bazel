@@ -8,14 +8,10 @@
 load("//tools/bazel:sce_tree.bzl", "sce_tree")
 load("//tools/bazel/trees:runtime_c.bzl", "RUNTIME_C")
 
-# The two files outside sce-build that the library compiles in by a path of the
-# checkout (`include_str!` in sce-build/src/parser.rs and
-# sce-build/src/formal/schedules.rs).
+# The one file outside sce-build that the library compiles in by a path of the
+# checkout (`include_str!` in sce-build/src/parser.rs).
 exports_files(
-    [
-        "docs/formal/sim_schedule_inbox_service.json",
-        "tools/codegen/templates/state_machine.jinja2",
-    ],
+    ["tools/codegen/templates/state_machine.jinja2"],
     visibility = ["//sce-build:__pkg__"],
 )
 
@@ -74,6 +70,7 @@ filegroup(
         "docs/formal/ReceiptService.tla",
         "docs/formal/Values.tla",
         "docs/formal/View.tla",
+        "docs/formal/sim_schedule_inbox_service.json",
         "sce/include/scripting/ecma_semantics.lua",
         "sce/include/scripting/json_builtins.lua",
         "sce/include/static/StaticExecutionEngine.h",

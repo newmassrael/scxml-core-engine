@@ -48,7 +48,7 @@ use crate::inbox_history::{
 pub const MAPPING_PATH: &str = "docs/formal/sim_schedule_inbox_service.json";
 
 /// The mapping a schedule is read through, compiled into the judge.
-pub const MAPPING_JSON: &str = include_str!("../../../docs/formal/sim_schedule_inbox_service.json");
+pub const MAPPING_JSON: &str = checkout_file!("docs/formal/sim_schedule_inbox_service.json");
 
 /// The version of the mapping this judge reads.
 pub const MAPPING_VERSION: u64 = 1;

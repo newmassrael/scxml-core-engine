@@ -60,6 +60,10 @@ cargo_build_script(
         "//backends/rust/contract-observer:witness",
         "//backends/rust/view-reference:witness",
         "//backends/rust/tensor-graph-reference:witness",
+        "//backends/rust/forge-runtime:witness",
+        "//backends/rust/crypto:witness",
+        "//backends/rust/session-store:witness",
+        "//sce-codegen-build:witness",
         "//:run_time",
     ],
     edition = "2021",
@@ -75,19 +79,15 @@ rust_library(
         exclude = ["src/bin/**"],
     ),
     # What the library compiles in by a path rather than as a module: the files
-    # of src and kind-examples that are not Rust, and the two files outside the
-    # package it names (`include_str!` in src/parser.rs and
-    # src/formal/schedules.rs).
+    # of src and kind-examples that are not Rust, and the one file outside the
+    # package it names (`include_str!` in src/parser.rs).
     compile_data = glob(
         [
             "kind-examples/**",
             "src/**",
         ],
         exclude = ["src/**/*.rs"],
-    ) + [
-        "//:docs/formal/sim_schedule_inbox_service.json",
-        "//:tools/codegen/templates/state_machine.jinja2",
-    ],
+    ) + ["//:tools/codegen/templates/state_machine.jinja2"],
     crate_features = _FEATURES,
     crate_root = "src/lib.rs",
     edition = "2021",

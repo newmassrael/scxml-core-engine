@@ -28,9 +28,9 @@ use std::path::{Path, PathBuf};
 /// sources and the script helpers a backend embeds, the SCXML content model
 /// the Interpreter's parser reads as well (`crate::scxml_content_model`), the
 /// modules and configurations of the connectors whose promises a binding or a
-/// keyed pool of a deployment names (`crate::formal::requires`), and the
-/// default formatting
-/// style. They are named one by one because the directories that
+/// keyed pool of a deployment names (`crate::formal::requires`), the mapping a
+/// simulation host's schedule is judged through (`crate::formal::schedules`),
+/// and the default formatting style. They are named one by one because the directories that
 /// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
@@ -57,6 +57,10 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/contract-observer/Cargo.toml",
     "backends/rust/view-reference/Cargo.toml",
     "backends/rust/tensor-graph-reference/Cargo.toml",
+    "backends/rust/forge-runtime/Cargo.toml",
+    "backends/rust/crypto/Cargo.toml",
+    "backends/rust/session-store/Cargo.toml",
+    "sce-codegen-build/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
     "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -102,6 +106,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/ReceiptService.tla",
     "docs/formal/Values.tla",
     "docs/formal/View.tla",
+    "docs/formal/sim_schedule_inbox_service.json",
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",
     "sce/include/static/StaticExecutionEngine.h",
@@ -132,7 +137,12 @@ pub const WITNESS_FILES: &[&str] = &[
 /// and its number text to, and the observer of a host's contract the runtime's
 /// door reports to. So is the evaluator of a tensor graph: its checks and its
 /// interval analysis decide which graph the generator admits, and its types
-/// what the lowering of one prints (`forge::tensor_graph`).
+/// what the lowering of one prints (`forge::tensor_graph`). So is the Forge
+/// runtime, which the runtime's generated units name their types through. So
+/// are the cryptography an executor's signed discharge is verified by
+/// (`formal::attestation`) and the session store whose records it seals. So is
+/// the build-script side of the command line, whose account of a run
+/// (`sce_codegen_build::reads`) the generator writes.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -146,6 +156,10 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/contract-observer/src",
     "backends/rust/view-reference/src",
     "backends/rust/tensor-graph-reference/src",
+    "backends/rust/forge-runtime/src",
+    "backends/rust/crypto/src",
+    "backends/rust/session-store/src",
+    "sce-codegen-build/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
