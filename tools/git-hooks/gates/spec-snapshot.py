@@ -28,21 +28,40 @@
     # the snapshot against its recorded provenance. The `upstream` mode,
     # which fetches the published specification, is not what this runs.
     "cache": True,
-    # The whole tree, and it stays so until what it reads can be derived:
-    # its triggers are not its reads, and nothing it runs says them.
-    #   * `gen_verifies_catalog.py` asks, for every test `resources/` holds
-    #     metadata of, whether `tests/w3c/aot_tests/Test<id>.h` exists.
-    #     No trigger names those headers, so a copy of the triggers has
-    #     none of them and the catalog reads as stale there;
-    #   * the two catalog generators list directories no pattern gives
-    #     (`resources/`, and each tree `TEST_TREES` globs), and the
-    #     tooling suite walks every path a ledger enrols through git;
-    #   * the suite runs a pinned binary from outside the tree and skips a
-    #     case whose file is absent, so in a copy that lacks the file the
-    #     case passes unrun, and only bx's trace of the probe refuses it.
-    # `check learn` read 1734 paths and 101 listings of it (2026-11-24).
-    "inputs": None,
-    "whole_tree": "walks-the-tree",
+    # Keyed on its triggers: the workflow's filter, which names what the four
+    # checks read of the tree beside the tooling (the specification snapshots
+    # and their provenance, the tests' metadata and the headers whose existence
+    # the scxml catalog records, the files the mesh catalog reads its markers
+    # from, the two catalogs, `SCE_MESH.md` and the workflow whose pin the suite
+    # reads), and the trees the ledgers enrol with each ledger's own directory
+    # (`enrolled_by`), which hold what the tooling suite walks and every store
+    # and source document it converts. Read off the script and the programs it
+    # runs (2026-12-17):
+    #   * `gen_verifies_catalog.py` lists `resources/` and asks, for every test
+    #     with metadata there, whether `tests/w3c/aot_tests/Test<id>.h` exists;
+    #     those headers are in the workflow's filter, since the catalog changes
+    #     with them, and the listing is in `lists`;
+    #   * `gen_mesh_verifies_catalog.py` lists the directory of each pattern of
+    #     its `TEST_TREES`; a directory no tree of the triggers holds is in
+    #     `lists`;
+    #   * the tooling suite asks git for the tracked paths and keeps those under
+    #     the trees a ledger enrols, and walks those trees; every one of them is
+    #     a trigger (`every-enrolled-tree-triggers-the-gate-that-judges-it` in
+    #     the self-test), so in the copy bx runs the unit in it finds what it
+    #     finds in the checkout. A case whose program it does not find is
+    #     skipped, and the pinned program is the machine's, outside the tree.
+    # `the-spec-snapshot-key-holds-what-its-programs-read` in the self-test runs
+    # each program the script runs by path under Python's audit hook and holds
+    # what it opens and lists to the unit's inputs, and the files the catalogs
+    # name with them. Until 2026-12-17 the key was the whole tree, and a pass
+    # was lost at the next change of any tracked file.
+    "inputs": INPUTS_ARE_TRIGGERS,
+    "lists": [
+        "resources/",
+        "backends/rust/mesh/tests/",
+        "backends/swift/mesh-wss/Tests/SceMeshWssTests/",
+        "backends/swift/mesh/Tests/SceMeshTests/",
+    ],
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

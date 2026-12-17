@@ -31,6 +31,9 @@ on:
     paths:
       - 'tools/mnemosyne-adoption/**'
       - 'resources/**/metadata.txt'
+      # The scxml catalog records which tests have a header here, so a header
+      # added or removed changes it.
+      - 'tests/w3c/aot_tests/Test*.h'
       - 'docs/spec/scxml/.atomic/verifies-catalog.json'
       # The mesh catalog's SSOT is a `SCE-VERIFIES:` marker inside the test
       # files themselves, so a marker edit must reach this drift guard the
@@ -63,6 +66,7 @@ on:
     paths:
       - 'tools/mnemosyne-adoption/**'
       - 'resources/**/metadata.txt'
+      - 'tests/w3c/aot_tests/Test*.h'
       - 'docs/spec/scxml/.atomic/verifies-catalog.json'
       # The mesh catalog's SSOT is a `SCE-VERIFIES:` marker inside the test
       # files themselves, so a marker edit must reach this drift guard the

@@ -3349,14 +3349,24 @@ def traced_run_reads(question: list[str]) -> tuple[int, list[tuple[str, str]]]:
     """The status of `gate_table.py <question>` and what its run read of this
     checkout: `(kind, path)`, `kind` "open" or "list", the path relative to
     the checkout `gate_table.py` belongs to."""
+    return traced_reads(gate_table.HERE.parent.parent,
+                        gate_table.HERE / "gate_table.py", question)
+
+
+def traced_reads(root: Path, program: Path,
+                 args: list[str]) -> tuple[int, list[tuple[str, str]]]:
+    """The status of the Python program `program` run with `args` from
+    `root` under `RUN_TRACER`, and what the run read of `root`: `(kind,
+    path)`, `kind` "open" or "list", the path relative to `root` ("." for
+    `root` itself)."""
     import tempfile
 
-    root = gate_table.HERE.parent.parent
+    root = root.resolve()
     with tempfile.TemporaryDirectory() as scratch:
         log = Path(scratch) / "reads"
         done = subprocess.run(
-            [sys.executable, "-I", "-c", RUN_TRACER, str(log),
-             str(gate_table.HERE / "gate_table.py"), *question],
+            [sys.executable, "-I", "-c", RUN_TRACER, str(log), str(program),
+             *args],
             cwd=root, capture_output=True, text=True, check=False)
         lines = log.read_text(encoding="utf-8").splitlines() \
             if log.is_file() else []
@@ -3368,6 +3378,26 @@ def traced_run_reads(question: list[str]) -> tuple[int, list[tuple[str, str]]]:
             reads.append((kind, full.relative_to(root).as_posix() if full != root
                           else "."))
     return done.returncode, reads
+
+
+# A Python program a gate script runs by its path, and the words up to the end
+# of its command.
+_PYTHON_PROGRAM = re.compile(
+    r"\bpython3\s+(?P<program>[^\s$\"'-][^\s$\"']*\.py)(?P<args>[^\n|;&()<>]*)")
+
+
+def python_programs_in(text: str) -> list[tuple[str, list[str]]]:
+    """The Python programs a shell script's `text` runs by their path, each
+    with the words it hands them: `(program, args)`, the program as the script
+    spells it. Whole-line comments are not commands (`shell_code`). A program
+    handed a word that holds a variable or a quote is left out, as is one run
+    as a module (`python3 -m`): what it would run with is not in the text."""
+    programs = []
+    for found in _PYTHON_PROGRAM.finditer(shell_code(text)):
+        args = found.group("args").split()
+        if not any("$" in a or '"' in a or "'" in a for a in args):
+            programs.append((found.group("program"), args))
+    return programs
 
 
 def unit_read_failures(repo_root: Path, table=None) -> list[str]:
@@ -11027,6 +11057,85 @@ def self_test(repo_root: Path) -> int:
                 f"spec-snapshot: TEST_TREES names {witness!r}, and "
                 f"{unguarded[:3]} reach no trigger of the gate; add it to "
                 f"spec-snapshot-drift.yml's `paths:`")
+
+    # the-spec-snapshot-key-holds-what-its-programs-read. `spec-snapshot` is
+    # keyed on its triggers (the ledgers' own directories and the trees they
+    # enrol among them, the two cases above) and on the directories its
+    # catalog generators list (`lists`). Each program its script runs by path
+    # is run here under `RUN_TRACER`, and every file it opens and every
+    # directory it lists is held to the inputs of the unit. Python's audit hook
+    # sees no `stat`, so the files a catalog names, whose existence
+    # `gen_verifies_catalog.py` asks (the W3C tests' headers), are held from
+    # the entries the program builds. Its tooling suite reads the ledgers'
+    # directories, the trees they enrol and the files the workflow names, which
+    # the triggers hold; the copy bx runs the unit in is where a read beside
+    # them shows.
+    cases += 1
+    snapshot_gate = "spec-snapshot"
+    snapshot_inputs = unit_inputs({snapshot_gate} | transitive_deps(snapshot_gate),
+                                  None, triggers_of_inputs, reads_of_inputs)
+    snapshot_sh = gate_script(repo_root, snapshot_gate)
+    snapshot_programs = python_programs_in(
+        snapshot_sh.read_text(encoding="utf-8") if snapshot_sh.is_file() else "")
+    if snapshot_inputs is None:
+        failures.append(f"{snapshot_gate}: its unit is keyed on the whole tree, "
+                        f"and its entry keys it on its triggers")
+    elif len(snapshot_programs) < 3:
+        failures.append(f"{snapshot_gate}: {len(snapshot_programs)} program(s) "
+                        f"were read from its script, which runs four by path")
+    else:
+        held_files = [glob_to_regex(p) for p in snapshot_inputs
+                      if not p.endswith("/")]
+        held_trees = [glob_to_regex(p) for p in snapshot_inputs
+                      if p.endswith("/**")]
+        held_lists = {p for p in snapshot_inputs if p.endswith("/")}
+
+        def snapshot_lists(folder):
+            return (f"{folder}/" if folder != "." else "./") in held_lists or \
+                any(t.match(f"{folder}/x") for t in held_trees)
+
+        named_entries = 0
+        for program, args in snapshot_programs:
+            _, program_reads = traced_reads(repo_root, repo_root / program, args)
+            if not any(kind == "open" and path != program
+                       for kind, path in program_reads):
+                failures.append(f"{snapshot_gate}: a run of {program} "
+                                f"{' '.join(args)} opened nothing of the tree, "
+                                f"so the check of what it reads read nothing")
+            for kind, path in program_reads:
+                if kind == "open" and not any(r.match(path) for r in held_files):
+                    failures.append(
+                        f"{snapshot_gate}: a run of {program} opens {path}, "
+                        f"which no input of its unit gives; add it to the "
+                        f"gate's trigger")
+                elif kind == "list" and not snapshot_lists(path):
+                    failures.append(
+                        f"{snapshot_gate}: a run of {program} lists {path}/, "
+                        f"which no input of its unit gives; add it to the "
+                        f"entry's `lists`")
+            loaded = loaded_program(repo_root, program)
+            builder = getattr(loaded[0], "build_entries", None) if loaded else None
+            if builder is None:
+                continue
+            try:
+                entries = builder(str(repo_root))[0]
+            except (Exception, SystemExit) as err:
+                failures.append(f"{snapshot_gate}: {program} could not build its "
+                                f"catalog's entries here: {err}")
+                continue
+            named_entries += len(entries)
+            unheld = [entry["file"] for entry in entries
+                      if not any(r.match(entry["file"]) for r in held_files)]
+            if unheld:
+                failures.append(
+                    f"{snapshot_gate}: the catalog {program} builds names "
+                    f"{unheld[0]} ({len(unheld)} such file(s)), which no input "
+                    f"of its unit gives, and the catalog changes with whether "
+                    f"it is there; add it to the gate's trigger")
+        if named_entries == 0:
+            failures.append(f"{snapshot_gate}: no catalog of its programs named "
+                            f"a file, so the check of the files they name read "
+                            f"nothing")
 
     # the-plan-is-the-selection. The push used to run exactly the gates
     # `select` chose; it now hands bx the units `plan_units` makes of that
