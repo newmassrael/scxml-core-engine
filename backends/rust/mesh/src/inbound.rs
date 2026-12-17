@@ -38,7 +38,9 @@
 //! it is answered, on a binding that keeps no window as on one that does. A
 //! binding without a window keeps no answer, since no duplicate of the request
 //! reaches it, and lets an open request go when it is answered, or when its
-//! sender has more open than a window holds ids.
+//! sender has more open than a window holds ids. A causal route is such a
+//! binding: its layer drops a duplicate by its dot before this half is told of
+//! the request (`Inbound::hold_open`), and the group is the link.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -108,6 +110,17 @@ pub(crate) fn is_value_pattern(pattern: PatternKind) -> bool {
             | PatternKind::ValueChange
             | PatternKind::ValueEnd
     )
+}
+
+/// The wire `invoke_id` of `envelope` when it is a request a reply can answer:
+/// one that carries the id the reply carries back (SCE_MESH.md section 10.7).
+/// The one answer of what the machine reads as `_event.invokeid` and what this
+/// half holds open, so a machine is never told of a request it cannot answer.
+pub(crate) fn request_invoke(envelope: &Envelope<'_>) -> Option<[u8; 16]> {
+    (envelope.pattern == PatternKind::RpcRequest)
+        .then_some(envelope.invoke_id)
+        .flatten()
+        .map(<[u8; 16]>::from)
 }
 
 /// The number a sender gives the first envelope of a stream it numbers, and so
@@ -384,6 +397,34 @@ impl Sender {
         }
     }
 
+    /// Hold `link`'s request `request`, whose wire `invoke_id` is `invoke`,
+    /// open to its answer on a binding that keeps no window (SCE_MESH.md
+    /// section 10.7): by itself, and no more than `most` of them, as many as a
+    /// window holds ids. The earliest goes first, an envelope id being a UUID
+    /// v7, which orders by the time it was drawn.
+    fn hold_open(
+        &mut self,
+        link: &str,
+        request: [u8; 16],
+        invoke: [u8; 16],
+        most: usize,
+        answering: &mut BTreeMap<[u8; 16], (String, Entry)>,
+    ) {
+        self.replies.insert(
+            request,
+            Cached {
+                invoke,
+                kept: Kept::Handling,
+            },
+        );
+        answering.insert(invoke, (link.to_string(), Entry::Window(request)));
+        while self.replies.len() > most {
+            if let Some((_, cached)) = self.replies.pop_first() {
+                answering.remove(&cached.invoke);
+            }
+        }
+    }
+
     /// Release everything held that follows on from `start` without a gap,
     /// and expect what comes after it.
     fn release_from(&mut self, start: u64, out: &mut Outcome) -> Result<(), AdmitError> {
@@ -452,8 +493,25 @@ impl Inbound {
         self.admit_from(link, bytes, delivery, None, now_ms)
     }
 
+    /// Hold the request `request` the causal route `group` delivered, whose
+    /// wire `invoke_id` is `invoke`, open to its answer (SCE_MESH.md section
+    /// 10.7). A causal route's envelopes are judged by its layer and not by
+    /// [`Self::admit`], which keeps no window for them, so a request is told
+    /// here once it is delivered, and is held as one of any binding without a
+    /// window is: one answer, bounded, in the checkpoint. The group is the
+    /// link, since its route names no sender (section 10.9, invariant 10) and
+    /// a reply goes back on it.
+    pub(crate) fn hold_open(&mut self, group: &str, request: [u8; 16], invoke: [u8; 16]) {
+        let most = self.dedup_window as usize;
+        self.senders
+            .entry(group.to_string())
+            .or_insert_with(Sender::new)
+            .hold_open(group, request, invoke, most, &mut self.answering);
+    }
+
     /// How many senders this half keeps state for: one per link it admitted
-    /// an envelope from and has not forgotten.
+    /// an envelope from, or causal route it holds a request of, and has not
+    /// forgotten.
     pub fn senders(&self) -> usize {
         self.senders.len()
     }
@@ -475,16 +533,10 @@ impl Inbound {
         let (raw_id, sequence, request, pattern) = {
             let envelope =
                 Envelope::decode(&mut SceCursor::new(&bytes)).map_err(AdmitError::Malformed)?;
-            // A request a reply can answer: one that carries the wire id the
-            // reply carries back (SCE_MESH.md section 10.7).
-            let request = (envelope.pattern == PatternKind::RpcRequest)
-                .then_some(envelope.invoke_id)
-                .flatten()
-                .map(<[u8; 16]>::from);
             (
                 <[u8; 16]>::from(envelope.id),
                 envelope.sequence_no,
-                request,
+                request_invoke(&envelope),
                 envelope.pattern,
             )
         };
@@ -558,24 +610,8 @@ impl Inbound {
                 kept
             });
         } else if let Some(invoke) = request {
-            // SCE_MESH.md section 10.7: a binding that keeps no window still
-            // holds the request open to its answer, and no more of them than a
-            // window holds ids: the earliest goes first, an envelope id being a
-            // UUID v7, which orders by the time it was drawn.
-            sender.replies.insert(
-                raw_id,
-                Cached {
-                    invoke,
-                    kept: Kept::Handling,
-                },
-            );
-            self.answering
-                .insert(invoke, (source.clone(), Entry::Window(raw_id)));
-            while sender.replies.len() > self.dedup_window as usize {
-                if let Some((_, cached)) = sender.replies.pop_first() {
-                    self.answering.remove(&cached.invoke);
-                }
-            }
+            let most = self.dedup_window as usize;
+            sender.hold_open(link, raw_id, invoke, most, &mut self.answering);
         }
 
         let Some(seq) = sequence.filter(|_| ordered) else {
@@ -654,11 +690,7 @@ impl Inbound {
         let (number, request) = {
             let envelope =
                 Envelope::decode(&mut SceCursor::new(&bytes)).map_err(AdmitError::Malformed)?;
-            let request = (envelope.pattern == PatternKind::RpcRequest)
-                .then_some(envelope.invoke_id)
-                .flatten()
-                .map(<[u8; 16]>::from);
-            (envelope.sequence_no, request)
+            (envelope.sequence_no, request_invoke(&envelope))
         };
         let number = number.ok_or(AdmitError::Unstamped)?;
         let Self {
@@ -752,6 +784,25 @@ impl Inbound {
         kept == Some(&Kept::Handling)
     }
 
+    /// The request `link` sent whose wire `invoke_id` is `invoke`, on a
+    /// binding that keeps no window, is answered: it is open no longer, and
+    /// nothing is kept of it, since no duplicate of it reaches this half. A
+    /// request of another link, or of a binding that keeps a window, is left as
+    /// it is.
+    pub(crate) fn close(&mut self, link: &str, invoke: &[u8; 16]) {
+        let Some((source, Entry::Window(request))) = self.answering.get(invoke) else {
+            return;
+        };
+        if source != link {
+            return;
+        }
+        let Some(sender) = self.senders.get_mut(link).filter(|sender| !sender.windowed) else {
+            return;
+        };
+        sender.replies.remove(request);
+        self.answering.remove(invoke);
+    }
+
     /// The machine answered the request whose wire `invoke_id` is `invoke`,
     /// which `link` sent it, with `reply`, the bytes of the reply envelope as
     /// they leave: keep it in that request's window entry, so a duplicate of
@@ -781,10 +832,7 @@ impl Inbound {
             Kept::Sent(reply.to_vec())
         };
         match entry {
-            Entry::Window(request) if !sender.windowed => {
-                sender.replies.remove(&request);
-                self.answering.remove(invoke);
-            }
+            Entry::Window(_) if !sender.windowed => self.close(link, invoke),
             Entry::Window(request) => {
                 if let Some(cached) = sender.replies.get_mut(&request) {
                     cached.kept = kept;

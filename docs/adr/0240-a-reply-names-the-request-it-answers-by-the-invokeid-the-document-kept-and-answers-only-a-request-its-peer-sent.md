@@ -65,6 +65,15 @@ A request is held open on every binding. On one with a §10.5 window it is the w
 kept by itself, at most as many for a sender as a window holds ids, the earliest going first. A checkpoint keeps both.
 A reply sent with no request current still carries no id, and is delivered as the event it names.
 
+A causal route (`delivery: causal`, ADR 0085) is a binding without a window, and the group is its link. Before this
+decision a reply over one was offered to the group with whatever id the engine handed the router. It is now offered
+only when the id is of a request the route delivered to this copy: the request is held where every other is, once the
+causal layer delivers it, and is answered when the layer accepts the reply. A reply the layer refuses took no number
+and reached no copy, so its request stays open. Each copy that was delivered the request holds it and may answer it
+once; which of them does is the documents' to say, as it is for any change of a group. Since the checkpoint of a
+causal copy can now hold a request of its group, its restore tells of nothing lost from it (§16.7 row 17), as before:
+the route repairs what the copy lacks.
+
 ### D5. The formal model refuses both by name
 
 No event of the model carries a wire id, so a document that reads `_event.invokeid` or writes `sce:answers` is
@@ -90,9 +99,15 @@ No event of the model carries a wire id, so a document that reads `_event.invoke
 | D2 | `sce-build/tests/a_static_machine_reads_no_event_metadata.rs` |
 | D1 to D4 in a generated machine, over a stop and a restore | `tests/server/tests/a_request_is_answered_later_by_the_id_it_came_with.rs` |
 | D4 | `backends/rust/mesh/src/router.rs`, `inbound.rs` and `pool/tests/queuing.rs` |
+| D4 over a causal route | `a_request_over_a_causal_route_is_answered_once_across_a_restore`, `router.rs` |
 | D5 | the tests of `formal/static_terms.rs` and `formal/document_model.rs` |
 
 ## Owed
 
+- The requester's half over a causal route, in every core. `<invoke type="sce:mesh-rpc">` on such a binding writes its
+  request past the causal layer, with no tag, so each copy refuses it on arrival as `ENVELOPE_CORRUPT` and the
+  invocation is never answered; and an `RpcReply` the route delivers is an event and completes no invocation. The
+  build refuses a request over a store binding (ADR 0182, D5) and does not refuse this one. A `<send>` of a request
+  by the generated C++ router is tagged, and carries no invokeid, so its reply carries none.
 - D4 in the Kotlin, Swift and C++ host cores, which stamp the id the engine handed them and do not ask whose it is.
 - D1 and D2 in the other lanes, each when its host core has D4.

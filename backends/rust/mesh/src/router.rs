@@ -47,8 +47,8 @@ use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::inbound::{
-    is_value_pattern, sequenced, AdmitError, ConfigError, Delivery, Inbound, Judged, Outcome,
-    FIRST_SEQUENCE,
+    is_value_pattern, request_invoke, sequenced, AdmitError, ConfigError, Delivery, Inbound,
+    Judged, Outcome, FIRST_SEQUENCE,
 };
 
 pub use crate::inbound::Standing;
@@ -1158,12 +1158,12 @@ impl Router {
             for saved in &state.senders {
                 // docs/adr/0113, D5: an instance judged by its completion
                 // records holds what it sent until it has its answer.
-                let durable = self
-                    .peers
-                    .get(&saved.source)
-                    .is_some_and(|bound| bound.durable_in.is_some())
-                    || self.open_of(&saved.source).is_some_and(|open| open.durable);
-                if !durable {
+                // docs/adr/0085, section 3.4: a causal route repairs what this
+                // copy lacks, from any member, so it lost nothing to tell of.
+                let kept = self.peers.get(&saved.source).is_some_and(|bound| {
+                    bound.durable_in.is_some() || bound.config.causal.is_some()
+                }) || self.open_of(&saved.source).is_some_and(|open| open.durable);
+                if !kept {
                     effects.push(Effect::Raise {
                         peer: None,
                         signal: Signal::Restored {
@@ -1467,7 +1467,13 @@ impl Router {
             ..Envelope::new()
         };
         if peer.config.causal.is_some() {
-            return offer(peer_name, peer, envelope);
+            let effects = offer(peer_name, peer, envelope)?;
+            // SCE_MESH.md section 10.7: a reply the layer accepted is the request's one answer. One
+            // it refused took no number and leaves nothing to any copy, so its request stays open.
+            if let (Some(invoke), [Effect::Accepted { .. }]) = (&answering, effects.as_slice()) {
+                self.inbound.close(bound_name, invoke);
+            }
+            return Ok(effects);
         }
         // docs/adr/0182, D2: the session the send reaches, read before anything is written, so a
         // send that names none is refused at admit, as `error.communication`, and takes no place.
@@ -2304,6 +2310,11 @@ impl Router {
             // These bytes decoded on arrival, and decoding is a function of
             // the bytes alone.
             if let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) {
+                // SCE_MESH.md section 10.7: the machine is told the request's id, and may answer
+                // it on this route as on any other binding.
+                if let Some(invoke) = request_invoke(&envelope) {
+                    self.inbound.hold_open(peer, envelope.id.into(), invoke);
+                }
                 effects.extend(deliver(&envelope, Some(peer)));
             }
         }
@@ -2898,10 +2909,7 @@ fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Option<Effect> {
             send_id: envelope.subject.map(|subject| subject.to_string()),
             // §mesh-10.7: `_event.invokeid` of an inbound request is its
             // wire invokeid, as RFC 4122 text.
-            invoke_id: (envelope.pattern == PatternKind::RpcRequest)
-                .then_some(envelope.invoke_id)
-                .flatten()
-                .map(|id| rpc::uuid_text(id.into())),
+            invoke_id: request_invoke(envelope).map(|id| rpc::uuid_text(&id)),
         },
         Err(codec) => Effect::Raise {
             peer: peer.map(str::to_string),
@@ -5523,6 +5531,108 @@ mod tests {
             events(&laptop.receive("people", released[0].clone(), 0).unwrap()),
             ["edit"]
         );
+    }
+
+    /// Copy `n` of the list, whose `service.response.force` is a reply to its group, with room
+    /// in its layer for `room` changes not yet stable, checkpointing.
+    fn answering_copy(n: u8, room: usize) -> Router {
+        let mut router = Router::new(machine_of(n), 8, 50).unwrap();
+        router.add_peer(
+            "people",
+            PeerConfig {
+                reply_events: &["service.response.force"],
+                ..PEOPLE
+            },
+        );
+        router
+            .start_causal("people", Start::NewIncarnation(Replica([n; 16])), room, 100)
+            .expect("a causal peer starts");
+        router.enable_checkpoints();
+        router
+    }
+
+    /// The change `router` makes for the group under the envelope id `[id; 16]`, written as the
+    /// request whose wire invokeid is [`WIRE`]: its tag is its author's, as a repair sends it.
+    fn asked_of_the_group(router: &mut Router, id: u8) -> Vec<u8> {
+        let ask = request("#people", "service.request.force", "");
+        let dot = accepted(router.send(&ask, [id; 16], 0));
+        let released = sent(router.committed("people", dot, 0));
+        let mut envelope = Envelope::decode(&mut SceCursor::new(&released[0])).unwrap();
+        envelope.pattern = PatternKind::RpcRequest;
+        envelope.invoke_id = Some((&WIRE).into());
+        envelope.encode_to_vec()
+    }
+
+    /// The reply to the group that names the request [`WIRE`].
+    fn answer_to_the_group() -> HostSendRequest {
+        HostSendRequest {
+            invoke_id: WIRE_TEXT.to_string(),
+            ..request("#people", "service.response.force", r#"{"force":12}"#)
+        }
+    }
+
+    /// SCE_MESH.md section 10.7 on a causal route: a request the route delivers tells the machine
+    /// its id and is open to one answer, in a process that restored the machine as in the one that
+    /// took it, and the reply is a change of the route that carries the id. Before the request, and
+    /// after its answer, a reply naming it is refused. A route that repairs what a copy lacks tells
+    /// of nothing lost on that restore. Red if `receive_causal` does not hold the request open: the
+    /// reply is refused as naming a request nobody sent; or if `send` does not close it: the second
+    /// reply is accepted.
+    #[test]
+    fn a_request_over_a_causal_route_is_answered_once_across_a_restore() {
+        let mut phone = copy(1);
+        let mut laptop = answering_copy(2, 64);
+        let early = laptop.send(&answer_to_the_group(), [4; 16], 0).unwrap();
+        assert!(refused_reply(&early, "people"), "{early:?}");
+
+        let asked = asked_of_the_group(&mut phone, 9);
+        let delivered = laptop.receive("people", asked, 0).unwrap();
+        assert!(
+            matches!(
+                delivered.as_slice(),
+                [Effect::Deliver { event, invoke_id: Some(invoke), .. }]
+                    if event == "service.request.force" && invoke == WIRE_TEXT
+            ),
+            "{delivered:?}"
+        );
+
+        let state = laptop.seal(1, CLOCKS).unwrap();
+        let mut restored = answering_copy(2, 64);
+        assert_eq!(
+            restored.restore(&state, &[], 1, false, CLOCKS),
+            Ok(Vec::new()),
+            "the route repairs what this copy lacks: no restored row"
+        );
+        let dot = accepted(restored.send(&answer_to_the_group(), [5; 16], 1));
+        let released = sent(restored.committed("people", dot, 1));
+        let reply = Envelope::decode(&mut SceCursor::new(&released[0])).unwrap();
+        assert_eq!(reply.pattern, PatternKind::RpcReply);
+        assert_eq!(reply.invoke_id.map(<[u8; 16]>::from), Some(WIRE));
+
+        let again = restored.send(&answer_to_the_group(), [6; 16], 2).unwrap();
+        assert!(refused_reply(&again, "people"), "{again:?}");
+    }
+
+    /// A reply the causal layer has no room for leaves to no copy, so its request is not answered
+    /// and the machine may answer it again: the second try is told the same refusal of the layer.
+    /// Red if `send` closes the request whatever the verdict: the second try is then refused as
+    /// naming a request already answered.
+    #[test]
+    fn a_reply_a_causal_route_has_no_room_for_leaves_its_request_open() {
+        let mut phone = copy(1);
+        let mut laptop = answering_copy(2, 1);
+        laptop
+            .receive("people", asked_of_the_group(&mut phone, 9), 0)
+            .unwrap();
+        for id in [5, 6] {
+            assert_eq!(
+                laptop.send(&answer_to_the_group(), [id; 16], 1),
+                Ok(alloc::vec![Effect::Refused {
+                    peer: "people".to_string(),
+                    refusal: Refusal::NoRoomForHistory,
+                }])
+            );
+        }
     }
 
     /// A causal peer the host has not started is the host's error, and so is
