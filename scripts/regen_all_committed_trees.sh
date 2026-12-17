@@ -257,31 +257,24 @@ step_python_integration() {
 # no step: round_trip/generate.sh writes them before the round-trip tests run,
 # and they are not committed (ADR 0097, the amendment of 2026-12-17).
 
-# ── mesh-*: the Mesh trees, one step for each ──────────────────────────
+# ── mesh-cpp: the C++ Mesh envelope ────────────────────────────────────
 #
-# The Mesh trees are generated from the standard library's stdlib/mesh by
-# their own scripts, and this script did not know about them — so a change
-# to what a source-hash covers left all three stale with nothing here to
-# restore them, and the C++ one sits outside `backends/`, where
-# `regen-reproduces` does not even look. Named here so "regenerate
-# everything" includes them (measured 2026-09-28: the source-hash fix that
-# stopped folding the whole library into them regenerated every other tree
-# and not these).
+# The C++ runtime's Mesh machines are generated from the standard library's
+# stdlib/mesh by a script of their own, and sit outside `backends/`. Named here
+# so "regenerate everything" includes them (measured 2026-09-28: the source-hash
+# fix that stopped folding the whole library into the Mesh trees regenerated
+# every other tree and not these).
 step_mesh_cpp() {
     stage "Mesh C++ envelope tree"
     sce/src/mesh/generate_envelope.sh
-}
-
-step_mesh_kotlin() {
-    stage "Mesh Kotlin tree"
-    backends/kotlin/mesh/generate.sh
 }
 
 # The Swift Mesh packages' trees (tools/codegen/trees/mesh-swift.toml,
 # mesh-swift-wss.toml) have no step: scripts/materialize.sh writes them before the
 # packages are built, and they are not committed (ADR 0097, the amendment of
 # 2026-12-17 on the Mesh libraries). Nor has the Rust Mesh crate's (mesh-rust.toml),
-# which the crate's build script writes into OUT_DIR (the same amendment).
+# which the crate's build script writes into OUT_DIR, nor the Kotlin Mesh module's
+# (mesh-kotlin.toml), which the module's build writes (the same amendment).
 
 # ── specs: the specs crate's request machines ──────────────────────────
 #

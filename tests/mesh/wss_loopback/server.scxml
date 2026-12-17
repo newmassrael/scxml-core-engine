@@ -6,10 +6,9 @@
   the same data — a reply (§mesh-8.1), so the core sends it as the RpcReply
   of the request being handled (§mesh-10.7).
 
-  Its peer table (backends/rust/mesh/examples/generated/server_mesh_peers.rs)
-  is generated from deploy.yaml beside it by backends/rust/mesh/generate.sh,
-  and the Rust example backends/rust/mesh/examples/wss_peer.rs builds its
-  router from it.
+  Its peer table is generated from deploy.yaml beside it by the build script of
+  the Rust Mesh crate (the tree mesh-rust of tools/codegen/trees), and the Rust
+  example backends/rust/mesh/examples/wss_peer.rs builds its router from it.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
        name="server" initial="serving" datamodel="ecmascript">

@@ -28,6 +28,10 @@
               "gradle/sce-generated-trees.gradle.kts",
               "gradle/sce-codegen.gradle.kts",
               "tools/codegen/trees/kotlin-*.toml",
+              # The Mesh core's tree, and the deployment its loopback peer
+              # table is generated from.
+              "tools/codegen/trees/mesh-kotlin.toml",
+              "tests/mesh/wss_loopback/**",
               "resources/**", "integration_resources/**",
               "tests/integration/**", "stdlib/**",
               "sce-build/tests/fixtures/static_datamodel/**",

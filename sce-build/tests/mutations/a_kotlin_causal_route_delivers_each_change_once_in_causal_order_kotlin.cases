@@ -6,7 +6,7 @@
 # `scripts/mutate sce-build/tests/mutations/a_kotlin_causal_route_delivers_each_change_once_in_causal_order_kotlin.cases`.
 #
 # The rule is written once, as the standard Mesh algorithms, and the Kotlin
-# core applies the tree backends/kotlin/mesh/generate.sh writes from them: the
+# core applies the tree `mesh-kotlin`, which its build writes from them: the
 # first cases take one branch of the rule away in the documents, as the Rust
 # casefile does, and hold the Kotlin core's tests to noticing. The rest take
 # away one decision the Kotlin core makes around the rule: the write-ahead
@@ -15,9 +15,9 @@
 # on its period, and the host's half that queues verdicts and performs the
 # announcement. Each mutant still compiles.
 #
-# The rule reaches the core only through the committed tree its regeneration
-# writes, so the tree is a declared target and the regeneration is what carries
-# a mutated document into it.
+# The rule reaches the core only through that tree, which a round writes once and
+# then holds its build off (docs/adr/0097), so the tree is a declared target and
+# the regeneration is what carries a mutated document into it.
 #
 # Anchors are literal slices of the sources; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -27,14 +27,14 @@ mutation_targets stdlib/mesh/causal_admit.scxml
 mutation_targets stdlib/mesh/causal_raise.scxml
 mutation_targets stdlib/mesh/causal_lacks.scxml
 mutation_targets stdlib/mesh/causal_cut.scxml
-mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalAdmit.kt
-mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalRaise.kt
-mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalLacks.kt
-mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalCut.kt
+mutation_targets mesh-kotlin:backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalAdmit.kt
+mutation_targets mesh-kotlin:backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalRaise.kt
+mutation_targets mesh-kotlin:backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalLacks.kt
+mutation_targets mesh-kotlin:backends/kotlin/mesh/src/commonMain/kotlin/generated/CausalCut.kt
 mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/com/sce/mesh/Causal.kt
 mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/com/sce/mesh/Router.kt
 mutation_targets backends/kotlin/mesh/src/commonMain/kotlin/com/sce/mesh/Endpoint.kt
-mutation_regen backends/kotlin/mesh/generate.sh
+mutation_regen scripts/materialize.sh mesh-kotlin
 mutation_oracles backends/kotlin/mesh/src/commonTest/kotlin/com/sce/mesh/CausalLayerTest.kt backends/kotlin/mesh/src/commonTest/kotlin/com/sce/mesh/CausalRouteTest.kt backends/kotlin/mesh/src/commonTest/kotlin/com/sce/mesh/EndpointTest.kt
 
 # ── causal_admit: drop, deliver, hold ──────────────────────────────

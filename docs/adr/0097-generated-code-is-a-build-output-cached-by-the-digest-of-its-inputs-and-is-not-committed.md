@@ -1260,6 +1260,12 @@ goldens: `mesh-swift-wss` 204 s, `mesh-swift` 194 s, `mesh-rust` 133 s, `mesh-ko
   crates the Mesh crate depends on are published (item 17). An edited standard document reaches the crate by its build,
   so the two mutation casefiles of the causal rules declare no regeneration, and `regen-mesh-https-corpora`, which
   compiles the crate, reads what the generator compiles in.
+- **Kotlin: the module's build, with the script of the test modules.** `backends/kotlin/mesh` names the tree
+  `mesh-kotlin` and applies `gradle/sce-generated-trees.gradle.kts`, which writes it into the module's sources before
+  each task that reads them. The script held its writes for every module of a run given `-Psce.generated.overlay`; it
+  now holds them only for a module the overlay carries a part for, since a library has no part in one. It also holds
+  them for a module that carries `generated-provenance.json`: that is a release's module, which compiles the trees it
+  came with and needs no generator (section 7).
 - **What holds it.** `a_tree_that_is_not_committed_is_in_no_commit` reads every manifest that says `committed = false`:
   no file the generator wrote is tracked under its roots, and git ignores what each of its generations and index rules
   writes. It names no tree, so each tree that leaves the repository next is held by it. The drift tests read the trees

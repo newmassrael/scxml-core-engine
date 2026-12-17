@@ -1897,10 +1897,11 @@ fn every_tree_the_swift_build_writes_is_a_build_output_of_its_targets() {
 /// The Kotlin modules whose build writes the trees they compile, each naming
 /// them in its build file (`extra["sceTrees"]`, which
 /// `gradle/sce-generated-trees.gradle.kts` reads).
-const KOTLIN_TREE_MODULES: [&str; 3] = [
+const KOTLIN_TREE_MODULES: [&str; 4] = [
     "backends/kotlin/w3c",
     "backends/kotlin/tests",
     "backends/kotlin/method-size",
+    "backends/kotlin/mesh",
 ];
 
 /// The trees a Kotlin module's build writes: the names of the

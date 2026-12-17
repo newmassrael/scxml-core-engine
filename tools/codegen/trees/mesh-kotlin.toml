@@ -5,6 +5,11 @@
 # document (`sce:std/mesh`) generated for Kotlin, and the loopback client's
 # peer table the cross-language loopback test builds its router from,
 # generated over the fixture directory (SCE_MESH.md §mesh-19).
+#
+# Not committed: the module's build writes it into the module's sources before it
+# compiles (gradle/sce-generated-trees.gradle.kts), and a release carries it
+# (tools/codegen/release.toml; docs/adr/0097, the amendment of 2026-12-17 on the
+# Mesh libraries).
 
 [tree]
 name = "mesh-kotlin"
@@ -12,6 +17,7 @@ roots = [
     "backends/kotlin/mesh/src/commonMain/kotlin/generated",
     "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated",
 ]
+committed = false
 
 [[generation]]
 each = { files = "stdlib/mesh/*.scxml", as = "document" }

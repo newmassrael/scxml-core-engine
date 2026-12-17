@@ -25,12 +25,19 @@
 // generated file under the tree's roots that its actions no longer write, and
 // leaves every file written by hand beside them.
 //
-// The tasks write nothing in two runs:
+// A library's module does the same, with one difference: a release carries its
+// trees (tools/codegen/release.toml), beside the `generated-provenance.json` at
+// the module's root that says what they were made from, so a module holding that
+// file compiles the trees it came with and needs no generator.
 //
-//   - a run given `-Psce.generated.overlay` compiles the machines the caller
-//     generated for another script-engine language and excludes the in-place
-//     ones (gradle/sce-kotlin-suite.gradle.kts), so writing them would be work
-//     whose output nothing reads;
+// The tasks write nothing in two runs, and in a released module:
+//
+//   - a run given `-Psce.generated.overlay` compiles, in a module the overlay
+//     carries a part for, the machines the caller generated for another
+//     script-engine language and excludes the in-place ones
+//     (gradle/sce-kotlin-suite.gradle.kts), so writing them would be work whose
+//     output nothing reads. A module the overlay carries nothing for compiles
+//     its own trees, and writes them;
 //   - a run given `-Psce.trees.materialize=false` compiles the trees as they
 //     stand in the module. A mutation round passes it on every invocation after
 //     its first (`scripts/mutate`, the Gradle runner), so that a case which
@@ -53,9 +60,13 @@ val sceTreeNames: List<String> = (extra["sceTrees"] as List<*>).map { it as Stri
 val sceTreeCheckout: String = rootProject.projectDir.absolutePath
 val sceTreeCodegen: String =
     sceCodegenAbsoluteOrNull ?: File(sceTreeCheckout, sceCodegenBuiltRelative).absolutePath
+val sceTreesOverlaid: Boolean = providers.gradleProperty("sce.generated.overlay").orNull
+    ?.let { overlay -> File(overlay, projectDir.relativeTo(rootProject.projectDir).path).isDirectory }
+    ?: false
 val sceTreesHeld: Boolean =
-    providers.gradleProperty("sce.generated.overlay").isPresent ||
-        providers.gradleProperty("sce.trees.materialize").orNull == "false"
+    sceTreesOverlaid ||
+        providers.gradleProperty("sce.trees.materialize").orNull == "false" ||
+        File(projectDir, "generated-provenance.json").isFile
 
 val materializeSceTrees = tasks.register("materializeSceTrees") {
     group = "code generation"
@@ -69,7 +80,7 @@ for (tree in sceTreeNames) {
         group = "code generation"
         description = "Write the tree $tree into this checkout from its actions (ADR 0097)"
         enabled = !sceTreesHeld
-        dependsOn(":verifySceCodegen")
+        if (!sceTreesHeld) dependsOn(":verifySceCodegen")
         workingDir = File(sceTreeCheckout)
         commandLine(
             sceTreeCodegen, "--workspace-root", sceTreeCheckout,
@@ -89,6 +100,13 @@ for (tree in sceTreeNames) {
     materializeSceTrees.configure { dependsOn(materializeTree) }
 }
 
-tasks.matching { it.name == "compileKotlin" || it.name == "compileTestKotlin" }.configureEach {
+// Every task that reads the module's Kotlin sources: the compile of each target
+// and source set (`compileKotlin`, `compileTestKotlin`, and a multiplatform
+// module's `compileKotlinJvm` and `compileCommonMainKotlinMetadata`), and the
+// archives of them (`sourcesJar`, `jvmSourcesJar`).
+tasks.matching {
+    (it.name.startsWith("compile") && "Kotlin" in it.name) ||
+        it.name.endsWith("sourcesJar", ignoreCase = true)
+}.configureEach {
     dependsOn(materializeSceTrees)
 }

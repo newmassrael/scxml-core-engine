@@ -1,15 +1,14 @@
 # SCE_MESH.md §mesh-18 / §mesh-19: a client on a phone and a server in the
 # cloud, joined by the WebSocket binding and carried by the host Mesh cores.
 #
-# Its own directory, because a committed tree's source-hash covers every
+# Its own directory, because a generated file's source-hash covers every
 # document under the input root it was generated from: this fixture's tables
-# go stale when this directory changes and no other.
+# move when this directory changes and no other.
 #
-# Generated from this file, and held to it by sce-build/tests/b9_drift_detection.rs:
-#   backends/rust/mesh/examples/generated/server_mesh_peers.rs
-#       (backends/rust/mesh/generate.sh, --lang rust)
-#   backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/client/ClientMeshPeers.kt
-#       (backends/kotlin/mesh/generate.sh, --lang kotlin)
+# Generated from this file, by the builds that compile them, and held to it by
+# sce-build/tests/b9_drift_detection.rs: the server's table for Rust (the tree
+# mesh-rust of tools/codegen/trees), the client's for Kotlin (mesh-kotlin) and
+# for Swift (mesh-swift-wss).
 # The loopback test dials an ephemeral port, so it replaces the client's `url`
 # with the port the server reports; everything else it reads from the table.
 version: "1.0"

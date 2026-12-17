@@ -5,10 +5,10 @@
   a value through `<invoke type="sce:mesh-rpc">` and waits for the invoke to
   complete (§mesh-9.5).
 
-  Its peer table (backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/
-  client/ClientMeshPeers.kt) is generated from deploy.yaml beside it by
-  backends/kotlin/mesh/generate.sh, and the Kotlin CrossLanguageLoopbackTest
-  builds its router from it.
+  Its peer tables are generated from deploy.yaml beside it when the modules
+  that use them are built (the trees mesh-kotlin and mesh-swift-wss of
+  tools/codegen/trees), and the Kotlin CrossLanguageLoopbackTest and the
+  Swift LoopbackTests build their routers from them.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
        name="client" initial="asking" datamodel="ecmascript">

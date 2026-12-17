@@ -2509,9 +2509,9 @@ struct GenerateArgs {
     deploy: Option<String>,
     /// Emit only the mesh transport — skip the state-machine backend code
     /// generation entirely. Requires `--deploy`. For a deployment's peer
-    /// table committed on its own, whose machine is generated nowhere
-    /// beside it (`backends/rust/mesh/generate.sh`,
-    /// `backends/kotlin/mesh/generate.sh`).
+    /// table generated on its own, whose machine is generated nowhere
+    /// beside it (the trees `mesh-rust`, `mesh-kotlin` and
+    /// `mesh-swift-wss` of `tools/codegen/trees`).
     ///
     /// A build that generates the machine too runs one `generate` with
     /// the deploy, which writes the machine and its transport, and
@@ -10440,7 +10440,7 @@ fn cmd_generate(
         None
     };
 
-    // `--transport-only` (a peer table committed on its own): skip the
+    // `--transport-only` (a peer table generated on its own): skip the
     // state-machine backend emit + its side-product files (sourcemap,
     // static-invoke copy, hybrid stubs). The transport-only branch still
     // threads `out_path` and the report through to the mesh emit block

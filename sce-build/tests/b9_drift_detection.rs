@@ -970,30 +970,24 @@ fn verify_passes_on_real_committed_mesh_envelope_cpp_tree() {
 /// The two peer tables the WebSocket loopback builds its routers from
 /// (SCE_MESH.md §mesh-19) are generated from `tests/mesh/wss_loopback/`,
 /// documents AND `deploy.yaml`: a table is a function of the deployment as
-/// much as of the document, so the recompute is handed the deploy file too,
-/// and an edit to either one without a regeneration is a red here.
+/// much as of the document, so the recompute is handed the deploy file too.
 #[test]
-fn verify_passes_on_real_committed_mesh_peer_tables() {
+fn verify_passes_on_the_materialized_mesh_peer_tables() {
     let workspace = workspace_root();
     let input_root = workspace.join("tests/mesh/wss_loopback");
     let deploy = input_root.join("deploy.yaml");
-    for (target, script) in [
+    for (tree, place) in [
+        ("mesh-rust", "backends/rust/mesh/examples/generated"),
         (
-            materialized("mesh-rust", "backends/rust/mesh/examples/generated"),
-            "scripts/materialize.sh mesh-rust",
+            "mesh-kotlin",
+            "backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/client",
         ),
         (
-            workspace.join("backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/client"),
-            "backends/kotlin/mesh/generate.sh",
-        ),
-        (
-            materialized(
-                "mesh-swift-wss",
-                "backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated",
-            ),
-            "scripts/materialize.sh mesh-swift-wss",
+            "mesh-swift-wss",
+            "backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated",
         ),
     ] {
+        let target = materialized(tree, place);
         let result = Command::new(env_bin())
             .arg("verify")
             .arg(&target)
@@ -1006,11 +1000,8 @@ fn verify_passes_on_real_committed_mesh_peer_tables() {
         assert_eq!(
             result.status.code(),
             Some(0),
-            "verify must pass on {}. A failure here means \
-             tests/mesh/wss_loopback/ or a mesh_router template changed \
-             without a regeneration. Run `{script}` and commit the result. \
-             stderr:\n{}",
-            target.display(),
+            "verify must pass on {place} as the tree {tree}'s actions write \
+             it. stderr:\n{}",
             String::from_utf8_lossy(&result.stderr),
         );
     }
@@ -1104,24 +1095,16 @@ fn verify_passes_on_real_committed_runtime_engine_trees() {
 }
 
 #[test]
-fn verify_passes_on_real_committed_mesh_kotlin_tree() {
-    let workspace = workspace_root();
-    let target = workspace
-        .join("backends")
-        .join("kotlin")
-        .join("mesh")
-        .join("src")
-        .join("commonMain")
-        .join("kotlin")
-        .join("generated");
-    let input_root = workspace.join("stdlib").join("mesh");
+fn verify_passes_on_the_materialized_mesh_kotlin_tree() {
+    let target = materialized(
+        "mesh-kotlin",
+        "backends/kotlin/mesh/src/commonMain/kotlin/generated",
+    );
+    let input_root = workspace_root().join("stdlib").join("mesh");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Kotlin Mesh tree. A failure here \
-         means a stdlib/mesh/*.scxml or a Kotlin forge template changed \
-         without refreshing backends/kotlin/mesh/src/commonMain/kotlin/generated/. \
-         Run `backends/kotlin/mesh/generate.sh` and commit the result. \
+        "verify must pass on the Kotlin Mesh tree as its actions write it. \
          stderr:\n{stderr}"
     );
 }

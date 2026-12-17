@@ -274,6 +274,10 @@ backends/swift/tests/Generated/
 # release carries (docs/adr/0097, the amendment of 2026-12-17 on the Mesh libraries).
 backends/swift/mesh/Sources/SceMesh/Generated/
 backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated/
+# The Kotlin Mesh module's tree (mesh-kotlin.toml), which the module's own build writes into its
+# sources before it compiles them.
+backends/kotlin/mesh/src/commonMain/kotlin/generated/
+backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/
 # The Rust Mesh crate compiles its tree (tools/codegen/trees/mesh-rust.toml) from OUT_DIR, where its
 # build script writes it. These are where the tree's manifest places it: a copy
 # `scripts/materialize.sh mesh-rust` writes into the checkout to be read, compiled by nothing.

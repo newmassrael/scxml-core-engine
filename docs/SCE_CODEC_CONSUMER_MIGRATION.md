@@ -8518,6 +8518,11 @@ a release, or of a release commit, changes nothing.
   keep their paths (`sce_rust_mesh::generated::envelope::Envelope`). A tool that read
   `backends/rust/mesh/src/generated` from a checkout runs `scripts/materialize.sh mesh-rust` first;
   `backends/rust/mesh/generate.sh` is gone.
+- **Kotlin.** `backends/kotlin/mesh/src/commonMain/kotlin/generated` is ignored by git, and the module's own build
+  writes it before it compiles (the task `materializeSceTrees`), with the `sce-codegen` of the checkout: the build
+  compiles it where cargo is on PATH, and fails naming the command that builds it where neither is there. A module
+  that holds a release's `generated-provenance.json` compiles the files it came with and asks for no generator.
+  `backends/kotlin/mesh/generate.sh` is gone; `scripts/materialize.sh mesh-kotlin` writes the tree by hand.
 - **Swift.** `backends/swift/mesh/Sources/SceMesh/Generated` and
   `backends/swift/mesh-wss/Tests/SceMeshWssTests/Generated` are ignored by git. In a checkout of a commit, write the
   core's before the package is built: `sce-codegen materialize mesh-swift --into <checkout> --replace`, or

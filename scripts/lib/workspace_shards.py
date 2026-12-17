@@ -180,7 +180,6 @@ REGEN_SECONDS: dict[str, float] = {
     "python-w3c": 4,
     "python-integration": 36,
     "mesh-cpp": 72,
-    "mesh-kotlin": 81,
     "specs": 73,
     "forge-goldens": 374,
     "embed-manifest": 122,
