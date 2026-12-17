@@ -32,6 +32,13 @@
 //! answered with that reply, and a duplicate of one still being handled is
 //! dropped. The cache lives and dies with the window: an id the window lets go
 //! takes its reply with it.
+//!
+//! What a reply answers is held to its sender (SCE_MESH.md section 10.7): a
+//! request is open to an answer only on the link it came in on and only until
+//! it is answered, on a binding that keeps no window as on one that does. A
+//! binding without a window keeps no answer, since no duplicate of the request
+//! reaches it, and lets an open request go when it is answered, or when its
+//! sender has more open than a window holds ids.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -327,8 +334,13 @@ struct Sender {
     pending_next: BoundedList<OrderingSlotPayload, 256, Heap>,
     held: BTreeMap<u64, Received>,
     /// The reply cache: each request of this sender's window that carries a
-    /// wire `invoke_id`, by the request's envelope id (§mesh-10.5).
+    /// wire `invoke_id`, by the request's envelope id (§mesh-10.5). On a
+    /// binding that keeps no window, each such request still open to its
+    /// answer (SCE_MESH.md section 10.7).
     replies: BTreeMap<[u8; 16], Cached>,
+    /// Whether the binding this sender's envelopes arrive on keeps a
+    /// duplicate window, which then bounds `replies` and keeps each answer.
+    windowed: bool,
     /// Whether this sender's stream has durable receipt (SCE_MESH.md section
     /// 10.11): a gap in it is an envelope its sender still holds and will send
     /// again, so it never times out.
@@ -366,6 +378,7 @@ impl Sender {
             pending_next: BoundedList::new(),
             held: BTreeMap::new(),
             replies: BTreeMap::new(),
+            windowed: false,
             durable: false,
             records: None,
         }
@@ -493,6 +506,7 @@ impl Inbound {
         if durable_from.is_some() {
             sender.durable = true;
         }
+        sender.windowed = delivery.dedup;
 
         if delivery.dedup {
             if dedup_holds(sender.window.as_slice(), id) {
@@ -543,6 +557,25 @@ impl Inbound {
                 }
                 kept
             });
+        } else if let Some(invoke) = request {
+            // SCE_MESH.md section 10.7: a binding that keeps no window still
+            // holds the request open to its answer, and no more of them than a
+            // window holds ids: the earliest goes first, an envelope id being a
+            // UUID v7, which orders by the time it was drawn.
+            sender.replies.insert(
+                raw_id,
+                Cached {
+                    invoke,
+                    kept: Kept::Handling,
+                },
+            );
+            self.answering
+                .insert(invoke, (source.clone(), Entry::Window(raw_id)));
+            while sender.replies.len() > self.dedup_window as usize {
+                if let Some((_, cached)) = sender.replies.pop_first() {
+                    self.answering.remove(&cached.invoke);
+                }
+            }
         }
 
         let Some(seq) = sequence.filter(|_| ordered) else {
@@ -692,44 +725,80 @@ impl Inbound {
         })
     }
 
-    /// The machine answered the request whose wire `invoke_id` is `invoke`
-    /// with `reply`, the bytes of the reply envelope as they leave: keep it in
-    /// that request's window entry, so a duplicate of the request is answered
-    /// with it (§mesh-10.5). Only the first reply is kept; a request no entry
-    /// holds (its sender's binding suppresses no duplicates, or the window let
-    /// it go) keeps nothing. `held` when the router holds what it produces
-    /// until a checkpoint that holds it is durable (SCE_MESH.md section
-    /// 10.11): the reply has not left, so a duplicate is still dropped.
-    pub(crate) fn answered(&mut self, invoke: &[u8; 16], reply: &[u8], held: bool) {
-        let Some((source, entry)) = self.answering.get(invoke) else {
-            return;
+    /// Whether `invoke` is the wire `invoke_id` of a request that `link`
+    /// sent this machine and that no reply has answered yet (SCE_MESH.md
+    /// section 10.7): the one request a reply sent to `link` naming it may
+    /// answer. A request another link sent, one already answered, and one no
+    /// entry holds any longer are none.
+    pub(crate) fn awaits_answer(&self, link: &str, invoke: &[u8; 16]) -> bool {
+        let Some((source, entry)) = self
+            .answering
+            .get(invoke)
+            .filter(|(source, _)| source == link)
+        else {
+            return false;
         };
-        let Some(sender) = self.senders.get_mut(source) else {
-            return;
+        let Some(sender) = self.senders.get(source) else {
+            return false;
         };
         let kept = match entry {
-            Entry::Window(request) => sender
-                .replies
-                .get_mut(request)
-                .map(|cached| &mut cached.kept),
+            Entry::Window(request) => sender.replies.get(request).map(|cached| &cached.kept),
             Entry::Record(number) => sender
                 .records
-                .as_mut()
-                .and_then(|records| records.kept.get_mut(number))
-                .map(|record| &mut record.kept),
+                .as_ref()
+                .and_then(|records| records.kept.get(number))
+                .map(|record| &record.kept),
         };
-        let Some(kept) = kept else {
+        kept == Some(&Kept::Handling)
+    }
+
+    /// The machine answered the request whose wire `invoke_id` is `invoke`,
+    /// which `link` sent it, with `reply`, the bytes of the reply envelope as
+    /// they leave: keep it in that request's window entry, so a duplicate of
+    /// the request is answered with it (§mesh-10.5). Only a request
+    /// [`Self::awaits_answer`] names is answered, so a reply sent to another
+    /// link, or a second reply, takes nothing of the request's entry. On a
+    /// binding that keeps no window the request is no longer open, and nothing
+    /// is kept. `held` when the router holds what it produces until a
+    /// checkpoint that holds it is durable (SCE_MESH.md section 10.11): the
+    /// reply has not left, so a duplicate is still dropped.
+    pub(crate) fn answered(&mut self, link: &str, invoke: &[u8; 16], reply: &[u8], held: bool) {
+        if !self.awaits_answer(link, invoke) {
+            return;
+        }
+        let Some(entry) = self.answering.get(invoke).map(|(_, entry)| *entry) else {
             return;
         };
-        if *kept == Kept::Handling {
-            *kept = if held {
-                Kept::Held {
-                    reply: reply.to_vec(),
-                    sealed: None,
+        let Some(sender) = self.senders.get_mut(link) else {
+            return;
+        };
+        let kept = if held {
+            Kept::Held {
+                reply: reply.to_vec(),
+                sealed: None,
+            }
+        } else {
+            Kept::Sent(reply.to_vec())
+        };
+        match entry {
+            Entry::Window(request) if !sender.windowed => {
+                sender.replies.remove(&request);
+                self.answering.remove(invoke);
+            }
+            Entry::Window(request) => {
+                if let Some(cached) = sender.replies.get_mut(&request) {
+                    cached.kept = kept;
                 }
-            } else {
-                Kept::Sent(reply.to_vec())
-            };
+            }
+            Entry::Record(number) => {
+                if let Some(record) = sender
+                    .records
+                    .as_mut()
+                    .and_then(|records| records.kept.get_mut(&number))
+                {
+                    record.kept = kept;
+                }
+            }
         }
     }
 
@@ -843,6 +912,10 @@ impl Inbound {
             let mut sender = Sender::new();
             sender.next = state.next;
             sender.durable = state.durable;
+            // A sender's window holds the id of every request its cache keeps,
+            // so one whose checkpoint holds requests and no window is one whose
+            // binding keeps none, and what it holds are the requests still open.
+            sender.windowed = !state.window.is_empty();
             let skip = state
                 .window
                 .len()
@@ -880,7 +953,9 @@ impl Inbound {
                 );
             }
             for reply in &state.replies {
-                if !dedup_holds(sender.window.as_slice(), envelope_id(&reply.request)) {
+                if sender.windowed
+                    && !dedup_holds(sender.window.as_slice(), envelope_id(&reply.request))
+                {
                     continue;
                 }
                 // A reply the checkpoint holds is released by its restore.
@@ -1492,6 +1567,56 @@ mod tests {
                 lost_hi: 1,
             }]
         );
+    }
+
+    /// A request from `source` under the envelope id `[id; 16]`, which a reply
+    /// answers by the wire invokeid `[invoke; 16]`.
+    fn request_wire(source: &str, id: u8, invoke: u8) -> Vec<u8> {
+        Envelope {
+            id: (&[id; 16]).into(),
+            source: Bounded::try_from(source).expect("a source within its bound"),
+            event_type: Bounded::try_from("evt").expect("an event type within its bound"),
+            pattern: PatternKind::RpcRequest,
+            datacontenttype: PayloadCodec::None,
+            invoke_id: Some((&[invoke; 16]).into()),
+            ..Envelope::new()
+        }
+        .encode_to_vec()
+    }
+
+    /// SCE_MESH.md section 10.7: on a binding that keeps no window a request is
+    /// still open to its answer, from its own sender alone, across a
+    /// checkpoint, until it is answered; and a sender holds no more open than a
+    /// window holds ids, the earliest going first. Red if only a windowed
+    /// binding holds its requests (none is then open), or if the answer is
+    /// taken from any link (`b`'s closes `a`'s request).
+    #[test]
+    fn a_request_on_a_binding_without_a_window_is_open_to_its_senders_answer_alone() {
+        let mut inbound = core();
+        for (id, invoke) in [(1, 7), (2, 8), (3, 9)] {
+            inbound
+                .admit("a", request_wire("a", id, invoke), PLAIN, 0)
+                .unwrap();
+        }
+        assert!(!inbound.awaits_answer("a", &[7; 16]), "the earliest went");
+        assert!(inbound.awaits_answer("a", &[8; 16]));
+        assert!(!inbound.awaits_answer("b", &[9; 16]));
+
+        let clocks = Clocks {
+            monotonic_ms: 0,
+            wall_ms: 1_000,
+        };
+        let mut restored = core();
+        assert_eq!(restored.restore(&inbound.states(clocks), clocks), Ok(()));
+        assert!(restored.awaits_answer("a", &[9; 16]));
+        restored.answered("b", &[9; 16], b"reply", false);
+        assert!(
+            restored.awaits_answer("a", &[9; 16]),
+            "b answers nothing of a's"
+        );
+        restored.answered("a", &[9; 16], b"reply", false);
+        assert!(!restored.awaits_answer("a", &[9; 16]), "answered once");
+        assert!(restored.awaits_answer("a", &[8; 16]));
     }
 
     #[test]

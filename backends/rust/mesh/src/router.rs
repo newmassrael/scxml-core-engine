@@ -1415,13 +1415,32 @@ impl Router {
         // goes out as `RpcReply`, carrying the invokeid of the request the
         // document was handling when it sent it — the one field that makes
         // the round trip. A reply sent with no request current carries none,
-        // and the requester delivers it as the event it names.
+        // and the requester delivers it as the event it names. One that names
+        // a request answers it only when the peer it goes to sent it and no
+        // reply has answered it yet: any other id is refused before anything
+        // is written, so a reply to one peer never answers another's request.
         let reply = peer
             .config
             .reply_events
             .contains(&request.event_name.as_str());
-        let answering = if reply {
-            rpc::parse_uuid_text(&request.invoke_id)
+        let answering = if reply && !request.invoke_id.is_empty() {
+            match rpc::parse_uuid_text(&request.invoke_id)
+                .filter(|invoke| self.inbound.awaits_answer(bound_name, invoke))
+            {
+                Some(invoke) => Some(invoke),
+                None => {
+                    return Ok(alloc::vec![Effect::Raise {
+                        peer: Some(bound_name.to_string()),
+                        signal: Signal::SendFailed {
+                            transport_error: Some(alloc::format!(
+                                "the reply names the request '{}', which is none '{bound_name}' \
+                                 sent this machine that is still unanswered",
+                                request.invoke_id
+                            )),
+                        },
+                    }]);
+                }
+            }
         } else {
             None
         };
@@ -1490,11 +1509,11 @@ impl Router {
                 }])
             }
         };
-        // §mesh-10.5: the request's window entry keeps its first reply, which
+        // §mesh-10.5: the request's window entry keeps its reply, which
         // answers a duplicate of the request.
         if let Some(invoke) = answering {
             self.inbound
-                .answered(&invoke, &bytes, self.persist.is_some());
+                .answered(bound_name, &invoke, &bytes, self.persist.is_some());
         }
         Ok(hand_over(
             self.persist.as_mut(),
@@ -3712,8 +3731,8 @@ mod tests {
 
     /// A duplicate of a request still being handled is dropped, and the reply
     /// goes once, when it is made. The first reply is the one kept: a second
-    /// reply to the same request leaves, and a later duplicate still gets the
-    /// first.
+    /// reply to the same request is refused as `error.communication`, since
+    /// the request is answered, and a later duplicate still gets the first.
     #[test]
     fn a_duplicate_of_a_request_still_handled_is_dropped() {
         let mut ecu = requester(None);
@@ -3724,16 +3743,81 @@ mod tests {
         assert!(early.is_empty(), "{early:?}");
 
         let first = sent_to_ecu(hmi.send(&answer("service.response.force", WIRE_TEXT), [5; 16], 6));
-        let second = sent_to_ecu(hmi.send(
-            &HostSendRequest {
-                event_data: r#"{"force":99}"#.to_string(),
-                ..answer("service.response.force", WIRE_TEXT)
-            },
-            [6; 16],
-            7,
-        ));
-        assert_ne!(first, second);
+        let second = hmi
+            .send(
+                &HostSendRequest {
+                    event_data: r#"{"force":99}"#.to_string(),
+                    ..answer("service.response.force", WIRE_TEXT)
+                },
+                [6; 16],
+                7,
+            )
+            .unwrap();
+        assert!(refused_reply(&second, "ecu"), "{second:?}");
         assert_eq!(sent_to_ecu(hmi.receive("ecu", asked, 8)), first);
+    }
+
+    /// Whether `effects` are the one `error.communication` a reply naming a
+    /// request `peer` has not left unanswered raises, telling the wire
+    /// invokeid it named.
+    fn refused_reply(effects: &[Effect], peer: &str) -> bool {
+        matches!(
+            effects,
+            [Effect::Raise {
+                peer: Some(to),
+                signal: Signal::SendFailed {
+                    transport_error: Some(words),
+                },
+            }] if to == peer && words.contains(WIRE_TEXT)
+        )
+    }
+
+    /// SCE_MESH.md section 10.7: a reply naming a request no peer sent is
+    /// refused as `error.communication` before anything is written, so no
+    /// envelope claims to answer a request that does not exist. Red if the
+    /// router stamps the id it was given: the reply then leaves as `RpcReply`
+    /// carrying it.
+    #[test]
+    fn a_reply_naming_a_request_nobody_sent_is_refused() {
+        let effects = responder()
+            .send(&answer("service.response.force", WIRE_TEXT), [5; 16], 0)
+            .unwrap();
+        assert!(refused_reply(&effects, "ecu"), "{effects:?}");
+    }
+
+    /// SCE_MESH.md section 10.7 on a binding that keeps no duplicate window, its
+    /// transport suppressing duplicates itself: the request is still held open
+    /// to its answer, so its reply carries its id, and a second reply naming it
+    /// is refused. Red if only a windowed binding holds its requests: the first
+    /// reply is then refused as naming a request nobody sent.
+    #[test]
+    fn a_binding_without_a_window_holds_its_requests_open_to_their_answer() {
+        let mut ecu = requester(None);
+        let mut hmi = Router::new("hmi", 8, 50).unwrap();
+        hmi.add_peer(
+            "ecu",
+            PeerConfig {
+                buffer: None,
+                responders: Responders::Named(&["ecu"]),
+                reply_events: &["service.response.force"],
+                delivery: Delivery {
+                    dedup: false,
+                    ordered: false,
+                },
+                ..UNORDERED
+            },
+        );
+        hmi.receive("ecu", started(&mut ecu, None), 0).unwrap();
+
+        let bytes = sent_to_ecu(hmi.send(&answer("service.response.force", WIRE_TEXT), [5; 16], 1));
+        let reply = Envelope::decode(&mut SceCursor::new(&bytes)).unwrap();
+        assert_eq!(reply.pattern, PatternKind::RpcReply);
+        assert_eq!(reply.invoke_id.map(<[u8; 16]>::from), Some(WIRE));
+
+        let again = hmi
+            .send(&answer("service.response.force", WIRE_TEXT), [6; 16], 2)
+            .unwrap();
+        assert!(refused_reply(&again, "ecu"), "{again:?}");
     }
 
     /// The cache is bounded by the window: once the request's id leaves the
@@ -3858,6 +3942,48 @@ mod tests {
         assert_eq!(cloud.receive("alice", forged.clone(), 3), refused);
         assert_eq!(
             cloud.receive("bob", forged, 4).unwrap(),
+            alloc::vec![Effect::Transmit {
+                peer: "bob".to_string(),
+                bytes: reply.clone(),
+            }]
+        );
+    }
+
+    /// SCE_MESH.md section 10.7: a reply answers only a request the peer it goes to sent. While
+    /// bob's request is handled, a reply sent to alice naming it is refused as
+    /// `error.communication` and takes nothing of bob's entry: a repeat of bob's request is still
+    /// dropped rather than answered with what was meant for alice, and bob's own reply is the one a
+    /// later repeat gets. Red if the router answers by the id alone: alice is sent an `RpcReply`
+    /// carrying bob's request, and bob's repeat is answered with it.
+    #[test]
+    fn a_reply_to_one_peer_does_not_answer_anothers_request() {
+        let mut cloud = https_server();
+        let asked = force_request_by("bob");
+        assert_eq!(cloud.receive("bob", asked.clone(), 0).unwrap().len(), 1);
+        let reply_to = |peer: &str, data: &str| HostSendRequest {
+            invoke_id: WIRE_TEXT.to_string(),
+            ..request(&alloc::format!("#{peer}"), "service.response.force", data)
+        };
+
+        let to_alice = cloud
+            .send(&reply_to("alice", r#"{"force":1}"#), [5; 16], 1)
+            .unwrap();
+        assert!(refused_reply(&to_alice, "alice"), "{to_alice:?}");
+        let early = cloud.receive("bob", asked.clone(), 2).unwrap();
+        assert!(
+            early.is_empty(),
+            "bob's request is still handled: {early:?}"
+        );
+
+        let to_bob = cloud
+            .send(&reply_to("bob", r#"{"force":12}"#), [6; 16], 3)
+            .unwrap();
+        let [Effect::Transmit { peer, bytes: reply }] = to_bob.as_slice() else {
+            panic!("expected the reply to bob, got {to_bob:?}");
+        };
+        assert_eq!(peer, "bob");
+        assert_eq!(
+            cloud.receive("bob", asked, 4).unwrap(),
             alloc::vec![Effect::Transmit {
                 peer: "bob".to_string(),
                 bytes: reply.clone(),
@@ -5025,12 +5151,13 @@ mod tests {
     /// an ordered binding, so it is written with no `sequence_no` and the
     /// counter does not move: the sends around it are numbered 1 and 2. Red if
     /// the send half stamps every envelope: the reply takes 2 and the next
-    /// send 3, a number the receiver waits for and never gets.
+    /// send 3, a number the receiver waits for and never gets. The reply
+    /// answers no request, which its number does not depend on.
     #[test]
     fn a_reply_on_an_ordered_binding_takes_no_number() {
         let mut hmi = ordered_responder();
         let before = sent_to_ecu(hmi.send(&request("#ecu", "status.changed", ""), [2; 16], 0));
-        let reply = sent_to_ecu(hmi.send(&answer("service.response.force", WIRE_TEXT), [5; 16], 0));
+        let reply = sent_to_ecu(hmi.send(&answer("service.response.force", ""), [5; 16], 0));
         let after = sent_to_ecu(hmi.send(&request("#ecu", "status.changed", ""), [3; 16], 0));
         assert_eq!(
             Envelope::decode(&mut SceCursor::new(&reply))
@@ -5105,7 +5232,8 @@ mod tests {
     /// number is also what the receiver acknowledges, so a reply is numbered
     /// there like every envelope. Red if the exemption of section 10.6.4
     /// reached a durable binding: the reply would leave with no number, and could be
-    /// neither acknowledged nor sent again.
+    /// neither acknowledged nor sent again. The reply answers no request, which its
+    /// number does not depend on.
     #[test]
     fn a_reply_on_a_durable_binding_is_numbered() {
         let mut hmi = ordered_responder();
@@ -5113,7 +5241,7 @@ mod tests {
         hmi.send_durably("ecu", DurableSend::default()).unwrap();
         assert!(hmi.peer_ready("ecu", 0).unwrap().is_empty());
         assert!(hmi
-            .send(&answer("service.response.force", WIRE_TEXT), [5; 16], 0)
+            .send(&answer("service.response.force", ""), [5; 16], 0)
             .unwrap()
             .is_empty());
         hmi.seal(
