@@ -1233,41 +1233,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_default_marker_arm_a/codec_default_marker_arm_a.go",
-          "symbol": "DecodeCodecDefaultMarkerArmA",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_default_marker_arm_a/codec_default_marker_arm_a.go",
-          "symbol": "Kind",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_default_marker_arm_b/codec_default_marker_arm_b.go",
-          "symbol": "DecodeCodecDefaultMarkerArmB",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_default_marker_arm_b/codec_default_marker_arm_b.go",
-          "symbol": "Kind",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_variant_default_marker/codec_variant_default_marker.go",
-          "symbol": "CodecVariantDefaultMarkerVariant",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_variant_default_marker/codec_variant_default_marker.go",
-          "symbol": "DecodeCodecVariantDefaultMarker",
-          "kind": "references"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_variant_default_marker/codec_variant_default_marker.go",
-          "symbol": "Encode",
-          "kind": "references"
-        },
-        {
           "file": "backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt",
           "symbol": "BufferOverflow",
           "kind": "references"
@@ -1559,11 +1524,6 @@
         },
         {
           "file": "sce-build/src/forge/model.rs",
-          "symbol": "max_frame_bytes",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/forge/model.rs",
           "symbol": "vle_cap_bytes",
           "kind": "implements"
         },
@@ -1595,11 +1555,6 @@
         {
           "file": "sce-build/src/forge/parser.rs",
           "symbol": "validate_codec_tail_is_last",
-          "kind": "implements"
-        },
-        {
-          "file": "sce-build/src/lib.rs",
-          "symbol": "compute_codec_recursive_max_bytes",
           "kind": "implements"
         },
         {
@@ -1651,10 +1606,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_present_if_basic/codec_present_if_basic.go",
-          "kind": "references"
-        },
-        {
           "file": "tools/codegen/templates/forge/swift/codec.swift.jinja2",
           "kind": "references"
         },
@@ -1677,11 +1628,6 @@
           "file": "sce-build/src/cli/mod.rs",
           "symbol": "ListFixturesArgs",
           "kind": "implements"
-        },
-        {
-          "file": "backends/go/forge-runtime/round_trip/generated/codec_variant_default_marker/codec_variant_default_marker.go",
-          "symbol": "CodecVariantDefaultMarkerVariantDefault",
-          "kind": "references"
         },
         {
           "file": "sce-build/src/forge/generator.rs",
@@ -8246,6 +8192,72 @@
       "target_kind": "section",
       "target_id": "synth-5-S",
       "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "c48f9aa55d6 removed the symbol"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "c48f9aa55d6 removed the symbol"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
     }
   ],
   "frames": {},
