@@ -23,6 +23,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
 PROJECT_ROOT="$SCRIPT_DIR/../.."
 
+# How many compile jobs this machine is asked for: the repository's one rule, never every core.
+# shellcheck source=../../scripts/lib/sce_build_jobs.sh
+source "$PROJECT_ROOT/scripts/lib/sce_build_jobs.sh"
+
 echo "============================================"
 echo "  DOOM WASM + SCE State Machines Builder"
 echo "============================================"
@@ -52,7 +56,7 @@ emcmake cmake "$SCRIPT_DIR" \
 
 # Build
 echo "Building..."
-emmake make -j$(nproc)
+emmake make -j"$(sce_build_jobs_value)"
 
 echo ""
 echo "============================================"
