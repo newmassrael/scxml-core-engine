@@ -181,12 +181,15 @@ impl<const N: usize> SimAnswer for ::sce_rust_runtime::portable::SceString<N, ::
     }
 }
 
-/// The texts whose UTF-8 bytes are a byte string of [`sim_byte_strings`]:
-/// the contract module explores a text as the byte string of its bytes.
+/// The texts whose UTF-8 bytes are a byte string of [`sim_byte_strings`] with no
+/// zero byte: the contract module explores a text as the byte string of its
+/// bytes, and no text holds U+0000 (docs/adr/0087, section 2.3), so an event
+/// that carried one is refused at the door of the machine it is for.
 impl<const N: usize> SimDomain for ::sce_rust_runtime::portable::SceString<N, ::sce_rust_runtime::portable::Inline> {
     fn domain() -> Vec<Self> {
         sim_byte_strings(N)
             .iter()
+            .filter(|bytes| !bytes.contains(&0))
             .filter_map(|bytes| core::str::from_utf8(bytes).ok())
             .map(|text| Self::from_text(text).expect("no longer than the bound"))
             .collect()

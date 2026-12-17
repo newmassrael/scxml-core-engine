@@ -128,8 +128,9 @@ call's postcondition admits:
   the values of its type the contract module tries (ADR 0170 D4): `false` then `true`; the integers of
   `IntValues` (`-1`, `0`, `1` and those the seam's initial values write, ascending) that the type
   holds; the byte strings over the bytes `0` and `1` no longer than 2 and the type's bound, shortest
-  first and each length in the order of its bytes; the texts whose UTF-8 bytes are such a byte string, in
-  the same order, since the module explores a text as the byte string of its bytes; for a fixed array, one such value in every element;
+  first and each length in the order of its bytes; the texts whose UTF-8 bytes are such a byte string
+  with no zero byte, in the same order, since the module explores a text as the byte string of its bytes
+  and no text holds U+0000 (ADR 0087, section 2.3); for a fixed array, one such value in every element;
   every variant of an enumeration, in the order its document declares them. After those come the call's
   parameters of the same type and then the field's value before the call, each not among them yet. A
   result that is a handle is a new one, numbered from 0 by the calls that gave one before it; an optional

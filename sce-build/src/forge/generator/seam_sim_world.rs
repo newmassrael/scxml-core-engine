@@ -22,8 +22,9 @@
 //! integers of `IntValues` within the type's range; the byte strings over
 //! `ByteValues` of length up to `MaxBytesLength` and the bound, which the
 //! data-independence argument of docs/adr/0156, D5 lets stand for all; the
-//! texts whose UTF-8 bytes are such a byte string, the module exploring a text
-//! as the byte string of its bytes; of a fixed array, the arrays of one value
+//! texts whose UTF-8 bytes are such a byte string with no zero byte, the module
+//! exploring a text as the byte string of its bytes and no text holding U+0000
+//! (docs/adr/0087, section 2.3); of a fixed array, the arrays of one value
 //! of its element's domain; of a list of a count, the lists over its
 //! element's domain of length up to `MaxListLength` and the bound; and, of a
 //! value that may be absent, none and each value of what it holds. Beside
