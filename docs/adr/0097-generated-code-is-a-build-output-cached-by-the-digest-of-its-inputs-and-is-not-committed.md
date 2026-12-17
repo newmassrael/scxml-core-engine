@@ -1273,6 +1273,16 @@ goldens: `mesh-swift-wss` 204 s, `mesh-swift` 194 s, `mesh-rust` 133 s, `mesh-ko
 
 *Rollback*: revert, which restores the committed trees, the steps, the actions and their places in the derive.
 
+## Amendment (2026-12-17): the specs machines are written by the crate's build script
+
+Landing 5. The tree `specs`, the two machines `sce-specs` judges a generation request and an import proposal by, is
+written into `OUT_DIR` by `sce-specs/build.rs`, as the Rust test trees are by theirs (landing 1), and each record's
+module includes the declaration of its own machine. Its step cost a landing 73 seconds (2026-11-23), and its action ran
+whenever the generator moved. The crate already needed a newer Rust than the generator (1.89), so no declaration
+moves. An application that links the crate by a commit compiles the generator for its host.
+
+*Rollback*: revert.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

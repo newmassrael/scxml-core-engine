@@ -284,6 +284,9 @@ backends/kotlin/mesh/src/jvmTest/kotlin/com/sce/generated/
 backends/rust/mesh/src/generated/
 backends/rust/mesh/src/generated_rate/
 backends/rust/mesh/examples/generated/
+# The machines of the specs crate (tools/codegen/trees/specs.toml), compiled from OUT_DIR in the same
+# way; a copy `scripts/materialize.sh specs` writes into the checkout is compiled by nothing.
+sce-specs/src/*/generated/
 
 # Python AOT integration trees: a build output of the declared tree
 # tools/codegen/trees/python-integration.toml (`committed = false`,

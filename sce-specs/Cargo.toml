@@ -56,8 +56,8 @@ sha2 = { workspace = true }
 # lineage, the list's own, and the continuation of the one the spec holds. One implementation,
 # so that this store and the generator refuse in the same words.
 sce-revision = { path = "../sce-revision" }
-# The rules of a generation request are one document (`machines/request_life`), generated into
-# `src/request_life/generated`. The machine that comes out runs on this engine and calls these
+# The rules of a generation request are one document (`machines/request_life`), generated when
+# the crate is built (`build.rs`). The machine that comes out runs on this engine and calls these
 # helpers for its integer arithmetic. `std` without the default `http-send` leaves out the
 # engine's own HTTP transport: nothing here sends over it.
 sce-rust-runtime = { path = "../backends/rust/runtime", default-features = false, features = ["std"] }
@@ -66,6 +66,11 @@ clap = { version = "4", features = ["derive"], optional = true }
 # Reads a document an AI wrote, to refuse one that names a file (`src/document_files.rs`). The
 # reader the checker's own build uses (sce-build), which has no dependencies of its own.
 roxmltree = "0.20"
+
+# The generator, with its commands (`cli`): the build script writes the machines, the tree
+# `specs`, into OUT_DIR as their generator (docs/adr/0097). It declares Rust 1.88.
+[build-dependencies]
+sce-build = { path = "../sce-build", features = ["cli"] }
 
 [dev-dependencies]
 serde_json = "1"

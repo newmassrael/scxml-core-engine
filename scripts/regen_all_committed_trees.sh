@@ -276,17 +276,9 @@ step_mesh_cpp() {
 # which the crate's build script writes into OUT_DIR, nor the Kotlin Mesh module's
 # (mesh-kotlin.toml), which the module's build writes (the same amendment).
 
-# ── specs: the specs crate's request machines ──────────────────────────
-#
-# The specs folder's request machine is generated from the document that holds the
-# rules of a generation request, and it lives in the specs crate, outside
-# `backends/`. Named here so that a change to the generator or to the document
-# is carried into it by "regenerate everything", and so that `regen-reproduces`,
-# which compares the whole tree after this script has run, judges it.
-step_specs() {
-    stage "Specs request machine"
-    sce-specs/machines/generate.sh
-}
+# The machines of the specs crate (tools/codegen/trees/specs.toml) have no step:
+# the crate's build script writes them into OUT_DIR, and they are not committed
+# (ADR 0097, the amendment of 2026-12-17 on the specs machines).
 
 # ── forge-goldens: tests/forge/expected ────────────────────────────────
 #

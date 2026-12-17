@@ -16,7 +16,7 @@
   is a spec the owner has to look at again whatever was decided, and the question that is still
   open is one to answer against the text that is there now.
 
-  Regenerate with `sce-specs/machines/generate.sh`.
+  The crate's build script generates it (the tree `specs` of tools/codegen/trees).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="proposal" datamodel="sce-static" sce:interface="closed"

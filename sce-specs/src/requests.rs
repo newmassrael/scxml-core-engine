@@ -28,7 +28,7 @@
 //! ## Where the rules are
 //!
 //! They are a document, `machines/request_life/request_life.scxml`, and the machine generated
-//! from it (`machines/generate.sh`) decides every one of them: which events a state takes, who may
+//! from it when the crate is built (`build.rs`) decides every one of them: which events a state takes, who may
 //! say them, when a lease has run out, which repeated word is the same word. This file keeps what
 //! is not a rule: the record (its inputs, its pin, the candidate an executor wrote, the notes and
 //! the moments) and the words a caller acts on when a request refuses. `request_life` is the seam:

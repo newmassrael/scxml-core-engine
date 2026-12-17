@@ -4,10 +4,15 @@
 # The request machines of the specs crate (ADR 0097): each document of
 # sce-specs/machines generated for Rust into the crate. The crate keeps the
 # machine and not its sourcemap.
+#
+# Not committed: the crate's build script writes it into OUT_DIR
+# (sce-specs/build.rs; docs/adr/0097, the amendment of 2026-12-17 on the specs
+# machines).
 
 [tree]
 name = "specs"
 roots = ["sce-specs/src/*/generated"]
+committed = false
 
 [[generation]]
 each = { list = ["request_life", "import_life"], as = "machine" }

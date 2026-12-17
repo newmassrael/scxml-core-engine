@@ -20,7 +20,7 @@
   renews, publishes or fails as the same attempt), so `claim` is decided here on
   the lease, and `normalize` is the event that writes it down.
 
-  Regenerate with `sce-specs/machines/generate.sh`.
+  The crate's build script generates it (the tree `specs` of tools/codegen/trees).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="request" datamodel="sce-static" sce:interface="closed"

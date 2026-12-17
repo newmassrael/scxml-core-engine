@@ -1032,9 +1032,12 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #   - The native-action and host-processor scripts each wrote the Rust, Go and Kotlin trees of one
 #     document, and belonged to no step. They were split by language, each run by its language's step;
 #     the Rust, Go and Kotlin halves are now generations of those languages' integration manifests.
+#   - The specs machines (tools/codegen/trees/specs.toml) are no step either: the build script of
+#     sce-specs writes them into OUT_DIR (docs/adr/0097, the amendment of 2026-12-17 on the specs
+#     machines).
 #   Every other step owns one tree alone: each runtime's engine documents (Rust, Kotlin, Go, Python,
-#   Swift, C11), each Mesh tree, the specs machines, the forge goldens, the embed manifest and the
-#   models of docs/formal.
+#   Swift, C11), the C++ Mesh envelope, the forge goldens, the embed manifest and the models of
+#   docs/formal.
 #
 # WHAT LOOKS LIKE A READ-AFTER-WRITE AND IS NOT ONE:
 #   - The forge goldens (`UPDATE_GOLDEN=1 cargo test --test forge_conformance`) compile against the
@@ -1130,7 +1133,8 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 # generator was built already such an action took 4.7 to 16 s. Nearly every landing that calls one of
 # them calls them all, since each reads the generator's sources, the templates and the standard
 # library, so one action runs no more than they did; the landing that changes one step's own document
-# alone (sce-specs/machines) runs the others' seconds beside the one compile it waited for already.
+# alone (backends/rust/seam-conformance/documents) runs the others' seconds beside the one compile it
+# waited for already.
 #
 # THE LIST OF THE STEPS IS THE RUN LINE, and there is no other: the tests and the planner of
 # `regen-reproduces` read it there. The inputs are the generator's block and what each step reads
@@ -1194,7 +1198,7 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
 #     written by hand and compiled into the generator, are in the generator's block of every action.
 [actions.regen-trees]
-run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-cpp specs formal-models runtime-rust'
+run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance mesh-cpp formal-models runtime-rust'
 inputs = [
     ".cargo/**",
     "Cargo.toml",
@@ -1301,8 +1305,6 @@ inputs = [
     "backends/rust/seam-conformance/documents/**",
     # mesh-cpp
     "sce/src/mesh/generate_envelope.sh",
-    # specs
-    "sce-specs/machines/**",
     # formal-models
     "resources/388/**",
     "resources/570/**",
@@ -1328,8 +1330,6 @@ outputs = [
     "backends/rust/seam-conformance/c11/generated/**",
     # mesh-cpp
     "sce/src/mesh/generated/**",
-    # specs
-    "sce-specs/src/*/generated/**",
     # formal-models
     "docs/formal/W3CTest388.tla",
     "docs/formal/W3CTest388Flat.tla",

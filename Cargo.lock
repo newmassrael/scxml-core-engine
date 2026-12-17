@@ -4437,6 +4437,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "roxmltree",
+ "sce-build",
  "sce-forge-runtime",
  "sce-revision",
  "sce-rust-runtime",

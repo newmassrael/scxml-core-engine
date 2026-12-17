@@ -8529,3 +8529,13 @@ a release, or of a release commit, changes nothing.
   `scripts/materialize.sh mesh-swift` from the checkout, which builds the generator when it is missing. Write it again
   whenever the pin moves. `backends/swift/mesh/generate.sh` is gone: the manifest
   `tools/codegen/trees/mesh-swift.toml` and that command say what it said.
+
+## The specs crate generates its machines when it is built (ADR 0097, landing 5)
+
+Landing: the commit that adds this section. No type or function of `sce-specs` changes.
+
+- **An application that links `sce-specs`** now builds `sce-build` (feature `cli`) for its host, as a build-dependency
+  of the crate, so the machine that builds it has what `sce-build` needs: libxml2 and a C compiler. The `sce-spec`
+  command a process runs is built the same way.
+- `sce-specs/src/request_life/generated` and `sce-specs/src/import_life/generated` are in no commit, and
+  `sce-specs/machines/generate.sh` is gone; `scripts/materialize.sh specs` writes both files to be read.
