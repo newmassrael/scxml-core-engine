@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-// The origin the kit runs at: one loopback server that serves the page, the shell, the kit and
-// the module, and passes `/sce-mesh/` to the binding's server (`https_echo`), which it starts,
-// so that the page's exchanges are of the origin that served it (docs/adr/0117, D9). The request
-// goes on with the `Host` it came with, which is the target URI the page signed.
+// The origin the kit runs at: one loopback server that serves the page, the shell, the kit, the
+// module and the page's surface, and passes `/sce-mesh/` to the binding's servers, which it
+// starts, so that the page's exchanges are of the origin that served it (docs/adr/0117, D9): the
+// exchanges of the open machine `viewer` to the server of the chain (`sce-browser-node-kit-server`,
+// D11), as a deployment's front passes each machine's to the server that binds it, and every other
+// to the echo server (`https_echo`). The request goes on with the `Host` it came with, which is
+// the target URI the page signed.
 //
 //   POST /kit/proxy?open=0|1   fail every exchange at the transport from now on, or stop
 //   POST /kit/answer?status=N  answer every exchange with the status N, and pass none on to the
 //                              server, from now on; with no N, stop
 //   POST /kit/end?member=M     end the incarnation the member M (`<machine>/<id>`) stands under,
 //                              as a lease that runs out ends it, and answer with what the server
-//                              printed of it
-//   GET  /kit/server           what the server printed when it started
+//                              that binds the machine printed of it
+//   GET  /kit/server           what the echo server printed when it started
+//   GET  /kit/chain            what the server of the chain printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
 
 import http from "node:http";
@@ -30,9 +34,15 @@ const TYPES = {
   ".wasm": "application/wasm",
 };
 
-/** Start `echo` (the server's binary) and the origin in front of it; `glue` is the web glue. */
-export async function serveKit({ echo, glue = null }) {
-  const server = spawn(echo, [], { stdio: ["pipe", "pipe", "inherit"] });
+/** The open machine whose exchanges go to the server of the chain (D11). */
+const CHAIN_OPEN = "viewer";
+
+/**
+ * Start the server `binary`: what it printed when it started, `end(member)`, which answers what
+ * it printed of the end, and `close()`.
+ */
+async function startServer(binary) {
+  const server = spawn(binary, [], { stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve) => server.on("exit", (code) => resolve(code)));
   // The server's lines after the first, each the answer to the oldest `end` not yet answered.
   const lines = readline.createInterface({ input: server.stdout });
@@ -40,16 +50,41 @@ export async function serveKit({ echo, glue = null }) {
   const printed = await Promise.race([
     new Promise((resolve) => lines.once("line", resolve)),
     exited.then((code) => {
-      throw new Error(`the server exited (${code}) before it printed where it listens`);
+      throw new Error(`the server ${binary} exited (${code}) before it printed where it listens`);
     }),
   ]);
-  const started = JSON.parse(printed);
   lines.on("line", (line) => ends.shift()?.(line));
-  const end = (member) =>
-    new Promise((resolve) => {
-      ends.push(resolve);
-      server.stdin.write(`end ${member}\n`);
-    });
+  return {
+    started: JSON.parse(printed),
+    end: (member) =>
+      new Promise((resolve) => {
+        ends.push(resolve);
+        server.stdin.write(`end ${member}\n`);
+      }),
+    async close() {
+      server.stdin.end();
+      server.kill();
+      await exited;
+    },
+  };
+}
+
+/**
+ * Start `echo` (the echo server's binary), `chain` (the chain's server's), and the origin in
+ * front of them; `glue` is the web glue, `surface` the directory of the page's surface.
+ */
+export async function serveKit({ echo, chain, glue = null, surface = null }) {
+  const servers = { echo: await startServer(echo) };
+  try {
+    servers.chain = await startServer(chain);
+  } catch (error) {
+    await servers.echo.close();
+    throw error;
+  }
+  const started = servers.echo.started;
+  /** The server that binds `machine`. */
+  const serverOf = (machine) => (machine === CHAIN_OPEN ? servers.chain : servers.echo);
+  const end = (member) => serverOf(member.split("/")[0]).end(member);
 
   let open = true;
   let answer = null;
@@ -62,6 +97,7 @@ export async function serveKit({ echo, glue = null }) {
     "/js/": path.join(here, "..", "js"),
     "/kit/": here,
     ...(glue ? { "/pkg/": glue } : {}),
+    ...(surface ? { "/surface/": surface } : {}),
   };
 
   const origin = http.createServer((request, response) => {
@@ -76,10 +112,12 @@ export async function serveKit({ echo, glue = null }) {
         response.writeHead(answer).end();
         return;
       }
+      // `/sce-mesh/1/<machine>/...`: the server that binds the machine.
+      const machine = pathname.split("/")[3] ?? "";
       const upstream = http.request(
         {
           host: "127.0.0.1",
-          port: started.port,
+          port: serverOf(machine).started.port,
           method: request.method,
           path: request.url,
           headers: request.headers,
@@ -117,6 +155,11 @@ export async function serveKit({ echo, glue = null }) {
       response.end(JSON.stringify(started));
       return;
     }
+    if (request.method === "GET" && pathname === "/kit/chain") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(servers.chain.started));
+      return;
+    }
     if (request.method === "POST" && pathname === "/kit/result") {
       const body = [];
       request.on("data", (chunk) => body.push(chunk));
@@ -151,6 +194,7 @@ export async function serveKit({ echo, glue = null }) {
   return {
     origin: `http://127.0.0.1:${origin.address().port}`,
     server: started,
+    chain: servers.chain.started,
     result,
     setOpen(value) {
       open = value;
@@ -162,9 +206,8 @@ export async function serveKit({ echo, glue = null }) {
     async close() {
       origin.closeAllConnections?.();
       await new Promise((resolve) => origin.close(resolve));
-      server.stdin.end();
-      server.kill();
-      await exited;
+      await servers.echo.close();
+      await servers.chain.close();
     },
   };
 }

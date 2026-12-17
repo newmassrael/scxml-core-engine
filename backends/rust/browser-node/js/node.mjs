@@ -16,8 +16,20 @@
 //     platform: pagePlatform(),                        // or the platform a host builds
 //     Client,                                          // the module's class
 //     onEvent: (event) => { ... },
+//     machine,                                         // optional: the module's constructor of
+//                                                      // the machine the node hosts
 //   });
 //   await node.accept(envelope);   // resolves once the store holds it
+//
+// A node may host the machine its page is written against (D11): `machine(settings, seed, now)`
+// makes it, the module's constructor of a `Machine` of one document (`kitMachine` in the kit),
+// and the page that speaks runs it beside the core, as the machine's link. What the machine
+// sends its server the node accepts, as a page's `accept`; what the node is told reaches the
+// machine; a value it subscribes to is the node's subscription. The page reaches it through the
+// port the node serves, `node.port()`, the `MachinePort` the page's surface binds to
+// (`sce-codegen surface`): `raise`, `subscribe` (each snapshot) and `subscribeValue` (each
+// value the node presents). Every page of the origin has the port; a page that does not speak
+// hands what it raises to the page that does, and is told what that page's machine publishes.
 //
 // What a node publishes reaches every page of the origin that opened it:
 //   { tell: "leading" }                       this page holds the lock and speaks (this page only)
@@ -108,9 +120,13 @@ export function pagePlatform(scope = globalThis) {
   };
 }
 
-/** Start a node of `settings` on `platform`; it speaks once it holds the node's lock. */
-export async function startNode({ settings, platform, Client, onEvent }) {
-  const node = new BrowserNode(settings, platform, Client, onEvent);
+/**
+ * Start a node of `settings` on `platform`; it speaks once it holds the node's lock. With
+ * `machine`, the module's constructor of the machine the node hosts (D11), it runs that machine
+ * as it speaks and serves it to the page by `node.port()`.
+ */
+export async function startNode({ settings, platform, Client, onEvent, machine = null }) {
+  const node = new BrowserNode(settings, platform, Client, onEvent, machine);
   await node.open();
   return node;
 }
@@ -505,14 +521,33 @@ class BrowserNode {
    * (ADR 0152, D7).
    */
   #presenting = [];
+  /**
+   * The machine the node hosts (D11): its constructor, the machine as this page speaks, its
+   * inputs one at a time, each step's effects before the next's, and its one timer.
+   */
+  #makeMachine;
+  #machine = null;
+  #machineInputs = [];
+  #machineStepping = false;
+  #machineTimer = null;
+  /** What the machine sent its server, oldest first, until the store accepted it. */
+  #outgoing = [];
+  #sending = false;
+  /** The machine's last snapshot, its JSON text, and the listeners of the page's port. */
+  #snapshot = null;
+  #snapshotListeners = new Set();
+  /** The data of each value the node presents, its JSON text, and the listeners of each. */
+  #values = new Map();
+  #valueListeners = new Map();
 
   leading = false;
   persisted = null;
 
-  constructor(settings, platform, Client, onEvent) {
+  constructor(settings, platform, Client, onEvent, machine = null) {
     this.#settings = settings;
     this.#platform = platform;
     this.#Client = Client;
+    this.#makeMachine = machine;
     if (onEvent) this.#listeners.add(onEvent);
     // The node's name: what its lock, its store and its channel are named by, one per pair of a
     // server and a machine, and per instance of an open machine.
@@ -552,6 +587,16 @@ class BrowserNode {
     } catch (error) {
       this.#store.close();
       throw new NodeRefused("settings", String(error?.message ?? error));
+    }
+    // D11: so are they the machine's, which reads the server, the instance and the values the
+    // node subscribes to from them.
+    if (this.#makeMachine) {
+      try {
+        this.#newMachine().free();
+      } catch (error) {
+        this.#store.close();
+        throw new NodeRefused("machine", String(error?.message ?? error));
+      }
     }
     this.persisted = await persistedNow(platform.storage);
     this.#channel = new platform.BroadcastChannel(this.#names.channel);
@@ -632,10 +677,38 @@ class BrowserNode {
     return this.#client ? this.#client.keyId() : null;
   }
 
+  /**
+   * The port the page's surface reaches the machine the node hosts by (D11), the `MachinePort`
+   * of its declaration: `raise(name, data)` hands the machine an event, `data` the JSON text of
+   * its payload or null; `subscribe(listener)` calls `listener` with the JSON text of the last
+   * snapshot and of each one after it; `subscribeValue(value, listener)` with the JSON text of
+   * the value the node presents now and of each it presents after it. Each subscription answers
+   * a function that ends it.
+   */
+  port() {
+    if (!this.#makeMachine) throw new NodeRefused("no-machine", "the node hosts no machine");
+    return Object.freeze({
+      raise: (name, data) => this.#raise(name, data),
+      subscribe: (listener) => listen(this.#snapshotListeners, this.#snapshot, listener),
+      subscribeValue: (value, listener) => {
+        let listeners = this.#valueListeners.get(value);
+        if (!listeners) {
+          listeners = new Set();
+          this.#valueListeners.set(value, listeners);
+        }
+        return listen(listeners, this.#values.get(value) ?? null, listener);
+      },
+    });
+  }
+
   /** This page stops being the node: its exchanges end, and the lock goes to another page. */
   async close() {
     if (this.#closed) return;
     this.#closed = true;
+    if (this.#machineTimer !== null) this.#platform.clearTimeout(this.#machineTimer);
+    this.#machineTimer = null;
+    this.#machine?.free();
+    this.#machine = null;
     if (this.#client) {
       this.#stopping = true;
       const over = new Promise((resolve) => {
@@ -690,12 +763,14 @@ class BrowserNode {
     this.#client = this.#makeClient(restored);
     for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, over: false });
     this.#emit({ tell: "leading" });
+    this.#step(() => this.#client.started());
+    // D11: the machine the node hosts starts as this page speaks, its state this page's.
+    this.#startMachine();
     // ADR 0152, D7: what the store kept of the values is presented as the node speaks, as its
-    // subscriptions resume from the cursors kept with it.
+    // subscriptions resume from the cursors kept with it, to the machine too.
     for (const [value, data] of Object.entries(presentedOf(restored) ?? {})) {
       this.#publish({ tell: "notified", peer: this.#settings.server, value, data });
     }
-    this.#step(() => this.#client.started());
     // D6: what any page accepted and the server does not hold yet is carried by this page now;
     // and the node asks for a persistent bucket, and publishes which it has, while it speaks.
     await this.#pull();
@@ -740,15 +815,22 @@ class BrowserNode {
       const { value, sessionKey, ends } = message;
       this.#step(() => this.#client.subscribe(value, sessionKey, ends));
     } else if (message.kind === "event" && !this.leading) this.#tell(message.event);
+    else if (message.kind === "raise" && this.leading) this.#raise(message.name, message.data);
+    else if (message.kind === "snapshot" && !this.leading) this.#show(message.snapshot);
   }
 
   #publish(event) {
     this.#tell(event);
     this.#channel?.postMessage({ kind: "event", event });
+    this.#toMachine(event);
   }
 
   #tell(event) {
     if (event.tell === "persisted") this.persisted = event.value;
+    // D11: the values the node presents are what the port gives the page of each.
+    if (event.tell === "notified") this.#present(event.value, JSON.stringify(event.data));
+    else if (event.tell === "unsubscribed") this.#values.delete(event.value);
+    else if (event.tell === "fenced") for (const value of event.values ?? []) this.#values.delete(value);
     this.#emit(event);
   }
 
@@ -966,6 +1048,179 @@ class BrowserNode {
     });
   }
 
+  // ── The machine the node hosts (D11) ────────────────────────────────────────────────────────
+
+  /** A machine of the node's settings, as the module's constructor makes it. */
+  #newMachine() {
+    const seed = this.#platform.crypto.getRandomValues(new Uint8Array(32));
+    return this.#makeMachine(JSON.stringify(this.#settings), seed, this.#platform.now());
+  }
+
+  /** Start the machine as this page speaks, and carry out what its start did. */
+  #startMachine() {
+    if (!this.#makeMachine) return;
+    try {
+      this.#machine = this.#newMachine();
+    } catch (error) {
+      // The settings were the machine's when the node opened, and are the same now.
+      console.error("the node's machine did not start", error);
+      return;
+    }
+    this.#machineStep(() => this.#machine.woken(this.#platform.now()));
+  }
+
+  /** The event `name` with `data`, the JSON text of its payload or null, raised by a page. */
+  #raise(name, data) {
+    if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    if (this.leading && this.#machine) {
+      this.#machineStep(() => this.#machine.raise(name, data ?? "", this.#platform.now()));
+    } else {
+      this.#channel.postMessage({ kind: "raise", name, data });
+    }
+  }
+
+  /** Give the machine the input `give` makes, after every input before it and its effects. */
+  #machineStep(give) {
+    this.#machineInputs.push(give);
+    if (this.#machineStepping) return;
+    this.#machineStepping = true;
+    try {
+      while (this.#machineInputs.length > 0) {
+        const next = this.#machineInputs.shift();
+        if (!this.#machine) continue;
+        let effects;
+        try {
+          effects = JSON.parse(next());
+        } catch (error) {
+          console.error("the node's machine did not take an input", error);
+          continue;
+        }
+        for (const effect of effects) this.#machineEffect(effect);
+      }
+    } finally {
+      this.#machineStepping = false;
+    }
+  }
+
+  /** Carry out one effect of the machine's step (`sce_rust_mesh::page`). */
+  #machineEffect(effect) {
+    if (effect.send !== undefined) {
+      this.#outgoing.push(fromBase64(effect.send));
+      this.#sendOutgoing();
+    } else if (effect.subscribe !== undefined) {
+      const { value, session_key: sessionKey, ends } = effect.subscribe;
+      try {
+        this.#subscribe(value, sessionKey, ends);
+      } catch (error) {
+        console.error("the node did not take the machine's subscription", error);
+      }
+    } else if (effect.snapshot !== undefined) {
+      this.#show(effect.snapshot);
+      this.#channel?.postMessage({ kind: "snapshot", snapshot: effect.snapshot });
+    } else if (effect.wake !== undefined) {
+      if (this.#machineTimer !== null) this.#platform.clearTimeout(this.#machineTimer);
+      this.#machineTimer = null;
+      if (effect.wake === null) return;
+      this.#machineTimer = this.#platform.setTimeout(() => {
+        this.#machineTimer = null;
+        this.#machineStep(() => this.#machine.woken(this.#platform.now()));
+      }, effect.wake);
+    }
+  }
+
+  /**
+   * Accept what the machine sent, oldest first, as a page's `accept`. An instance's store
+   * accepts nothing while it holds no incarnation (D5): what it refused waits, in its order,
+   * until the node is joined again.
+   */
+  #sendOutgoing() {
+    if (this.#sending) return;
+    this.#sending = true;
+    (async () => {
+      try {
+        while (this.#outgoing.length > 0 && !this.#closed) {
+          try {
+            await this.accept(this.#outgoing[0]);
+          } catch (error) {
+            if (error instanceof NodeRefused && error.code === "unjoined") return;
+            console.error("the node did not accept what its machine sent", error);
+          }
+          this.#outgoing.shift();
+        }
+      } finally {
+        this.#sending = false;
+      }
+    })();
+  }
+
+  /**
+   * Tell the machine what the node published, in the JSON its client core tells it
+   * (`sce_rust_mesh::page::link_event`), each envelope in base64 and a value's data as its JSON
+   * text. What arrived is held once the machine took it in, as a page that kept it reports it.
+   */
+  #toMachine(event) {
+    if (!this.#machine) return;
+    let tell;
+    switch (event.tell) {
+      case "arrived":
+        tell = { tell: "arrived", peer: event.peer, envelope: toBase64(event.envelope) };
+        break;
+      case "fenced":
+        tell = { tell: "fenced", peer: event.peer, envelopes: event.envelopes.map(toBase64) };
+        break;
+      case "refused":
+        tell = {
+          tell: "refused",
+          peer: event.peer,
+          envelope: toBase64(event.envelope),
+          status: event.status,
+        };
+        break;
+      case "notified":
+        tell = { tell: "notified", peer: event.peer, value: event.value, data: JSON.stringify(event.data) };
+        break;
+      case "ready":
+      case "restarted":
+      case "lost":
+      case "interrupted":
+      case "unauthenticated":
+      case "unsubscribed":
+        tell = event;
+        break;
+      case "joined":
+        this.#sendOutgoing();
+        return;
+      default:
+        return;
+    }
+    this.#machineStep(() => this.#machine.told(JSON.stringify(tell), this.#platform.now()));
+    if (event.tell === "arrived") this.held(event.mark);
+  }
+
+  /** The machine's snapshot `snapshot`, its JSON text, is the one the port gives. */
+  #show(snapshot) {
+    this.#snapshot = snapshot;
+    for (const listener of this.#snapshotListeners) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        console.error("a listener of the node's port threw", error);
+      }
+    }
+  }
+
+  /** The node presents `data`, the JSON text, of the value `value`. */
+  #present(value, data) {
+    this.#values.set(value, data);
+    for (const listener of this.#valueListeners.get(value) ?? []) {
+      try {
+        listener(data);
+      } catch (error) {
+        console.error("a listener of the node's port threw", error);
+      }
+    }
+  }
+
   #draw(lane, count) {
     let random = new Uint8Array(0);
     try {
@@ -1043,6 +1298,15 @@ class BrowserNode {
     lane.over = true;
     if ([...this.#lanes.values()].every((each) => each.over) && this.#lanesOver) this.#lanesOver();
   }
+}
+
+/** Add `listener` to `listeners`, telling it `last` at once when there is one; answers its end. */
+function listen(listeners, last, listener) {
+  listeners.add(listener);
+  if (last !== null) listener(last);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /** Whether the store's bucket is persistent: null without a storage manager. */

@@ -4,6 +4,7 @@
 // Run the browser node's kit in a headless browser of one engine.
 //
 //   node run_browser.mjs chrome|firefox <wasm-bindgen --target web output dir> <https_echo binary>
+//                        <sce-browser-node-kit-server binary> <the surface directory of kit_page>
 //
 // The engines are Chromium's and Firefox's (docs/adr/0117, open question 3). No driver and no
 // package: this starts the origin (`serve.mjs`), launches the browser at its page with a profile
@@ -29,6 +30,8 @@ import { serveKit } from "./serve.mjs";
 const engine = process.argv[2] ?? "";
 const glue = path.resolve(process.argv[3] ?? "");
 const echo = path.resolve(process.argv[4] ?? "");
+const chain = path.resolve(process.argv[5] ?? "");
+const surface = path.resolve(process.argv[6] ?? "");
 const WAIT_MS = 300_000;
 
 const ENGINES = {
@@ -101,7 +104,7 @@ if (!binary) {
 
 let served;
 try {
-  served = await serveKit({ echo, glue });
+  served = await serveKit({ echo, chain, glue, surface });
 } catch (error) {
   console.log(`the kit's origin could not start: ${error?.stack ?? error}`);
   process.exit(2);

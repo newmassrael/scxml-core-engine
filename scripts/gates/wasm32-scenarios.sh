@@ -28,7 +28,12 @@
 # server (the example `https_echo` of `sce-rust-mesh`, built for the host),
 # under Node and in headless Chrome and Firefox, the two engines of the kit
 # (docs/adr/0117, open question 3): Node on its own fetch, WebCrypto and timers,
-# each browser on its IndexedDB and Web Locks too.
+# each browser on its IndexedDB and Web Locks too. The kit runs on the module an
+# application ships (`sce-browser-node-kit`, D11): the node's classes and the
+# machine its page hosts, whose case holds the whole chain, a page, the surface
+# of that machine's document, the port the node serves, the node and a server of
+# the machine it asks (the binary `sce-browser-node-kit-server`, built for the
+# host).
 #
 # The page's surface (docs/adr/0117, D7) is what a page is written against: a
 # module and its TypeScript declaration that `sce-codegen surface` writes from a
@@ -55,6 +60,9 @@ CRATE="sce-rust-scenarios"
 NODE_RUNNER="backends/rust/scenarios/wasm/run.mjs"
 CHROME_RUNNER="backends/rust/scenarios/wasm/run_chrome.mjs"
 NODE_CRATE="sce-rust-browser-node"
+KIT_CRATE="sce-browser-node-kit"
+KIT_SERVER="sce-browser-node-kit-server"
+KIT_DOCUMENT="backends/rust/browser-node/kit/machine/documents/kit_page.scxml"
 KIT_NODE_RUNNER="backends/rust/browser-node/kit/run_node.mjs"
 KIT_BROWSER_RUNNER="backends/rust/browser-node/kit/run_browser.mjs"
 SURFACE_DOCUMENT="sce-build/tests/fixtures/static_datamodel/static_optional.scxml"
@@ -95,6 +103,10 @@ if (( LINT )); then
     # `browser` with it: the only build of that core for this target.
     sce_gate_tested -- cargo clippy -p "$NODE_CRATE" --target "$TARGET" -- -D warnings \
         || sce_gate_fail "cargo clippy -p $NODE_CRATE --target $TARGET"
+    # The kit's module, an application's shape of it: the node's classes and the
+    # machine its page hosts.
+    sce_gate_tested -- cargo clippy -p "$KIT_CRATE" --target "$TARGET" --lib -- -D warnings \
+        || sce_gate_fail "cargo clippy -p $KIT_CRATE --target $TARGET --lib"
 fi
 if (( ! REPLAY )); then
     exit 0
@@ -195,16 +207,27 @@ case "$chrome_status" in
     *) sce_gate_fail "the $TARGET module failed in Chrome, or the page could not report (each failing scenario and its panic, or the reason, are printed above)" ;;
 esac
 
-# The browser node: its module for the target, its two glues as the scenarios'
-# have, and the binding's own server for the host, which its kit runs against.
-sce_gate_step "building $NODE_CRATE for $TARGET, and the binding's echo server"
-sce_gate_tested -- cargo build -p "$NODE_CRATE" --target "$TARGET" \
-    || sce_gate_fail "cargo build -p $NODE_CRATE --target $TARGET"
+# The browser node: the kit's module for the target (the node's classes and the
+# machine a page of the chain hosts), its two glues as the scenarios' have, the
+# binding's own server for the host and the chain's server, which its kit runs
+# against, and the page's surface of the machine.
+sce_gate_step "building $KIT_CRATE for $TARGET, the binding's echo server and the chain's server"
+sce_gate_tested -- cargo build -p "$KIT_CRATE" --target "$TARGET" --lib \
+    || sce_gate_fail "cargo build -p $KIT_CRATE --target $TARGET --lib"
 sce_gate_tested -- cargo build -p sce-rust-mesh --features https --example https_echo \
     || sce_gate_fail "cargo build -p sce-rust-mesh --features https --example https_echo"
+sce_gate_tested -- cargo build -p "$KIT_CRATE" --bin "$KIT_SERVER" \
+    || sce_gate_fail "cargo build -p $KIT_CRATE --bin $KIT_SERVER"
 
-node_module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${NODE_CRATE//-/_}.wasm"
+node_module="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/$TARGET/debug/${KIT_CRATE//-/_}.wasm"
 echo_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/examples/https_echo"
+chain_server="${CARGO_TARGET_DIR:-$SCE_REPO_ROOT/target}/debug/$KIT_SERVER"
+codegen="$(sce_gate_codegen)" \
+    || sce_gate_fail "could not provide sce-codegen, which writes the page surfaces"
+kit_surface="$(mktemp -d)"
+sce_gate_on_exit "rm -rf '$kit_surface'"
+"$codegen" surface "$KIT_DOCUMENT" --out-dir "$kit_surface" \
+    || sce_gate_fail "sce-codegen surface refused $KIT_DOCUMENT, the machine a page of the kit's chain hosts"
 node_kit_glue="$(mktemp -d)"
 web_kit_glue="$(mktemp -d)"
 sce_gate_on_exit "rm -rf '$node_kit_glue' '$web_kit_glue'"
@@ -214,7 +237,7 @@ wasm-bindgen --target web --out-dir "$web_kit_glue" "$node_module" \
     || sce_gate_fail "wasm-bindgen (web) could not read the browser node's module"
 
 sce_gate_step "running the browser node's kit under Node"
-node "$KIT_NODE_RUNNER" "$node_kit_glue" "$echo_server" \
+node "$KIT_NODE_RUNNER" "$node_kit_glue" "$echo_server" "$chain_server" "$kit_surface" \
     || sce_gate_fail "the browser node's kit failed under Node (each failing case and why are printed above)"
 
 # Both engines give a verdict; a machine without one cannot, which is the
@@ -222,7 +245,8 @@ node "$KIT_NODE_RUNNER" "$node_kit_glue" "$echo_server" \
 for engine in chrome firefox; do
     sce_gate_step "running the browser node's kit in $engine"
     kit_status=0
-    node "$KIT_BROWSER_RUNNER" "$engine" "$web_kit_glue" "$echo_server" || kit_status=$?
+    node "$KIT_BROWSER_RUNNER" "$engine" "$web_kit_glue" "$echo_server" "$chain_server" "$kit_surface" \
+        || kit_status=$?
     case "$kit_status" in
         0) ;;
         3) sce_gate_cannot_run "no $engine on PATH and none named by its variable (scripts/install_$engine.sh installs the pinned one); the browser node's kit runs in two engines" ;;
@@ -245,8 +269,6 @@ typescript_found="$(node -e 'process.stdout.write(require(process.argv[1]).versi
     || typescript_found=""
 [[ "$typescript_found" == "$typescript_rev" ]] \
     || sce_gate_cannot_run "TypeScript $typescript_rev is not at $typescript_package (scripts/install_typescript.sh installs it); the page surface's declaration is judged by that compiler and no other"
-codegen="$(sce_gate_codegen)" \
-    || sce_gate_fail "could not provide sce-codegen, which writes the page surface"
 surface_dir="$(mktemp -d)"
 sce_gate_on_exit "rm -rf '$surface_dir'"
 "$codegen" surface "$SURFACE_DOCUMENT" --out-dir "$surface_dir" \

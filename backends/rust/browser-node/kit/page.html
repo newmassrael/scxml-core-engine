@@ -3,8 +3,9 @@
   SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
   SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-  The page run_browser.mjs serves to a headless browser: it loads the browser node's module the
-  way a page does (an ES module and a streamed .wasm), runs the kit on the page's own parts
+  The page run_browser.mjs serves to a headless browser: it loads the kit's module, the browser
+  node's with the machine a page of the chain hosts, the way a page does (an ES module and a
+  streamed .wasm), and the page's surface of that machine, runs the kit on the page's own parts
   (pagePlatform: fetch, WebCrypto, IndexedDB, Web Locks, BroadcastChannel and timers), and posts
   the report back to the origin that served it. Two nodes the kit starts on one name are two
   pages of the origin as far as the lock, the store and the channel are concerned: each is held,
@@ -15,14 +16,19 @@
 <script type="module">
   let report;
   try {
-    const { default: init, Client } = await import("./pkg/sce_rust_browser_node.js");
+    const { default: init, Client, kitMachine } = await import("./pkg/sce_browser_node_kit.js");
     const { pagePlatform } = await import("./js/node.mjs");
     const { runKit } = await import("./kit/kit.mjs");
+    const surface = await import("./surface/kit_page.mjs");
     await init();
     const server = await (await fetch("/kit/server")).json();
+    const chain = await (await fetch("/kit/chain")).json();
     report = await runKit({
       host: navigator.userAgent,
       Client,
+      kitMachine,
+      surface,
+      chain,
       platform: () => pagePlatform(),
       origin: location.origin,
       server,

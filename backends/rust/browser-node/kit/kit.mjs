@@ -14,6 +14,11 @@
 //   platform() the platform a page of the origin is made of (`pagePlatform` in a browser)
 //   origin     the origin that serves the page and the binding
 //   server     what the server printed when it started: { key_id, public_key, fresh_ms }
+//   chain      what the server of the chain printed when it started, as `server`: the server of
+//              the machine `kit` (`kit/machine`, docs/adr/0117, D11), whose open machine
+//              `viewer` the origin passes to it
+//   kitMachine the module's constructor of the machine a page of the chain hosts (`kit_page`)
+//   surface    the page's surface of `kit_page`, the module `sce-codegen surface` writes
 //   control    { proxy(open) }: let the page's exchanges reach the server, or fail them at the
 //              transport, as a network that is gone does
 //              { answer(status) }: answer every exchange with `status` and pass none on, as a
@@ -30,6 +35,13 @@ const SERVER = "kit";
 
 /** The open machine whose instances the server binds (`https_echo`, docs/adr/0113). */
 const OPEN = "phone";
+
+/** The open machine of the chain (D11), whose instances host `kit_page` and its server binds. */
+const VIEWER = "viewer";
+
+/** The value of `kit` a page of the chain subscribes to, and its record (`kit/machine`). */
+const BOARD = "board";
+const BOARD_RECORD = '{"record":[["looked",false,{"uint":32},null]]}';
 
 let names = 0;
 
@@ -650,6 +662,71 @@ const CASES = [
       const pair = await store.key();
       store.close();
       check(pair === undefined, "a key was kept in place of the Ed25519 one");
+    },
+  },
+  {
+    // D11, the whole chain: a page raises an event through the surface its document generates,
+    // the surface hands it to the port the node serves, the machine the node hosts sends its
+    // request through the node, and the server's answer, and the value it publishes, come back
+    // the same way. Then the incarnation ends while the node cannot reach its server: the fence
+    // (412) ends the request it held, its outcome unknown, the node joins anew, and under the new
+    // incarnation a request is answered and the value moves again.
+    name: "a page reaches its machine through its surface, the node's port and the node",
+    async run(env) {
+      const instance = unique(env);
+      const seen = recorder();
+      const node = await startNode({
+        settings: settingsOf(env, VIEWER, {
+          instance,
+          verify: [{ id: env.chain.key_id, public_key: env.chain.public_key }],
+          subscribed: [{ value: BOARD, record: BOARD_RECORD }],
+        }),
+        platform: env.platform(),
+        Client: env.Client,
+        onEvent: seen.onEvent,
+        machine: env.kitMachine,
+      });
+      const page = env.surface.bind(node.port());
+      const snapshots = recorder();
+      const values = recorder();
+      const stopSnapshots = page.subscribe(snapshots.onEvent);
+      const stopValues = page.subscribeValue(BOARD, values.onEvent);
+      const holding = (variables) => (snapshot) =>
+        Object.entries(variables).every(([name, value]) => snapshot.variables[name] === value);
+      const resting = (snapshot) => snapshot.configuration.includes("idle");
+      try {
+        const first = await seen.until(is("joined"), "incarnation the store took");
+        await snapshots.until(resting, "machine at rest");
+        await page.raise({ name: "look" });
+        await snapshots.until(holding({ answered: 1, failed: 0 }), "answer to the first request");
+        await values.until((value) => value.looked === 1, "value the first request moved");
+        await snapshots.until(holding({ seen: 1 }), "value told to the machine");
+
+        await env.control.proxy(false);
+        const asked = snapshots.mark();
+        await page.raise({ name: "look" });
+        await snapshots.until((snapshot) => !resting(snapshot), "request while unreachable", asked);
+        await seen.until(is("interrupted"), "interruption");
+        const ended = await env.control.end(`${VIEWER}/${instance}`);
+        check(ended.incarnations === 1, `the server ended ${JSON.stringify(ended)}`);
+        const mark = seen.mark();
+        await env.control.proxy(true);
+        const fenced = await seen.until(is("fenced"), "fence", mark);
+        check(fenced.envelopes.length === 1, `the fence told ${fenced.envelopes.length} requests`);
+        await snapshots.until(holding({ answered: 1, failed: 1 }), "end of the fenced request");
+        const joined = await seen.until(is("joined"), "incarnation after the fence", mark);
+        check(joined.incarnation !== first.incarnation, "the node joined under the incarnation that ended");
+
+        await page.raise({ name: "look" });
+        await snapshots.until(holding({ answered: 2, failed: 1 }), "answer under the new incarnation");
+        await values.until((value) => value.looked === 2, "value under the new incarnation");
+        await snapshots.until(holding({ seen: 2 }), "value told under the new incarnation");
+      } finally {
+        stopSnapshots();
+        stopValues();
+        await env.control.proxy(true);
+        await node.close();
+      }
     },
   },
 ];
