@@ -77,6 +77,10 @@
 - Amended 2026-12-15 at a consumer's report: a walk over a byte string is a fold over the bytes its value holds, not
   over as many passes as its type's bound, and TLC folds by the judge's loops ("Amended: a walk over a byte string is
   a fold over its value (2026-12-15)"); the static bound of the walk still reads the type's bound (ADR 0169 D2.5).
+- Amended 2026-12-17 at a downstream consumer's reading, as a record: the Status paragraphs of D8 and D17 described
+  the tree before order step 2a and ADR 0214. Each gains a dated paragraph that says what the code and ADR 0214 say
+  ("Status, amended 2026-12-17" in D8 and D17); the paragraphs they correct are kept as the record of the tree they
+  read. No decision changes.
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -343,6 +347,18 @@ the first reference case.
 - **Status.** ADR 0115 D15 states an assumption and a guarantee with Abadi and Lamport's meaning, and discharges an
   assumption by checking the composition whole; D7 composes a deployment into one model. None is built for a
   deployment. ADR 0111 D3 gives a link's outcomes, and `LinkChannel.tla` is in its unlanded amendment.
+- **Status, amended 2026-12-17.** The paragraph above reads the tree before ADR 0214. As the tree stands, a machine
+  is judged alone against the weakest environment, any input at any moment, its sends out of its session being its
+  outputs, and what it assumes beyond that is named in its properties and reported with its verdict (ADR 0214 D1 to
+  D4). A deployment is judged by both routes of this decision (ADR 0214 D9): its product at a cutoff an exploration
+  of the deployment names (D6 to D8), the cross-check; and assume-guarantee, each assumption of a machine discharged
+  by a peer's guarantee over the wire's promise, a circle allowed for safety and refused for progress (D9, and the
+  amendments of 2026-12-09, D12 to D19), each discharge an obligation of the kind `composition` in ADR 0169 D3's
+  manifest (D15). The connectors enter the product as promise modules: a link a member imports as the receive side
+  of `LinkChannel.tla`, a journal a member follows as `JournalService.tla`, and a causal group as `CausalGroup.tla`
+  (ADR 0214, order of work, step 6, and its amendment "a link a member imports is composed into the product"). The
+  judges are `sce-build/src/formal/properties/deployment.rs` and `composition.rs`, with the verdicts of
+  `sce-build/src/formal/verdicts/`. A machine's own `<sce:refines>` is D6, built ("Amended: D6 as built").
 - **Decision.** Each machine is checked once against the promise modules of the connectors it uses and its
   environment's assumption. A deployment is judged by the composition theorem: each connector's obligation that one
   side's guarantee implies the other side's assumption is checked over the connector's promise, never over the product
@@ -533,6 +549,23 @@ Added by the amendment of 2026-11-29, accepted the same day with the review's am
   generator's input as a `sce-static` document with its typed variables, its `<sce:call>` and its algorithm bodies; D3
   here orders breadth after that and never names the typed values themselves, so the records that read such a model
   (ADR 0151 D7, ADR 0162, 0164, 0165 and 0167) waited for a step that did not exist.
+- **Status, amended 2026-12-17.** The paragraph above reads the tree before order step 2a; it no longer holds.
+  `sce-codegen model` translates a `sce-static` document, and nothing refuses the data model whole: `whole_document`
+  (`sce-build/src/formal/document_model.rs`) refuses late binding, feature conditions, a test component, a global
+  script and what a state carries that the model does not run, and `Construct::Datamodel` names only a data model
+  other than `null`, `ecmascript` and `sce-static`. Steps 2a and 2b are built: `AppendixD.tla` and the value
+  modules, which TLC and Apalache both read, and the translation of the values this decision and its amendments
+  name (the integers of every declared width, the booleans, enums, records, unions, optional values, texts and byte
+  strings, lists, maps and sets, an event's data, a delayed send and its cancellation, an algorithm called in an
+  expression, a lift as a choice made as a turn opens). A `<send>` out of the session is an output of the model and
+  a fact said into the journal is an output and the event it raises (ADR 0214, D1, D2 and D5). Of step 2c, the run
+  trace carries each step's data (version 3, `sce-build/src/run_trace.rs`), and the recorded runs of three
+  `sce-static` fixtures by seven lanes are judged against their models, with an altered run of each kind of step
+  refused (`docs/formal/traces.json`, `docs/formal/README.md` row 5). What is still not translated is refused by
+  name, and the document then has no model, by the closed list `Construct`: among others a `float32` or `float64`
+  (`Real`), a decimal (`Decimal`), a `<sce:call>` statement, a value of an inductive document, a text codec, a
+  `<donedata>`, an `<sce:on-sample>`, and an `<invoke>` the model neither composes as a child nor reads as the
+  call of a seam.
 - **Decision.** The model of a `sce-static` document holds every value its `<data>`, its events' data and its
   algorithms' slots may hold, one canonical form per kind; computes every expression and statement as every lane
   computes it, failures included; is one text that TLC and Apalache both read; and refuses by name what it does not
