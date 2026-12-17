@@ -1418,6 +1418,22 @@ pub enum DeployError {
         reason: String,
     },
 
+    /// A binding that carries one-way sends declares `deadline_ms:` (docs/adr/0182, D5): the key is
+    /// the fallback deadline of a request that waits for its reply, and `binding` says which
+    /// setting makes the binding hold none, so the key could bound nothing. Judged by
+    /// `BindingConfig::one_way`, as [`TopologyError::RequestOverOneWayBinding`] is.
+    #[error(
+        "machine '{machine}': binding '{target}' ({binding}) declares `deadline_ms:`, which bounds \
+         a request that waits for its reply, and the binding carries one-way sends and holds none: \
+         {}. Remove `deadline_ms:` from it, or bind '{target}' {}.",
+        .binding.why(), .binding.by_request()
+    )]
+    DeadlineOnOneWayBinding {
+        machine: String,
+        target: String,
+        binding: OneWayBinding,
+    },
+
     /// A keyed pool reads its key from a field of the requests' data, and a
     /// request the machine serves does not carry that field as a key
     /// (SCE_MESH.md §mesh-14.4). Judged against the machine's document, when
@@ -3421,6 +3437,9 @@ impl DeployError {
                 Some(key) => binding(machine, target).key(key),
                 None => binding(machine, target),
             },
+            Self::DeadlineOnOneWayBinding {
+                machine, target, ..
+            } => binding(machine, target).key("deadline_ms"),
             Self::SessionKeyNotInRequest { machine, .. } => {
                 P::machine(machine).key("sessions").key("key_from")
             }
@@ -4903,8 +4922,9 @@ impl BoundedPoolGap {
 }
 
 /// What makes a binding carry one-way sends and hold no request for its reply (docs/adr/0182, D5),
-/// in a [`TopologyError::RequestOverOneWayBinding`]. The `Display` is the setting of the deployment
-/// that says so.
+/// as `BindingConfig::one_way` judges it, in a [`TopologyError::RequestOverOneWayBinding`] and a
+/// [`DeployError::DeadlineOnOneWayBinding`]. The `Display` is the setting of the deployment that
+/// says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OneWayBinding {
     /// `transport: store`: what one session sends another is kept in the store.
@@ -5392,6 +5412,25 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), target.clone(), missing.clone()],
+        },
+        DeployError::DeadlineOnOneWayBinding {
+            machine,
+            target,
+            // The binding has one setting that makes it one-way, so the target names it.
+            binding: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployDeadlineOnOneWayBinding,
+            stage: Stage::MeshDeploy,
+            actual: Some("deadline_ms".to_string()),
+            expected: None,
+            // The key bounds nothing where it stands, so removing it changes nothing the
+            // deployment does. Binding the peer so that it carries a request is another
+            // deployment, and stays in the prose.
+            fix: Some(Fix::RemoveFields {
+                location: format!("topology.*.machines.{machine}.bindings.{target}"),
+                fields: vec!["deadline_ms".to_string()],
+            }),
+            key_fragments: vec![machine.clone(), target.clone()],
         },
         DeployError::InvalidStoreBinding {
             machine,

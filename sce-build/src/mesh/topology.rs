@@ -12,7 +12,7 @@
 //! `Option<T>` field, consult that docstring before picking a shape.
 
 use crate::mesh::deploy::{BindingConfig, DeployConfig};
-use crate::mesh::error::{OneWayBinding, TopologyError};
+use crate::mesh::error::TopologyError;
 use crate::mesh::target::TargetId;
 use crate::model::{ContentSite, Invoke, Param, SCXMLModel};
 use serde::Serialize;
@@ -2424,29 +2424,9 @@ fn validate_binding_extras(
     Ok(())
 }
 
-/// What makes `partial`'s binding carry one-way sends and no request held for
-/// its reply (docs/adr/0182, D5), or `None` when it carries one.
-///
-/// Over `transport: store` a request's correlation would live in a router's
-/// memory and end at a restore, a second, weaker promise beside the store's that
-/// nothing sent is lost. A `delivery: causal` binding is the route of a group
-/// (docs/adr/0085, section 3.2): every member is delivered what is sent on it, so
-/// no one of them is the responder, and a route carries the changes its layer
-/// tagged, which no core's request is. Deploy validation refuses a binding that
-/// declares both, so a binding has one answer.
-fn one_way(partial: &PartialTarget) -> Option<OneWayBinding> {
-    if partial.transport == "store" {
-        Some(OneWayBinding::Store)
-    } else if partial.causal.is_some() {
-        Some(OneWayBinding::CausalGroup)
-    } else {
-        None
-    }
-}
-
 /// docs/adr/0182, D5: a request that waits for its reply
 /// (`<invoke type="sce:mesh-rpc">`) reached over a binding that carries one-way
-/// sends ([`one_way`]) is refused, whatever backend the machine is generated for;
+/// sends ([`BindingConfig::one_way`]) is refused, whatever backend the machine is generated for;
 /// what answers a send is a later send. An `srcexpr` site reaches every
 /// declared binding ([`contribute_srcexpr_partials`]), a one-way binding among
 /// them, since the build cannot tell which one its expression names. Asked of
@@ -2454,14 +2434,15 @@ fn one_way(partial: &PartialTarget) -> Option<OneWayBinding> {
 /// order is the one named.
 fn refuse_requests_over_one_way_bindings(
     machine_name: &str,
+    bindings: &std::collections::HashMap<TargetId, BindingConfig>,
     partials: &[PartialTarget],
 ) -> Result<(), TopologyError> {
-    let mut one_way_bindings: Vec<(&PartialTarget, OneWayBinding)> = partials
-        .iter()
-        .filter_map(|pt| Some((pt, one_way(pt)?)))
-        .collect();
-    one_way_bindings.sort_by(|(a, _), (b, _)| a.target.cmp(&b.target));
-    for (pt, binding) in one_way_bindings {
+    let mut by_target: Vec<&PartialTarget> = partials.iter().collect();
+    by_target.sort_by(|a, b| a.target.cmp(&b.target));
+    for pt in by_target {
+        let Some(binding) = bindings.get(&pt.target).and_then(BindingConfig::one_way) else {
+            continue;
+        };
         if let Some(site) = pt.invoke_sites.first() {
             return Err(TopologyError::RequestOverOneWayBinding {
                 machine: machine_name.to_string(),
@@ -2611,7 +2592,7 @@ pub fn build_resolved_targets(
 
     validate_binding_extras(machine_name, &partials)?;
     validate_fresh_steps(deploy, machine_name, &partials)?;
-    refuse_requests_over_one_way_bindings(machine_name, &partials)?;
+    refuse_requests_over_one_way_bindings(machine_name, bindings, &partials)?;
     let mut resolved = finalize_targets(partials, machine_name, external)?;
     // docs/adr/0085, sections 3.2 and 3.3: a causal SOME/IP pool binding
     // sends its vector and its repairs to every view member it reaches, so
@@ -6055,6 +6036,7 @@ fn collect_nested_subscribe_notices(
 mod tests {
     use super::*;
     use crate::mesh::deploy::parse_deploy_str;
+    use crate::mesh::error::OneWayBinding;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8129,8 +8111,8 @@ topology:
 
     /// docs/adr/0182, D5: a request that waits for its reply, reached over a store binding, is
     /// refused, naming the request and the state that holds it. Red if
-    /// `refuse_requests_over_one_way_bindings` is not called, or `one_way` does not name the
-    /// store bindings.
+    /// `refuse_requests_over_one_way_bindings` is not called, or `BindingConfig::one_way` does not
+    /// name the store bindings.
     #[test]
     fn a_request_over_a_store_binding_is_refused() {
         match resolve_over_store(&mesh_rpc_sender_scxml(None), "") {
@@ -8188,8 +8170,8 @@ topology:
     /// docs/adr/0182, D5: a request reached over the route of a causal group, which no one of its
     /// members is the responder of, is refused as one over the store is, whether the document
     /// writes the group or names its target at run time, which may be the group; one to a machine
-    /// bound beside the group is resolved. Red if `one_way` does not name the causal bindings (the
-    /// first two are resolved), or names every binding (the last is refused).
+    /// bound beside the group is resolved. Red if `BindingConfig::one_way` does not name the causal
+    /// bindings (the first two are resolved), or names every binding (the last is refused).
     #[test]
     fn a_request_over_a_causal_route_is_refused() {
         let written = mesh_rpc_sender_scxml(None);

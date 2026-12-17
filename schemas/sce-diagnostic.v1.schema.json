@@ -606,6 +606,7 @@
         "mesh/deploy-invalid-receipt",
         "mesh/deploy-receipt-without-persistence",
         "mesh/deploy-invalid-store-binding",
+        "mesh/deploy-deadline-on-one-way-binding",
         "mesh/deploy-invalid-retry-policy",
         "mesh/deploy-invalid-auth-policy",
         "mesh/deploy-discovery-not-supported",

@@ -20,8 +20,8 @@
 
 use crate::forge::model::LinkClass;
 use crate::mesh::error::{
-    DeployError, JournalDeclaration, LinkEndpointsWritten, PartitionTransportBindingFailure,
-    RxBusyPollFault, WorkerThreadsFault,
+    DeployError, JournalDeclaration, LinkEndpointsWritten, OneWayBinding,
+    PartitionTransportBindingFailure, RxBusyPollFault, WorkerThreadsFault,
 };
 use crate::mesh::target::TargetId;
 use crate::mesh::transport::ServerDeadlineNotice;
@@ -4012,7 +4012,9 @@ pub struct BindingConfig {
     /// always overrides; if both are present with different values
     /// `sce-build` emits an informational notice (per-invoke override is
     /// expected usage). Absent here AND on the `<param>` ⇒ no deadline
-    /// (the request can wait indefinitely for a reply).
+    /// (the request can wait indefinitely for a reply). Refused on a binding
+    /// that holds no request ([`Self::one_way`];
+    /// `mesh/deploy-deadline-on-one-way-binding`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_ms: Option<u64>,
 
@@ -4216,6 +4218,28 @@ impl BindingConfig {
         self.receipt.unwrap_or_default()
     }
 
+    /// What makes the binding carry one-way sends and no request held for its reply
+    /// (docs/adr/0182, D5), or `None` when it carries one. The one judgement of it: a request
+    /// over such a binding is refused where its machine is resolved
+    /// (`mesh::topology::refuse_requests_over_one_way_bindings`), and a deadline on it, which
+    /// would bound no request, where the deployment is read ([`validate_one_way_deadlines`]).
+    ///
+    /// Over `transport: store` a request's correlation would live in a router's memory and end at
+    /// a restore, a second, weaker promise beside the store's that nothing sent is lost. A
+    /// `delivery: causal` binding is the route of a group (docs/adr/0085, section 3.2): every
+    /// member is delivered what is sent on it, so no one of them is the responder, and a route
+    /// carries the changes its layer tagged, which no core's request is. A binding that declares
+    /// both is refused, so a binding has one answer.
+    pub fn one_way(&self) -> Option<OneWayBinding> {
+        if self.transport == "store" {
+            Some(OneWayBinding::Store)
+        } else if self.delivery == Some(DeliveryMode::Causal) {
+            Some(OneWayBinding::CausalGroup)
+        } else {
+            None
+        }
+    }
+
     /// True iff any of the flat per-binding method/event_group/getter/setter
     /// fields is set (i.e. the single-event sugar path is in use).
     pub fn has_flat_event_fields(&self) -> bool {
@@ -4342,6 +4366,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_binding_field_names(&cfg)?;
     validate_dedup_window(&cfg)?;
     validate_delivery(&cfg)?;
+    validate_one_way_deadlines(&cfg)?;
     validate_custom_tcp_socket(&cfg)?;
     validate_dds_qos(&cfg)?;
 
@@ -6587,6 +6612,34 @@ fn validate_delivery(cfg: &DeployConfig) -> Result<(), DeployError> {
     Ok(())
 }
 
+/// Refuse `deadline_ms:` on a binding that carries one-way sends ([`BindingConfig::one_way`];
+/// docs/adr/0182, D5). The key is the deadline a request takes when its `<param>` gives none
+/// (SCE_MESH.md section 9.5), and such a binding holds no request, so the key would read as a
+/// bound and bound nothing. Walks machines in name order, and a machine's bindings in target
+/// order, so the refusal reported first is the same on every run.
+fn validate_one_way_deadlines(cfg: &DeployConfig) -> Result<(), DeployError> {
+    let machines: BTreeMap<&str, &MachineConfig> = cfg
+        .topology
+        .values()
+        .flat_map(|device| &device.machines)
+        .map(|(name, machine)| (name.as_str(), machine))
+        .collect();
+    for (machine, config) in machines {
+        let mut targets: Vec<(&TargetId, &BindingConfig)> = config.bindings.iter().collect();
+        targets.sort_by(|a, b| a.0.cmp(b.0));
+        for (target, binding) in targets {
+            if let (Some(_), Some(one_way)) = (binding.deadline_ms, binding.one_way()) {
+                return Err(DeployError::DeadlineOnOneWayBinding {
+                    machine: machine.to_string(),
+                    target: target.as_str().to_string(),
+                    binding: one_way,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// One member of a causal group that a causal SOME/IP pool binding reaches,
 /// and the pool instance that member is.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -7710,9 +7763,9 @@ fn validate_outbound_buffer(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// session store they share:
 ///
 /// * a key the binding does not read: `receipt:` (its receipt is the store's, durable by
-///   construction), `retry:` and `auth:` (nothing is transmitted, so nothing is sent again or
-///   refused by the peer), and `deadline_ms:` (it bounds a request that waits for its reply,
-///   which a store binding does not carry, D5);
+///   construction), and `retry:` and `auth:` (nothing is transmitted, so nothing is sent again
+///   or refused by the peer); `deadline_ms:`, which no binding of one-way sends reads, is
+///   [`validate_one_way_deadlines`]'s;
 /// * an end that is no keyed pool (`sessions:`): an envelope is appended by the write that
 ///   keeps a session's checkpoint and taken in by the session its receiving key names, and a
 ///   machine that is one session declares `sessions: { key_from: none }`;
@@ -7775,12 +7828,6 @@ fn validate_store_bindings(cfg: &DeployConfig) -> Result<(), DeployError> {
                     binding.auth.is_some(),
                     "nothing is transmitted, so no peer refuses an envelope: the sender is the \
                      session whose write the store judged under its lease",
-                ),
-                (
-                    "deadline_ms",
-                    binding.deadline_ms.is_some(),
-                    "it bounds a request that waits for its reply, which a store binding does \
-                     not carry: a command's result is a later send",
                 ),
             ] {
                 if written {
@@ -10381,7 +10428,7 @@ topology:
                     sessions: { key_from: data.room, idle_ms: 60000 }\n        bindings:\n          \
                     \"#rooms\": { transport: store }\n";
         let unbound = "          \"#elsewhere\": { transport: wss }";
-        let cases: [(String, &str, &str, Option<&str>, &str); 8] = [
+        let cases: [(String, &str, &str, Option<&str>, &str); 7] = [
             (
                 stored(
                     "          \"#guest\": { transport: store, receipt: durable }",
@@ -10393,18 +10440,6 @@ topology:
                 "#guest",
                 Some("receipt"),
                 "`receipt:` is not read on a store binding",
-            ),
-            (
-                stored(
-                    "          \"#guest\": { transport: store, deadline_ms: 100 }",
-                    GUEST_TO_ROOMS,
-                    true,
-                    "",
-                ),
-                "rooms",
-                "#guest",
-                Some("deadline_ms"),
-                "`deadline_ms:` is not read on a store binding",
             ),
             (
                 stored(ROOMS_TO_GUEST, GUEST_TO_ROOMS, false, ""),
@@ -10492,6 +10527,82 @@ topology:
                 other => panic!("{said}: expected InvalidStoreBinding, got {other:?}"),
             }
         }
+    }
+
+    /// docs/adr/0182, D5: `deadline_ms:` on a binding that carries one-way sends bounds no request,
+    /// so it is refused over the store and over the route of a causal group alike, at the key, with
+    /// the setting that makes the binding one-way and the repair; on a binding that holds a request
+    /// it is read. Red if `validate_one_way_deadlines` is not called (the first two parse), if
+    /// `BindingConfig::one_way` leaves one of the two out (that one parses), or if it names every
+    /// binding (the last is refused).
+    #[test]
+    fn a_deadline_on_a_binding_that_carries_one_way_sends_is_refused() {
+        let deadline = "            deadline_ms: 100\n";
+        let over_the_store = stored(
+            "          \"#guest\":\n            transport: store\n            deadline_ms: 100",
+            GUEST_TO_ROOMS,
+            true,
+            "",
+        );
+        let over_a_group = causal_deploy(deadline, "");
+        for (yaml, want_machine, want_target, one_way, setting, repair) in [
+            (
+                &over_the_store,
+                "rooms",
+                "#guest",
+                OneWayBinding::Store,
+                "(transport: store)",
+                "Remove `deadline_ms:` from it, or bind '#guest' over a transport that carries a \
+                 request.",
+            ),
+            (
+                &over_a_group,
+                "phone_list",
+                "#people",
+                OneWayBinding::CausalGroup,
+                "(delivery: causal)",
+                "Remove `deadline_ms:` from it, or bind '#people' without `delivery: causal`, as \
+                 the one machine that answers.",
+            ),
+        ] {
+            let err = parse_deploy_str(yaml).expect_err("the key bounds no request");
+            let DeployError::DeadlineOnOneWayBinding {
+                machine,
+                target,
+                binding,
+            } = &err
+            else {
+                panic!("{setting}: expected DeadlineOnOneWayBinding, got {err:?}");
+            };
+            assert_eq!(
+                (machine.as_str(), target.as_str(), *binding),
+                (want_machine, want_target, one_way)
+            );
+            let said = err.to_string();
+            assert!(said.contains("declares `deadline_ms:`"), "{said}");
+            assert!(said.contains(setting), "{said}");
+            assert!(said.contains("holds none: "), "{said}");
+            assert!(said.ends_with(repair), "{said}");
+            let row = yaml
+                .lines()
+                .position(|line| line.trim_start().starts_with("deadline_ms:"))
+                .expect("the row of the key");
+            assert_eq!(
+                err.mark_in(yaml).map(|mark| mark.line as usize),
+                Some(row + 1),
+                "{setting}: the refusal stands at the key"
+            );
+        }
+
+        let plain = "          \"#cloud\":\n            transport: wss\n            \
+                     url: wss://cloud.example\n";
+        let cfg = parse_deploy_str(&causal_deploy(&format!("{plain}{deadline}"), ""))
+            .expect("a deadline on a binding that holds a request");
+        let phone = &cfg.topology["phone"].machines["phone_list"];
+        assert_eq!(
+            phone.bindings[&TargetId::new("#cloud").unwrap()].deadline_ms,
+            Some(100)
+        );
     }
 
     /// docs/adr/0116, D5: `sessions.position_from` names the field of a request's data that
