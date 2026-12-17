@@ -106,9 +106,10 @@ const BATCH_FIELDS: [(&str, &str); 7] = [
 
 /// Compositions past the fixtures': the ADR's nested example, a limit name, an optional record,
 /// lengths at the boundary where a head grows by a byte, and an enum of each kind.
-const MORE: [&str; 10] = [
+const MORE: [&str; 11] = [
     "list<list<string[8]>[4]>[3]",
     "string[merge_text=96]",
+    "regexp[24]",
     "optional<record:Item>",
     "list<optional<list<bytes[24]>[24]>>[2]",
     "bytes[23]",
@@ -242,7 +243,8 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
                 }
             }
         }
-        BuildType::Text { max } => Shape::Text { max: max.max },
+        // A regexp is signed as the text it is (docs/adr/0149, D3).
+        BuildType::Text { max } | BuildType::Regexp { max } => Shape::Text { max: max.max },
         BuildType::Bytes { max } => Shape::Bytes { max: max.max },
         BuildType::Optional { .. } => panic!("the grammar refuses an optional of an optional"),
         BuildType::Record { alias } => {
