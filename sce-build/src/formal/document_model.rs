@@ -14708,10 +14708,11 @@ topology:
 
     /// docs/adr/0115, D15, "Labelled by the alias": a block is a chain of
     /// Effects.tla's `Then`, one a statement, so `Then` reads the effect of
-    /// the statements before it once, by the record whose `@` it gives
-    /// `ThenRead`, which runs the statement once and gives its effect as a
-    /// value as well. Turns red if `Then` names its effect a second time, or
-    /// `ThenRead` runs the statement in more than one place.
+    /// the statements before it once, by the record `thenHeld` whose `@` it
+    /// gives `ThenRead`, which runs the statement once and gives its effect
+    /// as a value as well, by `thenRan`. Turns red if `Then` names its effect
+    /// a second time, `ThenRead` runs the statement in more than one place, or
+    /// either record is written where `EXCEPT` reads it.
     #[test]
     fn a_block_reads_the_effect_before_each_statement_once() {
         let top = regex::Regex::new(
@@ -14740,16 +14741,69 @@ topology:
             .find_iter(&then)
             .count();
         assert_eq!(named, 2, "{then}");
+        assert!(then.contains("LET thenHeld == [value |-> e]\n"), "{then}");
         assert!(
-            then.contains("[[value |-> e] EXCEPT !.value = ThenRead(@, S)].value"),
+            then.contains("IN [thenHeld EXCEPT !.value = ThenRead(@, S)].value"),
             "{then}"
         );
         let read = definition("ThenRead");
         assert_eq!(read.matches("S(").count(), 2, "{read}");
         assert!(
-            read.contains("[[value |-> S(e.data)] EXCEPT !.value = ComposedEffect(e, @)].value"),
+            read.contains("LET thenRan == [value |-> S(e.data)]\n"),
             "{read}"
         );
+        assert!(
+            read.contains("IN [thenRan EXCEPT !.value = ComposedEffect(e, @)].value"),
+            "{read}"
+        );
+    }
+
+    /// docs/adr/0115, D15, "Labelled by the alias": the checkers read `@` two
+    /// ways. TLC binds it to the value; Apalache writes it out, once for each
+    /// `@`, as the field of what `EXCEPT` is applied to, so a record or a
+    /// call written there is evaluated again at each, and in a chain of `n`
+    /// statements `k^n` times. What an `EXCEPT` that reads `@` is applied to
+    /// is therefore a name in every module of the semantics: a variable, a
+    /// parameter, or a `LET` with no parameter, which Apalache evaluates once.
+    /// Turns red if one is applied to anything else, as Effects.tla's `Then`
+    /// was while Apalache's runs of StaticHostCall ended out of memory.
+    #[test]
+    fn an_except_that_reads_its_old_value_is_applied_to_a_name() {
+        let mut read = 0;
+        for (module, text) in SEMANTICS_MODULES {
+            let code = code_of_module(text);
+            for (at, word) in code.match_indices("EXCEPT") {
+                // What the brackets of this EXCEPT hold after the word, the
+                // brackets within them balanced.
+                let mut depth = 1_usize;
+                let after: String = code[at + word.len()..]
+                    .chars()
+                    .take_while(|c| {
+                        match c {
+                            '[' => depth += 1,
+                            ']' => depth -= 1,
+                            _ => {}
+                        }
+                        depth > 0
+                    })
+                    .collect();
+                if !after.contains('@') {
+                    continue;
+                }
+                read += 1;
+                let before = code[..at].trim_end();
+                let applied_to_a_name = before
+                    .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    .ends_with('[')
+                    && !before.ends_with('[');
+                let line = before.rsplit('\n').next().unwrap_or_default();
+                assert!(
+                    applied_to_a_name,
+                    "{module}.tla reads @ of what it writes out, {line} EXCEPT{after}"
+                );
+            }
+        }
+        assert!(read > 0, "no EXCEPT of the semantics reads @");
     }
 
     /// The name of every definition of a module's code, a LET's among them.

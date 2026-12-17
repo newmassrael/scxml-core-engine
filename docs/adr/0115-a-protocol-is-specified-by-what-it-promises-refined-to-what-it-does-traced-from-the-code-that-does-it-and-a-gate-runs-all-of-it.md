@@ -54,6 +54,9 @@
   the gate judges, whose judgement took about two hours: the observation before the last is kept only where an
   `<sce:step>` reads it, a temporal property is checked once, over the whole graph, and the connection's
   explorations give three events from outside, where they gave four (section D15, "What a search keeps").
+- Amended 2026-12-18 at the lanes formal-symbolic and formal-traces, whose runs of StaticHostCall under Apalache ended
+  out of memory: what an `EXCEPT` that reads `@` is applied to is a name, since Apalache writes `@` out where TLC binds
+  it (section D15, "Labelled by the alias").
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
@@ -740,6 +743,18 @@ Before the bundling those predicates were invariants, evaluated in the state and
   A model's own folds (an algorithm's loop, a trace's rows) are written as these, and Effects.tla's `Then`, of which a
   block is a chain, reads the effect before it once the same way. DocumentTables.tla's folds stay Apalache's: they are
   in `StructureOf`, a constant TLC evaluates once before it explores, and the module instantiates no value module.
+- What an `EXCEPT` that reads `@` is applied to is a name (amended 2026-12-18, at two lanes judged after landing,
+  formal-symbolic and formal-traces, whose runs of StaticHostCall under Apalache ended out of memory from the commit
+  their modules typed again). The two checkers read `@` differently. TLC binds it to the value. Apalache's reader
+  writes it out, once for each `@`, as the field of what `EXCEPT` is applied to, and its inliner gives an operator of
+  parameters its arguments as text, once for each read. `Then` applied `EXCEPT` to a record written in place,
+  `[[value |-> e] EXCEPT !.value = ThenRead(@, S)]`: one evaluation of `e` to TLC, and to Apalache as many copies of it
+  as `ThenRead` reads, multiplied by each statement of the block. `Then` and `ThenRead` now name that record by a `LET`
+  with no parameter, which each checker reads once, so a block's formula grows with its statements and not with a
+  power of them. What the runs check, their bounds and the values computed are the same. That Apalache copies is read
+  from its sources (0.63.0: the reader of `@` and the inliner), and no copy was counted in a run. A fold's step needs no
+  such name: its accumulator is its parameter, which Apalache binds to a value at each pass. Held by
+  `an_except_that_reads_its_old_value_is_applied_to_a_name` over every module of the semantics.
 - What has no such form stays a cost where TLC keeps nothing: a `LET` or an argument read in several places whose value
   is of another type than what reads it (an algorithm's answers, a statement's computed value) is evaluated at each
   read, a cost exponential in how deep the document nests them, bounded by its text and not by a fold's passes. TLA+
