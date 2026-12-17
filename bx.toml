@@ -1199,8 +1199,29 @@ run = '. scripts/lib/go_toolchain.sh || exit 2; sce_go_select verify || true; ct
 #     docs/formal/documents. Each module the step writes names in its head the digest of the modules
 #     of the semantics the generator carries (docs/adr/0211, D6): those modules of docs/formal,
 #     written by hand and compiled into the generator, are in the generator's block of every action.
+#
+# It took over the work of the fifteen actions `replaces` names, one each of these trees had. bx
+# reads what memory the action needs from their runs until it has one of its own that wrote a tree
+# (bx RFC 0003, "replaces").
 [actions.regen-trees]
 run = 'scripts/regen_all_committed_trees.sh runtime-kotlin runtime-go runtime-python runtime-swift runtime-c link-runtime seam-conformance formal-models runtime-rust'
+replaces = { actions = [
+    "regen-runtime-rust",
+    "regen-runtime-kotlin",
+    "regen-runtime-go",
+    "regen-runtime-python",
+    "regen-runtime-swift",
+    "regen-runtime-c",
+    "regen-link-runtime",
+    "regen-seam-conformance",
+    "regen-mesh-rust",
+    "regen-mesh-cpp",
+    "regen-mesh-kotlin",
+    "regen-mesh-swift",
+    "regen-mesh-swift-wss",
+    "regen-specs",
+    "regen-formal-models",
+] }
 inputs = [
     ".cargo/**",
     "Cargo.toml",
