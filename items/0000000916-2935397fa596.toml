@@ -7,3 +7,7 @@ base = "d9d1497b75853c4d2ab8aa334e2fe365be5865df"
 machine = "mf977c53d872e"
 at = 1797471834
 after = [915]
+
+[cancel]
+by = "mf977c53d872e"
+at = 1797478159
