@@ -47,6 +47,15 @@ use crate::model::{Action, SCXMLModel};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
+/// The most states the automaton of `var`'s regular expression has
+/// ([`StaticField::regexp_states`]); `None` for a variable of any other type.
+fn regexp_states(var: &crate::model::Variable) -> Option<u32> {
+    var.value_type
+        .as_ref()
+        .filter(|ty| ty.is_regexp())
+        .map(|_| crate::forge::regexp_literal::nfa_state_bound())
+}
+
 /// One variable of a `sce-static` machine as the backend declares it: its
 /// document id, the field name generated code spells, the backend type, and
 /// the lowered initial value.
@@ -111,6 +120,13 @@ pub struct StaticField {
     /// target whose byte buffer can be written into hands out
     /// (docs/adr/0005, decision 2).
     pub holds_bytes: bool,
+    /// For a regular expression supplied at run time, `regexp[N]` or an
+    /// optional one (docs/adr/0149, D3), the most states its automaton has:
+    /// the build's `regexp_nfa_states`, which a restored value is checked by,
+    /// and its grammar, as a decoded field of the type is. Its
+    /// [`Self::saved_type`] is the `string` every lane holds it as. `None`
+    /// for every other type, a text among them.
+    pub regexp_states: Option<u32>,
     /// A parent's `<param>` or `namelist` may hand this variable a value
     /// (§scxml-6.4.1): a bool, a number or a text, and an optional value of one
     /// of them. A list, a record, an enum and bytes are not seeded, nor is an
@@ -11678,6 +11694,7 @@ fn union_variable_field(
         elem_bound: None,
         reader: None,
         holds_bytes: false,
+        regexp_states: None,
         seeded: false,
         module_parameter: false,
         starts_empty: false,
@@ -11966,6 +11983,7 @@ fn composed_record_variable_field(
         elem_bound: None,
         reader: None,
         holds_bytes: false,
+        regexp_states: None,
         seeded: false,
         module_parameter: false,
         starts_empty: false,
@@ -13689,11 +13707,14 @@ pub fn lower(
             // no initial value is lowered for it: its slot is declared with its
             // type ([`StaticField::module_parameter`]) and the component fills it
             // from the run's module parameters before the machine starts.
+            // A suite's run hands over a text no check made a regular expression,
+            // so no module parameter is one (docs/adr/0149, D3).
             let module_parameter = module_parameters.contains(&var.id);
             if module_parameter
                 && var
                     .value_type
                     .as_ref()
+                    .filter(|ty| !ty.is_regexp())
                     .and_then(crate::forge::model::AlgorithmValueType::scalar)
                     .is_none()
             {
@@ -13808,6 +13829,7 @@ pub fn lower(
                     elem_bound: None,
                     reader: None,
                     holds_bytes: holds_bytes(schema),
+                    regexp_states: None,
                     seeded: false,
                     module_parameter: false,
                     starts_empty: false,
@@ -13918,6 +13940,7 @@ pub fn lower(
                     elem_bound: None,
                     reader: None,
                     holds_bytes: false,
+                    regexp_states: None,
                     seeded: false,
                     module_parameter: false,
                     starts_empty: true,
@@ -14055,6 +14078,7 @@ pub fn lower(
                     elem_bound: held.elem_bound,
                     reader: None,
                     holds_bytes: held.holds_bytes,
+                    regexp_states: None,
                     seeded: false,
                     module_parameter: false,
                     starts_empty: true,
@@ -14107,6 +14131,7 @@ pub fn lower(
                     elem_bound: None,
                     reader: None,
                     holds_bytes: holds_bytes(&place.schema),
+                    regexp_states: None,
                     seeded: false,
                     module_parameter: false,
                     starts_empty: false,
@@ -14179,6 +14204,7 @@ pub fn lower(
                     elem_bound: None,
                     reader: None,
                     holds_bytes: false,
+                    regexp_states: regexp_states(var),
                     seeded: crate::forge::static_datamodel::seed_slot(var).is_some(),
                     module_parameter: false,
                     starts_empty: false,
@@ -14237,6 +14263,7 @@ pub fn lower(
                     elem_bound: None,
                     reader: None,
                     holds_bytes: false,
+                    regexp_states: None,
                     seeded: false,
                     module_parameter,
                     starts_empty: false,
@@ -14309,6 +14336,7 @@ pub fn lower(
                 elem_bound: None,
                 reader: None,
                 holds_bytes: false,
+                regexp_states: regexp_states(var),
                 // A module parameter's value is the suite's, and never a parent's.
                 seeded: !module_parameter
                     && crate::forge::static_datamodel::seed_slot(var).is_some(),
@@ -16129,6 +16157,7 @@ fn striped_field(
         elem_bound: None,
         reader: None,
         holds_bytes: false,
+        regexp_states: None,
         seeded: false,
         module_parameter: false,
         starts_empty: false,

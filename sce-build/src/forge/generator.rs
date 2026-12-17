@@ -976,6 +976,13 @@ pub struct ImportContext {
     #[serde(skip)]
     pub param_bounds: Vec<Option<crate::forge::value_type::Bound>>,
 
+    /// For an imported algorithm: which of its slots hold a regular expression
+    /// supplied at run time (docs/adr/0149, D3,
+    /// [`crate::forge::types::FuncSig::regexps`]). None for every other import.
+    /// Not template context.
+    #[serde(skip)]
+    pub regexps: crate::forge::regexp_value::RegexpSlots,
+
     /// For stateless kinds: return type of the imported function. Transform →
     /// first output type (or `None` for multi-output); Condition → `Bool`;
     /// Lookup → output type. `None` for stateful kinds or unresolved imports.
@@ -2807,6 +2814,7 @@ fn resolve_single_import(
         qualified_call: String::new(),
         param_types: Vec::new(),
         param_bounds: Vec::new(),
+        regexps: Default::default(),
         ret_type: None,
         host_only: None,
         returned_buffer: None,
@@ -61669,6 +61677,10 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// registers under `<alias>.decode` and `<alias>.encode`
     /// ([`crate::forge::codec_call::signatures`], docs/adr/0205).
     codec_calls: Vec<(String, crate::forge::types::FuncSig)>,
+    /// Every parameter and local that holds a regular expression supplied at
+    /// run time (docs/adr/0149, D3, [`crate::forge::types::TypeCtx::regexps`]),
+    /// beside the text or the optional value it is read as.
+    pub(crate) regexps: Vec<(String, crate::forge::regexp_value::RegexpName)>,
     /// `"<name>.<field>"` for a collection element's fields.
     members: Vec<(String, SceType)>,
     /// Each field of a collection element the backend prints from its plan,
@@ -61990,6 +62002,24 @@ impl<'a> AlgorithmTypes<'a> {
         let mut text_buffers: Vec<String> = Vec::new();
         let declared_text_buffers = m.text_buffers();
         let bindings = m.body_bindings();
+        let regexp = |name: &str, ty: &AlgorithmValueType, max| {
+            crate::forge::regexp_value::RegexpName::of(ty, max).map(|held| (name.to_string(), held))
+        };
+        let regexps: Vec<(String, crate::forge::regexp_value::RegexpName)> = m
+            .signature
+            .params
+            .iter()
+            .filter_map(|p| regexp(&p.name, &p.sce_type, p.bound.as_ref()))
+            .chain(bindings.iter().filter_map(|binding| match binding {
+                crate::forge::model::AlgorithmBinding::Local { name, sce_type } => {
+                    regexp(name, sce_type, None)
+                }
+                crate::forge::model::AlgorithmBinding::ForeachItem { .. }
+                | crate::forge::model::AlgorithmBinding::ForeachKey { .. }
+                | crate::forge::model::AlgorithmBinding::RecordLocal { .. }
+                | crate::forge::model::AlgorithmBinding::UnionLocal { .. } => None,
+            }))
+            .collect();
         // The element of every list local, which a foreach over that buffer
         // takes its item from as one over a list parameter does.
         let buffer_elems: std::collections::HashMap<&str, &AlgorithmValueType> = bindings
@@ -62489,6 +62519,7 @@ impl<'a> AlgorithmTypes<'a> {
             optional_record_values,
             borrowed_records,
             codec_calls: crate::forge::codec_call::signatures(imports),
+            regexps,
             members,
             member_accessors,
             record_members,
@@ -62930,6 +62961,9 @@ impl<'a> AlgorithmTypes<'a> {
                     .insert(param.name.as_str(), bound.clone());
             }
         }
+        for (name, regexp) in &self.regexps {
+            type_ctx.regexps.insert(name.as_str(), regexp.clone());
+        }
         // What `_x.limits.<name>` reads (docs/adr/0050).
         for (name, value) in &self.limits {
             type_ctx.limits.insert(name.as_str(), *value);
@@ -63036,6 +63070,7 @@ impl<'a> AlgorithmTypes<'a> {
                         FuncSig {
                             may_fail: imp.may_fail,
                             bounds: imp.param_bounds.clone(),
+                            regexps: imp.regexps.clone(),
                             ret_bound,
                             unions: slots
                                 .params
@@ -63081,6 +63116,7 @@ impl<'a> AlgorithmTypes<'a> {
                     FuncSig {
                         may_fail: imp.may_fail,
                         bounds: imp.param_bounds.clone(),
+                        regexps: imp.regexps.clone(),
                         ret_bound,
                         ..FuncSig::new(params, ret)
                     },
@@ -67139,6 +67175,7 @@ mod tests {
             qualified_call: String::new(),
             param_types: Vec::new(),
             param_bounds: Vec::new(),
+            regexps: Default::default(),
             ret_type: None,
             host_only: None,
             returned_buffer: None,
@@ -68115,6 +68152,7 @@ mod tests {
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 param_bounds: Vec::new(),
+                regexps: Default::default(),
                 ret_type: None,
                 host_only: None,
                 returned_buffer: None,
@@ -68220,6 +68258,7 @@ mod tests {
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 param_bounds: Vec::new(),
+                regexps: Default::default(),
                 ret_type: None,
                 host_only: None,
                 returned_buffer: None,

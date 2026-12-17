@@ -24,6 +24,6 @@ PY
 
 mutation_case "a list's element count is taken for a text's bytes" <<'PY'
 edit("sce-build/src/forge/static_imports.rs",
-     "    if !matches!(\n        present,\n        AlgorithmValueType::Text { .. } | AlgorithmValueType::Bytes { .. }\n    ) {\n",
+     "    if !matches!(\n        present,\n        AlgorithmValueType::Text { .. }\n            | AlgorithmValueType::Regexp { .. }\n            | AlgorithmValueType::Bytes { .. }\n    ) {\n",
      "    if matches!(present, AlgorithmValueType::Scalar(_)) {\n")
 PY

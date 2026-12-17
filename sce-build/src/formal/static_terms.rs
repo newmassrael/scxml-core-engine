@@ -1777,7 +1777,9 @@ fn call(
 /// `matches(t, r)` or `search(t, r)` (docs/adr/0149, D1): whether the text
 /// `t` is, or holds a part that is, in the language of `r`, read by the
 /// automaton the build compiles `r` into ([`Automaton`]). `r` is a literal
-/// the build judges (docs/adr/0149, D2), and one it refuses is named.
+/// the build judges (docs/adr/0149, D2), or `regexp(t)` of one, and one it
+/// refuses is named; a test against a value of `regexp[N]` (D3) is named as
+/// one the model does not write.
 fn text_test(
     test: Test,
     args: &[TypedExpr],
@@ -1792,7 +1794,9 @@ fn text_test(
     if !matches!(text.ty, InferredType::Str | InferredType::TextBuffer) {
         return Err(why(format!("`{name}()` of a value that is no text")));
     }
-    let ExprKind::StringLit { value } = &regexp.kind else {
+    // A value of `regexp[N]` is a language the run alone knows, which no
+    // automaton the build writes into the model reads.
+    let Some(value) = crate::forge::expr::tested_literal(regexp) else {
         return Err(why(format!(
             "`{name}()` of a regular expression that is no string literal (docs/adr/0149, D2)"
         )));

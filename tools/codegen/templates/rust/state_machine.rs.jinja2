@@ -1603,7 +1603,11 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
 {%- if parts.of_set %}::sce_rust_runtime::saved_state::set{{ read }}{{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map{{ read }}{{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|saved, what| {{ saved_keyed_reader("saved", "what", parts.value_parts) }}{% else %}{{ saved_part_reader(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
 {%- endmacro %}
 {% macro saved_read(field) -%}
-{% if field.saved_kind == "optional" and field.bound is not none and field.saved_type == "bytes" -%}
+{% if field.regexp_states is not none and field.saved_kind == "optional" -%}
+::sce_rust_runtime::saved_state::optional(saved.variable("{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::regexp::<{{ field.bound }}, SceStorage>(present, "{{ field.id }}", {{ field.regexp_states }}))?
+{%- elif field.regexp_states is not none -%}
+::sce_rust_runtime::saved_state::regexp::<{{ field.bound }}, SceStorage>(saved.variable("{{ field.id }}")?, "{{ field.id }}", {{ field.regexp_states }})?
+{%- elif field.saved_kind == "optional" and field.bound is not none and field.saved_type == "bytes" -%}
 ::sce_rust_runtime::saved_state::optional(saved.variable("{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::bounded_bytes(present, "{{ field.id }}"))?
 {%- elif field.bound is not none and field.saved_type == "bytes" -%}
 ::sce_rust_runtime::saved_state::bounded_bytes(saved.variable("{{ field.id }}")?, "{{ field.id }}")?
@@ -1632,8 +1636,9 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
    (`SavedValue::judge_saved`). A map or a set a judge reads is read into one of
    the same keys, values and bound held on the heap, whose keys are told apart as
    the variable's would be (`saved_state::map_judge`), so no map at its bound is
-   held on any stack. A byte string held to its bound is read whole, in a call of
-   its own (`place::try_assign`, `saved_state::judged`). #}
+   held on any stack. A byte string held to its bound, and a regular expression,
+   checked as one a decode reads is (docs/adr/0149, D3), are each read whole, in
+   a call of its own (`place::try_assign`, `saved_state::judged`). #}
 {% macro saved_field(field, form) -%}
 {% if field.open and form == "into" -%}
 ::sce_rust_runtime::saved_state::striped_map_read_into(&mut policy.{{ field.name }}, saved.variable("{{ field.id }}")?, "{{ field.id }}", {{ field.open.width_bound }}, {{ saved_part_reader(field.saved_map.key_bytes, field.saved_map.key_crossing) }}, {{ saved_striped_value_reader(field) }})?;
@@ -1643,7 +1648,7 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
 {{ saved_keyed_reader('saved.variable("' ~ field.id ~ '")?', '"' ~ field.id ~ '"', field.saved_map, "&mut policy." ~ field.name) }}?;
 {%- elif field.saved_map -%}
 {{ saved_keyed_reader('saved.variable("' ~ field.id ~ '")?', '"' ~ field.id ~ '"', field.saved_map, none, field.ty) }}?;
-{%- elif field.bound is not none and field.saved_type == "bytes" -%}
+{%- elif field.regexp_states is not none or (field.bound is not none and field.saved_type == "bytes") -%}
 {% if form == "into" %}::sce_rust_runtime::place::try_assign(&mut policy.{{ field.name }}, || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> { Ok({{ saved_read(field) }}) })?;{% else %}::sce_rust_runtime::saved_state::judged(|| -> Result<{{ field.ty }}, ::sce_rust_runtime::saved_state::StateRefusal> { Ok({{ saved_read(field) }}) })?;{% endif %}
 {%- elif form == "into" -%}
 ::sce_rust_runtime::saved_state::SavedValue::read_into(&mut policy.{{ field.name }}, saved.variable("{{ field.id }}")?, "{{ field.id }}")?;

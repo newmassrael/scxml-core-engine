@@ -386,11 +386,13 @@ class {{ machine_name }}StateMachine(
    (docs/SCE_TEST_PROFILE.md §11.8), whether or not the machine saves. A
    union reads itself back by its tag as a record does (docs/adr/0092,
    section 6.1 item 7). #}
-{% macro saved_read(kind, type, value, what, bound, elem) -%}
+{% macro saved_read(kind, type, value, what, bound, elem, states) -%}
 {%- if kind == "optional" and elem in ["enum", "record", "union"] -%}
 SavedValues.optional({{ value }}, {{ what }}) { e, w -> {{ type }}.fromSaved(e, w) }
 {%- elif kind == "optional" and type == "bytes" -%}
 SavedValues.optional({{ value }}, {{ what }}) { e, w -> SavedValues.bytes(e, w, {{ bound if bound is not none else "Int.MAX_VALUE" }}) }
+{%- elif kind == "optional" and states is not none -%}
+SavedValues.optional({{ value }}, {{ what }}) { e, w -> SavedValues.regexp(e, w, {{ bound }}, {{ states }}) }
 {%- elif kind == "optional" and type == "string" and bound is not none -%}
 SavedValues.optional({{ value }}, {{ what }}) { e, w -> SavedValues.string(e, w, {{ bound }}) }
 {%- elif kind == "optional" -%}
@@ -403,6 +405,8 @@ SavedValues.list({{ value }}, {{ what }}, {{ bound }}) { e, w -> SavedValues.{{ 
 SavedValues.list({{ value }}, {{ what }}, {{ bound }}) { e, w -> {{ type }}.fromSaved(e, w) }
 {%- elif type == "bytes" -%}
 SavedValues.bytes({{ value }}, {{ what }}, {{ bound if bound is not none else "Int.MAX_VALUE" }})
+{%- elif states is not none -%}
+SavedValues.regexp({{ value }}, {{ what }}, {{ bound }}, {{ states }})
 {%- elif type == "string" and bound is not none -%}
 SavedValues.string({{ value }}, {{ what }}, {{ bound }})
 {%- else -%}
@@ -540,7 +544,7 @@ SavedValues.{{ type }}({{ value }}, {{ what }})
 
     private fun acceptModuleParametersPart{{ loop.index0 }}(given: com.sce.runtime.test.ModuleParameters) {
 {% for field in part %}
-        {{ field.name }} = {{ saved_read(field.saved_kind, field.saved_type, 'given.of("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem) }}
+        {{ field.name }} = {{ saved_read(field.saved_kind, field.saved_type, 'given.of("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem, field.regexp_states) }}
 {% endfor %}
     }
 {% endfor %}
@@ -829,7 +833,7 @@ SavedValues.of({{ name }})
     // has already held to its variables' types.
     private fun restoreVariablesPart{{ loop.index0 }}(savedGrown: SavedState) {
 {% for field in part %}
-        {{ field.name }} = {{ saved_read(field.saved_kind, field.saved_type, 'savedGrown.variable("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem) }}
+        {{ field.name }} = {{ saved_read(field.saved_kind, field.saved_type, 'savedGrown.variable("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem, field.regexp_states) }}
 {% endfor %}
     }
 {% endfor %}
@@ -852,7 +856,7 @@ SavedValues.of({{ name }})
 
     private fun judgeVariablesPart{{ loop.index0 }}(savedGrown: SavedState) {
 {% for field in part %}
-        {{ saved_read(field.saved_kind, field.saved_type, 'savedGrown.variable("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem) }}
+        {{ saved_read(field.saved_kind, field.saved_type, 'savedGrown.variable("' ~ field.id ~ '")', '"' ~ field.id ~ '"', field.bound, field.saved_elem, field.regexp_states) }}
 {% endfor %}
     }
 {% endfor %}

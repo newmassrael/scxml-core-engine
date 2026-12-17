@@ -7475,12 +7475,7 @@ impl AlgorithmModel {
         collect_buffers_and_returns(&self.body, &mut buffers, &mut returned);
         buffers
             .into_iter()
-            .filter(|(_, ty)| {
-                matches!(
-                    ty,
-                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
-                )
-            })
+            .filter(|(_, ty)| matches!(ty, AlgorithmValueType::Text { .. }))
             .map(|(name, _)| name)
             .collect()
     }
@@ -7717,12 +7712,12 @@ pub fn is_buffer_local(sce_type: &AlgorithmValueType, init: Option<&str>) -> boo
 /// Whether a `<sce:var>` of `sce_type` that states `init`, or none, is a text
 /// buffer (docs/adr/0184, D3): a text local that states no `init`, which starts
 /// empty and is filled only by `<sce:append>`, as a byte buffer is. A text local
-/// with an `init` is a value.
+/// with an `init` is a value. A local of `regexp[N]` is no buffer, whatever it
+/// states: a text filled an append at a time is held to no check of a regular
+/// expression, so one is a value, its `init` a regular expression
+/// (docs/adr/0149, D3).
 pub fn is_text_buffer(sce_type: &AlgorithmValueType, init: Option<&str>) -> bool {
-    matches!(
-        sce_type,
-        AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
-    ) && init.is_none()
+    matches!(sce_type, AlgorithmValueType::Text { .. }) && init.is_none()
 }
 
 /// SCE byte-buffer-build (SCE_FORGE.md §4.12): the buffer local an algorithm
@@ -7736,7 +7731,8 @@ pub fn is_text_buffer(sce_type: &AlgorithmValueType, init: Option<&str>) -> bool
 /// An algorithm that returns a text builds it in a text buffer when its body
 /// declares one (docs/adr/0184, D3): the output is then chosen the same way
 /// among its text buffers, and it is `None` for a body that declares none,
-/// whose returns write their text whole.
+/// whose returns write their text whole. One that returns a `regexp[N]` builds it
+/// in no buffer ([`is_text_buffer`]), so each of its returns writes it whole.
 ///
 /// ⚠ One answer for the parser, which judges the output against the
 /// signature, and every backend, which writes it into the caller's destination
@@ -7747,7 +7743,7 @@ pub fn output_buffer_of<'a>(
 ) -> Option<&'a str> {
     let returns_text = match signature.return_type.as_ref() {
         Some(ty) if ty.is_append_buffer() => false,
-        Some(AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }) => true,
+        Some(AlgorithmValueType::Text { .. }) => true,
         _ => return None,
     };
     let mut buffers = Vec::new();
@@ -7755,13 +7751,7 @@ pub fn output_buffer_of<'a>(
     collect_buffers_and_returns(body, &mut buffers, &mut returned);
     let candidates: Vec<&str> = buffers
         .into_iter()
-        .filter(|(_, ty)| {
-            !returns_text
-                || matches!(
-                    ty,
-                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
-                )
-        })
+        .filter(|(_, ty)| !returns_text || matches!(ty, AlgorithmValueType::Text { .. }))
         .map(|(name, _)| name)
         .collect();
     returned

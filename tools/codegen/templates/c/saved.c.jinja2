@@ -335,7 +335,7 @@ SCE_SM_FN static bool {{ _t }}_saved_read_{{ field.name }}(sce_jv_t v, const cha
     (void)at;
     memset(&value, 0, sizeof(value));
 {% if field.saved_kind == "scalar" %}
-    if (!{{ get_scalar(false, field.saved_type, field.bound, "v", "what", "value") }}) {
+    if (!{{ get_scalar(false, field.saved_type, field.bound, "v", "what", "value", field.regexp_states) }}) {
         return false;
     }
 {% elif field.saved_kind == "enum" %}
@@ -356,7 +356,7 @@ SCE_SM_FN static bool {{ _t }}_saved_read_{{ field.name }}(sce_jv_t v, const cha
 {% elif field.saved_kind == "optional" %}
     if (!sce_jv_is_null(v)) {
         value.present = true;
-        if (!{{ get_scalar(field.saved_elem == "enum", field.saved_type, field.bound, "v", "what", "value.value") }}) {
+        if (!{{ get_scalar(field.saved_elem == "enum", field.saved_type, field.bound, "v", "what", "value.value", field.regexp_states) }}) {
             return false;
         }
     }

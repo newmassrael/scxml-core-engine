@@ -223,6 +223,32 @@ pub(crate) fn rust_test(automaton: &Automaton, test: Test, bytes: RustExpr) -> R
     RustExpr::block(items.into_iter().map(RustStmt::Item).collect(), walk)
 }
 
+/// The call that tests `bytes`, the UTF-8 bytes of a text, against `regexp`, a value of
+/// `regexp[N]` of at most `bound` bytes (docs/adr/0149, D3): its automaton built and simulated
+/// in inline storage of the build's `regexp_nfa_states` and of `bound`, in a block that asserts
+/// the unit's Unicode version as a literal's does (D5), since a value's `\p{..}` is read of the
+/// runtime's data. The call answers the failure of a text that is none, which `?` hands on.
+pub(crate) fn rust_value_test(
+    test: Test,
+    bytes: RustExpr,
+    regexp: RustExpr,
+    bound: &str,
+) -> RustExpr {
+    let items = rust_unicode_version(
+        "a regular expression checked by one Unicode version is tested by a runtime of another",
+    );
+    let call = RustExpr::path_call(
+        format!(
+            "::sce_forge_runtime::algorithm::{}_value::<{}, {bound}>",
+            test_name(test),
+            nfa_state_bound()
+        ),
+        vec![bytes, regexp],
+    )
+    .tried();
+    RustExpr::block(items.into_iter().map(RustStmt::Item).collect(), call)
+}
+
 /// The narrowest unsigned type that numbers `states` states (docs/adr/0067).
 fn state_type(states: usize) -> &'static str {
     if states <= 1 << 8 {

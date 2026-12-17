@@ -71,12 +71,14 @@ pub struct ReturnedBuffer {
 }
 
 impl ReturnedBuffer {
-    /// What an algorithm of `signature` returns, when it returns a text or a
-    /// byte string; `None` for every other return and for none.
+    /// What an algorithm of `signature` returns, when it returns a text, a
+    /// regular expression or a byte string; `None` for every other return and for none.
     pub(crate) fn of(signature: &AlgorithmSignature) -> Option<Self> {
         let returned = signature.return_type.as_ref()?;
         let text = match returned {
-            AlgorithmValueType::Text { .. } => true,
+            // A regular expression supplied at run time is written out as the
+            // text it is held as (docs/adr/0149, D3).
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. } => true,
             AlgorithmValueType::Bytes { .. } => false,
             _ => return None,
         };

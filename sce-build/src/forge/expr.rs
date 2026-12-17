@@ -1288,6 +1288,7 @@ fn resolve_then_rename(
     // place is still the name the author wrote.
     if matches!(target, ExprTarget::Rust) {
         bound_rust_normal_forms(ast, ctx, source)?;
+        bound_rust_regexp_tests(ast, ctx, source)?;
     }
     // docs/adr/0149, D3: each `regexp(t)` spelled as the lane makes a regular
     // expression, while each place is still the name the author wrote.
@@ -1872,6 +1873,7 @@ fn resolve_names(
     reject_union_arguments(ast, ctx, source)?;
     reject_list_arguments(ast, ctx, source)?;
     reject_arguments_past_bounds(ast, ctx, source)?;
+    reject_unmade_regexps(ast, ctx, source)?;
     reject_composed_operands(ast, ctx, source, ReadThrough::Whole)?;
     lower_bytes_eq(ast, ctx);
     Ok(())
@@ -2545,6 +2547,69 @@ fn reject_arguments_past_bounds(
     expr.children()
         .into_iter()
         .try_for_each(|child| reject_arguments_past_bounds(child, ctx, source))
+}
+
+/// Refuse every argument handed to a parameter of `regexp[N]` that no check made
+/// a regular expression ([`judge_regexp_argument`]), at any depth of `expr`
+/// (docs/adr/0149, D3).
+fn reject_unmade_regexps(expr: &TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> Result<(), Refusal> {
+    if let ExprKind::Call { callee, args, .. } = &expr.kind {
+        if let ExprKind::Ident(name) = &callee.kind {
+            if let Some(signature) = ctx.lookup_func(name) {
+                for (index, arg) in args.iter().enumerate() {
+                    judge_regexp_argument(arg, name, index, signature, ctx, source)?;
+                }
+            }
+        }
+    }
+    expr.children()
+        .into_iter()
+        .try_for_each(|child| reject_unmade_regexps(child, ctx, source))
+}
+
+/// The argument `arg`, the one at `index` of a call of `callee`, held to the rule
+/// of a place that holds a regular expression ([`crate::forge::regexp_value`])
+/// where its parameter takes one ([`crate::forge::types::FuncSig::regexps`]);
+/// nothing for a parameter of any other type.
+fn judge_regexp_argument(
+    arg: &TypedExpr,
+    callee: &str,
+    index: usize,
+    signature: &crate::forge::types::FuncSig,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    if !signature
+        .regexps
+        .params
+        .get(index)
+        .copied()
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let place = format!("the parameter of `{callee}`");
+    let held = crate::forge::regexp_value::Held {
+        max: signature.bounds.get(index).cloned().flatten(),
+        optional: matches!(signature.params.get(index), Some(InferredType::Optional(_))),
+        place: &place,
+    };
+    crate::forge::regexp_value::judge(arg, ctx, &held, source)
+}
+
+/// [`judge_regexp_argument`] of the argument written `written`, as a
+/// `<sce:call args>` lists it, where `ctx` holds.
+pub(crate) fn judge_regexp_argument_written(
+    written: &str,
+    callee: &str,
+    index: usize,
+    signature: &crate::forge::types::FuncSig,
+    ctx: &TypeCtx<'_>,
+) -> Result<(), Refusal> {
+    let written = written.trim();
+    let mut ast = parse_to_ast(written)?;
+    infer_types(&mut ast, ctx);
+    judge_regexp_argument(&ast, callee, index, signature, ctx, written)
 }
 
 /// The argument `arg` of a call of `callee` held to `bound`, the bound its
@@ -5279,7 +5344,7 @@ fn reject_call_argument_mismatches(
                 args,
                 source,
             )?;
-            judge_regexp_literal(test, &args[1], source)?;
+            judge_tested_regexp(test, &args[1], ctx, source)?;
         } else if let Some(form) = normal_form_of(callee) {
             judge_arguments(form.name(), &NORMAL_FORM_PARAMS, callee, args, source)?;
         } else if is_regexp_made(callee) {
@@ -5294,7 +5359,8 @@ fn reject_call_argument_mismatches(
 }
 
 /// The parameters of `matches(text, r)` and `search(text, r)` (docs/adr/0149, D1): the text
-/// tested, and the regular expression, a string literal the build compiles (D2).
+/// tested, and the regular expression, a string literal the build compiles (D2) or a value of
+/// `regexp[N]` (D3).
 const TEXT_TEST_PARAMS: [InferredType; 2] = [InferredType::Str, InferredType::Str];
 
 /// The test of a text `callee` names: `matches` or `search`, the vocabulary's whatever the
@@ -5353,9 +5419,7 @@ fn judge_regexp_made(
     source: &str,
 ) -> Result<(), Refusal> {
     if let ExprKind::StringLit { value } = &text.kind {
-        return regexp_literal::compiled(value)
-            .map(drop)
-            .map_err(|refused| regexp_refusal(value, refused, text, source));
+        return judge_regexp_text(value, text, source);
     }
     if ctx.receives_failures {
         return Ok(());
@@ -5375,41 +5439,107 @@ fn judge_regexp_made(
     .at(callee.span.clone()))
 }
 
-/// The regular expression of a call of `test`, read and counted as the build compiles it
-/// (docs/adr/0149, D2, items 1 and 2): a string literal, refused where RFC 9485's grammar stops
-/// (`expression/invalid-regexp`) and where Thompson's automaton passes `regexp_nfa_states`
-/// (`expression/regexp-too-large`). Judged before any lane lowers it, so a document is refused
-/// alike whatever it is built for.
-fn judge_regexp_literal(test: Test, regexp: &TypedExpr, source: &str) -> Result<(), Refusal> {
-    let text = regexp_literal_text(test, regexp, source)?;
-    regexp_literal::compiled(text)
-        .map(drop)
-        .map_err(|refused| regexp_refusal(text, refused, regexp, source))
+/// The regular expression a call of `test` is handed (docs/adr/0149, D2 and D3). A string
+/// literal is read and counted as the build compiles it ([`judge_regexp_text`]). Any other is a
+/// value of `regexp[N]` by the one rule of one ([`crate::forge::regexp_value`]), of a bound the
+/// build knows, which the storage its automaton is built in is sized from: no text is tested
+/// against a text. The test of one answers, besides its truth, the failure of a text no check
+/// made (a host's, handed to an algorithm it calls), so it stands only where a failure is
+/// received. Judged before any lane lowers it, so a document is refused alike whatever it is
+/// built for.
+fn judge_tested_regexp(
+    test: Test,
+    regexp: &TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    match &regexp.kind {
+        ExprKind::StringLit { value } => return judge_regexp_text(value, regexp, source),
+        // The literal of `regexp("...")`, judged where that call is ([`judge_regexp_made`]).
+        ExprKind::Call { callee, args, .. }
+            if is_regexp_made(callee) && regexp_made_of_a_literal(args) =>
+        {
+            return Ok(())
+        }
+        _ => {}
+    }
+    let name = regexp_literal::test_name(test);
+    let place = format!("the regular expression of `{name}`");
+    crate::forge::regexp_value::judge(
+        regexp,
+        ctx,
+        &crate::forge::regexp_value::Held {
+            max: None,
+            optional: false,
+            place: &place,
+        },
+        source,
+    )?;
+    if let crate::forge::text_bound::TextBound::Unbounded(why) =
+        crate::forge::text_bound::text_bound(regexp, ctx)
+    {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "a call of `{name}` whose regular expression has no bound: its automaton is built \
+                 in storage its bound sizes (docs/adr/0149, D3), and {}",
+                why.describe(source)
+            ),
+            observed: Some(why.subexpression(source).to_string()),
+        }
+        .at(why.span.clone()));
+    }
+    if ctx.receives_failures {
+        return Ok(());
+    }
+    Err(ExprError::UnsupportedConstruct {
+        construct: format!(
+            "a call of `{name}` whose regular expression is no string literal, which fails where a \
+             text no check made is handed in for one (docs/adr/0149, D3), where its failure cannot \
+             be received (a statechart, or an algorithm that declares may-fail, receives one)"
+        ),
+        observed: regexp
+            .span
+            .clone()
+            .and_then(|span| source.get(span))
+            .map(str::to_string),
+    }
+    .at(regexp.span.clone()))
 }
 
-/// The text of the regular expression `regexp` a call of `test` is handed, refused when it is
-/// no string literal: the build compiles a regular expression the document writes
-/// (docs/adr/0149, D2).
-fn regexp_literal_text<'e>(
-    test: Test,
-    regexp: &'e TypedExpr,
+/// The regular expression `text`, the string literal `literal` of `source`, read by RFC 9485's
+/// grammar and counted (docs/adr/0149, D2, items 1 and 2): refused where the grammar stops
+/// (`expression/invalid-regexp`) and where Thompson's automaton passes `regexp_nfa_states`
+/// (`expression/regexp-too-large`).
+pub(crate) fn judge_regexp_text(
+    text: &str,
+    literal: &TypedExpr,
     source: &str,
-) -> Result<&'e str, Refusal> {
+) -> Result<(), Refusal> {
+    regexp_literal::compiled(text)
+        .map(drop)
+        .map_err(|refused| regexp_refusal(text, refused, literal, source))
+}
+
+/// Whether the regular expression of a call of a test is a string literal, or `regexp(t)` of
+/// one, which is that literal: the build compiles it and its test cannot fail (docs/adr/0149,
+/// D2).
+fn tests_a_literal(args: &[TypedExpr]) -> bool {
+    matches!(args, [_, regexp, ..] if tested_literal(regexp).is_some())
+}
+
+/// The text of the regular expression `regexp` a test is handed, where the build knows it: a
+/// string literal's, or that of the literal `regexp(t)` is of.
+pub(crate) fn tested_literal(regexp: &TypedExpr) -> Option<&str> {
     match &regexp.kind {
-        ExprKind::StringLit { value } => Ok(value.as_str()),
-        _ => Err(ExprError::UnsupportedConstruct {
-            construct: format!(
-                "a call of `{}` whose regular expression is no string literal: the build \
-                 compiles the regular expression a document writes (docs/adr/0149, D2)",
-                regexp_literal::test_name(test)
-            ),
-            observed: regexp
-                .span
-                .clone()
-                .and_then(|span| source.get(span))
-                .map(str::to_string),
-        }
-        .at(regexp.span.clone())),
+        ExprKind::StringLit { value } => Some(value),
+        ExprKind::Call { callee, args, .. } if is_regexp_made(callee) => match args.as_slice() {
+            [TypedExpr {
+                kind: ExprKind::StringLit { value },
+                ..
+            }] => Some(value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -10176,9 +10306,12 @@ pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                 // `matches(t, r)` and `search(t, r)` answer whether a text is in a
                 // regular language, whole or in part (docs/adr/0149, D1). Their
                 // parameters are recorded so the argument check judges them as it
-                // judges any declared signature's.
+                // judges any declared signature's. A test against a value of
+                // `regexp[N]` fails where a text no check made was handed in for
+                // one (D3).
                 None if text_test(callee).is_some() => {
                     *call_params = TEXT_TEST_PARAMS.to_vec();
+                    *call_fails = !tests_a_literal(args);
                     InferredType::Bool
                 }
                 // A normal form of a text answers a text, and a test of one a
@@ -12573,6 +12706,44 @@ fn bound_rust_normal_forms(
                     "`{}` of a text with no bound on the rust lane: the text it answers is held \
                      in storage of its operand's bound times {growth} (docs/adr/0188, D6), and {}",
                     form.name(),
+                    why.describe(source)
+                ),
+                observed: Some(why.subexpression(source).to_string()),
+            }
+            .at(why.span.clone()))
+        }
+    }
+}
+
+/// On Rust, the bound of the regular expression each `matches` and `search` in `expr` is handed
+/// as a value, appended to its call as the bytes its automaton's storage is sized for
+/// ([`rust_text_test`], docs/adr/0149, D3), read against `ctx` while each place is still the
+/// name the author wrote. A literal is compiled by the build and is given none, and one with no
+/// bound was refused where it is written ([`judge_tested_regexp`]).
+fn bound_rust_regexp_tests(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    for child in expr_children_mut(expr) {
+        bound_rust_regexp_tests(child, ctx, source)?;
+    }
+    let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
+        return Ok(());
+    };
+    if text_test(callee).is_none() || args.len() != 2 || tests_a_literal(args) {
+        return Ok(());
+    }
+    match crate::forge::text_bound::text_bound(&args[1], ctx) {
+        crate::forge::text_bound::TextBound::Bounded(bytes) => {
+            args.push(TypedExpr::new(ExprKind::Raw(bytes.to_string())));
+            Ok(())
+        }
+        crate::forge::text_bound::TextBound::Unbounded(why) => {
+            Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "a test against a regular expression with no bound on the rust lane: its \
+                     automaton is built in storage its bound sizes (docs/adr/0149, D3), and {}",
                     why.describe(source)
                 ),
                 observed: Some(why.subexpression(source).to_string()),
@@ -15475,24 +15646,61 @@ fn emit_rust(expr: &TypedExpr, expected: InferredType) -> Result<RustExpr, Refus
 
 /// `matches(text, r)` or `search(text, r)` on Rust (docs/adr/0149, D2): the automaton the build
 /// made of the literal `r`, printed as the constants of a block whose value is its walk over the
-/// UTF-8 bytes of `text`, which a machine holds as a `&str`, a `String` or a `SceString`.
+/// UTF-8 bytes of `text`, which a machine holds as a `&str`, a `String` or a `SceString`. Of
+/// a value `r` of `regexp[N]` (D3), the call that builds its automaton in storage of the build's
+/// `regexp_nfa_states` and of `r`'s bound, its third argument, which
+/// [`bound_rust_regexp_tests`] appended, and simulates it.
 fn rust_text_test(test: Test, args: &[TypedExpr]) -> Result<RustExpr, Refusal> {
-    let [text, regexp] = args else {
-        return Err(ExprError::ArgumentCount {
+    let bytes_of = |text: &TypedExpr| -> Result<RustExpr, Refusal> {
+        Ok(RustExpr::path_call(
+            "::core::convert::AsRef::<[u8]>::as_ref",
+            vec![emit_rust(text, InferredType::Unknown)?.prefixed(RustUnOp::Ref)],
+        ))
+    };
+    match args {
+        [text, regexp] => {
+            let ExprKind::StringLit { value } = &regexp.kind else {
+                return Err(ExprError::UnsupportedConstruct {
+                    construct: format!(
+                        "a call of `{}` whose regular expression no bound was read for: its \
+                         automaton is built in storage its bound sizes (docs/adr/0149, D3)",
+                        regexp_literal::test_name(test)
+                    ),
+                    observed: None,
+                }
+                .at(regexp.span.clone()));
+            };
+            let automaton = regexp_literal::automaton(value, test)
+                .map_err(|refused| regexp_refusal(value, refused, regexp, ""))?;
+            Ok(regexp_literal::rust_test(&automaton, test, bytes_of(text)?))
+        }
+        [text, regexp, bound] => {
+            let ExprKind::Raw(bound) = &bound.kind else {
+                return Err(ExprError::ArgumentCount {
+                    callee: regexp_literal::test_name(test).to_string(),
+                    expected: TEXT_TEST_PARAMS.len(),
+                    actual: args.len(),
+                }
+                .at(None));
+            };
+            let regexp = RustExpr::path_call(
+                "::core::ops::Deref::deref",
+                vec![emit_rust(regexp, InferredType::Unknown)?.prefixed(RustUnOp::Ref)],
+            );
+            Ok(regexp_literal::rust_value_test(
+                test,
+                bytes_of(text)?,
+                regexp,
+                bound,
+            ))
+        }
+        _ => Err(ExprError::ArgumentCount {
             callee: regexp_literal::test_name(test).to_string(),
             expected: TEXT_TEST_PARAMS.len(),
             actual: args.len(),
         }
-        .at(None));
-    };
-    let written = regexp_literal_text(test, regexp, "")?;
-    let automaton = regexp_literal::automaton(written, test)
-        .map_err(|refused| regexp_refusal(written, refused, regexp, ""))?;
-    let bytes = RustExpr::path_call(
-        "::core::convert::AsRef::<[u8]>::as_ref",
-        vec![emit_rust(text, InferredType::Unknown)?.prefixed(RustUnOp::Ref)],
-    );
-    Ok(regexp_literal::rust_test(&automaton, test, bytes))
+        .at(None)),
+    }
 }
 
 /// `form` of the text `args` hands it on Rust (docs/adr/0188, D4): the call of

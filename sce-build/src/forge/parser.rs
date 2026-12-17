@@ -17423,11 +17423,10 @@ pub(crate) fn parse_algorithm_stmt(
                 }
                 // A text local that states no `init` is a text buffer, empty and
                 // filled only by `<sce:append>` (docs/adr/0184, D3), its bound
-                // the type's; every other scalar starts at its `init`.
-                if matches!(
-                    sce_type,
-                    AlgorithmValueType::Text { .. } | AlgorithmValueType::Regexp { .. }
-                ) {
+                // the type's; every other scalar starts at its `init`, and so
+                // does a regular expression, which no append fills
+                // ([`crate::forge::model::is_text_buffer`]).
+                if matches!(sce_type, AlgorithmValueType::Text { .. }) {
                     node.attribute("init").map(str::to_string)
                 } else {
                     Some(require_attr(node, "init", "<sce:var>", doc_name)?)

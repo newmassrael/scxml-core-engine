@@ -1504,6 +1504,12 @@ pub struct FuncSig {
     /// ([`crate::forge::expr`]). Empty for a function none of whose
     /// parameters states one.
     pub bounds: Vec<Option<crate::forge::value_type::Bound>>,
+    /// Which parameters take, and whether the return is, a regular expression
+    /// supplied at run time (docs/adr/0149, D3): an argument of one is one by
+    /// the rule of [`crate::forge::regexp_value`], judged where the call is
+    /// ([`crate::forge::expr`]), and a call of a function that returns one
+    /// stands where one is held. None for a function that is no algorithm.
+    pub regexps: crate::forge::regexp_value::RegexpSlots,
 }
 
 /// How the value of a call is read from what the called function answers, where
@@ -1553,6 +1559,7 @@ impl FuncSig {
             unions: Vec::new(),
             lists: Vec::new(),
             bounds: Vec::new(),
+            regexps: crate::forge::regexp_value::RegexpSlots::default(),
         }
     }
 
@@ -1897,6 +1904,14 @@ pub struct TypeCtx<'a> {
     /// where one carries it (`[name=N]`, docs/adr/0050), which a refusal of an
     /// argument it lends names. Empty everywhere but an algorithm's body.
     pub stated_lengths: HashMap<&'a str, crate::forge::value_type::Bound>,
+    /// Each parameter and local of an algorithm that holds a regular
+    /// expression supplied at run time (docs/adr/0149, D3), by its name: what
+    /// [`crate::forge::regexp_value`] reads a name as a value of the type by,
+    /// and [`crate::forge::text_bound`] a local's bound. A place of
+    /// [`TypeCtx::values`], a statechart's variable among them, is read by its
+    /// declared type and stands in no entry here. Empty everywhere but an
+    /// algorithm's body.
+    pub regexps: HashMap<&'a str, crate::forge::regexp_value::RegexpName>,
     /// Where a join of strings is written, into a part of the buffer the
     /// machine holds for joins sized from the bounds of its operands
     /// ([`TypeCtx::string_capacities`], [`JoinBuffers`]) — present where the
@@ -2316,6 +2331,7 @@ impl<'a> TypeCtx<'a> {
             output_calls: HashMap::new(),
             string_capacities: HashMap::new(),
             stated_lengths: HashMap::new(),
+            regexps: HashMap::new(),
             join_buffers: None,
             texts_stand_as_bytes: false,
             rounds_to_single: true,
@@ -2391,6 +2407,22 @@ impl<'a> TypeCtx<'a> {
             path,
             Some(&self.proven),
         )
+    }
+
+    /// The regular expression an algorithm's parameter or local holds at the
+    /// path `path` ([`TypeCtx::regexps`]): the name's own, or, for `name.value`,
+    /// the present value of an optional one, which holds no absent value. `None`
+    /// for every other path.
+    pub fn regexp_name(&self, path: &str) -> Option<crate::forge::regexp_value::RegexpName> {
+        if let Some(name) = self.regexps.get(path) {
+            return Some(name.clone());
+        }
+        let holder = crate::forge::static_enum::present_value_of(path)?;
+        let name = self.regexps.get(holder).filter(|name| name.optional)?;
+        Some(crate::forge::regexp_value::RegexpName {
+            optional: false,
+            ..name.clone()
+        })
     }
 
     /// The place `path` reads, typed as its declaration states it: a place of

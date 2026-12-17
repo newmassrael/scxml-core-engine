@@ -792,9 +792,13 @@ pub fn after_algorithm_statement(before: &Facts, statement: &AlgorithmStmt) -> F
 /// its facts at the start of each turn. `imports` are the algorithm's own,
 /// enriched. Judged once, before any backend renders the body, so the verdict
 /// does not depend on the backend; a body that holds no optional value, returns
-/// none, holds no union, imports no algorithm that takes one and calls no
-/// parameter that states the bound of what it takes (docs/adr/0192, D3) has
-/// nothing to judge here.
+/// none, holds no union, imports no algorithm that takes one, holds and returns
+/// no regular expression supplied at run time and calls no parameter that states
+/// the bound of what it takes (docs/adr/0192, D3) has nothing to judge here.
+///
+/// A place that holds a regular expression, a local, the field of a record local,
+/// the return and a `<sce:call>`'s parameter, is given one by the one rule of
+/// [`crate::forge::regexp_value`] (docs/adr/0149, D3), whatever the backend.
 ///
 /// A body that holds a union is held, besides, to the rules of a union
 /// (docs/adr/0092, section 6.1 and Landing order step 5): a case's field is
@@ -829,11 +833,18 @@ pub(crate) fn check_algorithm(
     let calls_a_bounded_parameter = imports
         .iter()
         .any(|import| import.param_bounds.iter().any(Option::is_some));
+    let returns_regexp = m
+        .signature
+        .return_type
+        .as_ref()
+        .and_then(|ty| crate::forge::regexp_value::RegexpName::of(ty, None));
     if !types.holds_optional()
         && !returns_optional
         && !m.holds_union()
         && !calls_a_union_parameter
         && !calls_a_bounded_parameter
+        && types.regexps.is_empty()
+        && returns_regexp.is_none()
     {
         return Ok(());
     }
@@ -850,6 +861,7 @@ pub(crate) fn check_algorithm(
         returns_union: returns_return
             .and_then(crate::forge::model::AlgorithmValueType::union_alias)
             .map(str::to_string),
+        returns_regexp,
         records: types.record_aliases(),
         optional_records: types.optional_record_aliases(),
         unions: &unions,
@@ -885,6 +897,9 @@ struct AlgorithmWalk<'w, 'c> {
     /// The alias of the union the algorithm returns, when it returns one
     /// (docs/adr/0092, Landing order step 5).
     returns_union: Option<String>,
+    /// The regular expression the algorithm returns, when it returns one
+    /// (docs/adr/0149, D3).
+    returns_regexp: Option<crate::forge::regexp_value::RegexpName>,
     /// The unions the algorithm's parameters and locals hold.
     unions: &'w crate::forge::algorithm_union::AlgorithmUnions<'w>,
 }
@@ -953,6 +968,40 @@ impl AlgorithmWalk<'_, '_> {
         }
     }
 
+    /// The value `expr`, written at `spelling`, held to the rule of `held`, the
+    /// place it is given to where that holds a regular expression
+    /// ([`crate::forge::regexp_value`]); nothing for `None`, a place of any other
+    /// type.
+    fn regexp_held(
+        &self,
+        held: Option<&crate::forge::regexp_value::Held<'_>>,
+        expr: &str,
+        spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+        proven: &Facts,
+    ) -> Result<(), crate::forge::error::ForgeError> {
+        let Some(held) = held else {
+            return Ok(());
+        };
+        let ctx = self.ctx.proving(proven.clone());
+        crate::forge::regexp_value::judge_written(expr, &ctx, held)
+            .map_err(|refusal| ExpressionSite::new(expr, spelling).place(refusal))
+    }
+
+    /// The regular expression the place `path` of the body holds, named `place`
+    /// in a refusal: a local of the type, or a field of it of a record the body
+    /// holds. `None` for a place of any other type.
+    fn regexp_place<'h>(
+        &self,
+        path: &str,
+        place: &'h str,
+    ) -> Option<crate::forge::regexp_value::Held<'h>> {
+        use crate::forge::regexp_value::Held;
+        self.ctx
+            .regexp_name(path)
+            .map(|name| Held::of_name(&name, place))
+            .or_else(|| Held::of_value(&self.ctx.declared_place(path)?.ty, place))
+    }
+
     /// `body`, entered with `entry` proven.
     fn block(
         &self,
@@ -975,6 +1024,7 @@ impl AlgorithmWalk<'_, '_> {
         let hint = Expected::Hint(InferredType::Unknown);
         match statement {
             AlgorithmStmt::Var {
+                name,
                 sce_type,
                 init: Some(init),
                 init_spelling,
@@ -1004,6 +1054,13 @@ impl AlgorithmWalk<'_, '_> {
                     .at(None);
                     return Err(ExpressionSite::new(init, init_spelling.as_ref()).place(refusal));
                 }
+                let place = format!("the local `{name}`");
+                self.regexp_held(
+                    self.regexp_place(name, &place).as_ref(),
+                    init,
+                    init_spelling.as_ref(),
+                    proven,
+                )?;
                 self.judge(
                     init,
                     init_spelling.as_ref(),
@@ -1014,7 +1071,15 @@ impl AlgorithmWalk<'_, '_> {
             AlgorithmStmt::Var { init: None, .. } => Ok(()),
             AlgorithmStmt::RecordVar { name, fields, .. } => {
                 for field in fields {
-                    let slot = self.ctx.lookup_var(&format!("{name}.{}", field.name));
+                    let path = format!("{name}.{}", field.name);
+                    let place = format!("`{path}`");
+                    self.regexp_held(
+                        self.regexp_place(&path, &place).as_ref(),
+                        &field.expr,
+                        field.expr_spelling.as_ref(),
+                        proven,
+                    )?;
+                    let slot = self.ctx.lookup_var(&path);
                     self.judge(
                         &field.expr,
                         field.expr_spelling.as_ref(),
@@ -1062,9 +1127,19 @@ impl AlgorithmWalk<'_, '_> {
                     .as_deref()
                     .and_then(|record| self.unions.scope.records.get(record));
                 for field in &built.fields {
-                    let slot = record
+                    let declared = record
                         .and_then(|record| record.fields.iter().find(|(id, _)| *id == field.name))
-                        .map_or(InferredType::Unknown, |(_, ty)| InferredType::of_value(ty));
+                        .map(|(_, ty)| ty);
+                    let place = format!("`{name}.{}`", field.name);
+                    self.regexp_held(
+                        declared
+                            .and_then(|ty| crate::forge::regexp_value::Held::of_value(ty, &place))
+                            .as_ref(),
+                        &field.expr,
+                        field.expr_spelling.as_ref(),
+                        proven,
+                    )?;
+                    let slot = declared.map_or(InferredType::Unknown, InferredType::of_value);
                     self.judge(
                         &field.expr,
                         field.expr_spelling.as_ref(),
@@ -1145,6 +1220,13 @@ impl AlgorithmWalk<'_, '_> {
                     expr,
                     expr_spelling.as_ref(),
                     self.optional_record_alias(target),
+                )?;
+                let place = format!("`{target}`");
+                self.regexp_held(
+                    self.regexp_place(target, &place).as_ref(),
+                    expr,
+                    expr_spelling.as_ref(),
+                    proven,
                 )?;
                 let slot = self.ctx.lookup_var(target);
                 // A list local takes whole the list a call returns, which the
@@ -1244,6 +1326,10 @@ impl AlgorithmWalk<'_, '_> {
                 expr_spelling,
             } => {
                 self.record_fits(expr, expr_spelling.as_ref(), self.returns_alias.as_deref())?;
+                let held = self.returns_regexp.as_ref().map(|name| {
+                    crate::forge::regexp_value::Held::of_name(name, "the algorithm's return")
+                });
+                self.regexp_held(held.as_ref(), expr, expr_spelling.as_ref(), proven)?;
                 self.judge(
                     expr,
                     expr_spelling.as_ref(),
@@ -1299,6 +1385,15 @@ impl AlgorithmWalk<'_, '_> {
                             .copied();
                         crate::forge::expr::judge_bounded_argument_written(
                             &arg.expr, target, param, bound, &ctx,
+                        )
+                        .map_err(|refusal| {
+                            ExpressionSite::new(&arg.expr, arg.spelling.as_ref()).place(refusal)
+                        })?;
+                    }
+                    if let Some(signature) = signature {
+                        let ctx = self.ctx.proving(proven.clone());
+                        crate::forge::expr::judge_regexp_argument_written(
+                            &arg.expr, target, index, signature, &ctx,
                         )
                         .map_err(|refusal| {
                             ExpressionSite::new(&arg.expr, arg.spelling.as_ref()).place(refusal)

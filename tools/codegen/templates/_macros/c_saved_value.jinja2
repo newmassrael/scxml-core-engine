@@ -31,10 +31,14 @@ sce_saved_write_{{ stype }}(w, {{ expr }});
 {#- The expression that reads `member`, the saved value named `what` (a C expression of a
     text), into `dest`, a place of the scalar type `stype`, and answers whether it did,
     the refusal in `err` where it did not. A text and a byte string are held to `bound`,
-    the bound of the buffer `dest` is. `is_enum` says the value is of an enum. -#}
-{% macro get_scalar(is_enum, stype, bound, member, what, dest) -%}
+    the bound of the buffer `dest` is. `is_enum` says the value is of an enum. `states` is
+    the bound of the automaton of a regular expression (docs/adr/0149, D3), read over a frame
+    for each byte of its bound, and none for every other value. -#}
+{% macro get_scalar(is_enum, stype, bound, member, what, dest, states=none) -%}
 {%- if is_enum -%}
 {{ stype }}_saved_read({{ member }}, {{ what }}, &{{ dest }}, err)
+{%- elif stype == "string" and states is not none -%}
+sce_saved_read_regexp({{ member }}, {{ what }}, ({{ dest }}).data, {{ bound }}u, {{ states }}u, (sce_iregexp_frame_t[{{ bound }}]){{ "{{0u, 0u, false}}" }}, {{ bound }}u, err)
 {%- elif stype == "string" -%}
 sce_saved_read_string_bounded({{ member }}, {{ what }}, ({{ dest }}).data, {{ bound }}u, err)
 {%- elif stype == "bytes" -%}

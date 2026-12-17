@@ -1211,7 +1211,7 @@ fn value_signature(
     }))
 }
 
-/// The bound `signature` states on the text or byte string it returns, the
+/// The bound `signature` states on the text, regular expression or byte string it returns, the
 /// present value's for an optional one (docs/adr/0086, section 8.6 (c)): what
 /// the text of a call of the algorithm is bounded by. `None` for a return of
 /// any other type, a list among them, whose bound counts elements, and for
@@ -1234,7 +1234,9 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
     };
     if !matches!(
         present,
-        AlgorithmValueType::Text { .. } | AlgorithmValueType::Bytes { .. }
+        AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Regexp { .. }
+            | AlgorithmValueType::Bytes { .. }
     ) {
         return None;
     }
@@ -1398,6 +1400,7 @@ pub(crate) fn resolve(
                 .iter()
                 .map(|param| param.bound.clone())
                 .collect(),
+            regexps: crate::forge::regexp_value::RegexpSlots::of(&algorithm.signature),
             ret: signature.ret,
             ret_bound: returned_length(&algorithm.signature),
             host_only,
@@ -1663,6 +1666,8 @@ fn function_callee(
         params,
         // Only an algorithm's parameter states a bound (docs/adr/0192, D3).
         param_bounds: Vec::new(),
+        // ... and only an algorithm's slot holds a regular expression.
+        regexps: Default::default(),
         ret: Some(ret),
         // Its output is a number, a truth value or a value of an enum: a text
         // or byte string output is refused above.

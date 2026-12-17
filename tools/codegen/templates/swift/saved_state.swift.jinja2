@@ -44,13 +44,13 @@ SavedValues.of({{ field.name }})
 {%- set value -%}try saved.variable("{{ field.id | escape_swift }}"){%- endset -%}
 {%- set what -%}"{{ field.id | escape_swift }}"{%- endset -%}
 {%- if field.saved_kind == 'optional' -%}
-try SavedValues.optional({{ value }}, {{ what }}) { e, w in {{ saved_present(field.saved_type, field.saved_elem, 'e', 'w', field.bound) }} }
+try SavedValues.optional({{ value }}, {{ what }}) { e, w in {{ saved_present(field.saved_type, field.saved_elem, 'e', 'w', field.bound, field.regexp_states) }} }
 {%- elif field.saved_kind == 'list' -%}
 try SavedValues.list({{ value }}, {{ what }}, capacity: {{ field.bound if field.bound is not none else '.max' }}) { e, w in {{ saved_present(field.saved_type, 'scalar', 'e', 'w', none) }} }
 {%- elif field.saved_kind == 'record_list' -%}
 try SavedValues.list({{ value }}, {{ what }}, capacity: {{ field.bound if field.bound is not none else '.max' }}) { e, w in {{ saved_present(field.saved_type, 'record', 'e', 'w', none) }} }
 {%- else -%}
-{{ saved_present(field.saved_type, field.saved_kind if field.saved_kind in ['enum', 'record', 'union'] else 'scalar', value, what, field.bound) }}
+{{ saved_present(field.saved_type, field.saved_kind if field.saved_kind in ['enum', 'record', 'union'] else 'scalar', value, what, field.bound, field.regexp_states) }}
 {%- endif -%}
 {%- endmacro %}
 {#- Builds the session of `<invoke>` `entry` as the saved child names it, of the policy `policy_type`, judges the state it

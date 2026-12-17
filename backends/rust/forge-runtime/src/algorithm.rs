@@ -730,13 +730,50 @@ pub fn regexp<const N: usize, S: ListStorage>(
     if text.len() > N {
         return Err(AlgorithmError::CapacityExceeded);
     }
-    match sce_rust_regexp::check_value::<N>(text, states) {
-        Ok(_) => sce_portable_bytes::SceString::from_text(text)
-            .map_err(|_| AlgorithmError::CapacityExceeded),
-        Err(sce_rust_regexp::Error::Invalid { .. }) => Err(AlgorithmError::InvalidRegexp),
-        Err(sce_rust_regexp::Error::TooLarge { .. }) => Err(AlgorithmError::RegexpTooLarge),
-        Err(sce_rust_regexp::Error::Storage(_)) => Err(AlgorithmError::CapacityExceeded),
+    sce_rust_regexp::check_value::<N>(text, states).map_err(no_regexp)?;
+    sce_portable_bytes::SceString::from_text(text).map_err(|_| AlgorithmError::CapacityExceeded)
+}
+
+/// The failure of a text that is no value of `regexp[N]` (docs/adr/0149, D3):
+/// what [`regexp`] answers of it, and a test of a text against it.
+#[cfg(feature = "regexp")]
+fn no_regexp(refused: sce_rust_regexp::Error) -> AlgorithmError {
+    match refused {
+        sce_rust_regexp::Error::Invalid { .. } => AlgorithmError::InvalidRegexp,
+        sce_rust_regexp::Error::TooLarge { .. } => AlgorithmError::RegexpTooLarge,
+        sce_rust_regexp::Error::Storage(_) => AlgorithmError::CapacityExceeded,
     }
+}
+
+/// `matches(t, r)` of `regexp`, a value of `regexp[TEXT]` (docs/adr/0149, D1 and
+/// D3): whether the whole of `text` is in its language, read by the automaton
+/// built of it in inline storage of `STATES` states, the build's
+/// `regexp_nfa_states`, and `TEXT` bytes, on the stack of this call.
+///
+/// A value made by [`regexp`] or a decode always builds. A text no check made,
+/// handed by a host to an algorithm it calls, fails as [`regexp`] of it would,
+/// and nothing is tested against it.
+#[cfg(feature = "regexp")]
+pub fn matches_value<const STATES: usize, const TEXT: usize>(
+    text: &[u8],
+    regexp: &str,
+) -> Result<bool, AlgorithmError> {
+    sce_rust_regexp::Space::<STATES, TEXT>::new()
+        .matches_value(regexp, text)
+        .map_err(no_regexp)
+}
+
+/// `search(t, r)` of `regexp`, a value of `regexp[TEXT]`: whether some part of
+/// `text` is in its language, read and refused as [`matches_value`] reads and
+/// refuses it.
+#[cfg(feature = "regexp")]
+pub fn search_value<const STATES: usize, const TEXT: usize>(
+    text: &[u8],
+    regexp: &str,
+) -> Result<bool, AlgorithmError> {
+    sce_rust_regexp::Space::<STATES, TEXT>::new()
+        .search_value(regexp, text)
+        .map_err(no_regexp)
 }
 
 /// Whether a list a statechart filled by appends holds the lower count of the
@@ -1297,5 +1334,24 @@ mod tests {
             AlgorithmError::RegexpTooLarge.contract_name(),
             "regexp-too-large"
         );
+    }
+
+    // docs/adr/0149, D1 and D3: `matches` reads the whole text and `search` a
+    // part of it against a value of `regexp[N]`, and a text no check made fails
+    // as `regexp(t)` of it would, never a panic and never an answer.
+    #[cfg(feature = "regexp")]
+    #[test]
+    fn a_text_is_tested_against_a_regexp_held_as_a_value() {
+        assert_eq!(matches_value::<64, 16>(b"aab", "a+(b|c)"), Ok(true));
+        assert_eq!(matches_value::<64, 16>(b"xaab", "a+(b|c)"), Ok(false));
+        assert_eq!(search_value::<64, 16>(b"xaab", "a+(b|c)"), Ok(true));
+        assert_eq!(search_value::<64, 16>(b"xbba", "a+(b|c)"), Ok(false));
+        for (regexp, failure) in [
+            ("(a", AlgorithmError::InvalidRegexp),
+            ("(a{9}){9}", AlgorithmError::RegexpTooLarge),
+        ] {
+            assert_eq!(matches_value::<16, 16>(b"a", regexp), Err(failure));
+            assert_eq!(search_value::<16, 16>(b"a", regexp), Err(failure));
+        }
     }
 }

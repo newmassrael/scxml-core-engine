@@ -10822,6 +10822,7 @@ fn validate_and_enrich_imports(
                         .iter()
                         .map(|param| param.bound.clone())
                         .collect();
+                    ctx.regexps = forge::regexp_value::RegexpSlots::of(&algorithm.signature);
                     // docs/adr/0231, D1: whether a body evaluated at build may
                     // call it.
                     ctx.evaluated_at_build = algorithm.signature.evaluated_at_build;

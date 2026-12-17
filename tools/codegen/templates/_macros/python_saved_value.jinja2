@@ -33,12 +33,15 @@ sce_saved.saved_write_{{ field.saved_type }}({{ source }}.{{ field.name }})
 
 {#- The value the saved value `raw` holds for the variable `field`, read as the
     field's own type, which raises the runtime's `StateRefusal` naming the
-    variable for a value that is not of it or is past its bound. -#}
+    variable for a value that is not of it or is past its bound, and a regular
+    expression as a decode checks one (docs/adr/0149, D3). -#}
 {% macro read(field, raw) -%}
 {%- if field.saved_kind == "optional" and field.saved_elem in ["enum", "record", "union"] -%}
 sce_saved.saved_read_optional({{ raw }}, {{ field.id | py_string_literal }}, {{ field.saved_type }}.from_saved)
 {%- elif field.saved_kind == "optional" and field.saved_type == "bytes" -%}
 sce_saved.saved_read_optional({{ raw }}, {{ field.id | py_string_literal }}, sce_saved.saved_bounded_bytes({{ field.bound if field.bound is not none else 2147483647 }}))
+{%- elif field.saved_kind == "optional" and field.regexp_states is not none -%}
+sce_saved.saved_read_optional({{ raw }}, {{ field.id | py_string_literal }}, sce_saved.saved_regexp({{ field.bound }}, {{ field.regexp_states }}))
 {%- elif field.saved_kind == "optional" and field.saved_type == "string" and field.bound is not none -%}
 sce_saved.saved_read_optional({{ raw }}, {{ field.id | py_string_literal }}, sce_saved.saved_bounded_string({{ field.bound }}))
 {%- elif field.saved_kind == "optional" -%}
@@ -51,6 +54,8 @@ sce_saved.saved_read_list({{ raw }}, {{ field.id | py_string_literal }}, {{ fiel
 sce_saved.saved_read_list({{ raw }}, {{ field.id | py_string_literal }}, {{ field.bound }}, {{ field.saved_type }}.from_saved)
 {%- elif field.saved_type == "bytes" -%}
 sce_saved.saved_read_bytes({{ raw }}, {{ field.id | py_string_literal }}, {{ field.bound if field.bound is not none else 2147483647 }})
+{%- elif field.regexp_states is not none -%}
+sce_saved.saved_regexp({{ field.bound }}, {{ field.regexp_states }})({{ raw }}, {{ field.id | py_string_literal }})
 {%- elif field.saved_type == "string" and field.bound is not none -%}
 sce_saved.saved_read_bounded_string({{ raw }}, {{ field.id | py_string_literal }}, {{ field.bound }})
 {%- else -%}

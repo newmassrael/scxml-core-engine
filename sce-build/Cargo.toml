@@ -2318,6 +2318,13 @@ name = "a_regexp_is_sent_only_where_it_is_one"
 path = "tests/a_regexp_is_sent_only_where_it_is_one.rs"
 required-features = ["cli"]
 
+# A place that holds a `regexp[N]` is given a value only if it is one
+# (docs/adr/0149, D3). It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_place_that_holds_a_regexp_is_given_one"
+path = "tests/a_place_that_holds_a_regexp_is_given_one.rs"
+required-features = ["cli"]
+
 # A statechart sends a composed value by the name of the place that holds it
 # (docs/adr/0086, section 5.2). It runs `sce-codegen`, so it carries the `cli` gate.
 [[test]]

@@ -325,6 +325,16 @@ pub const REMOVE_OUTCOME_DOCUMENT: &str = "sce:std/collection/remove_outcome.scx
 /// D4): `appended`, `full`, `dropped` or `evicted`.
 pub const APPEND_OUTCOME_DOCUMENT: &str = "sce:std/collection/append_outcome.scxml";
 
+/// Why a statement whose text no expression states is refused `location`, a place
+/// of `ty`, a regular expression supplied at run time (docs/adr/0149, D3).
+fn regexp_written_unchecked(location: &str, ty: &impl std::fmt::Display) -> String {
+    format!(
+        "`{location}` is a `{ty}`, which holds only a regular expression: the text written here is \
+         held to no check, so write it to a string and give `{location}` the `regexp(t)` of that \
+         text by an <assign> (docs/adr/0149, D3)"
+    )
+}
+
 /// Why an `idlocation` that names no string variable the document declares is
 /// refused, a `<send>`'s or an `<invoke>`'s.
 const IDLOCATION_NAMES_A_STRING_VARIABLE: &str =
@@ -2592,7 +2602,25 @@ impl<'a> Judge<'a> {
             var.expr_spelling.as_ref(),
             capacity,
             holder,
-        )
+        )?;
+        if !value_type.is_regexp() {
+            return Ok(());
+        }
+        // A regular expression starts at one (docs/adr/0149, D3): the literal is
+        // read by RFC 9485's grammar and counted as `regexp(t)` of it is.
+        crate::forge::expr::parse_to_ast(var.expr.trim())
+            .and_then(|literal| match &literal.kind {
+                crate::forge::expr::ExprKind::StringLit { value } => {
+                    crate::forge::expr::judge_regexp_text(value, &literal, var.expr.trim())
+                }
+                _ => unreachable!("a text variable was held to start at a string literal"),
+            })
+            .map_err(|refusal| {
+                Located::in_file(
+                    ExpressionSite::new(&var.expr, var.expr_spelling.as_ref()).place(refusal),
+                    self.diag_label,
+                )
+            })
     }
 
     /// A record's string (or byte-string) field starts at a literal that fits the
@@ -4966,6 +4994,15 @@ impl<'a> Judge<'a> {
                 )))
             }
         };
+        // docs/adr/0149, D6: what a put writes as a key is held to no check of a
+        // regular expression, so a map is keyed by none.
+        if key.is_regexp() {
+            return Err(unread(format!(
+                "`{key}` as a key of `{ty}`: an entry's key is written by a statement that holds \
+                 no text to the check of a regular expression ({})",
+                crate::forge::value_type::REGEXP_LANDING
+            )));
+        }
         if let Some(value) = value.filter(|v| !v.held_at_a_key()) {
             return Err(unread(crate::forge::value_type::map_value_unread(
                 &value.to_string(),
@@ -5159,6 +5196,69 @@ impl<'a> Judge<'a> {
             ) {
                 return Err(refusal);
             }
+        }
+        Ok(())
+    }
+
+    /// The value `written`, given to `place`, a place of type `ty`, held to the
+    /// one rule of what stands where a regular expression is held
+    /// ([`crate::forge::regexp_value`], docs/adr/0149, D3); nothing for a place
+    /// of any other type. Every statement that gives a place a value an
+    /// expression states asks it here, beside the judgments of a text the value
+    /// is stored as.
+    fn regexp_held(
+        &self,
+        ctx: &TypeCtx<'_>,
+        ty: Option<&crate::forge::value_type::ValueType>,
+        place: &str,
+        written: &str,
+        spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::regexp_value::{judge_written, Held};
+        let Some(held) = ty.and_then(|ty| Held::of_value(ty, place)) else {
+            return Ok(());
+        };
+        judge_written(written, ctx, &held).map_err(|refusal| {
+            Located::in_file(
+                ExpressionSite::new(written, spelling).place(refusal),
+                self.diag_label,
+            )
+        })
+    }
+
+    /// A statement that writes a text no expression states, the text a render or
+    /// a print makes and the id a `<send>` is sent under, writes no place that
+    /// holds a regular expression (docs/adr/0149, D3): what it writes is held to
+    /// no check. Every place an action writes is read from the one list of them
+    /// ([`places_written`]), but an `<assign>`'s, whose value is judged where it
+    /// is written ([`Self::regexp_held`]), and the names a `<foreach>` binds,
+    /// each the element it read.
+    fn regexps_unwritten(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        if matches!(action.action_type.as_str(), "assign" | "foreach") {
+            return Ok(());
+        }
+        for (element, attr, location) in places_written(action) {
+            let location = location.trim();
+            let Some(place) = crate::forge::expr::written_place(location)
+                .and_then(|path| ctx.value_of(&path))
+                .filter(|place| place.ty.is_regexp())
+            else {
+                continue;
+            };
+            let spelling = action.spellings.get(attr);
+            return Err(self.rule_at(
+                format!("{element} {attr}=\"{location}\""),
+                &regexp_written_unchecked(location, &place.ty),
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                location,
+            ));
         }
         Ok(())
     }
@@ -6301,6 +6401,9 @@ impl<'a> Judge<'a> {
         let Some(variable) = self.idlocation_variable(&base.idlocation) else {
             return Err(refuse(IDLOCATION_NAMES_A_STRING_VARIABLE));
         };
+        if let Some(ty) = variable.value_type.as_ref().filter(|ty| ty.is_regexp()) {
+            return Err(refuse(&regexp_written_unchecked(&variable.id, ty)));
+        }
         let longest = invoke_id_max_bytes(state, &base.invoke_id);
         match variable.capacity() {
             Some(capacity) if capacity <= longest => Err(refuse(&format!(
@@ -7194,14 +7297,14 @@ impl<'a> Judge<'a> {
                 }
             };
         }
+        // A value no place holds whole is one by the rule of every place that
+        // holds a regular expression: `regexp(t)`, a call of an algorithm that
+        // returns one, a choice between two.
         let Some(place) =
             crate::forge::expr::written_place(written).and_then(|path| ctx.value_of(&path))
         else {
-            return Err(refused(format!(
-                "{reader}: a <send> carries a regular expression as a literal the build checks or \
-                 by the name of a place that holds one, and `{}` is neither",
-                written.trim()
-            )));
+            let held = format!("the field `{}` of `{}`", param.name, action.event);
+            return self.regexp_held(ctx, Some(&field.ty), &held, written, param.spelling);
         };
         let names = ScopedNames {
             from: scope_at(base, &place.scope),
@@ -7862,6 +7965,7 @@ impl<'a> Judge<'a> {
         // never written, whatever statement would write it; so is an input and
         // a place under `_x` (docs/adr/0172, D1 and D3).
         self.deployment_values_unwritten(action)?;
+        self.regexps_unwritten(ctx, action, state)?;
         let kind = action.action_type.as_str();
         match kind {
             "assign" => {
@@ -7949,6 +8053,18 @@ impl<'a> Judge<'a> {
                 if let Some(alias) = self.optional_record_alias(location) {
                     return self.optional_record_assign(ctx, action, alias, state);
                 }
+                // A place that holds a regular expression is given one
+                // (docs/adr/0149, D3), and is then written as a text is.
+                self.regexp_held(
+                    ctx,
+                    crate::forge::expr::written_place(location)
+                        .and_then(|path| ctx.value_of(&path))
+                        .as_ref()
+                        .map(|place| &place.ty),
+                    &format!("`{location}`"),
+                    &action.expr,
+                    action.spellings.get("expr"),
+                )?;
                 // A text or a byte string an imported algorithm returns, the call
                 // being the whole of the right side (docs/adr/0184, D1).
                 if let Some(callee) = self.scope.whole_text_call(&action.expr) {
@@ -9169,11 +9285,33 @@ impl<'a> Judge<'a> {
                 return Err(refuse(&unseedable_variable(variable, "the child's")));
             };
             let ty = self.expr(ctx, written, spelling, Expected::Slot(slot))?;
+            self.regexp_argument(ctx, variable, "the child's", written, spelling)?;
             if let Some(rule) = absent_handed_to_a_present_start(variable, ty, "the child's") {
                 return Err(refuse(&rule));
             }
         }
         Ok(())
+    }
+
+    /// The value `written` an `<invoke>` hands the variable `variable` of a child,
+    /// `whose` (`the child's`), held to [`Self::regexp_held`]: the child starts
+    /// with it, and checks none it is handed.
+    fn regexp_argument(
+        &self,
+        ctx: &TypeCtx<'_>,
+        variable: &Variable,
+        whose: &str,
+        written: &str,
+        spelling: Option<&crate::attribute_spelling::AttributeSpelling>,
+    ) -> Result<(), Located<ForgeError>> {
+        let place = crate::forge::value_path::variable_place(variable);
+        self.regexp_held(
+            ctx,
+            place.as_ref().map(|place| &place.ty),
+            &format!("{whose} `{}`", variable.id),
+            written,
+            spelling,
+        )
     }
 
     /// The refusal of one argument an `<invoke>` hands a child, placed at the
@@ -9316,6 +9454,7 @@ impl<'a> Judge<'a> {
                     return Err(refuse(&unseedable_variable(variable, &whose)));
                 };
                 let ty = self.expr(ctx, written, spelling, Expected::Slot(slot))?;
+                self.regexp_argument(ctx, variable, &whose, written, spelling)?;
                 if let Some(rule) = absent_handed_to_a_present_start(variable, ty, &whose) {
                     return Err(refuse(&rule));
                 }

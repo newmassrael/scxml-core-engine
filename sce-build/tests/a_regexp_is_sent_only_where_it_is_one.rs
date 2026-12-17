@@ -36,8 +36,9 @@ const RULE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// A statechart that holds the text `t` and, on each `rule.set`, sends
-/// `rule.set` to itself with `pattern` written as `expr`.
+/// A statechart that holds the text `t` and, on each `rule.set` while `t` is
+/// its first text, sends `rule.set` to itself with `pattern` written as `expr`:
+/// under a condition, so that it is no loop without end (docs/adr/0169, D2).
 fn sender(expr: &str) -> String {
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -48,7 +49,7 @@ fn sender(expr: &str) -> String {
     <data id="t" sce:type="string[8]" expr="'x'"/>
   </datamodel>
   <state id="idle">
-    <transition event="rule.set" target="idle">
+    <transition event="rule.set" cond="t === 'x'" target="idle">
       <send event="rule.set" target="#_internal">
         <param name="pattern" expr="{expr}"/>
       </send>

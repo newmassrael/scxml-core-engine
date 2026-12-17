@@ -156,6 +156,10 @@ pub struct StaticCallee {
     /// by its variable where the call is rewritten. Empty for a callee of
     /// another kind, whose parameters state none.
     pub param_bounds: Vec<Option<crate::forge::value_type::Bound>>,
+    /// Which of its slots hold a regular expression supplied at run time
+    /// ([`crate::forge::types::FuncSig::regexps`]): none for a callee that is no
+    /// algorithm.
+    pub regexps: crate::forge::regexp_value::RegexpSlots,
     pub ret: Option<SceType>,
     /// The bound its signature states on the text or byte string it returns
     /// (an algorithm's `string[N]` or `bytes[N]` return, the present value's
@@ -1548,6 +1552,7 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
         return nothing.map(|ret| FuncSig {
             may_fail: callee.may_fail,
             bounds: callee.param_bounds.clone(),
+            regexps: callee.regexps.clone(),
             ..FuncSig::new(params, ret)
         });
     };
@@ -1577,6 +1582,7 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
         may_fail: callee.may_fail || callee.destination_can_overflow(),
         ret_bound: callee.ret_bound.map(u64::from),
         bounds: callee.param_bounds.clone(),
+        regexps: callee.regexps.clone(),
         ..FuncSig::new(params, ret)
     })
 }
@@ -2725,6 +2731,7 @@ impl StaticScope {
                             reading: callee.reading,
                             ret_bound: callee.ret_bound.map(u64::from),
                             bounds: callee.param_bounds.clone(),
+                            regexps: callee.regexps.clone(),
                             ..sig
                         },
                     ),

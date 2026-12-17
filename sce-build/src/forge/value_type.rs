@@ -1222,7 +1222,8 @@ impl<B> TypeOf<B> {
             // A decimal is held at a key where a lowering holds one (docs/adr/0162,
             // Order of work), and no lowering of a statechart's map does yet.
             Self::Decimal(_) => false,
-            // docs/adr/0149, D6: a regular expression is held by no slot yet.
+            // docs/adr/0149, D6: what a put writes is held to no check of a
+            // regular expression, so a map holds none at a key.
             Self::Regexp { .. } => false,
             // docs/adr/0166, D4: a parameter is held where its classes entail
             // it, which the check once decides; read alone, it is not.
@@ -1409,6 +1410,28 @@ impl<B> TypeOf<B> {
             | Self::Decimal(_)
             | Self::Param { .. }
             | Self::Inductive { .. } => None,
+        }
+    }
+
+    /// Whether a value of the type is a regular expression supplied at run time
+    /// (docs/adr/0149, D3), `regexp[N]` or `optional<regexp[N]>`: a place of it
+    /// is given a value by the one judge of
+    /// [`crate::forge::regexp_value`]. The bound plays no part.
+    pub fn is_regexp(&self) -> bool {
+        match self {
+            Self::Regexp { .. } => true,
+            Self::Optional { elem } => matches!(**elem, Self::Regexp { .. }),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Bytes { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. }
+            | Self::Inductive { .. } => false,
         }
     }
 
@@ -3461,9 +3484,11 @@ impl WrittenType {
     /// is refused by name, its constructor naming the record that lands it
     /// ([`Composition::landing`]). So is a value of a member of an inductive
     /// document, at any depth (docs/adr/0164, D13). So is a regular
-    /// expression supplied at run time, at any depth: a store into its slot
-    /// is made only by its check, which no slot's lowering spells yet
-    /// (docs/adr/0149, D6).
+    /// expression supplied at run time, at any depth, whose every store is
+    /// held to its check (docs/adr/0149, D3): a statechart's variable and an
+    /// algorithm's parameter, return and local hold one whole
+    /// ([`Self::variable_view`], [`Self::algorithm_view`]), and an element of a
+    /// list, a key and a value of a map, whose writers judge none, do not.
     pub fn slot_view(&self) -> Result<&Self, Composition> {
         match self {
             // docs/adr/0166, D4 and D5: a parameter stands where its classes
@@ -3523,15 +3548,19 @@ impl WrittenType {
     /// [`crate::forge::event_schema_check::ComposedLowering::text_lists`]),
     /// `list<string[N]>[M]` is held too (docs/adr/0086, section 7.3): each
     /// element a text of the bound its element type states, as a `string[N]`
-    /// variable is ([`Self::is_list_of_texts`]).
+    /// variable is ([`Self::is_list_of_texts`]). `regexp[N]` and
+    /// `optional<regexp[N]>` are held by every lowering, as a `string[N]` is:
+    /// what a statement writes into one is judged by
+    /// [`crate::forge::regexp_value`] (docs/adr/0149, D6).
     pub fn variable_view(&self, unions: bool, texts: bool) -> Result<&Self, Composition> {
         match self {
+            Self::Regexp { .. } => Ok(self),
+            Self::Optional { .. } if self.is_regexp() => Ok(self),
             Self::Union { .. } if unions => Ok(self),
             Self::Optional { elem } if unions && matches!(**elem, Self::Union { .. }) => Ok(self),
             Self::List { .. } if texts && self.is_list_of_texts() => Ok(self),
             Self::Scalar(_)
             | Self::Text { .. }
-            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -3579,9 +3608,14 @@ impl WrittenType {
     /// is a composition no algorithm holds, refused by name. Which backend
     /// lowers an algorithm's map is said where the algorithm is rendered
     /// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_BACKENDS`]).
+    ///
+    /// `regexp[N]` and `optional<regexp[N]>` are held whole as a `string[N]` is,
+    /// each value of one judged by [`crate::forge::regexp_value`] where it is
+    /// handed, stored or returned (docs/adr/0149, D6).
     pub fn algorithm_view(&self) -> Result<&Self, Composition> {
         match self {
-            Self::Union { .. } => Ok(self),
+            Self::Union { .. } | Self::Regexp { .. } => Ok(self),
+            Self::Optional { .. } if self.is_regexp() => Ok(self),
             Self::List { elem, .. }
                 if matches!(**elem, Self::Union { .. } | Self::Scalar(SceType::Enum(_))) =>
             {
@@ -3598,7 +3632,6 @@ impl WrittenType {
             }
             Self::Scalar(_)
             | Self::Text { .. }
-            | Self::Regexp { .. }
             | Self::Bytes { .. }
             | Self::Optional { .. }
             | Self::Record { .. }
@@ -9490,8 +9523,9 @@ mod tests {
                 .why,
             MisfitReason::Constructor
         );
-        // No leaf view reads it and no slot holds it yet: each refuses it by
-        // name, naming the decision that lands it.
+        // No leaf view reads it, which checks no text: it is refused by name,
+        // naming the decision that lands it. A variable and an algorithm's
+        // slot hold it whole.
         for text in ["regexp[8]", "optional<regexp[8]>"] {
             let refused = ty(text).entry().unwrap_err();
             assert_eq!(
@@ -9500,15 +9534,34 @@ mod tests {
                 "{text}"
             );
             assert_eq!(refused.landing(), Some(REGEXP_LANDING), "{text}");
-            assert_eq!(
-                WrittenType::read(text)
-                    .unwrap()
-                    .slot_view()
-                    .unwrap_err()
-                    .constructor,
-                "regexp",
-                "{text}"
-            );
+            let written = WrittenType::read(text).unwrap();
+            assert!(written.is_regexp(), "{text}");
+            assert_eq!(written.variable_view(false, false), Ok(&written), "{text}");
+            assert_eq!(written.algorithm_view(), Ok(&written), "{text}");
+            assert_eq!(written.parameter_view(), Ok(&written), "{text}");
+        }
+        // An element of a list, a key and a value of a map are written by
+        // statements that hold no regular expression to its check, so none
+        // holds one, in any position.
+        for text in [
+            "list<regexp[8]>[2]",
+            "map<uint8, regexp[8]>[2]",
+            "map<regexp[8], uint8>[2]",
+            "set<regexp[8]>[2]",
+        ] {
+            let written = WrittenType::read(text).unwrap();
+            assert!(!written.is_regexp(), "{text}");
+            for refused in [
+                written.variable_view(true, true).unwrap_err(),
+                written.algorithm_view().unwrap_err(),
+                written.parameter_view().unwrap_err(),
+            ] {
+                assert!(
+                    matches!(refused.constructor.as_str(), "regexp" | "map" | "set"),
+                    "{text}: {}",
+                    refused.constructor
+                );
+            }
         }
     }
 

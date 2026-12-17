@@ -288,7 +288,7 @@ fn a_regexp_literal_that_is_no_iregexp_is_refused_where_the_grammar_stops() {
             && said.contains("stops at byte 1 of it"),
         "refused where the grammar stops:\n{said}"
     );
-    // A regular expression the build does not see is no literal it can compile.
+    // A text no check made a regular expression is none (docs/adr/0149, D3).
     let (ok, said, _) = codegen(
         &[],
         &["generate", "-l", "rust"],
@@ -296,8 +296,8 @@ fn a_regexp_literal_that_is_no_iregexp_is_refused_where_the_grammar_stops() {
     );
     assert!(
         !ok && said.contains("\"code\":\"expression/unsupported-construct\"")
-            && said.contains("is no string literal"),
-        "a regular expression that is no literal is refused:\n{said}"
+            && said.contains("a value no check made a regular expression"),
+        "a text is tested against no text:\n{said}"
     );
 }
 

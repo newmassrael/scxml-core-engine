@@ -255,7 +255,17 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     if let ExprKind::Call { callee, .. } = &node.kind {
         return call_bound(node, callee, ctx);
     }
-    let held = expr::place_path(node).and_then(|path| ctx.declared_place(&path));
+    let path = expr::place_path(node);
+    // An optional regular expression an algorithm's name holds is bounded by the
+    // bound the name states (docs/adr/0149, D3).
+    if let Some(bound) = path
+        .as_deref()
+        .and_then(|path| ctx.regexp_name(path))
+        .and_then(|name| name.max)
+    {
+        return TextBound::Bounded(u64::from(bound.max));
+    }
+    let held = path.and_then(|path| ctx.declared_place(&path));
     if let Some(place) = held {
         if let ValueType::Optional { elem } = &place.ty {
             if let ValueType::Text { max } | ValueType::Regexp { max } | ValueType::Bytes { max } =
@@ -285,6 +295,11 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     // A parameter that states the bound of what it takes holds at most it
     // (docs/adr/0192, D3).
     if let Some(bound) = ctx.stated_lengths.get(path.as_str()) {
+        return TextBound::Bounded(u64::from(bound.max));
+    }
+    // ... and a local that holds a regular expression the bound of its type
+    // (docs/adr/0149, D3).
+    if let Some(bound) = ctx.regexp_name(&path).and_then(|name| name.max) {
         return TextBound::Bounded(u64::from(bound.max));
     }
     match ctx.string_capacities.get(path.as_str()) {
