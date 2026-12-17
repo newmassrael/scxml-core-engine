@@ -1499,7 +1499,7 @@ references against a real document and drift silently.
 | `mesh/topology-receiver-not-declared` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-receiver-source-parse` | `mesh-topology` | no |  |
 | `mesh/topology-receiver-source-read` | `mesh-topology` | no |  |
-| `mesh/topology-request-over-store-binding` | `mesh-topology` | no | ADR 0182 D5 |
+| `mesh/topology-request-over-one-way-binding` | `mesh-topology` | no | ADR 0182 D5 |
 | `mesh/topology-subscription-source-unbound` | `mesh-topology` | `replace_one_of` | SCE Mesh §13 |
 | `mesh/topology-uncovered-events` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-unresolved-targets` | `mesh-topology` | no | SCE Mesh §9 |

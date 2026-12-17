@@ -12,7 +12,7 @@
 //! `Option<T>` field, consult that docstring before picking a shape.
 
 use crate::mesh::deploy::{BindingConfig, DeployConfig};
-use crate::mesh::error::TopologyError;
+use crate::mesh::error::{OneWayBinding, TopologyError};
 use crate::mesh::target::TargetId;
 use crate::model::{ContentSite, Invoke, Param, SCXMLModel};
 use serde::Serialize;
@@ -2424,29 +2424,49 @@ fn validate_binding_extras(
     Ok(())
 }
 
-/// docs/adr/0182, D5: a store binding carries one-way sends, and a request that
-/// waits for its reply (`<invoke type="sce:mesh-rpc">`) reached over one is
-/// refused. Its correlation would live in a router's memory and end at a
-/// restore, a second, weaker promise beside the store's that nothing sent is
-/// lost; a command's result is a later send. An `srcexpr` site reaches every
-/// declared binding ([`contribute_srcexpr_partials`]), a store binding among
+/// What makes `partial`'s binding carry one-way sends and no request held for
+/// its reply (docs/adr/0182, D5), or `None` when it carries one.
+///
+/// Over `transport: store` a request's correlation would live in a router's
+/// memory and end at a restore, a second, weaker promise beside the store's that
+/// nothing sent is lost. A `delivery: causal` binding is the route of a group
+/// (docs/adr/0085, section 3.2): every member is delivered what is sent on it, so
+/// no one of them is the responder, and a route carries the changes its layer
+/// tagged, which no core's request is. Deploy validation refuses a binding that
+/// declares both, so a binding has one answer.
+fn one_way(partial: &PartialTarget) -> Option<OneWayBinding> {
+    if partial.transport == "store" {
+        Some(OneWayBinding::Store)
+    } else if partial.causal.is_some() {
+        Some(OneWayBinding::CausalGroup)
+    } else {
+        None
+    }
+}
+
+/// docs/adr/0182, D5: a request that waits for its reply
+/// (`<invoke type="sce:mesh-rpc">`) reached over a binding that carries one-way
+/// sends ([`one_way`]) is refused, whatever backend the machine is generated for;
+/// what answers a send is a later send. An `srcexpr` site reaches every
+/// declared binding ([`contribute_srcexpr_partials`]), a one-way binding among
 /// them, since the build cannot tell which one its expression names. Asked of
-/// the merged list, so the first site of the first store binding in target
+/// the merged list, so the first site of the first one-way binding in target
 /// order is the one named.
-fn refuse_requests_over_store(
+fn refuse_requests_over_one_way_bindings(
     machine_name: &str,
     partials: &[PartialTarget],
 ) -> Result<(), TopologyError> {
-    let mut stores: Vec<&PartialTarget> = partials
+    let mut one_way_bindings: Vec<(&PartialTarget, OneWayBinding)> = partials
         .iter()
-        .filter(|pt| pt.transport == "store")
+        .filter_map(|pt| Some((pt, one_way(pt)?)))
         .collect();
-    stores.sort_by(|a, b| a.target.cmp(&b.target));
-    for pt in stores {
+    one_way_bindings.sort_by(|(a, _), (b, _)| a.target.cmp(&b.target));
+    for (pt, binding) in one_way_bindings {
         if let Some(site) = pt.invoke_sites.first() {
-            return Err(TopologyError::RequestOverStoreBinding {
+            return Err(TopologyError::RequestOverOneWayBinding {
                 machine: machine_name.to_string(),
                 target: pt.target.clone(),
+                binding,
                 state: site.state_name.clone(),
                 invoke: site.invoke_id.clone(),
             });
@@ -2591,7 +2611,7 @@ pub fn build_resolved_targets(
 
     validate_binding_extras(machine_name, &partials)?;
     validate_fresh_steps(deploy, machine_name, &partials)?;
-    refuse_requests_over_store(machine_name, &partials)?;
+    refuse_requests_over_one_way_bindings(machine_name, &partials)?;
     let mut resolved = finalize_targets(partials, machine_name, external)?;
     // docs/adr/0085, sections 3.2 and 3.3: a causal SOME/IP pool binding
     // sends its vector and its repairs to every view member it reaches, so
@@ -8109,23 +8129,93 @@ topology:
 
     /// docs/adr/0182, D5: a request that waits for its reply, reached over a store binding, is
     /// refused, naming the request and the state that holds it. Red if
-    /// `refuse_requests_over_store` is not called, or skips the store bindings.
+    /// `refuse_requests_over_one_way_bindings` is not called, or `one_way` does not name the
+    /// store bindings.
     #[test]
     fn a_request_over_a_store_binding_is_refused() {
         match resolve_over_store(&mesh_rpc_sender_scxml(None), "") {
-            Err(TopologyError::RequestOverStoreBinding {
+            Err(TopologyError::RequestOverOneWayBinding {
                 machine,
                 target,
+                binding,
                 state,
                 invoke,
             }) => {
                 assert_eq!(machine, "brake");
                 assert_eq!(target.as_str(), "#motor");
+                assert_eq!(binding, OneWayBinding::Store);
                 assert_eq!(state, "idle");
                 assert_eq!(invoke, "_invoke_0");
             }
-            other => panic!("expected RequestOverStoreBinding, got {other:?}"),
+            other => panic!("expected RequestOverOneWayBinding, got {other:?}"),
         }
+    }
+
+    /// `brake`, whose binding `#horn` is one machine's and whose binding `#motor` is the route of
+    /// a causal group (docs/adr/0085, section 3.2).
+    fn resolve_beside_a_causal_route(scxml: &str) -> Result<TargetResolution, TopologyError> {
+        let model = parse_model(scxml, "brake");
+        let deploy = parse_deploy_str(
+            r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      brake:
+        source: brake.scxml
+        bindings:
+          "#horn": { transport: local }
+          "#motor":
+            transport: local
+            delivery: causal
+            group: { name: pair, view: [ecu1/brake, ecu1/motor] }
+      horn: { source: horn.scxml }
+      motor: { source: motor.scxml }
+"##,
+        )
+        .unwrap();
+        let external = super::super::external::ExternalResolution::default();
+        build_resolved_targets(
+            &TargetContributions {
+                send_summary: &summary_for(&model),
+                subscriptions: &[],
+            },
+            &deploy,
+            "brake",
+            &external,
+        )
+    }
+
+    /// docs/adr/0182, D5: a request reached over the route of a causal group, which no one of its
+    /// members is the responder of, is refused as one over the store is, whether the document
+    /// writes the group or names its target at run time, which may be the group; one to a machine
+    /// bound beside the group is resolved. Red if `one_way` does not name the causal bindings (the
+    /// first two are resolved), or names every binding (the last is refused).
+    #[test]
+    fn a_request_over_a_causal_route_is_refused() {
+        let written = mesh_rpc_sender_scxml(None);
+        let named_at_run_time = written.replace("src=\"#motor\"", "srcexpr=\"'#horn'\"");
+        assert_ne!(written, named_at_run_time);
+        for scxml in [&written, &named_at_run_time] {
+            match resolve_beside_a_causal_route(scxml) {
+                Err(TopologyError::RequestOverOneWayBinding {
+                    machine,
+                    target,
+                    binding,
+                    state,
+                    ..
+                }) => {
+                    assert_eq!(machine, "brake");
+                    assert_eq!(target.as_str(), "#motor");
+                    assert_eq!(binding, OneWayBinding::CausalGroup);
+                    assert_eq!(state, "idle");
+                }
+                other => panic!("expected RequestOverOneWayBinding, got {other:?}"),
+            }
+        }
+        let to_the_horn = written.replace("src=\"#motor\"", "src=\"#horn\"");
+        let resolved = resolve_beside_a_causal_route(&to_the_horn).expect("resolve");
+        assert_eq!(resolved.targets.len(), 1);
+        assert_eq!(resolved.targets[0].target.as_str(), "#horn");
     }
 
     /// docs/adr/0182, D3 and D6: a store binding is in the machine's table though the document

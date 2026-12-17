@@ -2103,7 +2103,7 @@ name (`mesh/codegen-durable-receipt-unsupported`); and
 - Amended by: ADR 0182 (D1, D2, D4, D5 and D6): `transport: store` and its
   `window` on a binding, and a pooled session's origin as a target, below;
   their codes (`mesh/deploy-invalid-store-binding`,
-  `mesh/topology-request-over-store-binding`) are in the appendix.
+  `mesh/topology-request-over-one-way-binding`) are in the appendix.
 
 Two machines whose sessions one session store keeps send to each other
 through it over a binding of `transport: store` (docs/adr/0182, D1): its one
@@ -2114,8 +2114,11 @@ device, that the other end does not declare back over the store, or that
 writes `receipt:`, `retry:`, `auth:` or `deadline_ms:`, none of which it
 reads, is refused (`mesh/deploy-invalid-store-binding`); a request that waits
 for its reply (`<invoke type="sce:mesh-rpc">`) reached over one is refused
-when the machine is generated (`mesh/topology-request-over-store-binding`,
-D5). The Rust backend, the one whose host core serves a keyed pool, generates
+when the machine is generated (`mesh/topology-request-over-one-way-binding`,
+D5), as is one reached over the route of a causal group (`delivery: causal`,
+docs/adr/0085, section 3.2), for every backend: both carry one-way sends, and
+an answer is a later send. A request whose `srcexpr` may name such a binding is
+refused too, since the build cannot tell which one it names. The Rust backend, the one whose host core serves a keyed pool, generates
 a machine bound over it: its peer table carries the binding's window and the
 receiving pool's keying, read from the receiving machine's document as that
 machine's own build reads it, by which a send is keyed (D2). Every other
@@ -15569,7 +15572,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/topology-missing-binding-field` | Mesh Topology |
 | `mesh/topology-invalid-binding-field` | Mesh Topology |
 | `mesh/topology-binding-without-authenticator` | Mesh Topology |
-| `mesh/topology-request-over-store-binding` | Mesh Topology |
+| `mesh/topology-request-over-one-way-binding` | Mesh Topology |
 | `mesh/topology-event-binding-unused` | Mesh Topology |
 | `mesh/topology-ordering-cannot-be-guaranteed` | Mesh Topology |
 | `mesh/topology-pool-param-name-missing` | Mesh Topology |

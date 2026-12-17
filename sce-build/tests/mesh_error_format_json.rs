@@ -936,6 +936,87 @@ fn every_host_core_peer_table_carries_a_causal_bindings_group() {
     }
 }
 
+/// A client whose request to `#server` waits for its reply.
+const ASKING_CLIENT_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="client" initial="asking" datamodel="ecmascript">
+  <state id="asking">
+    <invoke id="ask" type="sce:mesh-rpc" src="#server">
+      <param name="_mesh_event" expr="'service.request.force'"/>
+    </invoke>
+    <transition event="done.invoke.ask" target="told"/>
+  </state>
+  <state id="told"/>
+</scxml>
+"##;
+
+/// The machine [`ASKING_CLIENT_SCXML`] asks.
+const ASKED_SERVER_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="server" initial="idle" datamodel="ecmascript">
+  <state id="idle">
+    <transition event="service.request.force" target="idle"/>
+  </state>
+</scxml>
+"##;
+
+#[test]
+fn every_backend_refuses_a_request_over_a_causal_route() {
+    // docs/adr/0182, D5: no core sends a request that waits for its reply
+    // over the route of a causal group (docs/adr/0085, section 3.2), so every
+    // backend with a Mesh emitter refuses the document, naming the request and
+    // both repairs; the same document bound to the one machine that answers is
+    // generated. Red if a backend's generation does not go through the one
+    // check, or if `one_way` does not name the causal bindings.
+    let custom_tcp = causal_deploy_over(&format!(
+        "transport: custom_tcp\n            connect: \"127.0.0.1:55999\"\n            {CAUSAL_GROUP_KEYS}"
+    ));
+    for (language, deployment) in [
+        ("rust", CAUSAL_DEPLOY),
+        ("kotlin", CAUSAL_DEPLOY),
+        ("swift", CAUSAL_DEPLOY),
+        ("cpp", custom_tcp.as_str()),
+    ] {
+        let dir = ScratchDir::new(&format!("mesh-causal-request-{language}"));
+        let scxml = dir.write("client.scxml", ASKING_CLIENT_SCXML);
+        dir.write("server.scxml", ASKED_SERVER_SCXML);
+        let deploy = dir.write("deploy.yaml", deployment);
+        let out = run_with_deploy_for(language, &scxml, &deploy, dir.path());
+        assert!(
+            !out.status.success(),
+            "{language}: a request over a causal route is refused"
+        );
+        let record = sole_ndjson_record(&String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            record["code"], "mesh/topology-request-over-one-way-binding",
+            "{language}: {record}"
+        );
+        assert_eq!(record["actual"], "ask", "{language}: {record}");
+        let message = record["message"].as_str().expect("a message");
+        for says in [
+            "binding '#server' (delivery: causal)",
+            "Ask the group with `<send>`",
+            "bind '#server' without `delivery: causal`",
+        ] {
+            assert!(
+                message.contains(says),
+                "{language}: missing `{says}`: {message}"
+            );
+        }
+
+        let plain = ScratchDir::new(&format!("mesh-causal-request-{language}-plain"));
+        let scxml = plain.write("client.scxml", ASKING_CLIENT_SCXML);
+        plain.write("server.scxml", ASKED_SERVER_SCXML);
+        let deploy = plain.write("deploy.yaml", &plain_of(deployment));
+        let out = run_with_deploy_for(language, &scxml, &deploy, plain.path());
+        assert!(
+            out.status.success(),
+            "{language}: one machine answers a request; stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// `deploy` with the causal binding's `delivery:` and `group:` lines
 /// removed, so the same binding is a plain route.
 fn plain_of(deploy: &str) -> String {

@@ -5635,6 +5635,41 @@ mod tests {
         }
     }
 
+    /// docs/adr/0182, D5: what a document does in place of a request that waits for its reply, which
+    /// the build refuses over a causal route. It asks the group with a `<send>`, every other member
+    /// is delivered the question under the asker's name, and the answer a member sends is delivered
+    /// to the asker and to the rest as its own change, its data naming the question. Red if a causal
+    /// send is not delivered to every member, or is delivered without its author's name or data.
+    #[test]
+    fn a_question_to_a_causal_group_is_answered_by_a_members_later_send() {
+        let mut phone = copy(1);
+        let mut laptop = copy(2);
+        let mut tablet = copy(3);
+        let question = r#"{"question":"q1"}"#;
+        let answer = r#"{"question":"q1","force":12}"#;
+
+        let dot = accepted(phone.send(&request("#people", "force.asked", question), [9; 16], 0));
+        let asked = sent(phone.committed("people", dot, 0)).remove(0);
+        let told = |router: &mut Router, bytes: &[u8], told: &str, told_data: &str, by: &str| {
+            let effects = router.receive("people", bytes.to_vec(), 0).unwrap();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [Effect::Deliver { event, data, source, invoke_id: None, .. }]
+                        if event == told && data == told_data && source == by
+                ),
+                "{effects:?}"
+            );
+        };
+        told(&mut laptop, &asked, "force.asked", question, "phone_list");
+        told(&mut tablet, &asked, "force.asked", question, "phone_list");
+
+        let dot = accepted(laptop.send(&request("#people", "force.told", answer), [5; 16], 1));
+        let answered = sent(laptop.committed("people", dot, 1)).remove(0);
+        told(&mut phone, &answered, "force.told", answer, "laptop_list");
+        told(&mut tablet, &answered, "force.told", answer, "laptop_list");
+    }
+
     /// A causal peer the host has not started is the host's error, and so is
     /// starting a peer that is not causal.
     #[test]
