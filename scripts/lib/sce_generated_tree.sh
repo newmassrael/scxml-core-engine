@@ -174,7 +174,6 @@ sce_regen_steps() {
         go-integration \
         python-w3c \
         python-integration \
-        go-round-trip \
         mesh-rust \
         mesh-cpp \
         mesh-kotlin \
@@ -256,9 +255,6 @@ sce_generated_trees() {
             ;;
         python-w3c)
             printf '%s\n' backends/python/tests/generated
-            ;;
-        go-round-trip)
-            printf '%s\n' backends/go/forge-runtime/round_trip/generated
             ;;
         mesh-rust)
             printf '%s\n' \

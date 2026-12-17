@@ -14,8 +14,10 @@
 # costs milliseconds. Building an artifact and then not looking at the
 # result is how forge-conformance.yml came to be mirrored in name only.
 #
-# ./round_trip/ is the committed tree, orthogonal to the header-hash drift
-# gate: that one checks parity, this checks the tree still functions.
+# ./round_trip/generated/ is the tree go-round-trip, which is not committed
+# (docs/adr/0097, the amendment of 2026-12-17): round_trip/generate.sh writes
+# it before the round-trip tests run, as conformance/generate.sh writes the
+# harness, so the tests import what this checkout's generator writes.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -23,6 +25,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
     || sce_gate_fail "Go forge conformance generate"
 sce_gate_tested --cwd backends/go/forge-runtime -- go test ./conformance/ -count=1 \
     || sce_gate_fail "Go forge conformance"
+( cd backends/go/forge-runtime/round_trip && bash generate.sh ) \
+    || sce_gate_fail "Go forge round-trip generate"
 sce_gate_tested --cwd backends/go/forge-runtime -- go test ./round_trip/ -count=1 \
     || sce_gate_fail "Go forge round-trip"
 # The runtime's own integer rows: the checked operations of SCE_FORGE.md

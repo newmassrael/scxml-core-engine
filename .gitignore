@@ -199,6 +199,10 @@ local.properties
 # Go W3C test code regenerates at test time via sce-codegen and is
 # deliberately not tracked.
 backends/go/tests/generated/
+# The forge runtime's round-trip codecs (`go-round-trip`, `committed = false`)
+# are written by round_trip/generate.sh (`go generate ./round_trip/`) before
+# the tests that import them run (docs/adr/0097, the amendment of 2026-12-17).
+backends/go/forge-runtime/round_trip/generated/
 
 # The Kotlin test trees (`kotlin-w3c`, `kotlin-integration`,
 # `kotlin-static-datamodel`, `kotlin-method-size`, `committed = false`) are

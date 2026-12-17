@@ -14,7 +14,11 @@
 {
     "workflows": ["forge-conformance.yml"],
     "runner_workflow": True,
-    "extra": ["backends/go/**", "tools/ci-images/host/**"],
+    # The tree the round-trip tests import, written by round_trip/generate.sh
+    # before they run (docs/adr/0097, the amendment of 2026-12-17), and the
+    # documents it is written from.
+    "extra": ["backends/go/**", "tools/ci-images/host/**",
+              "tools/codegen/trees/go-round-trip.toml", "tests/forge/resources/**"],
     # The host image (ADR 0145, family `host`): the toolchains of the arm and
     # the packages the generator links against, the same wherever the gate
     # runs. The runner pulls the image its Containerfile's digest names and

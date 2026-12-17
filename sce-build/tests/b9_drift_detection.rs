@@ -916,33 +916,32 @@ fn verify_passes_on_real_committed_go_donedata_tree() {
     );
 }
 
-// Forge variant-default round-trip Go drift context. The 3 codec
-// fixtures under `tests/forge/resources/codec_{default,variant_default}_marker*`
-// are emitted via `backends/go/forge-runtime/round_trip/generate.sh` to
-// `backends/go/forge-runtime/round_trip/generated/`. The Go runtime test
-// `default_round_trip_test.go` includes them at build time. This
-// context was discovered after the §synth-6.2.6 sweep audit found the
-// previous run of generate.sh had been on the pre-writer-encode template
-// tree — committed Encode() returned `[]byte` while the current
-// template emits `Encode(SceSink) error` + a `EncodeToBytes() []byte`
-// legacy facade. No CI lane was running `go test ./round_trip/`, so
-// the API mismatch surfaced only via `verify`.
+// Forge variant-default round-trip Go drift context. The codec fixtures
+// under `tests/forge/resources/codec_{default,variant_default}_marker*`,
+// and the two the optional-field test reads, are the tree `go-round-trip`,
+// which `backends/go/forge-runtime/round_trip/generate.sh` writes to
+// `backends/go/forge-runtime/round_trip/generated/` before the Go runtime's
+// round-trip tests compile them. This context was discovered after the
+// §synth-6.2.6 sweep audit found the committed tree written by a run of
+// generate.sh on the pre-writer-encode template tree — committed Encode()
+// returned `[]byte` while the current template emits `Encode(SceSink) error`
+// + a `EncodeToBytes() []byte` legacy facade. The tree is no longer
+// committed (docs/adr/0097), so it is read as its actions write it.
 #[test]
-fn verify_passes_on_real_committed_forge_default_round_trip_go_tree() {
+fn verify_passes_on_the_materialized_forge_default_round_trip_go_tree() {
     let workspace = workspace_root();
-    let target = workspace
-        .join("backends/go/forge-runtime")
-        .join("round_trip")
-        .join("generated");
+    let target = materialized(
+        "go-round-trip",
+        "backends/go/forge-runtime/round_trip/generated",
+    );
     let input_root = workspace.join("tests").join("forge").join("resources");
     let (code, stderr) = run_verify_real_tree(&target, &input_root);
     assert_eq!(
         code, 0,
-        "verify must pass on the committed Go forge round-trip tree. \
-         A failure here means a tests/forge/resources/*.scxml changed \
-         without refreshing backends/go/forge-runtime/round_trip/generated/. \
-         Run `backends/go/forge-runtime/round_trip/generate.sh` and commit \
-         the result. stderr:\n{stderr}"
+        "verify must pass on the Go forge round-trip codecs the actions of \
+         `go-round-trip` write: a file whose `source-hash` does not describe \
+         tests/forge/resources/ is one the action keyed on other inputs than \
+         it read. stderr:\n{stderr}"
     );
 }
 

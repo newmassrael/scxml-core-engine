@@ -22,7 +22,7 @@
     "deps": ["codegen-build"],
     # Runs in the host image (tools/ci-images/host, docs/adr/0145): libxml2,
     # clang-format-19 and clang-19 for the procedure's C++ and embed-manifest
-    # stages, and the Go the go-round-trip and forge-goldens steps build with.
+    # stages, and the Go the forge-goldens step builds with.
     # The lane's part (SCE_REGEN_SHARD) goes in by name: a plan runs the gate
     # whole, so it is no `shard_env`.
     "container": "tools/ci-images/host/Containerfile",

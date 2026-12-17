@@ -40,6 +40,8 @@ on:
       - 'schemas/sce-forge.xsd'
       - 'schemas/sce-forge-ext.xsd'
       - 'backends/*/forge-runtime/**'
+      # The tree the Go arm writes before its round-trip tests run.
+      - 'tools/codegen/trees/go-round-trip.toml'
       - 'tools/codegen/templates/forge/**'
       - 'tools/codegen/templates/_macros/**'
       - 'Cargo.lock'
@@ -112,6 +114,8 @@ on:
       - 'schemas/sce-forge.xsd'
       - 'schemas/sce-forge-ext.xsd'
       - 'backends/*/forge-runtime/**'
+      # The tree the Go arm writes before its round-trip tests run.
+      - 'tools/codegen/trees/go-round-trip.toml'
       - 'tools/codegen/templates/forge/**'
       - 'tools/codegen/templates/_macros/**'
       - 'Cargo.lock'
@@ -426,6 +430,8 @@ jobs:
           || { echo "Drift: numerical_conformance_test.go is no longer gitignored"; exit 1; }
         git check-ignore -q generated/any.go \
           || { echo "Drift: generated/ directory is no longer gitignored"; exit 1; }
+        git check-ignore -q ../round_trip/generated/any/any.go \
+          || { echo "Drift: round_trip/generated/ is no longer gitignored"; exit 1; }
 
     - name: Sign in to the registry the gate images are pulled from
       uses: ./.github/actions/gate-image
@@ -437,11 +443,12 @@ jobs:
     # same two `go test` runs.
     #
     # The round-trip half covers a different tree from the conformance
-    # half: `./round_trip/generated/` is committed and guarded by §6.2.6
-    # drift detection (`b9_drift_detection::verify_passes_on_real_
-    # committed_forge_default_round_trip_go_tree`), which checks
-    # header-hash parity while this checks functional pass — orthogonal,
-    # per `[[committed-generated-tree-sweep-landed]]`.
+    # half: `./round_trip/generated/` is the tree go-round-trip, which the
+    # gate writes with round_trip/generate.sh before its tests run and
+    # which is not committed (docs/adr/0097). Its §6.2.6 headers are held
+    # by `b9_drift_detection::verify_passes_on_the_materialized_forge_
+    # default_round_trip_go_tree`, which checks header-hash parity while
+    # this checks functional pass.
     - name: Run Go Conformance + Round-Trip
       run: scripts/gate forge-go 2>&1 | tee go_conformance.log
 

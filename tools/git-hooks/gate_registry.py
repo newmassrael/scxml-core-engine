@@ -5241,13 +5241,12 @@ GO_GATES = {
                        "build, vet and run Go (`forge_conformance` among them)",
     "mutation-rounds": "scripts/mutate builds a Go casefile's tests with "
                        "`go test -c`",
-    "regen-reproduces": "runs every regeneration step, `go-round-trip` and "
-                        "`forge-goldens` among them",
+    "regen-reproduces": "runs every regeneration step, `forge-goldens` "
+                        "among them",
 }
 # The actions of bx.toml whose run starts go, each with how.
 GO_ACTIONS = {
     "capture-cbor-pin": "`go run` of the Go CBOR driver",
-    "regen-go-round-trip": "round_trip/generate.sh runs `go build`",
     "regen-forge-goldens": "`forge_conformance` builds and vets the Go it writes",
 }
 # The named commands of bx.toml whose run starts go, each with how. Such a

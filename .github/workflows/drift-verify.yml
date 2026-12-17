@@ -23,7 +23,7 @@ name: Drift Verify (B9 §6.2.6)
 #   - verify_passes_on_the_materialized_rust_{w3c,donedata,static_datamodel}_tree
 #     and verify_passes_on_the_materialized_kotlin_{w3c,donedata}_tree, the
 #     trees as their actions write them (docs/adr/0097)
-#   - verify_passes_on_real_committed_forge_default_round_trip_go_tree
+#   - verify_passes_on_the_materialized_forge_default_round_trip_go_tree
 #     (52e6d6f5)
 #
 # Drift contexts and their input roots:
@@ -58,7 +58,6 @@ on:
       - 'tests/integration/**'
       - 'examples/ai_loop/**'
       - 'backends/go/tests/integration/**'
-      - 'backends/go/forge-runtime/round_trip/generated/**'
       - 'tests/forge/resources/**'
       - 'resources/**'
       - 'integration_resources/**'
@@ -90,7 +89,6 @@ on:
       - 'tests/integration/**'
       - 'examples/ai_loop/**'
       - 'backends/go/tests/integration/**'
-      - 'backends/go/forge-runtime/round_trip/generated/**'
       - 'tests/forge/resources/**'
       - 'resources/**'
       - 'integration_resources/**'
@@ -142,7 +140,7 @@ jobs:
     #   - verify_passes_on_the_materialized_{rust,kotlin}_w3c_tree (efdd2591)
     #   - verify_passes_on_the_materialized_{rust,kotlin}_donedata_tree and
     #     verify_passes_on_real_committed_go_donedata_tree (1a8c7b3f)
-    #   - verify_passes_on_real_committed_forge_default_round_trip_go_tree
+    #   - verify_passes_on_the_materialized_forge_default_round_trip_go_tree
     #     (52e6d6f5)
     # which catch an input edited without regenerating the committed tree
     # it feeds, and committed_generated_files_carry_the_current_header_shape,

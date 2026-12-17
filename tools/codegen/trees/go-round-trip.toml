@@ -9,10 +9,17 @@
 # go.mod) followed by the directory the packages sit in; a change of the one
 # is a change of the other, and the bridge test fails on a prefix that no
 # longer names where the packages are.
+#
+# Not committed: the packages are ignored by version control and written by
+# round_trip/generate.sh (`go generate ./round_trip/`), which the lane that
+# runs the round-trip tests calls before it runs them (scripts/gates/forge-go.sh),
+# as the conformance harness beside it is written (docs/adr/0097, the amendment
+# of 2026-12-17).
 
 [tree]
 name = "go-round-trip"
 roots = ["backends/go/forge-runtime/round_trip/generated"]
+committed = false
 
 [[generation]]
 each = { list = [

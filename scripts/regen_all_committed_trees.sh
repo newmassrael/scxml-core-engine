@@ -72,9 +72,8 @@ require_codegen() {
     fi
 }
 
-# The Go the steps that start go run on (`go-round-trip` builds its tree,
-# `forge-goldens` runs the conformance test that builds and vets the Go it
-# writes): the release the Go modules declare, first on PATH with
+# The Go the step that starts go runs on (`forge-goldens` runs the
+# conformance test that builds and vets the Go it writes): the release the Go modules declare, first on PATH with
 # GOTOOLCHAIN=local where it is installed, else the go on PATH, said either way
 # (scripts/lib/go_toolchain.sh). Chosen once, by the first such step.
 GO_CHOSEN=""
@@ -250,12 +249,9 @@ step_python_integration() {
 # have no step: the build tool plugin of backends/swift/tests writes them at the
 # start of every build of the package (ADR 0097, the amendment of 2026-12-16).
 
-# ── go-round-trip: the forge round-trip Go codec tree ──────────────────
-step_go_round_trip() {
-    require_go
-    stage "Forge round-trip Go codec tree"
-    backends/go/forge-runtime/round_trip/generate.sh
-}
+# The forge round-trip Go codecs (tools/codegen/trees/go-round-trip.toml) have
+# no step: round_trip/generate.sh writes them before the round-trip tests run,
+# and they are not committed (ADR 0097, the amendment of 2026-12-17).
 
 # ── mesh-*: the Mesh trees, one step for each ──────────────────────────
 #
@@ -321,7 +317,8 @@ step_specs() {
 # conformance test is the generator: with UPDATE_GOLDEN set it writes the
 # expectation instead of asserting against it. It reads no tree another step
 # writes: the runtimes it compiles against are written by hand, and of the Go
-# forge runtime it imports packages, never `round_trip/generated`.
+# forge runtime it imports packages, never `round_trip/generated`, which no
+# step writes.
 #
 # ⚠ It writes only the goldens a test still reads. Those two files are gone:
 # `c8d25c2f920` replaced the inline-kind goldens with a comparison against the

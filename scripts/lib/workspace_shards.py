@@ -176,7 +176,6 @@ REGEN_SECONDS: dict[str, float] = {
     "go-integration": 34,
     "python-w3c": 4,
     "python-integration": 36,
-    "go-round-trip": 101,
     "mesh-rust": 133,
     "mesh-cpp": 72,
     "mesh-kotlin": 81,
