@@ -50,7 +50,8 @@
     # and the pin the harness finds the toolchain by.
     "extra": ["scripts/mutate", "scripts/lib/mutation_rounds_cost.sh", "Cargo.lock",
               "scripts/gates/mutation-rounds.sh",
-              "tools/ci-images/swift/**", "scripts/lib/swift_pin.sh"],
+              "tools/ci-images/swift/**", "scripts/lib/swift_pin.sh",
+              "scripts/lib/swift_package_trees.sh"],
     # Not measured: the Swift rounds ran inside `mutation-rounds` until this
     # gate took them, and that gate's figure is the one its first push that
     # reached casefiles took. Declared the same until a run of this gate is

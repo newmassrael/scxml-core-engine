@@ -83,6 +83,7 @@ on:
       - 'tests/w3c/conformance/fixtures.json'
       - 'scripts/lib/sce_codegen.sh'
       - 'scripts/lib/swift_pin.sh'
+      - 'scripts/lib/swift_package_trees.sh'
       - 'scripts/gates/swift-backend.sh'
       - 'scripts/gates/w3c-swift.sh'
       - 'scripts/gates/ecma262-lowered-swift.sh'
