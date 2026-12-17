@@ -314,3 +314,64 @@ not change the verdict of the criteria.
    body's arm is chosen by the entry's identity, ADR 0100's L1 elements (§1.1, §1.2), which land in that record's order.
 6. Each step measured by the consumer on the criteria; the verdict recorded here.
 7. C++: decisions 1, 2 and 7 in the C++ printer, in a landing of its own.
+
+## Amendment (2026-12-17): every printed writer reads its source where it lies, and no form is lowered to its parts
+
+Requested by a downstream consumer, 2026-12-17: its senders build a codec's parts only to write them, in about nine
+places (the writers of a request and a response, the layout of a push and of a declaration, a chain's entries held in
+slots that an unused entry fills, the parts of a query and of a reply). It asks that the writer read the source of
+decision 1 itself, one writer function for each type of source and out of line, each field read by its accessor where
+the plan writes it, a chain's entries given by their identity with no empty slot and no placeholder entry, and the
+count the same writer run into a sink that counts. Status: Proposed (2026-12-17), byte-invariant: no wire byte moves.
+
+### What the interfaces already carry
+
+- **Every element the plan writes.** ADR 0232 (D2 to D4) prints this writer for a codec that states
+  `sce:source="in-place"`: `{Codec}Source` (`{Codec}EnvelopeSource` beside the arm) is the trait every form is
+  written through, with one accessor for each element the value presents: a field's value, an optional field's
+  `Option`, a gate's group, a list as a counted walk of its entries' sources, the arm's body as a source of the arm's
+  codec. The elements the encoding determines (a length, a count, a presence flag, the tag) are no accessor; the writer
+  computes them. `{Codec}Wire::write_printed` reads each accessor where the plan writes it, the head apart where ADR
+  0126 splits it, and is placed by ADR 0219. The arm entries of decision 2 take a source of the envelope and a source of
+  the arm's codec, of any type.
+- **A chain by identity.** A chain placed by identity is `{Codec}{Chain}Source` there: one accessor for each identity
+  the chain knows, giving the entry or none, the forwarded entries, and the walk the writer writes, so a sender hands
+  the entries it has and no slot is filled. A chain that is a list of entries is a walk of the entries' sources, which
+  holds what the sender walks and nothing else.
+- **The count.** `count_source` and `count_{arm}` are the same writer run into `CountSink`; `size_of` is the plan's size
+  pass (ADR 0200). A sender that counts by its own sink runs the writer into it.
+
+### What is missing
+
+The writer is a statement of each codec. A codec that states nothing (`parts`, every document but the conformance
+twins) is written as ADR 0058 and ADR 0180 D5 decided: `{Codec}Source` is parts-typed, a consumer's value reaches the
+encode by `{Codec}Parts::of`, the form trait is sealed, and a codec a chain writes reads every form into its parts and
+writes them by `write_parts_in` (ADR 0058, amendment of 2026-11-25). A consumer would state `in-place` on every codec,
+and ADR 0232 D7 left the lowered path in place until a consumer's measurement decided it. That measurement is the
+request: its build prints every codec (`ColdCodecs::Printed`) and writes each from its own types.
+
+The one writer that cannot read a consumer's type is a table (ADR 0180): it reads a value by the layout of the codec's
+own forms, which a consumer's type does not state.
+
+### Decision
+
+1. The Rust printer prints every codec whose writer it prints as ADR 0232 D2 to D4 print an in-place codec, whatever
+   the codec states: one source trait, unsealed, a provided write that is the printed body, the parts, the owned value
+   and the view among its implementations. `{Codec}Parts::of`, `{Codec}EnvelopeParts::of`, the form trait's `lowered`,
+   `write_parts`, `write_parts_in` and `size_parts` are no longer printed for it, and no arm entry lowers its two
+   sources: there is one writer and no path that lowers.
+2. A codec its build reads by its table is unchanged: the table writes the layout of its own forms (ADR 0180 D5), and a
+   consumer's value reaches it by `{Codec}Parts::of`, the table's input. A build without tables has no such codec.
+3. `sce:source="in-place"` keeps the one meaning that still differs: no build reads the codec by its table, so its
+   source is the one a consumer implements in every build. ADR 0232 D5 (it holds only codecs that state it) and D6
+   (the other lanes refuse it by name) stand.
+4. ADR 0232 D7 is answered: the lowered path is removed.
+
+### Order
+
+1. This amendment, with the feasibility above.
+2. The Rust printer: every printed codec read where it lies, the lowered path removed; the generator's tests restated.
+3. The conformance lane: a consumer's own types written by the printed writer and the same values' parts written by
+   the table, byte for byte; each count equal to the bytes written; a chain that writes the entries its source gives
+   and no other.
+4. The consumer's migration (`docs/SCE_CODEC_CONSUMER_MIGRATION.md`); the goldens follow the generator.
