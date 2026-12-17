@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/iso_week_span_at.scxml - the ISO 8601 week that instant `t`
+  (seconds since 1970-01-01T00:00:00Z) falls in, read on the wall clock of
+  a time zone: its week-numbering year, its week, and the instants it
+  begins and ends at (sce:std/time/iso_week_span.scxml). A report period
+  of a week is the instants from `begins` up to `ends`.
+
+  The zone is the host's transition table, as
+  sce:std/time/utc_offset_at.scxml reads it: `starts[k]` the instant
+  transition k takes effect, ascending, and `offsets[k]` the offset in
+  force from it. The local reading of `t` is `t` plus the offset in force
+  at it; its day is that reading's day (days_from_epoch_seconds.scxml),
+  whose week iso_week_of_days.scxml names. The week's Monday is that day
+  stepped back to the first day of its week, and the week begins at that
+  Monday's local midnight and ends at the next Monday's, each turned into
+  an instant by sce:std/time/utc_from_local.scxml: the earlier instant of a
+  midnight the clock reads twice, and the instant of the transition for a
+  midnight the clock skips. So a week across a transition is 167 or 169
+  hours long, as the zone's clock moved, and never 168 by assumption.
+
+  The table must reach back to the week's Monday, as utc_from_local reads
+  it, and fails `precondition` where it does not, or where utc_offset_at
+  cannot read it; a reading whose week-numbering year does not fit an
+  int32 fails `overflow`. A list-taking algorithm is the host's to call
+  (SCE_FORGE.md §4.12), or another algorithm's.
+
+  Berlin's table around 2021, starts [1603587600, 1616893200, 1635642000],
+  offsets [3600, 7200, 3600]: t 1616500000 (2021-03-23) is 2021-W12, from
+  1616367600 (2021-03-21T23:00Z) to 1616968800 (2021-03-28T22:00Z), 167
+  hours.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="iso_week_span_at" version="1.0">
+  <sce:import kind="event-schema" src="iso_week_date.scxml" as="IsoWeekDate"/>
+  <sce:import kind="event-schema" src="iso_week_span.scxml" as="IsoWeekSpan"/>
+  <sce:import kind="algorithm" src="utc_offset_at.scxml" as="offsetAt"/>
+  <sce:import kind="algorithm" src="utc_from_local.scxml" as="utcFrom"/>
+  <sce:import kind="algorithm" src="days_from_epoch_seconds.scxml" as="dayOf"/>
+  <sce:import kind="algorithm" src="iso_week_of_days.scxml" as="weekOf"/>
+  <sce:signature>
+    <sce:param name="starts" type="list&lt;int64&gt;[256]"/>
+    <sce:param name="offsets" type="list&lt;int32&gt;[256]"/>
+    <sce:param name="t" type="int64"/>
+    <sce:return type="record:IsoWeekSpan" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="offset" type="int64" init="offsetAt(starts, offsets, t)"/>
+    <sce:var name="day" type="int64" init="dayOf(t + offset)"/>
+    <sce:var name="date" type="record:IsoWeekDate" init="weekOf(day)"/>
+    <sce:var name="weekday" type="int64" init="date.weekday"/>
+    <sce:var name="monday" type="int64" init="day - (weekday - 1)"/>
+    <sce:var name="weekBegins" type="int64" init="utcFrom(starts, offsets, monday * 86400)"/>
+    <sce:var name="weekEnds" type="int64" init="utcFrom(starts, offsets, (monday + 7) * 86400)"/>
+    <sce:var name="span" type="record:IsoWeekSpan">
+      <sce:set name="year" expr="date.year"/>
+      <sce:set name="week" expr="date.week"/>
+      <sce:set name="begins" expr="weekBegins"/>
+      <sce:set name="ends" expr="weekEnds"/>
+    </sce:var>
+    <sce:return expr="span"/>
+  </sce:body>
+</scxml>

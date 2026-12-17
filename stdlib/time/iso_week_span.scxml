@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/iso_week_span.scxml - an ISO 8601 week in a time zone: the
+  record type iso_week_span_at.scxml returns (`record:IsoWeekSpan`,
+  SCE_FORGE.md §4.12).
+
+  - `year` and `week`: the week's week-numbering year and its week, as
+    sce:std/time/iso_week_date.scxml states them.
+  - `begins`: the instant, in seconds since 1970-01-01T00:00:00Z, the week
+    begins, its Monday's local midnight; the first such instant where the
+    clock reads midnight twice, and the instant the clock skips past it
+    where it never reads it.
+  - `ends`: the instant the next week begins, read the same way. The week
+    is the instants from `begins` up to and not including `ends`, which are
+    168 hours apart but where a transition of the zone falls within the
+    week (167 hours across the spring change of a zone that moves its
+    clock an hour forward, 169 across the autumn one).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="iso_week_span"
+       sce:event-name="time.iso_week_span">
+  <datamodel>
+    <data id="year" sce:type="int32" sce:direction="in"/>
+    <data id="week" sce:type="uint8" sce:direction="in"/>
+    <data id="begins" sce:type="int64" sce:direction="in"/>
+    <data id="ends" sce:type="int64" sce:direction="in"/>
+  </datamodel>
+</scxml>

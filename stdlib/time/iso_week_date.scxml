@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/iso_week_date.scxml - a date of the ISO 8601 week calendar:
+  the record type iso_week_of_days.scxml returns (`record:IsoWeekDate`,
+  SCE_FORGE.md §4.12).
+
+  - `year`: the week-numbering year, the year of the week's Thursday, which
+    differs from the calendar year for a few days at its turn (2021-01-03 is
+    in 2020's 53rd week). An int32, as days_from_civil takes a year.
+  - `week`: the week of that year, 1 to 52, or 53 in a year of 53 weeks;
+    the first is the week that holds the year's first Thursday.
+  - `weekday`: the day of the week, 1 for Monday through 7 for Sunday.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="iso_week_date"
+       sce:event-name="time.iso_week_date">
+  <datamodel>
+    <data id="year" sce:type="int32" sce:direction="in"/>
+    <data id="week" sce:type="uint8" sce:direction="in"/>
+    <data id="weekday" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

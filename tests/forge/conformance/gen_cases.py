@@ -647,6 +647,85 @@ def days_from_epoch_seconds(seconds: int):
     return ("ok", seconds // 86400)
 
 
+def iso_week_of_days(days: int):
+    """sce:std/time/iso_week_of_days — the year of the week's Thursday, the
+    week counted from the one that holds that year's first Thursday, and the
+    day from Monday 1 to Sunday 7. The step to the Thursday is checked at
+    int64 and the Thursday's year at int32, each failing `overflow`."""
+    weekday = (days + 3) % 7 + 1
+    if not fits(days - weekday, I64_MIN, I64_MAX) or not fits(days - weekday + 4, I64_MIN, I64_MAX):
+        return ("fails", "overflow")
+    thursday = days - weekday + 4
+    of_thursday = civil_from_days(thursday)
+    if of_thursday[0] == "fails":
+        return of_thursday
+    year = of_thursday[1]["year"]
+    new_year = ordinal(year, 1, 1) - EPOCH_ORDINAL
+    return ("ok", {"year": year, "week": (thursday - new_year) // 7 + 1, "weekday": weekday})
+
+
+def iso_week_start(year: int, week: int):
+    """sce:std/time/iso_week_start — the Monday of the week of 4 January, and
+    `week - 1` weeks on; the year has as many weeks as the week of 28
+    December, and a week of 0 or past it fails `precondition`."""
+    if week < 1:
+        return ("fails", "precondition")
+    fourth = ordinal(year, 1, 4) - EPOCH_ORDINAL
+    first_monday = fourth - (fourth + 3) % 7
+    last = ordinal(year, 12, 28) - EPOCH_ORDINAL
+    last_monday = last - (last + 3) % 7
+    if week > (last_monday - first_monday) // 7 + 1:
+        return ("fails", "precondition")
+    return ("ok", first_monday + (week - 1) * 7)
+
+
+def iso_week_span_at(starts: list, offsets: list, t: int):
+    """sce:std/time/iso_week_span_at — the week of the local reading of `t`,
+    and the instants of its Monday's local midnight and the next Monday's,
+    each read as utc_from_local reads a local time; in the order the document
+    takes its steps, each failure of a step its own."""
+    offset = utc_offset_at(starts, offsets, t)
+    if offset[0] == "fails":
+        return offset
+    day = checked(t + offset[1]) // 86400
+    date = iso_week_of_days(day)
+    if date[0] == "fails":
+        return date
+    monday = day - (date[1]["weekday"] - 1)
+    begins = utc_from_local(starts, offsets, checked(monday * 86400))
+    if begins[0] == "fails":
+        return begins
+    ends = utc_from_local(starts, offsets, checked(checked(monday + 7) * 86400))
+    if ends[0] == "fails":
+        return ends
+    return (
+        "ok",
+        {"year": date[1]["year"], "week": date[1]["week"], "begins": begins[1], "ends": ends[1]},
+    )
+
+
+def validate_iso_weeks() -> None:
+    """Hold the ISO week models to `datetime.date.isocalendar` and
+    `fromisocalendar` over every year datetime reaches, at the days around
+    each turn of the year, so a mistake in the week arithmetic above is found
+    here and not in a backend."""
+    turns = ((1, 1), (1, 2), (1, 3), (1, 4), (1, 7), (6, 15), (12, 25), (12, 28), (12, 29), (12, 31))
+    for year in range(1, 10000):
+        for month, day in turns:
+            date = datetime.date(year, month, day)
+            days = date.toordinal() - EPOCH_ORDINAL
+            iso = date.isocalendar()
+            if iso_week_of_days(days) != ("ok", {"year": iso[0], "week": iso[1], "weekday": iso[2]}):
+                raise SystemExit(f"the model's ISO week disagrees with datetime at {date}")
+        weeks = datetime.date(year, 12, 28).isocalendar()[1]
+        for week in (1, 2, weeks):
+            monday = datetime.date.fromisocalendar(year, week, 1).toordinal() - EPOCH_ORDINAL
+            if iso_week_start(year, week) != ("ok", monday):
+                raise SystemExit(f"the model's ISO week start disagrees with datetime at {year}-W{week}")
+        if iso_week_start(year, weeks + 1) != ("fails", "precondition"):
+            raise SystemExit(f"the model gives {year} a week past its {weeks}")
+
+
 def validate_calendar() -> None:
     """Hold the model's calendar to `datetime.date` over its whole range, so a
     mistake in the arithmetic above is found here and not in a backend."""
@@ -4933,6 +5012,65 @@ def utc_local_args(rng: SplitMix64):
     return [starts, offsets, local]
 
 
+#: Years whose turn holds a week of 53, a first week that begins in December,
+#: or the epoch, and the ends of the int32 year.
+ISO_WEEK_YEARS = [I32_MIN, I32_MIN + 1, -1, 0, 1, 1969, 1970, 2004, 2008, 2009, 2015, 2020, 2021, 2026, I32_MAX - 1, I32_MAX]
+
+
+def iso_week_day_args(rng: SplitMix64):
+    """Mostly a day of the fortnight around a turn of the year, where the
+    week-numbering year leaves the calendar's; else any day count."""
+    if rng.below(10) < 6:
+        year = rng.pick(ISO_WEEK_YEARS) if rng.below(3) == 0 else rng.between(-3000, 3000)
+        return [ordinal(year, 12, 25) - EPOCH_ORDINAL + rng.between(0, 14)]
+    return day_count_args(rng)
+
+
+def iso_week_start_args(rng: SplitMix64):
+    """A year at an edge or any, and a week at an edge of a year of 52 or 53
+    weeks, past it, or 0."""
+    kind = rng.below(10)
+    if kind < 3:
+        year = rng.pick(ISO_WEEK_YEARS)
+    elif kind < 8:
+        year = rng.between(-3000, 3000)
+    else:
+        year = rng.between(I32_MIN, I32_MAX)
+    week = rng.pick([0, 1, 2, 26, 51, 52, 53, 54, 255]) if rng.below(2) else rng.between(0, 60)
+    return [year, week]
+
+
+def iso_week_span_args(rng: SplitMix64):
+    """Mostly a zone's year: a standard offset from the autumn before, a summer
+    one from a spring Sunday and the standard one again from an autumn Sunday,
+    sometimes changing at a local midnight, and an instant near a change or a
+    local Monday's midnight; else any table and instant."""
+    if rng.below(4) == 0:
+        starts, offsets = offset_table(rng)
+        anchor = rng.pick(starts) if starts else 0
+        t = clamp(anchor + rng.between(-8 * 86_400, 8 * 86_400), I64_MIN, I64_MAX) if rng.below(4) else arrival_time(rng)
+        return [starts, offsets, t]
+    year = rng.between(1971, 2100)
+    standard = rng.pick([-18_000, -12_600, 0, 3600, 7200, 19_800, 32_400, 34_200, 45_000])
+    shift = rng.pick([3600, 3600, 1800, -3600])
+    def sunday_before(month: int, day: int, of: int = year) -> int:
+        days = ordinal(of, month, day) - EPOCH_ORDINAL
+        return days - (days + 4) % 7
+    at = rng.pick([0, 3600, 7200, 10_800]) if rng.below(4) else rng.pick([0, 86_400])
+    spring = sunday_before(3, 31) * 86_400 + at - standard
+    autumn = sunday_before(10, 31) * 86_400 + at - standard - shift
+    starts = [sunday_before(10, 31, year - 1) * 86_400 - standard, spring, autumn]
+    offsets = [standard, standard + shift, standard]
+    anchor = rng.pick([spring, autumn, (ordinal(year, 1, 1) - EPOCH_ORDINAL) * 86_400 - standard])
+    if rng.below(2):
+        local_day = (anchor + standard) // 86_400
+        monday = local_day - (local_day + 3) % 7 + rng.pick([0, 7, -7])
+        t = monday * 86_400 - rng.pick(offsets) + rng.pick([0, -1, 1, 3600, -3600])
+    else:
+        t = anchor + rng.between(-8 * 86_400, 8 * 86_400)
+    return [starts, offsets, t]
+
+
 # ── Maps an algorithm is lent (docs/adr/0108, "Order of work" step 7b) ──
 #
 # A map argument is stated in its saved form (D8): the array of its entries in
@@ -5077,6 +5215,9 @@ FIXTURES = {
         150,
         0xE110_000B,
     ),
+    "iso_week_of_days": (lambda args: iso_week_of_days(*args), iso_week_day_args, 300, 0xE110_90C2),
+    "iso_week_start": (lambda args: iso_week_start(*args), iso_week_start_args, 250, 0xE110_90C3),
+    "iso_week_span_at": (lambda args: answering(iso_week_span_at)(*args), iso_week_span_args, 400, 0xE110_90C4),
     "hlc_compare": (lambda args: hlc_compare(*args), compare_args, 250, 0xE110_000C),
     "lww_classify": (lambda args: lww_classify(*args), lww_args, 250, 0xE110_000D),
     "orset_union": (lambda args: orset_union(*args), union_args, 300, 0xE110_000E),
@@ -6700,6 +6841,7 @@ def regenerate_map_and_line(text: str) -> tuple[str, str]:
 def main(argv) -> int:
     check = "--check" in argv
     validate_calendar()
+    validate_iso_weeks()
     validate_resolve_date()
     validate_laws()
     validate_undo_laws()

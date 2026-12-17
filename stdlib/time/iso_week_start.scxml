@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/iso_week_start.scxml - the day count since 1970-01-01 of the
+  Monday that begins week `week` of the ISO 8601 week-numbering year
+  `year`, the inverse of iso_week_of_days.scxml on a Monday.
+
+  The first week is the one that holds 4 January, so its Monday is 4
+  January stepped back to the Monday of its week; week `week` begins
+  `week - 1` weeks after it. A year has as many weeks as the week of 28
+  December, which is always in its last: 53 when 1 January is a Thursday,
+  or a Wednesday of a leap year, else 52. A week of 0, or past the year's
+  last, is no week of the year and fails `precondition`. Every int32 year's
+  Mondays fit the int64 count, so nothing else fails.
+
+  (2020, 53) -> 18624 (2020-12-28) · (2021, 1) -> 18631 (2021-01-04) ·
+  (2021, 53) -> precondition (2021 has 52 weeks) · (2026, 1) -> 20451
+  (2025-12-29).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="iso_week_start" version="1.0">
+  <sce:import kind="algorithm" src="weekday_from_days.scxml" as="weekdayOf"/>
+  <sce:import kind="algorithm" src="days_from_civil.scxml" as="daysOf"/>
+  <sce:signature>
+    <sce:param name="year" type="int32"/>
+    <sce:param name="week" type="uint8"/>
+    <sce:return type="int64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:require cond="week &gt;= 1"/>
+    <!-- Each Monday is a day stepped back by its place in its week, Monday
+         0 through Sunday 6: weekday_from_days counts Sunday as 0. -->
+    <sce:var name="fourth" type="int64" init="daysOf(year, 1, 4)"/>
+    <sce:var name="fourthDay" type="int64" init="weekdayOf(fourth)"/>
+    <sce:var name="firstMonday" type="int64" init="fourth - (fourthDay + 6) % 7"/>
+    <sce:var name="last" type="int64" init="daysOf(year, 12, 28)"/>
+    <sce:var name="lastDay" type="int64" init="weekdayOf(last)"/>
+    <sce:var name="lastMonday" type="int64" init="last - (lastDay + 6) % 7"/>
+    <sce:var name="wanted" type="int64" init="week"/>
+    <sce:require cond="wanted &lt;= (lastMonday - firstMonday) / 7 + 1"/>
+    <sce:return expr="firstMonday + (wanted - 1) * 7"/>
+  </sce:body>
+</scxml>

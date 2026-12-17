@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/iso_week_of_days.scxml - the ISO 8601 week date of a day
+  count since 1970-01-01: its week-numbering year, its week and its day of
+  the week from Monday (sce:std/time/iso_week_date.scxml).
+
+  A week runs from Monday to Sunday, and belongs to the year that holds its
+  Thursday, so its first week is the one that holds the year's first
+  Thursday (equally, the one that holds 4 January). The day's Thursday is
+  found by stepping from the day to the Thursday of its week; that
+  Thursday's calendar year is the week-numbering year, and the count of
+  days from 1 January of that year to it, divided by seven, is the week
+  less one.
+
+  The weekday is sce:std/time/weekday_from_days.scxml's, counted from
+  Monday: its Sunday, 0, is the seventh day. A day whose Thursday lies
+  past the int64 count, or whose week-numbering year does not fit the
+  date's int32 year, fails `overflow`, the failure of the steps that
+  compute them (SCE_FORGE.md §3.4.1), rather than answering a year that
+  wrapped.
+
+  2020-12-31 (18627) is 2020-W53-4 · 2021-01-03 (18630) is 2020-W53-7 ·
+  2021-01-04 (18631) is 2021-W01-1 · 2008-12-29 (14242) is 2009-W01-1 ·
+  1970-01-01 (0) is 1970-W01-4.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="iso_week_of_days" version="1.0">
+  <sce:import kind="event-schema" src="iso_week_date.scxml" as="IsoWeekDate"/>
+  <sce:import kind="event-schema" src="civil_date.scxml" as="CivilDate"/>
+  <sce:import kind="algorithm" src="weekday_from_days.scxml" as="weekdayOf"/>
+  <sce:import kind="algorithm" src="civil_from_days.scxml" as="civil"/>
+  <sce:import kind="algorithm" src="days_from_civil.scxml" as="daysOf"/>
+  <sce:signature>
+    <sce:param name="days" type="int64"/>
+    <sce:return type="record:IsoWeekDate" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <!-- 1 for Monday through 7 for Sunday. -->
+    <sce:var name="sundayFirst" type="int64" init="weekdayOf(days)"/>
+    <sce:var name="weekday" type="int64" init="(sundayFirst + 6) % 7 + 1"/>
+    <sce:var name="thursday" type="int64" init="days - weekday + 4"/>
+    <sce:var name="ofThursday" type="record:CivilDate" init="civil(thursday)"/>
+    <sce:var name="newYear" type="int64" init="daysOf(ofThursday.year, 1, 1)"/>
+    <sce:var name="date" type="record:IsoWeekDate">
+      <sce:set name="year" expr="ofThursday.year"/>
+      <sce:set name="week" expr="(thursday - newYear) / 7 + 1"/>
+      <sce:set name="weekday" expr="weekday"/>
+    </sce:var>
+    <sce:return expr="date"/>
+  </sce:body>
+</scxml>
