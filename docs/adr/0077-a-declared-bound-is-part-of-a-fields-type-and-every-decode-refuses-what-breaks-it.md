@@ -645,6 +645,27 @@ forwarded, where a copy of the schema would have cost nothing.
 - **No compatibility layer.** `OriginStorage` had two implementers, a test profile of this tree and one consumer's
   receive profile; both move to the containers in the landing (`docs/SCE_CODEC_CONSUMER_MIGRATION.md`).
 
+*Amendment of 2026-12-17: a list a projection builds is bound at its type, which names its entries.* A chain an arm
+refines is built in place when an owned value is lent (`as_borrowed`) and when a view fills its builder
+(`into_builder`): `{ let mut _v = SceList::empty(); ..; _v }`, the list's type left to inference from the arm
+it is put into. That type is the profile's list, `<P as HoldsList<Tag>>::List<T>`, a projection: nothing obliges
+a trait solver to read `T` back from it. The current solver did, by normalizing late; rustc's next trait solver,
+the default on some nightlies, does not, and a downstream consumer's build refused the calls on the list
+(`SceList::last_mut`, `try_project_bounded_into`) with E0283, "cannot satisfy `<D as HoldsList<..>>::List<_>:
+SceList<_>`".
+
+- **The binding states the list.** The generator writes `let mut _v: <P as HoldsList<Tag>>::List<T>`, the arm's own
+  list at the destination's profile (`rust_owned_list` spelled at `P`), so each call on the list reads its entry
+  type from the binding. What is built, and how, is unchanged. A list filled through `refill` was never left to
+  inference: its closure is handed the list the field's type names.
+- **Not a qualified call per site.** Naming `T` at each call (`<_ as SceList<T>>::last_mut`) states it once per
+  call and still leaves the binding to inference; the binding states it once for every call on it.
+- **The test.** `a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver`
+  (`sce-build/tests/forge_conformance.rs`) holds every list the chain sets make empty to a binding that names the
+  profile's list of its entries, and where the nightly the gates pin (`scripts/lib/rust_toolchains.sh`) is
+  installed, compiles the sets with `-Znext-solver=globally`, once a set with its lists left to inference is
+  refused there with E0283, so a nightly whose solver read the entries back cannot pass it.
+
 ### 8. Amendment of 2026-12-07: a bound may name a limit a deployment moves
 
 A protocol states some of its bounds as a parameter of the deployment rather than as a number. A consumer's frame
