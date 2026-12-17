@@ -92,8 +92,9 @@ pub(crate) use python::{
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
     rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type,
-    rust_read_bytes, rust_read_regexp, rust_read_text, rust_text_type, rust_union_member,
-    rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
+    rust_read_bytes, rust_read_regexp, rust_read_text, rust_regexp_checks, rust_text_type,
+    rust_union_member, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE,
+    RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -738,6 +739,14 @@ pub trait ComposedSpelling {
     }
     /// The JSON of a text.
     fn write_text(&self, held: &Held) -> String;
+    /// The JSON of a regular expression supplied at run time (docs/adr/0149,
+    /// D3), of at most `max` UTF-8 bytes and `states` states: its text, as
+    /// [`Self::write_text`] writes one, where the value was checked where it
+    /// was made. A backend whose writer is handed a value no check made holds
+    /// it to its type as it writes it.
+    fn write_regexp(&self, _max: u32, _states: u32, held: &Held) -> String {
+        self.write_text(held)
+    }
     /// The JSON of a byte string.
     fn write_bytes(&self, held: &Held) -> String;
     /// The type the machine holds a part of the type `ty` in, written in the
@@ -2273,7 +2282,12 @@ pub fn writer(
             spelling.write_enum_of(&reference.alias, held)
         }
         ValueType::Scalar(scalar) => spelling.write_scalar(scalar, held),
-        ValueType::Text { .. } | ValueType::Regexp { .. } => spelling.write_text(held),
+        ValueType::Text { .. } => spelling.write_text(held),
+        ValueType::Regexp { max } => spelling.write_regexp(
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound(),
+            held,
+        ),
         ValueType::Bytes { .. } => spelling.write_bytes(held),
         ValueType::Optional { elem } => spelling.write_optional(
             held,

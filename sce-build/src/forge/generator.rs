@@ -7409,6 +7409,9 @@ pub fn build_rust_event_payload(
     let lent_fields = crate::forge::lent::lent_fields(model);
     let mut lent_checks = String::new();
     let mut lent_variants: Vec<String> = Vec::new();
+    // docs/adr/0149, D3: the checks that hold each regular expression a payload
+    // holds to its type where a queue hands it to the machine.
+    let mut held_regexps = String::new();
     // docs/adr/0111, D2: the arms that write the wire of a link row's data,
     // one per row event, for a machine whose own readers read the wire.
     let mut row_wire_arms = String::new();
@@ -7490,6 +7493,7 @@ whose\n    /// event is not queued; the payload is dropped, and its holds with i
             read,
             defaults,
             derives,
+            regexp_checks,
         } = match entry_schemas.get(event) {
             Some(schema) => rust_entry_payload(
                 schema,
@@ -7662,6 +7666,21 @@ data,\n                    \"{}\",\n                    {},\n                   
             }
             lent_checks.push_str(&format!(
                 "        if let {enum_name}::{variant}(held) = &*payload {{\n{held}        }}\n"
+            ));
+        }
+        // docs/adr/0149, D3: a regular expression a host built is held to its
+        // type where a queue hands its payload to the machine, refused in the
+        // words a decode refuses it with; a `no_std` build has no door that
+        // refuses.
+        if !no_std && !regexp_checks.is_empty() {
+            if held_regexps.is_empty() {
+                held_regexps.push_str(
+                    "        // docs/adr/0149, D3: a regular expression a host built is held to\n        \
+// its type wherever a queue was handed it.\n",
+                );
+            }
+            held_regexps.push_str(&format!(
+                "        if let {enum_name}::{variant}(held) = &*payload {{\n{regexp_checks}        }}\n"
             ));
         }
         let inject_body = if lent.is_some() {
@@ -7841,7 +7860,7 @@ impl{policy_generics_decl} {machine_name}Inject for ::sce_rust_runtime::Engine<{
         format!(
             "    fn lift_event_payload(\n        event: Self::Event,\n        {data}: &str,\n        \
 payload: &mut Self::Payload,\n    ) -> ::core::result::Result<(), \
-::sce_rust_runtime::event_payload::PayloadRefusal> {{\n{lent_checks}        \
+::sce_rust_runtime::event_payload::PayloadRefusal> {{\n{lent_checks}{held_regexps}        \
 // A typed payload already rode with the event, so the producer was the\n        \
 // inject seam and there is nothing to read out of `data`.\n        \
 if *payload != {enum_name}::None {{\n            return Ok(());\n        }}\n        \
@@ -7974,6 +7993,10 @@ struct RustPayloadParts {
     defaults: Option<String>,
     /// The payload struct's derives.
     derives: &'static str,
+    /// The statements that hold each regular expression the payload `held`
+    /// holds to its type where a queue hands it over (docs/adr/0149, D3), or
+    /// empty for a payload that holds none.
+    regexp_checks: String,
 }
 
 /// How a reader of the Rust machine reads one event's payload, queued or lent
@@ -8126,6 +8149,9 @@ pub fn data(&self) -> {data_name}{anon} {{\n        {data_name} {{\n{data_fields
         },
         defaults: crate::forge::schema_revision::defaults_wire(schema),
         derives,
+        // A schema of entries holds no regular expression: `regexp[N]` is a
+        // type of the composed grammar (docs/adr/0149, D3).
+        regexp_checks: String::new(),
     }
 }
 
@@ -8268,6 +8294,11 @@ fn rust_composed_payload(
         &spelling,
         &composed::Held::place("event_data"),
     ));
+    // docs/adr/0149, D3: the type a Rust machine holds a regular expression in
+    // holds no grammar, so each one a payload that rode with its event holds is
+    // checked where a queue hands it over, as a decode checks it.
+    let regexp_checks = composed::rust_regexp_checks(held, "held", (&records, &enums), &spelling)
+        .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
     // docs/adr/0111, amendment of 2026-12-09: the record of a link's row holds
     // each text and byte string as a view of the frame where its posted event
     // holds the frame's slot, and as a copy on the heap where the post copies
@@ -8296,6 +8327,7 @@ fn rust_composed_payload(
         read: RustRead::Record,
         defaults: crate::forge::schema_revision::composed_defaults_wire(schema),
         derives: "Clone, Debug, PartialEq",
+        regexp_checks,
     }
 }
 

@@ -98,6 +98,11 @@ const C11_WRITE_BINDING: &str = "sce_item";
 
 /// The index a C11 writer walks the elements of a list by.
 const C11_WRITE_INDEX: &str = "sce_i";
+/// The frames, the count of states and the stop of the check a writer holds a
+/// regular expression to (docs/adr/0149, D3), one of each per depth.
+const C11_WRITE_FRAMES: &str = "sce_frames";
+const C11_WRITE_STATES: &str = "sce_states";
+const C11_WRITE_STOP: &str = "sce_stop";
 
 /// The pointer to a union a C11 writer writes, and the declared name of the
 /// case the union is in.
@@ -1122,6 +1127,29 @@ impl ComposedSpelling for C11Composed<'_> {
         format!(
             "if (sce_text_find_byte({value}.data, '\\0', sizeof({value}.data)) == NULL) {{\n    \
              sce_forge_wire_refuse({C11_WIRE});\n}} else {{\n    {}}}\n",
+            Self::put(&format!("sce_forge_wire_string({value}.data)"))
+        )
+    }
+    // docs/adr/0149, D3: the text up to its terminator, as a text is written,
+    // held first to RFC 9485 and the build's bound of states over frames of its
+    // own: the inject seam writes a payload a host filled by hand, so one that
+    // holds no regular expression of its type refuses the wire, and the seam
+    // queues nothing, as a text a buffer holds no terminator of refuses it.
+    fn write_regexp(&self, max: u32, states: u32, held: &Held) -> String {
+        let value = value_of(held);
+        let (frames, counted, stop) = (
+            write_local(C11_WRITE_FRAMES, held.depth),
+            write_local(C11_WRITE_STATES, held.depth),
+            write_local(C11_WRITE_STOP, held.depth),
+        );
+        format!(
+            "{{\n    sce_iregexp_frame_t {frames}[{}u];\n    uint64_t {counted} = 0u;\n    \
+             size_t {stop} = 0u;\n    if (sce_text_find_byte({value}.data, '\\0', \
+             sizeof({value}.data)) == NULL || sce_iregexp_check({value}.data, \
+             sce_text_length({value}.data), {frames}, {max}u, &{counted}, &{stop}) != \
+             SCE_IREGEXP_VALID || {counted} > {states}u) {{\n        \
+             sce_forge_wire_refuse({C11_WIRE});\n    }} else {{\n        {}    }}\n}}\n",
+            max.max(1),
             Self::put(&format!("sce_forge_wire_string({value}.data)"))
         )
     }
@@ -2738,6 +2766,20 @@ mod tests {
             text.contains("if (sce_text_find_byte((p).data, '\\0', sizeof((p).data)) == NULL) {")
                 && text.contains("sce_forge_wire_string((p).data)"),
             "{text}"
+        );
+        // docs/adr/0149, D3: a regular expression a host filled by hand is held
+        // to RFC 9485 and the build's states as it is written, over frames of
+        // its depth, and refuses the wire where it is none.
+        let regexp = write("regexp[8]");
+        assert_eq!(
+            regexp,
+            "{\n    sce_iregexp_frame_t sce_frames_0[8u];\n    uint64_t sce_states_0 = 0u;\n    \
+             size_t sce_stop_0 = 0u;\n    if (sce_text_find_byte((p).data, '\\0', \
+             sizeof((p).data)) == NULL || sce_iregexp_check((p).data, \
+             sce_text_length((p).data), sce_frames_0, 8u, &sce_states_0, &sce_stop_0) != \
+             SCE_IREGEXP_VALID || sce_states_0 > 1024u) {\n        \
+             sce_forge_wire_refuse(sce_wire);\n    } else {\n        \
+             sce_forge_wire_put_value(sce_wire, sce_forge_wire_string((p).data));\n    }\n}\n"
         );
         let level = write("enum:Level");
         assert!(

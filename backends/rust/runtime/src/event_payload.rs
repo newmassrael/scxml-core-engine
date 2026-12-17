@@ -303,6 +303,47 @@ pub fn regexp_why<const N: usize>(text: &str, states: usize) -> Option<RegexpWhy
     }
 }
 
+/// The check of a regular expression a host built (docs/adr/0149, D3), which
+/// the type a Rust machine holds one in does not hold to RFC 9485: where a
+/// queue hands the machine a payload that rode with its event, each regular
+/// expression it holds is held to the check a decode holds one to
+/// ([`regexp_why`]), and refused in the decode's words, code, pointer and bound.
+/// `path` names the place as a decode's reader does (`items/1/rule`): each of
+/// its tokens is a field's id or an index, so the pointer is the path below the
+/// whole text. A text past `N` bytes is refused as a decode refuses it.
+#[cfg(feature = "regexp")]
+pub fn check_regexp<const N: usize>(
+    path: &str,
+    text: &str,
+    states: usize,
+) -> Result<(), PayloadRefusal> {
+    let pointer = path
+        .split('/')
+        .fold(String::new(), |prefix, token| pointer_below(&prefix, token));
+    if text.len() > N {
+        return Err(PayloadRefusal::new(
+            RefusalCode::TooLong,
+            pointer,
+            format!(
+                "'{path}' is {} bytes, past the {N} its type declares",
+                text.len()
+            ),
+        )
+        .with_bound(N));
+    }
+    match regexp_why::<N>(text, states) {
+        None => Ok(()),
+        Some(why) => {
+            let refused =
+                PayloadRefusal::new(why.code, pointer, format!("'{path}' {}", why.sentence));
+            Err(match why.past {
+                Some(bound) => refused.with_bound(bound),
+                None => refused,
+            })
+        }
+    }
+}
+
 /// `token` below the strict RFC 6901 pointer `prefix` (empty for the whole
 /// text): `/` and the token with `~` written `~0` and `/` written `~1`
 /// (RFC 6901, section 3).
@@ -1449,6 +1490,37 @@ mod tests {
     };
 
     const DEFAULTS: &str = r#"{"layout":"week","count":"7","urgent":true}"#;
+
+    /// docs/adr/0149, D3: a regular expression a host built is held where a
+    /// queue hands it over to the check a decode holds one to, and refused in
+    /// the decode's words, code, pointer and bound, at the path it stands at.
+    #[cfg(feature = "regexp")]
+    #[test]
+    fn a_regexp_a_host_built_is_refused_as_a_decode_refuses_it() {
+        assert_eq!(super::check_regexp::<8>("rule", "a+(b|c)", 1024), Ok(()));
+        let invalid = super::check_regexp::<8>("items/1/rule", "(a", 1024).expect_err("(a");
+        assert_eq!(invalid.code(), RefusalCode::InvalidRegexp);
+        assert_eq!(invalid.pointer(), "/items/1/rule");
+        assert_eq!(
+            invalid.reason(),
+            "'items/1/rule' is no I-Regexp (RFC 9485): its grammar stops at byte 2"
+        );
+        assert_eq!(invalid.bound(), None);
+        let large = super::check_regexp::<8>("rule", "abcd", 4).expect_err("five states");
+        assert_eq!(large.code(), RefusalCode::RegexpTooLarge);
+        assert_eq!(
+            large.reason(),
+            "'rule' is a regular expression of 5 states, past the 4 its type holds"
+        );
+        assert_eq!(large.bound(), Some(4));
+        let long = super::check_regexp::<8>("rule", "abcdefghi", 1024).expect_err("nine bytes");
+        assert_eq!(long.code(), RefusalCode::TooLong);
+        assert_eq!(
+            long.reason(),
+            "'rule' is 9 bytes, past the 8 its type declares"
+        );
+        assert_eq!(long.bound(), Some(8));
+    }
 
     /// `value` spelled through the typed payload writers, one call per
     /// constructor, as a generated inject seam spells a value of its type: an

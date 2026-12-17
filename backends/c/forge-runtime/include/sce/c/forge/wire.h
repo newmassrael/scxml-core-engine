@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sce/iregexp.h"
 #include "sce/text.h"
 
 /* How a real is written: handed whole to the seam `_sce_real_text`, which the

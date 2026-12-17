@@ -536,6 +536,174 @@ pub(crate) fn rust_saved_read(
     }
 }
 
+/// The check of each regular expression a Rust value of `ty` holds at any
+/// depth (docs/adr/0149, D3), written in the scope `within` names, at `value`
+/// (an expression of a reference to the value), named `path` (an expression
+/// of `&str`, the path a decode's reader names the place by): statements that
+/// return the runtime's refusal, in the words, code, pointer and bound a decode
+/// refuses the same value with, at the first that is no value of its type. The
+/// type a Rust machine holds a regular expression in is the one it holds a text
+/// in, which holds the bound and no grammar, so a value a host built reaches a
+/// queue unchecked but for this; every other bound is held by the type that
+/// holds the value (section 7.4). An element of a list is named by its index,
+/// a field of a record below its holder, and a union by the record of the case
+/// it is in, at the union's own path (docs/adr/0092, section 2.1). `depth`
+/// names the bindings of each nested statement, so none hides its holder's.
+/// `None` for a type that holds no regular expression.
+pub(crate) fn rust_regexp_check(
+    ty: &ValueType,
+    within: Option<&str>,
+    path: &str,
+    value: &str,
+    depth: usize,
+    names: (&dyn RecordEnv, &BTreeMap<String, MachineEnum>),
+    spelling: &RustComposed<'_>,
+) -> Result<Option<String>, String> {
+    let (records, enums) = names;
+    Ok(match ty {
+        ValueType::Regexp { max } => Some(format!(
+            "{RUST_PAYLOAD}::check_regexp::<{}>({path}, {value}, {})?;\n",
+            max.max,
+            crate::forge::regexp_literal::nfa_state_bound()
+        )),
+        ValueType::Optional { elem } => {
+            let present = format!("sce_present{depth}");
+            rust_regexp_check(elem, within, path, &present, depth + 1, names, spelling)?.map(
+                |inner| {
+                    format!(
+                        "if let ::core::option::Option::Some({present}) = {value} {{\n{inner}}}\n"
+                    )
+                },
+            )
+        }
+        ValueType::List { elem, .. } => {
+            let (index, item, below) = (
+                format!("sce_index{depth}"),
+                format!("sce_item{depth}"),
+                format!("sce_path{depth}"),
+            );
+            rust_regexp_check(
+                elem,
+                within,
+                &format!("&{below}"),
+                &item,
+                depth + 1,
+                names,
+                spelling,
+            )?
+            .map(|inner| {
+                format!(
+                    "for ({index}, {item}) in ({value}).iter().enumerate() {{\nlet {below} = \
+                         ::std::format!(\"{{}}/{{}}\", {path}, {index});\n{inner}}}\n"
+                )
+            })
+        }
+        ValueType::Record { alias } => {
+            let held = records.record(within, alias)?;
+            let mut checks = String::new();
+            for field in &held.schema.fields {
+                let id = &field.id;
+                if let Some(check) = rust_regexp_check(
+                    &field.sce_type,
+                    Some(held.alias),
+                    &format!("&::std::format!(\"{{}}/{id}\", {path})"),
+                    &format!("&({value}).{id}"),
+                    depth,
+                    names,
+                    spelling,
+                )? {
+                    checks.push_str(&check);
+                }
+            }
+            (!checks.is_empty()).then_some(checks)
+        }
+        ValueType::Union { alias } => {
+            let held = records.union(within, alias)?;
+            let union_ty = machine_type(ty, within, records, enums, spelling)?;
+            let case = format!("sce_case{depth}");
+            let mut arms = String::new();
+            let mut checked = 0usize;
+            for each in &held.union.cases {
+                let Some(record) = &each.record else {
+                    continue;
+                };
+                if let Some(check) = rust_regexp_check(
+                    &ValueType::Record {
+                        alias: record.clone(),
+                    },
+                    Some(held.key.as_str()),
+                    path,
+                    &case,
+                    depth + 1,
+                    names,
+                    spelling,
+                )? {
+                    checked += 1;
+                    arms.push_str(&format!(
+                        "{union_ty}::{}({case}) => {{\n{check}}}\n",
+                        rust_case_ident(&each.variant.name)
+                    ));
+                }
+            }
+            (checked > 0).then(|| {
+                let others = if checked < held.union.cases.len() {
+                    "_ => {}\n"
+                } else {
+                    ""
+                };
+                format!("match {value} {{\n{arms}{others}}}\n")
+            })
+        }
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => None,
+        // docs/adr/0108, D7: no payload holds a map, which has no wire form.
+        ValueType::Map { .. } | ValueType::Set { .. } => {
+            return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
+    })
+}
+
+/// The checks a Rust machine's door runs over the fields of a payload that
+/// rode with its event ([`rust_regexp_check`]), each field read from `held`
+/// (a reference to the payload's record) at the path of its id: one block of
+/// statements per field that holds a regular expression at any depth, in the
+/// schema's order. Empty for a payload that holds none.
+pub(crate) fn rust_regexp_checks(
+    held: HeldRecord<'_>,
+    payload: &str,
+    names: (&dyn RecordEnv, &BTreeMap<String, MachineEnum>),
+    spelling: &RustComposed<'_>,
+) -> Result<String, String> {
+    let mut checks = String::new();
+    for field in &held.schema.fields {
+        let id = &field.id;
+        if let Some(check) = rust_regexp_check(
+            &field.sce_type,
+            Some(held.alias),
+            &format!("\"{}\"", crate::filters::escape_rust(id.clone())),
+            &format!("&{payload}.{id}"),
+            0,
+            names,
+            spelling,
+        )? {
+            checks.push_str(&check);
+        }
+    }
+    Ok(checks)
+}
+
 impl ComposedSpelling for RustComposed<'_> {
     fn scalar_type(&self, ty: &SceType) -> String {
         crate::forge::generator::rust_type(ty).to_string()
@@ -1819,6 +1987,56 @@ mod tests {
             ))
         );
         assert_eq!(RUST.saved_field_read(&ty("list<uint8>[3]"), "picked"), None);
+    }
+
+    /// docs/adr/0149, D3: a Rust machine's door holds each regular expression
+    /// a payload that rode with its event holds, at any depth, to the check a
+    /// decode holds it to: by the runtime's `check_regexp`, at the path a
+    /// decode names it by, a list's element by its index and an optional one
+    /// where it is present. A text holds no grammar, and checks nothing.
+    #[test]
+    fn a_rust_door_checks_each_regexp_a_payload_holds() {
+        let rules = rules();
+        let enums = enums();
+        let held = rules.record(None, "Rule").expect("a record");
+        let p = "::sce_rust_runtime::event_payload";
+        assert_eq!(
+            rust_regexp_checks(held, "held", (&rules, &enums), &RUST),
+            Ok(format!(
+                "{p}::check_regexp::<16>(\"pattern\", &held.pattern, 1024)?;\n\
+                 for (sce_index0, sce_item0) in (&held.alts).iter().enumerate() {{\n\
+                 let sce_path0 = ::std::format!(\"{{}}/{{}}\", \"alts\", sce_index0);\n\
+                 if let ::core::option::Option::Some(sce_present1) = sce_item0 {{\n\
+                 {p}::check_regexp::<8>(&sce_path0, sce_present1, 1024)?;\n}}\n}}\n"
+            ))
+        );
+        assert_eq!(
+            rust_regexp_check(
+                &ty("record:Rule"),
+                None,
+                "\"r\"",
+                "&r",
+                0,
+                (&rules, &enums),
+                &RUST
+            )
+            .map(|check| check.map(|c| c.starts_with(&format!(
+                "{p}::check_regexp::<16>(&::std::format!(\"{{}}/pattern\", \"r\"), &(&r).pattern, 1024)?;"
+            )))),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            rust_regexp_check(
+                &ty("list<string[8]>[2]"),
+                None,
+                "\"t\"",
+                "&t",
+                0,
+                (&rules, &enums),
+                &RUST
+            ),
+            Ok(None)
+        );
     }
 
     /// A regular expression is held in the type a text is, so its own

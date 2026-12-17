@@ -292,6 +292,50 @@ pub(super) fn looped() -> Looped {
     }
 }
 
+const RULE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="rule" sce:event-name="rule.set">
+  <datamodel>
+    <data id="name" sce:type="string[8]" sce:direction="in"/>
+    <data id="pattern" sce:type="regexp[16]" sce:direction="in"/>
+    <data id="alts" sce:type="list&lt;optional&lt;regexp[8]&gt;&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A statechart that imports `rule` as `Rule`, a record that holds a
+/// regular expression supplied at run time (docs/adr/0149, D3), at its top
+/// and inside a list of optional ones.
+pub(super) struct Rules {
+    rule: EventSchemaModel,
+}
+
+impl RecordEnv for Rules {
+    fn record(&self, _within: Option<&str>, alias: &str) -> Result<HeldRecord<'_>, String> {
+        match alias {
+            "Rule" => Ok(HeldRecord {
+                alias: "Rule",
+                schema: &self.rule,
+            }),
+            _ => Err(format!("no record `{alias}`")),
+        }
+    }
+    fn union(&self, _within: Option<&str>, alias: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{alias}`"))
+    }
+    fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{key}`"))
+    }
+    fn enum_name(&self, _within: &str, alias: &str) -> Result<String, String> {
+        Ok(alias.to_string())
+    }
+}
+
+pub(super) fn rules() -> Rules {
+    Rules {
+        rule: schema(RULE, "rule"),
+    }
+}
+
 pub(super) fn held() -> TwoRecords {
     TwoRecords {
         batch: schema(BATCH, "batch"),
