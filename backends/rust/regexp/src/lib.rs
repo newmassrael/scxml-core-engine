@@ -41,7 +41,9 @@
 //!
 //! A value of `regexp[N]` (docs/adr/0149, D3) is a text read by [`check_value`] where it is
 //! made or decoded, and tested with [`Space::matches_value`] and [`Space::search_value`], which
-//! build its automaton into storage its two bounds size and simulate it.
+//! build its automaton into storage its two bounds size and simulate it. A text no check made,
+//! one storage too small for it among them, is refused there as it would have been when made,
+//! never tested.
 //!
 //! # Tokens, and the operations a grammar is checked with
 //!
@@ -353,29 +355,19 @@ impl<const STATES: usize, const TEXT: usize> Space<STATES, TEXT> {
     /// held to `STATES` states (docs/adr/0149, D3): its automaton built into this storage and
     /// simulated over `text`, as [`Regexp::matches`] reads it.
     ///
-    /// The value was read by [`check_value`] where it was made or decoded, so it builds here;
-    /// one that does not breaks what its type holds, and stops the program rather than answer
-    /// for another language.
-    pub fn matches_value(&mut self, regexp: &str, text: &[u8]) -> bool {
-        self.value(regexp).matches(text)
+    /// A value [`check_value`] read where it was made or decoded builds here. A text no check
+    /// made is refused as the check would have refused it, by what [`compile`] answers
+    /// ([`Error::Invalid`], [`Error::TooLarge`], or [`Error::Storage`] for a text longer than
+    /// `TEXT` bytes), and no text is tested against it.
+    pub fn matches_value(&mut self, regexp: &str, text: &[u8]) -> Result<bool, Error> {
+        Ok(self.compile(regexp)?.matches(text))
     }
 
     /// Whether some part of `text` is in the language of `regexp`, a value of `regexp[TEXT]`
-    /// held to `STATES` states, as [`Regexp::search`] reads it (docs/adr/0149, D3). The value
-    /// builds as [`Space::matches_value`] says.
-    pub fn search_value(&mut self, regexp: &str, text: &[u8]) -> bool {
-        self.value(regexp).search(text)
-    }
-
-    /// The automaton of the value `regexp`, built into this storage.
-    fn value(&mut self, regexp: &str) -> Regexp<'_> {
-        match self.compile(regexp) {
-            Ok(automaton) => automaton,
-            Err(error) => panic!(
-                "a value of regexp[{TEXT}] is an I-Regexp of at most {STATES} states when it is \
-                 made, and this one is not: {error:?}"
-            ),
-        }
+    /// held to `STATES` states, as [`Regexp::search`] reads it (docs/adr/0149, D3). A text no
+    /// check made is refused as [`Space::matches_value`] refuses it.
+    pub fn search_value(&mut self, regexp: &str, text: &[u8]) -> Result<bool, Error> {
+        Ok(self.compile(regexp)?.search(text))
     }
 }
 

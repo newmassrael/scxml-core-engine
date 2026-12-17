@@ -6,7 +6,7 @@
 //! built, and refused past its bound of states there, never compiled. A value made is then
 //! tested by simulating the automaton built into storage its two bounds size.
 
-use sce_rust_regexp::{check_value, Error, Reason, Space};
+use sce_rust_regexp::{check_value, Error, Reason, Shortage, Space};
 
 /// The library number of `regexp_nfa_states` (docs/adr/0149, D2, item 2).
 const STATES: usize = 1024;
@@ -49,18 +49,41 @@ fn a_run_time_regexp_is_tested_by_the_automaton_its_bounds_hold() {
     let mut space = Space::<STATES, 32>::new();
     let slug = "[a-z0-9]+(-[a-z0-9]+)*";
     assert!(check_value::<32>(slug, STATES).is_ok());
-    assert!(space.matches_value(slug, b"an-id-7"));
-    assert!(!space.matches_value(slug, b"An id"));
-    assert!(space.search_value(slug, b"An id"));
+    assert_eq!(space.matches_value(slug, b"an-id-7"), Ok(true));
+    assert_eq!(space.matches_value(slug, b"An id"), Ok(false));
+    assert_eq!(space.search_value(slug, b"An id"), Ok(true));
     // The same storage builds the next value it is handed.
-    assert!(space.matches_value(r"\p{Lu}{2}", "\u{c9}A".as_bytes()));
-    assert!(!space.search_value("x", b"An id"));
+    assert_eq!(
+        space.matches_value(r"\p{Lu}{2}", "\u{c9}A".as_bytes()),
+        Ok(true)
+    );
+    assert_eq!(space.search_value("x", b"An id"), Ok(false));
 }
 
 #[test]
-#[should_panic(expected = "is an I-Regexp of at most 4 states")]
-fn a_value_past_the_bound_it_was_checked_to_stops_the_program() {
-    // Five states (four characters and the accepting state) in storage of four: a value no
-    // check made.
-    Space::<4, 8>::new().matches_value("abcd", b"abcd");
+fn a_text_no_check_made_is_refused_and_never_tested() {
+    // Five states (four characters and the accepting state) in storage of four: refused as
+    // the check refuses it, by both tests.
+    let mut space = Space::<4, 8>::new();
+    let past = Err(Error::TooLarge {
+        states: 5,
+        bound: 4,
+    });
+    assert_eq!(space.matches_value("abcd", b"abcd"), past);
+    assert_eq!(space.search_value("abcd", b"abcd"), past);
+    // A text that is no I-Regexp, where the grammar stops.
+    assert_eq!(
+        space.matches_value("a(", b"a"),
+        Err(Error::Invalid {
+            offset: 2,
+            reason: Reason::UnexpectedEnd,
+        })
+    );
+    // A text longer than the bytes the storage holds for it finds its classes short.
+    assert_eq!(
+        Space::<64, 2>::new().matches_value("[a][b][c]", b"abc"),
+        Err(Error::Storage(Shortage::Classes))
+    );
+    // The storage still builds a value that fits it.
+    assert_eq!(space.matches_value("ab", b"ab"), Ok(true));
 }
