@@ -8289,3 +8289,28 @@ does; the read a chain's rules name for each body does.
 - **Generated modules print no function that reads a body.** The private `read_<codec>_<chain>_body_<id>`,
   `read_<codec>_<chain>_body_<id>_by_<set>` and `read_chain_admit_<digest>_body_<id>` are gone; regenerated
   codecs name `read_body` in their place.
+## A text in a codec's parts is the run of the texts a sender gathers it from (ADR 0180, amendment of 2026-12-17)
+
+Landing: the commits that add this section. No frame changes: a text is written as the same bytes after the same
+length, and a decode yields one text, as before. What a Rust sender hands the parts as a text changes.
+
+- **A `string` field of `{Codec}Parts<'a>` is a `Bounded<FrameTextRun<'a>, MAX, MIN>`,** in place of
+  `Text<'a, MAX, MIN>` (`Bounded<FrameText<'a>, ..>`), and `{Codec}Source` presents it so. `FrameTextRun::new` takes
+  the texts a sender holds apart, a prefix and the rest of a key, say, as `&[FrameText<'a>]`, in order; the encode
+  writes each where it lies, its length the bytes of all of them together.
+- **A text of one piece** is `FrameTextRun::one(&text)`: a sender that filled a field with
+  `Bounded::try_from("abc")` binds `let text = FrameText::new("abc");` and writes
+  `Bounded::try_from(FrameTextRun::one(&text))`, or `Bounded::lent(&held)` from a `Text` it already holds.
+- **The bound holds the pieces together, once.** `Bounded::new` answers `None`, and `Bounded::try_from` the
+  `CodecError::LengthOutOfRange` a text of one piece is refused with, where the bytes of all the pieces lie outside
+  the field's bound, however few each holds.
+- **The form trait presents a text as `Bounded<impl TextRun, MAX, MIN>`,** in place of `Text<'_, MAX, MIN>`. A
+  consumer's type that implements a source read in place (`sce:source="in-place"`) may keep returning `Text`, which is
+  a `TextRun`, as a byte string's accessor may keep returning `Bytes` (rustc's `refining_impl_trait` warns that the
+  impl's type is narrower than the trait's), or write `Bounded<impl TextRun, ..>` and return either form. Code that
+  called `as_str()` on what the trait returns walks the run's slices (`RunWalk::each`), or compares it with
+  `same_bytes`.
+- **`Bounded::lent` is one function over both runs** (`LentRun`): a `Bytes` is lent as a `FrameRun` of one slice and
+  a `Text` as a `FrameTextRun` of one text, by the type the field holds. A call that named the run's type,
+  `Bounded::<FrameRun<'_>, N>::lent(..)`, compiles unchanged.
+- **The other backends** print no parts and are unchanged.

@@ -156,6 +156,9 @@
   it; `ErasedSink` presents a sink by that face alone and is the runtime's own, no longer a public type.
 - Amended 2026-12-13 (section "Amendment of 2026-12-13"): D5's parts hold a least value the build decides,
   `{Codec}Parts::VACANT`, a constant a writer fills a place of a staged list with.
+- Amended 2026-12-17 (section "Amendment of 2026-12-17"): D5's parts hold a text as the run of the texts a sender
+  gathers it from, `Bounded<FrameTextRun<'a>, ..>`, held to its bound by their bytes together and written by the one
+  write of a run.
 - Related: ADR 0081 (a codec's encode is planned once and each backend prints the plan), ADR 0065 section 6 (the
   refinement program; lists held within their bounds, R7, and the law on the inputs of a list's entries judged in the
   scan, R8), ADR 0077 (a declared bound is part of a field's type), ADR 0128 (every read total, one verdict), ADR 0136
@@ -629,6 +632,45 @@ already decided.
   of a chain of one entry or more. It also compiles the set with `rustc` and holds that each least value equals the
   value its checked constructors build, and encodes the same bytes. The runtime's
   `an_empty_run_of_each_form_is_a_constant_that_holds_nothing` holds `Bounded::empty` for each form.
+
+## Amendment of 2026-12-17: the parts hold a text as the run of the texts a sender gathers it from
+
+D5's parts held a text as one `Text`, a `Bounded<FrameText<'a>, ..>`. A downstream consumer composes a key as a prefix
+it keeps and the rest of the key, two texts that lie apart, and had to copy them into one buffer before the parts could
+hold the key, as a sender of a byte string would have before ADR 0171 decision 7. The parts now hold a text as the
+byte string's run of slices, each slice a whole text: a gathered write, as `writev` writes the buffers an `iovec`
+names.
+
+- **The type.** The runtime's `FrameTextRun<'a>` is the run of the texts a sender lends in order, `FrameTextRun::new`
+  over `&'a [FrameText<'a>]`. It is `#[repr(transparent)]` over a `FrameRun` laid out whose slices are the texts'
+  bytes, so each piece is a whole `str`, no character is cut between two pieces, and the run's bytes are UTF-8. A text
+  has no walked form: a walk a sender lends hands bytes (ADR 0204), and nothing about them says they are UTF-8.
+- **The forms.** The parts hold a text as `Bounded<FrameTextRun<'a>, MAX, MIN>` and a consumer's source presents it
+  so. The form trait the printed body writes through presents `Bounded<impl TextRun, MAX, MIN>`, where `TextRun` is a
+  sealed `ByteRun` implemented by `FrameText` (the one text the owned value and the view hold, unchanged) and by
+  `FrameTextRun`, as it presents a byte string as `Bounded<impl ByteRun, ..>`. A value that holds one text lends it
+  to the parts as the run of that one text (`Bounded::lent`, now over both runs).
+- **One writer.** A text run is a run, and its write is the run's: each piece by one write, in order. A text of one
+  piece is the run of one (`FrameTextRun::one`), written by the same code, so no writer of a text remains beside it.
+  The printed body writes a text by the statements it writes a byte string by (its length `v.len()`, its bytes
+  `v.write_to(w)`, a cold body `cold::put_run`), and the table writes it by a `Form::Run` row, whose place holds the
+  text run as the run it is laid out as. The interpreter is unchanged.
+- **The bound.** `Bounded::new` holds the run to `MIN..=MAX` by the bytes of its pieces together, once, where the run
+  is made, and `TryFrom<FrameTextRun>` refuses a run outside the bound with `CodecError::LengthOutOfRange`, the error
+  a text of one piece is refused with. No piece is held to the bound alone: two pieces that each lie inside it and
+  hold more together are refused.
+- **Reading.** Unchanged: a decode yields one text, `FrameText`, and the view and the owned value hold one.
+- **Other backends.** None prints a codec's parts but Rust's, and the document language and its grammars are
+  unchanged, so no backend has a construct to print or to refuse.
+- **Tests.** The runtime's `a_text_in_pieces_is_bounded_by_the_bytes_of_its_pieces_together`,
+  `a_text_in_pieces_is_written_in_order_by_the_write_of_a_run`,
+  `a_text_run_is_laid_out_as_the_run_of_its_pieces_bytes` and the walker's
+  `a_text_in_pieces_writes_the_frame_its_one_text_writes`; the generator's
+  `the_parts_write_a_text_and_a_byte_string_as_runs` and
+  `a_text_is_presented_as_a_run_of_texts_and_written_one_piece_at_a_time`; and
+  `backends/rust/forge-conformance/tests/forge_text_as_a_run_of_pieces.rs`, which writes a key expression's suffix
+  from pieces, holds its length to their sum, its bytes to their order and its bound to their sum, and reads the frame
+  back as the one text.
 
 ## Order of the changes
 

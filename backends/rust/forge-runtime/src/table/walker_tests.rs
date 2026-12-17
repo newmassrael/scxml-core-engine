@@ -736,6 +736,84 @@ fn a_run_of_several_slices_and_a_run_of_one_write_the_same_frame() {
     assert!(NAMED_VIEW.decodable());
 }
 
+/// The parts a sender fills of `Named` that gather its text from pieces: the
+/// text a run of its pieces' UTF-8 bytes, which is the row of a run
+/// (docs/adr/0180, amendment of 2026-12-17).
+#[repr(C)]
+struct NamedTextParts<'a> {
+    data: crate::bounded::Bounded<FrameRun<'a>, 8>,
+    name: crate::bounded::Bounded<crate::table::FrameTextRun<'a>, 6, 1>,
+}
+
+const NAMED_TEXT_PARTS_ROWS: [CodecRow; 3] = [
+    CodecRow::new(0, carried(1))
+        .keeping(0)
+        .deriving(&DATA_COUNT),
+    CodecRow::new(
+        offset_of!(NamedTextParts<'static>, data),
+        Form::Run {
+            count: kept(0),
+            bound: Bound::most(8),
+        },
+    ),
+    CodecRow::new(
+        offset_of!(NamedTextParts<'static>, name),
+        Form::Run {
+            count: Count::Prefix { bits: 16 },
+            bound: Bound::new(1, 6),
+        },
+    ),
+];
+const NAMED_TEXT_PARTS: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "NamedText",
+        form: TableForm::Parts,
+    },
+    size_of::<NamedTextParts<'static>>(),
+    align_of::<NamedTextParts<'static>>(),
+    &NAMED_TEXT_PARTS_ROWS,
+);
+impl Sealed for NamedTextParts<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for NamedTextParts<'_> {
+    const TABLE: &'static CodecTable = &NAMED_TEXT_PARTS;
+}
+
+/// The parts of `Named` whose byte string lies in `data` and whose text is
+/// gathered from `name`.
+fn named_text_parts<'a>(
+    data: &'a [FrameBytes<'a>],
+    name: &'a [FrameText<'a>],
+) -> NamedTextParts<'a> {
+    NamedTextParts {
+        data: crate::bounded::Bounded::new(FrameRun::new(data)).expect("at most eight bytes"),
+        name: crate::bounded::Bounded::new(crate::table::FrameTextRun::new(name))
+            .expect("one to six bytes"),
+    }
+}
+
+// A text a sender gathers from pieces is written as the one text of the same
+// bytes is: its length the bytes of its pieces together, its pieces in order.
+#[test]
+fn a_text_in_pieces_writes_the_frame_its_one_text_writes() {
+    let data = [FrameBytes::new(&[0xAA, 0xBB, 0xCC])];
+    let cut = [FrameText::new("h"), FrameText::new(""), FrameText::new("i")];
+    round_trips(&named_text_parts(&data, &cut), &NAMED_FRAME);
+    let whole = [FrameText::new("hi")];
+    round_trips(&named_text_parts(&data, &whole), &NAMED_FRAME);
+    // The pieces in the other order are the other text.
+    let swapped = [FrameText::new("i"), FrameText::new("h")];
+    let mut room = [0u8; 16];
+    let written =
+        encoded(&named_text_parts(&data, &swapped), &mut room).expect("the parts are written");
+    assert_eq!(
+        room.get(..written),
+        Some(&[3u8, 0xAA, 0xBB, 0xCC, 2, b'i', b'h'][..])
+    );
+    assert!(!NAMED_TEXT_PARTS.decodable());
+}
+
 /// A run a sender lends by walking its slices (docs/adr/0204).
 struct Chunks<'s>(&'s [&'s [u8]]);
 

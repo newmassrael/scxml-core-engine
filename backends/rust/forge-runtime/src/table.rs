@@ -39,7 +39,7 @@ pub use self::entry::{
 };
 pub(crate) use self::layout::RunForm;
 pub use self::layout::{
-    place_is, FrameBytes, FrameRun, FrameSlice, FrameText, LendsFor, Maybe, RunWalk,
+    place_is, FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, LendsFor, Maybe, RunWalk,
     StatedContainer, StatedProfile, StatedScalar, StatedString, StatesBytes, StatesList, StatesStr,
     TableLayout, TableType,
 };

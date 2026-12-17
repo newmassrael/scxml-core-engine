@@ -341,22 +341,24 @@ pub use crate::chain::{
 pub use crate::table::{Bits, Carry, ChainTable, Gate, Source, Span, ROW_INPUTS};
 // The places a codec's table writes whose layout the runtime states, which a
 // codec's public types hold (docs/adr/0180, D2): a field that may be absent
-// and the runs a frame or a sender lends, and the walk a sender lends a run's
-// slices by (docs/adr/0204).
-pub use crate::table::{FrameBytes, FrameRun, FrameSlice, FrameText, Maybe, RunWalk};
+// and the runs a frame or a sender lends, a text among them as the pieces a
+// sender gathers it from, and the walk a sender lends a run's slices by
+// (docs/adr/0204).
+pub use crate::table::{FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, RunWalk};
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
 pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};
 // A list of at most its bound (docs/adr/0065 §6 R2), and bytes and text of at
 // most theirs (docs/adr/0077 §3), a byte string as the run of slices a source
-// presents it as (docs/adr/0171, decision 7), and two lists of one count
+// presents it as (docs/adr/0171, decision 7) and a text as that run of UTF-8
+// bytes (docs/adr/0180, amendment of 2026-12-17), and two lists of one count
 // (docs/adr/0065 §6 R5), and the entries of a chain placed by identity
 // (docs/adr/0199, D7) as its parts or any source present them (docs/adr/0232),
 // spelled from the same path.
 pub use crate::bounded::{
     placed_entries, placed_walk, try_collect_aligned, try_collect_bounded, Aligned, Bounded,
     BoundedIter, ByteRun, Bytes, Counted, CountedEntries, EmptyRun, Entries, Fewest, FromEntries,
-    PlacedEntries, PlacedWalk, RunBytes, Text, Unfilled,
+    LentRun, PlacedEntries, PlacedWalk, RunBytes, Text, TextRun, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,

@@ -408,7 +408,11 @@ pub enum Form {
     /// A byte string a sender lends as a run of slices
     /// ([`super::FrameRun`]), laid out or walked (docs/adr/0204): what a
     /// codec's parts hold a byte string as (docs/adr/0180, D5), which an
-    /// encode alone reads. Its place holds the runtime's `FrameRun` in either
+    /// encode alone reads. A text the parts hold is the same run, its pieces'
+    /// UTF-8 bytes ([`super::FrameTextRun`], laid out as a `FrameRun`;
+    /// docs/adr/0180, amendment of 2026-12-17), so it is this row too: no
+    /// write of a text checks its bytes, which each piece's `str` holds to
+    /// UTF-8. Its place holds the runtime's `FrameRun` in either
     /// form, and the row reads it through the run's own length and write. It
     /// is written as [`Form::Bytes`] is, by the same code: its count the bytes
     /// of its slices together, then each slice by one write. Its bound was

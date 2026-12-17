@@ -28,6 +28,10 @@
 //! its bytes as a run of slices, bounded by the bytes they hold together
 //! (docs/adr/0171, decision 7): one slice, or several held as a
 //! [`FrameRun`](crate::table::FrameRun), laid out or walked (docs/adr/0204).
+//! It presents a `string` field as a [`TextRun`], the same run whose bytes are
+//! UTF-8: one text, or the pieces a sender gathers it from held as a
+//! [`FrameTextRun`](crate::table::FrameTextRun), bounded by their sum
+//! (docs/adr/0180, amendment of 2026-12-17).
 
 use core::ops::Deref;
 
@@ -255,6 +259,10 @@ impl EmptyRun for crate::table::FrameRun<'_> {
 
 impl EmptyRun for crate::table::FrameText<'_> {
     const EMPTY: Self = crate::table::FrameText::new("");
+}
+
+impl EmptyRun for crate::table::FrameTextRun<'_> {
+    const EMPTY: Self = crate::table::FrameTextRun::empty();
 }
 
 impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
@@ -1281,12 +1289,141 @@ impl PartialEq for crate::table::FrameRun<'_> {
 
 impl Eq for crate::table::FrameRun<'_> {}
 
-impl<'a, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameRun<'a>, MAX, MIN> {
-    /// The run of the one slice `bytes` holds, within the same bound: the
-    /// bytes are the same, so the bound `bytes` was checked against holds
-    /// and is not checked again.
-    pub fn lent(bytes: &'a Bytes<'a, MAX, MIN>) -> Self {
-        Self(crate::table::FrameRun::one(&bytes.0))
+/// The text a frame or a sender lends, one piece, as [`Text`] holds it: a run
+/// of its one slice of UTF-8 bytes.
+impl ByteRun for crate::table::FrameText<'_> {
+    /// The one slice, by one write.
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        w.write_bytes(self.as_str().as_bytes())
+    }
+}
+
+/// A text a sender gathers from several pieces (a gathered write): its length
+/// is the bytes of its pieces together, so [`Bounded::new`] holds the text to
+/// its field's bound once, on that sum, however few bytes each piece holds.
+impl<'a> Entries for crate::table::FrameTextRun<'a> {
+    /// The bytes of the run the text is laid out as.
+    type Iter<'s>
+        = CountedEntries<RunBytes<'a>>
+    where
+        Self: 's;
+
+    fn entry_count(&self) -> usize {
+        self.len()
+    }
+
+    fn entries(&self) -> Self::Iter<'_> {
+        CountedEntries::of(RunBytes::of(self.as_run()), self.len())
+    }
+}
+
+impl ByteRun for crate::table::FrameTextRun<'_> {
+    /// The run of its pieces' bytes, written by the one writer of a run
+    /// ([`crate::table::FrameRun`]'s): its pieces each by one write, in order,
+    /// a text of one piece as the run of one slice. No text has a writer of
+    /// its own.
+    #[inline]
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        self.as_run().write_to(w)
+    }
+}
+
+/// Two text runs are equal when they hold the same text, however each is cut
+/// into pieces.
+impl PartialEq for crate::table::FrameTextRun<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_bytes(other)
+    }
+}
+
+impl Eq for crate::table::FrameTextRun<'_> {}
+
+// A text run compares with the text it holds, as a `Text` does, however it is
+// cut into pieces.
+impl<const MAX: usize, const MIN: usize> PartialEq<str>
+    for Bounded<crate::table::FrameTextRun<'_>, MAX, MIN>
+{
+    fn eq(&self, other: &str) -> bool {
+        walks_agree(&self.0, &other.as_bytes())
+    }
+}
+
+impl<const MAX: usize, const MIN: usize> PartialEq<&str>
+    for Bounded<crate::table::FrameTextRun<'_>, MAX, MIN>
+{
+    fn eq(&self, other: &&str) -> bool {
+        walks_agree(&self.0, &other.as_bytes())
+    }
+}
+
+impl<'a, const MAX: usize, const MIN: usize> TryFrom<crate::table::FrameTextRun<'a>>
+    for Bounded<crate::table::FrameTextRun<'a>, MAX, MIN>
+{
+    type Error = crate::codec::CodecError;
+
+    /// The text the pieces of `run` hold together, within the bounds: its
+    /// bytes counted once, on their sum, and `LengthOutOfRange` outside the
+    /// bounds, the error a decode of the text gives and the one a text of one
+    /// piece is refused with ([`Text`]'s `TryFrom<&str>`).
+    fn try_from(run: crate::table::FrameTextRun<'a>) -> Result<Self, Self::Error> {
+        Self::new(run).ok_or(crate::codec::CodecError::LengthOutOfRange)
+    }
+}
+
+/// A text a codec's write takes: a run of slices ([`ByteRun`]) whose bytes are
+/// UTF-8, which only a text of one piece ([`crate::table::FrameText`]) or of
+/// several ([`crate::table::FrameTextRun`]) is, each made of whole `str`s.
+/// It is sealed, so no run of other bytes is presented as a text: a printed
+/// codec's form presents a `string` field as `Bounded<impl TextRun, MAX, MIN>`
+/// and writes it as the run it is.
+pub trait TextRun: ByteRun + text_run::Sealed {}
+
+mod text_run {
+    /// The seal of [`super::TextRun`]: the runtime's texts alone are one.
+    pub trait Sealed {}
+
+    impl Sealed for crate::table::FrameText<'_> {}
+    impl Sealed for crate::table::FrameTextRun<'_> {}
+}
+
+impl TextRun for crate::table::FrameText<'_> {}
+impl TextRun for crate::table::FrameTextRun<'_> {}
+
+/// A run a value's one piece is lent as, where it lies: a byte string's run
+/// of its one slice and a text's run of its one text, the case of one piece of
+/// the run a sender gathers from many. What [`Bounded::lent`] makes.
+pub trait LentRun<'a>: Sized {
+    /// What the one piece is held as: [`FrameBytes`](crate::table::FrameBytes)
+    /// for a byte string, [`FrameText`](crate::table::FrameText) for a text.
+    type Piece: 'a;
+
+    /// The run of `piece` alone, lent where it lies.
+    fn lent_one(piece: &'a Self::Piece) -> Self;
+}
+
+impl<'a> LentRun<'a> for crate::table::FrameRun<'a> {
+    type Piece = crate::table::FrameBytes<'a>;
+
+    fn lent_one(piece: &'a Self::Piece) -> Self {
+        crate::table::FrameRun::one(piece)
+    }
+}
+
+impl<'a> LentRun<'a> for crate::table::FrameTextRun<'a> {
+    type Piece = crate::table::FrameText<'a>;
+
+    fn lent_one(piece: &'a Self::Piece) -> Self {
+        crate::table::FrameTextRun::one(piece)
+    }
+}
+
+impl<'a, R: LentRun<'a>, const MAX: usize, const MIN: usize> Bounded<R, MAX, MIN> {
+    /// The run of the one piece `piece` holds, within the same bound: a
+    /// `Bytes` as a run of its one slice, a `Text` as a text run of its one
+    /// text. The bytes are the same, so the bound `piece` was checked
+    /// against holds and is not checked again.
+    pub fn lent(piece: &'a Bounded<R::Piece, MAX, MIN>) -> Self {
+        Self(R::lent_one(&piece.0))
     }
 }
 
@@ -2036,9 +2173,11 @@ mod tests {
         const ENTRIES: Bounded<crate::table::FrameSlice<'static, u16>, 4> = Bounded::empty();
         const BYTES: Bounded<FrameRun<'static>, 4> = Bounded::empty();
         const TEXT: Bounded<crate::table::FrameText<'static>, 4> = Bounded::empty();
+        const TEXT_RUN: Bounded<crate::table::FrameTextRun<'static>, 4> = Bounded::empty();
         assert!(ENTRIES.inner().as_slice().is_empty());
         assert!(BYTES.inner().is_empty());
         assert_eq!(TEXT.inner().as_str(), "");
+        assert!(TEXT_RUN.inner().is_empty() && TEXT_RUN.inner().pieces().is_empty());
     }
 
     type Pair = Aligned<Bounded<List<u8, 4>, 4>, Bounded<List<u16, 4>, 2>>;
@@ -2936,5 +3075,88 @@ mod tests {
         assert_eq!(&sink.into_written()[..], frame);
         let id: Bounded<crate::table::FrameBytes<'_>, 2, 2> = (&[7u8, 8]).into();
         assert_eq!(id, [7, 8]);
+    }
+
+    /// A text a sender gathers from pieces is held to its bound by the bytes
+    /// of its pieces together, once, and refused past it with the error a text
+    /// of one piece is refused with (docs/adr/0180, amendment of 2026-12-17).
+    #[test]
+    fn a_text_in_pieces_is_bounded_by_the_bytes_of_its_pieces_together() {
+        use crate::codec::CodecError;
+        use crate::table::{FrameText, FrameTextRun};
+        let pieces = [FrameText::new("ns/"), FrameText::new("key")];
+        // Each piece holds three bytes, inside a bound of five; together they
+        // hold six, past it.
+        assert!(Bounded::<FrameTextRun<'_>, 5>::new(FrameTextRun::new(&pieces)).is_none());
+        assert_eq!(
+            Bounded::<FrameTextRun<'_>, 5>::try_from(FrameTextRun::new(&pieces)).err(),
+            Some(CodecError::LengthOutOfRange)
+        );
+        assert_eq!(
+            Text::<'_, 5>::try_from("ns/key").err(),
+            Some(CodecError::LengthOutOfRange),
+            "the one text of the same bytes is refused with the same error"
+        );
+        let held = Bounded::<FrameTextRun<'_>, 6>::try_from(FrameTextRun::new(&pieces))
+            .expect("six bytes lie inside a bound of six");
+        assert_eq!(held.len(), 6);
+        assert!(held == "ns/key");
+        assert!(held != "keyns/");
+        // The fewest bytes are counted on the sum too.
+        assert!(Bounded::<FrameTextRun<'_>, 8, 7>::new(FrameTextRun::new(&pieces)).is_none());
+        assert!(Bounded::<FrameTextRun<'_>, 8, 6>::new(FrameTextRun::new(&pieces)).is_some());
+        assert!(Bounded::<FrameTextRun<'_>, 8, 1>::new(FrameTextRun::empty()).is_none());
+    }
+
+    /// A text in pieces is written by the write of a run: each piece by one
+    /// write, in order, so the pieces in another order are another text, and
+    /// one piece is the run of one, as a text a frame lends is.
+    #[test]
+    fn a_text_in_pieces_is_written_in_order_by_the_write_of_a_run() {
+        use crate::table::{FrameText, FrameTextRun};
+        let pieces = [
+            FrameText::new("ns/"),
+            FrameText::new(""),
+            FrameText::new("key"),
+        ];
+        let run = FrameTextRun::new(&pieces);
+        let mut gathered = Recording::default();
+        let Ok(()) = run.write_to(&mut gathered);
+        assert_eq!(gathered.bytes.as_slice(), b"ns/key");
+        assert_eq!(gathered.writes, pieces.len());
+        let mut as_run = Recording::default();
+        let Ok(()) = run.as_run().write_to(&mut as_run);
+        assert_eq!(as_run.bytes, gathered.bytes);
+        assert_eq!(as_run.writes, gathered.writes);
+        let swapped = [FrameText::new("key"), FrameText::new("ns/")];
+        let mut other = Recording::default();
+        let Ok(()) = FrameTextRun::new(&swapped).write_to(&mut other);
+        assert_eq!(other.bytes.as_slice(), b"keyns/");
+        let whole = FrameText::new("ns/key");
+        let mut of_one = Recording::default();
+        let Ok(()) = FrameTextRun::one(&whole).write_to(&mut of_one);
+        assert_eq!(of_one.bytes, gathered.bytes);
+        assert_eq!(of_one.writes, 1);
+        let mut lent = Recording::default();
+        let Ok(()) = whole.write_to(&mut lent);
+        assert_eq!(lent.bytes, gathered.bytes);
+        assert_eq!(lent.writes, 1);
+        // The pieces read back in order, and the run's bytes are theirs.
+        assert!(run
+            .pieces()
+            .iter()
+            .map(|piece| piece.as_str())
+            .eq(["ns/", "", "key"]));
+        assert!(run.entries().eq(*b"ns/key"));
+        assert_eq!(run, FrameTextRun::one(&whole));
+        assert_ne!(run, FrameTextRun::new(&swapped));
+        // A text a value holds is lent to the parts as a run of its one piece.
+        let text = Text::<'_, 8>::try_from("ns/key").expect("six bytes lie inside eight");
+        let lent_run = Bounded::<FrameTextRun<'_>, 8>::lent(&text);
+        assert!(lent_run == "ns/key");
+        let mut through = Recording::default();
+        let Ok(()) = lent_run.write_to(&mut through);
+        assert_eq!(through.bytes, gathered.bytes);
+        assert_eq!(through.writes, 1);
     }
 }

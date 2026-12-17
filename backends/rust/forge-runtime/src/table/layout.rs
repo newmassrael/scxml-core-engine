@@ -475,6 +475,17 @@ impl RunWalk for FrameBytes<'_> {
     }
 }
 
+/// A text a frame or a sender lends is a run of one: its UTF-8 bytes.
+impl RunWalk for FrameText<'_> {
+    fn len(&self) -> usize {
+        self.as_str().len()
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        f(self.as_str().as_bytes());
+    }
+}
+
 /// A byte string a sender lends as a run of slices in order, in one of two
 /// forms: laid out, a lent pointer and a count over [`FrameBytes`]
 /// (docs/adr/0171, decision 7, which docs/adr/0180, D5 carries into the table
@@ -645,6 +656,117 @@ impl fmt::Debug for FrameRun<'_> {
 impl<'a> From<&'a [FrameBytes<'a>]> for FrameRun<'a> {
     fn from(slices: &'a [FrameBytes<'a>]) -> Self {
         Self::new(slices)
+    }
+}
+
+/// A text a sender lends as several pieces in order, each a [`FrameText`]: a
+/// gathered write of a text, as `writev` writes the buffers an `iovec` names.
+/// A key a sender holds as a prefix and the rest of it, kept apart, is written
+/// from where each piece lies, with nothing copied together first.
+///
+/// It is a [`FrameRun`] whose slices are each a piece's UTF-8 bytes, laid out
+/// as that run (`#[repr(transparent)]`), so a codec's parts hold it in the
+/// place of a run, which a table writes as [`super::Form::Run`], and the
+/// printed form writes it by the one write of a run: a text of one piece or
+/// of many and a byte string are written by the same code. Each piece is a
+/// whole `str`, so no character is cut between two pieces and the run is
+/// UTF-8. Its length is the bytes of its pieces together, so a `Bounded` of
+/// it holds the field to its bound once, on the sum, where the run is made.
+///
+/// A text run is laid out only: a walk a sender lends hands bytes
+/// ([`RunWalk`]), and nothing about them says they are UTF-8.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct FrameTextRun<'a> {
+    run: FrameRun<'a>,
+}
+
+impl<'a> FrameTextRun<'a> {
+    /// The pieces `pieces`, in order, as one text.
+    pub const fn new(pieces: &'a [FrameText<'a>]) -> Self {
+        // SAFETY: `FrameText` is `#[repr(C)]` over one `FrameBytes` and
+        // nothing else, so it has the size and alignment of the bytes it holds
+        // and a slice of texts is a slice of their bytes, as many, lent for the
+        // same `'a`.
+        let slices = unsafe {
+            core::slice::from_raw_parts(pieces.as_ptr().cast::<FrameBytes<'a>>(), pieces.len())
+        };
+        Self {
+            run: FrameRun::new(slices),
+        }
+    }
+
+    /// The text of the one piece `text`, lent where it lies: nothing is
+    /// copied. It is the run of one piece, written by the code a run of many
+    /// is.
+    pub const fn one(text: &'a FrameText<'a>) -> Self {
+        Self::new(core::slice::from_ref(text))
+    }
+
+    /// The text of no piece.
+    pub const fn empty() -> Self {
+        Self::new(&[])
+    }
+
+    /// The pieces, in order.
+    pub fn pieces(&self) -> &'a [FrameText<'a>] {
+        let Some(slices) = self.run.pieces() else {
+            crate::stop::broken("a text run is laid out by `FrameTextRun::new` alone")
+        };
+        // SAFETY: the slices were made by `new` from texts, whose layout is
+        // theirs (above), so they are those texts, lent for the same `'a`.
+        unsafe {
+            core::slice::from_raw_parts(slices.as_ptr().cast::<FrameText<'a>>(), slices.len())
+        }
+    }
+
+    /// The UTF-8 bytes of the text as the run of slices they are: what a
+    /// codec's write and its count read.
+    pub const fn as_run(&self) -> FrameRun<'a> {
+        self.run
+    }
+
+    /// The bytes of every piece together: what the field's length prefix
+    /// says and what its bound holds.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.run.len()
+    }
+
+    /// Whether the text holds no byte.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A text run is a walk of its pieces' bytes, as the run it is laid out as.
+impl RunWalk for FrameTextRun<'_> {
+    fn len(&self) -> usize {
+        FrameTextRun::len(self)
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        self.run.each(f);
+    }
+}
+
+/// The text of no piece, as a run's default is.
+impl Default for FrameTextRun<'_> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl fmt::Debug for FrameTextRun<'_> {
+    /// The pieces, as the list of their texts prints.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.pieces()).finish()
+    }
+}
+
+impl<'a> From<&'a [FrameText<'a>]> for FrameTextRun<'a> {
+    fn from(pieces: &'a [FrameText<'a>]) -> Self {
+        Self::new(pieces)
     }
 }
 
@@ -1186,5 +1308,36 @@ mod tests {
             );
             assert_eq!(<SceString<8, Heap> as StatedString>::HELD.list(), heap);
         }
+    }
+
+    /// A text run is laid out as the run of bytes it is, its slices the
+    /// pieces' own bytes where they lie, so the place of a run a codec's parts
+    /// hold reads it as one (docs/adr/0180, amendment of 2026-12-17).
+    #[test]
+    fn a_text_run_is_laid_out_as_the_run_of_its_pieces_bytes() {
+        use super::{FrameRun, FrameText, FrameTextRun};
+        use crate::bounded::Bounded;
+        use core::alloc::Layout;
+
+        assert_eq!(
+            Layout::new::<FrameTextRun<'static>>(),
+            Layout::new::<FrameRun<'static>>()
+        );
+        assert_eq!(
+            Layout::new::<Bounded<FrameTextRun<'static>, 6, 1>>(),
+            Layout::new::<FrameRun<'static>>()
+        );
+        let pieces = [FrameText::new("ns/"), FrameText::new("key")];
+        let run = FrameTextRun::new(&pieces);
+        let slices = run.as_run().pieces().expect("a text run is laid out");
+        assert_eq!(slices.len(), 2);
+        assert!(core::ptr::eq(
+            slices[0].as_slice().as_ptr(),
+            pieces[0].as_str().as_ptr()
+        ));
+        assert_eq!(slices[1].as_slice(), b"key");
+        assert!(core::ptr::eq(run.pieces().as_ptr(), pieces.as_ptr()));
+        assert_eq!(run.len(), 6);
+        assert!(FrameTextRun::empty().is_empty());
     }
 }
