@@ -175,7 +175,10 @@ TEST(ATracedRunTellsEachStepItTakesAotTest, TheStepsTakeTheTransitionsTheObserve
 }
 
 // Every step the port is told is one the run trace format's writer writes as
-// its kind says, and the whole run one step to a line.
+// its kind says, and the whole run one step to a line. Every step writes its
+// variables and the calls it made, and an event step the data its event
+// carried (docs/adr/0156, D17); this document's model gives no event's data a
+// type, writes no variables and calls no host, so each is none.
 TEST(ATracedRunTellsEachStepItTakesAotTest, EveryStepToldIsWrittenInTheRunTraceFormat) {
     const TracedRun run = runTraced(false);
     ASSERT_TRUE(run.reachedPass) << "the traced run did not end in `pass`";
@@ -184,11 +187,14 @@ TEST(ATracedRunTellsEachStepItTakesAotTest, EveryStepToldIsWrittenInTheRunTraceF
         trace.push(step);
     }
     const std::string text = trace.toJson();
-    EXPECT_NE(text.find(R"({"kind": "external", "event": "request.new", "fired": [{"source": "s1", "index": 0}], )"
-                        R"("exited": ["s1"], "entered": ["s2"], "configuration": ["s2"]})"),
+    EXPECT_NE(text.find(R"({"kind": "external", "event": "request.new", "data": null, )"
+                        R"("fired": [{"source": "s1", "index": 0}], "exited": ["s1"], "entered": ["s2"], )"
+                        R"("configuration": ["s2"], "datamodel": null, "called": []})"),
               std::string::npos)
         << text;
-    EXPECT_NE(text.find(R"({"kind": "stop", "exited": ["pass"], "outcome": "pass"})"), std::string::npos) << text;
+    EXPECT_NE(text.find(R"({"kind": "stop", "exited": ["pass"], "outcome": "pass", "datamodel": null, "called": []})"),
+              std::string::npos)
+        << text;
 }
 
 // A port set and then cleared is told nothing, and the run still reaches `pass`,
