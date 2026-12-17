@@ -124,13 +124,15 @@ cp "$CODEGEN" "$WT/target/debug/sce-codegen"
 # that defines it, and a citation here would be a claim of the second kind.)
 mapfile -t GENERATED < <(cd "$WT" && git grep -l "source-hash:" -- backends \
     | grep -v '/mod\.rs$' || true)
-# Floor on the CANDIDATE set, so a scan that stops matching fails loudly
-# instead of sampling nothing. 976 artifacts carried the header when this was
-# set; the floor is below that because adding a fixture raises the count and
-# removing the scan's target is what it exists to catch.
-MINIMUM=800
-if (( ${#GENERATED[@]} < MINIMUM )); then
-    sce_gate_fail "only ${#GENERATED[@]} generated file(s) found, under the ${MINIMUM} floor — the scan is broken, not the tree"
+# Held to a file it must find, so a scan that stops matching fails loudly
+# instead of sampling nothing. Not to a count: each tree that becomes a build
+# output takes its files out of the repository (docs/adr/0097), so the number
+# falls by design, and a floor under it fails on the trees leaving and not on
+# the scan. The file is of the tree the generator is compiled from, which stays
+# committed (the same record, the amendment of 2026-11-17).
+ANCHOR=backends/rust/runtime/generated/error_reason.rs
+if ! grep -qxF -- "$ANCHOR" <<<"$(printf '%s\n' ${GENERATED[@]+"${GENERATED[@]}"})"; then
+    sce_gate_fail "the scan found ${#GENERATED[@]} generated file(s) and not $ANCHOR, which stays committed — the scan is broken, not the tree"
 fi
 # A shard samples only what its own steps write, by the outputs declared for each:
 # a file another shard's step writes would stay removed here, and read as a
