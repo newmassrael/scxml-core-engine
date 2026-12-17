@@ -1090,16 +1090,16 @@ pub open spec fn below(xs: Seq<int>, ys: Seq<int>) -> bool {
     forall|a: int, b: int| 0 <= a < xs.len() && 0 <= b < ys.len() ==> xs[a] < ys[b]
 }
 
-/// The seek keys of `keys` after the key `after`, where `has` says a page is read
+/// The seek keys of `keys` after the key `after`, where `continues` says a page is read
 /// after one, in their order.
-pub open spec fn past(keys: Seq<int>, has: bool, after: int) -> Seq<int>
+pub open spec fn past(keys: Seq<int>, continues: bool, after: int) -> Seq<int>
     decreases keys.len(),
 {
     if keys.len() == 0 {
         keys
     } else {
-        let rest = past(keys.drop_last(), has, after);
-        if !has || keys.last() > after {
+        let rest = past(keys.drop_last(), continues, after);
+        if !continues || keys.last() > after {
             rest.push(keys.last())
         } else {
             rest
@@ -1108,10 +1108,10 @@ pub open spec fn past(keys: Seq<int>, has: bool, after: int) -> Seq<int>
 }
 
 /// The rows of a page of a binding whose rows' seek keys are `keys`, read after
-/// `after` where `has` says so, `limit` the lesser of the rows asked for and
+/// `after` where `continues` says so, `limit` the lesser of the rows asked for and
 /// the result's bound: the first `limit` of those after it.
-pub open spec fn page_of(keys: Seq<int>, has: bool, after: int, limit: int) -> Seq<int> {
-    let rest = past(keys, has, after);
+pub open spec fn page_of(keys: Seq<int>, continues: bool, after: int, limit: int) -> Seq<int> {
+    let rest = past(keys, continues, after);
     rest.take(
         if limit < rest.len() {
             limit
@@ -1123,8 +1123,8 @@ pub open spec fn page_of(keys: Seq<int>, has: bool, after: int, limit: int) -> S
 
 /// The seek key the next page is read after, where a row follows the page: the
 /// last row's.
-pub open spec fn next_of(keys: Seq<int>, has: bool, after: int, limit: int) -> (bool, int) {
-    let rest = past(keys, has, after);
+pub open spec fn next_of(keys: Seq<int>, continues: bool, after: int, limit: int) -> (bool, int) {
+    let rest = past(keys, continues, after);
     if 0 < limit < rest.len() {
         (true, rest[limit - 1])
     } else {
@@ -1165,25 +1165,25 @@ pub open spec fn walk(contents: spec_fn(int) -> Seq<int>, limits: spec_fn(int) -
 }
 
 /// Every key of what is after a key is a key of `keys` after it.
-pub proof fn lemma_past_from(keys: Seq<int>, has: bool, after: int)
+pub proof fn lemma_past_from(keys: Seq<int>, continues: bool, after: int)
     ensures
         forall|k: int|
-            0 <= k < past(keys, has, after).len() ==> keys.contains(#[trigger] past(keys, has, after)[k])
-                && (!has || past(keys, has, after)[k] > after),
+            0 <= k < past(keys, continues, after).len() ==> keys.contains(#[trigger] past(keys, continues, after)[k])
+                && (!continues || past(keys, continues, after)[k] > after),
     decreases keys.len(),
 {
     if keys.len() > 0 {
         let init = keys.drop_last();
         let x = keys.last();
-        lemma_past_from(init, has, after);
-        let rest = past(init, has, after);
-        assert forall|k: int| 0 <= k < rest.len() implies keys.contains(#[trigger] rest[k]) && (!has || rest[k] > after) by {
+        lemma_past_from(init, continues, after);
+        let rest = past(init, continues, after);
+        assert forall|k: int| 0 <= k < rest.len() implies keys.contains(#[trigger] rest[k]) && (!continues || rest[k] > after) by {
             let w = choose|w: int| 0 <= w < init.len() && init[w] == rest[k];
             assert(keys[w] == init[w]);
             assert(keys[w] == rest[k]);
         }
-        if !has || x > after {
-            assert forall|k: int| 0 <= k < rest.push(x).len() implies keys.contains(#[trigger] rest.push(x)[k]) && (!has || rest.push(x)[k] > after) by {
+        if !continues || x > after {
+            assert forall|k: int| 0 <= k < rest.push(x).len() implies keys.contains(#[trigger] rest.push(x)[k]) && (!continues || rest.push(x)[k] > after) by {
                 if k < rest.len() {
                     assert(rest.push(x)[k] == rest[k]);
                 } else {
@@ -1195,25 +1195,25 @@ pub proof fn lemma_past_from(keys: Seq<int>, has: bool, after: int)
 }
 
 /// A key of `keys` after the key read is among those after it.
-pub proof fn lemma_past_has(keys: Seq<int>, has: bool, after: int, u: int)
+pub proof fn lemma_past_has(keys: Seq<int>, continues: bool, after: int, u: int)
     requires
         keys.contains(u),
-        !has || u > after,
+        !continues || u > after,
     ensures
-        past(keys, has, after).contains(u),
+        past(keys, continues, after).contains(u),
     decreases keys.len(),
 {
     let w = choose|w: int| 0 <= w < keys.len() && keys[w] == u;
     let init = keys.drop_last();
     let x = keys.last();
-    let rest = past(init, has, after);
+    let rest = past(init, continues, after);
     if x == u {
         assert(rest.push(x)[rest.len() as int] == u);
     } else {
         assert(w < keys.len() - 1);
         assert(init[w] == u);
-        lemma_past_has(init, has, after, u);
-        if !has || x > after {
+        lemma_past_has(init, continues, after, u);
+        if !continues || x > after {
             let v = choose|v: int| 0 <= v < rest.len() && rest[v] == u;
             assert(rest.push(x)[v] == u);
         }
@@ -1221,11 +1221,11 @@ pub proof fn lemma_past_has(keys: Seq<int>, has: bool, after: int, u: int)
 }
 
 /// What is after a key of keys in a total order is in that order.
-pub proof fn lemma_past_ascending(keys: Seq<int>, has: bool, after: int)
+pub proof fn lemma_past_ascending(keys: Seq<int>, continues: bool, after: int)
     requires
         ascending(keys),
     ensures
-        ascending(past(keys, has, after)),
+        ascending(past(keys, continues, after)),
     decreases keys.len(),
 {
     if keys.len() > 0 {
@@ -1235,10 +1235,10 @@ pub proof fn lemma_past_ascending(keys: Seq<int>, has: bool, after: int)
             assert(init[i] == keys[i]);
             assert(init[j] == keys[j]);
         }
-        lemma_past_ascending(init, has, after);
-        lemma_past_from(init, has, after);
-        let rest = past(init, has, after);
-        if !has || x > after {
+        lemma_past_ascending(init, continues, after);
+        lemma_past_from(init, continues, after);
+        let rest = past(init, continues, after);
+        if !continues || x > after {
             assert forall|i: int, j: int| 0 <= i < j < rest.push(x).len() implies rest.push(x)[i] < rest.push(x)[j] by {
                 assert(rest.push(x)[i] == rest[i]);
                 if j < rest.len() {
