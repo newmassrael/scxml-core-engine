@@ -519,8 +519,12 @@ mod parts {
 
     #[test]
     fn an_embedded_body_is_written_and_read_back() {
+        // A text the parts hold is the run of the texts it is gathered from,
+        // here one, held to the bound of their sum (docs/adr/0180, amendment
+        // of 2026-12-17).
+        let piece = sce_forge_runtime::codec::FrameText::new("tcp/a:1");
         let locator = CodecZenohLocatorParts {
-            locator: sce_forge_runtime::codec::Bounded::try_from("tcp/a:1")
+            locator: Bounded::try_from(sce_forge_runtime::codec::FrameTextRun::one(&piece))
                 .expect("within the locator's bound"),
         };
         let source = CodecEmbedBasicParts { tag: 5, locator };
@@ -554,21 +558,24 @@ mod said_inputs {
     use super::codecs::codec_zenoh_open_body::{CodecZenohOpenBodyParts, CodecZenohOpenBodyWire};
     use super::codecs::codec_zenoh_wireexpr::{CodecZenohWireexprParts, CodecZenohWireexprWire};
     use sce_forge_runtime::codec::{
-        Bounded, FrameBytes, FrameRun, FrameSlice, Lawful, Maybe, VecSink,
+        Bounded, FrameBytes, FrameRun, FrameSlice, FrameText, FrameTextRun, Lawful, Maybe, VecSink,
     };
 
-    fn wireexpr(suffix: Option<&str>) -> CodecZenohWireexprParts<'_> {
+    /// The suffix `a` of a key expression, as a text the parts are lent.
+    static SUFFIX_A: FrameText<'static> = FrameText::new("a");
+
+    fn wireexpr<'a>(suffix: Option<&'a FrameText<'a>>) -> CodecZenohWireexprParts<'a> {
         CodecZenohWireexprParts {
             id: 7,
             suffix: suffix
-                .map(|s| Bounded::try_from(s).expect("within the suffix's bound"))
+                .map(|s| Bounded::new(FrameTextRun::one(s)).expect("within the suffix's bound"))
                 .into(),
         }
     }
 
     #[test]
     fn an_input_is_set_exactly_when_the_one_field_it_gates_is_there() {
-        assert!(CodecZenohWireexprWire::input_n(&wireexpr(Some("a"))));
+        assert!(CodecZenohWireexprWire::input_n(&wireexpr(Some(&SUFFIX_A))));
         assert!(!CodecZenohWireexprWire::input_n(&wireexpr(None)));
         // `open_body` gates its cookie on `!A`: the input is set where it is absent.
         let open = |cookie: Option<_>| CodecZenohOpenBodyParts {
@@ -585,7 +592,7 @@ mod said_inputs {
 
     #[test]
     fn an_input_handed_on_to_a_body_is_the_input_the_body_says() {
-        for suffix in [Some("a"), None] {
+        for suffix in [Some(&SUFFIX_A), None] {
             assert_eq!(
                 CodecZenohDeclTokenWire::input_n(&CodecZenohDeclTokenParts {
                     id: 1,
@@ -607,7 +614,7 @@ mod said_inputs {
         assert_eq!(
             encode(&CodecZenohInterestBodyParts {
                 header: 0x00,
-                keyexpr: Maybe::some(wireexpr(Some("a"))),
+                keyexpr: Maybe::some(wireexpr(Some(&SUFFIX_A))),
             }),
             [0x30, 0x07, 0x01, b'a']
         );

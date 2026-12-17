@@ -10212,9 +10212,14 @@ mod tests {
         ),
         "a byte string with no bound has one shape: {codec}"
     );
+    // A text is bounded by its length's width; the parts hold it as the run
+    // of the texts a sender gathers it from, bounded by their sum at that
+    // width (docs/adr/0180, amendment of 2026-12-17).
     assert!(
-        codec.contains("Text<'a, 255>"),
-        "a text bounded by its length's width: {codec}"
+        codec.contains(
+            "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun<'a>, 255>"
+        ),
+        "the parts hold a text bounded by its length's width: {codec}"
     );
     assert!(
         codec.contains("SceString<255, ::sce_forge_runtime::portable::Inline>"),

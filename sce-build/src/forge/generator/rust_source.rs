@@ -1477,7 +1477,8 @@ fn chain_same(
 
 /// One value of the abstract type `value`, as a Rust expression of the type the
 /// parts hold it in (docs/adr/0180, D5): a body in place, a list a run of its
-/// entries' parts, a byte string a run of its one slice.
+/// entries' parts, a byte string a run of its one slice, a text a run of its
+/// one text.
 fn literal_value(
     value: &Value<'_>,
     json: &serde_json::Value,
@@ -1526,8 +1527,9 @@ fn literal_value(
             | SceType::Int64,
         ) => integer_value(json).map(|n| n.to_string()),
         // A byte string is a run of slices (docs/adr/0171, decision 7), here
-        // the one slice of the literal, bound first; a text is held as what
-        // the frame lends (docs/adr/0180, D2), made of the literal.
+        // the one slice of the literal, bound first; a text is the run of the
+        // texts it is gathered from (docs/adr/0180, amendment of 2026-12-17),
+        // here the one text of the literal, bound first as well.
         Value::Bytes(_) => {
             let bytes: Vec<String> = byte_values(json)?.iter().map(u8::to_string).collect();
             let slice = bind(
@@ -1541,10 +1543,19 @@ fn literal_value(
             );
             Ok(bounded(format!("{RUNTIME_CODEC}::FrameRun::one(&{slice})")))
         }
-        Value::Text(_) => json
-            .as_str()
-            .map(|s| bounded(format!("{}({s:?})", super::rust_frame_lend(true))))
-            .ok_or_else(|| "text is a JSON string".to_string()),
+        Value::Text(_) => {
+            let text = json
+                .as_str()
+                .ok_or_else(|| "text is a JSON string".to_string())?;
+            let piece = bind(
+                bindings,
+                None,
+                format!("{}({text:?})", super::rust_frame_lend(true)),
+            );
+            Ok(bounded(format!(
+                "{RUNTIME_CODEC}::FrameTextRun::one(&{piece})"
+            )))
+        }
         // The variant the value holds, by the path the harness reaches the
         // enum's type by.
         Value::Scalar(SceType::Enum(enum_ref)) => {
@@ -1720,7 +1731,9 @@ fn value_same(
         Value::List { codec, .. } => entries_same(codec, x, y, held, fresh),
         // Two runs of slices hold the same bytes however each is cut
         // (docs/adr/0171, decision 7): the bytes are compared, not the slices.
-        Value::Bytes(_) => Ok(format!("{x}.same_bytes(&{y})")),
+        // A text is such a run too, of the pieces it is gathered from
+        // (docs/adr/0180, amendment of 2026-12-17).
+        Value::Bytes(_) | Value::Text(_) => Ok(format!("{x}.same_bytes(&{y})")),
         _ => Ok(format!("{x} == {y}")),
     }
 }
@@ -1757,7 +1770,7 @@ fn element_equal(
     let (left, right) = (read(a), read(b));
     if !matches!(
         element.value,
-        Value::Body { .. } | Value::List { .. } | Value::Bytes(_)
+        Value::Body { .. } | Value::List { .. } | Value::Bytes(_) | Value::Text(_)
     ) {
         return Ok(format!("{left} == {right}"));
     }
@@ -5133,12 +5146,17 @@ impl<'a> Plan<'a> {
                 ),
             ),
             // Within the field's bound (docs/adr/0077 §3), counted in bytes: the
-            // run of slices the bytes lie in (docs/adr/0171, decision 7).
+            // run of slices the bytes lie in (docs/adr/0171, decision 7), and
+            // for a text the run of the texts it is gathered from, whose bytes
+            // are UTF-8 (docs/adr/0180, amendment of 2026-12-17).
             Value::Bytes(bound) => format!(
                 "{RUNTIME_CODEC}::Bounded<impl {RUNTIME_CODEC}::ByteRun, {}>",
                 super::rust_bound_args(bound)
             ),
-            Value::Text(bound) => super::rust_bounded_text_type(true, bound, "'_"),
+            Value::Text(bound) => format!(
+                "{RUNTIME_CODEC}::Bounded<impl {RUNTIME_CODEC}::TextRun, {}>",
+                super::rust_bound_args(bound)
+            ),
             Value::Scalar(ty) => self.l().type_name(ty).to_string(),
         }
     }
@@ -5445,8 +5463,9 @@ impl<'a> Plan<'a> {
     /// is its own parts, in place; a list is a slice of its entries' parts
     /// within its bound (docs/adr/0065 §6 R2); a byte string is a run of
     /// slices within its bound in bytes (docs/adr/0171, decision 7, which
-    /// docs/adr/0180, D5 carries into the table form); a text is the text
-    /// within its bound (docs/adr/0077 §3).
+    /// docs/adr/0180, D5 carries into the table form); a text is the run of
+    /// the texts it is gathered from, within its bound in bytes, on their sum
+    /// (docs/adr/0077 §3; docs/adr/0180, amendment of 2026-12-17).
     fn parts_value_type(&self, field: &CodecField) -> String {
         if placed_admission(field).is_some() {
             return format!("{}<'a>", placed_type(self.name(), &field.id));
@@ -5468,8 +5487,7 @@ impl<'a> Plan<'a> {
             };
         }
         match &field.sce_type {
-            SceType::Bytes => super::rust_run_type(field, &self.m().fields, "'a"),
-            SceType::String => super::rust_borrowed_text_type(field, &self.m().fields, "'a"),
+            SceType::Bytes | SceType::String => super::rust_run_type(field, &self.m().fields, "'a"),
             other => self.l().type_name(other).to_string(),
         }
     }
@@ -6342,8 +6360,9 @@ impl<'a> Plan<'a> {
 
     /// `lowered` of the form `form` (`None` for the parts, which are what it
     /// makes): the value's fields as the parts hold them, a byte string lent
-    /// as the run of its one slice, and each body of its variant read into
-    /// the body's own parts, handed to `then` ([`Self::lowers_to_parts`]).
+    /// as the run of its one slice and a text as the run of its one text, and
+    /// each body of its variant read into the body's own parts, handed to
+    /// `then` ([`Self::lowers_to_parts`]).
     fn lowered_impl(&self, form: Option<Form>) -> String {
         let head = format!(
             "\x20   fn lowered<R>(&self, then: impl FnOnce(&{}) -> R) -> R {{\n",
@@ -6360,12 +6379,17 @@ impl<'a> Plan<'a> {
             }
             let accessor = self.accessor(field);
             let read = match (form, &field.sce_type) {
-                (Form::Owned, SceType::String) => format!("self.{accessor}.as_text()"),
-                (Form::Owned, SceType::Bytes) => {
-                    lets.push(format!("let _r_{accessor} = self.{accessor}.as_bytes();"));
+                (Form::Owned, SceType::Bytes | SceType::String) => {
+                    let place = format!("self.{accessor}");
+                    lets.push(format!(
+                        "let _r_{accessor} = {};",
+                        self.owned_text_read(field, &place)
+                    ));
                     format!("{RUNTIME_CODEC}::Bounded::lent(&_r_{accessor})")
                 }
-                (_, SceType::Bytes) => format!("{RUNTIME_CODEC}::Bounded::lent(&self.{accessor})"),
+                (_, SceType::Bytes | SceType::String) => {
+                    format!("{RUNTIME_CODEC}::Bounded::lent(&self.{accessor})")
+                }
                 _ => format!("self.{accessor}"),
             };
             fields.push_str(&format!("{accessor}: {read}, "));
@@ -7384,7 +7408,7 @@ impl<'a> Plan<'a> {
                         ));
                     }
                     let value = self.read(field, &derived);
-                    lines.extend(self.bytes_write(field, &value));
+                    lines.extend(self.byte_run_write(&value));
                 }
                 Write::Streamed { field, guard, list } => {
                     self.streamed(field, *guard, list.as_ref(), &derived, lines)
@@ -9073,7 +9097,7 @@ impl<'a> Plan<'a> {
                 }
             }
             BitSize::Tail | BitSize::LengthRef { .. } => {
-                body.extend(self.bytes_write(field, &value));
+                body.extend(self.byte_run_write(&value));
             }
             BitSize::Vle { width_bits } => {
                 body.push(self.put_vle(&value, *width_bits));
@@ -9325,38 +9349,17 @@ impl<'a> Plan<'a> {
         self.read(field, derived)
     }
 
-    /// The statements that write a bytes or text value, its bounds having been
-    /// the source's to keep (docs/adr/0077 §3): a text as the UTF-8 bytes of the
-    /// `str` its `Text` holds, in one write; a byte string as the run of slices
-    /// its source presents, one write for each slice (docs/adr/0171, decision
-    /// 7), which is one write for the one slice a `Bytes` holds. A cold body
-    /// writes the run through the runtime's write of a run out of line
-    /// (docs/adr/0173 decision 3), which takes the run as the walk of its
+    /// The statements that write a bytes or text value `value`, its bounds
+    /// having been the source's to keep (docs/adr/0077 §3), or, sizing, add
+    /// its length: the run of slices its source presents, one write for each
+    /// slice (docs/adr/0171, decision 7), which is one write for the one slice
+    /// a `Bytes` holds. A text is such a run, of the UTF-8 bytes of the texts
+    /// it is gathered from (docs/adr/0180, amendment of 2026-12-17), so it is
+    /// written by these statements too and its length is the sum of theirs.
+    /// A cold body writes the run through the runtime's write of a run out of
+    /// line (docs/adr/0173 decision 3), which takes the run as the walk of its
     /// slices, so one copy writes a run laid out and a run its sender walks
     /// (docs/adr/0204).
-    fn bytes_write(&self, field: &CodecField, value: &str) -> Vec<String> {
-        if self.sizing.get() {
-            // The bytes of a text are the UTF-8 bytes of the `str` it holds,
-            // and those of a byte string the run its source presents.
-            return vec![if field.is_string() {
-                format!("_n += {value}.into_inner().len();")
-            } else {
-                format!("_n += {value}.len();")
-            }];
-        }
-        match (field.is_string(), self.input.site) {
-            (true, ReadSite::Cold) => vec![format!(
-                "{RUNTIME_COLD}::put_slice(w, {value}.into_inner().as_bytes())?;"
-            )],
-            (true, ReadSite::Entry | ReadSite::Hot) => {
-                vec![format!("w.write_bytes({value}.into_inner().as_bytes())?;")]
-            }
-            (false, _) => self.byte_run_write(value),
-        }
-    }
-
-    /// The statements that write the byte string `value`, a run of slices,
-    /// as [`Self::bytes_write`] writes one, or, sizing, add its length.
     fn byte_run_write(&self, value: &str) -> Vec<String> {
         if self.sizing.get() {
             return vec![format!("_n += {value}.len();")];

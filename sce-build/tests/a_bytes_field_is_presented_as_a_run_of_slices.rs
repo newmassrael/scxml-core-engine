@@ -7,7 +7,11 @@
 //! `Bounded<impl ByteRun, MAX, MIN>` and the value keeps `Bytes` as what it
 //! holds, and the encode reads the field's length from the run and writes it
 //! one slice at a time. A codec whose forms are read into its parts lends the
-//! one slice a value holds as a run of one. A text is written as before.
+//! one slice a value holds as a run of one. A text is the same run of the
+//! texts a sender gathers it from (docs/adr/0180, amendment of 2026-12-17): a
+//! `Bounded<FrameTextRun>` in the source and the parts, `Bounded<impl
+//! TextRun>` in the form trait, its length the run's and its bytes written by
+//! the write of a run.
 
 use std::path::PathBuf;
 
@@ -135,17 +139,47 @@ fn a_codec_whose_forms_are_read_into_its_parts_lends_the_one_slice_a_value_holds
 }
 
 #[test]
-fn a_text_is_written_as_its_utf8_bytes() {
+fn a_text_is_presented_as_a_run_of_texts_and_written_one_piece_at_a_time() {
     let wireexpr = rust_with("codec_zenoh_wireexpr", &ForgeCompileOptions::default());
+    // The form trait presents a run of UTF-8 bytes, which only a text is.
     assert!(
         wireexpr.contains(
-            "    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>>;"
+            "    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl \
+             ::sce_forge_runtime::codec::TextRun, 65535>>;"
         ),
-        "the key expression's suffix is no longer presented as a text:\n{wireexpr}"
+        "the key expression's form trait does not present its suffix as a text run:\n{wireexpr}"
+    );
+    // A consumer's source and the parts hold the run of the texts it is
+    // gathered from, bounded by their sum.
+    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun";
+    assert!(
+        wireexpr.contains(&format!(
+            "    fn suffix(&self) -> Option<{run}<'_>, 65535>>;"
+        )),
+        "the key expression's source does not present its suffix as a text run:\n{wireexpr}"
     );
     assert!(
-        wireexpr.contains("w.write_bytes(_v.into_inner().as_bytes())?;"),
-        "the key expression's suffix is not written as its UTF-8 bytes:\n{wireexpr}"
+        wireexpr.contains(&format!(
+            "    pub suffix: ::sce_forge_runtime::codec::Maybe<{run}<'a>, 65535>>,"
+        )),
+        "the key expression's parts do not hold their suffix as a text run:\n{wireexpr}"
+    );
+    // The length is the run's, the bytes of its pieces together, and the
+    // pieces are written by the write of a run.
+    assert!(
+        wireexpr.contains(
+            "let _n_d_suffix_len_0: usize = match src.suffix() {\n            Some(_v) => _v.len(),"
+        ),
+        "the key expression's suffix length is not read off the run:\n{wireexpr}"
+    );
+    assert!(
+        wireexpr
+            .contains("if let Some(_v) = src.suffix() {\n            _v.write_to(w)?;\n        }"),
+        "the key expression's suffix is not written as the run its source presents:\n{wireexpr}"
+    );
+    assert!(
+        !wireexpr.contains("_v.into_inner().as_bytes()"),
+        "the key expression writes its suffix as one text:\n{wireexpr}"
     );
 }
 

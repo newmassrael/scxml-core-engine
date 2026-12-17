@@ -129,7 +129,9 @@ enum RowRead {
         held: String,
     },
     /// A byte string a sender lends as a run of slices, which the parts
-    /// hold it as (docs/adr/0180, D5).
+    /// hold it as (docs/adr/0180, D5), or a text the parts hold as the run of
+    /// the pieces a sender gathers it from, laid out as that run of bytes
+    /// (docs/adr/0180, amendment of 2026-12-17).
     Run { bound: String },
     /// The body of a codec, of the table `table`, read within the length its
     /// count says where it has one.
@@ -194,8 +196,9 @@ pub(crate) fn lower_view(
 /// whose imports are `imports`, each field the parts hold of the type
 /// `declared` names it by (`None` for a field the encode derives), or why no
 /// table states it: where [`lower`] states the owned type, the same rows
-/// state the parts, each byte string a run of slices, each body and list
-/// entry the parts of its codec. The parts are read from no frame.
+/// state the parts, each byte string a run of slices and each text the run
+/// of its pieces, each body and list entry the parts of its codec. The parts
+/// are read from no frame.
 pub(crate) fn lower_parts(
     m: &CodecModel,
     imports: &[ImportContext],
@@ -979,15 +982,14 @@ fn read_of(
                 return no(format!("the length of `{}` is offset past a byte", f.id));
             }
             let bound = bound(crate::forge::encode_plan::byte_bound(f, &m.fields));
-            // The parts hold a byte string as the run of slices a sender
-            // lends (docs/adr/0180, D5).
-            if !text && matches!(stated, TypeStated::Parts(_)) {
-                return Ok((RowRead::Run { bound }, counted));
-            }
             // The owned type holds it as its profile states it; a view holds
-            // the frame's and the parts a sender's text, which state
-            // themselves.
+            // the frame's, which states itself. The parts hold a byte string
+            // as the run of slices a sender lends (docs/adr/0180, D5), and a
+            // text as the run of the pieces it is gathered from, each a whole
+            // `str` and laid out as the run of their bytes, so one row writes
+            // both (docs/adr/0180, amendment of 2026-12-17).
             let held = match stated {
+                TypeStated::Parts(_) => return Ok((RowRead::Run { bound }, counted)),
                 TypeStated::Owned => {
                     let tag = rust_storage_tag(&m.name, &f.id);
                     let (states, constant) = if text {
@@ -997,7 +999,7 @@ fn read_of(
                     };
                     format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}")
                 }
-                TypeStated::View(_) | TypeStated::Parts(_) => {
+                TypeStated::View(_) => {
                     format!("<{inner} as {RUNTIME_TABLE}::StatedString>::HELD")
                 }
             };
@@ -2031,6 +2033,44 @@ mod tests {
             "{}",
             view.rows[4]
         );
+    }
+
+    /// The parts hold a text as the run of the pieces a sender gathers it from
+    /// and a byte string as the run of its slices, so both are the row of a
+    /// run, which the walker writes slice after slice and whose count it takes
+    /// from the run's length, the sum of its pieces (docs/adr/0180, amendment
+    /// of 2026-12-17); the rows before them are the owned type's.
+    #[test]
+    fn the_parts_write_a_text_and_a_byte_string_as_runs() {
+        let model = model_of("", FORMS);
+        let text = format!("{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameTextRun<'a>, 64>");
+        let bytes = format!("{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameRun<'a>, 32>");
+        let declared = |id: &str| -> Option<String> {
+            Some(match id {
+                "header" => "u8".to_string(),
+                "id" => "Option<u32>".to_string(),
+                "name" => text.clone(),
+                "rest" => bytes.clone(),
+                _ => return None,
+            })
+        };
+        let parts = lower_parts(&model, &[], &declared).expect("a table states the parts");
+        let types: Vec<&str> = parts.places.iter().map(|p| p.ty.as_str()).collect();
+        let maybe = format!("{RUNTIME_CODEC}::Maybe<u32>");
+        assert_eq!(types, ["u8", maybe.as_str(), text.as_str(), bytes.as_str()]);
+        let t = RUNTIME_TABLE;
+        for (at, what) in [(3, "the text"), (4, "the byte string")] {
+            assert!(
+                parts.rows[at].contains(&format!("{t}::Form::Run {{ count: ")),
+                "{what} is a run: {}",
+                parts.rows[at]
+            );
+            assert!(
+                !parts.rows[at].contains("held:"),
+                "a run states no storage: {}",
+                parts.rows[at]
+            );
+        }
     }
 
     /// A view that declares no field the codec has states no layout: its

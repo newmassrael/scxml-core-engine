@@ -15025,14 +15025,21 @@ fn rust_bounded_rebind(l: &LangCtx, f: &CodecField, fields: &[CodecField]) -> Op
     })
 }
 
-/// The Rust type a codec's parts hold a `bytes` field `f` as, borrowed for
-/// `lifetime`: a run of slices held to the field's bounds (docs/adr/0180, D5),
-/// which a table's write writes slice after slice, so a value gathered from
-/// several buffers is written without being copied into one (docs/adr/0171,
-/// decision 7).
+/// The Rust type a codec's parts hold a `bytes` or `string` field `f` as,
+/// borrowed for `lifetime`: a run of slices held to the field's bounds
+/// (docs/adr/0180, D5), which a table's write writes slice after slice, so a
+/// value gathered from several buffers is written without being copied into
+/// one (docs/adr/0171, decision 7). A text is the run of the whole `str`s it is
+/// gathered from (`FrameTextRun`, docs/adr/0180, amendment of 2026-12-17),
+/// laid out and written as the run of their bytes, bounded by their sum.
 pub(crate) fn rust_run_type(f: &CodecField, fields: &[CodecField], lifetime: &str) -> String {
+    let run = if matches!(f.sce_type, SceType::String) {
+        "FrameTextRun"
+    } else {
+        "FrameRun"
+    };
     format!(
-        "{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameRun<{lifetime}>, {}>",
+        "{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::{run}<{lifetime}>, {}>",
         rust_byte_bound_args(f, fields)
     )
 }

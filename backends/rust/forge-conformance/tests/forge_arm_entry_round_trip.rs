@@ -19,7 +19,7 @@
 #![cfg(feature = "alloc")]
 
 use sce_forge_runtime::codec::{
-    Bounded, CodecError, FrameBytes, FrameRun, Maybe, SceCursor, VecSink,
+    Bounded, CodecError, FrameBytes, FrameRun, FrameText, FrameTextRun, Maybe, SceCursor, VecSink,
 };
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
@@ -114,16 +114,25 @@ fn run<'a, const MAX: usize, const MIN: usize>(
     Bounded::new(FrameRun::one(piece)).expect("within the field's bound")
 }
 
+/// The text `piece` as a text run of the one text, as the parts hold a text,
+/// within the bound of the field it is handed to.
+fn text<'a, const MAX: usize, const MIN: usize>(
+    piece: &'a FrameText<'a>,
+) -> Bounded<FrameTextRun<'a>, MAX, MIN> {
+    Bounded::new(FrameTextRun::one(piece)).expect("within the field's bound")
+}
+
+/// The suffix `a` of a key expression, as a text the parts are lent.
+static SUFFIX_A: FrameText<'static> = FrameText::new("a");
+
 /// The parts of a key expression of the id `id` and the suffix `suffix`.
-fn wireexpr(
+fn wireexpr<'a>(
     id: u64,
-    suffix: Option<&str>,
-) -> codecs::codec_zenoh_wireexpr::CodecZenohWireexprParts<'_> {
+    suffix: Option<&'a FrameText<'a>>,
+) -> codecs::codec_zenoh_wireexpr::CodecZenohWireexprParts<'a> {
     codecs::codec_zenoh_wireexpr::CodecZenohWireexprParts {
         id,
-        suffix: suffix
-            .map(|s| Bounded::try_from(s).expect("within the suffix's bound"))
-            .into(),
+        suffix: suffix.map(text).into(),
     }
 }
 
@@ -322,7 +331,7 @@ fn every_arm_of_the_request_is_written_by_its_entry() {
 
     let frame: &[u8] = &[60, 128, 1, 5, 1, 97, 2];
     let (head, body) = (
-        envelope(60, 128, wireexpr(5, Some("a"))),
+        envelope(60, 128, wireexpr(5, Some(&SUFFIX_A))),
         CodecZenohMsgDelParts {
             header: 2,
             timestamp: Maybe::none(),
@@ -381,15 +390,16 @@ fn every_arm_of_the_response_is_written_by_its_entry() {
         CodecZenohResponseUnknownTag as Tag, CodecZenohResponseView as View,
         CodecZenohResponseViewVariant as Arm, CodecZenohResponseWire as Wire,
     };
-    let envelope = |header, request_id, key_id, suffix: Option<&'static str>| Envelope {
-        header,
-        request_id,
-        key_id,
-        suffix: suffix
-            .map(|s| Bounded::try_from(s).expect("within the suffix's bound"))
-            .into(),
-        extensions: Maybe::none(),
-    };
+    /// The suffix `x` of the response's key expression.
+    static SUFFIX_X: FrameText<'static> = FrameText::new("x");
+    let envelope =
+        |header, request_id, key_id, suffix: Option<&'static FrameText<'static>>| Envelope {
+            header,
+            request_id,
+            key_id,
+            suffix: suffix.map(text).into(),
+            extensions: Maybe::none(),
+        };
     /// The parts of the response whose envelope is `envelope` and whose arm
     /// is `body`.
     fn whole<'a>(
@@ -427,7 +437,7 @@ fn every_arm_of_the_response_is_written_by_its_entry() {
     let frame: &[u8] = &[59, 1, 2, 1, 120, 5, 1, 1];
     let payload = FrameBytes::new(&[1]);
     let (head, body) = (
-        envelope(59, 1, 2, Some("x")),
+        envelope(59, 1, 2, Some(&SUFFIX_X)),
         CodecZenohErrParts {
             header: 5,
             encoding: Maybe::none(),
@@ -512,7 +522,7 @@ fn every_arm_of_the_declaration_is_written_by_its_entry() {
         32,
         CodecZenohDeclKexprParts {
             id: 3,
-            wireexpr: wireexpr(7, Some("a")),
+            wireexpr: wireexpr(7, Some(&SUFFIX_A)),
         },
         CodecZenohDeclKexpr => encode_codec_zenoh_decl_kexpr, count_codec_zenoh_decl_kexpr
     );

@@ -306,7 +306,9 @@ fn a_cold_codec_is_read_and_written_by_one_form() {
         for cold in [
             "::sce_forge_runtime::cold::put_u8(w, ",
             "::sce_forge_runtime::cold::put_vle(w, ",
-            "::sce_forge_runtime::cold::put_slice(w, ",
+            // The text, as the run of the texts it is gathered from
+            // (docs/adr/0180, amendment of 2026-12-17).
+            "::sce_forge_runtime::cold::put_run(w, ",
         ] {
             assert_eq!(
                 code.contains(cold),

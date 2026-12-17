@@ -6843,10 +6843,12 @@ mod tests {
             "CodecPresentIfBasicParts { flags: 1, seq: ::sce_forge_runtime::codec::Maybe::some(4660) }",
             "CodecPresentIfBasicParts { flags: 254, seq: ::sce_forge_runtime::codec::Maybe::none() }",
             "CodecFlagsBasicParts { header: 165 }",
-            // Text held to its bound; a length gated with it is no member.
+            // Text held to its bound, as the run of its one text, bound
+            // first; a length gated with it is no member.
+            "let held_0 = ::sce_forge_runtime::codec::FrameText::new(\"abc\");",
             "CodecPresentIfStringParts { carrier: 1, text: ::sce_forge_runtime::codec::Maybe::some(\
-             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(\
-             \"abc\"))",
+             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameTextRun::one(\
+             &held_0)).expect(\"the case is within its bound\"))",
             // A VLE at its largest, and a codec of no element.
             "CodecVleZintU64Parts { value: 18446744073709551615 }",
             "CodecZenohDelParts {  }",
@@ -6859,7 +6861,11 @@ mod tests {
             "fixtures::codec_repeat_basic::CodecRepeatBasicParts { frags: \
              ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameSlice::new(\
              &held_0[..]))",
-            "fixtures::codec_embed_basic::CodecEmbedBasicParts { tag: 2, locator: held_0 }",
+            // A body is bound after the text it holds, which is bound first.
+            "fixtures::codec_embed_basic::CodecEmbedBasicParts { tag: 2, locator: held_1 }",
+            "locator: ::sce_forge_runtime::codec::Bounded::new(\
+             ::sce_forge_runtime::codec::FrameTextRun::one(&held_0)).expect(\"the case is within \
+             its bound\")",
             // A gate group: the arm the value holds, and an `Option` of it for
             // a group the value may hold no arm of.
             "flags_has_payload: fixtures::codec_present_if_length_ref::\

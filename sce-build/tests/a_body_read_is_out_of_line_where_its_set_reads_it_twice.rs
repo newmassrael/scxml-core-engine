@@ -78,17 +78,17 @@ const COLD: &str = "::sce_forge_runtime::cold::";
 
 /// `code` with each field form out of line put back as the form an entry point
 /// holds with no codec named (docs/adr/0140): the take of one byte, the ZInt
-/// reads, the take of a byte string, and the writes of a byte, a ZInt, a text
-/// and a byte string's run. A form it does not know is left as it is, and
-/// refused.
+/// reads, the take of a byte string, and the writes of a byte, a ZInt and a
+/// run, a byte string's or a text's (docs/adr/0180, amendment of 2026-12-17).
+/// A form it does not know is left as it is, and refused.
 fn in_place(code: &str) -> String {
     const RUN: &str = "::sce_forge_runtime::cold::put_run(w, ";
     let mut out: Vec<String> = Vec::new();
     for line in code.lines() {
         let trimmed = line.trim_start();
         let indent = &line[..line.len() - trimmed.len()];
-        // A byte string written by the cold write of a run is written by its
-        // run's own write (docs/adr/0204).
+        // A byte string or a text written by the cold write of a run is
+        // written by its run's own write (docs/adr/0204).
         if let Some(run) = trimmed
             .strip_prefix(RUN)
             .and_then(|rest| rest.strip_suffix(".inner())?;"))
@@ -121,7 +121,6 @@ fn in_place(code: &str) -> String {
             "cursor.take_slice(",
         ),
         ("::sce_forge_runtime::cold::put_u8(w, ", "w.write_u8("),
-        ("::sce_forge_runtime::cold::put_slice(w, ", "w.write_bytes("),
     ] {
         text = text.replace(cold, held);
     }
