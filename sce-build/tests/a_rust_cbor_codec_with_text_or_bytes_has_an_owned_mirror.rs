@@ -338,9 +338,9 @@ fn the_origin_projection_builds_text_and_bytes_through_the_profile_at_each_capac
             // profile answers for the entry's tag, at the capacity of the entry, which
             // for an exact byte string is its length, and given the origin; the other
             // entries move as they do in the copying projection.
-            "            note: ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<ProbeCborNoteField>>::str_from(origin, self.note.into_inner()))?,",
-            "            blob: ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborBlobField>>::bytes_from(origin, self.blob.into_inner()))?,",
-            "            tag: ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborTagField>>::bytes_from(origin, self.tag.into_inner()))?,",
+            "            note: ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<ProbeCborNoteField>>::str_from(origin, self.note.into_inner().as_str()))?,",
+            "            blob: ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborBlobField>>::bytes_from(origin, self.blob.into_inner().as_slice()))?,",
+            "            tag: ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborTagField>>::bytes_from(origin, self.tag.into_inner().as_slice()))?,",
             "            level: self.level,\n            urgent: self.urgent,\n        })",
         ],
     );
