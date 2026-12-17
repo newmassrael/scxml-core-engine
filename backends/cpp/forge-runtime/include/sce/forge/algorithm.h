@@ -56,6 +56,12 @@ enum class AlgorithmError : std::uint8_t {
     /// An index below 0 or not below its collection's length, or a code point
     /// appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
     OutOfRange,
+    /// A text made a regular expression (`regexp(t)`, docs/adr/0149, D3)
+    /// that is no I-Regexp: RFC 9485's grammar stops in it.
+    InvalidRegexp,
+    /// A text made a regular expression that is an I-Regexp whose Thompson
+    /// automaton has more states than the build's `regexp_nfa_states`.
+    RegexpTooLarge,
 };
 
 /// The failure's name in the contract — the spelling every backend shares.
@@ -71,6 +77,10 @@ constexpr const char *contractName(AlgorithmError error) noexcept {
         return "precondition";
     case AlgorithmError::OutOfRange:
         return "out-of-range";
+    case AlgorithmError::InvalidRegexp:
+        return "invalid-regexp";
+    case AlgorithmError::RegexpTooLarge:
+        return "regexp-too-large";
     }
     return "overflow";
 }

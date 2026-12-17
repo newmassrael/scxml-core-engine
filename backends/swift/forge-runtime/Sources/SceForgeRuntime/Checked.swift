@@ -41,6 +41,14 @@ public enum AlgorithmError: Error, Sendable, Equatable, CustomStringConvertible 
     /// appended to a text that is no Unicode scalar value.
     case outOfRange
 
+    /// A text made a regular expression (`regexp(t)`, docs/adr/0149, D3) that is
+    /// no I-Regexp: RFC 9485's grammar stops in it.
+    case invalidRegexp
+
+    /// A text made a regular expression that is an I-Regexp whose Thompson
+    /// automaton has more states than the build's `regexp_nfa_states`.
+    case regexpTooLarge
+
     /// The failure's name in the contract: the spelling every backend shares.
     public var contractName: String {
         switch self {
@@ -49,6 +57,8 @@ public enum AlgorithmError: Error, Sendable, Equatable, CustomStringConvertible 
         case .capacityExceeded: return "capacity-exceeded"
         case .precondition: return "precondition"
         case .outOfRange: return "out-of-range"
+        case .invalidRegexp: return "invalid-regexp"
+        case .regexpTooLarge: return "regexp-too-large"
         }
     }
 
@@ -248,6 +258,23 @@ public enum Checked {
             throw .outOfRange
         }
         return value
+    }
+
+    /// `regexp(t)` (docs/adr/0149, D3): `text` made a regular expression, or the
+    /// failure that says why it is none. `refused(text)` is the check a decode of a
+    /// field of the type runs (`SceRuntime`'s `IRegexp` at the build's
+    /// `regexp_nfa_states`), handed by the machine, which reads the checker this
+    /// runtime does not: `nil` for a text that is one, or whether it is past the
+    /// states. A text that is no I-Regexp fails `invalidRegexp`, and one past the
+    /// states `regexpTooLarge`.
+    public static func regexp(
+        _ text: String,
+        _ refused: (String) -> Bool?
+    ) throws(AlgorithmError) -> String {
+        guard let pastStates = refused(text) else {
+            return text
+        }
+        throw pastStates ? .regexpTooLarge : .invalidRegexp
     }
 
     /// `lhs && rhs` where `rhs` can fail: `rhs` is evaluated only where `lhs` holds,

@@ -55,7 +55,13 @@ typedef enum {
     SCE_FORGE_ALGORITHM_PRECONDITION = 3,
     /* An index below 0 or not below its collection's length, or a code point
      * appended to a text that is no Unicode scalar value (docs/adr/0184, D3). */
-    SCE_FORGE_ALGORITHM_OUT_OF_RANGE = 4
+    SCE_FORGE_ALGORITHM_OUT_OF_RANGE = 4,
+    /* A text made a regular expression (`regexp(t)`, docs/adr/0149, D3) that
+     * is no I-Regexp: RFC 9485's grammar stops in it. */
+    SCE_FORGE_ALGORITHM_INVALID_REGEXP = 5,
+    /* A text made a regular expression that is an I-Regexp whose Thompson
+     * automaton has more states than the build's `regexp_nfa_states`. */
+    SCE_FORGE_ALGORITHM_REGEXP_TOO_LARGE = 6
 } sce_forge_algorithm_error_t;
 
 /* The failure's name in the contract — the spelling every backend shares. */
@@ -71,6 +77,10 @@ static inline const char *sce_forge_algorithm_error_name(sce_forge_algorithm_err
         return "precondition";
     case SCE_FORGE_ALGORITHM_OUT_OF_RANGE:
         return "out-of-range";
+    case SCE_FORGE_ALGORITHM_INVALID_REGEXP:
+        return "invalid-regexp";
+    case SCE_FORGE_ALGORITHM_REGEXP_TOO_LARGE:
+        return "regexp-too-large";
     }
     return "overflow";
 }

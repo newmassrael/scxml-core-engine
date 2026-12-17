@@ -597,6 +597,10 @@ SCE_SM_FN static SCE_C_UNUSED bool scratch_reserve({{ csym_prefix }}{{ model.nam
    Header-only and freestanding, like the rest of the tier a machine with no
    script engine is built from. */
 #include <sce/c/forge/algorithm.h>
+/* docs/adr/0149, D3: `regexp(t)` makes a text a regular expression by the check a
+   decode of a field of the type runs, failing `invalid-regexp` or
+   `regexp-too-large` in the same record. Header-only, like the rest. */
+#include <sce/iregexp_made.h>
 /* §scxml-5.5 + §scxml-6.2: the pairs of a `<donedata>` or of a `<send>`'s
    `<param>`s are the JSON object of an event's data, written from the machine's
    own fields by the wire writer. */

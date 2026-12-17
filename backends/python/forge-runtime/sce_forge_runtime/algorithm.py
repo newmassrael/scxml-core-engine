@@ -47,6 +47,12 @@ class AlgorithmError(enum.Enum):
     # An index below 0 or not below its collection's length, or a code point
     # appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
     OUT_OF_RANGE = "out-of-range"
+    # A text made a regular expression (``regexp(t)``, docs/adr/0149, D3) that
+    # is no I-Regexp: RFC 9485's grammar stops in it.
+    INVALID_REGEXP = "invalid-regexp"
+    # A text made a regular expression that is an I-Regexp whose Thompson
+    # automaton has more states than the build's ``regexp_nfa_states``.
+    REGEXP_TOO_LARGE = "regexp-too-large"
 
     @property
     def contract_name(self) -> str:
@@ -266,6 +272,23 @@ def found(value):
     if value is None:
         raise AlgorithmFailure(AlgorithmError.OUT_OF_RANGE)
     return value
+
+
+def regexp(text, why):
+    """``regexp(t)`` (docs/adr/0149, D3): ``text`` made a regular expression,
+    or the failure that says why it is none. ``why(text)`` is the check a
+    decode of a field of the type runs (``sce_runtime.iregexp.regexp_why`` at
+    the build's ``regexp_nfa_states``), handed by the machine, which reads
+    the checker this runtime does not: ``None`` for a text that is one, or
+    its refusal and whether it is past the states. A text that is no I-Regexp
+    fails ``invalid-regexp``, and one past the states ``regexp-too-large``."""
+    refused = why(text)
+    if refused is None:
+        return text
+    _, past_states = refused
+    raise AlgorithmFailure(
+        AlgorithmError.REGEXP_TOO_LARGE if past_states else AlgorithmError.INVALID_REGEXP
+    )
 
 
 def otherwise(value, default):

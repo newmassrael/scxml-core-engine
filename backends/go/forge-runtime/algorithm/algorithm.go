@@ -41,6 +41,13 @@ const (
 	// code point appended to a text that is no Unicode scalar value
 	// (docs/adr/0184, D3).
 	OutOfRange
+	// InvalidRegexp is a text made a regular expression (regexp(t),
+	// docs/adr/0149, D3) that is no I-Regexp: RFC 9485's grammar stops in it.
+	InvalidRegexp
+	// RegexpTooLarge is a text made a regular expression that is an I-Regexp
+	// whose Thompson automaton has more states than the build's
+	// regexp_nfa_states (docs/adr/0149, D3).
+	RegexpTooLarge
 )
 
 // ContractName is the failure's name in the contract — the spelling every
@@ -57,6 +64,10 @@ func (e Error) ContractName() string {
 		return "precondition"
 	case OutOfRange:
 		return "out-of-range"
+	case InvalidRegexp:
+		return "invalid-regexp"
+	case RegexpTooLarge:
+		return "regexp-too-large"
 	}
 	return "overflow"
 }

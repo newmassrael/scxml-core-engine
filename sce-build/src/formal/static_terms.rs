@@ -524,6 +524,12 @@ pub enum Computation {
         form: NormalForm,
         of: Box<Computation>,
     },
+    /// `regexp(t)` of a text that is no literal (docs/adr/0149, D3): the text,
+    /// or the failure the table of the build's check answers of it, which the
+    /// build computes by the check every lane's decode of a field of the type
+    /// runs over every text `regexp` is applied to ([`super::text_forms`]). A
+    /// literal is checked where it is written and is the literal.
+    RegexpMade(Box<Computation>),
     /// A byte string literal, as the bytes it denotes.
     Bytes(Vec<u8>),
     /// `len(v)`: the bytes of a byte string, the elements of a list, the
@@ -613,6 +619,7 @@ impl Computation {
             | Computation::IntegerText(inner)
             | Computation::TextTest { text: inner, .. }
             | Computation::NormalForm { of: inner, .. }
+            | Computation::RegexpMade(inner)
             | Computation::Length { of: inner, .. } => vec![inner],
             Computation::ByteAt(of, at)
             | Computation::ElementAt(of, at)
@@ -642,7 +649,7 @@ impl Computation {
     pub fn reaches_forms(&self) -> bool {
         matches!(
             self,
-            Computation::NormalForm { .. } | Computation::Call { .. }
+            Computation::NormalForm { .. } | Computation::RegexpMade(_) | Computation::Call { .. }
         ) || self.parts().into_iter().any(Computation::reaches_forms)
     }
 
@@ -739,7 +746,7 @@ impl Computation {
             | Computation::TextTest { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::NormalForm { form, .. } if !form.answers_text() => "Bool".to_string(),
-            Computation::NormalForm { .. } => TEXT_TYPE.to_string(),
+            Computation::NormalForm { .. } | Computation::RegexpMade(_) => TEXT_TYPE.to_string(),
             Computation::Variant { .. } => "Str".to_string(),
             Computation::Text(_)
             | Computation::Origin(_)
@@ -832,6 +839,14 @@ pub fn byte_sequence(bytes: &[u8]) -> String {
 /// answers of it ([`super::text_forms`]).
 pub fn form_table(prefix: &str, form: NormalForm) -> String {
     format!("{prefix}TextForm_{}", form.name())
+}
+
+/// The name of the table of the build's check of `regexp(t)` in a module
+/// whose definitions are named `prefix`: the function from each text
+/// `regexp` is applied to to the failure it answers of it, the empty text
+/// where it answers none ([`super::text_forms::written_regexps`]).
+pub fn regexp_table(prefix: &str) -> String {
+    format!("{prefix}RegexpMade")
 }
 
 /// A text written as the sequence of its code points (Values.tla's form of
@@ -1709,6 +1724,11 @@ fn call(
     if let Some(form) = NormalForm::named(name) {
         return normal_form(form, args, reading);
     }
+    // `regexp(t)` (docs/adr/0149, D3), the vocabulary's whatever the document
+    // imports.
+    if name == crate::forge::expr::REGEXP_MADE {
+        return regexp_made(args, reading);
+    }
     // An imported algorithm: the operator its body is written as, of its
     // arguments, or the reason its body has none.
     match reading.algorithms.get(name) {
@@ -1817,6 +1837,22 @@ fn normal_form(
             of: Box::new(of),
         },
     })
+}
+
+/// `regexp(t)` (docs/adr/0149, D3): of a literal, the literal, which the build
+/// checked where it is written; of any other text, the text where the table of
+/// the build's check answers no failure of it, and the failure otherwise.
+fn regexp_made(args: &[TypedExpr], reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    let [text] = args else {
+        return Err(why("`regexp()` of other than one text"));
+    };
+    if !matches!(text.ty, InferredType::Str | InferredType::TextBuffer) {
+        return Err(why("`regexp()` of a value that is no text"));
+    }
+    if let ExprKind::StringLit { value } = &text.kind {
+        return Ok(Computation::Text(value.clone()));
+    }
+    Ok(Computation::RegexpMade(boxed(text, reading)?))
 }
 
 /// Why a function of a text has no computation here.
@@ -2459,6 +2495,16 @@ impl<'n> Printer<'n> {
                 let table = form_table(self.prefix, *form);
                 self.wrapped(of, at, |value| format!("{table}[{value}]"))
             }
+            Computation::RegexpMade(of) => {
+                let table = regexp_table(self.prefix);
+                let printed = self.print(of, at);
+                self.sequence(vec![printed], |values| {
+                    let value = &values[0];
+                    Printed::answered(format!(
+                        "(IF {table}[{value}] = \"\" THEN Ok({value}) ELSE Fail({table}[{value}]))"
+                    ))
+                })
+            }
             Computation::TextTest {
                 automaton,
                 search,
@@ -2770,6 +2816,50 @@ mod tests {
                 "`_event.invokeid` reads the invokeid of an event, which the events of the \
                  model carry none of"
             ))
+        );
+    }
+
+    /// docs/adr/0149, D3: `regexp` of a literal is the literal, which the build
+    /// checked, and of any other text the text where the table of the build's
+    /// check names no failure of it and that failure otherwise. Turns red if a
+    /// literal is looked up in the table, or the table's failure is not the
+    /// answer's.
+    #[test]
+    fn a_regexp_made_of_a_text_answers_the_text_or_the_failure_its_table_names() {
+        let variables = BTreeMap::from([("r".to_string(), Held::Text { bound: 16 })]);
+        let (unheld, states) = (BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let reading = bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types);
+        let typed = |written: &str| {
+            let mut call = crate::forge::expr::parse_to_ast(written).expect("a call");
+            if let ExprKind::Call { args, .. } = &mut call.kind {
+                for arg in args.iter_mut() {
+                    arg.ty = InferredType::Str;
+                }
+            }
+            call
+        };
+        assert_eq!(
+            computation(&typed("regexp('a+')"), &reading),
+            Ok(Computation::Text("a+".to_string()))
+        );
+        let made = Computation::RegexpMade(Box::new(Computation::Data("r".to_string())));
+        assert_eq!(computation(&typed("regexp(r)"), &reading), Ok(made.clone()));
+        assert!(made.reaches_forms());
+        assert_eq!(made.snowcat(&reading), TEXT_TYPE);
+        let mut next = 0;
+        let printed = Printer::new("Doc", &mut next).print(
+            &made,
+            At {
+                data: "d",
+                conf: "c",
+            },
+        );
+        assert!(printed.answer);
+        assert_eq!(
+            printed.text,
+            "(IF DocRegexpMade[d.r] = \"\" THEN Ok(d.r) ELSE Fail(DocRegexpMade[d.r]))"
         );
     }
 

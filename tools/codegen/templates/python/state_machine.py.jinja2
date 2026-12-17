@@ -123,6 +123,9 @@ from sce_runtime import datamodel_read as _datamodel_read
 # `AlgorithmFailure` in place of a value, which the statement around it
 # receives as `error.execution`.
 import sce_forge_runtime.algorithm as sce_algorithm
+# docs/adr/0149, D3: `regexp(t)` makes a text a regular expression by the check a
+# decode of a field of the type runs, which the forge runtime is handed.
+import sce_runtime.iregexp as sce_iregexp
 # A record variable is a frozen dataclass, changed a field at a time by
 # replacing it.
 import dataclasses as sce_dataclasses

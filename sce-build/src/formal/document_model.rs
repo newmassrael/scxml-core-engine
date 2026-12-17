@@ -8238,7 +8238,7 @@ impl<'m> Writer<'m> {
             return String::new();
         }
         let mut refused: BTreeSet<(String, String)> = BTreeSet::new();
-        let tables = {
+        let (tables, regexps) = {
             let mut reader = text_forms::Reader::new(&self.forms);
             if let Some(product) = self.product {
                 reader = reader.within(product);
@@ -8249,13 +8249,17 @@ impl<'m> Writer<'m> {
                     refused.insert((site.text.clone(), why));
                 }
             }
-            reader.tables()
+            let regexps = reader.regexps().clone();
+            (reader.tables(), regexps)
         };
         for (text, why) in refused {
             self.refuse(TEXT_FORMS_PLACE, expression_refusal(&text, why));
         }
-        let (written, answers) = text_forms::written(&tables, &self.prefix, typed);
+        let (mut written, answers) = text_forms::written(&tables, &self.prefix, typed);
         self.texts.extend(answers);
+        // docs/adr/0149, D3: what `regexp` answers is a text it was applied to,
+        // which the machine holds as it held the text.
+        written.push_str(&text_forms::written_regexps(&regexps, &self.prefix, typed));
         written
     }
 

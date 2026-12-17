@@ -6,7 +6,7 @@
 (* an element of a list read at an index and an append to a list, each     *)
 (* answering Ok with its value, Fail with the failure every lane names     *)
 (* (overflow, divide-by-zero, out-of-range, capacity-exceeded,             *)
-(* precondition), or Beyond.                                               *)
+(* precondition, invalid-regexp, regexp-too-large), or Beyond.             *)
 (*                                                                         *)
 (* Beyond is no failure: under CutToTLC an operation whose exact result,   *)
 (* or an intermediate it would form, leaves TLC's range answers it, and is *)
@@ -77,6 +77,12 @@ OutOfRange == "out-of-range"
 CapacityExceeded == "capacity-exceeded"
 \* @type: Str;
 Precondition == "precondition"
+\* A text made a regular expression that is none, or one past the build's
+\* states (docs/adr/0149, D3): what the model of regexp(t) answers there.
+\* @type: Str;
+InvalidRegexp == "invalid-regexp"
+\* @type: Str;
+RegexpTooLarge == "regexp-too-large"
 
 \* A pass of a loop past the most its max-iter allows: what a <sce:while>
 \* that states max-iter declares of a pass beyond it, the bound loop-passes

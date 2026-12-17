@@ -2825,10 +2825,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — twenty-one names
+### §3.4.1 The forge expression vocabulary — twenty-two names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly twenty-one
+expression of a `datamodel="sce-static"` statechart) may call exactly twenty-two
 names without the document registering them:
 
 | Name | What it does |
@@ -2844,6 +2844,7 @@ names without the document registering them:
 | `nfkc(t)` | the NFKC of `t`, a `string[11B]`: eleven is the largest growth of a text under NFKC at the pin, read from its data (docs/adr/0188, D1 and D6) |
 | `is_nfkc(t)` | whether `t` is in NFKC, a `bool` |
 | `is_stabilized(t)` | whether no code point of `t` is unassigned at the pin, a noncharacter excepted, so that no later version normalises it otherwise, a `bool` (docs/adr/0188, D2) |
+| `regexp(t)` | the `string[N]` `t` made a value of `regexp[N]`, which fails `invalid-regexp` where `t` is no I-Regexp and `regexp-too-large` where its automaton has more states than `regexp_nfa_states` (docs/adr/0149, D3) |
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
 | `max(a, b)`, `min(a, b)` | the greater and the lesser of two values of the operands' one integer type, which is one of them (added 2026-11-29) |
@@ -2890,7 +2891,19 @@ store; a normal form of a text with no bound is refused as
 Interpreter refuse a call of one by name, as `expression/unsupported-construct`
 (docs/adr/0188, D5). Amended by: ADR 0188 (D1, D2, D5 and D6).
 
-The twenty-one are declared before any document. A call of one of them is the
+`regexp(t)` of a string literal is the literal, judged where it is written
+as a literal of `matches` is (`expression/invalid-regexp`,
+`expression/regexp-too-large`), and cannot fail. Of any other text it is
+checked where it is made by the check every decode of a field of the type
+runs, a call that fails: a `sce-static` statechart raises `error.execution`
+for it on every lane and in the Interpreter, an algorithm that declares
+`may-fail` hands the failure on, on Rust and in the Interpreter (the forge
+runtime of every other lane holds no check, and refuses it by name), and
+anywhere else it is refused as `expression/unsupported-construct`. Rust and
+C11 hold the text within its operand's bound, so a text with no bound is
+refused there by name.
+
+The twenty-two are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`

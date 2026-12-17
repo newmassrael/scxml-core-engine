@@ -51,6 +51,18 @@ public enum class AlgorithmError(
      * appended to a text that is no Unicode scalar value (docs/adr/0184, D3).
      */
     OutOfRange("out-of-range"),
+
+    /**
+     * A text made a regular expression (`regexp(t)`, docs/adr/0149, D3) that is no
+     * I-Regexp: RFC 9485's grammar stops in it.
+     */
+    InvalidRegexp("invalid-regexp"),
+
+    /**
+     * A text made a regular expression that is an I-Regexp whose Thompson automaton has
+     * more states than the build's `regexp_nfa_states` (docs/adr/0149, D3).
+     */
+    RegexpTooLarge("regexp-too-large"),
 }
 
 /** What a `may-fail` algorithm returns: its value, or why it has none. */

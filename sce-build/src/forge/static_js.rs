@@ -3817,6 +3817,8 @@ mod tests {
             "precondition",
             "out-of-range",
             "capacity-exceeded",
+            "invalid-regexp",
+            "regexp-too-large",
             "unrepresentable",
         ] {
             assert!(

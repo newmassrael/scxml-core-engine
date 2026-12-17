@@ -215,6 +215,21 @@ private enum Level: UInt8, CaseIterable {
     #expect(outcome { () throws(AlgorithmError) in try Checked.found(Level(rawValue: 3)) } == .failure(.outOfRange))
 }
 
+// A text is made a regular expression where the check it is handed finds it one, and
+// fails by the name of why it is none (docs/adr/0149, D3): `nil` is a regular
+// expression, `true` one past its states, `false` no I-Regexp. The check is handed the
+// text itself.
+@Test func aTextIsMadeARegexpOnlyWhereTheCheckFindsItOne() {
+    #expect(outcome { () throws(AlgorithmError) in try Checked.regexp("a+(b|c)", { _ in nil }) } == .success("a+(b|c)"))
+    #expect(outcome { () throws(AlgorithmError) in try Checked.regexp("(a", { _ in false }) } == .failure(.invalidRegexp))
+    #expect(outcome { () throws(AlgorithmError) in try Checked.regexp("abcd", { _ in true }) } == .failure(.regexpTooLarge))
+    #expect(outcome { () throws(AlgorithmError) in
+        try Checked.regexp("(a", { $0 == "(a" ? false : nil })
+    } == .failure(.invalidRegexp))
+    #expect(AlgorithmError.invalidRegexp.contractName == "invalid-regexp")
+    #expect(AlgorithmError.regexpTooLarge.contractName == "regexp-too-large")
+}
+
 // The right operand of a short-circuit that can fail is evaluated only where the left
 // one decides nothing, so its failure is the expression's only there.
 @Test func aShortCircuitEvaluatesItsRightOperandOnlyWhereTheLeftDecidesNothing() {

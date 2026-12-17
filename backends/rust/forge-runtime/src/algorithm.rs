@@ -45,6 +45,13 @@ pub enum AlgorithmError {
     /// failed (docs/adr/0205, D3), with the codec's own failure: a frame that
     /// ends early, octets a decode left unread, a value an encode refuses.
     Codec(CodecError),
+    /// A text made a regular expression (`regexp(t)`, docs/adr/0149, D3) that
+    /// is no I-Regexp: RFC 9485's grammar stops in it.
+    InvalidRegexp,
+    /// A text made a regular expression that is an I-Regexp whose Thompson
+    /// automaton has more states than the build's `regexp_nfa_states`
+    /// (docs/adr/0149, D3).
+    RegexpTooLarge,
 }
 
 impl AlgorithmError {
@@ -58,6 +65,8 @@ impl AlgorithmError {
             AlgorithmError::Precondition => "precondition",
             AlgorithmError::OutOfRange => "out-of-range",
             AlgorithmError::Codec(_) => "codec",
+            AlgorithmError::InvalidRegexp => "invalid-regexp",
+            AlgorithmError::RegexpTooLarge => "regexp-too-large",
         }
     }
 }
@@ -702,6 +711,34 @@ pub fn found<T>(value: Option<T>) -> Result<T, AlgorithmError> {
     value.ok_or(AlgorithmError::OutOfRange)
 }
 
+/// `regexp(t)` (docs/adr/0149, D3): `text`, a text of at most `N` bytes, made a
+/// value of `regexp[N]` held to `states`, the build's `regexp_nfa_states`, in
+/// the storage `S`; or why it is none. A text that is no I-Regexp fails
+/// `invalid-regexp`, and one whose Thompson automaton has more states than
+/// `states` fails `regexp-too-large`, by the check every decode of a field of
+/// the type runs (`sce_rust_regexp::check_value`), so a value is made exactly
+/// where a delivery of the same text is read. The check reads no Unicode data.
+///
+/// The build proves the text at most `N` bytes, its operand's bound; a longer
+/// one breaks that proof and fails `capacity-exceeded`, as the store of a text
+/// past its place's bound does, and is never cut.
+#[cfg(feature = "regexp")]
+pub fn regexp<const N: usize, S: ListStorage>(
+    text: &str,
+    states: usize,
+) -> Result<sce_portable_bytes::SceString<N, S>, AlgorithmError> {
+    if text.len() > N {
+        return Err(AlgorithmError::CapacityExceeded);
+    }
+    match sce_rust_regexp::check_value::<N>(text, states) {
+        Ok(_) => sce_portable_bytes::SceString::from_text(text)
+            .map_err(|_| AlgorithmError::CapacityExceeded),
+        Err(sce_rust_regexp::Error::Invalid { .. }) => Err(AlgorithmError::InvalidRegexp),
+        Err(sce_rust_regexp::Error::TooLarge { .. }) => Err(AlgorithmError::RegexpTooLarge),
+        Err(sce_rust_regexp::Error::Storage(_)) => Err(AlgorithmError::CapacityExceeded),
+    }
+}
+
 /// Whether a list a statechart filled by appends holds the lower count of the
 /// field a `<send>` writes it into (docs/adr/0086, section 15.6): `held` its
 /// elements, `least` the field's count. A variable states no lower count, so
@@ -1229,6 +1266,36 @@ mod tests {
                 CodecError::CapacityExceeded
             )),
             Err(AlgorithmError::Codec(CodecError::CapacityExceeded))
+        );
+    }
+    // docs/adr/0149, D3: a text is made a regular expression where it is one within the bound
+    // of states, and fails by the name of why it is none; a text past the bound its operand
+    // was proven to is refused as a store past a bound is, never cut.
+    #[cfg(feature = "regexp")]
+    #[test]
+    fn a_text_is_made_a_regexp_only_where_it_is_one() {
+        use sce_portable_bytes::Inline;
+        let made = regexp::<16, Inline>("a+(b|c)", 1024).expect("an I-Regexp of six states");
+        assert_eq!(made.as_str(), "a+(b|c)");
+        assert_eq!(
+            regexp::<16, Inline>("(a", 1024).map(|_| ()),
+            Err(AlgorithmError::InvalidRegexp)
+        );
+        assert_eq!(
+            regexp::<16, Inline>("(a{9}){9}", 16).map(|_| ()),
+            Err(AlgorithmError::RegexpTooLarge)
+        );
+        assert_eq!(
+            regexp::<2, Inline>("abc", 1024).map(|_| ()),
+            Err(AlgorithmError::CapacityExceeded)
+        );
+        assert_eq!(
+            AlgorithmError::InvalidRegexp.contract_name(),
+            "invalid-regexp"
+        );
+        assert_eq!(
+            AlgorithmError::RegexpTooLarge.contract_name(),
+            "regexp-too-large"
         );
     }
 }

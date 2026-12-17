@@ -4475,7 +4475,7 @@ enum Commands {
     /// `install` once in the script engine, then call
     /// `$SceStatic.algorithms.<symbol>(...)`. A failure throws an Error whose
     /// `sceFailure` names it (overflow, divide-by-zero, precondition, out-of-range,
-    /// capacity-exceeded — or unrepresentable, for an integer the Interpreter's data
+    /// capacity-exceeded, invalid-regexp, regexp-too-large — or unrepresentable, for an integer the Interpreter's data
     /// model cannot hold). An integer beyond the 2^53 a Number holds exactly is a
     /// BigInt, as an argument and as an answer.
     ///

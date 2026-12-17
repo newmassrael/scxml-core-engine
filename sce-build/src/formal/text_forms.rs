@@ -345,6 +345,8 @@ pub struct Reader<'g> {
     /// is written from itself.
     reading: Vec<String>,
     tables: BTreeMap<NormalForm, Texts>,
+    /// The texts `regexp` is applied to (docs/adr/0149, D3).
+    regexps: Texts,
 }
 
 impl<'g> Reader<'g> {
@@ -355,6 +357,7 @@ impl<'g> Reader<'g> {
             known: BTreeMap::new(),
             reading: Vec::new(),
             tables: BTreeMap::new(),
+            regexps: Texts::new(),
         }
     }
 
@@ -395,6 +398,12 @@ impl<'g> Reader<'g> {
         self.tables
     }
 
+    /// The texts `regexp` is applied to (docs/adr/0149, D3), which the table of
+    /// the build's check of it answers of ([`written_regexps`]).
+    pub fn regexps(&self) -> &Texts {
+        &self.regexps
+    }
+
     /// Takes each text each form `value` applies, read in `scope`, is applied
     /// to, and each one a form a call of an algorithm in it applies is; or
     /// why one is not known.
@@ -407,6 +416,13 @@ impl<'g> Reader<'g> {
                 let table = self.tables.entry(*form).or_default();
                 table.extend(texts);
                 held(table).map_err(|why| format!("`{}` of {why}", form.name()))?;
+            }
+            Computation::RegexpMade(of) => {
+                let texts = self
+                    .texts(of, scope)
+                    .map_err(|why| format!("`regexp` of {why}"))?;
+                self.regexps.extend(texts);
+                held(&self.regexps).map_err(|why| format!("`regexp` of {why}"))?;
             }
             Computation::Call { operator, args, .. } => {
                 let gathered = self.gathered;
@@ -478,6 +494,13 @@ impl<'g> Reader<'g> {
                     Formed::Truth(_) => Err(format!("`{}`, which answers no text", form.name())),
                 })
                 .collect(),
+            // A text that is no regular expression fails where it is made, and
+            // is never applied to.
+            Computation::RegexpMade(of) => Ok(self
+                .texts(of, scope)?
+                .into_iter()
+                .filter(|text| regexp_refused(text).is_none())
+                .collect()),
             _ => self.read(value, scope),
         }
     }
@@ -849,6 +872,61 @@ pub fn written(tables: &BTreeMap<NormalForm, Texts>, prefix: &str, typed: bool) 
     (text, answers)
 }
 
+/// The failure `regexp(t)` answers of `text` (docs/adr/0149, D3), by the check
+/// every lane's decode of a field of the type runs, held to the build's
+/// `regexp_nfa_states`: `invalid-regexp` where RFC 9485's grammar stops in it,
+/// `regexp-too-large` where its automaton has more states, and none where it is
+/// a regular expression. Its bytes are within the bound the build proved of the
+/// text, so no store of them is checked here.
+pub fn regexp_refused(text: &str) -> Option<&'static str> {
+    let states = crate::forge::regexp_literal::nfa_state_bound() as usize;
+    // A frame for each byte: as many as the text has is always enough.
+    let mut frames = vec![sce_rust_regexp::Frame::VACANT; text.len()];
+    match sce_rust_regexp::check(text, states, &mut frames) {
+        Ok(_) => None,
+        Err(sce_rust_regexp::Error::TooLarge { .. }) => Some("regexp-too-large"),
+        Err(_) => Some("invalid-regexp"),
+    }
+}
+
+/// The definition of the table of the build's check of `regexp(t)` over the
+/// texts `regexps` (docs/adr/0149, D3), in a module whose definitions are named
+/// `prefix` and carry their types where `typed`: the function from each text it
+/// is applied to, and the empty text, to the failure it answers of it, the empty
+/// name where it answers none ([`regexp_refused`]). Nothing where `regexp` is
+/// applied to no text.
+pub fn written_regexps(regexps: &Texts, prefix: &str, typed: bool) -> String {
+    if regexps.is_empty() {
+        return String::new();
+    }
+    let arg = format!("{prefix}RegexpMadeArg");
+    let mut domain = regexps.clone();
+    domain.insert(String::new());
+    let mut points = Vec::with_capacity(domain.len());
+    let mut arms = Vec::with_capacity(domain.len());
+    for of in &domain {
+        let point = static_terms::code_points(of);
+        let failure = regexp_refused(of).unwrap_or("");
+        arms.push(format!("{arg} = {point} -> \"{failure}\""));
+        points.push(point);
+    }
+    let mut text = String::from(
+        "\\* What `regexp` fails of each text the document makes a regular expression\n\
+         \\* of, the empty name where it fails nothing, computed by the build by the\n\
+         \\* check every lane's decode of the type runs (docs/adr/0149, D3).\n",
+    );
+    if typed {
+        text.push_str(&format!("\\* @type: {} -> Str;\n", static_terms::TEXT_TYPE));
+    }
+    text.push_str(&format!(
+        "{} ==\n    [{arg} \\in {{{}}} |->\n        CASE {}]\n\n",
+        static_terms::regexp_table(prefix),
+        points.join(", "),
+        arms.join("\n          [] ")
+    ));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::document_model::Held;
@@ -885,6 +963,48 @@ mod tests {
         party: None,
         trigger: None,
     };
+
+    /// docs/adr/0149, D3: `regexp` is applied to each text a place holds, and
+    /// its table answers each with the failure the build's check finds of it,
+    /// the empty name where it finds none; a text that fails is no value a
+    /// form after it is applied to. Turns red if a text is left out of the
+    /// table, a failure is named otherwise, or a text that fails is kept.
+    #[test]
+    fn the_table_of_regexp_answers_each_text_with_the_failure_the_check_finds() {
+        let gathered = Gathered {
+            writes: vec![
+                written_at(&["r"], text("a+"), None),
+                written_at(&["r"], text("(a"), Some("go")),
+            ],
+            ..Gathered::default()
+        };
+        let mut reader = Reader::new(&gathered);
+        let made = Computation::RegexpMade(Box::new(data("r")));
+        reader.applied(&made, &DOCUMENT).expect("the texts of `r`");
+        reader
+            .applied(&formed(NormalForm::Nfkc, made.clone()), &DOCUMENT)
+            .expect("the texts `regexp` answers of `r`");
+        assert_eq!(reader.regexps(), &texts(&["(a", "a+"]));
+        let regexps = reader.regexps().clone();
+        assert_eq!(
+            reader.tables().get(&NormalForm::Nfkc),
+            Some(&texts(&["a+"]))
+        );
+        let module = written_regexps(&regexps, "Doc", true);
+        for expected in [
+            "\\* @type: Seq(Int) -> Str;\nDocRegexpMade ==\n    [DocRegexpMadeArg \\in \
+             {<<>>, <<40, 97>>, <<97, 43>>} |->",
+            "DocRegexpMadeArg = <<>> -> \"\"",
+            "DocRegexpMadeArg = <<40, 97>> -> \"invalid-regexp\"",
+            "DocRegexpMadeArg = <<97, 43>> -> \"\"",
+        ] {
+            assert!(module.contains(expected), "no `{expected}` in {module}");
+        }
+        assert_eq!(written_regexps(&Texts::new(), "Doc", true), "");
+        let past = "a".repeat(crate::forge::regexp_literal::nfa_state_bound() as usize);
+        assert_eq!(regexp_refused(&past), Some("regexp-too-large"));
+        assert_eq!(regexp_refused("a+(b|c)"), None);
+    }
 
     /// A place holds each text each write of it computes: a literal, either
     /// side of a choice, a field of a record written whole, and a join held

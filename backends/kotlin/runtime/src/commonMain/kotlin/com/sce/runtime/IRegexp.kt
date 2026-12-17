@@ -58,6 +58,25 @@ object IRegexp {
         return null
     }
 
+    /**
+     * `regexp(t)` (docs/adr/0149, D3): [text] made a value of `regexp[N]` held to [states], the
+     * build's `regexp_nfa_states`, or why it is none, by the check a decode of a field of the type
+     * runs, so a value is made exactly where a delivery of the same text is read: a text that is no
+     * I-Regexp fails `invalid-regexp`, and one past [states] fails `regexp-too-large`.
+     */
+    fun made(
+        text: String,
+        states: Int,
+    ): com.sce.forge.runtime.AlgorithmResult<String> {
+        val refused = why(check(text), states)
+        return when {
+            refused == null -> com.sce.forge.runtime.AlgorithmResult.Ok(text)
+            refused.second ->
+                com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.RegexpTooLarge)
+            else -> com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.InvalidRegexp)
+        }
+    }
+
     /** The grammar stops at the code point [at]. */
     private class Stop(val at: Int) : RuntimeException()
 

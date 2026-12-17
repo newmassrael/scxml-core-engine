@@ -911,6 +911,11 @@ fn refuse_unevaluated_at_build(node: &TypedExpr) -> Result<(), Refusal> {
             if text_test(callee).is_some() || normal_form_of(callee).is_some() {
                 return refuse("a test or a normal form of a text".to_string());
             }
+            if is_regexp_made(callee)
+                || matches!(&callee.kind, ExprKind::Raw(path) if path.starts_with(RUST_REGEXP_MADE))
+            {
+                return refuse("a regular expression made of a text at run time".to_string());
+            }
             if *into_destination {
                 return refuse(
                     "a call of an algorithm that writes the list, the text or the byte string \
@@ -1284,6 +1289,9 @@ fn resolve_then_rename(
     if matches!(target, ExprTarget::Rust) {
         bound_rust_normal_forms(ast, ctx, source)?;
     }
+    // docs/adr/0149, D3: each `regexp(t)` spelled as the lane makes a regular
+    // expression, while each place is still the name the author wrote.
+    lower_regexp_makes(ast, ctx, target, source)?;
     if !lowerings.is_empty() {
         lower_stateful_import_calls(ast, lowerings);
     }
@@ -5274,6 +5282,9 @@ fn reject_call_argument_mismatches(
             judge_regexp_literal(test, &args[1], source)?;
         } else if let Some(form) = normal_form_of(callee) {
             judge_arguments(form.name(), &NORMAL_FORM_PARAMS, callee, args, source)?;
+        } else if is_regexp_made(callee) {
+            judge_arguments(REGEXP_MADE, &REGEXP_MADE_PARAMS, callee, args, source)?;
+            judge_regexp_made(callee, &args[0], ctx, source)?;
         }
     }
     for child in expr_children(expr) {
@@ -5306,6 +5317,62 @@ fn normal_form_of(callee: &TypedExpr) -> Option<NormalForm> {
         ExprKind::Ident(name) => NormalForm::named(name),
         _ => None,
     }
+}
+
+/// The name the vocabulary makes a regular expression of a text by (docs/adr/0149, D3):
+/// `regexp(t)`, the vocabulary's whatever the document declares, as `matches` is.
+pub(crate) const REGEXP_MADE: &str = "regexp";
+
+/// The parameter of `regexp(t)` (docs/adr/0149, D3): the text.
+const REGEXP_MADE_PARAMS: [InferredType; 1] = [InferredType::Str];
+
+/// The forge runtime's function a Rust unit makes a regular expression of a text by
+/// ([`lower_regexp_makes`]), which no constant evaluates.
+const RUST_REGEXP_MADE: &str = "::sce_forge_runtime::algorithm::regexp";
+
+/// Whether `callee` names `regexp` (docs/adr/0149, D3).
+pub(crate) fn is_regexp_made(callee: &TypedExpr) -> bool {
+    matches!(&callee.kind, ExprKind::Ident(name) if name == REGEXP_MADE)
+}
+
+/// Whether the one argument of a call of `regexp` is a string literal, which the build
+/// checks where it is written and which cannot fail (docs/adr/0149, D3).
+fn regexp_made_of_a_literal(args: &[TypedExpr]) -> bool {
+    matches!(args, [text] if matches!(text.kind, ExprKind::StringLit { .. }))
+}
+
+/// `regexp(t)` judged where it is written (docs/adr/0149, D3): a literal is refused as a
+/// literal of `matches` is, where RFC 9485's grammar stops (`expression/invalid-regexp`) and
+/// where its automaton passes `regexp_nfa_states` (`expression/regexp-too-large`); any other
+/// text is checked where it is made, which can fail, so it is refused where no failure is
+/// received.
+fn judge_regexp_made(
+    callee: &TypedExpr,
+    text: &TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    if let ExprKind::StringLit { value } = &text.kind {
+        return regexp_literal::compiled(value)
+            .map(drop)
+            .map_err(|refused| regexp_refusal(value, refused, text, source));
+    }
+    if ctx.receives_failures {
+        return Ok(());
+    }
+    Err(ExprError::UnsupportedConstruct {
+        construct: "`regexp(t)` of a text that is no literal, which fails where the text is no \
+                    regular expression within the build's states (docs/adr/0149, D3), where its \
+                    failure cannot be received (a statechart, or an algorithm that declares \
+                    may-fail, receives one)"
+            .to_string(),
+        observed: callee
+            .span
+            .clone()
+            .and_then(|span| source.get(span))
+            .map(str::to_string),
+    }
+    .at(callee.span.clone()))
 }
 
 /// The regular expression of a call of `test`, read and counted as the build compiles it
@@ -10098,6 +10165,14 @@ pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                     *call_params = BYTES_EQ_PARAMS.to_vec();
                     InferredType::Bool
                 }
+                // `regexp(t)` answers the text `t` made a regular expression
+                // (docs/adr/0149, D3), held as a text: a literal the build checks,
+                // or a text checked where it is made, which can fail.
+                None if is_regexp_made(callee) => {
+                    *call_params = REGEXP_MADE_PARAMS.to_vec();
+                    *call_fails = !regexp_made_of_a_literal(args);
+                    InferredType::Str
+                }
                 // `matches(t, r)` and `search(t, r)` answer whether a text is in a
                 // regular language, whole or in part (docs/adr/0149, D1). Their
                 // parameters are recorded so the argument check judges them as it
@@ -11659,7 +11734,7 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
 /// and saturating operations (docs/adr/0063) and `max` and `min` are the
 /// vocabulary too, but are never calls past the parser ([`total_operation`]).
-const EXPR_BUILTINS: [&str; 11] = [
+const EXPR_BUILTINS: [&str; 12] = [
     "len",
     "eq",
     "round",
@@ -11671,10 +11746,11 @@ const EXPR_BUILTINS: [&str; 11] = [
     "nfkc",
     "is_nfkc",
     "is_stabilized",
+    REGEXP_MADE,
 ];
 
 /// Every name the forge expression vocabulary provides without the document
-/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the eleven builtins, the
+/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the twelve builtins, the
 /// eight wrapping and saturating operations, and `max` and `min`. A call of
 /// one of them is the vocabulary's, whatever the document declares, so a
 /// callable the document declares under one of these names could never be
@@ -12504,6 +12580,139 @@ fn bound_rust_normal_forms(
             .at(why.span.clone()))
         }
     }
+}
+
+/// Each `regexp(t)` of `expr` spelled as `target` makes a regular expression (docs/adr/0149,
+/// D3), read against `ctx` while each place is still the name the author wrote; `source` is
+/// the text the tree was parsed from. Of a literal, the literal, which the build checked
+/// ([`judge_regexp_made`]). Of any other text, a call of the lane's maker, which fails
+/// `invalid-regexp` or `regexp-too-large` where the text is none by the check every decode of
+/// a field of the type runs, held to the build's `regexp_nfa_states`, and which a statement
+/// receives as it receives any call that fails. Rust writes the value into a `SceString` of
+/// its operand's bound and C reads it with a frame for each byte of that bound, so a text of
+/// no bound is refused there by name. An algorithm's body makes one on Rust and in the
+/// Interpreter alone: the forge runtime of every other lane holds no check, which the lane's
+/// statechart runtime holds.
+fn lower_regexp_makes(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    target: ExprTarget,
+    source: &str,
+) -> Result<(), Refusal> {
+    for child in expr_children_mut(expr) {
+        lower_regexp_makes(child, ctx, target, source)?;
+    }
+    let ExprKind::Call {
+        callee,
+        args,
+        params,
+        fails,
+        ..
+    } = &mut expr.kind
+    else {
+        return Ok(());
+    };
+    if !is_regexp_made(callee) || args.len() != 1 {
+        return Ok(());
+    }
+    if regexp_made_of_a_literal(args) {
+        if let Some(literal) = args.pop() {
+            *expr = literal;
+        }
+        return Ok(());
+    }
+    let lane = match target.language() {
+        Some(language) => language.canonical_name().to_string(),
+        None => "Interpreter".to_string(),
+    };
+    if !ctx.proves_operations && !matches!(target, ExprTarget::Rust | ExprTarget::Js) {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "`regexp(t)` of a text that is no literal in an algorithm on the {lane} lane: \
+                 the lanes that make one in an algorithm are rust and the Interpreter, and a \
+                 statechart makes one on every lane (docs/adr/0149, D3)"
+            ),
+            observed: Some(REGEXP_MADE.to_string()),
+        }
+        .at(callee.span.clone()));
+    }
+    let bound = match target {
+        ExprTarget::Rust | ExprTarget::C => {
+            match crate::forge::text_bound::text_bound(&args[0], ctx) {
+                crate::forge::text_bound::TextBound::Bounded(bytes) => bytes,
+                crate::forge::text_bound::TextBound::Unbounded(why) => {
+                    return Err(ExprError::UnsupportedConstruct {
+                        construct: format!(
+                            "`regexp(t)` of a text with no bound on the {lane} lane: the regular \
+                             expression is read and held within its operand's bound \
+                             (docs/adr/0149, D3), and {}",
+                            why.describe(source)
+                        ),
+                        observed: Some(why.subexpression(source).to_string()),
+                    }
+                    .at(why.span.clone()));
+                }
+            }
+        }
+        _ => 0,
+    };
+    let states = regexp_literal::nfa_state_bound();
+    let (maker, more) = match target {
+        ExprTarget::Rust => {
+            wrap_in_call(&mut args[0], "&", InferredType::Str);
+            wrap_in_call(&mut args[0], "::core::ops::Deref::deref", InferredType::Str);
+            (
+                format!(
+                    "{RUST_REGEXP_MADE}::<{bound}, {}>",
+                    crate::forge::composed_lowering::RUST_STORAGE
+                ),
+                vec![states.to_string()],
+            )
+        }
+        ExprTarget::Kotlin => (
+            "com.sce.runtime.IRegexp.made".to_string(),
+            vec![states.to_string()],
+        ),
+        ExprTarget::Cpp => (
+            "::SCE::Common::IRegexp::made".to_string(),
+            vec![format!("{states}u")],
+        ),
+        ExprTarget::C => {
+            let frames = bound.max(1);
+            (
+                "sce_iregexp_made".to_string(),
+                vec![
+                    format!("{states}u"),
+                    format!("(sce_iregexp_frame_t[{frames}]){{{{0u, 0u, false}}}}"),
+                    format!("{frames}u"),
+                ],
+            )
+        }
+        ExprTarget::Go => ("sce.MadeRegexp".to_string(), vec![states.to_string()]),
+        // The forge runtime is handed the statechart runtime's check, which it does not
+        // depend on.
+        ExprTarget::Swift => (
+            "Checked.regexp".to_string(),
+            vec![format!(
+                "{{ IRegexp.why(IRegexp.check($0), states: {states})?.pastStates }}"
+            )],
+        ),
+        ExprTarget::Python => (
+            "sce_algorithm.regexp".to_string(),
+            vec![format!(
+                "lambda sce_text: sce_iregexp.regexp_why(sce_text, {states})"
+            )],
+        ),
+        ExprTarget::Js => ("$SceStatic.regexp".to_string(), vec![states.to_string()]),
+    };
+    args.extend(
+        more.into_iter()
+            .map(|raw| TypedExpr::new(ExprKind::Raw(raw))),
+    );
+    *callee = Box::new(TypedExpr::new(ExprKind::Raw(maker)));
+    params.clear();
+    *fails = true;
+    Ok(())
 }
 
 /// Whether the text `expr` joins texts at its own level: it is a join, or a
@@ -21029,6 +21238,187 @@ mod tests {
                     "{target:?} refuses {written} by name: {refused}"
                 );
             }
+        }
+    }
+
+    /// A statechart's context, which receives failures and proves its operations,
+    /// with `name`, a text of 32 bytes, and `loose`, a text nothing bounds.
+    fn regexp_made_ctx() -> TypeCtx<'static> {
+        let mut ctx = normal_form_ctx();
+        ctx.receives_failures = true;
+        ctx.proves_operations = true;
+        ctx
+    }
+
+    // docs/adr/0149, D3: a statechart makes a regular expression of a text on every lane by the
+    // check that lane's decode of a field of the type runs, held to the build's states, as a call
+    // that fails. Turns red where a lane's maker, its take of the failure or the states it is
+    // handed is spelled otherwise.
+    #[test]
+    fn a_regexp_is_made_on_every_lane_by_its_runtimes_check() {
+        let ctx = regexp_made_ctx();
+        for (target, made) in [
+            (
+                ExprTarget::Rust,
+                "::sce_forge_runtime::algorithm::regexp::<32, SceStorage>(\
+                 ::core::ops::Deref::deref(&",
+            ),
+            (
+                ExprTarget::Kotlin,
+                "com.sce.forge.runtime.SceChecked.take(com.sce.runtime.IRegexp.made(",
+            ),
+            (
+                ExprTarget::Cpp,
+                "SCE::Forge::Checked::take(sce_failure_, ::SCE::Common::IRegexp::made(",
+            ),
+            (
+                ExprTarget::C,
+                "sce_iregexp_made_take(&sce_failure_, sce_iregexp_made(",
+            ),
+            (
+                ExprTarget::Go,
+                "scealgorithm.Take[string](&sceFailure)(sce.MadeRegexp(",
+            ),
+            (ExprTarget::Swift, "try Checked.regexp("),
+            (ExprTarget::Python, "sce_algorithm.regexp("),
+            (ExprTarget::Js, "$SceStatic.regexp("),
+        ] {
+            let lowered = tp_with("regexp(name)", target, &ctx);
+            assert!(lowered.contains(made), "{target:?}: {lowered}");
+            assert!(
+                lowered.contains(&regexp_literal::nfa_state_bound().to_string()),
+                "{target:?} hands the build's states: {lowered}"
+            );
+        }
+        let c = tp_with("regexp(name)", ExprTarget::C, &ctx);
+        assert!(
+            c.contains("(sce_iregexp_frame_t[32]){{0u, 0u, false}}, 32u)"),
+            "C reads the text with a frame for each byte of its bound: {c}"
+        );
+        assert!(
+            tp_with("regexp(name)", ExprTarget::Swift, &ctx)
+                .contains("{ IRegexp.why(IRegexp.check($0), states: 1024)?.pastStates }"),
+            "Swift hands the forge runtime the statechart runtime's check"
+        );
+        assert!(
+            tp_with("regexp(name)", ExprTarget::Python, &ctx)
+                .contains("lambda sce_text: sce_iregexp.regexp_why(sce_text, 1024)"),
+            "Python hands the forge runtime the statechart runtime's check"
+        );
+    }
+
+    // ... while a literal is the literal on every lane: the build checked it where it is
+    // written, so it calls no maker and cannot fail. Turns red where the literal is handed to a
+    // maker.
+    #[test]
+    fn a_regexp_of_a_literal_is_the_literal_on_every_lane() {
+        let ctx = regexp_made_ctx();
+        for target in ExprTarget::ALL.into_iter().chain([ExprTarget::Js]) {
+            let lowered = tp_with("regexp('a+(b|c)')", target, &ctx);
+            assert!(
+                lowered.contains("a+(b|c)")
+                    && !lowered.contains("regexp")
+                    && !lowered.contains("Regexp"),
+                "{target:?}: {lowered}"
+            );
+        }
+    }
+
+    // ... and a literal that is no regular expression is refused where it is written, as a
+    // literal of `matches` is, on every lane. Turns red where the literal is judged by no check.
+    #[test]
+    fn a_literal_that_is_no_regexp_is_refused_where_it_is_written() {
+        let ctx = regexp_made_ctx();
+        for target in ExprTarget::ALL.into_iter().chain([ExprTarget::Js]) {
+            let refused = transpile_typed(
+                "regexp('(a')",
+                target,
+                &ctx,
+                &empty_renames(),
+                InferredType::Unknown,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("the regular expression `(a` is not an I-Regexp"),
+                "{target:?}: {refused}"
+            );
+        }
+    }
+
+    // ... and a text that is no literal is refused where no failure is received, on Rust and C
+    // where it has no bound, and in an algorithm on a lane whose forge runtime holds no check.
+    // Turns red where any of the three is let through.
+    #[test]
+    fn a_regexp_is_made_only_where_its_failure_is_received_and_its_text_held() {
+        let refused = transpile_typed(
+            "regexp(name)",
+            ExprTarget::Rust,
+            &normal_form_ctx(),
+            &empty_renames(),
+            InferredType::Unknown,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("where its failure cannot be received"),
+            "{refused}"
+        );
+        for target in [ExprTarget::Rust, ExprTarget::C] {
+            let refused = transpile_typed(
+                "regexp(loose)",
+                target,
+                &regexp_made_ctx(),
+                &empty_renames(),
+                InferredType::Unknown,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("`regexp(t)` of a text with no bound")
+                    && refused.contains("`loose`"),
+                "{target:?}: {refused}"
+            );
+        }
+        let mut algorithm = normal_form_ctx();
+        algorithm.receives_failures = true;
+        for target in [
+            ExprTarget::Kotlin,
+            ExprTarget::Cpp,
+            ExprTarget::C,
+            ExprTarget::Go,
+            ExprTarget::Swift,
+            ExprTarget::Python,
+        ] {
+            let refused = transpile_typed(
+                "regexp(name)",
+                target,
+                &algorithm,
+                &empty_renames(),
+                InferredType::Unknown,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("in an algorithm on the")
+                    && refused.contains(
+                        "the lanes that make one in an algorithm are rust and the Interpreter"
+                    ),
+                "{target:?}: {refused}"
+            );
+        }
+        for target in [ExprTarget::Rust, ExprTarget::Js] {
+            assert!(
+                transpile_typed(
+                    "regexp(name)",
+                    target,
+                    &algorithm,
+                    &empty_renames(),
+                    InferredType::Unknown
+                )
+                .is_ok(),
+                "{target:?} makes one in a may-fail algorithm"
+            );
         }
     }
 

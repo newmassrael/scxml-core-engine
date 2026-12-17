@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "sce/forge/algorithm.h"
+
 namespace SCE::Common {
 
 /**
@@ -54,6 +56,25 @@ public:
                    std::to_string(states) + " its type holds";
         }
         return {};
+    }
+
+    /**
+     * @brief `regexp(t)` (docs/adr/0149, D3): `text` made a value of `regexp[N]` held to `states`,
+     * the build's `regexp_nfa_states`, or why it is none
+     *
+     * By the check a decode of a field of the type runs, so a value is made exactly where a
+     * delivery of the same text is read: a text that is no I-Regexp fails `invalid-regexp`, and
+     * one past `states` fails `regexp-too-large`. The build proves the text within the bound N.
+     */
+    static SCE::Forge::AlgorithmResult<std::string> made(std::string_view text, uint64_t states) {
+        const Verdict verdict = check(text);
+        if (!verdict.valid) {
+            return SCE::Forge::AlgorithmResult<std::string>::failure(SCE::Forge::AlgorithmError::InvalidRegexp);
+        }
+        if (verdict.states > states) {
+            return SCE::Forge::AlgorithmResult<std::string>::failure(SCE::Forge::AlgorithmError::RegexpTooLarge);
+        }
+        return SCE::Forge::AlgorithmResult<std::string>::success(std::string(text));
     }
 
     /** @brief `text` read by RFC 9485's grammar (section 3), and its automaton's states counted */

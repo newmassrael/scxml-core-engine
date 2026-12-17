@@ -8001,6 +8001,26 @@ set_tests_properties(c11_unit_payload_refusal PROPERTIES
     LABELS "unit;c11"
 )
 
+# ─── Regexp made unit test ──────────────────────────────────────────
+#
+# `regexp(t)` (docs/adr/0149, D3): a text made a regular expression where it is one
+# within the bound of states, and the failure named as every lane names it where it
+# is none. Header-only code; the failure is the forge runtime's, so its headers too.
+add_executable(sce_c_iregexp_made_unit_test unit/iregexp_made_test.c)
+target_link_libraries(sce_c_iregexp_made_unit_test PRIVATE sce_c_runtime sce_c_text)
+target_include_directories(sce_c_iregexp_made_unit_test PRIVATE
+    "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include")
+set_target_properties(sce_c_iregexp_made_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_iregexp_made COMMAND sce_c_iregexp_made_unit_test)
+set_tests_properties(c11_unit_iregexp_made PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ─── Payload composed unit test ─────────────────────────────────────
 #
 # A value of any bounded type at its path (docs/adr/0086): the list cursor and the

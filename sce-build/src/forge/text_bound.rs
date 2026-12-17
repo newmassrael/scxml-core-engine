@@ -227,6 +227,8 @@ fn text_of_a_string(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
         // (docs/adr/0188, D6).
         ExprKind::Call { callee, args, .. } => match (normal_form_growth(callee), args.first()) {
             (Some(growth), Some(text)) => text_bound(text, ctx).times(growth),
+            // A regular expression made of a text is that text (docs/adr/0149, D3).
+            (None, Some(text)) if expr::is_regexp_made(callee) => text_bound(text, ctx),
             _ => call_bound(node, callee, ctx),
         },
         _ => TextBound::Unbounded(Unbounded::at(

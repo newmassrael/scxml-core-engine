@@ -6,6 +6,8 @@ package sce
 import (
 	"fmt"
 	"strings"
+
+	scealgorithm "github.com/newmassrael/sce-forge-runtime/algorithm"
 )
 
 // A regular expression supplied at run time, checked where it enters
@@ -353,6 +355,22 @@ func IRegexpStates(text string) (states uint64, stop int) {
 		reader.stop(reader.at)
 	}
 	return iregexpAdd(group.close(), 1), -1
+}
+
+// MadeRegexp is regexp(t) (docs/adr/0149, D3): text made a value of regexp[N]
+// held to states, the build's regexp_nfa_states, or why it is none, by the
+// check a decode of a field of the type runs, so a value is made exactly where a
+// delivery of the same text is read. A text that is no I-Regexp fails
+// invalid-regexp, and one past states fails regexp-too-large; a statement takes
+// the failure as it takes a may-fail call's (scealgorithm.Take).
+func MadeRegexp(text string, states int) (string, error) {
+	if _, code, _ := regexpRefusal(text, states); code != 0 {
+		if code == RefusalRegexpTooLarge {
+			return "", scealgorithm.RegexpTooLarge
+		}
+		return "", scealgorithm.InvalidRegexp
+	}
+	return text, nil
 }
 
 // regexpRefusal is why value is no regular expression whose automaton has at

@@ -58,7 +58,8 @@
 
      A failure names itself. The thrown Error carries sceFailure, one of the
      names a generated backend reports (SCE_FORGE.md 3.4.1): overflow,
-     divide-by-zero, precondition, out-of-range, capacity-exceeded. A caller that
+     divide-by-zero, precondition, out-of-range, capacity-exceeded,
+     invalid-regexp, regexp-too-large. A caller that
      compares this engine with a backend reads that name, not the message. The one
      name no backend has is unrepresentable: the integer is defined, and the
      Interpreter's data model cannot hold it, or an operand is a Number that is
@@ -1902,6 +1903,20 @@
       }
       return stem + '.scxml';
     },
+    /* regexp(t) (docs/adr/0149, D3): the text made a regular expression held to
+       states, the build's regexp_nfa_states, by the check a decode of a field of
+       the type runs, or the failure that says why it is none. */
+    regexp: function (value, states) {
+      var refused = regexpRefusal(value, '', states);
+      if (refused !== null && refused.code === 'regexpTooLarge') {
+        fail('the text ' + refused.reason, 'regexp-too-large');
+      }
+      if (refused !== null) {
+        fail('the text ' + refused.reason, 'invalid-regexp');
+      }
+      return value;
+    },
+
     at: function (collection, index) {
       if (!Number.isSafeInteger(index) || index < 0 || index >= collection.length) {
         fail('the index ' + String(index) + ' is outside the collection', 'out-of-range');
