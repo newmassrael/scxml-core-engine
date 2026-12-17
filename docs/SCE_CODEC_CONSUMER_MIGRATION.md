@@ -8249,3 +8249,16 @@ Landing: the commit that adds this section. A machine generated without `--exter
 - **A library caller of `generator::generate_cpp_for_engine`** passes the units as its last argument,
   `&forge::extern_unit::ExternUnits::default()` for none; `emit_model_artifacts` reads them from the
   `externs` and `include_dirs` of its `ForgeCompileOptions`.
+## A record's read may hand back the bytes it read (ADR 0130, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No generated tree moves, and nothing a consumer compiles today changes.
+
+- **`Record::read_spanned()` and `Record::read_spanned_with(hook)`** read a record of a batch as `read` and
+  `read_with` do, and answer `Result<(View, &'f [u8]), CodecError>`: the view and the bytes the record occupies,
+  borrowed from the batch, or the record's refusal and neither. Call them on the handle a `{Codec}Record` arm holds,
+  as `read` is called. Code that kept a cursor of its own beside the reader to find a record's bytes, or that read
+  such a record in the loop's frame to reach `consumed()`, reads it spanned inside the kind's own code instead.
+- **A refused record is `Err`**, the same refusal `verdict()` then answers; a spanned read hands no view of it.
+  `read` and `read_with` still hand back the view a refused read made, as before.
+- **A record whose value is past a capacity is `Ok`**, with its bytes: it is read whole, and the capacity is the
+  sequence's `verdict()` as before.

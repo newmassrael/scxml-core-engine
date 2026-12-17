@@ -12,7 +12,9 @@
 //! stack under the consumer's call holds the view of the one kind it reads. A
 //! record handed out and not read is skipped by the next head, as the kind it
 //! was handed out as and no other: the stack under the skip holds that kind's
-//! view, never the view of every kind.
+//! view, never the view of every kind. A spanned read
+//! ([`Record::read_spanned`]) hands back, beside the view, the bytes the
+//! record occupies, or the record's refusal and nothing of it.
 //!
 //! [`ChainHook`] is shown each entry of a `<sce:tlv-chain>` right after it is
 //! read, in the one read of the frame, as the read decoded it and as the bytes
@@ -471,18 +473,18 @@ pub struct Record<'r, 'f, W> {
     kind: PhantomData<fn() -> W>,
 }
 
-impl<'f, W: RecordRead> Record<'_, 'f, W> {
+impl<'r, 'f, W: RecordRead> Record<'r, 'f, W> {
     /// The record's first byte, the one its kind was told by.
     pub fn header(&self) -> u8 {
         self.records.reader.rest().first().copied().unwrap_or(0)
     }
 
-    /// Read the record's view, admitting every chain entry.
+    /// Read the record's view, admitting every chain entry. A record the read
+    /// refuses gives the view the read made of it, and its refusal is the
+    /// sequence's verdict.
     #[inline]
     pub fn read(self) -> W::View<'f> {
-        let view = W::read(&mut self.records.reader);
-        self.records.close();
-        view
+        self.read_by(W::read).0
     }
 
     /// Read the record's view, each chain entry shown to `hook`.
@@ -491,9 +493,60 @@ impl<'f, W: RecordRead> Record<'_, 'f, W> {
     where
         W: RecordReadWith<'f, H>,
     {
-        let view = W::read_with(&mut self.records.reader, hook);
-        self.records.close();
-        view
+        self.read_by(|reader| W::read_with(reader, hook)).0
+    }
+
+    /// Read the record's view, admitting every chain entry, beside the bytes
+    /// the record occupies (docs/adr/0130, amendment of 2026-12-17): where it
+    /// is refused, its refusal and neither view nor bytes.
+    #[inline]
+    pub fn read_spanned(self) -> Result<(W::View<'f>, &'f [u8]), CodecError> {
+        self.read_spanned_by(W::read)
+    }
+
+    /// Read the record's view, each chain entry shown to `hook`, beside the
+    /// bytes the record occupies (docs/adr/0130, amendment of 2026-12-17):
+    /// where it is refused, its refusal and neither view nor bytes.
+    #[inline]
+    pub fn read_spanned_with<H>(self, hook: &mut H) -> Result<(W::View<'f>, &'f [u8]), CodecError>
+    where
+        W: RecordReadWith<'f, H>,
+    {
+        self.read_spanned_by(|reader| W::read_with(reader, hook))
+    }
+
+    /// The one read of a record, which every read of it is: `read` reads the
+    /// view from where the record starts, and the sequence moves past the
+    /// record where it was not refused. Answers the view, the sequence, and
+    /// where the record started, a mark of the sequence's reader.
+    #[inline(always)]
+    fn read_by(
+        self,
+        read: impl FnOnce(&mut SceReader<'f>) -> W::View<'f>,
+    ) -> (W::View<'f>, &'r Records<'f>, usize) {
+        let records = self.records;
+        let at = records.reader.mark();
+        let view = read(&mut records.reader);
+        records.close();
+        (view, &*records, at)
+    }
+
+    /// [`Self::read_by`], answered as a spanned read answers: the view and
+    /// the bytes from where the record started to where its read ended, or
+    /// the refusal the read recorded and nothing of the record. A value past a
+    /// capacity is no refusal of the record, which is read whole (docs/adr/0077
+    /// §7): it stays the sequence's verdict, as it is for every read.
+    #[inline(always)]
+    fn read_spanned_by(
+        self,
+        read: impl FnOnce(&mut SceReader<'f>) -> W::View<'f>,
+    ) -> Result<(W::View<'f>, &'f [u8]), CodecError> {
+        let (view, records, at) = self.read_by(read);
+        let reader = &records.reader;
+        match reader.verdict() {
+            Err(refused) if reader.failed() => Err(refused),
+            _ => Ok((view, reader.since(at))),
+        }
     }
 }
 
@@ -706,5 +759,152 @@ mod tests {
         show_entry(&mut r, &mut hook, SITE, entry, at);
         assert_eq!(hook.seen, 0);
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
+    }
+
+    /// A record of no bytes: its kind reads nothing.
+    struct Empty;
+
+    impl RecordRead for Empty {
+        type View<'f> = ();
+
+        fn read<'f>(_reader: &mut SceReader<'f>) -> Self::View<'f> {}
+    }
+
+    /// A record of a tag byte and one byte after it, whose value is past what
+    /// a profile holds: read whole, the capacity noted.
+    struct Capped;
+
+    impl RecordRead for Capped {
+        type View<'f> = &'f [u8; 2];
+
+        fn read<'f>(r: &mut SceReader<'f>) -> &'f [u8; 2] {
+            let pair = r.take_array::<2>();
+            r.note_capacity();
+            pair
+        }
+    }
+
+    #[test]
+    fn a_spanned_read_hands_back_the_bytes_of_its_record_and_no_other() {
+        // Three records: two bodies of one and two bytes, and an empty one.
+        let bytes = [1u8, 1, 9, 2, 2, 7, 8, 3, 0];
+        let mut records = Records::new(&bytes);
+        assert_eq!(records.head(), Some(1));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Ok((&[9u8][..], &[1u8, 1, 9][..]))
+        );
+        assert_eq!(records.consumed(), 3);
+        assert_eq!(records.head(), Some(2));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Ok((&[7u8, 8][..], &[2u8, 2, 7, 8][..]))
+        );
+        assert_eq!(records.consumed(), 7);
+        assert_eq!(records.head(), Some(3));
+        let (body, span) = records
+            .record::<Counted>()
+            .read_spanned()
+            .expect("the last record is whole");
+        assert!(body.is_empty());
+        assert_eq!(span, &[3u8, 0]);
+        // The span is the record's own bytes where the sequence holds them,
+        // and it ends where the sequence's bytes read whole end.
+        assert_eq!(span.as_ptr(), bytes[7..].as_ptr());
+        assert_eq!(records.head(), None);
+        assert_eq!((records.verdict(), records.consumed()), (Ok(()), 9));
+    }
+
+    #[test]
+    fn a_spanned_read_after_a_skip_starts_where_its_own_record_does() {
+        let bytes = [1u8, 1, 9, 2, 0];
+        let mut records = Records::new(&bytes);
+        assert_eq!(records.head(), Some(1));
+        let _unread = records.record::<Counted>();
+        assert_eq!(records.head(), Some(2));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Ok((&[][..], &[2u8, 0][..]))
+        );
+        assert_eq!(records.consumed(), 5);
+    }
+
+    #[test]
+    fn an_empty_records_span_is_empty_and_lies_where_the_record_does() {
+        let bytes = [1u8, 0, 4, 1];
+        let mut records = Records::new(&bytes);
+        assert_eq!(records.head(), Some(1));
+        records.record::<Counted>().read();
+        assert_eq!(records.head(), Some(4));
+        let ((), span) = records
+            .record::<Empty>()
+            .read_spanned()
+            .expect("a record of no bytes is whole");
+        assert!(span.is_empty());
+        assert_eq!(span.as_ptr(), bytes[2..].as_ptr());
+        // Nothing was read, so the sequence stands where the record starts.
+        assert_eq!(records.consumed(), 2);
+        assert_eq!(records.head(), Some(4));
+    }
+
+    #[test]
+    fn a_refused_spanned_read_hands_back_its_refusal_and_no_view_or_span() {
+        // The second record says five bytes follow and two do.
+        let bytes = [1u8, 0, 2, 5, 9, 9];
+        let mut records = Records::new(&bytes);
+        assert_eq!(records.head(), Some(1));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Ok((&[][..], &[1u8, 0][..]))
+        );
+        assert_eq!(records.head(), Some(2));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Err(CodecError::NeedMoreBytes)
+        );
+        assert_eq!(records.verdict(), Err(CodecError::NeedMoreBytes));
+        assert_eq!(records.consumed(), 2);
+        assert_eq!(records.head(), None);
+    }
+
+    #[test]
+    fn a_spanned_read_with_a_hook_answers_the_hooks_refusal_as_the_records() {
+        // The second record's entry starts with 3, which the hook refuses.
+        let bytes = [1u8, 1, 9, 3, 0];
+        let mut records = Records::new(&bytes);
+        let mut hook = Below { limit: 2, seen: 0 };
+        assert_eq!(records.head(), Some(1));
+        assert_eq!(
+            records.record::<Counted>().read_spanned_with(&mut hook),
+            Ok((&[9u8][..], &[1u8, 1, 9][..]))
+        );
+        assert_eq!(records.head(), Some(3));
+        assert_eq!(
+            records.record::<Counted>().read_spanned_with(&mut hook),
+            Err(CodecError::ChainEntryRefused)
+        );
+        assert_eq!(hook.seen, 2);
+        assert_eq!(records.verdict(), Err(CodecError::ChainEntryRefused));
+        assert_eq!(records.consumed(), 3);
+    }
+
+    #[test]
+    fn a_record_past_a_capacity_is_read_whole_and_spanned() {
+        let bytes = [1u8, 6, 1, 0];
+        let mut records = Records::new(&bytes);
+        assert_eq!(records.head(), Some(1));
+        assert_eq!(
+            records.record::<Capped>().read_spanned(),
+            Ok((&[1u8, 6], &[1u8, 6][..]))
+        );
+        // The capacity is the sequence's verdict and no refusal: the sequence
+        // goes on past the record.
+        assert_eq!(records.verdict(), Err(CodecError::CapacityExceeded));
+        assert_eq!(records.consumed(), 2);
+        assert_eq!(records.head(), Some(1));
+        assert_eq!(
+            records.record::<Counted>().read_spanned(),
+            Ok((&[][..], &[1u8, 0][..]))
+        );
     }
 }

@@ -1546,6 +1546,45 @@ mod records {
     }
 
     #[test]
+    fn a_record_read_spanned_holds_its_own_bytes_beside_its_view() {
+        // An OAM frame with two unit extensions, and one with none.
+        let bytes = [0x9f, 0x05, 0x81, 0x02, 0x1f, 0x07];
+        let mut records = Records::new(&bytes);
+        let mut hook = Seen::admitting();
+        let Some(Record::CodecZenohOam(first)) = records.next() else {
+            panic!("the first frame is an OAM record");
+        };
+        let (view, span) = first
+            .read_spanned_with(&mut hook)
+            .expect("the first frame is whole");
+        assert_eq!((view.id, span), (5, &bytes[..4]));
+        assert_eq!(hook.entries.len(), 2);
+        let Some(Record::CodecZenohOam(second)) = records.next() else {
+            panic!("the second frame is an OAM record");
+        };
+        let (view, span) = second.read_spanned().expect("the second frame is whole");
+        assert_eq!((view.id, span), (7, &bytes[4..]));
+        assert!(records.next().is_none());
+        assert_eq!((records.verdict(), records.consumed()), (Ok(()), 6));
+
+        // The hook refuses the first frame's second extension: the read
+        // answers that refusal, and the sequence reads nothing whole.
+        let mut refusing = Seen::refusing(0x02);
+        let mut records = Records::new(&bytes);
+        let Some(Record::CodecZenohOam(first)) = records.next() else {
+            panic!("the first frame is an OAM record");
+        };
+        assert_eq!(
+            first
+                .read_spanned_with(&mut refusing)
+                .map(|(view, span)| (view.id, span)),
+            Err(CodecError::ChainEntryRefused)
+        );
+        assert!(records.next().is_none());
+        assert_eq!(records.consumed(), 0);
+    }
+
+    #[test]
     fn a_record_is_a_handle_and_its_arm() {
         let size = core::mem::size_of::<Record<'_, '_>>();
         assert!(size <= 2 * core::mem::size_of::<usize>(), "{size} bytes");
