@@ -384,14 +384,16 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
     }
 }
 
-/// docs/adr/0180, D6 and docs/adr/0225, D2: the view keeps each entry it
-/// names a field for by the runtime's one keep, handed its admission, the
-/// place of the carrier, its table of each kept identity and slot, and the
-/// slots, each taken into its field after the scan.
+/// docs/adr/0180, D6 and docs/adr/0225, D2, amendment of 2026-12-17: the view
+/// keeps each entry it names a field for by the scan itself, handed the slot
+/// of each rank as a constant the chain's admission makes of each kept
+/// identity and its slot, and the slots, each taken into its field after the
+/// scan; the chain's first entry is kept by the runtime's keep of it.
 ///
 /// Turns red where `ChainNotes::keep` of `rust_view.rs` writes a slot other
-/// than the kept field's place or an identity other than the whole one, or
-/// where `ChainNotes::around` takes the slots into the fields out of order.
+/// than the kept field's place, an identity other than the whole one, or a
+/// count other than the identities the document knows, or where
+/// `ChainNotes::around` takes the slots into the fields out of order.
 #[test]
 fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     let code = rust_of_admitted_chain();
@@ -404,13 +406,14 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
             "let mut _slots_extensions: [{runtime}Maybe<{entry}>; 2] = \
              [{runtime}Maybe::none(), {runtime}Maybe::none()];"
         ),
-        // The scan keeps each entry by the identity that names it, in the
-        // slot of the field it is kept in, by the keep its read hands it; the
-        // chain ends at the entry whose flag is clear, so it holds one entry or
-        // more, and the same keep holds its first entry.
+        // The scan keeps each entry by the rank its admission reads, in the
+        // slot of the field it is kept in; the chain ends at the entry whose
+        // flag is clear, so it holds one entry or more, and the runtime's keep
+        // of the first entry holds its first.
         format!(
-            "Some(&mut {runtime}KeepByIdentity::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, 0, \
-             &[(0x1, 0), (0x2, 1)], &mut _slots_extensions).keeping_first(&mut _first))"
+            "{runtime}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.by_rank::<2>(\
+             &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
+             Some(&mut {runtime}KeepFirst::<{entry}>::new(&mut _first)))"
         ),
         "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;".to_string(),
         "ext_one: _kept_ext_one,".to_string(),
@@ -429,8 +432,9 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
 /// runtime's `Judge`, which the runtime's keep is the one impl of.
 ///
 /// Turns red where `ChainNotes::judge` of `rust_view.rs` declares `Noted`
-/// for a site whose only steps are its keep, or keeps the first entry of a
-/// chain that keeps entries by a step of its own (`if headed && keep.is_none()`).
+/// for a site whose only step is the keep of its first entry
+/// (`if headed && steps.is_empty()`), or keeps the entries it keeps by
+/// identity by a step of its own.
 #[test]
 fn a_view_that_only_keeps_declares_no_judge() {
     let code = rust_of_admitted_chain();
@@ -510,4 +514,93 @@ fn every_backend_that_prints_no_admission_refuses_a_keep_by_name_and_the_schedul
             "{lang:?}"
         );
     }
+}
+
+/// The Rust `xml`, the document of the codec `name`, generates with its
+/// views, its whitespace read as one space.
+fn rust_with_views(name: &str, xml: &str) -> String {
+    let code = sce_build::compile_forge_with_imports(
+        xml,
+        DocumentLabel::symmetric(name),
+        Language::Rust,
+        &resources(),
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{name} generates for Rust: {e}"))
+    .files
+    .into_iter()
+    .map(|(_, code)| code)
+    .collect::<Vec<_>>()
+    .join("\n");
+    code.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A codec of a chain of `codec_chain_admit_entry` that states its admission,
+/// keeps identity 1, and whose field after it is read where the chain holds
+/// an entry of the identity `asked`.
+fn gated_by(asked: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z" {IDENTITY} {ADMITS}>
+      <sce:known id="0x1" mandatory="false" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false" repeat="refuse"/>
+    </sce:tlv-chain>
+    <sce:field id="marked" sce:type="uint8" sce:byte="2" sce:bit-size="8"
+               sce:present-if="exts.has({asked})"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// docs/adr/0225, D2, amendment of 2026-12-17: a gate after a chain that
+/// asks for an identity its admission knows is read from the notes the scan
+/// takes by the rank it reads each entry's identity at, beside the entries it
+/// keeps, so the view declares no judge to note it; a gate that asks for an
+/// identity the admission does not know is noted entry by entry, as before.
+///
+/// Turns red where `chain_ranked_kinds` of `rust_view.rs` answers a kind
+/// whose identity the admission does not know, where `ChainNotes::judge`
+/// keeps the step that notes a kind the scan notes by rank, or where
+/// `tlv_chain_decode_stmt` makes the notes of anything but the scan's count
+/// and the first entry it noted of each kind.
+#[test]
+fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_rank() {
+    let runtime = "::sce_forge_runtime::codec::";
+    let code = rust_with_views("push_message", &gated_by("0x2"));
+    for said in [
+        "let mut _noted_kinds = [None::<usize>; 1];".to_string(),
+        format!(
+            "{runtime}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x1, 0)]) }}, \
+             &mut _slots_exts).noting(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) }}, \
+             &mut _noted_kinds)"
+        ),
+        format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
+        "let _has_exts_2 = _notes_exts.has(0);".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+    for unsaid in ["struct Noted", ".note([", "Judge<"] {
+        assert!(
+            !code.contains(unsaid),
+            "push_message notes a kind its scan notes by rank (`{unsaid}`):\n{code}"
+        );
+    }
+    // Identity 3 is no identity the admission knows: the scan's judge tests
+    // each entry for it.
+    let code = rust_with_views("push_message", &gated_by("0x3"));
+    assert!(
+        code.contains("struct Noted") && code.contains(".note([") && !code.contains(".noting("),
+        "push_message does not note a kind its admission does not know entry by entry:\n{code}"
+    );
 }

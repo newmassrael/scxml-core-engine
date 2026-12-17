@@ -674,12 +674,14 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 
 /// docs/adr/0199, D3: an identity known only in a build with a feature is
 /// under the feature's cfg in its admission's table, and the view keeps its
-/// entry where the build knows it, its row of the keep's table under the same
-/// cfg (docs/adr/0225, D2); its field is in every build.
+/// entry where the build knows it: the admission makes the view's table of
+/// slots by rank and leaves out an identity the build does not know, so the
+/// view names every kept identity in every build (docs/adr/0225, D2,
+/// amendment of 2026-12-17); its field is in every build.
 ///
 /// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` drops the
 /// known identity's `cfg`, or where `ChainNotes::keep` in `rust_view.rs`
-/// drops it from the identity's row.
+/// counts the identities otherwise than as the document knows them.
 #[test]
 fn rust_knows_a_featured_identity_only_under_its_feature() {
     let code = flat_rust(&chain(
@@ -693,8 +695,10 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
             "&[(0x1, {RUNTIME}Repeat::Last), #[cfg(feature = \"transport-shm\")] \
              (0x2, {RUNTIME}Repeat::Last)]"
         ),
-        format!("{RUNTIME}KeepByIdentity::new(&PUSH_MESSAGE_EXTS_ADMIT, "),
-        "&[(0x1, 0), #[cfg(feature = \"transport-shm\")] (0x2, 1)], &mut _slots_exts)".to_string(),
+        format!(
+            "{RUNTIME}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
+             &mut _slots_exts)"
+        ),
         "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
         format!("pub shm_ext: {RUNTIME}Maybe<"),
     ] {

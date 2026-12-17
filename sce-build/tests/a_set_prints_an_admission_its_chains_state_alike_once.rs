@@ -238,8 +238,9 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
     }
     let keeping = flat(&codes, "codec_twin_keeping");
     let keep = format!(
-        "::sce_forge_runtime::codec::KeepByIdentity::new(&{shared}, 0, &[(0x1, 0), (0x2, 1)], \
-         &mut _slots_extensions).keeping_first(&mut _first)"
+        "::sce_forge_runtime::codec::Kept::new(&const {{ {shared}.by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
+         &mut _slots_extensions), Some(&mut ::sce_forge_runtime::codec::KeepFirst::\
+         <super::{ENTRY}::CodecChainAdmitEntryView>::new(&mut _first))"
     );
     assert!(
         keeping.contains(&keep),
@@ -257,9 +258,9 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
             && !other.contains("CHAIN_SCAN_"),
         "codec_other, whose admission no other chain states, does not print its own:\n{other}"
     );
-    // A chain that keeps entries keeps them, and its first entry, by the
-    // runtime's one keep; the chain that keeps none keeps its first entry by
-    // the runtime's keep of the first entry (docs/adr/0225, D2).
+    // A chain that keeps entries keeps them by its scan, by the shared
+    // admission's ranks; each chain keeps its first entry by the runtime's keep
+    // of the first entry (docs/adr/0225, D2, amendment of 2026-12-17).
     let bare = flat(&codes, "codec_twin_bare");
     let first = format!(
         "Some(&mut ::sce_forge_runtime::codec::KeepFirst::<super::{ENTRY}::CodecChainAdmitEntryView>\

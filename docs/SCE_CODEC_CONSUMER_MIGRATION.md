@@ -8262,3 +8262,18 @@ Landing: the commit that adds this section. No generated tree moves, and nothing
   `read` and `read_with` still hand back the view a refused read made, as before.
 - **A record whose value is past a capacity is `Ok`**, with its bytes: it is read whole, and the capacity is the
   sequence's `verdict()` as before.
+## A Rust view keeps and notes a chain's entries by the rank its admission reads (ADR 0225, D2, amendment of 2026-12-17)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no field of a view does;
+the runtime's scan of a chain that generated code calls does.
+
+- **`walk_chain_with` takes a `Kept<'n, E>` before its judge.** Regenerated codecs pass it already. Code that called
+  the scan itself passes `Kept::nothing()` where it keeps nothing, or `Kept::new(slot_of, slots)`, with `slot_of` the
+  table `ChainAdmit::by_rank::<N>(&[(identity, slot), ...])` makes in a constant.
+- **`KeepByIdentity` is gone,** and so is `NO_SLOT`. A chain's entries kept by identity are kept by the scan through
+  `Kept`; a rank no identity of the table names is `NO_PLACE`.
+- **`Admits::admits` answers an `EntryAdmitted`,** whether the entry is shown and the rank of its identity, where it
+  answered whether the entry is shown. `Admits` is sealed, so only code that read the answer changes:
+  `admitted.shown`.
+- **`ChainNotes::scanned(count, first)` is new;** a view whose gates ask for identities its admission knows makes its
+  notes of the chain with it and declares no judge to note them.

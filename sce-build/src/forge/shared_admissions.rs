@@ -430,6 +430,7 @@ mod tests {
             ],
             reserved: None,
             body_at: Some(1),
+            gates_read_identity: true,
         }
     }
 

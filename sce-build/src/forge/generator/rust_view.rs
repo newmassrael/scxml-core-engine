@@ -1333,6 +1333,13 @@ pub(super) struct ChainNotes<'a> {
     /// Each kind the gates ask for, in the order the notes hold them: the
     /// local a later gate reads it by, and its test of an entry (`_e`).
     pub kinds: Vec<(String, String)>,
+    /// The identity, whole, of each kind of [`Self::kinds`], in their order,
+    /// where the scan's admission knows every one of them
+    /// ([`chain_ranked_kinds`]): the scan notes each by the rank it reads its
+    /// entries' identities at, and no step of a judge tests it
+    /// (docs/adr/0225, D2, amendment of 2026-12-17). Empty where the kinds are
+    /// tested entry by entry.
+    pub ranked: Vec<u64>,
     /// The fields the view keeps an entry of the chain in ([`kept_fields`]).
     pub kept: Vec<KeptField>,
     /// The local the slots of the kept entries are held in, `_slots_{chain}`,
@@ -1340,9 +1347,9 @@ pub(super) struct ChainNotes<'a> {
     pub slots: String,
     /// The chain's admission, by the path of the `static` the view's scan reads
     /// it by, its own or the one its set shares (docs/adr/0225, D1), and the
-    /// place of the carrier an entry's identity is read off, where the view
-    /// keeps an entry of the chain.
-    pub admit: Option<(String, u8)>,
+    /// count of the identities its document knows, where the view keeps an
+    /// entry of the chain or a later gate reads what the scan read.
+    pub admit: Option<(String, usize)>,
     /// The entry's view, as the scan's function names it.
     pub entry: &'a str,
 }
@@ -1354,6 +1361,32 @@ pub(super) fn chain_notes_local(chain: &str) -> String {
         "_notes_{}",
         codec_field_local_name(chain, crate::generator::Language::Rust)
     )
+}
+
+/// The local the scan of a chain whose kinds it notes by rank
+/// ([`ChainNotes::ranked`]) notes where the first entry of each stands in.
+const NOTED_KINDS: &str = "_noted_kinds";
+
+/// The identity, whole, of each kind a later gate asks of a chain (`has`,
+/// the identities `asked`, in order), where the admission whose spans are
+/// `spans` knows every one of them in every build and the identity a gate
+/// reads is the whole one the admission reads
+/// ([`super::AdmissionSpans::gates_read_identity`]): the scan then notes each
+/// kind by the rank it reads its entries' identities at (docs/adr/0225, D2,
+/// amendment of 2026-12-17). Empty otherwise, and the kinds are tested entry
+/// by entry as they were ([`ChainNotes::kinds`]).
+pub(super) fn chain_ranked_kinds(spans: &super::AdmissionSpans, asked: &[u64]) -> Vec<u64> {
+    let known = |value: &u64| {
+        spans
+            .known
+            .iter()
+            .any(|known| known.id == *value && known.feature.is_none())
+    };
+    if spans.gates_read_identity && asked.iter().all(known) {
+        asked.to_vec()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The local a view's read holds the slots of the entries it keeps of the
@@ -1453,13 +1486,13 @@ impl ChainNotes<'_> {
     /// list, where it has one, and what it notes, by one value that does both,
     /// `Noted`, a struct the read declares in the scan's block with an impl of
     /// the runtime's `Judge` for the entry's view; `plain`, the judgement alone,
-    /// where it notes nothing. The entries the view keeps are kept by the
-    /// runtime's `KeepByIdentity` ([`Self::keep`], docs/adr/0225, D2), handed
-    /// alone where the site notes nothing else and held by `Noted` where it
-    /// does, and the first entry of a chain held as its first entry and the
-    /// list after it by the same keep, or by the runtime's `KeepFirst` where
-    /// the view keeps nothing else, so a site that only keeps declares no
-    /// judge. The scan's routine is handed no function: the struct holds the
+    /// where it notes nothing. The entries the view keeps by identity, and the
+    /// kinds its gates ask for where its admission knows them, the scan keeps
+    /// and notes itself ([`Self::keep`], docs/adr/0225, D2, amendment of
+    /// 2026-12-17), and the first entry of a chain held as its first entry and
+    /// the list after it is kept by the runtime's `KeepFirst`, handed alone
+    /// where the site notes nothing else and held by `Noted` where it does, so
+    /// a site that only keeps declares no judge. The scan's routine is handed no function: the struct holds the
     /// locals it fills, and its `judge` is the one callee (docs/adr/0136). It
     /// is handed as the trait object the routine takes, so the struct each site
     /// declares makes no instance of the routine of its own (docs/adr/0195).
@@ -1485,7 +1518,7 @@ impl ChainNotes<'_> {
                 "{RUNTIME_CODEC}::Judge::judge(&mut *self.law, _e);"
             ));
         }
-        if !self.kinds.is_empty() {
+        if !self.kinds.is_empty() && self.ranked.is_empty() {
             let tests: Vec<&str> = self.kinds.iter().map(|(_, test)| test.as_str()).collect();
             fields.push((
                 format!(
@@ -1496,15 +1529,11 @@ impl ChainNotes<'_> {
             ));
             steps.push(format!("self.notes.note([{}]);", tests.join(", ")));
         }
-        // docs/adr/0225, D2: what the view keeps of the chain, the entries of
-        // the identities it names a field for and, where it holds the chain as
-        // its first entry and the list after it, that first entry, is data its
-        // scan hands the runtime's one keep, which no site declares a judge
-        // for. A site that keeps and notes nothing else hands it alone, and a
-        // site that keeps nothing but the chain's first entry hands the
-        // runtime's keep of the first entry.
-        let keep = self.keep(headed);
-        if headed && keep.is_none() && steps.is_empty() {
+        // docs/adr/0225, D2: where the view holds the chain as its first entry
+        // and the list after it, that first entry is kept by the runtime's one
+        // keep of it, which no site declares a judge for, handed alone where
+        // the site notes nothing else.
+        if headed && steps.is_empty() {
             let scanned = match self.entry.strip_suffix("<'a>") {
                 Some(view) => format!("{view}<'_>"),
                 None => self.entry.to_string(),
@@ -1514,7 +1543,7 @@ impl ChainNotes<'_> {
                 format!("Some(&mut {RUNTIME_CODEC}::KeepFirst::<{scanned}>::new(&mut _first))"),
             );
         }
-        if headed && keep.is_none() {
+        if headed {
             holds_entry = true;
             fields.push((
                 format!("first: {RUNTIME_CODEC}::KeepFirst<'n, {entry}>"),
@@ -1525,20 +1554,7 @@ impl ChainNotes<'_> {
             ));
         }
         if steps.is_empty() {
-            return match keep {
-                Some(keep) => (String::new(), format!("Some(&mut {keep})")),
-                None => (String::new(), plain.to_string()),
-            };
-        }
-        if let Some(keep) = keep {
-            holds_entry = true;
-            fields.push((
-                format!("keep: {RUNTIME_CODEC}::KeepByIdentity<'n, {entry}>"),
-                format!("keep: {keep}"),
-            ));
-            steps.push(format!(
-                "{RUNTIME_CODEC}::Judge::judge(&mut self.keep, _e);"
-            ));
+            return (String::new(), plain.to_string());
         }
         // The struct names the view's lifetime where a field holds an entry;
         // its impl names it wherever the view has one.
@@ -1578,39 +1594,51 @@ impl ChainNotes<'_> {
         )
     }
 
-    /// The keep the view's scan hands the runtime (docs/adr/0225, D2), where
-    /// the view keeps an entry of the chain: the admission an entry's identity
-    /// is read by, the place of the carrier it is read off, the table of each
-    /// kept identity and its slot, in the order the admission states them, an
-    /// identity known only in a build with a feature in that build's table
-    /// alone (docs/adr/0199, D3), and the slots ([`Self::around`]); and where
-    /// the list is `headed`, held as its first entry and the list after it,
-    /// the local its first entry is kept in.
-    fn keep(&self, headed: bool) -> Option<String> {
-        let (admit, carrier) = self.admit.as_ref().filter(|_| !self.kept.is_empty())?;
-        let rows: Vec<String> = self
-            .kept
-            .iter()
-            .enumerate()
-            .map(|(slot, kept)| {
-                let cfg = kept
-                    .feature
-                    .as_deref()
-                    .map(|feature| format!("{} ", super::rust_feature_cfg(feature)))
-                    .unwrap_or_default();
-                format!("{cfg}({:#x}, {slot})", kept.identity)
-            })
-            .collect();
-        let first = if headed {
-            ".keeping_first(&mut _first)"
-        } else {
-            ""
+    /// The keep the view's scan of the chain by its table hands the runtime
+    /// (docs/adr/0225, D2, amendment of 2026-12-17): where the view keeps an
+    /// entry of the chain, the slot of each rank, a constant the chain's
+    /// admission makes of each kept identity and its slot, in the order the
+    /// admission states them, and the slots ([`Self::around`]), the keep of
+    /// nothing otherwise; and where the scan notes the kinds by rank
+    /// ([`Self::ranked`]), the kind of each rank, made alike, and where it
+    /// notes the first entry of each ([`NOTED_KINDS`]). An identity this
+    /// build does not know is left out by the admission itself
+    /// (docs/adr/0199, D3).
+    fn keep(&self) -> String {
+        let Some((admit, known)) = &self.admit else {
+            return format!("{RUNTIME_CODEC}::Kept::nothing()");
         };
-        Some(format!(
-            "{RUNTIME_CODEC}::KeepByIdentity::new(&{admit}, {carrier}, &[{}], &mut {}){first}",
-            rows.join(", "),
-            self.slots
-        ))
+        let table = |placed: Vec<String>| {
+            format!(
+                "&const {{ {admit}.by_rank::<{known}>(&[{}]) }}",
+                placed.join(", ")
+            )
+        };
+        let mut keep = if self.kept.is_empty() {
+            format!("{RUNTIME_CODEC}::Kept::nothing()")
+        } else {
+            let slots = self
+                .kept
+                .iter()
+                .enumerate()
+                .map(|(slot, kept)| format!("({:#x}, {slot})", kept.identity))
+                .collect();
+            format!(
+                "{RUNTIME_CODEC}::Kept::new({}, &mut {})",
+                table(slots),
+                self.slots
+            )
+        };
+        if !self.ranked.is_empty() {
+            let kinds = self
+                .ranked
+                .iter()
+                .enumerate()
+                .map(|(kind, id)| format!("({id:#x}, {kind})"))
+                .collect();
+            keep.push_str(&format!(".noting({}, &mut {NOTED_KINDS})", table(kinds)));
+        }
+        keep
     }
 
     /// `stmt`, the view's statement of the chain, with the notes and the slots
@@ -2399,8 +2427,9 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let (noted, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
     let call = match *by {
         ScanBy::Table { scan: table, site } => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {keep}, {judge})",
             args = list.start_args(),
+            keep = notes.keep(),
         ),
         ScanBy::Rule(rule) => format!(
             "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
@@ -2415,11 +2444,28 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     } else {
         ".."
     };
+    // docs/adr/0225, D2, amendment of 2026-12-17: the kinds the scan notes by
+    // rank are the notes of the count it answers and of where it noted the
+    // first entry of each.
+    let (ranking, ranked) = if notes.ranked.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(
+                "let mut {NOTED_KINDS} = [None::<usize>; {}];\n            ",
+                notes.ranked.len()
+            ),
+            format!(
+                "{} = {RUNTIME_CODEC}::ChainNotes::scanned(_count, {NOTED_KINDS});\n            ",
+                notes.local
+            ),
+        )
+    };
     let judging = format!("{}{}", list.judging(), list.keeping_first());
     let scan = format!(
         "{noted}let _rest = cursor.rest();\n            \
-         {judging}let {RUNTIME_CODEC}::ChainScanned {{ count: _count, {first_end} }} = {call};\n            \
-         _out.{id} = {value};"
+         {judging}{ranking}let {RUNTIME_CODEC}::ChainScanned {{ count: _count, {first_end} }} = {call};\n            \
+         {ranked}_out.{id} = {value};"
     );
     match &field.present_if {
         None => format!("{{\n            {scan}\n        }}"),
@@ -2708,6 +2754,9 @@ mod tests {
                     reserved: None,
                     // The header is the entry's first field, one byte.
                     body_at: Some(1),
+                    // The mark is a bit of the header `entry-id` reads, which
+                    // a gate after the chain compares whole.
+                    gates_read_identity: true,
                 }),
             })
         );

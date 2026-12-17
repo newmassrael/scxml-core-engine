@@ -73,7 +73,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let call = format!(
             "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, \
              {upper}_EXTENSIONS_SITE, _hook, \
-             {RUNTIME}ChainScan {{ args: [] }}, None)"
+             {RUNTIME}ChainScan {{ args: [] }}, {RUNTIME}Kept::nothing(), None)"
         );
         assert!(
             code.contains(&call),

@@ -265,6 +265,7 @@ mod tests {
                 known: Vec::new(),
                 reserved: None,
                 body_at: None,
+                gates_read_identity: true,
             },
             false,
             |_| None,

@@ -585,7 +585,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         ),
         format!("{RUNTIME}Judge::judge(&mut self.first, _e);"),
         format!("first: {RUNTIME}KeepFirst::new(&mut _first) }}"),
-        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
+        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end, .. }} ="),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {
         assert!(
@@ -635,8 +635,10 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
         "{RUNTIME}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, _, 0>(\
          cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook, \
          {RUNTIME}ChainScan {{ args: [] }}, \
-         Some(&mut {RUNTIME}KeepByIdentity::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, 0, \
-         &[(0x1, 0), (0x2, 1)], &mut _slots_extensions).keeping_first(&mut _first)))"
+         {RUNTIME}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.by_rank::<2>(\
+         &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
+         Some(&mut {RUNTIME}KeepFirst::<super::codec_chain_admit_entry::CodecChainAdmitEntryView>\
+         ::new(&mut _first)))"
     );
     let prev_first = format!("first: {RUNTIME}KeepFirst::new(&mut _first) }})");
     // Each codec, the chain the gates after it ask of, and what its read

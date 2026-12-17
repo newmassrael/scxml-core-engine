@@ -18,6 +18,8 @@
   `shared_view.rs.jinja2` and `shared_bodies.rs.jinja2`.
 - Amended: 2026-12-14 (D6: a body a set shares is printed in a module of the set no codec's gate covers, its
   signature names no codec of its group, and a function's name holds its digest in lower case).
+- Amended: 2026-12-17 (D2: the scan keeps and notes by the rank its admission reads, at a downstream consumer's
+  request SR19).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -93,6 +95,32 @@ its first entry. A site whose scan only keeps hands the keep alone and declares 
 also judges by the list's law or notes a later gate's kind declares `Noted` as before, which holds the keep as a
 field and hands it each entry. A view's read and its form held in place hand the one judge, so the
 answer to the second question is that both places keep by one function, and nothing is left to remove.
+
+Amendment of 2026-12-17, at a downstream consumer's request (SR19): the keep above read each entry's identity a
+second time, after the admission had read it to judge the entry, and a later gate on the chain (`has`) was noted
+by a third test of each entry in a `Noted` judge the view declared. Both now read the rank the admission found.
+`ChainAdmit::admit` answers, beside whether the entry is shown, the rank of its identity among those the chain
+knows (`EntryAdmitted`, `ChainAdmit::rank`: the bits below it of a dense admission, its place in a listed one), and
+`ChainAdmit::noted` answers the same without judging for a hook that reads for an observer. `walk_chain_with` is
+handed a `Kept<'n, E>` beside its judge, which replaces `KeepByIdentity`: the slot of each rank and the slots,
+and, where a gate asks for an identity, the kind of each rank and where the first entry of each kind stands
+among the entries counted. The entry is moved into its slot once the walk has carried what it carries, so the
+keep copies nothing and calls nothing, and an entry the admission refused is neither kept nor noted, since it is
+not counted. A view states each table as a constant the admission makes,
+`&const { <ADMIT>.by_rank::<N>(&[(identity, place), ...]) }`, `N` the count of the identities the document
+knows; `by_rank` leaves out an identity this build does not know, so the rows carry no `cfg` and a table that
+names a place no view has does not compile. The view's notes of the chain are made after the scan of the count it
+answers and of the first entry of each kind (`ChainNotes::scanned`), so a gate, and a group of the codec that
+places a part by where the first entry of a kind stands (docs/adr/0180, D6), read what they read before; the
+view declares no `Noted` for them. The kinds are noted by rank only where the admission knows every identity
+the gates ask for in every build and the identity a gate compares is the whole one the admission reads (the
+mandatory mark among the bits of `entry-id`, read from its lowest bit); elsewhere they are noted entry by entry
+as before. No byte case moves: the slots hold the last entry of each identity, a gate reads whether one was
+counted, and a part is placed where it was. Held by `chain::tests` in the runtime
+(`a_rank_is_an_identitys_place_among_those_the_chain_knows`,
+`notes_taken_by_rank_answer_as_notes_taken_entry_by_entry`) and by
+`a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_rank` in
+`sce-build/tests/a_chain_states_which_entries_it_admits.rs`.
 
 ### D3. A chain's scan is handed its site beside its table
 

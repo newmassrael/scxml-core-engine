@@ -35,9 +35,10 @@
 //! trait object) and no type of it, so the notes of one chain's site make no
 //! instance of their own (docs/adr/0195). It is the scan's one indirect call,
 //! and its callees are the law's [`crate::law::Judging`], the keep of a view's
-//! entries by identity ([`KeepByIdentity`], docs/adr/0225) and of its chain's
-//! first entry ([`KeepFirst`]), and the struct a generated read declares
-//! beside its scan where it notes more than it keeps,
+//! chain's first entry ([`KeepFirst`]), and the struct a generated read
+//! declares beside its scan where it notes more than it keeps; the entries a
+//! view keeps by identity the scan puts in their slots itself ([`Kept`],
+//! docs/adr/0225),
 //! none of which reads the frame, so a tool that bounds the stack resolves it
 //! by the impls of [`Judge`] a generated tree holds. A chain whose rule is no such data is scanned by
 //! [`walk_chain`], instantiated at its rule as a type.
@@ -346,6 +347,11 @@ pub enum Repeat {
 /// The most identities a chain's admission knows: the width of the set the
 /// scan notes which of them it has read in.
 pub const KNOWN_IDENTITIES: usize = 64;
+
+/// The place of a rank whose identity a view's table places nowhere
+/// ([`ChainAdmit::by_rank`]): past every slot and kind a view has, since a
+/// chain knows at most [`KNOWN_IDENTITIES`] identities.
+pub const NO_PLACE: u8 = u8::MAX;
 
 /// The identities an admission holds a bit each where every identity its chain
 /// reads lies below this (docs/adr/0229, amendment of 2026-12-15): the bits of
@@ -764,21 +770,74 @@ impl ChainAdmit {
     /// a build with it (docs/adr/0199, D3), and a printed view's scan keeps an
     /// entry of such an identity where this says the build knows it.
     pub const fn knows(&self, id: u64) -> bool {
+        self.rank(id).is_some()
+    }
+
+    /// The rank of the identity `id` among those this build of the admission
+    /// knows, ascending, and `None` where it knows none: the place of the
+    /// identity in a view's tables of the slots it keeps entries in and of the
+    /// kinds its gates ask for ([`Self::by_rank`]). An
+    /// identity the document knows only under a build feature has a rank only
+    /// in a build with it, and every identity above it ranks one higher there
+    /// (docs/adr/0199, D3), so a rank is read in the build that compiles it.
+    pub const fn rank(&self, id: u64) -> Option<u32> {
         match self.known {
             Known::Dense { known, .. } => {
-                id < DENSE_IDENTITIES && (known[(id >> 6) as usize] >> (id & 63)) & 1 != 0
+                if id >= DENSE_IDENTITIES {
+                    return None;
+                }
+                let word = (id >> 6) as usize;
+                let bit = id & 63;
+                if (known[word] >> bit) & 1 == 0 {
+                    return None;
+                }
+                let before = if word == 0 { 0 } else { known[0].count_ones() };
+                Some(before + (known[word] & ((1u64 << bit) - 1)).count_ones())
             }
             Known::Listed { known, .. } => {
                 let mut at = 0;
                 while at < known.len() {
                     if known[at].0 == id {
-                        return true;
+                        // At most KNOWN_IDENTITIES identities are listed.
+                        return Some(at as u32);
                     }
                     at += 1;
                 }
-                false
+                None
             }
         }
+    }
+
+    /// A view's table of the places of this admission's known identities, by
+    /// rank ([`Self::rank`]): `placed` names identities, whole, each with its
+    /// place, the slot a view keeps its entries in or the kind a gate on the
+    /// chain asks for, and each rank no identity of it names is [`NO_PLACE`].
+    /// An identity this build does not know is left out, so one statement of
+    /// the table serves every build of the document (docs/adr/0199, D3). `R`
+    /// is the count of the identities the document knows, which is at least
+    /// the count this build knows. The scan reads each entry's place by the
+    /// rank it found its identity at ([`Kept`], docs/adr/0225, D2, amendment
+    /// of 2026-12-17). Made in a constant, so a table that breaks these does
+    /// not compile.
+    pub const fn by_rank<const R: usize>(&self, placed: &[(u64, u8)]) -> [u8; R] {
+        let mut places = [NO_PLACE; R];
+        let mut at = 0;
+        while at < placed.len() {
+            let (id, place) = placed[at];
+            assert!(
+                place != NO_PLACE,
+                "an identity is placed in one of the view's places"
+            );
+            if let Some(rank) = self.rank(id) {
+                assert!(
+                    (rank as usize) < R,
+                    "a view's table has a place for each identity the chain knows"
+                );
+                places[rank as usize] = place;
+            }
+            at += 1;
+        }
+        places
     }
 
     /// The rank of the known identity `id` among the identities the chain
@@ -868,8 +927,9 @@ impl ChainAdmit {
     /// Judge the entry of the chain at `site` whose identifier carrier is
     /// `carrier` and which occupies `bytes` by `set`, `seen` holding the known
     /// identities the chain has read before it, a bit each by its rank, which
-    /// this notes: `Ok(true)` where it is shown, `Ok(false)` where it is read
-    /// past, and why where it is refused.
+    /// this notes: `Ok(Some(rank))` where it is shown, the rank of its identity
+    /// among those the chain knows, `Ok(None)` where it is read past, and why
+    /// where it is refused.
     ///
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
     /// refuses it, whatever the entry's mandatory flag says; then the identity,
@@ -885,7 +945,7 @@ impl ChainAdmit {
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<u32>, Refusal> {
         if set.refuse_reserved && self.reserved(carrier) {
             return Err(Refusal::Reserved);
         }
@@ -899,21 +959,23 @@ impl ChainAdmit {
                 if again && refuses {
                     return Err(Refusal::Repeated);
                 }
-                self.read_body(set, site, id, bytes).map(|()| true)
+                self.read_body(set, site, id, bytes).map(|()| Some(rank))
             }
             None if self.marked(id) && set.refuse_unknown_mandatory => {
                 Err(Refusal::UnknownMandatory)
             }
-            None => Ok(false),
+            None => Ok(None),
         }
     }
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier` and which occupies `bytes` is shown to a hook that reads as a
-    /// participant, judged by `set`: every entry of a frame that has failed,
-    /// which a show shows nothing of, and otherwise what [`Self::judge`] says,
-    /// its refusal recorded in `reader` as the frame's and answered as the
-    /// entry it refused (docs/adr/0199, D5). One function out of line, generic over
+    /// participant, judged by `set`, and the rank of its identity among those
+    /// the chain knows ([`EntryAdmitted`]): every entry of a frame that has failed,
+    /// which a show shows nothing of and no scan keeps, is shown with no rank,
+    /// and otherwise it is what [`Self::judge`] says, its refusal recorded in
+    /// `reader` as the frame's and answered as the entry it refused
+    /// (docs/adr/0199, D5). One function out of line, generic over
     /// nothing, for every chain that states its admission, and linked by no
     /// program none of whose chains states one; the walker of a table's chain
     /// calls it too (docs/adr/0180, D4).
@@ -926,19 +988,38 @@ impl ChainAdmit {
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<bool, RefusedEntry> {
+    ) -> Result<EntryAdmitted, RefusedEntry> {
         if reader.failed() {
-            return Ok(true);
+            return Ok(EntryAdmitted {
+                shown: true,
+                rank: None,
+            });
         }
-        self.judge(set, site, carrier, bytes, seen).map_err(|why| {
-            reader.fail(CodecError::ChainEntryRefused);
-            let identity = self.identity(carrier);
-            RefusedEntry {
-                identity,
-                mandatory: self.marked(identity),
-                why,
-            }
-        })
+        let judged = self.judge(set, site, carrier, bytes, seen);
+        judged
+            .map(|rank| EntryAdmitted {
+                shown: rank.is_some(),
+                rank,
+            })
+            .map_err(|why| {
+                reader.fail(CodecError::ChainEntryRefused);
+                let identity = self.identity(carrier);
+                RefusedEntry {
+                    identity,
+                    mandatory: self.marked(identity),
+                    why,
+                }
+            })
+    }
+
+    /// The rank of the identity of the entry whose identifier carrier is
+    /// `carrier` among those the chain knows, `None` where it knows none:
+    /// what the scan of a hook that reads for an observer keeps and notes the
+    /// entry by, judging nothing (docs/adr/0225, D2, amendment of
+    /// 2026-12-17). One function out of line, as [`Self::admit`] is.
+    #[inline(never)]
+    pub(crate) fn noted(&self, carrier: u64) -> Option<u32> {
+        self.find(self.identity(carrier)).map(|(rank, _)| rank)
     }
 }
 
@@ -947,8 +1028,7 @@ impl ChainAdmit {
 /// chain (docs/adr/0225, D2): the first entry it reads, so that no entry is
 /// read again. Its [`Judge`] is one function for every such view whose
 /// chain's entries are of one type, so the view declares no judge of its own
-/// to keep it; the keep of a view that keeps entries by identity holds one
-/// ([`KeepByIdentity::keeping_first`]).
+/// to keep it, whatever else its scan keeps ([`Kept`]).
 pub struct KeepFirst<'n, E> {
     /// Where the view holds the chain's first entry, none until the chain
     /// holds one.
@@ -972,88 +1052,99 @@ impl<E: Clone> Judge<E> for KeepFirst<'_, E> {
     }
 }
 
-/// What a printed view's scan of one chain keeps (docs/adr/0180, D6;
-/// docs/adr/0225, D2): the entry of each known identity the view names a field
-/// for, the last of it the chain holds, in that field's slot. The view states
-/// it as data: the admission whose [`ChainAdmit::identity`] reads an entry's
-/// identity, the place of the carrier the identity is read off
-/// ([`EntryCarriers`]), and its table of each kept identity with the slot it
-/// is kept in, an identity known only in a build with a feature in that build's
-/// table alone (docs/adr/0199, D3). Where the view holds the chain as its
-/// first entry and the list after it, the keep holds that first entry too
-/// ([`Self::keeping_first`]). Its [`Judge`] is one function for every view
-/// whose chain's entries are of one type, so a view states its keep and
-/// declares no judge of its own, and the read of a view and its form held in
-/// place hand the same one (docs/adr/0140).
-pub struct KeepByIdentity<'n, E> {
-    /// What reads an entry's identity off its carrier.
-    admit: &'static ChainAdmit,
-    /// The place of the carrier the identity is read off among the entry
-    /// codec's fields.
-    carrier: u8,
-    /// Each kept identity, whole, and the slot its entry is kept in.
-    kept: &'static [(u64, usize)],
+/// What a printed view's scan of one chain keeps and notes of the entries of
+/// the identities its admission knows (docs/adr/0180, D6; docs/adr/0225, D2,
+/// amendment of 2026-12-17): the entry of each known identity the view names
+/// a field for, the last of it the chain holds, in that field's slot; and,
+/// for each kind a gate on the chain after it asks for, an identity the
+/// admission knows, where the first entry of it stands among the entries the
+/// scan counted, which the view's notes of the chain are made of
+/// ([`crate::codec::ChainNotes::scanned`]). The scan reads each entry's
+/// places by the rank its admission found the entry's identity at as it
+/// judged or noted it ([`EntryAdmitted`]), so the identity is read once, by the
+/// admission: the view states the place of each rank as a constant its
+/// admission makes ([`ChainAdmit::by_rank`]), an identity known only in a
+/// build with a feature ranked in that build alone (docs/adr/0199, D3). The
+/// entry is moved into its slot once the scan is done with it, so the keep
+/// copies nothing and calls nothing. One type for every view whose chain's
+/// entries are of one type, so no view declares a judge to keep or note
+/// them, and the read of a view and its form held in place hand the same one
+/// (docs/adr/0140).
+pub struct Kept<'n, E> {
+    /// The slot of each rank, [`NO_PLACE`] where the view keeps its identity
+    /// in none.
+    slot_of: &'n [u8],
     /// The slots, each none until the chain holds an entry of its identity.
     slots: &'n mut [Maybe<E>],
-    /// The keep of the chain's first entry, where the view holds the chain
-    /// as its first entry and the list after it ([`Self::keeping_first`]).
-    first: Option<KeepFirst<'n, E>>,
+    /// The kind of each rank, [`NO_PLACE`] where no gate asks for its
+    /// identity.
+    kind_of: &'n [u8],
+    /// Where the first entry of each kind stands among the entries the scan
+    /// counted, none until the chain holds one.
+    first: &'n mut [Option<usize>],
 }
 
-impl<'n, E> KeepByIdentity<'n, E> {
-    /// The keep that reads each entry's identity off the carrier at the place
-    /// `carrier` by `admit` and keeps the entry of each identity `kept` names
-    /// in the slot of `slots` it names: each slot one of them, each identity
-    /// named once.
+impl<'n, E> Kept<'n, E> {
+    /// The keep that puts each entry the scan counts in the slot of `slots`
+    /// that `slot_of` names for the rank of its identity
+    /// ([`ChainAdmit::by_rank`]): each slot one of them.
     #[inline]
-    pub fn new(
-        admit: &'static ChainAdmit,
-        carrier: u8,
-        kept: &'static [(u64, usize)],
-        slots: &'n mut [Maybe<E>],
-    ) -> Self {
+    pub fn new(slot_of: &'n [u8], slots: &'n mut [Maybe<E>]) -> Self {
         debug_assert!(
-            kept.iter().all(|&(_, slot)| slot < slots.len()),
+            slot_of
+                .iter()
+                .all(|&slot| slot == NO_PLACE || usize::from(slot) < slots.len()),
             "a kept identity's slot is one of the view's slots"
         );
         Self {
-            admit,
-            carrier,
-            kept,
+            slot_of,
             slots,
-            first: None,
+            kind_of: &[],
+            first: Default::default(),
         }
     }
 
-    /// This keep, holding besides the chain's first entry in `first`: the
-    /// keep of a view that holds its chain as its first entry and the list
-    /// after it, an always-present list of one entry or more, whose scan keeps
-    /// the first entry it reads so that no entry is read again.
+    /// The keep of a view that keeps no entry of the chain.
     #[inline]
-    pub fn keeping_first(self, first: &'n mut Option<E>) -> Self {
+    pub fn nothing() -> Self {
+        Self::new(&[], Default::default())
+    }
+
+    /// This keep, noting besides in `first` where the first entry of each
+    /// kind `kind_of` names for the rank of its identity stands among the
+    /// entries the scan counts: each kind one of them.
+    #[inline]
+    pub fn noting(self, kind_of: &'n [u8], first: &'n mut [Option<usize>]) -> Self {
+        debug_assert!(
+            kind_of
+                .iter()
+                .all(|&kind| kind == NO_PLACE || usize::from(kind) < first.len()),
+            "a noted identity's kind is one of the kinds the view notes"
+        );
         Self {
-            first: Some(KeepFirst::new(first)),
+            kind_of,
+            first,
             ..self
         }
     }
-}
 
-impl<E: EntryCarriers + Clone> Judge<E> for KeepByIdentity<'_, E> {
-    /// Keep `entry` as the chain's first entry where it is the first and the
-    /// view holds one, and in the slot of its identity, where the view keeps
-    /// one, in place of the entry of that identity kept before it.
-    fn judge(&mut self, entry: &E) {
-        if let Some(first) = &mut self.first {
-            first.judge(entry);
+    /// Note `entry`, of the identity of the rank `rank` and standing at
+    /// `at` among the entries the scan counted, as the first of its kind
+    /// where a gate asks for it and none was before it, and put it in the slot
+    /// of that rank, where the view keeps it in one, in place of the entry of
+    /// that identity kept before it.
+    #[inline]
+    fn keep(&mut self, rank: u32, at: usize, entry: E) {
+        let rank = usize::try_from(rank).unwrap_or(usize::MAX);
+        let kind = self.kind_of.get(rank).copied().unwrap_or(NO_PLACE);
+        if let Some(first) = self.first.get_mut(usize::from(kind)) {
+            if first.is_none() {
+                *first = Some(at);
+            }
         }
-        let id = self.admit.identity(entry.carrier(self.carrier));
-        let slot = self
-            .kept
-            .iter()
-            .find(|&&(known, _)| known == id)
-            .map(|&(_, slot)| slot);
-        if let Some(place) = slot.and_then(|slot| self.slots.get_mut(slot)) {
-            place.set(entry.clone());
+        let slot = self.slot_of.get(rank).copied().unwrap_or(NO_PLACE);
+        if let Some(place) = self.slots.get_mut(usize::from(slot)) {
+            place.set(entry);
         }
     }
 }
@@ -1073,10 +1164,9 @@ pub trait Admits: sealed::Sealed + Copy {
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier` and which occupies `bytes` is shown to a hook that reads as a
     /// participant, judged by `set`, `seen` holding what the scan noted of
-    /// the entries before it:
-    /// `Ok(true)` where it is shown, `Ok(false)` where it is read past, and the
-    /// entry refused where it is, its refusal recorded in `reader` as the
-    /// frame's (docs/adr/0128, docs/adr/0199).
+    /// the entries before it, and the rank of its identity among those the
+    /// chain knows ([`EntryAdmitted`]); the entry refused where it is, its refusal
+    /// recorded in `reader` as the frame's (docs/adr/0128, docs/adr/0199).
     fn admits(
         self,
         reader: &mut SceReader<'_>,
@@ -1085,7 +1175,26 @@ pub trait Admits: sealed::Sealed + Copy {
         carrier: u64,
         bytes: &[u8],
         seen: &mut Self::Seen,
-    ) -> Result<bool, RefusedEntry>;
+    ) -> Result<EntryAdmitted, RefusedEntry>;
+
+    /// The rank of the identity of the entry whose identifier carrier is
+    /// `carrier` among those the chain knows, judging nothing: what the scan
+    /// of a hook that reads for an observer keeps and notes the entry by
+    /// ([`Kept`], docs/adr/0225, D2, amendment of 2026-12-17).
+    fn noted(self, carrier: u64) -> Option<u32>;
+}
+
+/// What the admission of a chain answers of an entry a scan whose hook reads
+/// as a participant has read ([`Admits::admits`]): whether the entry is shown
+/// to the hook, and the rank of its identity among those the chain knows
+/// ([`ChainAdmit::rank`]), by which the scan keeps it ([`Kept`]), `None` for
+/// an identity it does not know (docs/adr/0225, D2, amendment of 2026-12-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryAdmitted {
+    /// Whether the entry is shown to the hook.
+    pub shown: bool,
+    /// The rank of its identity among those the chain knows.
+    pub rank: Option<u32>,
 }
 
 mod sealed {
@@ -1112,8 +1221,16 @@ impl Admits for AdmitsEvery {
         _carrier: u64,
         _bytes: &[u8],
         _seen: &mut (),
-    ) -> Result<bool, RefusedEntry> {
-        Ok(true)
+    ) -> Result<EntryAdmitted, RefusedEntry> {
+        Ok(EntryAdmitted {
+            shown: true,
+            rank: None,
+        })
+    }
+
+    #[inline(always)]
+    fn noted(self, _carrier: u64) -> Option<u32> {
+        None
     }
 }
 
@@ -1131,8 +1248,13 @@ impl Admits for &'static ChainAdmit {
         carrier: u64,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> Result<bool, RefusedEntry> {
+    ) -> Result<EntryAdmitted, RefusedEntry> {
         ChainAdmit::admit(self, reader, set, site, carrier, bytes, seen)
+    }
+
+    #[inline(always)]
+    fn noted(self, carrier: u64) -> Option<u32> {
+        ChainAdmit::noted(self, carrier)
     }
 }
 
@@ -1334,6 +1456,13 @@ impl RuleScan {
 /// Each entry counted is handed to `judge`, as [`walk_chain`] hands it: a
 /// value of the scan, so every chain of one entry walk, hook and admission is
 /// scanned by one instance whatever each site notes of it (docs/adr/0195).
+///
+/// Each entry counted of an identity the admission knows is handed to `keep`
+/// by its rank, the rank the admission found as it judged the entry, or
+/// noted it for a hook that reads for an observer, which puts it in its slot
+/// and notes where the first entry of each kind a gate asks for stands
+/// ([`Kept`]): the view keeps entries and reads its gates on the chain by the
+/// one reading of each identity (docs/adr/0225, D2, amendment of 2026-12-17).
 #[inline(never)]
 pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
@@ -1341,6 +1470,7 @@ pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     site: ChainSite,
     hook: &mut H,
     scan: ChainScan<K>,
+    mut keep: Kept<'_, W::Entry<'f>>,
     mut judge: Option<&mut dyn Judge<W::Entry<'f>>>,
 ) -> ChainScanned
 where
@@ -1368,32 +1498,49 @@ where
         // observer is shown every entry (docs/adr/0173 decision 5). A
         // participant's hook chooses the set of rules the chain is judged by
         // and is handed the entry they refuse (docs/adr/0199, D1 and D5).
-        let shown = !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS || {
+        let admitted = if <H as ChainHook<'f, W::Entry<'f>>>::ADMITS {
             let set = <H as ChainHook<'f, W::Entry<'f>>>::admission(hook, site);
             let bytes = reader.since(at);
             match rule
                 .admit
                 .admits(reader, set, site, carrier, bytes, &mut seen)
             {
-                Ok(shown) => shown,
+                Ok(admitted) => admitted,
                 Err(refused) => {
                     <H as ChainHook<'f, W::Entry<'f>>>::refused(hook, site, refused);
-                    false
+                    EntryAdmitted {
+                        shown: false,
+                        rank: None,
+                    }
                 }
             }
+        } else {
+            EntryAdmitted {
+                shown: true,
+                rank: rule.admit.noted(carrier),
+            }
         };
-        if shown {
+        if admitted.shown {
             show_entry(reader, hook, site, &entry, at);
         }
-        // Counted where its read and its show are whole, and judged where it
-        // is counted, as [`walk_chain`] counts and judges.
-        if !reader.failed() {
+        // Counted where its read and its show are whole, and judged and kept
+        // where it is counted, as [`walk_chain`] counts and judges; kept last,
+        // moved into its slot once the walk has carried what it carries.
+        let kept = if reader.failed() {
+            None
+        } else {
             scanned.counted(reader, start);
             if let Some(judge) = judge.as_deref_mut() {
                 judge.judge(&entry);
             }
-        }
+            // The entry stands last among those counted.
+            let at = usize::try_from(scanned.count - 1).unwrap_or(usize::MAX);
+            admitted.rank.map(|rank| (rank, at))
+        };
         W::advance(&entry, &mut args);
+        if let Some((rank, at)) = kept {
+            keep.keep(rank, at, entry);
+        }
         another = chain.after(reader, carrier);
     }
     chain.close(reader);
@@ -2036,7 +2183,16 @@ mod tests {
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
         let mut r = SceReader::new(bytes);
-        let count = walk_chain_with::<Walk, _, _, 1>(&mut r, rule, SITE, hook, scan(), None).count;
+        let count = walk_chain_with::<Walk, _, _, 1>(
+            &mut r,
+            rule,
+            SITE,
+            hook,
+            scan(),
+            Kept::nothing(),
+            None,
+        )
+        .count;
         (count, r.verdict(), r.remaining())
     }
 
@@ -2379,7 +2535,7 @@ mod tests {
         set: &AdmissionSet,
         carrier: u64,
         seen: &mut u64,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<u32>, Refusal> {
         if set.refuse_reserved && reserved != 0 && carrier & reserved == reserved {
             return Err(Refusal::Reserved);
         }
@@ -2392,13 +2548,15 @@ mod tests {
                 if again && known[at].1 == Repeat::Refuse {
                     Err(Refusal::Repeated)
                 } else {
-                    Ok(true)
+                    Ok(Some(
+                        u32::try_from(at).expect("a chain knows at most 64 identities"),
+                    ))
                 }
             }
             None if (carrier >> mark) & 1 == 1 && set.refuse_unknown_mandatory => {
                 Err(Refusal::UnknownMandatory)
             }
-            None => Ok(false),
+            None => Ok(None),
         }
     }
 
@@ -2470,8 +2628,14 @@ mod tests {
     }
 
     /// The table of a view that keeps identity 1 in its first slot and 2 in
-    /// its second, as a printed view states it (docs/adr/0225, D2).
-    static KEPT_ONE_TWO: [(u64, usize); 2] = [(1, 0), (2, 1)];
+    /// its second, by the rank [`ADMIT`] holds each at, as a printed view
+    /// states it (docs/adr/0225, D2, amendment of 2026-12-17): [`ADMIT`]
+    /// knows three identities, and 5 is kept in no slot.
+    const KEPT_ONE_TWO: [u8; 3] = ADMIT.by_rank::<3>(&[(1, 0), (2, 1)]);
+
+    /// The table of a view whose gates ask for identity 5, its first kind,
+    /// and 2, its second.
+    const NOTED_FIVE_TWO: [u8; 3] = ADMIT.by_rank::<3>(&[(5, 0), (2, 1)]);
 
     /// The heads of the entries the slots `slots` hold, none where a slot
     /// holds none.
@@ -2479,43 +2643,147 @@ mod tests {
         core::array::from_fn(|at| slots[at].as_option().map(|e| e.head))
     }
 
-    /// A printed view keeps the last entry of each identity it names, read by
-    /// its admission off the carrier it names, in the slot its table names,
-    /// and keeps no entry of an identity it names no slot for.
+    /// What a scan by [`FRAME_ADMITTING`] keeps and notes: the slots of the
+    /// entries kept by identity, the chain's first entry, and where the first
+    /// entry of each kind [`NOTED_FIVE_TWO`] names stands.
+    struct KeptAndNoted {
+        slots: [Maybe<Entry>; 2],
+        first: Option<Entry>,
+        kinds: [Option<usize>; 2],
+    }
+
+    /// Scan `bytes` by [`FRAME_ADMITTING`] with `hook`, keeping the entries
+    /// `slot_of` names a slot for, the chain's first entry, and noting the
+    /// kinds of [`NOTED_FIVE_TWO`]: the count, the reader's verdict, and what
+    /// the scan kept and noted.
+    fn scan_keeping<H: for<'f> ChainHook<'f, Entry>>(
+        bytes: &'static [u8],
+        hook: &mut H,
+        slot_of: &[u8],
+    ) -> (u32, Result<(), CodecError>, KeptAndNoted) {
+        let mut keeps = KeptAndNoted {
+            slots: [Maybe::none(), Maybe::none()],
+            first: None,
+            kinds: [None; 2],
+        };
+        let mut r = SceReader::new(bytes);
+        let mut keep_first = KeepFirst::new(&mut keeps.first);
+        let count = walk_chain_with::<Walk, _, _, 1>(
+            &mut r,
+            &FRAME_ADMITTING,
+            SITE,
+            hook,
+            scan(),
+            Kept::new(slot_of, &mut keeps.slots).noting(&NOTED_FIVE_TWO, &mut keeps.kinds),
+            Some(&mut keep_first),
+        )
+        .count;
+        (count, r.verdict(), keeps)
+    }
+
+    /// A rank is an identity's place among those the admission knows,
+    /// ascending, in either form it holds them in, and a view's table of
+    /// places is read by it; an identity the build does not know has no rank
+    /// and is left out of the table (docs/adr/0225, D2, amendment of
+    /// 2026-12-17).
+    ///
+    /// Turns red where `ChainAdmit::rank` counts the bits of a dense
+    /// admission otherwise than below the identity's own, or where
+    /// `ChainAdmit::by_rank` puts a place at another rank than its identity's.
+    #[test]
+    fn a_rank_is_an_identitys_place_among_those_the_chain_knows() {
+        assert!(matches!(ADMIT.known, Known::Dense { .. }));
+        assert_eq!(
+            [1, 2, 3, 5].map(|id| ADMIT.rank(id)),
+            [Some(0), Some(1), None, Some(2)]
+        );
+        assert_eq!(KEPT_ONE_TWO, [0, 1, NO_PLACE]);
+        assert_eq!(NOTED_FIVE_TWO, [NO_PLACE, 1, 0]);
+        // An identity the build does not know, 3, is left out.
+        const TWO_FIRST: [u8; 3] = ADMIT.by_rank::<3>(&[(2, 0), (5, 1), (3, 2)]);
+        assert_eq!(TWO_FIRST, [NO_PLACE, 0, 1]);
+        // Identities past 128 are listed and ranked by their place.
+        static LISTED: ChainAdmit = ChainAdmit::new(
+            &[
+                (3, Repeat::Last),
+                (200, Repeat::Last),
+                (201, Repeat::Refuse),
+            ],
+            Span::range(0, 8),
+            Span::range(6, 1),
+        );
+        assert!(matches!(LISTED.known, Known::Listed { .. }));
+        assert_eq!(
+            [3, 200, 201, 4].map(|id| LISTED.rank(id)),
+            [Some(0), Some(1), Some(2), None]
+        );
+        const LISTED_KEPT: [u8; 3] = LISTED.by_rank::<3>(&[(201, 0), (3, 1)]);
+        assert_eq!(LISTED_KEPT, [1, NO_PLACE, 0]);
+        // An identity in the second word of a dense admission ranks above
+        // those of the first.
+        static HIGH: ChainAdmit = ChainAdmit::new(
+            &[(3, Repeat::Last), (70, Repeat::Last), (100, Repeat::Last)],
+            Span::range(0, 7),
+            Span::range(6, 1),
+        );
+        assert!(matches!(HIGH.known, Known::Dense { .. }));
+        assert_eq!(
+            [3, 70, 100, 64].map(|id| HIGH.rank(id)),
+            [Some(0), Some(1), Some(2), None]
+        );
+    }
+
+    /// A printed view keeps the last entry of each identity it names, by the
+    /// rank its admission read off the carrier, in the slot its table names,
+    /// keeps no entry of an identity it names no slot for, and notes where the
+    /// first entry of each kind its gates ask for stands among those counted.
+    ///
+    /// Turns red where `walk_chain_with` keeps an entry by a rank other than
+    /// the one its admission answered, keeps one it did not count, or notes a
+    /// kind at another place than the first entry of it counted.
     #[test]
     fn a_view_keeps_the_last_entry_of_each_identity_it_names_in_its_slot() {
         // The heads 0x24 and 0x04 are both identity 1 (bit 5 is no bit of
         // it), 0x08 is 2, 0x14 is 5, which the view keeps nowhere, and 0x0C is
         // 3, which the chain does not know and reads past.
-        let mut slots: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
-        let mut keep = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut slots);
-        let mut r = SceReader::new(&[0x24, 0x08, 0x14, 0x0C, 0x04]);
-        let count = walk_chain_with::<Walk, _, _, 1>(
-            &mut r,
-            &FRAME_ADMITTING,
-            SITE,
-            &mut below_all(),
-            scan(),
-            Some(&mut keep),
-        )
-        .count;
-        assert_eq!((count, r.verdict()), (5, Ok(())));
-        assert_eq!(kept_heads(&slots), [Some(0x04), Some(0x08)]);
-        // A chain that holds no entry of a kept identity leaves its slot none.
-        let mut slots: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
-        let mut keep = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut slots);
-        let mut r = SceReader::new(&[0x14, 0x08]);
-        let count = walk_chain_with::<Walk, _, _, 1>(
-            &mut r,
-            &FRAME_ADMITTING,
-            SITE,
-            &mut below_all(),
-            scan(),
-            Some(&mut keep),
-        )
-        .count;
+        let frame = &[0x24, 0x08, 0x14, 0x0C, 0x04];
+        let (count, verdict, keeps) = scan_keeping(frame, &mut below_all(), &KEPT_ONE_TWO);
+        assert_eq!((count, verdict), (5, Ok(())));
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x04), Some(0x08)]);
+        assert_eq!(keeps.kinds, [Some(2), Some(1)]);
+        // A chain that holds no entry of a kept identity leaves its slot none,
+        // and notes no kind it holds none of.
+        let (count, _, keeps) = scan_keeping(&[0x14, 0x24], &mut below_all(), &KEPT_ONE_TWO);
         assert_eq!(count, 2);
-        assert_eq!(kept_heads(&slots), [None, Some(0x08)]);
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x24), None]);
+        assert_eq!(keeps.kinds, [Some(0), None]);
+        // A refused entry is neither kept nor noted: the second 2 refuses the
+        // frame.
+        let (count, verdict, keeps) =
+            scan_keeping(&[0x04, 0x08, 0x08], &mut below_all(), &KEPT_ONE_TWO);
+        assert_eq!((count, verdict), (2, Err(CodecError::ChainEntryRefused)));
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x04), Some(0x08)]);
+        assert_eq!(keeps.kinds, [None, Some(1)]);
+    }
+
+    /// A view whose hook reads for an observer keeps and notes the entries of
+    /// the identities its admission knows as a participant's does, by the rank
+    /// its admission reads and judging nothing: every entry is shown, a repeat
+    /// the participant would refuse among them, and the last of it is kept.
+    ///
+    /// Turns red where `walk_chain_with` keeps or notes nothing for a hook
+    /// that reads for an observer (`Admits::noted`).
+    #[test]
+    fn a_view_read_for_an_observer_keeps_and_notes_what_a_participants_does() {
+        let mut observer = Observer {
+            seen: heapless::Vec::new(),
+        };
+        let frame = &[0x08, 0x24, 0x1C, 0x0C, 0x09, 0x02];
+        let (count, verdict, keeps) = scan_keeping(frame, &mut observer, &KEPT_ONE_TWO);
+        assert_eq!((count, verdict), (5, Ok(())));
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x24), Some(0x09)]);
+        assert_eq!(keeps.kinds, [None, Some(0)]);
+        assert_eq!(observer.seen, [0x08, 0x24, 0x1C, 0x0C, 0x09]);
     }
 
     /// The identity a view keeps by is the whole one its admission reads, its
@@ -2523,50 +2791,26 @@ mod tests {
     /// identity 5, which a view that keeps 1 does not keep in 1's slot.
     #[test]
     fn a_view_keeps_an_entry_by_its_whole_identity() {
-        static KEPT_ONE: [(u64, usize); 1] = [(1, 0)];
-        let mut slots: [Maybe<Entry>; 1] = [Maybe::none()];
-        let marked = Entry {
-            head: 0x14,
-            ..Entry::default()
-        };
-        Judge::judge(
-            &mut KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE, &mut slots),
-            &marked,
-        );
-        assert_eq!(kept_heads(&slots), [None]);
-        let unmarked = Entry {
-            head: 0x04,
-            ..Entry::default()
-        };
-        Judge::judge(
-            &mut KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE, &mut slots),
-            &unmarked,
-        );
-        assert_eq!(kept_heads(&slots), [Some(0x04)]);
+        const KEPT_ONE: [u8; 3] = ADMIT.by_rank::<3>(&[(1, 0)]);
+        let (_, _, keeps) = scan_keeping(&[0x14], &mut below_all(), &KEPT_ONE);
+        assert_eq!(kept_heads(&keeps.slots), [None, None]);
+        assert_eq!(keeps.kinds, [Some(0), None]);
+        let (_, _, keeps) = scan_keeping(&[0x04], &mut below_all(), &KEPT_ONE);
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x04), None]);
+        assert_eq!(keeps.kinds, [None, None]);
     }
 
     /// A view that holds its chain as its first entry and the list after it
-    /// keeps that first entry by the same keep, and keeps it once: a later
-    /// entry, of a kept identity or not, does not take its place.
+    /// keeps that first entry by the runtime's keep of the first entry beside
+    /// the entries it keeps by identity, and keeps it once: a later entry, of
+    /// a kept identity or not, does not take its place.
     #[test]
-    fn a_view_keeps_its_chains_first_entry_by_the_same_keep() {
-        let mut slots: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
-        let mut first: Option<Entry> = None;
-        let mut keep =
-            KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut slots).keeping_first(&mut first);
-        let mut r = SceReader::new(&[0x14, 0x08, 0x04]);
-        let count = walk_chain_with::<Walk, _, _, 1>(
-            &mut r,
-            &FRAME_ADMITTING,
-            SITE,
-            &mut below_all(),
-            scan(),
-            Some(&mut keep),
-        )
-        .count;
-        assert_eq!((count, r.verdict()), (3, Ok(())));
-        assert_eq!(first.map(|e| e.head), Some(0x14));
-        assert_eq!(kept_heads(&slots), [Some(0x04), Some(0x08)]);
+    fn a_view_keeps_its_chains_first_entry_beside_its_entries_by_identity() {
+        let (count, verdict, keeps) =
+            scan_keeping(&[0x14, 0x08, 0x04], &mut below_all(), &KEPT_ONE_TWO);
+        assert_eq!((count, verdict), (3, Ok(())));
+        assert_eq!(keeps.first.map(|e| e.head), Some(0x14));
+        assert_eq!(kept_heads(&keeps.slots), [Some(0x04), Some(0x08)]);
     }
 
     /// A view that keeps nothing of its chain but its first entry keeps it by
@@ -2583,6 +2827,7 @@ mod tests {
             SITE,
             &mut below_all(),
             scan(),
+            Kept::nothing(),
             Some(&mut keep),
         )
         .count;
@@ -2591,31 +2836,33 @@ mod tests {
     }
 
     /// Two views that keep different identities of chains of one entry type
-    /// keep them by one function, each by its own table (docs/adr/0225, D2):
-    /// what differs between them is data, and neither declares a judge.
+    /// keep them by one function of the scan, each by its own table
+    /// (docs/adr/0225, D2): what differs between them is data, and neither
+    /// declares a judge.
     #[test]
     fn two_views_keep_their_entries_by_one_function_and_two_tables() {
-        static KEPT_TWO_FIRST: [(u64, usize); 2] = [(2, 0), (1, 1)];
-        // The one function, named once and called for both views.
-        let judge = <KeepByIdentity<'_, Entry> as Judge<Entry>>::judge;
-        let one = Entry {
-            head: 0x04,
-            ..Entry::default()
-        };
-        let two = Entry {
-            head: 0x08,
-            ..Entry::default()
-        };
-        let mut first: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
-        let mut second: [Maybe<Entry>; 2] = [Maybe::none(), Maybe::none()];
-        let mut keep_first = KeepByIdentity::new(&ADMIT, 0, &KEPT_ONE_TWO, &mut first);
-        let mut keep_second = KeepByIdentity::new(&ADMIT, 0, &KEPT_TWO_FIRST, &mut second);
-        for entry in [&one, &two] {
-            judge(&mut keep_first, entry);
-            judge(&mut keep_second, entry);
+        const KEPT_TWO_FIRST: [u8; 3] = ADMIT.by_rank::<3>(&[(2, 0), (1, 1)]);
+        let (_, _, one) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_ONE_TWO);
+        let (_, _, two) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_TWO_FIRST);
+        assert_eq!(kept_heads(&one.slots), [Some(0x04), Some(0x08)]);
+        assert_eq!(kept_heads(&two.slots), [Some(0x08), Some(0x04)]);
+    }
+
+    /// The notes a scan takes by rank are the notes a gate and a group read:
+    /// the count it counted, and the first entry of each kind.
+    #[test]
+    fn notes_taken_by_rank_answer_as_notes_taken_entry_by_entry() {
+        let (count, _, keeps) = scan_keeping(&[0x24, 0x08, 0x14], &mut below_all(), &KEPT_ONE_TWO);
+        let scanned = crate::codec::ChainNotes::<2>::scanned(count, keeps.kinds);
+        let mut noted = crate::codec::ChainNotes::<2>::new();
+        for head in [0x24u8, 0x08, 0x14] {
+            let id = (head >> 2) & 7;
+            noted.note([id == 5, id == 2]);
         }
-        assert_eq!(kept_heads(&first), [Some(0x04), Some(0x08)]);
-        assert_eq!(kept_heads(&second), [Some(0x08), Some(0x04)]);
+        for kind in 0..2 {
+            assert_eq!(scanned.first(kind), noted.first(kind), "{kind}");
+        }
+        assert_eq!(scanned.count(), noted.count());
     }
 
     #[test]
@@ -2779,6 +3026,7 @@ mod tests {
             SITE,
             &mut hook,
             scan(),
+            Kept::nothing(),
             Some(&mut judge),
         )
         .count;
@@ -2795,6 +3043,7 @@ mod tests {
             SITE,
             &mut below_all(),
             scan(),
+            Kept::nothing(),
             Some(&mut judge),
         )
         .count;
@@ -2818,6 +3067,7 @@ mod tests {
         ChainSite,
         &mut (),
         ChainScan<1>,
+        Kept<'_, Entry>,
         Option<&mut dyn Judge<Entry>>,
     ) -> ChainScanned;
 
@@ -2849,6 +3099,7 @@ mod tests {
                 SITE,
                 &mut (),
                 scan(),
+                Kept::nothing(),
                 Some(&mut tallied)
             )
             .count,
@@ -2862,6 +3113,7 @@ mod tests {
                 SITE,
                 &mut (),
                 scan(),
+                Kept::nothing(),
                 Some(&mut counted)
             )
             .count,
@@ -2869,7 +3121,16 @@ mod tests {
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &FRAME_ANY, SITE, &mut (), scan(), None).count,
+            by_data(
+                &mut r,
+                &FRAME_ANY,
+                SITE,
+                &mut (),
+                scan(),
+                Kept::nothing(),
+                None
+            )
+            .count,
             3
         );
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);

@@ -908,7 +908,7 @@ unsafe fn chain_entry<'f>(
             let set = hook.admission(key, site);
             let bytes = reader.since(at);
             match admit.admit(reader, set, site, carrier, bytes, seen) {
-                Ok(shown) => shown,
+                Ok(admitted) => admitted.shown,
                 Err(refused) => {
                     hook.refused(key, site, refused);
                     false

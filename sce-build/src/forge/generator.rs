@@ -19539,13 +19539,36 @@ fn render_codec(
                             // entry, the first entry of a list of one entry or
                             // more, is noted as the scan counts each entry.
                             let kept = rust_view::kept_fields(f, imports);
+                            // docs/adr/0225, D2, amendment of 2026-12-17: the
+                            // scan notes the kinds the gates ask for by the
+                            // rank its admission reads each entry's identity
+                            // at, where the admission knows every one of them.
+                            let ranked = match &scan_plan {
+                                Ok(plan) => plan
+                                    .admission()
+                                    .map(|spans| {
+                                        rust_view::chain_ranked_kinds(
+                                            spans,
+                                            &chain_has_values(&m.fields, &f.id),
+                                        )
+                                    })
+                                    .unwrap_or_default(),
+                                Err(_) => Vec::new(),
+                            };
                             let admit = match &scan_plan {
-                                Ok(plan) if !kept.is_empty() => Some((
-                                    shared_admit.unwrap_or_else(|| {
-                                        format!("{}_ADMIT", scan_table.trim_end_matches("_SCAN"))
-                                    }),
-                                    plan.carrier(),
-                                )),
+                                Ok(plan) if !kept.is_empty() || !ranked.is_empty() => {
+                                    plan.admission().map(|spans| {
+                                        (
+                                            shared_admit.unwrap_or_else(|| {
+                                                format!(
+                                                    "{}_ADMIT",
+                                                    scan_table.trim_end_matches("_SCAN")
+                                                )
+                                            }),
+                                            spans.known.len(),
+                                        )
+                                    })
+                                }
                                 _ => None,
                             };
                             let entry_view = format!(
@@ -19559,6 +19582,7 @@ fn render_codec(
                                     .iter()
                                     .map(|kind| (kind.has.clone(), kind.of_any.clone()))
                                     .collect(),
+                                ranked,
                                 kept,
                                 slots: rust_view::chain_slots_local(&f.id),
                                 admit,
@@ -24361,6 +24385,12 @@ pub(crate) struct AdmissionSpans {
     /// whole number of bytes (docs/adr/0199, D4); `None` where it is not, which
     /// a body named of a known identity is refused for.
     pub(crate) body_at: Option<u32>,
+    /// Whether the identity, whole, is the value `entry-id` reads, as a gate
+    /// on the chain after it compares it (`has`): the mark is one of the bits
+    /// `entry-id` reads and the lowest of them is the identity's lowest, so
+    /// the bit of a known identity in what a scan answers it read is that
+    /// gate's answer (docs/adr/0225, D2, amendment of 2026-12-17).
+    pub(crate) gates_read_identity: bool,
 }
 
 impl AdmissionSpans {
@@ -24560,6 +24590,7 @@ pub(crate) fn resolve_chain_admission(
         known: Vec::new(),
         reserved,
         body_at,
+        gates_read_identity: in_carrier & mark != 0 && whole_shift == shift,
     };
     for entry in &admission.known {
         let identity = spans.whole(entry.id, entry.mandatory);

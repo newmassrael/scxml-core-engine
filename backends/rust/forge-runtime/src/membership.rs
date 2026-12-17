@@ -156,6 +156,19 @@ impl<const N: usize> ChainNotes<N> {
         }
     }
 
+    /// The notes of a scan that counted `count` entries and noted where the
+    /// first entry of each kind stands among them in `first`, none where it
+    /// read none: the notes a scan takes of the kinds that are identities its
+    /// chain's admission knows, by the rank it found each entry's identity at
+    /// (`crate::codec::Kept::noting`, docs/adr/0225, D2, amendment of
+    /// 2026-12-17), which no judge of the view's declares.
+    pub const fn scanned(count: u32, first: [Option<usize>; N]) -> Self {
+        Self {
+            count: count as usize,
+            first,
+        }
+    }
+
     /// Note the next entry the scan counted, `kinds[k]` saying whether it is of
     /// the kind at `k`.
     #[inline]
