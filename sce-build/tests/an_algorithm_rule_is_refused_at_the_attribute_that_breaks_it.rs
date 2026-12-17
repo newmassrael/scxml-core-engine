@@ -1682,16 +1682,16 @@ fn written_under(dir: &Path) -> String {
 /// The read of the proposal's present text each backend writes the overlay
 /// with, widened into the field of the terms as a text field is: Rust borrows
 /// the bounded text through the runtime's proven read, C11 reads the buffer the
-/// optional struct holds, C++ the text its `std::optional` holds, Go the value
-/// `Proven()` answers, Kotlin the runtime's `SceOptional.proven`. Python reads
-/// the `str` itself, as it reads the bare field, so no spelling tells the two
-/// apart there.
+/// optional struct holds in the record its caller lends by a pointer, C++ the
+/// text its `std::optional` holds, Go the value `Proven()` answers, Kotlin the
+/// runtime's `SceOptional.proven`. Python reads the `str` itself, as it reads
+/// the bare field, so no spelling tells the two apart there.
 fn present_read(language: Language) -> Option<&'static str> {
     match language {
         Language::Rust => {
             Some("::widened(sce_forge_runtime::optional::proven_ref(&proposal.name))")
         }
-        Language::C11 => Some("(proposal.name.value.data)"),
+        Language::C11 => Some("= (*proposal).name.value.data;"),
         Language::Cpp => Some("OwnedText<128>(*proposal.name)"),
         Language::Go => Some("proposal.Name.Proven()"),
         Language::Kotlin => Some("com.sce.forge.runtime.SceOptional.proven(proposal.name)"),
