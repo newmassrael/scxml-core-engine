@@ -99,21 +99,31 @@ ComposedEffect(e, f) ==
 
 \* Then, of the effect e of the statements before the statement S, given as
 \* a value: S runs only where e neither ended nor was cut, and its effect is
-\* given to ComposedEffect as a value too, read once by the record's EXCEPT
-\* whose @ it is, as Values.tla's strict folds read their accumulator.
+\* given to ComposedEffect as a value too, read once by the EXCEPT of
+\* thenRan whose @ it is, as Values.tla's strict folds read their
+\* accumulator. The record is named for the reason Then gives.
 \* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 ThenRead(e, S(_)) ==
     IF e.cut \/ (FailureEndsBlock /\ e.ended) THEN e
-    ELSE [[value |-> S(e.data)] EXCEPT !.value = ComposedEffect(e, @)].value
+    ELSE LET thenRan == [value |-> S(e.data)]
+         IN [thenRan EXCEPT !.value = ComposedEffect(e, @)].value
 
 \* The effect f of a statement after the effect e of the statements before
 \* it: f is S of the datamodel e leaves, and runs only where e neither ended
 \* nor was cut. A block is a chain of these, one a statement, so e is read
 \* once, by the record whose @ ThenRead is given: where TLC keeps no value
 \* (under a prime) a chain of n statements whose step read e k times would
-\* cost k^n (docs/adr/0115, D15, "Labelled by the alias").
+\* cost k^n (docs/adr/0115, D15, "Labelled by the alias"). The record is
+\* thenHeld and not written where EXCEPT reads it, since the checkers read @
+\* two ways: TLC binds it to the value, and Apalache writes it out as the
+\* field of the record EXCEPT names, once for each @, and gives an operator
+\* its argument as text, once for each read. Written there, e stands in the
+\* formula once for each time ThenRead reads it, k^n of them in a chain; a
+\* LET with no parameter is one value to Apalache, so e stands in it once.
 \* @type: ({data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}, $data => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool}) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
-Then(e, S(_)) == [[value |-> e] EXCEPT !.value = ThenRead(@, S)].value
+Then(e, S(_)) ==
+    LET thenHeld == [value |-> e]
+    IN [thenHeld EXCEPT !.value = ThenRead(@, S)].value
 
 \* A statement whose expression answered r: OnOk of its value, the failure
 \* where it failed, the cut where it is Beyond.

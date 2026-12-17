@@ -753,8 +753,11 @@ declares an operator `RECURSIVE`, which the judge of theorems refuses by name. T
 numeral past TLC's range, which TLC refuses as it reads the module even where it is never evaluated (a larger value is
 a product of numerals TLC reads, formed only where it is evaluated), and no two definitions, a `LET`'s among them,
 of one name, which Apalache refuses once it flattens the modules into one specification
-(`the_semantics_is_read_whole_by_both_checkers`). Each constant and variable carries Apalache's type in a comment
-(`@type:`), which TLC reads as a comment.
+(`the_semantics_is_read_whole_by_both_checkers`). What an `EXCEPT` that reads `@` is applied to is a name, a `LET` with
+no parameter where it would be a record or a call: TLC binds `@` to the value, and Apalache writes it out once for each
+`@`, so a record written there is a copy of what it holds at each, and a chain of such steps a power of them
+(`an_except_that_reads_its_old_value_is_applied_to_a_name`; docs/adr/0115, D15, "Labelled by the alias"). Each constant
+and variable carries Apalache's type in a comment (`@type:`), which TLC reads as a comment.
 
 What is derived from constants alone is defined where TLC evaluates it once. TLC evaluates a constant definition
 before it explores only in a module that is not instantiated with parameters, and a definition of `AppendixD`, which
