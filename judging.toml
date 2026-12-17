@@ -1,7 +1,7 @@
-value = "faeb18764bff105b075a913084bd25153f09bf46"
-at = 1797542828
+value = "0f085dd09f43160f01e7a029b1f6650e618c5f9a"
+at = 1797548069
 
 [[prefixes]]
-items = [925]
-verdict = "unmeasured"
-said = "the judge ended with status 2; its output da84861d23c61f3b (14 line(s))"
+items = [927]
+verdict = "fail"
+said = "formal-isolation: bx: job 20261217T225225Z-worktree-e90122: bx ended and left processes of its group running; each is given a TERM to end its part"
