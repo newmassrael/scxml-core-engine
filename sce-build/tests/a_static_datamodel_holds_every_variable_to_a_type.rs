@@ -16,11 +16,15 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::forge::codegen_matrix::{emitting, emitting_in_part};
-use sce_build::forge::model::ForgeKind;
+use sce_build::forge::model::{ForgeKind, SceType};
+use sce_build::forge::value_type::{
+    TypeOf, WrittenType, DECIMAL_LANDING, INDUCTIVE_LANDING, MAP_LANDING,
+};
 use sce_build::generator::Language;
 use tempfile::tempdir;
 
@@ -6919,6 +6923,297 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
                 ),
             }
         }
+    }
+}
+
+/// The namespace of SCE's elements and attributes.
+const SCE_NS: &str = "http://sce.dev/ext";
+
+/// What the type grammar's census asks of a constructor.
+enum Standing {
+    /// Every lane holds a value of it: it is in the refusal table, in the size
+    /// table and in an event schema of a scenario every lane replays.
+    EveryLane,
+    /// Not every lane holds one yet, by the decision named, so it is missing
+    /// from one of the three; a constructor found in all of them is
+    /// [`Standing::EveryLane`], and says so.
+    NotYet(&'static str),
+}
+
+/// The constructor at the top of `ty`, as the census names it, and what the
+/// census asks of it. The match names every constructor of the grammar, so one
+/// added to it does not compile here until its row is written, beside a type
+/// of it in [`ONE_OF_EACH`].
+fn standing(ty: &WrittenType) -> (&'static str, Standing) {
+    match ty {
+        TypeOf::Scalar(SceType::Enum(_)) => ("enum", Standing::EveryLane),
+        TypeOf::Scalar(_) => ("scalar", Standing::EveryLane),
+        TypeOf::Text { .. } => ("string", Standing::EveryLane),
+        TypeOf::Bytes { .. } => ("bytes", Standing::EveryLane),
+        TypeOf::Regexp { .. } => ("regexp", Standing::EveryLane),
+        TypeOf::Optional { .. } => ("optional", Standing::EveryLane),
+        TypeOf::Record { .. } => ("record", Standing::EveryLane),
+        TypeOf::Union { .. } => ("union", Standing::EveryLane),
+        TypeOf::List { .. } => ("list", Standing::EveryLane),
+        TypeOf::Map { .. } => ("map", Standing::NotYet(MAP_LANDING)),
+        TypeOf::Set { .. } => ("set", Standing::NotYet(MAP_LANDING)),
+        TypeOf::Decimal(_) => ("decimal", Standing::NotYet(DECIMAL_LANDING)),
+        // Each instance writes its argument in a parameter's place, so no lane
+        // is ever handed one.
+        TypeOf::Param { .. } => ("parameter", Standing::NotYet("docs/adr/0166, D5")),
+        TypeOf::Inductive { .. } => ("inductive", Standing::NotYet(INDUCTIVE_LANDING)),
+    }
+}
+
+/// A type of each constructor of the grammar, in the order [`standing`] names
+/// them.
+const ONE_OF_EACH: &[&str] = &[
+    "enum:Level",
+    "uint8",
+    "string[8]",
+    "bytes[8]",
+    "regexp[8]",
+    "optional<uint8>",
+    "record:Item",
+    "union:Shape",
+    "list<uint8>[2]",
+    "map<uint8, uint8>[2]",
+    "set<uint8>[2]",
+    "decimal(9, 2)",
+    "$T",
+    "record:Tree[3]",
+];
+
+/// The constructors of a written type at every depth, as [`standing`] names
+/// them.
+fn constructors_of_type(ty: &WrittenType, found: &mut BTreeSet<&'static str>) {
+    found.insert(standing(ty).0);
+    match ty {
+        TypeOf::Optional { elem } | TypeOf::List { elem, .. } => constructors_of_type(elem, found),
+        TypeOf::Map { key, value, .. } => {
+            constructors_of_type(key, found);
+            constructors_of_type(value, found);
+        }
+        TypeOf::Set { key, .. } => constructors_of_type(key, found),
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Regexp { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. } => {}
+    }
+}
+
+/// The constructors of a type as `tests/json_text/payload_refusal.json` spells
+/// one, at every depth, as [`standing`] names them.
+fn constructors_of_descriptor(descriptor: &serde_json::Value, found: &mut BTreeSet<&'static str>) {
+    // A text with no bound is its name alone, and an enum the list of its names.
+    if let Some(name) = descriptor.as_str() {
+        found.insert(if name == "string" { "string" } else { "scalar" });
+        return;
+    }
+    if descriptor.is_array() {
+        found.insert("enum");
+        return;
+    }
+    if let Some(elem) = descriptor.get("optional") {
+        found.insert("optional");
+        constructors_of_descriptor(elem, found);
+    } else if let Some(elem) = descriptor.get("list") {
+        found.insert("list");
+        constructors_of_descriptor(elem, found);
+    } else if let Some(fields) = descriptor.get("record") {
+        found.insert("record");
+        for field in fields.as_object().expect("a record's fields").values() {
+            constructors_of_descriptor(field, found);
+        }
+    } else if let Some(union) = descriptor.get("union") {
+        found.insert("union");
+        for case in union["cases"]
+            .as_object()
+            .expect("a union's cases")
+            .values()
+        {
+            if !case.is_null() {
+                constructors_of_descriptor(case, found);
+            }
+        }
+    } else {
+        let leaf = ["string", "bytes", "regexp"]
+            .into_iter()
+            .find(|leaf| descriptor.get(leaf).is_some())
+            .unwrap_or_else(|| panic!("the refusal table spells a type as {descriptor}"));
+        found.insert(leaf);
+    }
+}
+
+/// A constructor of the type grammar is the whole language's: every runtime
+/// refuses what is no value of it (the shared refusal table), its size is
+/// written out by hand (the size table), and a scenario every lane replays
+/// receives or sends one in an event's data (docs/adr/0092, section 12 item 7).
+/// A constructor added without its cases fails here and not in a consumer, and
+/// one a lane does not hold yet is named with the decision that lands it, until
+/// it is in all three.
+///
+/// That a lane replays the scenarios of each machine it lowers is
+/// `every_scenario_is_replayed_on_every_backend_that_lowers_its_machine`, so what
+/// is asked here is whether every lane lowers the machine.
+#[test]
+fn every_constructor_of_the_type_grammar_is_held_on_every_lane() {
+    let root = repo_root();
+    let json = |path: &Path| -> serde_json::Value {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("{} is read: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+
+    let mut refused = BTreeSet::new();
+    let table = json(&root.join("tests/json_text/payload_refusal.json"));
+    for case in table["cases"].as_array().expect("the refusal cases") {
+        constructors_of_descriptor(&case["type"], &mut refused);
+    }
+
+    let mut sized = BTreeSet::new();
+    let table = json(&root.join("sce-build/tests/fixtures/value_type_sizes.json"));
+    for row in table["sizes"].as_array().expect("the sizes") {
+        let text = row["type"].as_str().expect("a row names its type");
+        let ty = WrittenType::read(text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        // The row's own constructor alone: a list of numbers sizes a list.
+        sized.insert(standing(&ty).0);
+    }
+
+    // The constructors the event schemas of each scenario's machine hold. A
+    // standard statechart's schemas are the library's, and the fixtures state
+    // each constructor without them.
+    let fixtures = root.join("sce-build/tests/fixtures/static_datamodel");
+    let mut scenarios: Vec<PathBuf> = std::fs::read_dir(fixtures.join("scenarios"))
+        .expect("the scenarios directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    scenarios.sort();
+    let mut carried: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
+    for scenario in &scenarios {
+        let value = json(scenario);
+        let machine = value["machine"]
+            .as_str()
+            .expect("a scenario names its machine");
+        if machine.starts_with(sce_build::forge::stdlib::SCHEME) || carried.contains_key(machine) {
+            continue;
+        }
+        let text = std::fs::read_to_string(fixtures.join(format!("{machine}.scxml")))
+            .unwrap_or_else(|e| panic!("{machine}.scxml: {e}"));
+        let document = roxmltree::Document::parse(&text).expect("a fixture is XML");
+        let mut found = BTreeSet::new();
+        for import in document.descendants().filter(|node| {
+            node.has_tag_name((SCE_NS, "import")) && node.attribute("kind") == Some("event-schema")
+        }) {
+            let source = import.attribute("src").expect("an import names its file");
+            if source.starts_with(sce_build::forge::stdlib::SCHEME) {
+                continue;
+            }
+            let text = std::fs::read_to_string(fixtures.join(source))
+                .unwrap_or_else(|e| panic!("{machine} imports {source}: {e}"));
+            let schema = roxmltree::Document::parse(&text).expect("a schema is XML");
+            for spelling in schema
+                .descendants()
+                .filter(|node| node.tag_name().name() == "data")
+                .filter_map(|data| data.attribute((SCE_NS, "type")))
+            {
+                let ty = WrittenType::read(spelling)
+                    .unwrap_or_else(|e| panic!("{source}: {spelling}: {e:?}"));
+                constructors_of_type(&ty, &mut found);
+            }
+        }
+        carried.insert(machine.to_string(), found);
+    }
+
+    let siblings: Vec<(String, String)> = std::fs::read_dir(&fixtures)
+        .expect("the fixture directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "scxml"))
+        .map(|path| {
+            (
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&path).expect("a fixture"),
+            )
+        })
+        .collect();
+    let siblings: Vec<(&str, &str)> = siblings
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    // Asked once of a machine: most constructors are found in the same few.
+    let mut asked: BTreeMap<String, bool> = BTreeMap::new();
+    let mut on_every_lane = |machine: &str| -> bool {
+        *asked.entry(machine.to_string()).or_insert_with(|| {
+            let text = siblings
+                .iter()
+                .find(|(name, _)| *name == format!("{machine}.scxml"))
+                .expect("the machine is a fixture")
+                .1;
+            SCENARIO_DRIVERS
+                .iter()
+                .all(|(lang, _, _)| check_in(lang, text, &siblings).0)
+                && run_beside(&["lower"], text, &siblings).0
+        })
+    };
+
+    let mut named = BTreeSet::new();
+    for text in ONE_OF_EACH {
+        let ty = WrittenType::read(text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let (constructor, standing) = standing(&ty);
+        assert!(
+            named.insert(constructor),
+            "{text} is a second type of {constructor}, and each constructor has one"
+        );
+        let in_refusals = refused.contains(constructor);
+        let in_sizes = sized.contains(constructor);
+        // Asked last, since it runs the generator once for each lane.
+        let mut in_scenario = || {
+            carried
+                .iter()
+                .any(|(machine, found)| found.contains(constructor) && on_every_lane(machine))
+        };
+        match standing {
+            Standing::EveryLane => {
+                assert!(
+                    in_refusals,
+                    "{constructor}: no case of tests/json_text/payload_refusal.json reads one, \
+                     so no runtime is held to what it refuses"
+                );
+                assert!(
+                    in_sizes,
+                    "{constructor}: sce-build/tests/fixtures/value_type_sizes.json states no \
+                     size of one"
+                );
+                assert!(
+                    in_scenario(),
+                    "{constructor}: no scenario whose event schemas hold one is replayed on \
+                     every lane"
+                );
+            }
+            Standing::NotYet(decision) => assert!(
+                !(in_refusals && in_sizes && in_scenario()),
+                "{constructor} is refused, sized and replayed on every lane now, and the census \
+                 still names {decision} for it: make it Standing::EveryLane"
+            ),
+        }
+    }
+    // What the tables and the schemas hold is among them, so a constructor
+    // [`ONE_OF_EACH`] forgot is named by the first that writes it.
+    for constructor in refused
+        .iter()
+        .chain(&sized)
+        .chain(carried.values().flatten())
+    {
+        assert!(
+            named.contains(constructor),
+            "{constructor} is written in a table or a schema, and ONE_OF_EACH holds no type of it"
+        );
     }
 }
 

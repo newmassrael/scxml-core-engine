@@ -8597,36 +8597,32 @@ mod tests {
         table
     }
 
+    /// Each row of `tests/fixtures/value_type_sizes.json`, the sizes written
+    /// out by hand, is what the calculus answers.
     #[test]
     fn each_constructor_has_the_size_the_table_states() {
-        let env = table();
-        let both = |text: &str| {
+        let env = union_table();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/value_type_sizes.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let sizes = table["sizes"].as_array().expect("the rows");
+        assert!(!sizes.is_empty(), "no size to judge");
+        for row in sizes {
+            let text = row["type"].as_str().expect("a row names its type");
             let t = ty(text);
-            (
-                json_max_len(&t, &env).unwrap(),
-                cbor_max_len(&t, &env).unwrap(),
-            )
-        };
-        assert_eq!(both("uint8"), (3, 2));
-        assert_eq!(both("uint16"), (5, 3));
-        assert_eq!(both("uint32"), (10, 5));
-        assert_eq!(both("int8"), (4, 2));
-        assert_eq!(both("int16"), (6, 3));
-        assert_eq!(both("int32"), (11, 5));
-        assert_eq!(both("uint64"), (22, 9));
-        assert_eq!(both("int64"), (22, 9));
-        assert_eq!(both("float32"), (25, 5));
-        assert_eq!(both("float64"), (25, 9));
-        assert_eq!(both("bool"), (5, 1));
-        // "medium" is the longest name; its numbers, the closed enum's only
-        // values on CBOR, are each one byte.
-        assert_eq!(both("enum:SignalLevel"), (8, 1));
-        assert_eq!(both("string[8]"), (2 + 48, 1 + 8));
-        assert_eq!(both("bytes[24]"), (2 + 144, 2 + 24));
-        assert_eq!(both("optional<bool>"), (5, 1));
-        assert_eq!(both("optional<uint8>"), (4, 2));
-        assert_eq!(both("list<uint8>[3]"), (2 + 9 + 2, 1 + 6));
-        assert_eq!(both("list<list<uint8>[2]>[2]"), (2 + 2 * 9 + 1, 1 + 2 * 5));
+            assert_eq!(
+                (
+                    json_max_len(&t, &env).unwrap(),
+                    cbor_max_len(&t, &env).unwrap()
+                ),
+                (
+                    row["json"].as_u64().expect("J"),
+                    row["cbor"].as_u64().expect("C")
+                ),
+                "{text}"
+            );
+        }
     }
 
     #[test]

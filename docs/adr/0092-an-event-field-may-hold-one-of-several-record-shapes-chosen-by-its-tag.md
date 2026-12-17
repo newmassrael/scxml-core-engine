@@ -43,7 +43,10 @@
   - step 6, the standard library's `date_expression` and `resolve_date`, with the numerical conformance harness's
     argument of a union on all seven generated lanes and the Interpreter (the change that adds "Decided while landing
     step 6");
-  - steps 7 (the deterministic CBOR encoder) and 8 (the census) have not landed.
+  - step 8, the census (the change that lands the second part of ADR 0149's step 6), which names a constructor not every
+    lane holds yet, a map, a set, a decimal and a use of an inductive member among them, with the decision that lands
+    it;
+  - step 7 (the deterministic CBOR encoder) has not landed.
 - Date: 2026-11-06
 - Amends:
   - ADR 0086 section 1.1 (the type grammar gains `union:<alias>`), section 2.1 (the size calculus gains its row),

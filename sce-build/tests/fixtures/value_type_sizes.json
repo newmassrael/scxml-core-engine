@@ -1,0 +1,42 @@
+{
+  "about": [
+    "The size of a value of each constructor of the type grammar, written out by",
+    "hand (docs/adr/0086, section 2.1): `json` is J(T), the bytes of its largest",
+    "JSON text, and `cbor` is C(T), the bytes of its largest deterministic CBOR",
+    "encoding in the form an event's data is signed in.",
+    "",
+    "The names are those of the table `forge::value_type` sizes its tests in:",
+    "`SignalLevel` is a closed enum of one-byte numbers whose longest name is",
+    "`medium`, `Item` the batch item of docs/adr/0086, section 14.1, and `Shape`",
+    "the union of docs/adr/0092, section 12. A regular expression is the text it",
+    "is (docs/adr/0149, D3), and an optional is as long as `null` or its value.",
+    "",
+    "Read by `each_constructor_has_the_size_the_table_states`, which holds the",
+    "calculus to each row, and by",
+    "`every_constructor_of_the_type_grammar_is_held_on_every_lane`, which holds",
+    "every constructor a lane holds to having one."
+  ],
+  "sizes": [
+    { "type": "uint8", "json": 3, "cbor": 2 },
+    { "type": "uint16", "json": 5, "cbor": 3 },
+    { "type": "uint32", "json": 10, "cbor": 5 },
+    { "type": "int8", "json": 4, "cbor": 2 },
+    { "type": "int16", "json": 6, "cbor": 3 },
+    { "type": "int32", "json": 11, "cbor": 5 },
+    { "type": "uint64", "json": 22, "cbor": 9 },
+    { "type": "int64", "json": 22, "cbor": 9 },
+    { "type": "float32", "json": 25, "cbor": 5 },
+    { "type": "float64", "json": 25, "cbor": 9 },
+    { "type": "bool", "json": 5, "cbor": 1 },
+    { "type": "enum:SignalLevel", "json": 8, "cbor": 1 },
+    { "type": "string[8]", "json": 50, "cbor": 9 },
+    { "type": "regexp[8]", "json": 50, "cbor": 9 },
+    { "type": "bytes[24]", "json": 146, "cbor": 26 },
+    { "type": "optional<bool>", "json": 5, "cbor": 1 },
+    { "type": "optional<uint8>", "json": 4, "cbor": 2 },
+    { "type": "record:Item", "json": 401, "cbor": 112 },
+    { "type": "union:Shape", "json": 73, "cbor": 31 },
+    { "type": "list<uint8>[3]", "json": 13, "cbor": 7 },
+    { "type": "list<list<uint8>[2]>[2]", "json": 21, "cbor": 11 }
+  ]
+}
