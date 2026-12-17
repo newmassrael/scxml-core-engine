@@ -13,12 +13,14 @@
 // (a vle the encode derives from the run), and the gated payload of
 // `codec_present_if_length_ref`, at most 32 bytes after its length, which a gate
 // group holds, presented by a consumer's type through the codec's source and
-// read into the parts.
+// written where it lies.
 //
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
 
-use sce_forge_runtime::codec::{Bounded, FrameBytes, FrameRun, Maybe, RunWalk, SceCursor, VecSink};
+use sce_forge_runtime::codec::{
+    Bounded, ByteRun, FrameBytes, FrameRun, Maybe, RunWalk, SceCursor, VecSink,
+};
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
 // sweep: this file reads two of them.
@@ -170,7 +172,9 @@ impl CodecPresentIfLengthRefSource for GatheredPayload<'_> {
         0
     }
 
-    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<Payload<'_>> {
+    fn flags_has_payload(
+        &self,
+    ) -> CodecPresentIfLengthRefFlagsHasPayload<Bounded<impl ByteRun, 32>> {
         CodecPresentIfLengthRefFlagsHasPayload::HasPayload {
             payload: self.payload,
         }
@@ -189,8 +193,6 @@ fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
     let gathered = GatheredPayload {
         payload: Payload::new(FrameRun::new(&pieces)).expect("five bytes lie inside 32"),
     };
-    // A consumer's value reaches the encode through the parts it fills.
-    let by_source = CodecPresentIfLengthRefParts::of(&gathered);
     let parts = CodecPresentIfLengthRefParts {
         flags: 0,
         flags_has_payload: CodecPresentIfLengthRefFlagsHasPayload::HasPayload {
@@ -198,7 +200,8 @@ fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
         },
     };
     let mut by_slices = Vec::new();
-    let Ok(()) = by_source.encode(&mut VecSink::new(&mut by_slices));
+    let Ok(()) =
+        CodecPresentIfLengthRefWire::encode_form(&gathered, &mut VecSink::new(&mut by_slices));
     let mut by_whole = Vec::new();
     let Ok(()) = parts.encode(&mut VecSink::new(&mut by_whole));
     // The flag the payload's presence derives, the length derived from the
@@ -209,7 +212,7 @@ fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
         "the run is written otherwise than its concatenation"
     );
     assert_eq!(
-        CodecPresentIfLengthRefWire::measure(&by_source).len(),
+        CodecPresentIfLengthRefWire::measure(&gathered).len(),
         by_slices.len()
     );
     // The bound counts bytes, not slices: 32 bytes in two slices are held, and

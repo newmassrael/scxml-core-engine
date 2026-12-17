@@ -2,16 +2,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A `bytes` field is presented as a run of slices (docs/adr/0171, decision
-//! 7): a consumer's source and the parts hold it as a `Bounded<FrameRun>`
-//! (docs/adr/0180, D5), every form of the codec's own presents it as
-//! `Bounded<impl ByteRun, MAX, MIN>` and the value keeps `Bytes` as what it
-//! holds, and the encode reads the field's length from the run and writes it
-//! one slice at a time. A codec whose forms are read into its parts lends the
-//! one slice a value holds as a run of one. A text is the same run of the
-//! texts a sender gathers it from (docs/adr/0180, amendment of 2026-12-17): a
-//! `Bounded<FrameTextRun>` in the source and the parts, `Bounded<impl
-//! TextRun>` in the form trait, its length the run's and its bytes written by
-//! the write of a run.
+//! 7): the codec's source presents it as `Bounded<impl ByteRun, MAX, MIN>`, so
+//! a consumer's type and every form of the codec's own lend whatever run they
+//! hold, the parts hold it as a `Bounded<FrameRun>` (docs/adr/0180, D5) and the
+//! value keeps `Bytes` as what it holds, and the encode reads the field's
+//! length from the run and writes it one slice at a time. Where the build reads
+//! the codec by its table, a consumer's source presents the run the parts hold,
+//! the layout the table reads. A text is the same run of the texts a sender
+//! gathers it from (docs/adr/0180, amendment of 2026-12-17): the source
+//! presents `Bounded<impl TextRun>`, the parts hold `Bounded<FrameTextRun>`, its
+//! length is the run's and its bytes are written by the write of a run.
 
 use std::path::PathBuf;
 
@@ -50,8 +50,8 @@ fn rust_with(name: &str, options: &ForgeCompileOptions) -> String {
 const PARAMETERS_RUN: &str = "Option<::sce_forge_runtime::codec::Bounded<impl \
                               ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>>";
 
-/// The query's parameters as a consumer's source and the parts hold them: a
-/// run of slices, borrowed for `'_` or `'a`.
+/// The query's parameters as the parts hold them: a run of slices, borrowed
+/// for `'a`.
 fn parameters_frame_run(lifetime: &str) -> String {
     format!(
         "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<{lifetime}>, \
@@ -62,20 +62,11 @@ fn parameters_frame_run(lifetime: &str) -> String {
 #[test]
 fn a_bytes_field_is_presented_as_a_run_and_written_one_slice_at_a_time() {
     let query = rust_with("codec_zenoh_query", &ForgeCompileOptions::default());
-    // The form trait presents a run; every form presents it as the trait does.
+    // The source presents a run; every form presents it as the source does.
     let declared = format!("    fn parameters(&self) -> {PARAMETERS_RUN};");
     assert!(
         query.contains(&declared),
-        "the query's form trait does not present its parameters as a run:\n{query}"
-    );
-    // A consumer's source presents the run the parts hold.
-    let source = format!(
-        "    fn parameters(&self) -> Option<{}>;",
-        parameters_frame_run("'_")
-    );
-    assert!(
-        query.contains(&source),
-        "the query's source does not present its parameters as a run of slices:\n{query}"
+        "the query's source does not present its parameters as a run:\n{query}"
     );
     let presented = format!("    fn parameters(&self) -> {PARAMETERS_RUN} {{");
     assert!(
@@ -113,51 +104,87 @@ fn a_bytes_field_is_presented_as_a_run_and_written_one_slice_at_a_time() {
     );
 }
 
+/// The run every form of the ZBuf extension, and a consumer's type, presents
+/// its bytes as, in a build that prints the codec; the parts hold a run of
+/// slices.
+///
+/// Turns red where `accessor_type` of `rust_source.rs` presents a byte string
+/// as the parts' run or as one slice, or `parts_value_type` holds it
+/// otherwise.
 #[test]
-fn a_codec_whose_forms_are_read_into_its_parts_lends_the_one_slice_a_value_holds() {
+fn a_printed_codecs_source_presents_whatever_run_holds_its_bytes() {
     let zbuf = rust_with("codec_zenoh_ext_zbuf", &ForgeCompileOptions::default());
     assert!(
-        zbuf.contains("pub fn of<S: CodecZenohExtZbufSource + ?Sized>"),
-        "the ZBuf extension's parts are no longer made from any source:\n{zbuf}"
-    );
-    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun";
-    assert!(
-        zbuf.contains(&format!("    fn value(&self) -> {run}<'_>, 4294967295>;"))
-            && zbuf.contains(&format!("    pub value: {run}<'a>, 4294967295>,")),
+        zbuf.contains(
+            "    fn value(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>;"
+        ) && zbuf.contains(
+            "    pub value: ::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun<'a>, 4294967295>,"
+        ),
         "the ZBuf extension's source and parts do not hold its bytes as a run:\n{zbuf}"
     );
-    // A value that holds one slice lends it to the parts as a run of one.
-    assert!(
-        zbuf.contains("value: ::sce_forge_runtime::codec::Bounded::lent(&"),
-        "the ZBuf extension's value is not lent to its parts as a run:\n{zbuf}"
-    );
-    // One slice is written as a run of one.
+    // The bytes a value holds are written where they lie, as a run, and lent
+    // to no parts.
     assert!(
         zbuf.contains("src.value().write_to(w)?;"),
         "the ZBuf extension does not write its value as a run:\n{zbuf}"
+    );
+    assert!(
+        !zbuf.contains("::sce_forge_runtime::codec::Bounded::lent(&"),
+        "the ZBuf extension lends its value to its parts:\n{zbuf}"
+    );
+}
+
+/// Where the build reads the ZBuf extension by its table, a consumer's source
+/// presents the run the parts hold, which the parts are made of.
+///
+/// Turns red where `source_definition` of `rust_source.rs` presents a byte
+/// string otherwise than `parts_value_type` holds it.
+#[test]
+fn a_table_codecs_source_presents_the_run_its_parts_hold() {
+    let document = resource_dir()
+        .join("codec_zenoh_request.scxml")
+        .display()
+        .to_string();
+    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let none_hot = sites
+        .hot_codecs(core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+    let zbuf = rust_with(
+        "codec_zenoh_ext_zbuf",
+        &ForgeCompileOptions {
+            inline_decode: InlineDecode::Codecs(none_hot),
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        },
+    );
+    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun";
+    assert!(
+        zbuf.contains("pub fn of<S: CodecZenohExtZbufSource + ?Sized>")
+            && zbuf.contains(&format!("    fn value(&self) -> {run}<'_>, 4294967295>;"))
+            && zbuf.contains(&format!("    pub value: {run}<'a>, 4294967295>,")),
+        "the ZBuf extension's source and parts do not hold its bytes as one run:\n{zbuf}"
     );
 }
 
 #[test]
 fn a_text_is_presented_as_a_run_of_texts_and_written_one_piece_at_a_time() {
     let wireexpr = rust_with("codec_zenoh_wireexpr", &ForgeCompileOptions::default());
-    // The form trait presents a run of UTF-8 bytes, which only a text is.
+    // The source presents a run of UTF-8 bytes, which only a text is, and every
+    // form presents it as the source does.
+    let presented = "    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl \
+                     ::sce_forge_runtime::codec::TextRun, 65535>>";
     assert!(
-        wireexpr.contains(
-            "    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl \
-             ::sce_forge_runtime::codec::TextRun, 65535>>;"
-        ),
-        "the key expression's form trait does not present its suffix as a text run:\n{wireexpr}"
-    );
-    // A consumer's source and the parts hold the run of the texts it is
-    // gathered from, bounded by their sum.
-    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun";
-    assert!(
-        wireexpr.contains(&format!(
-            "    fn suffix(&self) -> Option<{run}<'_>, 65535>>;"
-        )),
+        wireexpr.contains(&format!("{presented};")),
         "the key expression's source does not present its suffix as a text run:\n{wireexpr}"
     );
+    assert!(
+        wireexpr.matches(&format!("{presented} {{")).count() >= 3,
+        "a form of the key expression (`&T`, the parts, the owned value) presents its suffix \
+         otherwise than the source:\n{wireexpr}"
+    );
+    // The parts hold the run of the texts it is gathered from, bounded by
+    // their sum.
+    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun";
     assert!(
         wireexpr.contains(&format!(
             "    pub suffix: ::sce_forge_runtime::codec::Maybe<{run}<'a>, 65535>>,"

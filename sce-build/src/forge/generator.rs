@@ -236,13 +236,6 @@ pub(crate) fn source_parts_have_lifetime(m: &CodecModel, imports: &[ImportContex
     rust_source::parts_has_lifetime(m, imports)
 }
 
-/// Whether the borrowed source of a codec (`{Codec}Parts`, ADR 0058) is made
-/// from any source of it by `{Codec}Parts::of`. See
-/// [`rust_source::parts_of_source`].
-pub(crate) fn source_parts_of(m: &CodecModel) -> bool {
-    rust_source::parts_of_source(m)
-}
-
 /// The least value of a codec's parts as a parent that holds them reads it
 /// (`{Codec}Parts::VACANT`, docs/adr/0180, amendment of 2026-12-13): that the
 /// codec's generation prints one, and the tag of the arm of its variant it
@@ -1439,13 +1432,6 @@ pub struct ImportContext {
     /// name too. `false` for non-codec imports.
     #[serde(skip)]
     pub codec_parts_lifetime: bool,
-
-    /// ADR 0058: `true` when the borrowed source of the imported codec
-    /// (`{Codec}Parts`) is made from any source of it by `{Codec}Parts::of`
-    /// (`rust_source::parts_of_source`), which a parent that writes it in a
-    /// variant arm lowers its source with. `false` for non-codec imports.
-    #[serde(skip)]
-    pub codec_parts_of: bool,
 
     /// docs/adr/0180, amendment of 2026-12-13: the least value of the
     /// imported codec's parts (`{Codec}Parts::VACANT`), where its generation
@@ -2864,7 +2850,6 @@ fn resolve_single_import(
         codec_says_inputs: Vec::new(),
         codec_partly_says_inputs: Vec::new(),
         codec_parts_lifetime: false,
-        codec_parts_of: false,
         codec_parts_vacant: None,
         codec_as_borrowed_fallible: false,
         buffer_pool_slot_size: None,
@@ -67225,7 +67210,6 @@ mod tests {
             codec_says_inputs: Vec::new(),
             codec_partly_says_inputs: Vec::new(),
             codec_parts_lifetime: false,
-            codec_parts_of: false,
             codec_parts_vacant: None,
             codec_as_borrowed_fallible: false,
             buffer_pool_slot_size: None,
@@ -68202,7 +68186,6 @@ mod tests {
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
-                codec_parts_of: false,
                 codec_parts_vacant: None,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,
@@ -68308,7 +68291,6 @@ mod tests {
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
-                codec_parts_of: false,
                 codec_parts_vacant: None,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,

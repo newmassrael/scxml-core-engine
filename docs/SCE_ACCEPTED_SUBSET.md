@@ -14893,12 +14893,13 @@ and its decode refuses a frame whose gate selects the other.
 ### §2.29 A writer that reads its source where it lies — `sce:source` (ADR 0232)
 
 `sce:source="in-place"` on the root of a positional codec says its Rust writer
-reads a consumer's value where it lies, through the codec's source trait the
-consumer's type implements, and builds no parts; `sce:source="parts"`, the
-default, reads the parts a consumer's value is read into first. A chain whose
-parts are placed by identity is presented, in an `in-place` codec, by a source
-of its own: an accessor per identity it knows, its forwarded entries, and the
-walk of both.
+reads a consumer's value where it lies in every build, through the codec's
+source trait the consumer's type implements, and builds no parts;
+`sce:source="parts"`, the default, says so only where the build prints the codec,
+and reads the parts a consumer's value is read into first where the build reads
+the codec by its table. A chain whose parts are placed by identity is presented
+by a source of its own: an accessor per identity it knows, its forwarded
+entries, and the walk of both.
 
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"

@@ -10281,7 +10281,6 @@ fn validate_and_enrich_imports(
                     ctx.codec_parts_lifetime = lifetime;
                     ctx.codec_parts_vacant = vacant;
                 }
-                ctx.codec_parts_of = forge::generator::source_parts_of(cm);
                 // Owned→borrowed projection round: capture this import's
                 // *contribution* to a parent's `as_borrowed` fallibility —
                 // true only when it is borrowed (else cloned wholesale,

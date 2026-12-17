@@ -1041,18 +1041,30 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
 /// hot bodies alone, a cold scan of a hot entry's chain reads by the list's one
 /// walk, and no golden of a build that names none moves (docs/adr/0140). A cold
 /// codec read through the table of its value's layout declares the types and
-/// the fields it declares with no codec named (docs/adr/0180, D2), and every
-/// function it declares is one it declares there; the functions it lacks are
-/// the printed writers, `write_*` and `count_*`, since its table writes each of
-/// its forms (docs/adr/0180, D5).
+/// the fields it declares with no codec named (docs/adr/0180, D2), but for the
+/// name of the trait its forms are written through: the source itself where it
+/// is printed, a sealed trait where its table writes it (docs/adr/0171,
+/// amendment of 2026-12-17). Every function it declares is one it declares
+/// there but `of`, which fills the parts its table reads; the functions it
+/// lacks are the printed writers, `write_*` and `count_*`, since its table
+/// writes each of its forms (docs/adr/0180, D5).
 #[test]
 fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
+    // Whether `line` gives `{Codec}Form`: the source's hidden other name, or
+    // the sealed trait of a table's forms.
+    let names_the_form = |line: &str| {
+        (line.starts_with("pub use self::") && line.ends_with("Form;"))
+            || line
+                .strip_prefix("pub trait ")
+                .and_then(|rest| rest.split_once(": "))
+                .is_some_and(|(name, _)| name.ends_with("Form"))
+    };
     // Each line that declares a `pub` item or field that is no function.
     let declarations = |code: &str| -> Vec<String> {
         code.lines()
             .map(str::trim)
             .filter(|line| line.starts_with("pub ") || line.starts_with("pub("))
-            .filter(|line| function_name(line).is_none())
+            .filter(|line| function_name(line).is_none() && !names_the_form(line))
             .map(str::to_string)
             .collect()
     };
@@ -1087,10 +1099,11 @@ fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
                 );
                 let (table, printed) = (functions(&code), functions(&plain));
                 let added: Vec<&String> = table.difference(&printed).collect();
-                assert!(
-                    added.is_empty(),
+                assert_eq!(
+                    added,
+                    ["of"],
                     "{name}, a table outside the hot closure, declares functions it does not \
-                     declare printed (views: {views}): {added:?}"
+                     declare printed but the one that fills its parts (views: {views})"
                 );
                 let lacked: Vec<&String> = printed
                     .difference(&table)

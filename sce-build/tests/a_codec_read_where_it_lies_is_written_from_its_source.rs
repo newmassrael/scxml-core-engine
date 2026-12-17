@@ -6,14 +6,17 @@
 //! `sce:source="in-place"` on the root of a positional codec makes its source
 //! trait the one every form of its value is written through, unsealed, so a
 //! consumer's own type implements it and the writer reads each accessor where
-//! the value lies; `parts`, the default, keeps the sealed form and the parts a
-//! consumer's value is read into. The Rust printer alone prints it; every
-//! other lane refuses it by name. Each codec a codec read where it lies holds
+//! the value lies, in every build; `parts`, the default, leaves the build to
+//! decide: it is the same source where the build prints the codec, and the
+//! sealed form and the parts a consumer's value is read into where the build
+//! reads the codec by its table (docs/adr/0171, amendment of 2026-12-17). The
+//! Rust printer alone prints it; every other lane refuses it by name. Each codec a codec read where it lies holds
 //! is read where it lies, and such a codec is never a table.
 //!
 //! The bytes the two writers write are held equal by
 //! `backends/rust/forge-conformance/tests/forge_in_place_writer.rs`.
 
+use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
 use sce_build::forge::model::{CodecSource, ForgeDocument};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::pseudo::render;
@@ -51,12 +54,17 @@ fn parsed(text: &str) -> ForgeDocument {
 
 /// The Rust the probe compiles to, its files joined.
 fn rust_of(text: &str) -> String {
+    rust_with(text, &ForgeCompileOptions::default())
+}
+
+/// The Rust the probe compiles to under `options`, its files joined.
+fn rust_with(text: &str, options: &ForgeCompileOptions) -> String {
     let output = compile_forge_with_imports(
         text,
         DocumentLabel::symmetric("codec_probe"),
         Language::Rust,
         &resources(),
-        &ForgeCompileOptions::default(),
+        options,
     )
     .unwrap_or_else(|e| panic!("the Rust printer prints the probe: {e:?}"));
     output
@@ -119,31 +127,59 @@ fn the_page_says_the_statement_and_reads_back() {
 
 /// The Rust of a codec read where it lies declares its source trait
 /// unsealed, as the trait every form is written through, and reads no form
-/// into the parts; the Rust of the same codec stating nothing seals its form
-/// and reads a consumer's value into the parts.
+/// into the parts, in a build that prints every codec and in one that reads
+/// by its table each codec a table lays out. The Rust of the same codec
+/// stating nothing is the same writer in the first build, and in the second
+/// seals its form and reads a consumer's value into the parts.
 ///
 /// Turns red where `source_trait_definition` of `rust_source.rs` seals the
-/// trait, or `parts_of_definition` still prints `of` for a codec read where
-/// it lies.
+/// trait, where `parts_of_definition` prints `of` for a codec the build
+/// prints, or where the build reads by its table a codec that states
+/// `sce:source="in-place"`.
 #[test]
 fn the_rust_of_a_codec_read_where_it_lies_has_an_unsealed_source() {
-    let in_place = rust_of(&probe(" sce:source=\"in-place\""));
-    assert!(
-        in_place.contains("pub trait CodecProbeSource {"),
-        "{in_place}"
-    );
-    assert!(
-        in_place.contains("pub use self::CodecProbeSource as CodecProbeForm;"),
-        "{in_place}"
-    );
-    assert!(!in_place.contains("__private::Form"), "{in_place}");
-    assert!(!in_place.contains("pub fn of<"), "{in_place}");
-    assert!(!in_place.contains("fn lowered<"), "{in_place}");
+    let stated = probe(" sce:source=\"in-place\"");
+    let unstated = probe("");
+    let unsealed = |code: &str| {
+        assert!(code.contains("pub trait CodecProbeSource {"), "{code}");
+        assert!(
+            code.contains("pub use self::CodecProbeSource as CodecProbeForm;"),
+            "{code}"
+        );
+        assert!(!code.contains("__private::Form"), "{code}");
+        assert!(!code.contains("pub fn of<"), "{code}");
+        assert!(!code.contains("fn lowered<"), "{code}");
+        assert!(code.contains("pub fn write_printed<"), "{code}");
+    };
+    unsealed(&rust_of(&stated));
+    unsealed(&rust_of(&unstated));
 
-    let parts = rust_of(&probe(""));
-    assert!(parts.contains("pub trait CodecProbeForm: ::sce_forge_runtime::__private::Form"));
-    assert!(parts.contains("pub trait CodecProbeSource {"));
-    assert!(parts.contains("pub fn of<S: CodecProbeSource + ?Sized>"));
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let tables = |text: &str| {
+        let path = dir.path().join("codec_probe.scxml");
+        std::fs::write(&path, text).expect("the probe is written");
+        let sites = BodyReadSites::of_documents(&[path.display().to_string()], &[], |_| true);
+        let none_hot = sites
+            .hot_codecs(core::iter::empty::<&str>())
+            .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+        rust_with(
+            text,
+            &ForgeCompileOptions {
+                inline_decode: InlineDecode::Codecs(none_hot),
+                body_reads: sites,
+                ..ForgeCompileOptions::default()
+            },
+        )
+    };
+    unsealed(&tables(&stated));
+    let by_table = tables(&unstated);
+    assert!(
+        by_table.contains("pub trait CodecProbeForm: ::sce_forge_runtime::__private::Form"),
+        "{by_table}"
+    );
+    assert!(by_table.contains("pub trait CodecProbeSource {"));
+    assert!(by_table.contains("pub fn of<S: CodecProbeSource + ?Sized>"));
+    assert!(!by_table.contains("pub fn write_printed<"), "{by_table}");
 }
 
 /// Every lane but Rust refuses a codec read where it lies by name, naming

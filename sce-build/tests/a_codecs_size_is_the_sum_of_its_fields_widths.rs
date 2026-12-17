@@ -154,14 +154,8 @@ fn a_vle_adds_the_runtimes_one_width() {
     } else {
         size
     };
-    // A codec that writes its parts alone sizes them by one function.
-    let body = if size.contains("Self::size_parts") {
-        function(wire, "    fn size_parts(")
-    } else {
-        size
-    };
     assert!(
-        body.contains("_n += ::sce_forge_runtime::codec::vle_width("),
+        size.contains("_n += ::sce_forge_runtime::codec::vle_width("),
         "the size of codec_zenoh_ext_zint adds no VLE width:\n{wire}"
     );
     assert!(
@@ -258,27 +252,22 @@ fn an_arms_count_is_its_size() {
         "codec_zenoh_msg_del",
         "codec_zenoh_query",
     ] {
-        let count = function(wire, &format!("    pub fn count_{alias}("));
+        let count = function(wire, &format!("    pub fn count_{alias}<"));
         assert!(
             !count.contains("CountSink") && !count.contains("write_"),
             "`count_{alias}` counts a write:\n{count}"
         );
         assert!(
-            count.contains("::size_of(body") || count.contains("Self::size_parts(&"),
+            count.contains("::size_of(body"),
             "`count_{alias}` is not the size of its body:\n{count}"
         );
     }
 }
 
-/// Every size function of `code` (`size_of`, `size_of_in`, `size_parts`
-/// and an arm's `count_`), each from its head to its closing brace.
+/// Every size function of `code` (`size_of`, `size_of_in` and an arm's
+/// `count_`), each from its head to its closing brace.
 fn size_functions(code: &str) -> Vec<&str> {
-    let heads = [
-        "pub fn size_of<",
-        "pub fn size_of_in<",
-        "fn size_parts(",
-        "pub fn count_",
-    ];
+    let heads = ["pub fn size_of<", "pub fn size_of_in<", "pub fn count_"];
     let mut out = Vec::new();
     let mut at = 0;
     for line in code.split_inclusive('\n') {

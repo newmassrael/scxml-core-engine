@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! A Rust positional codec writes values that have a table, its own forms, and
-//! nothing else (docs/adr/0180, D5): the trait its printed body reads them
-//! through, `{Codec}Form`, is sealed by the runtime's `__private::Form`, so no
-//! type of a consumer's implements it, and a consumer's type reaches the encode
-//! through `{Codec}Source` by filling the parts (`{Codec}Parts::of`), the one
-//! function a source bounds. A codec read by its table writes its parts by a
-//! table of their own, a byte string a run of slices and a number the encode
-//! derives a row of no place, and has no printed writer.
+//! What a consumer's value of a Rust positional codec reaches the encode
+//! through, by the form the build gives the codec (docs/adr/0171, amendment of
+//! 2026-12-17).
+//!
+//! A codec the build prints is written by one function over its source trait,
+//! `{Codec}Source`, which is unsealed: a consumer's type implements it as the
+//! codec's own value, view and parts do, each accessor is read where the value
+//! lies, and nothing is read into the parts. A codec the build reads by its
+//! table is written by the table, which reads a layout and so no type of a
+//! consumer's (docs/adr/0180, D5): `{Codec}Form` is sealed by the runtime's
+//! `__private::Form`, and a consumer's value fills the parts
+//! (`{Codec}Parts::of`), the one function a source bounds. Such a codec writes
+//! its parts by a table of their own, a byte string a run of slices and a
+//! number the encode derives a row of no place, and has no printed writer.
 
 use std::path::PathBuf;
 
@@ -72,11 +78,12 @@ fn items<'c>(code: &'c str, head: &str) -> Vec<&'c str> {
 }
 
 /// Whether `line` bounds a type by a source trait: a name ending in `Source`,
-/// by its path or not, after the `:` or the `+` of a bound.
+/// by its path or not, after the `:` or the `+` of a bound. A name a path
+/// goes on from, as the runtime's `table::Source::Row`, is no trait.
 fn bounds_a_source(line: &str) -> bool {
     line.match_indices("Source").any(|(at, word)| {
-        let after = line[at + word.len()..].chars().next();
-        if after.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        let after = &line[at + word.len()..];
+        if after.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':') {
             return false;
         }
         let start = line[..at]
@@ -104,23 +111,109 @@ const POSITIONAL: [&str; 7] = [
     "codec_zenoh_request",
 ];
 
-/// Every form trait is hidden and sealed, by the runtime's `__private::Form`
-/// or by the envelope's form trait, which is; and no function or impl is
-/// bounded by a source but `{Codec}Parts::of` (and the envelope parts' `of`),
-/// with views and without.
+/// The options of a build that reads by its table every codec of the document
+/// `name`'s set that a table lays out: no codec of it is on the hot path.
+fn table_options(name: &str, views: bool) -> ForgeCompileOptions {
+    let document = resource_dir()
+        .join(format!("{name}.scxml"))
+        .display()
+        .to_string();
+    let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
+    let none_hot = sites
+        .hot_codecs(core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+    ForgeCompileOptions {
+        views,
+        inline_decode: InlineDecode::Codecs(none_hot),
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    }
+}
+
+/// Whether `code`, the Rust of one codec, writes it by its table: it calls the
+/// table's write and has no printed writer.
+fn written_by_its_table(code: &str) -> bool {
+    code.contains("::sce_forge_runtime::table::write") && !code.contains("pub fn write_printed<")
+}
+
+/// The codec `name`, whose Rust `code` prints its writer, has one writer over
+/// an unsealed source: `{Codec}Form` is the hidden other name of
+/// `{Codec}Source`, no trait of it is sealed, and nothing reads a value into
+/// its parts or writes from them alone.
+fn holds_an_unsealed_source(name: &str, code: &str) {
+    let ty = type_name(name);
+    assert!(
+        code.contains(&format!("pub trait {ty}Source")),
+        "{name} declares no `{ty}Source`:\n{code}"
+    );
+    assert!(
+        code.contains(&format!(
+            "#[doc(hidden)]\npub use self::{ty}Source as {ty}Form;\n"
+        )),
+        "`{ty}Form` is not the hidden other name of `{ty}Source`:\n{code}"
+    );
+    for parts_world in [
+        "__private::Form",
+        "pub fn of<",
+        "fn lowered<",
+        "fn write_parts",
+        "fn size_parts",
+    ] {
+        assert!(
+            !code.contains(parts_world),
+            "{name}, which the build prints, has `{parts_world}`:\n{code}"
+        );
+    }
+    for writer in ["    pub fn write_printed<", "    pub fn encode_form<"] {
+        assert_eq!(
+            code.matches(writer).count(),
+            1,
+            "{name} does not have one `{writer}`:\n{code}"
+        );
+    }
+}
+
+/// A codec the build prints is written by one function over its source, which
+/// a consumer's type implements, with views and without.
 ///
-/// Turns red where `form_definition` of `rust_source.rs` drops the
-/// supertrait or the `#[doc(hidden)]`, or where a writer, an entry, `measure`
-/// or an input's reader is generic over `{Codec}Source` again.
+/// Turns red where `Plan::in_place` of `rust_source.rs` answers false for a
+/// codec the build prints, where `source_trait_definition` seals the trait,
+/// or where `parts_of_definition` prints `of` for such a codec.
 #[test]
-fn every_form_trait_is_sealed_and_no_function_but_the_parts_of_is_bounded_by_a_source() {
+fn a_printed_codec_is_written_over_a_source_a_consumers_type_implements() {
     for views in [false, true] {
         let options = ForgeCompileOptions {
             views,
             ..ForgeCompileOptions::default()
         };
+        for name in POSITIONAL.into_iter().chain(UNITS) {
+            holds_an_unsealed_source(name, &unit_with(name, &options));
+        }
+    }
+}
+
+/// Where the build reads a codec by its table, every form trait is hidden and
+/// sealed, by the runtime's `__private::Form` or by the envelope's form trait,
+/// which is; and no function or impl is bounded by a source but
+/// `{Codec}Parts::of` (and the envelope parts' `of`), with views and without.
+/// A codec of such a build that no table lays out is printed, and its source
+/// is the one a build that prints every codec gives it.
+///
+/// Turns red where `form_definition` of `rust_source.rs` drops the
+/// supertrait or the `#[doc(hidden)]`, where `parts_of_definition` prints no
+/// `of`, or where a writer, an entry, `measure` or an input's reader is
+/// generic over the `{Codec}Source` of a codec read by its table.
+#[test]
+fn a_codec_read_by_its_table_seals_its_forms_and_takes_a_source_by_its_parts_alone() {
+    for views in [false, true] {
+        let mut tables = 0;
         for name in POSITIONAL {
-            let code = rust_with(name, &options);
+            let code = unit_with(name, &table_options(name, views));
+            if !written_by_its_table(&code) {
+                holds_an_unsealed_source(name, &code);
+                continue;
+            }
+            tables += 1;
             let lines: Vec<&str> = code.lines().collect();
             let mut forms = 0;
             for (at, line) in lines.iter().enumerate() {
@@ -172,6 +265,10 @@ fn every_form_trait_is_sealed_and_no_function_but_the_parts_of_is_bounded_by_a_s
                 );
             }
         }
+        assert!(
+            tables > 0,
+            "no codec of the list is read by its table (views: {views})"
+        );
     }
 }
 
@@ -286,10 +383,10 @@ fn a_table_codec_whose_encode_refuses_records_each_refusal_its_table_makes() {
     );
 }
 
-/// The codecs whose form traits once declared a method no writer of their
-/// unit called: a flat codec, a list and its entry, chains and their
+/// The codecs whose source traits are asked for a method no writer of their
+/// unit calls: a flat codec, a list and its entry, chains and their
 /// entries, a body and its holder, the arms of a variant and the entry that
-/// lowers them, and an entry each caller hands a flag.
+/// holds them, and an entry each caller hands a flag.
 const UNITS: [&str; 20] = [
     "codec_chain_flag_entry",
     "codec_chain_prev_carrier",
@@ -314,7 +411,7 @@ const UNITS: [&str; 20] = [
 ];
 
 /// The file of the codec `name` alone, generated under `options`: the unit
-/// a build compiles its form trait in.
+/// a build compiles its source trait in.
 fn unit_with(name: &str, options: &ForgeCompileOptions) -> String {
     let path = resource_dir().join(format!("{name}.scxml"));
     let source = std::fs::read_to_string(&path)
@@ -334,9 +431,9 @@ fn unit_with(name: &str, options: &ForgeCompileOptions) -> String {
     .1
 }
 
-/// The methods each form trait of `code` declares, by the trait's name: the
-/// items of `pub trait {Codec}Form` and `pub trait {Codec}EnvelopeForm`.
-fn form_methods(code: &str) -> Vec<(String, String)> {
+/// The methods each source trait of `code` declares, by the trait's name: the
+/// items of `pub trait {Codec}Source` and `pub trait {Codec}EnvelopeSource`.
+fn source_methods(code: &str) -> Vec<(String, String)> {
     items(code, "pub trait ")
         .into_iter()
         .filter_map(|item| {
@@ -344,7 +441,7 @@ fn form_methods(code: &str) -> Vec<(String, String)> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
-            name.ends_with("Form").then_some((name, item))
+            name.ends_with("Source").then_some((name, item))
         })
         .flat_map(|(name, item)| {
             item.lines()
@@ -360,18 +457,18 @@ fn form_methods(code: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every method a form trait declares is called by a printed body of the
+/// Every method a source trait declares is called by a printed body of the
 /// codec's own unit, with views and without: a method only a parent's unit
 /// called is dead code in every unit that holds the codec and not the
-/// parent, which a build that denies warnings refuses. A parent counts a body
-/// it holds by the body's `write_form` into a sink that counts, and a codec
-/// has `lowered` where its own write reads its forms into its parts.
+/// parent, which a build that denies warnings refuses, and one nothing calls
+/// is an accessor a consumer implements for nothing. A parent counts a body
+/// it holds by the body's `size_of`, so the trait declares no count.
 ///
-/// Turns red where `form_write_items` of `rust_source.rs` declares a count
-/// of the form again, or `lowered` for a codec whose own write does not
-/// lower (`lowers_to_parts`), as for every codec a parent may lower.
+/// Turns red where `provided_write_items` of `rust_source.rs` declares a
+/// count of the source, or `form_definition` an accessor the write does not
+/// read.
 #[test]
-fn every_method_a_form_trait_declares_is_called_in_its_unit() {
+fn every_method_a_source_trait_declares_is_called_in_its_unit() {
     for views in [false, true] {
         let options = ForgeCompileOptions {
             views,
@@ -382,27 +479,18 @@ fn every_method_a_form_trait_declares_is_called_in_its_unit() {
             // A reference forwards each method to the value it names, which
             // is no call of the method's own.
             let calls = code.replace("(**self).", "");
-            let methods = form_methods(&code);
+            let methods = source_methods(&code);
             assert!(
                 !methods.is_empty(),
-                "{name} declares no form trait (views: {views}):\n{code}"
+                "{name} declares no source trait (views: {views}):\n{code}"
             );
-            for (form, method) in methods {
+            for (source, method) in methods {
                 assert!(
                     calls.contains(&format!(".{method}("))
                         || calls.contains(&format!("::{method}(")),
-                    "{form}::{method} of {name} is called by nothing in its unit (views: {views}):\n{code}"
+                    "{source}::{method} of {name} is called by nothing in its unit (views: {views}):\n{code}"
                 );
             }
-        }
-        // A codec a parent may lower lowers its own writes, so the `lowered`
-        // a parent calls is one its unit calls too.
-        for name in ["codec_zenoh_ext_zint", "codec_repeat_elem"] {
-            let code = unit_with(name, &options);
-            assert!(
-                code.contains("src.lowered(|_p| Self::write_parts(_p, w))"),
-                "{name}, whose parts are made from any form, does not write from them (views: {views}):\n{code}"
-            );
         }
     }
 }

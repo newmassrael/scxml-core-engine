@@ -3812,65 +3812,49 @@ fn render_golden_rust(name: &str) -> String {
     )
 }
 
-/// A chain's entry whose variant holds codecs of numbers, text and bytes reads
-/// whatever form it is handed into its parts once (`lowered` of its form
-/// trait), each body into the body's own parts by the body's `lowered`, and
-/// writes its wire from that one form: one writer for each sink
-/// however many forms the chains of its parents write it from (docs/adr/0058,
-/// amendment of 2026-11-25).
+/// A chain's entry whose variant holds codecs of numbers, text and bytes is
+/// written by one function over its source (docs/adr/0171, amendment of
+/// 2026-12-17): the writer reads the header and the arm where the value lies
+/// and writes the arm by its codec's source, and no form of it is read into its
+/// parts on the way to its wire, nor is any of its arms'.
 #[test]
-fn forge_a_chain_entry_writes_its_wire_from_its_parts_rust() {
+fn forge_a_chain_entry_writes_its_wire_from_its_source_rust() {
     let entry = render_golden_rust("codec_zenoh_ext_entry");
-    assert!(
-        entry.contains(
-            "fn write_parts_in<K: SceSink>(src: &CodecZenohExtEntryParts<'_>, w: &mut K, over: &CodecZenohExtEntryOverrides)"
-        ),
-        "codec_zenoh_ext_entry has no writer of its parts:\n{entry}"
-    );
-    assert!(
-        entry.contains("super::codec_zenoh_ext_zint::CodecZenohExtZintForm::lowered(_b, |_p| then(&CodecZenohExtEntryParts { header: self.header, body: CodecZenohExtEntryPartsBody::CodecZenohExtZint(_p.clone()) }))"),
-        "codec_zenoh_ext_entry does not lower the body of an arm to its parts:\n{entry}"
-    );
-    assert!(
-        entry.contains("CodecZenohExtEntryPartsBody::Default { tag: *tag, body: _p.clone() }"),
-        "codec_zenoh_ext_entry does not lower its default arm:\n{entry}"
-    );
-    let zint = render_golden_rust("codec_zenoh_ext_zint");
-    assert!(
-        zint.contains("pub fn of<S: CodecZenohExtZintSource + ?Sized>(src: &S) -> Self {"),
-        "codec_zenoh_ext_zint makes no parts of a source:\n{zint}"
-    );
-    let zbuf = render_golden_rust("codec_zenoh_ext_zbuf");
-    assert!(
-        zbuf.contains("pub fn of<S: CodecZenohExtZbufSource + ?Sized>(src: &'a S) -> Self {"),
-        "codec_zenoh_ext_zbuf makes no parts of a source:\n{zbuf}"
-    );
-    let unit = render_golden_rust("codec_zenoh_ext_unit");
-    assert!(
-        unit.contains("pub fn of<S: CodecZenohExtUnitSource + ?Sized>(_src: &S) -> Self {"),
-        "codec_zenoh_ext_unit makes no parts of a source:\n{unit}"
-    );
+    for written in [
+        "pub fn write_printed_in<S: CodecZenohExtEntryForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecZenohExtEntryOverrides)",
+        "CodecZenohExtEntryVariantForm::CodecZenohExtZint(_b) => super::codec_zenoh_ext_zint::CodecZenohExtZintForm::write_form(_b, w)?,",
+    ] {
+        assert_eq!(
+            entry.matches(written).count(),
+            1,
+            "codec_zenoh_ext_entry does not write `{written}` once:\n{entry}"
+        );
+    }
+    for name in [
+        "codec_zenoh_ext_entry",
+        "codec_zenoh_ext_zint",
+        "codec_zenoh_ext_zbuf",
+        "codec_zenoh_ext_unit",
+        "codec_chain_flag_entry",
+    ] {
+        let code = render_golden_rust(name);
+        for parts_world in ["fn write_parts", "fn lowered<", "pub fn of<"] {
+            assert!(
+                !code.contains(parts_world),
+                "{name} reads a value into its parts by `{parts_world}`:\n{code}"
+            );
+        }
+    }
 }
 
-/// An entry that takes a flag input is handed it by each caller, so it keeps
-/// the one printed writer over its forms and lowers nothing: no form of it is
-/// read into its parts on the way to its wire. Its parts are still what a
-/// consumer's value is made into (`{Codec}Parts::of`, docs/adr/0180 D5); that
-/// is the consumer's way in, not a lowering of the forms a chain hands it.
+/// An entry that takes a flag its parent sets is handed it by each caller, and
+/// its one printed writer takes it.
 #[test]
 fn forge_an_entry_with_an_input_keeps_its_generic_writer_rust() {
     let entry = render_golden_rust("codec_chain_flag_entry");
     assert!(
         entry.contains("pub fn write_printed_in<S: CodecChainFlagEntryForm + ?Sized, K: SceSink>"),
         "codec_chain_flag_entry has no write_printed_in:\n{entry}"
-    );
-    assert!(
-        !entry.contains("write_parts_in") && !entry.contains("fn lowered<"),
-        "codec_chain_flag_entry lowers a source it cannot:\n{entry}"
-    );
-    assert!(
-        entry.contains("pub fn of<S: CodecChainFlagEntrySource + ?Sized>"),
-        "codec_chain_flag_entry makes no parts of a consumer's value:\n{entry}"
     );
 }
 
@@ -4700,10 +4684,9 @@ fn pinned_nightly_bin() -> Option<std::path::PathBuf> {
 /// bodies, lists, a chain and a variant, generated with it, still compiles as
 /// a program, and the text the option adds is the attribute, the window sink's
 /// name and the one function that tells the trait to write a window through that
-/// sink, and it marks a chain entry's parts writer to be inlined where it is
-/// otherwise kept out of line (docs/adr/0058, amendment of 2026-11-25): with the
-/// option off nothing is marked inline, and the two outputs differ in no other
-/// line.
+/// sink, and it marks to be inlined a writer its set otherwise keeps out of
+/// line (docs/adr/0219): with the option off nothing is marked inline, and the
+/// two outputs differ in no other line.
 #[test]
 fn inline_encode_marks_the_writing_functions_and_changes_nothing_else() {
     let dir = resource_dir();
@@ -4726,8 +4709,8 @@ fn inline_encode_marks_the_writing_functions_and_changes_nothing_else() {
         // are the only other differences.
         const WINDOW_CHOICE: &str = "\n    fn write_window(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {\n        Self::write_window(src, window)\n    }\n";
         assert!(
-            !inlined.contains("#[inline(never)]\n    fn write_parts_in"),
-            "{name}: a parts writer kept out of line with the option on"
+            !inlined.contains("#[inline(never)]\n    pub fn write_printed"),
+            "{name}: a writer kept out of line with the option on"
         );
         let out_of_line = |l: &&str| l.trim() != "#[inline(never)]";
         let plain: String = plain
@@ -6290,7 +6273,8 @@ mod tests {
 /// The declarations of the public face of a generated module, in order: each
 /// line that declares a `pub` struct, enum, union, trait or type alias, or a
 /// `pub` field, as written. An item visible to the modules of the set alone
-/// (`pub(super)`) is no part of it.
+/// (`pub(super)`) is no part of it, and neither is the sealed trait of a table
+/// codec's own forms, hidden as it is ([`declares_a_sealed_form`]).
 fn public_declarations(code: &str) -> Vec<&str> {
     const ITEMS: [&str; 5] = [
         "pub struct ",
@@ -6302,9 +6286,24 @@ fn public_declarations(code: &str) -> Vec<&str> {
     code.lines()
         .map(str::trim)
         .filter(|line| {
-            ITEMS.iter().any(|item| line.starts_with(item)) || declares_a_pub_field(line)
+            (ITEMS.iter().any(|item| line.starts_with(item)) && !declares_a_sealed_form(line))
+                || declares_a_pub_field(line)
         })
         .collect()
+}
+
+/// Whether `line`, trimmed, declares `{Codec}Form` or `{Codec}EnvelopeForm`
+/// of a codec read by its table: a hidden trait only the codec's own forms
+/// implement. A printed codec has none, its source being the trait every form
+/// is written through (docs/adr/0171, amendment of 2026-12-17).
+fn declares_a_sealed_form(line: &str) -> bool {
+    line.strip_prefix("pub trait ")
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(name, supertrait)| {
+            name.ends_with("Form")
+                && (supertrait == "::sce_forge_runtime::__private::Form {"
+                    || supertrait.ends_with("EnvelopeForm {"))
+        })
 }
 
 /// The layout of the types of a generated module, in order: each `#[repr(..)]`
@@ -6344,7 +6343,11 @@ fn declares_a_pub_field(line: &str) -> bool {
 /// named hot declares, file by file and in the same order, every `pub` struct,
 /// enum, union, trait, type alias and field the set generated with none named
 /// declares, in the same text, and lays each out alike: the same `#[repr(..)]`
-/// and the same discriminants of a variant's enum (docs/adr/0180, D2). A list
+/// and the same discriminants of a variant's enum (docs/adr/0180, D2). What an
+/// accessor of `{Codec}Source` returns is the one thing that follows the form
+/// the build gives the codec: a source of whatever type holds the value where
+/// the codec is printed, the type its parts hold where a table reads it
+/// (docs/adr/0171, amendment of 2026-12-17). A list
 /// of a hot view names its entry's one walk as the same list of a cold view
 /// does, and the walks and the chain rules held in place a hot body's form
 /// held in place reads by are visible to the modules of the set alone, or to
