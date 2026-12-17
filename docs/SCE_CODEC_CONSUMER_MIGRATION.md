@@ -8563,7 +8563,9 @@ A build prints a codec unless it names its hot codecs (`ForgeCompileOptions::inl
     consumer's own entries, made by `BoundedIter::new`; no slice of parts is built;
   - an embedded body is `&impl {Body}Source`, in an `Option` where a gate leaves it out;
   - the arm of a variant (`body()`) is `{Codec}VariantForm` over a source of each arm's body;
-  - a number, a flag and a text are as before.
+  - a text is `Bounded<impl TextRun, MAX, MIN>`: a `Text`, or a `FrameTextRun` of the texts it is gathered from,
+    which the parts hold;
+  - a number and a flag are as before.
 
   A consumer's `impl {Codec}Source for T` fails with `E0053` (an incompatible type for the trait) at each accessor
   whose type moved.
@@ -8589,6 +8591,10 @@ A build prints a codec unless it names its hot codecs (`ForgeCompileOptions::inl
   an entry it does not hold is no slot and writes no byte. `{Codec}{Chain}Placed` implements it, so a sender that
   fills one and puts it in the parts changes nothing; code that calls the placed value's `entries()` itself brings
   the trait into scope, since the method is the trait's now.
+- **A source that relays what it read lends a crossed arm on**: `{Codec}VariantForm` has `Crossed` in every build
+  where an arm of the codec is crossed (ADR 0072, amendment of 2026-12-15), so `body()` answers
+  `{Codec}VariantForm::Crossed(arm.lend())` of the arm a decode or a batch handed it. The writer writes its bytes as
+  they were read, and a count is as many.
 - **A count is the source's**: `size_of` and `count_{arm}` answer the number of bytes the writer writes for the same
   value, and a counting sink (`CountSink`, or one of the consumer's) handed to `encode_form` runs the writer itself.
 - **The writer is one function for each type of source**, out of line where its set writes it more than once. A

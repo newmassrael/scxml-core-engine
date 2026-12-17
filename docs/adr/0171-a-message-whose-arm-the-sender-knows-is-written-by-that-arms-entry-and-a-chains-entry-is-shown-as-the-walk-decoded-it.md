@@ -368,6 +368,14 @@ own forms, which a consumer's type does not state.
    source is the one a consumer implements in every build. ADR 0232 D5 (it holds only codecs that state it) and D6
    (the other lanes refuse it by name) stand.
 4. ADR 0232 D7 is answered: the lowered path is removed.
+5. A text is presented as a byte string is: `Bounded<impl TextRun, MAX, MIN>`, the run of the texts it is gathered from
+   (ADR 0180, amendment of 2026-12-17), which the writer writes one piece at a time and counts by the bytes of all of
+   them. The parts hold the `FrameTextRun`, and a codec read by its table presents that.
+6. An arm a build crosses (ADR 0072, amendment of 2026-12-15) is an alternative of `{Codec}VariantForm` under no
+   feature, its tag and its bytes lent. A source presents the one a decode handed it, so a consumer that relays a
+   message it does not serve writes it from its own type; the writer writes the bytes as they were read, `size_of`
+   counts them and `tag_of` answers the tag the frame named. There is no arm entry for it, since a sender that knows
+   its arm has a body.
 
 ### Consequences
 
