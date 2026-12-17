@@ -561,19 +561,26 @@ Mesh's run TLS as one module configures it, `sce-rust-mesh`'s `tls` (feature `tl
 bindings' `wss` features turn on; re-exported as `sce_rust_relay::tls`), so that which cryptography
 runs and which authorities a client believes are decided in one place.
 
-- **The cryptography is `aws-lc-rs`'s**, decided in one crate, `sce-rust-tls` (`provider`), which the
-  module re-exports and a server's HTTP transport takes too. It offers X25519MLKEM768, the hybrid of
+- **The cryptography is the application's, and `aws-lc-rs`'s by default.** Every constructor of a
+  configuration takes the provider from its caller (`tls::client_config(&roots, provider)`,
+  `tls::server_config(chain, key, provider)`, `WssLink::new(base, token, provider)`,
+  `WssLink::believing(base, token, &roots, provider)`; ADR 0079, the second amendment of 2026-12-18).
+  A host with no reason to choose passes the default, `tls::default_provider()`, held in one crate,
+  `sce-rust-tls`, which the module re-exports and a server's HTTP transport takes too; a host that
+  brings its own (`ring`, a FIPS build of AWS-LC, a platform's) takes `sce-rust-relay` and
+  `sce-rust-mesh` with `default-features = false`, which leaves out their feature `default-provider`
+  and with it every line of AWS-LC, and passes its provider instead. The default offers X25519MLKEM768, the hybrid of
   X25519 and ML-KEM-768 (FIPS 203), first, so a connection recorded today is not opened by a quantum
   computer later, and X25519 and the NIST curves P-256 and P-384 after it, for an end that does not
   know the hybrid. It was `ring`'s until 2026-12-18, chosen as the simpler of the two to cross-build
   for Android and iOS; `ring` has no post-quantum key exchange, and `aws-lc-rs` has since come to
   build with a C compiler alone, as `ring` does (`docs/adr/0079`, the amendment of 2026-12-18, judges
-  each target). rustls is built with that one provider. The provider is passed to rustls in every
-  configuration the module makes (`ClientConfig::builder_with_provider`, the same for
+  each target). rustls is built with no provider of the module's own. The provider is passed to rustls
+  in every configuration the module makes (`ClientConfig::builder_with_provider`, the same for
   `ServerConfig`), not installed as the process's default: rustls infers a default only when exactly
   one of its providers is compiled in, and an application that links another library asking for
   `ring` would make the inference fail and the first `wss://` exchange panic. So no host installs
-  anything, in Rust or through the C ABI.
+  anything, in Rust or through the C ABI, whose links run on the default.
 - **A client believes Mozilla's certificate authorities**, compiled in from `webpki-roots`
   (`WssLink::new`, and the Mesh's client), **or only the authorities a deployment names**, for a relay
   under a private one (`WssLink::believing` with `tls::Roots::Only`, each a DER certificate), **or

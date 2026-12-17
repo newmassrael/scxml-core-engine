@@ -8669,6 +8669,10 @@ takes the `CryptoProvider` it runs on from its caller; none installs a process d
   turns it on, for its own servers and proxies. Turn the default off in every SCE crate the build names: one that
   keeps it compiles AWS-LC in again. `sce-rust-peer-capi` and `sce-rust-relay-server`, which are programs and the
   library of the C ABI, run on the default.
+- **Which targets are built.** Every gate on a build machine builds these crates for x86_64 Linux with glibc, the
+  one target a build has verified. `.github/workflows/tls-targets.yml` builds them for aarch64 Android, aarch64 iOS,
+  aarch64 macOS, x86_64 Windows with MSVC and x86_64 Linux with musl; until its run for a target is green, what the
+  section before this one says that target needs is a reading of the crates' documentation.
 - **The HTTPS binding's secrets and incarnations** (`draw_install_secret`, `draw_epoch`, `Freshness::draw`) are drawn
   from the operating system's random source (`getrandom`), whatever provider the TLS runs on; they read the
   provider's `secure_random` before. Their signatures are unchanged.
