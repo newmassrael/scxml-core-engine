@@ -551,6 +551,27 @@ first byte is written. Those are two new places an encode refuses (ADR 0065 §1)
 type (a non-zero integer, a ranged one) is a step of ADR 0065 §6's refinement program, not of this record; where it
 lands, the declaration it makes untrue is removed with it.
 
+Amended 2026-12-17, decided while building the Rust and C11 steps:
+
+- A rule is judged where the decode reads the element, as a fixed value is: the Rust decode records the refusal and
+  reads on (ADR 0128), so a frame that ended before the element keeps that verdict, and the C11 decode returns the
+  status there. An end that is the least or the most value the element's type holds is left out of the test, since a
+  comparison the type decides is a warning of the compiler; the range `0..100` of a `uint8` is tested as "at most 100".
+- A byte string is judged on C11 off the frame's bytes, before they are lent, copied or held, so the decode that lends
+  them (ADR 0111, amendment of 2026-12-08) and the one that holds them below a deployment's capacity (ADR 0077 §7)
+  refuse the same frames with the same status.
+- The encode holds a value to each rule off what its source presents, before it writes a byte, by the test the decode
+  makes, so the two refuse one set of values. A rule of an element a gate decides holds where the frame holds the
+  element; Rust prints it so. C11 prints a rule in a codec it prints from its plan (ADR 0081), and refuses by name a
+  codec whose plan it does not lower and a rule of an element a gate decides or a group holds, the field and the form
+  named.
+- The statuses are `SCE_FORGE_CODEC_VALUE_OUT_OF_RANGE`, 30, and `SCE_FORGE_CODEC_BYTES_ALL_ZERO`, 31, after
+  `SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED`; the C runtime's `sce_forge_all_zero` and the Rust runtime's
+  `codec::all_zero` are the test of a byte string. A link's refusal reasons name both (`valueOutOfRange`, 11, and
+  `bytesAllZero`, 12), after `fixedValueMismatch`.
+- `sce:nonzero` is read on a `tail` or a `length-ref` byte string; a byte string of a fixed `sce:length` takes it
+  when a consumer needs one, and the attribute is refused there until then.
+
 ### 7. One statement of what a decode refuses and where a list ends
 
 `sce-build/src/forge/codec_constraints.rs` (new) is the one place that turns these declarations into sets and
@@ -717,6 +738,15 @@ fixtures `codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scx
 C++, the Go, the Kotlin and the Python runtime, and the Rust, C11, C++, Go, Kotlin and Python printers. Swift refused
 a codec that fixes a value by name until its step, and its runtime declares the error since (amendment of
 2026-12-09 to §3).
+
+Amended 2026-12-17: `sce:range` and `sce:nonzero` of §6 land as a series of their own, as §3 did, since a consumer's
+frames hold values its decode must hold them to: a request's target past 2, a zid of zeros, a timestamp of zeros.
+That series is steps 2 to 5 and 7 below restricted to the two rules, Rust and C11 first: their grammar and validators
+with the xsd, the AST and the review page, the model, the one statement of each rule, the two refusals the encode
+analysis counts, the fixture `codec_value_constraints.scxml` with its byte cases, refused sources and reject vectors,
+`ValueOutOfRange` and `BytesAllZero` on the Rust and the C runtime, the two refusal reasons of a link, and the Rust
+and C11 printers. C++, Go, Kotlin, Python and Swift refuse a codec that states a rule by name until their steps, and
+their runtimes declare the two errors then. The literal count of §6 is not of this series.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
