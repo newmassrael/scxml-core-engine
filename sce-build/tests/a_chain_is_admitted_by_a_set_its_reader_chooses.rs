@@ -735,7 +735,7 @@ fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
              (0x3, {RUNTIME}Repeat::Last), (0x11, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), );"
         ),
-        "&[(0x11, 0), (0x3, 1)], &mut _slots_exts)".to_string(),
+        "by_rank::<3>(&[(0x11, 0), (0x3, 1)]) }, &mut _slots_exts)".to_string(),
     ] {
         assert!(
             code.contains(&said),

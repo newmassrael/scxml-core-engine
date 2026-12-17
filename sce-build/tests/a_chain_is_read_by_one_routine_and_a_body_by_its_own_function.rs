@@ -585,7 +585,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         ),
         format!("{RUNTIME}Judge::judge(&mut self.first, _e);"),
         format!("first: {RUNTIME}KeepFirst::new(&mut _first) }}"),
-        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end, .. }} ="),
+        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {
         assert!(
