@@ -40,6 +40,7 @@ mod clock;
 pub mod cose;
 pub mod credentials;
 pub mod destination;
+pub mod generation;
 mod http;
 pub mod journal;
 pub mod keys;
