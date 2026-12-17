@@ -1203,18 +1203,18 @@ fn an_altered_response_is_taken_nothing_of<H: Harness>(harness: &H, alteration: 
     );
 }
 
-/// [`an_altered_response_is_taken_nothing_of`] with `Sce-Mesh-First` numbered one higher, which
+/// `an_altered_response_is_taken_nothing_of` with `Sce-Mesh-First` numbered one higher, which
 /// would have the client acknowledge an envelope it never took in.
 pub fn an_altered_first_number_is_refused<H: Harness>(harness: &H) {
     an_altered_response_is_taken_nothing_of(harness, Alteration::First);
 }
 
-/// [`an_altered_response_is_taken_nothing_of`] with a byte of the body changed.
+/// `an_altered_response_is_taken_nothing_of` with a byte of the body changed.
 pub fn an_altered_body_is_refused<H: Harness>(harness: &H) {
     an_altered_response_is_taken_nothing_of(harness, Alteration::Body);
 }
 
-/// [`an_altered_response_is_taken_nothing_of`] with an earlier response, which answered another
+/// `an_altered_response_is_taken_nothing_of` with an earlier response, which answered another
 /// request, replayed in place of the server's.
 pub fn a_replayed_response_is_refused<H: Harness>(harness: &H) {
     an_altered_response_is_taken_nothing_of(harness, Alteration::Replay);
