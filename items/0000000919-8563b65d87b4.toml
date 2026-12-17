@@ -7,3 +7,9 @@ base = "5b806e6bb0143afa3986ae0b982c61c3f9a5be90"
 machine = "mf977c53d872e"
 at = 1797485044
 after = [918]
+
+[land]
+candidate = "2286d17b775258cce698e9a85111f832f9506a96"
+base = "e9975961d8beaefa12b6353bb7211e5867236425"
+with = [918, 919]
+at = 1797502711
