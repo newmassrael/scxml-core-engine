@@ -2,7 +2,8 @@
 
 - Status: Proposed (2026-12-17). Written at the owner's request for the textbook, long-term structure, cost not a
   criterion. Nothing in this record is implemented, and no build file changes with it. The acceptance criterion of
-  each step of "Order of work" is fixed here, before any of it is measured.
+  each step of "Order of work" is fixed here, before any of it is measured. The four questions the draft left open
+  are decided in "Decided questions" (2026-12-17); the record as a whole stays Proposed.
 - Amends, if accepted: ADR 0097 (answer 1, how the generator is named in a key; section 4, the hook of each language;
   answer 2, where the action manifest lives), ADR 0120 D2 (where a gate's inputs come from), ADR 0145 D1 and ADR 0215
   D1 to D3 (what an image is and who builds it), ADR 0196 (what a landing runs to judge).
@@ -66,7 +67,8 @@ the action rather than on a copy.
   27 minutes. A one-header fix waited 66 minutes for all 28 actions, and bx RFC 0003's amendment of the same day records
   why: no action said `cache = true`, so none was asked for a kept result.
 - **After the pin left the derive and the Swift trees left the repository**, a derive still took 26 to 41 minutes a
-  prefix: the cost of the coarse actions that remain, each a whole tree, each reading `sce-build/**`.
+  prefix (the integrator's phase records of landing items 911, 912 and 913 on 2026-12-16: derives of 41, 27 and 26
+  minutes): the cost of the coarse actions that remain, each a whole tree, each reading `sce-build/**`.
 - **The derive list was read from the wrong tree.** Item 910 removed `[actions.regen-swift-tests]` and its line in
   `[land] derive` together; the integrator ran the target's list against the candidate's declaration and the item came
   back `derive-failed` (bx RFC 0024, 4.5f). Two declarations of one graph had to be read from one tree, and nothing but
@@ -157,7 +159,7 @@ graph because its unit is a package and its traces are deep. Pants lacks two lan
 - **Consumers of the native manifests.** A Gradle, SwiftPM, Go, Cargo or pip consumer reads `build.gradle.kts`,
   `Package.swift`, `go.mod`, `Cargo.toml` or `pyproject.toml`, not a BUILD file. Those stay, so each package has two
   descriptions that must agree.
-- **The static graph.** A generation's file names must be known at analysis (above).
+- **The static graph.** A generation's file names must be known at analysis (above; decided as Q3).
 - **Weight.** The Bazel server is a JVM that holds the graph in memory on every machine that builds, a workstation
   included, and the workstations here already build under memory pressure (bx RFC 0003, 4.2, records 13 to 16 GB
   of swap during one regeneration). That is a cost to be measured, not assumed.
@@ -187,7 +189,8 @@ filter as the selector of a check.
 - The tree manifests of `tools/codegen/trees` stay the declaration of what a tree is; a Starlark rule reads them, and
   `materialize` stays the one implementation of a generation. ADR 0097 answer 2 (the manifest is a repository file the
   generator reads, from which every build hook is derived) holds, with BUILD files as the one hook.
-- How the names of a generation's outputs reach analysis is question 3 below.
+- A generation's output names are declared from its document list, and a set of names that depends on content is one
+  directory output (Q3).
 
 ### D3. Gate images are rules_oci targets
 
@@ -201,9 +204,8 @@ filter as the selector of a check.
   test in it, judged like any other input before it lands: the judgment builds the image from its declared inputs, by
   digest, through the remote cache, and the archive is read only on a miss. A failing archive fails that action, which
   bx RFC 0104's rule sets aside as an outside origin's failure.
-- Publication stays a separate, signed step (ADR 0215 D2): a builder pushes to the public registry the digest the graph
-  built, and signs and attests it. A judgment never needs the public registry. Who holds the write credential is
-  question 2.
+- The registry is distribution, never a build dependency (Q2): a judgment asks no registry, and publication is a
+  separate, signed step after landing (ADR 0215 D2).
 
 ### D4. Tests and gates are targets
 
@@ -341,7 +343,7 @@ Worse, and what pays for each:
   which the repository sets rather than defaults.
 - The static graph meets a generator whose outputs depend on the document. ADR 0111 answered it for consumers by asking
   the plan at fetch; inside this repository the generator is built by the same build, and a repository rule cannot
-  depend on a target. Question 3.
+  depend on a target. Q3 decides it: names declared from the document list, a directory where content decides them.
 
 ## Alternatives rejected
 
@@ -364,29 +366,74 @@ Worse, and what pays for each:
 6. **CMake as the one build system, driving the others.** CMake can call Cargo, Gradle and SwiftPM, but neither
    sandboxes nor keys an action by its content, and its cache is the build directory of one machine.
 
-## Questions for the owner
+## Decided questions (2026-12-17)
 
-Each has a recommendation; nothing is decided until the owner answers.
+The owner asked for the textbook answer to each question this record first left open. Each is decided here; the record
+as a whole stays Proposed.
 
-1. **bx's role for this repository.** Recommended: D5 as written. bx stops running this repository's regenerations and
-   planning its gate units as each step lands, keeps the queue and the fleet, and serves REAPI to Bazel. The bx side
-   writes its own record for Bazel as a client (platform properties for memory, the workstation's read-only access,
-   the queue's judgment as `bazel test`). The alternative keeps bx's check units as the judge and uses Bazel only for
-   builds, which keeps two selectors.
-2. **The write credential for the public image registry.** Recommended: keep ADR 0215 D2's one signed builder as the
-   only holder of `packages: write`, triggered on every push to `main` that changes an image target, pushing the digest
-   Bazel built; the fleet pushes only to the site's own registry, by digest, for remote execution. The alternative gives
-   the landing integrator a write credential for the public registry, so the image is published by the same push that
-   lands it, at the cost of a long-lived secret on a fleet machine.
-3. **How a generation's output names reach analysis inside this repository.** Recommended: a committed plan lock, the
-   names (never the bytes) of each generation's outputs, read at analysis and held by a test to the plan the built
-   generator answers, as `Cargo.lock` and `MODULE.bazel.lock` are held to their resolvers; it changes only when a
-   document or the generator's naming changes. The alternatives are a tree artefact per generation (no names needed;
-   ADR 0111's amendment rejected it because a file a generation stops writing is found by the compiler and not by the
-   build, and rules_go does not take a directory as a package's sources), or a prebuilt generator from the release
-   pipeline to answer the plan.
-4. **Whether to start.** Recommended: step a now, since it stands on its own; step b as the measured trial of this
-   record, with its criterion and Bazel's memory read before any language moves.
+### Q1. bx's role: three layers, each with one owner (D5)
+
+A build at scale is three layers, and the textbook systems keep them apart:
+
+- **The build graph**, a client that knows targets, actions and keys: Bazel (Blaze inside Google).
+- **The execution service**, which stores content, caches action results, and schedules and runs actions on machines:
+  REAPI's CAS, action cache and execution service, the role Buildbarn and BuildBuddy fill for Bazel and Forge fills for
+  Blaze. bx serves this layer (RFC 0001, 0044, 0049, 0121), with its admission ledger as the scheduler's account of
+  each machine (RFC 0022).
+- **The merge queue**, which moves `main` only to a tree that passed the required set, judged on the exact result of
+  the merge: the not-rocket-science rule (Graydon Hoare, 2014; bors), Google's TAP (Memon et al., "Taming Google-Scale
+  Continuous Testing", ICSE-SEIP 2017), Uber's SubmitQueue (Ananthanarayanan et al., "Keeping Master Green at Scale",
+  EuroSys 2019). bx serves this layer (RFC 0024); its judge is `bazel test` through the pre-push hook.
+
+D5 is that layering written as a table. bx leaves the first layer for this repository as each step lands and keeps
+the other two; the bx side writes its own record for Bazel as a client (platform properties for memory, the
+workstation's read-only access, the queue's judgment as `bazel test`).
+
+### Q2. An image registry is distribution, never a build dependency
+
+- **A judgment builds the image it needs from the candidate's own Containerfile, inside that judgment.** Under Bazel the
+  image is a rules_oci output in the CAS the gate runs from (D3): no registry is asked, so no registry round trip can
+  hold a judgment and no credential sits on any judging machine. An image is an input of the tests that run in it,
+  and the tree that changes it is the tree that judges it.
+- **Publication happens only after landing**, by one isolated, signed builder: it builds the landed commit's image
+  targets, publishes them by digest, and attests SLSA Build L3 provenance (a hardened, isolated build whose provenance
+  the build's own steps cannot forge) with Sigstore keyless signing (a short-lived certificate for the workflow's
+  identity, recorded in the transparency log). No long-lived signing key or registry secret exists on a worker. This
+  keeps ADR 0215 D2's one builder and its signature and provenance, triggered by a push to `main` that changes an
+  image target rather than by hand, and drops the registry from the judgment path.
+- **Interim, before Bazel (amends ADR 0215 D3 if accepted).** A judging machine pulls the verified image when the
+  registry holds the address, as ADR 0215 D3 has it, and builds a missing image locally from the candidate's tree
+  otherwise, keeping it in that machine's own image store and pushing it nowhere. The cost ADR 0215 removed (a
+  judgment waiting hours on an archive) is held by ADR 0215 D6's package cache, by the dated snapshots of ADR 0145 D3,
+  and by bx RFC 0104, which sets an item aside on an outside origin's failure rather than blaming it.
+
+### Q3. Output names are declared from the document list, and a content-dependent set is a directory
+
+Build Systems a la Carte separates applicative tasks, whose dependencies are known before they run, from monadic
+tasks, which find their dependencies by running. The same line divides a generation's outputs:
+
+- **Applicative.** A generation's output names are a pure function of its declared document list: a document's files
+  are named from its name alone, so the rule declares them at analysis without running anything. A document the
+  generator refuses is a declared exclusion of the tree, not an output that fails to appear. Where the generator now
+  derives a file's name from a document's content (a child an inline `<invoke>` synthesizes, the header of a declared
+  transition function; ARCHITECTURE.md "Build-Time Plans"), the name is fixed from the document's name, or the
+  generation is treated as below.
+- **Monadic.** Where the set of names truly depends on content (a sweep over the fixtures, the standard library or the
+  conformance catalog), the generation declares one directory output, a tree artefact. Early cutoff holds by the
+  directory's digest: a generation that rewrites the same files leaves every consumer's key unchanged. ADR 0111's
+  objection to a directory (a file a generation stops writing is found by the compiler, not the build) is accepted
+  only here, where no name can be declared. rules_go does not take a directory as a package's sources, so a Go
+  generation is applicative or split into per-document generations.
+- **Rejected: a committed plan lock.** It would commit a derivation of the generator, which is what ADR 0097 removes,
+  and would conflict between branches as the trees did. The route of ADR 0111's amendment of 2026-12-08 (the plan asked
+  when a repository is fetched) stays for consumers, whose generator is a prebuilt file and not a target of the same
+  build.
+
+### Q4. Where to start
+
+Step a, ADR 0097's completion, now: it stands on its own and removes the derive. Step b, the generator and its
+generations under Bazel, is the measured trial of this record: its acceptance criterion and Bazel's memory on a
+workstation are read before any language moves.
 
 ## References
 
@@ -397,6 +444,9 @@ Each has a recommendation; nothing is decided until the owner answers.
   (crate_universe), rules_cc, rules_go and Gazelle, rules_python, rules_kotlin, rules_jvm_external, rules_swift,
   rules_swift_package_manager, rules_oci, rules_distroless.
 - Buck2, Pants and Nix documentation; Eelco Dolstra, "The Purely Functional Software Deployment Model" (2006).
+- Graydon Hoare, "The Not Rocket Science Rule Of Software Engineering" (2014); Atif Memon et al., "Taming
+  Google-Scale Continuous Testing", ICSE-SEIP 2017; Sundaram Ananthanarayanan et al., "Keeping Master Green at
+  Scale", EuroSys 2019; SLSA v1.0, Build track level 3; Sigstore (Fulcio, Rekor).
 - ADR 0059, 0094, 0097, 0107, 0111, 0120, 0145, 0176, 0196, 0215, 0226, 0230, 0233.
 - bx RFC 0001, 0003, 0022, 0024, 0038, 0044, 0045, 0049, 0084, 0091, 0104, 0105, 0121.
 - `bx.toml` `[land]` and `[actions.*]`, `tools/codegen/trees`, `sce-build/src/action`, `scripts/sce_repo.bzl`,
