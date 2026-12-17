@@ -1393,10 +1393,10 @@ pub(crate) struct CppEnumNumber {
 /// two functions [`StaticTarget::enum_number_symbols`] names of the machine's
 /// own type, which [`lower`] declares for every enum such a call carries.
 pub(crate) fn cpp_enum_number(machine: &str, alias: &str, model: &EnumModel) -> CppEnumNumber {
-    let ty = CppTarget
+    let ty = CPP_TARGET
         .enum_type(machine, alias)
         .expect("a C++ machine holds every enum in a type of its own");
-    let (to_number, from_number) = CppTarget.enum_number_symbols(&ty, model);
+    let (to_number, from_number) = CPP_TARGET.enum_number_symbols(&ty, model);
     CppEnumNumber {
         carrier: crate::forge::generator::cpp_type(&model.underlying_type),
         wide: matches!(model.underlying_type, SceType::Uint64 | SceType::Int64),
@@ -19161,7 +19161,19 @@ impl Rewrites<'_> {
 /// and `In()`; every construct past those is refused by name
 /// ([`StaticTarget::unsupported`]) until its spelling is written, rather than
 /// left as an undefined name in generated code.
-pub struct CppTarget;
+///
+/// An import line names the unit of a document the build names by its path
+/// there (docs/adr/0174, D1) and the sibling's otherwise ([`Self::unit_include`]).
+pub struct CppTarget<'a> {
+    /// The units the build names by their path, each with the digest of its
+    /// document (`extern_unit::statechart_units`). `None` for a target that
+    /// only spells ([`target_for`]) and for a machine generated with none.
+    externs: Option<&'a crate::forge::extern_unit::ExternUnits>,
+}
+
+/// The C++ target of a machine generated with no unit named by its path, and
+/// of every spelling asked of the lane outside a machine's generation.
+const CPP_TARGET: CppTarget<'static> = CppTarget { externs: None };
 
 /// The name a C++ lambda binds the present value of an optional value to
 /// ([`StaticTarget::optional_map`], [`StaticTarget::wire_optional`]): a name no
@@ -19217,7 +19229,28 @@ fn runtime_verdict(verdict: crate::test_component::Verdict) -> &'static str {
     }
 }
 
-impl CppTarget {
+impl CppTarget<'_> {
+    /// The `#include` of the unit of `document`, the line the import identity
+    /// writes for it (`forge_import_identity`): of the path the build names, for a
+    /// document whose unit it names, and of the sibling otherwise.
+    fn unit_include(&self, document: &str) -> String {
+        let externs = self
+            .externs
+            .and_then(|units| units.of(document))
+            .map(|unit| BTreeMap::from([(document.to_string(), unit.path.clone())]))
+            .unwrap_or_default();
+        crate::forge::generator::forge_import_identity(
+            document,
+            &Language::Cpp,
+            false,
+            &crate::ForgeCompileOptions {
+                externs,
+                ..Default::default()
+            },
+        )
+        .include_stmt
+    }
+
     /// docs/SCE_TEST_PROFILE.md §12.3: the block taking the receive branch on
     /// `port` with `template`, which removes the head of the port, binds its
     /// value as the template's unit holds it to [`CPP_RECEIVED_VALUE`], copies
@@ -19359,7 +19392,7 @@ fn cpp_union_crossing(from_ty: &str, to_ty: &str, value: &str, cases: &[CrossedC
     )
 }
 
-impl StaticTarget for CppTarget {
+impl StaticTarget for CppTarget<'_> {
     // The start site holds the id it generates in the `std::string` local
     // `generatedInvokeId` (`defer_scxml_invoke`), which it goes on to start the
     // child under, so the variable takes it as it stands.
@@ -19392,7 +19425,10 @@ impl StaticTarget for CppTarget {
         }
     }
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
-        Some(generated_callee(Language::Cpp, callee, None))
+        Some(Callee {
+            import: CalleeImport::Line(self.unit_include(&callee.document_name)),
+            ..generated_callee(Language::Cpp, callee, None)
+        })
     }
     // A byte string an algorithm returns is the `std::vector<std::uint8_t>` it
     // answers, on the plain path, the one this lane lowers
@@ -19419,7 +19455,10 @@ impl StaticTarget for CppTarget {
         }
     }
     fn text_template(&self, document: &str) -> Option<Callee> {
-        Some(generated_template(Language::Cpp, document, None))
+        Some(Callee {
+            import: CalleeImport::Line(self.unit_include(document)),
+            ..generated_template(Language::Cpp, document, None)
+        })
     }
     // The names are identifiers of the document, which hold no brace the log's
     // format string would read.
@@ -19516,15 +19555,7 @@ impl StaticTarget for CppTarget {
         Self::held_list(value, capacity)
     }
     fn schema_import(&self, schema_name: &str) -> Option<String> {
-        Some(
-            crate::forge::generator::forge_import_identity(
-                schema_name,
-                &Language::Cpp,
-                false,
-                &crate::ForgeCompileOptions::default(),
-            )
-            .include_stmt,
-        )
+        Some(self.unit_include(schema_name))
     }
     // A conditional per declared variant, the last taken when every one before it is
     // not: an expression, which an aggregate initializer and a return both take, and
@@ -20967,15 +20998,7 @@ impl StaticTarget for CppTarget {
         ))
     }
     fn test_template_import(&self, unit: &str) -> Option<String> {
-        Some(
-            crate::forge::generator::forge_import_identity(
-                unit,
-                &Language::Cpp,
-                false,
-                &crate::ForgeCompileOptions::default(),
-            )
-            .include_stmt,
-        )
+        Some(self.unit_include(unit))
     }
     // The runtime's `ScriptValue`, which `DoneDataValues::collectParams` writes
     // as the pair's JSON value, built as the alternative it names: a narrow
@@ -21088,7 +21111,49 @@ fn owns_a_buffer(schema: &EntrySchema) -> bool {
 /// Rewrite `model` — a clone the C++ backend renders — so every expression of
 /// a `sce-static` document is native C++.
 pub fn lower_cpp(model: &mut SCXMLModel, machine: &str) -> Result<StaticLowering, GenerateError> {
-    lower(model, machine, &CppTarget)
+    lower(model, machine, &CPP_TARGET)
+}
+
+/// [`lower_cpp`] for a machine whose build names the units of `externs` by their
+/// path (docs/adr/0174, D1): each import line of such a unit names that path.
+pub fn lower_cpp_naming(
+    model: &mut SCXMLModel,
+    machine: &str,
+    externs: &crate::forge::extern_unit::ExternUnits,
+) -> Result<StaticLowering, GenerateError> {
+    lower(
+        model,
+        machine,
+        &CppTarget {
+            externs: Some(externs),
+        },
+    )
+}
+
+/// The check of each unit of `externs` that `imports`, the import lines of a
+/// machine lowered by [`lower_cpp_naming`], include (docs/adr/0174, D2): a static
+/// assertion that the unit at the path is the one generated from the document the
+/// machine read. Written after every include of the machine's header, since a
+/// declaration stands after the includes (docs/adr/0236, D1).
+pub fn cpp_extern_checks(
+    externs: &crate::forge::extern_unit::ExternUnits,
+    imports: &[String],
+) -> Vec<String> {
+    let target = CppTarget {
+        externs: Some(externs),
+    };
+    externs
+        .iter()
+        .filter(|(document, _)| imports.contains(&target.unit_include(document)))
+        .map(|(document, unit)| {
+            crate::forge::extern_unit::c_family_check(
+                Language::Cpp,
+                document,
+                &unit.path,
+                unit.digest,
+            )
+        })
+        .collect()
 }
 
 /// The name a Go function literal binds the present value of an optional value
@@ -32566,7 +32631,7 @@ pub(crate) fn target_for(lang: Language) -> Option<&'static dyn StaticTarget> {
     match lang {
         Language::Kotlin => Some(&KotlinTarget),
         Language::Rust => Some(&RustTarget),
-        Language::Cpp => Some(&CppTarget),
+        Language::Cpp => Some(&CPP_TARGET),
         // Only the call is spelled here, which the package's name alone fixes.
         Language::Go => Some(&GoTarget { import_root: None }),
         Language::Python => Some(&PythonTarget),
@@ -40746,7 +40811,7 @@ mod tests {
         assert!(RustTarget
             .render_log("m", "Notice", "note")
             .is_some_and(|l| l.contains("sce_log_info!")));
-        assert!(CppTarget
+        assert!(CPP_TARGET
             .render_log("m", "Notice", "note")
             .is_some_and(|l| l.contains("SCE_LOG_INFO(")));
         assert!(CTarget::arguments()
@@ -43615,7 +43680,7 @@ mod tests {
             panic!("an event schema")
         };
         let schema = schema.entry_schema().expect("each field is one entry");
-        let def = CppTarget.record_def("MDueRecord", "Due", &schema, &Default::default());
+        let def = CPP_TARGET.record_def("MDueRecord", "Due", &schema, &Default::default());
         assert!(def.contains("    uint32_t id;\n"), "{def}");
         assert!(def.contains("    std::optional<int64_t> due;\n"), "{def}");
         // The saved form is apart from the type, in the machine's saved unit
@@ -43624,7 +43689,7 @@ mod tests {
             !def.contains("Saved"),
             "the type carries no saved form:\n{def}"
         );
-        let saved = CppTarget
+        let saved = CPP_TARGET
             .record_saved_def("MDueRecord", "Due", &schema, &Default::default())
             .expect("C++ writes a record's saved form apart");
         // The saved form is read back by position, in the order the struct
@@ -43645,7 +43710,7 @@ mod tests {
             "no designated initializer:\n{saved}"
         );
         assert_eq!(
-            CppTarget.record_value(
+            CPP_TARGET.record_value(
                 "MDueRecord",
                 &[
                     ("id".to_string(), "7u".to_string()),
@@ -43665,7 +43730,7 @@ mod tests {
     /// variable's bound and refused whole past it.
     #[test]
     fn cpp_holds_each_place_with_its_bound_in_its_type() {
-        let target = CppTarget;
+        let target = CPP_TARGET;
         assert_eq!(
             target.bounded_list(&SceType::Uint16, Some(3)).ty,
             "::SCE::Forge::OwnedList<uint16_t, 3>"
@@ -44837,7 +44902,7 @@ mod tests {
     /// puts each operand of its `&&` in parentheses, the tag's test included.
     #[test]
     fn a_cpp_payload_guard_groups_each_operand_of_its_and() {
-        let guard = CppTarget.payload_guard("M", "job.done", "x > 1");
+        let guard = CPP_TARGET.payload_guard("M", "job.done", "x > 1");
         assert!(
             guard.starts_with("(pendingPayloadTag_ == MPayloadTag::")
                 && guard.ends_with(") && (x > 1)"),

@@ -22,6 +22,12 @@
   any other is refused; a Swift path is the module the unit is compiled into, imported whole. A statechart's
   imports still refuse the mapping by name: the static lowering writes their import lines and names no unit by
   a path, and step 5 is a step of the lanes, not of the lowering. That refusal is open.
+- Landed: a C++ statechart names a unit by its path (2026-12-17, the order of work step 5 of ADR 0236). The run
+  reads the documents the statechart reaches, and for each the mapping names takes the digest of the document read
+  (`extern_unit::statechart_units`); the static lowering writes every import line of such a document from its path
+  (`static_lowering::lower_cpp_naming`), `--with-imports` writes no copy of it, and the machine's header holds each
+  unit it includes to that digest by a `static_assert` written after every include (`extern_unit::c_family_check`).
+  A statechart on any other lane still refuses the mapping by name, and the refusal names the lane.
 - Date: 2026-11-30
 - Related: ADR 0094 (a generated file's source hash covers the documents it is generated from), the import identity
   (`forge_import_identity` in `sce-build/src/forge/generator.rs`, the one producer of each lane's import line).

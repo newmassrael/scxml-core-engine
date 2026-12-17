@@ -3262,14 +3262,29 @@ fn emit_artifacts_within(
                 ..Default::default()
             }
         }
-        generator::Language::Cpp => generator::generate_cpp_for_engine(
-            model,
-            template_dir,
-            input_stem,
-            options.cpp_namespace_prefix,
-            engine_for(generator::Language::Cpp),
-        )
-        .map_err(|e| locate_codegen_error(e, source_name, model))?,
+        generator::Language::Cpp => {
+            // docs/adr/0174, D1 and D2: the units the build names by their
+            // path, among the documents the machine reaches, each with the
+            // digest of the document read here.
+            let externs = match options.forge {
+                Some(forge) => forge::extern_unit::statechart_units(
+                    model,
+                    source_name,
+                    &forge.externs,
+                    &forge.include_dirs,
+                )?,
+                None => forge::extern_unit::ExternUnits::default(),
+            };
+            generator::generate_cpp_for_engine(
+                model,
+                template_dir,
+                input_stem,
+                options.cpp_namespace_prefix,
+                engine_for(generator::Language::Cpp),
+                &externs,
+            )
+            .map_err(|e| locate_codegen_error(e, source_name, model))?
+        }
         generator::Language::Kotlin => {
             let code = generator::generate_kotlin_for_engine(
                 model,

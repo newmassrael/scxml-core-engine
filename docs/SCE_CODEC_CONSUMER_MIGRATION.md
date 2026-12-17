@@ -8233,3 +8233,19 @@ is said change.
   failed calls `report.failed(line, error)` with the `SCE::Forge` contract it broke; `line` is the row's line in its
   document. A test build that called `test_vector_<stem>()` passes an object with those two members, which writes the
   failure as it chooses.
+
+## A C++ statechart names a unit it imports by its path (ADR 0174; ADR 0236, order of work step 5)
+
+Landing: the commit that adds this section. A machine generated without `--extern` is generated as before.
+
+- **`generate -l cpp --extern <document>=<header>` is taken for a statechart.** Each `#include` of the unit of a
+  document named names the header, a `--with-imports` run writes no copy of the unit, and the units the run does
+  write (an algorithm the machine calls) name the same header. `check -l cpp` takes the mapping as `generate` does.
+- **The machine's header holds each such unit to the document it read**: after its last `#include` it writes
+  `static_assert(SCE_DOCUMENT_DIGEST_<NAME> == 0x...ULL, "...")`, so a header generated from another revision of the
+  document does not compile, and the message names the document.
+- **A statechart on any other lane is refused with `generate/unsupported-feature`** as before; the message now names
+  the lane.
+- **A library caller of `generator::generate_cpp_for_engine`** passes the units as its last argument,
+  `&forge::extern_unit::ExternUnits::default()` for none; `emit_model_artifacts` reads them from the
+  `externs` and `include_dirs` of its `ForgeCompileOptions`.

@@ -201,7 +201,9 @@ default warnings; this one holds the corpus to the rule set, in the same images.
    rule set as a production header does.
 5. One definition of each unit several machines import: a statechart's generation names the units it imports as
    generated elsewhere (the statechart `--extern`, the open item of ADR 0174), so a deployment that generates its
-   machines apart generates and defines each shared unit once. This closes the duplicate definition class.
+   machines apart generates and defines each shared unit once. This closes the duplicate definition class. The
+   C++ lane takes the mapping for a statechart (ADR 0174, the landing of 2026-12-17); every other lane's statechart
+   refuses it by name.
 6. The gate (D6) with its baseline.
 7. One step per runtime header of D2, largest first by the consumer's count, each shrinking the baseline; the last
    deletes it. The first adds the fixed-capacity type of a bounded text, byte string and list, a runtime header and

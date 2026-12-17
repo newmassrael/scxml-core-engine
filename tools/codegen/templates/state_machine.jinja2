@@ -397,6 +397,15 @@
 #include "core/TraceData.h"
 #endif
 {% endif %}
+{% if static_extern_checks %}
+{# docs/adr/0174, D2: each unit the build names by its path is the one generated
+   from the document this machine read; the checks stand after every include
+   (docs/adr/0236, D1). #}
+
+{% for check in static_extern_checks %}
+{{ check }}
+{% endfor %}
+{% endif %}
 
 // Conditional debug logging for generated code
 #ifndef NDEBUG

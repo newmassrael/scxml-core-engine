@@ -30,10 +30,11 @@
 //! document of the build imports (`generate/extern-unused`); and a path the lane can spell
 //! (`generate/extern-path-malformed`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use crate::forge::error::GenerateError;
-use crate::forge::model::ForgeKind;
+use crate::forge::error::{ForgeError, GenerateError, Located};
+use crate::forge::model::{ForgeImport, ForgeKind};
 use crate::generator::Language;
 use crate::import_closure::{Role, Unit, UnitKind};
 
@@ -89,14 +90,17 @@ pub fn not_importable(document: &str, kind: &str) -> GenerateError {
     }
 }
 
-/// The refusal of a mapping given to the generation of a statechart: a
-/// statechart's import lines are written by the static lowering, which does not
-/// name a unit by its path yet, so the mapping is refused by name rather than
-/// left to write a sibling the run no longer generates.
-pub fn statechart_refused() -> GenerateError {
+/// The refusal of a mapping given to the generation of a statechart on `lang`: a
+/// statechart's import lines are written by the static lowering, which names a unit by
+/// its path on the C++ lane alone ([`statechart_units`], docs/adr/0236, order of work
+/// step 5), so on any other lane the mapping is refused by name rather than left to write
+/// a sibling the run no longer generates.
+pub fn statechart_refused(lang: Language) -> GenerateError {
     GenerateError::unsupported(format!(
         "--extern names where an imported document's unit lives, and a statechart's \
-         imports do not name a unit by its path yet ({RECORD})"
+         imports name a unit by its path on the cpp lane alone, not yet on the {} lane \
+         ({RECORD})",
+        crate::forge::codegen_matrix::language_wire_name(lang)
     ))
 }
 
@@ -217,19 +221,10 @@ pub fn guarded(
              SCE_DOCUMENT_DIGEST is not {expected}; generate both from one revision of \
              {document} ({RECORD})\"\n);"
         )),
-        Language::C11 | Language::Cpp => {
-            let name = super::document_digest::c_macro(document);
-            let assertion = if matches!(lang, Language::C11) {
-                "_Static_assert"
-            } else {
-                "static_assert"
-            };
-            beside(format!(
-                "{statement}\n{assertion}({name} == {expected}ULL, \"{path} is not the unit of \
-                 {document} this unit was generated against: its {name} is not {expected}; \
-                 generate both from one revision of {document} ({RECORD})\");"
-            ))
-        }
+        Language::C11 | Language::Cpp => beside(format!(
+            "{statement}\n{}",
+            c_family_check(lang, document, path, digest)
+        )),
         // Go has no assertion of a constant, but an index of an array is checked as it
         // compiles: the exclusive or of the two digests is zero, the one index `[1]struct{}`
         // has, only where they are one. A blank function is never called, so the check costs
@@ -299,6 +294,139 @@ pub fn guarded(
             ),
         },
     }
+}
+
+/// The check a C or C++ importer holds the unit at `path` to, the unit of the document
+/// `document` whose digest is `digest` (D2): a static assertion that the unit's
+/// `SCE_DOCUMENT_DIGEST_<NAME>` is the digest, whose message names the document, the path and
+/// the digest expected. [`guarded`] writes it after the include; a C++ statechart writes each
+/// after every include of its header ([`ExternUnits`]).
+pub fn c_family_check(lang: Language, document: &str, path: &str, digest: u64) -> String {
+    let expected = super::document_digest::literal(digest);
+    let name = super::document_digest::c_macro(document);
+    let assertion = if matches!(lang, Language::C11) {
+        "_Static_assert"
+    } else {
+        "static_assert"
+    };
+    format!(
+        "{assertion}({name} == {expected}ULL, \"{path} is not the unit of {document} this unit \
+         was generated against: its {name} is not {expected}; generate both from one revision \
+         of {document} ({RECORD})\");"
+    )
+}
+
+/// The units a statechart's generation names by their path (D1), each with the digest of
+/// the document the generation read (D2): what its static lowering writes the import line of
+/// that document from in place of the sibling's, and what the machine's header holds the
+/// unit there to. Keyed by the document's own name, the one its unit is generated under.
+/// Empty for a generation the build names no unit for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternUnits {
+    units: BTreeMap<String, ExternUnit>,
+}
+
+/// One unit of [`ExternUnits`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternUnit {
+    /// Where the build names the unit, as the mapping gives it.
+    pub path: String,
+    /// The digest of the document the generation read ([`super::document_digest::of`]).
+    pub digest: u64,
+}
+
+impl ExternUnits {
+    /// The unit of `document` the build names, if it names one.
+    pub fn of(&self, document: &str) -> Option<&ExternUnit> {
+        self.units
+            .iter()
+            .find(|(name, _)| same_document(name, document))
+            .map(|(_, unit)| unit)
+    }
+
+    /// Each unit, with the name of its document.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ExternUnit)> {
+        self.units.iter().map(|(name, unit)| (name.as_str(), unit))
+    }
+}
+
+/// The units `externs` names of the documents the statechart `model`, read from
+/// `source_name`, reaches through its `<sce:import>`s, at any depth: an import line the
+/// machine writes may name a document it reaches only through another, the enum of a field
+/// of a record it imports. Each document reached is read as its importer reads it
+/// (`include_dirs`), for its name and kind; a document named that is not of an importable
+/// kind is refused at the import that reaches it, and the digest of each named one is taken
+/// of the document read. Nothing is read when `externs` names nothing.
+pub fn statechart_units(
+    model: &crate::model::SCXMLModel,
+    source_name: &str,
+    externs: &BTreeMap<String, String>,
+    include_dirs: &[PathBuf],
+) -> Result<ExternUnits, Located<ForgeError>> {
+    let mut units = ExternUnits::default();
+    if externs.is_empty() {
+        return Ok(units);
+    }
+    let base = Path::new(source_name)
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf);
+    // Each import still to read, with the document that writes it and the directory that
+    // document resolves its imports against.
+    let mut pending: Vec<(ForgeImport, String, PathBuf)> = model
+        .forge_imports
+        .iter()
+        .map(|import| (import.clone(), source_name.to_string(), base.clone()))
+        .collect();
+    let mut read: BTreeSet<PathBuf> = BTreeSet::new();
+    while let Some((import, importer, dir)) = pending.pop() {
+        let path = super::stdlib::resolve(&dir, &import.src);
+        if !read.insert(path.clone()) {
+            continue;
+        }
+        let label = path.to_string_lossy().into_owned();
+        let loaded = crate::load_forge_source(&path, include_dirs)?;
+        let Some(parsed) = super::parser::parse_forge_with_imports(
+            loaded.text(),
+            crate::DocumentLabel::for_input_path(&label),
+        )?
+        else {
+            continue;
+        };
+        let name = parsed.document.name().to_string();
+        if let Some(named) = path_of(externs, &name) {
+            if !importable(import.kind) {
+                return Err(Located::new(
+                    not_importable(&name, &import.kind.to_string()).into(),
+                    &importer,
+                    import.line,
+                    None,
+                ));
+            }
+            let digest = super::document_digest::of(&path, include_dirs).map_err(|e| {
+                Located::new(
+                    super::document_digest::unreadable(&path, e),
+                    &label,
+                    None,
+                    None,
+                )
+            })?;
+            units.units.insert(
+                name,
+                ExternUnit {
+                    path: named.to_string(),
+                    digest,
+                },
+            );
+        }
+        let inner = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+        pending.extend(
+            parsed
+                .imports
+                .into_iter()
+                .map(|nested| (nested, label.clone(), inner.clone())),
+        );
+    }
+    Ok(units)
 }
 
 /// Why `path` is no path `lang` can name the unit of `document` by, or `None` when it
@@ -947,12 +1075,42 @@ mod tests {
 
     #[test]
     fn a_statechart_refuses_a_mapping_by_name() {
-        let GenerateError::UnsupportedFeature { detail, .. } = statechart_refused() else {
+        let GenerateError::UnsupportedFeature { detail, .. } = statechart_refused(Language::Rust)
+        else {
             panic!("a statechart's refusal is no refusal of a feature");
         };
         assert!(
-            detail.contains("statechart") && detail.contains(RECORD),
+            detail.contains("statechart")
+                && detail.contains("not yet on the rust lane")
+                && detail.contains(RECORD),
             "{detail}"
+        );
+    }
+
+    #[test]
+    fn a_cpp_check_is_the_assertion_a_guarded_include_writes() {
+        let check = c_family_check(Language::Cpp, "what_am_i", "codecs/what_am_i.h", 0xab);
+        assert!(
+            check.starts_with(
+                "static_assert(SCE_DOCUMENT_DIGEST_WHAT_AM_I == 0x00000000000000abULL"
+            ),
+            "{check}"
+        );
+        let guarded = guarded(
+            "#include \"codecs/what_am_i.h\"",
+            "SCE::Generated::WhatAmI",
+            Language::Cpp,
+            "what_am_i",
+            "codecs/what_am_i.h",
+            0xab,
+        );
+        assert_eq!(
+            guarded.include_stmt,
+            format!("#include \"codecs/what_am_i.h\"\n{check}")
+        );
+        assert!(
+            c_family_check(Language::C11, "what_am_i", "codecs/what_am_i.h", 0xab)
+                .starts_with("_Static_assert(")
         );
     }
 

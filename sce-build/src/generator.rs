@@ -6190,10 +6190,13 @@ pub fn generate_cpp(
         input_stem,
         cpp_namespace_prefix,
         Language::Cpp.default_script_engine_target(),
+        &crate::forge::extern_unit::ExternUnits::default(),
     )
 }
 
-/// [`generate_cpp`] with the run's engine selection named.
+/// [`generate_cpp`] with the run's engine selection named, and the units its
+/// build names by their path (docs/adr/0174, D1), which the machine includes
+/// from there and holds to the documents it read.
 ///
 /// The seam's codegen input reaches the templates here and nowhere else: the
 /// filters close over it, so a template cannot ask — and therefore cannot ask
@@ -6204,11 +6207,12 @@ pub fn generate_cpp_for_engine(
     input_stem: &str,
     cpp_namespace_prefix: Option<&str>,
     script_engine: ScriptEngineTarget,
+    externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<GeneratedOutput, GenerateError> {
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Cpp)?;
     filters::register_cpp_filters_for_engine(&mut env, &document_scope(model), script_engine);
-    render_cpp(&mut env, model, input_stem, cpp_namespace_prefix)
+    render_cpp(&mut env, model, input_stem, cpp_namespace_prefix, externs)
 }
 
 /// Generate C++ code using pre-loaded template strings (WASM-compatible).
@@ -6220,7 +6224,13 @@ pub fn generate_cpp_with_templates(
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Cpp)?;
     filters::register_cpp_filters(&mut env, &document_scope(model));
-    render_cpp(&mut env, model, input_stem, None)
+    render_cpp(
+        &mut env,
+        model,
+        input_stem,
+        None,
+        &crate::forge::extern_unit::ExternUnits::default(),
+    )
 }
 
 fn render_cpp(
@@ -6228,6 +6238,7 @@ fn render_cpp(
     model: &SCXMLModel,
     input_stem: &str,
     cpp_namespace_prefix: Option<&str>,
+    externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<GeneratedOutput, GenerateError> {
     reject_static_datamodel_in_unsupported_lang(model, Language::Cpp)?;
     reject_instance_origins_in_unsupported_lang(model, Language::Cpp)?;
@@ -6302,9 +6313,16 @@ fn render_cpp(
     );
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression
     // lowered to C++ — its variables as members of the policy — before the
-    // payload channel is built, as every backend that lowers one does.
-    let static_lowering =
-        crate::forge::static_lowering::lower_cpp(&mut model_lowered, &native_machine_name)?;
+    // payload channel is built, as every backend that lowers one does. A unit
+    // the build names by its path is included from there (docs/adr/0174, D1),
+    // and held after every include to the document the machine read (D2).
+    let static_lowering = crate::forge::static_lowering::lower_cpp_naming(
+        &mut model_lowered,
+        &native_machine_name,
+        externs,
+    )?;
+    let static_extern_checks =
+        crate::forge::static_lowering::cpp_extern_checks(externs, &static_lowering.imports);
     // The events whose typed payload a lowered expression reads are ones the
     // payload channel must carry, besides those a native action reads; and
     // each event a row of a link raises, whose record the coupling of the link
@@ -6469,6 +6487,7 @@ fn render_cpp(
         saved_guard => cpp_include_guard(&machine_namespace, "_SM_SAVED"),
         static_adapter_defs => static_lowering.adapter_defs.join("\n\n"),
         static_imports => &static_lowering.imports,
+        static_extern_checks => &static_extern_checks,
         static_format2_shape => format2_keys(&static_lowering),
         static_saved_shape => &static_lowering.saved_shape,
         // SCE_FORGE.md §3.4, "Typing convention": a value crosses as the text

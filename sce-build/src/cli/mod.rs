@@ -7840,16 +7840,20 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         if let Err(refusal) = crate::forge::extern_unit::check_set(&externs, &units) {
             error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
         }
+        // A statechart names a unit by its path on the C++ lane alone, so a
+        // check that asks any other lane of one is refused by name.
         if matches!(
             crate::classify_document(&scxml_content),
             crate::Pipeline::Scxml
         ) {
-            error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
-                ForgeError::from(crate::forge::extern_unit::statechart_refused()),
-                scxml_path,
-                None,
-                None,
-            ));
+            if let Some(lane) = langs.iter().copied().find(|lang| *lang != Language::Cpp) {
+                error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
+                    ForgeError::from(crate::forge::extern_unit::statechart_refused(lane)),
+                    scxml_path,
+                    None,
+                    None,
+                ));
+            }
         }
     }
 
@@ -8274,11 +8278,15 @@ fn check_one_document(
                 };
                 let template_dir = template_dir_for(*lang);
                 // The class `generate --platform-class` renders the machine
-                // and the forge declarations it carries for.
+                // and the forge declarations it carries for, and the units the
+                // run names by their path (docs/adr/0174), read as `generate`
+                // reads them.
                 let forge_options = crate::ForgeCompileOptions {
                     go_module_prefix: go_module_prefix.clone(),
                     const_fold_budget,
                     platform_class,
+                    externs: externs.clone(),
+                    include_dirs: include_dirs.to_vec(),
                     ..Default::default()
                 };
                 let codegen_options = crate::generator::StatechartCodegenOptions {
@@ -9246,15 +9254,15 @@ fn check_extern_units(
     let lang = parse_served_language(LanguageRoute::Generate, &args.language);
     let externs: BTreeMap<String, String> = args.externs.iter().cloned().collect();
     // Every statechart of the run is generated with the mapping, which its
-    // import lines cannot honour yet.
+    // import lines honour on the C++ lane alone.
     let generates_a_statechart = units
         .iter()
         .any(|unit| matches!(unit.kind, crate::import_closure::UnitKind::Statechart));
     let checked = crate::forge::extern_unit::check(&externs, lang)
         .and_then(|()| crate::forge::extern_unit::check_set(&externs, units))
         .and_then(|()| {
-            if generates_a_statechart {
-                Err(crate::forge::extern_unit::statechart_refused())
+            if generates_a_statechart && lang != Language::Cpp {
+                Err(crate::forge::extern_unit::statechart_refused(lang))
             } else {
                 Ok(())
             }
@@ -9776,12 +9784,12 @@ fn cmd_generate(
             }
         }
         // docs/adr/0174: a statechart's import lines are written by the static
-        // lowering, which does not name a unit by its path yet, so a mapping
-        // given to one is refused by name rather than left to write a sibling
-        // the run no longer generates.
-        crate::Pipeline::Scxml if !externs.is_empty() => {
+        // lowering, which names a unit by its path on the C++ lane alone, so a
+        // mapping given to one on any other lane is refused by name rather than
+        // left to write a sibling the run no longer generates.
+        crate::Pipeline::Scxml if !externs.is_empty() && lang != Language::Cpp => {
             error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
-                ForgeError::from(crate::forge::extern_unit::statechart_refused()),
+                ForgeError::from(crate::forge::extern_unit::statechart_refused(lang)),
                 scxml_path,
                 None,
                 None,
@@ -10473,6 +10481,11 @@ fn cmd_generate(
             // The class the forge declarations the machine carries are
             // generated for, as `forge_compile_options` gives a forge document.
             platform_class,
+            // docs/adr/0174, D1: the units the run names by their path, which a
+            // C++ machine includes from there, and where the documents it
+            // reaches are read from.
+            externs: externs.iter().cloned().collect(),
+            include_dirs: document_include_dirs.clone(),
             ..Default::default()
         };
         let codegen_options = crate::generator::StatechartCodegenOptions {
@@ -14182,6 +14195,7 @@ impl W3cBackend for CppBackend {
             input_stem,
             None,
             self.script_engine,
+            &crate::forge::extern_unit::ExternUnits::default(),
         )?;
         Ok(output.files)
     }
