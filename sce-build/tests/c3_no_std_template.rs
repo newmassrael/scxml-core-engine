@@ -68,6 +68,24 @@ fn template_dir() -> std::path::PathBuf {
     sce_build::find_template_dir_for(sce_build::generator::Language::Rust)
 }
 
+/// `code` without the block comment the generator writes before an entry of a
+/// machine's tables, which names what the entry stands for (docs/adr/0234). The
+/// names are held by the generator's own tests (`rust_tables` in
+/// `src/generator.rs`); the tests here hold the numbers the entries are.
+fn without_entry_names(code: &str) -> String {
+    let mut kept = String::with_capacity(code.len());
+    let mut rest = code;
+    while let Some((before, after)) = rest.split_once("/* ") {
+        kept.push_str(before);
+        let (_, following) = after
+            .split_once(" */ ")
+            .expect("a block comment of the emission ends before an entry");
+        rest = following;
+    }
+    kept.push_str(rest);
+    kept
+}
+
 #[test]
 fn sce_capacity_attribute_is_parsed_into_model() {
     let model = parse(FSM_WITH_CAPACITY, "cap_fsm");
@@ -349,7 +367,7 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
     // r1's is row 0 and r2's row 1, and both answer the one list, `go`.
     let model = parse(PARALLEL_FSM, "parallel_microstep");
     for no_std in [false, true] {
-        let code = generate(&model, &template_dir(), no_std).expect("render");
+        let code = without_entry_names(&generate(&model, &template_dir(), no_std).expect("render"));
         let policy = code
             .split_once("// The machine a host names (docs/adr/0159)")
             .map(|(policy, _)| policy)
@@ -444,7 +462,7 @@ fn rust_template_hooks_match_on_the_numbers_the_tables_are_indexed_by() {
     let mut model = parse(HOOK_NUMBERS, "hook_numbers");
     sce_build::analyzer::analyze(&mut model, "hook_numbers");
     for no_std in [false, true] {
-        let code = generate(&model, &template_dir(), no_std).expect("render");
+        let code = without_entry_names(&generate(&model, &template_dir(), no_std).expect("render"));
         for expected in [
             // One constant for each variant, written from the variant.
             "pub const ID_S0: ::sce_rust_runtime::StateId = \
@@ -586,7 +604,7 @@ fn rust_template_names_the_error_events_by_their_prefix() {
         "error_names",
     );
     for no_std in [false, true] {
-        let code = generate(&model, &template_dir(), no_std).expect("render");
+        let code = without_entry_names(&generate(&model, &template_dir(), no_std).expect("render"));
         assert_eq!(
             enum_variants(&code, "ErrorNamesEvent"),
             [
@@ -636,7 +654,7 @@ fn rust_template_puts_only_lists_of_targets_in_the_pool() {
         "two_targets",
     );
     for no_std in [false, true] {
-        let code = generate(&model, &template_dir(), no_std).expect("render");
+        let code = without_entry_names(&generate(&model, &template_dir(), no_std).expect("render"));
         assert_eq!(
             lines_starting(&code, "TransitionRow::new("),
             [
@@ -707,7 +725,7 @@ fn rust_template_sizes_the_microstep_to_the_documents_state_tree() {
     let state = |id: u16| format!("Target::state(StateId({id}))");
     let history = |id: u16| format!("Target::history(HistoryId({id}))");
     for no_std in [false, true] {
-        let code = generate(&model, &template_dir(), no_std).expect("render");
+        let code = without_entry_names(&generate(&model, &template_dir(), no_std).expect("render"));
         assert_eq!(
             enum_variants(&code, "ParallelHistoryProbeState"),
             [
@@ -895,8 +913,10 @@ fn rust_template_sizes_the_microstep_to_the_documents_state_tree() {
     // size of a constant the runtime might once have chosen; its sets of
     // states are bit vectors of its two states; it has no history, so no
     // record and an uninhabited history type.
-    let flat = generate(&parse(PLAIN_FSM, "plain_bounds"), &template_dir(), true)
-        .expect("template render must succeed");
+    let flat = without_entry_names(
+        &generate(&parse(PLAIN_FSM, "plain_bounds"), &template_dir(), true)
+            .expect("template render must succeed"),
+    );
     assert_eq!(
         enum_variants(&flat, "PlainBoundsState"),
         ["S0 = 0,", "S1 = 1,"]
