@@ -788,10 +788,15 @@ Every binding names one of four authenticators (SCE_MESH.md section 22.5; `Authe
 - **The pin of a key.** Under `key`, the pin is the key's COSE_Key, which names its algorithm, so the pins of
   `install` and `key` cannot be read for each other. A client whose key is lost (reinstalled) is refused until the
   operator removes its pin (`PinStore::unpin(name)`), as with `install`.
-- **TLS.** `server_tls(chain, key, client_authorities)` builds the server's TLS: `chain` each certificate in DER, the
-  server's own first; `key` in DER as PKCS#8, PKCS#1 or SEC1; `client_authorities`, each DER, for `mtls` only. It
-  offers HTTP/2 and HTTP/1.1 (ALPN) on rustls with `aws-lc-rs`, and exchanges keys by X25519MLKEM768 with a client
-  that offers it, by X25519 or a NIST curve with one that does not. `HttpsServer::serve(listener, None)` serves
+- **TLS.** `server_tls(chain, key, client_authorities, provider)` builds the server's TLS: `chain` each certificate
+  in DER, the server's own first; `key` in DER as PKCS#8, PKCS#1 or SEC1; `client_authorities`, each DER, for `mtls`
+  only; `provider` the cryptography it runs on. It offers HTTP/2 and HTTP/1.1 (ALPN) on rustls. With the default
+  provider, `sce_rust_mesh::tls::default_provider()` (`aws-lc-rs`), it exchanges keys by X25519MLKEM768 with a
+  client that offers it, by X25519 or a NIST curve with one that does not. A server held to another provider (a FIPS
+  module, `ring`) takes `sce-rust-mesh` with `default-features = false`, so that no AWS-LC is compiled in, and
+  passes its own here, to `HyperTransport::new(settings, provider)` and to
+  `sce_rust_host_http::NetworkTransport::new(policy, settings, provider)` (docs/adr/0079, the second amendment of
+  2026-12-18). `HttpsServer::serve(listener, None)` serves
   without TLS, which is for a loopback test; a client reaches `http://` only on a loopback host (section 2.1).
 
 ## 6. One active process and a standby
@@ -837,7 +842,7 @@ inspecting proxy is a machine that does not trust the proxy's authority, and `Pr
 
 | Adapter | Trust | Proxy | What the host may set |
 |---|---|---|---|
-| Rust `HyperTransport` (`backends/rust/mesh/src/https/adapter.rs`) | `rustls-platform-verifier`: the Windows certificate store, the Apple trust settings, the Android platform, the system's certificate bundle on another Unix | `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `NO_PROXY` everywhere, and the system's settings on macOS and Windows (`ProxyPolicy::System`, the default) | `extra_authorities` (refused on Android); `ProxyPolicy::Through(url)` or `Direct`; `client_identity` for `mtls` |
+| Rust `HyperTransport` (`backends/rust/mesh/src/https/adapter.rs`) | `rustls-platform-verifier`: the Windows certificate store, the Apple trust settings, the Android platform, the system's certificate bundle on another Unix | `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `NO_PROXY` everywhere, and the system's settings on macOS and Windows (`ProxyPolicy::System`, the default) | `extra_authorities` (refused on Android); `ProxyPolicy::Through(url)` or `Direct`; `client_identity` for `mtls`; the TLS provider, the second argument of `HyperTransport::new` (`tls::default_provider()` or the host's own) |
 | C++ `CurlHttpsTransport` (`sce/include/mesh/transports/https/CurlHttpsTransport.h`) | the CA bundle the system's libcurl was built to read | libcurl's reading of `https_proxy`, `HTTPS_PROXY`, `no_proxy`, `NO_PROXY` | `ca_bundle` (PEM, instead of the distribution's); `client_certificate` and `client_key` (PEM) for `mtls` |
 | C++ `WinHttpHttpsTransport` (`sce/include/mesh/transports/https/WinHttpHttpsTransport.h`) | the Windows certificate store | the current user's proxy configuration, with its automatic configuration script and WPAD | `proxy` (`host:port`, replacing the user's configuration); `client_certificate_thumbprint`, of a certificate with its key in the user's `MY` store, for `mtls` |
 

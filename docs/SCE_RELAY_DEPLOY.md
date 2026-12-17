@@ -24,7 +24,13 @@ cryptography, through `aws-lc-rs`) compiles C and assembly that include the C li
 build needs a C compiler with musl's headers: `musl-gcc` (the `musl-tools` package of Debian and
 Ubuntu) is one. The host's own `gcc` no longer serves, as it did for `ring` until 2026-12-18: it reads
 glibc's headers, and what it compiles names functions musl does not have. Nothing else is needed (no
-CMake, bindgen or Go):
+CMake, bindgen or Go). The gate `tls-musl` of `.github/workflows/tls-targets.yml` builds the program
+for this target in the host image, with `musl-gcc`, after every change to what it compiles; until a run
+of it is green, the recipe below is the reading of docs/adr/0079 (the first amendment of 2026-12-18) and
+not a build's result. The program runs on SCE's default provider, `aws-lc-rs` (`tls::default_provider`,
+docs/adr/0079, the second amendment of 2026-12-18). A deployment held to another (a FIPS module, `ring`)
+writes its own program over `sce-rust-relay`, taken with `default-features = false` so that no AWS-LC is
+compiled in, and passes its provider to `tls::server_config(chain, key, provider)`:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl

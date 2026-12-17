@@ -449,9 +449,17 @@ when it is called production.
     | Windows i686 | MSVC | MSVC and NASM |
     | wasm32 | not built | not built: the `browser` feature of the Mesh links no TLS, and no crate built for that target reaches rustls (`cargo tree --target wasm32-unknown-unknown`) |
 
-    No target these crates are built for stands in the way. Every lane that builds them runs on
-    Linux; the Windows lane builds the generator, which links no TLS; Android, iOS and macOS are an application's
-    builds. Windows i686 is the one target that asks for a tool `ring` did not, and nothing here is built for it.
+    No target these crates are built for stands in the way, by this reading. Every gate on a build machine that
+    builds them runs on x86_64 Linux with glibc, the one target a build has verified; the Windows lane builds the
+    generator, which links no TLS; Android, iOS and macOS are an application's builds. Windows i686 is the one
+    target that asks for a tool `ring` did not, and nothing here is built for it.
+  - *The targets a lane builds.* `tls-targets.yml` builds `sce-rust-tls`, the Mesh with `tls`, `wss` and `https`,
+    the relay's client and `sce-rust-host-http` for aarch64 Android (the NDK's clang), aarch64 iOS and aarch64 macOS
+    (Xcode), each on a hosted macOS runner, and x86_64 Windows (MSVC) on a hosted Windows runner (gate
+    `tls-targets`), and for x86_64 Linux with musl (`musl-gcc`) in the host image (gate `tls-musl`), with the C ABI
+    library of a device on Android and iOS and the relay's program on the others (scripts/lib/tls_targets.sh).
+    Until a run of it is green for a target, the table above is a reading of the crates' documentation for that
+    target and not a build's result.
   - *Licence.* `aws-lc-rs` is `ISC AND (Apache-2.0 OR ISC)`. `aws-lc-sys` is under ISC, Apache-2.0, MIT and
     BSD-3-Clause terms (some files offer MIT-0 as well), each of which both licences of this repository admit. Through
     0.38 it also held code under the OpenSSL licence, whose advertising clause the AGPL does not admit. The
@@ -459,9 +467,10 @@ when it is called production.
     0.44), so no resolution gives a build the older terms. The repository has no gate over the licences of its Rust
     dependencies: its licence gates read the C++ dependencies and the visualizer's, so this is a reading of each
     crate's manifest and `LICENSE`.
-  - *One crate decides it.* `sce-rust-tls` holds the provider (`provider`) and is the one manifest that names a
-    provider feature of rustls. `sce_rust_mesh::tls` re-exports it, for the Mesh's bindings and the relay's, and
-    `sce-rust-host-http`, which had its own spelling of the choice, takes it from there. That crate does not depend on
+  - *One crate decides it.* `sce-rust-tls` holds the default provider (`default_provider`, named `provider` until
+    the amendment below) and is the one manifest that names a provider feature of rustls. `sce_rust_mesh::tls`
+    re-exports it, for the Mesh's bindings and the relay's, and `sce-rust-host-http`, which had its own spelling of
+    the choice, takes it from there. That crate does not depend on
     `sce-rust-mesh` for it: a server's HTTP transport would then link the Mesh's router and compile the generator in a
     build script for one function. `sce-rust-crypto` is not its place either: the generator links that crate, and its
     sources are part of the generator's digest. No target has a provider of its own, so there is no `cfg`.
@@ -472,8 +481,7 @@ when it is called production.
     wherever it stands. The requirement admits both, so the feature is named.
     Held by `the_hybrid_post_quantum_group_is_offered_first_and_the_classical_ones_after_it` (`sce-rust-tls`),
     `two_ends_settle_on_the_hybrid_key_exchange_and_a_classical_client_is_still_served` (a handshake of the Mesh's
-    configurations) and `the_transport_offers_the_key_exchange_decided_for_every_tls_connection`
-    (`sce-rust-host-http`). Signatures stay classical: a certificate is judged when the connection is made, so nothing
+    configurations) and `the_transport_runs_on_the_provider_its_caller_passes` (`sce-rust-host-http`). Signatures stay classical: a certificate is judged when the connection is made, so nothing
     recorded is opened by breaking one later, and no public authority the bindings believe issues a post-quantum one.
   - *What it costs.* A client's first message grows by the 1184 bytes of the ML-KEM key, past one TCP segment, which
     a middlebox that expects a `ClientHello` in one segment may drop; a cold build compiles AWS-LC, a larger
@@ -486,6 +494,44 @@ when it is called production.
     harder to build and `aws-lc-rs` elsewhere: no target is harder, and two providers would give two behaviours to
     test. An ML-KEM of another crate beside `ring` (`rustls-post-quantum` is itself `aws-lc-rs`, and any other is a
     key exchange this repository would write): code that most needs one well-read implementation, written here.
+- **Amendment (2026-12-18): the provider is the application's choice, and SCE gives the default.** The amendment
+  above decides what SCE runs on when nobody says otherwise. It does not decide for the application that links these
+  crates: one may be held to a FIPS 140-3 module, may already link `ring` and not want a second library of the same
+  cryptography, or may run on a platform whose own provider it is required to use. Before this amendment a consumer
+  that turned on the Mesh's `tls` had `aws-lc-rs` compiled in with no way to choose.
+  - *Where it is passed.* Every public constructor of a TLS configuration takes the provider
+    (`Arc<rustls::crypto::CryptoProvider>`) from its caller, as its last parameter: `tls::client_config` and
+    `tls::server_config` (the Mesh's, which the relay re-exports), `https::server::server_tls`,
+    `https::adapter::HyperTransport::new`, `sce_rust_relay::wss::WssLink::new` and `believing`, and
+    `sce_rust_host_http::NetworkTransport::new`. It is a parameter and not a field of the settings these take, which
+    are `Default`, `PartialEq` and `Eq`, as a provider is not. The Mesh's dial (`wss::connect`,
+    `connect_authenticated`) takes the client's configuration itself, made once by `client_config` and kept by the
+    host for every dial, so that a dial again resumes the session of the last, as the relay's server takes the
+    server's (`serve_tls`). Nothing installs a process default, and nothing reads one.
+  - *The default, and turning it off.* `sce_rust_tls::default_provider` is behind the feature `default-provider`
+    of `sce-rust-tls`, on by default. The crates that use it take it with `default-features = false` and have a
+    feature of the same name, on by default, that turns it on (the Mesh's only where `tls` is on), and re-export
+    the function. An application that brings its own provider takes `sce-rust-mesh`, `sce-rust-relay` and
+    `sce-rust-host-http` with `default-features = false`; the libraries between (`sce-rust-trust`,
+    `sce-rust-peer`, `sce-rust-mls`) take them without the default already, so no crate of the workspace brings
+    AWS-LC or `ring` back. The programs and the library of the C ABI (`sce-rust-relay-server`,
+    `sce-rust-peer-capi`, the world simulation) pass the default by name: a C host cannot hand the library a Rust
+    provider, and one that needs another builds the library with that choice, when a lane asks for it.
+  - *Held by* `without_the_default_the_tls_crates_link_no_provider` and
+    `with_the_default_the_tls_crates_link_aws_lc_and_no_other_provider` (`sce-rust-tls`, test target
+    `without_the_default_no_provider_is_compiled_in`, which reads `cargo tree` of each TLS crate for every
+    target), `a_configuration_runs_on_the_provider_its_caller_passes` (a handshake of the Mesh's configurations,
+    each end narrowed to one classical group in turn), `the_adapter_runs_on_the_provider_its_caller_passes` (the
+    Mesh's HTTPS adapter) and `the_transport_runs_on_the_provider_its_caller_passes` (`sce-rust-host-http`).
+  - *What else moves.* The HTTPS binding's secrets and incarnations are drawn from the operating system's random
+    source (`getrandom`), where they read the provider's `secure_random`: they are no TLS, and a server that
+    takes a provider only for its TLS draws them the same whichever it is given. The public authorities are read
+    once and shared by every configuration that believes them, where the public configuration was one value.
+  - *Alternatives.* SCE installing its provider as the process's default: it takes the choice from the application
+    it belongs to, and fails the second library of a process that installs another. A provider chosen by a Cargo
+    feature of each crate (`ring` or `aws-lc-rs`): features unify across a build, so two crates' choices meet in
+    one, and a feature cannot name a FIPS module or a platform's provider. The provider as a field of the settings:
+    the settings would lose `Default` and `Eq` for a value a parameter carries as well.
 
 ## Alternatives considered
 
