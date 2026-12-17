@@ -331,7 +331,7 @@ when a compiler or interpreter reads it as **source** of a target. Applied:
 
 | Stays committed | Why |
 |---|---|
-| `tests/forge/expected/*` (1,019 files, 8.3 MB) | Test oracles: `forge_conformance` compares fresh generation against them, and ADR 0078's gate reads a changed public item in them as a consumer-visible change. Changing one is a deliberate act (`UPDATE_GOLDEN=1`), reviewed as such. |
+| `tests/forge/expected/*` (1,019 files, 8.3 MB) | Test oracles: `forge_conformance` compares fresh generation against them, and ADR 0078's gate reads a changed public item in them as a consumer-visible change. Changing one is a deliberate act (`UPDATE_GOLDEN=1`), reviewed as such, and the landing queue derives none of them (amendment of 2026-12-17). |
 | `embed/MANIFEST.json`, `embed/MANIFEST.inputs` | A snapshot of a published contract (the public C++ header surface), committed so that a change to the surface shows in review and reaches the vendoring consumer (`docs/EMBED_MANIFEST.md:1-8`, `:35-38`); the textbook API dump. Its stamp records what it was emitted from and is judged with it. |
 | `schemas/`, `apis/`, `tests/forge/conformance/fixtures.schema.json` and every wire-contract file of `SCE_WIRE_CONTRACTS.md` | Contracts a reader outside the code reads by path, versioned with their status. |
 | Hand-written oracles and scenarios (`tests/forge/conformance/numerical_reference.json`, the replay scenarios, the fixtures) | Inputs, not outputs. |
@@ -1078,6 +1078,36 @@ and `regen-python-integration` (the tests, the `__init__.py` markers and two hel
 
 *Rollback*: revert, which takes `cache = true` off the three actions with their outputs and puts the Python modules back
 beside the tests.
+
+## Amendment (2026-12-17): the landing queue derives no test oracle
+
+`regen-forge-goldens` leaves `[land] derive`. The goldens of `tests/forge/expected` stay committed as section 8 decides:
+they are the oracles `forge_conformance` judges the generator by, and a change to one is a deliberate act, reviewed as
+such. A queue that writes them on the candidate makes that act nobody's: a generator change lands with goldens no
+review read, and the test that should have failed on the author's machine compares the generator with its own output.
+The textbook golden test has the oracle change in the same commit as the code that moves it, and the test fail on
+every oracle the code no longer writes; that is what this restores. Measured on 2026-12-16, the step took 374 seconds of
+every landing whose change reached the generator.
+
+- **How an author writes them.** `UPDATE_GOLDEN=1 cargo test -p sce-build --features cli --test forge_conformance`
+  writes every golden a test reads; on a build machine `bx --action regen-forge-goldens` runs the same test through
+  the step of `scripts/regen_all_committed_trees.sh` and brings back what it writes. The author reads the diff of
+  `tests/forge/expected/` and commits it with the change. A mismatch names this in its failure message.
+- **What stays.** The action stays declared, so that the goldens have a way to be written on a build machine, and
+  `regen-reproduces` still runs the step. Unlike `capture-cbor-pin` it is not a check paired with a gate: the check is
+  `forge_conformance` itself, which the workspace tests run on every change that reaches it.
+- **What holds it.** `a_regeneration_removes_what_it_no_longer_writes`: `the_landing_queue_derives_no_test_oracle`
+  refuses a `[land] derive` that names an action with an output in the goldens, and a bx.toml in which no action writes
+  them.
+- **Why the embed manifest stays derived.** `embed/MANIFEST.json` is an oracle by section 8 too, the API dump of the
+  public C++ headers, and by the same reasoning its author would write it. It stays in the derive for now: only clang-19
+  through `bx --action regen-embed-manifest` writes it, an action a change's author cannot always run, so taking it out
+  would send every public header change through whoever can; it costs about two minutes of a derive. The tree
+  `runtime-cpp` it writes first stays committed with it: it is one header, the manifest reads it whether it is
+  committed or not, and the embed package carries it to a consumer (landing 7). Revisited with ADR 0237 step (b), where
+  the manifest becomes a Bazel action an author runs like any other.
+
+*Rollback*: revert, which puts the action back into the derive.
 
 ## References
 

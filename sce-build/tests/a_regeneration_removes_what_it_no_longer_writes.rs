@@ -1376,6 +1376,46 @@ fn no_regeneration_writes_into_the_swift_test_package() {
     );
 }
 
+/// The goldens of `tests/forge/expected` are the oracles `forge_conformance`
+/// judges the generator by (docs/adr/0097, section 8): an author writes one
+/// again with the change that moves it, and the diff is read in review. So the
+/// landing queue derives none of them, since a golden it wrote would be one no
+/// review read, and an action that writes them stays declared, so that an
+/// author can write them on a build machine (`bx --action`). Turns red if
+/// `[land] derive` names an action with an output in the goldens, or if no
+/// declared action writes them.
+#[test]
+fn the_landing_queue_derives_no_test_oracle() {
+    const GOLDEN: &str = "tests/forge/expected/a_golden.rs";
+    let actions = bx_actions();
+    let derived = land_derive();
+    assert!(
+        derived.iter().any(|name| name == "regen-runtime-rust"),
+        "`[land] derive` in bx.toml was read as {derived:?}, without the tree the \
+         generator is compiled from — the reading is broken, not the list"
+    );
+    let writers: Vec<&String> = actions
+        .iter()
+        .filter(|(_, action)| action.outputs.iter().any(|o| covers(o, GOLDEN)))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        !writers.is_empty(),
+        "no action of bx.toml writes {GOLDEN}, so an author has no way to write the \
+         goldens on a build machine"
+    );
+    let derived_writers: Vec<&String> = writers
+        .into_iter()
+        .filter(|name| derived.contains(name))
+        .collect();
+    assert!(
+        derived_writers.is_empty(),
+        "`[land] derive` names {derived_writers:?}, which write(s) the goldens of \
+         tests/forge/expected: the landing queue would commit an oracle no review read \
+         (docs/adr/0097, the amendment of 2026-12-17)"
+    );
+}
+
 /// Each tree the Swift build tool plugin writes is declared as a build output
 /// (`committed = false`) whose roots are exactly the roots of the targets that
 /// compile it, `<package>/Generated/<the target's directory>`; a root lies in no

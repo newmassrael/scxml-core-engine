@@ -26,6 +26,16 @@ fn expected_dir() -> std::path::PathBuf {
     project_root().join("tests/forge/expected")
 }
 
+/// What a golden that no longer matches asks of its author. The goldens are the
+/// oracles of this test, committed with the change that moves them and read in
+/// review, and the landing queue writes none of them (docs/adr/0097, section 8
+/// and the amendment of 2026-12-17).
+const REFRESH_THE_GOLDENS: &str = "if the change is meant, write the goldens again with \
+     `UPDATE_GOLDEN=1 cargo test -p sce-build --features cli --test forge_conformance` \
+     (on a build machine: `bx --action regen-forge-goldens`), read the diff of \
+     tests/forge/expected/ and commit it with the change: the landing queue does not \
+     write the goldens";
+
 /// Placeholder Go module prefix used for every product-golden Go test.
 /// Picked from the IANA-reserved `example.com` domain so generated
 /// `import "example.com/sce-forge/..."` lines are unmistakably synthetic
@@ -326,7 +336,8 @@ fn assert_standalone_forge_with(
     assert_eq!(
         generated.trim(),
         expected.trim(),
-        "Output mismatch for {scxml_name} ({language:?})\n--- expected: {}\n+++ generated",
+        "Output mismatch for {scxml_name} ({language:?}); {REFRESH_THE_GOLDENS}\n\
+         --- expected: {}\n+++ generated",
         expected_path.display()
     );
 }
@@ -401,7 +412,8 @@ fn assert_sidecar_forge_lang(
     assert_eq!(
         generated.trim(),
         expected.trim(),
-        "Sidecar mismatch for {scxml_name} ({language:?})\n--- expected: {}\n+++ generated",
+        "Sidecar mismatch for {scxml_name} ({language:?}); {REFRESH_THE_GOLDENS}\n\
+         --- expected: {}\n+++ generated",
         expected_path.display()
     );
 }

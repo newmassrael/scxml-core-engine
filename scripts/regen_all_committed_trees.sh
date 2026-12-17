@@ -320,6 +320,10 @@ step_specs() {
 # forge runtime it imports packages, never `round_trip/generated`, which no
 # step writes.
 #
+# The landing queue does not run this step (bx.toml `[land]`): the goldens are
+# the test's oracles, and an author writes them with the change that moves
+# them, reviewed (docs/adr/0097, section 8 and the amendment of 2026-12-17).
+#
 # ⚠ It writes only the goldens a test still reads. Those two files are gone:
 # `c8d25c2f920` replaced the inline-kind goldens with a comparison against the
 # standalone document path, after which nothing read or wrote them, and the

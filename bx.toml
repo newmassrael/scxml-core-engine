@@ -3631,6 +3631,16 @@ cache = true
 # nothing. The pin is checked by the gate `cbor-pin`, which
 # .github/workflows/cbor-pin.yml runs after landing; an author who adds a case
 # runs `bx --action capture-cbor-pin` and commits the pin it writes.
+#
+# It leaves out `regen-forge-goldens` too (docs/adr/0097, the amendment of
+# 2026-12-17): the goldens of tests/forge/expected are the oracles
+# `forge_conformance` judges the generator by (section 8), so a change that
+# moves one carries the new golden, read in review, and the test fails on every
+# golden the generator no longer writes. A golden the queue wrote would be one
+# no review read, and the action took 374 seconds of every landing that reached
+# the generator. An author refreshes them with `UPDATE_GOLDEN=1 cargo test -p
+# sce-build --features cli --test forge_conformance`, or through a build
+# machine with `bx --action regen-forge-goldens`, which runs the same test.
 # A branch is submitted with its authored change alone; nobody regenerates
 # before landing, and a generated file is never a conflict between two items,
 # since the integrator writes it again on the candidate. A generator change still
@@ -3665,7 +3675,6 @@ derive = [
     "regen-mesh-swift",
     "regen-mesh-swift-wss",
     "regen-specs",
-    "regen-forge-goldens",
     "regen-embed-manifest",
     "regen-formal-models",
     "conformance-cases",
