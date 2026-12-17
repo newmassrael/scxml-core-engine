@@ -207,9 +207,10 @@ fleet keeps each one by that hash for good, and an origin is asked for it only t
     mirror spares the snapshot service the packages, not the indexes. The hosted builder reads the same lists.
 - Everything else an image reads (the Rust release and the crates zenoh-c builds from, the mesh SDKs and zenoh at
   their commits, Go, the JDK, Node, the Arm toolchain, Chrome, Firefox, the npm packages, wasm-bindgen, wasm-pack,
-  Bazel, Kotlin, Swift, emsdk and the archives `emsdk install` would fetch, GenMC, the Python wheels) is named in
-  the build context by its SHA-256 and its origin's URL: an `ARG <NAME>_SHA256` of the Containerfile, or a line
-  `<sha256> <URL>` of a list beside it (`mesh-crates.txt`, `python-wheels.txt`). A repository is read as the
+  Bazel, Kotlin, Swift, emsdk, the archives `emsdk install` would fetch and the sources of the ports its compiler
+  would, GenMC, the Python wheels) is named in the build context by its SHA-256 and its origin's URL: an
+  `ARG <NAME>_SHA256` of the Containerfile, or a line `<sha256> <URL>` of a list beside it (`mesh-crates.txt`,
+  `emsdk-ports.txt`, `python-wheels.txt`). A repository is read as the
   archive of one commit (`codeload.github.com/<repo>/tar.gz/<commit>`), never by `git clone`; the crates cargo
   would fetch are unpacked as a directory source, and the crates zenoh-c takes from zenoh's repository are that
   repository's archive at the commit zenoh-c's lock names, given to cargo as a `[patch]` of paths, with

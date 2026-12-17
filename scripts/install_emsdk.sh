@@ -25,8 +25,14 @@
 # holds the two to one value. The release pins the Node emsdk ships, which is
 # the Node the WASM suites run under.
 #
-# Idempotent: an install whose `emcc --version` names the pinned release is
-# left alone.
+# The SDK holds the ports this repository's builds ask emcc for too ("THE
+# PORTS" below). The host image installs the same SDK with the same ports from
+# sources it names by digest (tools/ci-images/host/Containerfile), and the
+# registry's self-test holds every build of the tree to what both hold
+# (`a-build-asks-for-no-port-the-image-lacks`).
+#
+# Idempotent: an install whose `emcc --version` names the pinned release, and
+# which holds the ports, is left alone.
 #
 # What it needs and does not install: git, python3 and network access to
 # GitHub and to the emsdk release storage.
@@ -43,10 +49,16 @@ EMSDK_URL="https://github.com/emscripten-core/emsdk.git"
 
 EMSDK_ROOT="${EMSDK_ROOT:-$HOME/.local/share/emsdk/$EMSDK_REV}"
 EMCC="$EMSDK_ROOT/upstream/emscripten/emcc"
+EMSDK_CACHE="$EMSDK_ROOT/upstream/emscripten/cache"
+
+# An SDK active in the calling shell names a cache of its own; everything here
+# reads and fills the one of the SDK it installs.
+unset EM_CACHE
 
 # `grep` reads the whole answer (no `-q`): under `pipefail` an early exit would
 # end `emcc` with SIGPIPE and read as an install that is not there.
-if [[ -x "$EMCC" ]] && "$EMCC" --version 2>/dev/null | grep -F " $EMSDK_REV " >/dev/null; then
+if [[ -x "$EMCC" && -f "$EMSDK_CACHE/sysroot/lib/wasm32-emscripten/libSDL2_mixer-mid.a" ]] \
+        && "$EMCC" --version 2>/dev/null | grep -F " $EMSDK_REV " >/dev/null; then
     echo "emsdk $EMSDK_REV is already installed at $EMSDK_ROOT"
     exit 0
 fi
@@ -69,6 +81,22 @@ cp -a "$WORK/emsdk/." "$EMSDK_ROOT/"
 echo "installing emsdk $EMSDK_REV in $EMSDK_ROOT"
 "$EMSDK_ROOT/emsdk" install "$EMSDK_REV"
 "$EMSDK_ROOT/emsdk" activate "$EMSDK_REV"
+
+# THE PORTS. A library that is no part of the release (SDL2 is one) is a port:
+# emcc fetches its source the first time a build asks for it, at the version
+# and the SHA-512 its release names, and builds it into the cache, which the
+# frozen cache below refuses. So the ports this repository's builds ask for
+# are built here, by linking a program that asks for them, before the cache is
+# frozen: SDL2, and SDL2_mixer playing MIDI alone (examples/doom_wasm). What
+# the link leaves beside them in the cache (objects, locks) is removed.
+PORTS=(-sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid)
+printf '#include <SDL.h>\n#include <SDL_mixer.h>\nint main(void) { return SDL_Init(0) + Mix_Init(0); }\n' \
+    >"$WORK/ports.c"
+EM_CONFIG="$EMSDK_ROOT/.emscripten" "$EMCC" "$WORK/ports.c" "${PORTS[@]}" -o "$WORK/ports.js" || {
+    echo "install_emsdk: $EMCC could not build the ports ${PORTS[*]}" >&2
+    exit 1
+}
+find "$EMSDK_CACHE" -mindepth 1 -maxdepth 1 ! -name ports ! -name 'sysroot*' -exec rm -rf {} +
 
 # FROZEN CACHE. The release ships its system libraries prebuilt in the cache,
 # and bx seals a store entry read-only once its install ends. Unfrozen, emcc
@@ -94,6 +122,10 @@ printf '\nFROZEN_CACHE = True\n' >>"$EMSDK_ROOT/.emscripten"
 printf '#include <pthread.h>\nint main(void) { return 0; }\n' >"$WORK/probe.c"
 EM_CONFIG="$EMSDK_ROOT/.emscripten" "$EMCC" "$WORK/probe.c" -o "$WORK/probe.js" || {
     echo "install_emsdk: $EMCC could not link a program from the frozen cache" >&2
+    exit 1
+}
+EM_CONFIG="$EMSDK_ROOT/.emscripten" "$EMCC" "$WORK/ports.c" "${PORTS[@]}" -o "$WORK/ports.js" || {
+    echo "install_emsdk: $EMCC could not link the ports ${PORTS[*]} from the frozen cache" >&2
     exit 1
 }
 echo "emsdk $EMSDK_REV installed at $EMSDK_ROOT"

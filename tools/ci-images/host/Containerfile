@@ -78,9 +78,10 @@
 # Bazel, Kotlin, Swift, the Rust release zenoh-c builds with, the crates
 # zenoh-c's lock files record and the wheels PyPI lists), and otherwise the
 # one measured when the pin was written, with its date beside it (GitHub's
-# archives of the commits of the mesh SDKs, zenoh, GenMC and emsdk, and the
-# two archives emsdk installs). The stage `fetched` fetches them and does
-# nothing else, through fetch_by_digest.sh beside this file: `sce_fetch` asks
+# archives of the commits of the mesh SDKs, zenoh, GenMC and emsdk, the two
+# archives emsdk installs and the sources of the ports its compiler builds).
+# The stage `fetched` fetches them and does nothing else, through
+# fetch_by_digest.sh beside this file: `sce_fetch` asks
 # the cache of fetched artifacts the build may be given (the secret
 # `artifact-cache`, which scripts/gate hands from BX_ARTIFACT_CACHE) and
 # then the origin, and keeps only the bytes of the digest named. Every other
@@ -518,10 +519,12 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
 # The sources built here, and the SDK the wasm gates build with. emsdk reads a
 # download that is already where it would put it (EMSDK_KEEP_DOWNLOADS), so the
 # two archives its install would fetch are fetched here, under the names it
-# gives them.
+# gives them, and with them the sources of the ports the gates' builds ask emcc
+# for (emsdk-ports.txt).
 RUN --mount=type=tmpfs,target=/run/sce-fetch \
     --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
     --mount=type=secret,id=artifact-cache,target=/run/sce-fetch/cache \
+    --mount=type=bind,source=emsdk-ports.txt,target=/run/sce-fetch/emsdk-ports.txt \
     source /run/sce-fetch/fetch_by_digest.sh \
     && sce_fetch "${GENMC_SHA256}" \
         "https://codeload.github.com/MPI-SWS/genmc/tar.gz/${GENMC_COMMIT}" \
@@ -534,7 +537,8 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
         "/fetched/emsdk/downloads/${EMSDK_RELEASES_HASH}-wasm-binaries.tar.xz" \
     && sce_fetch "${EMSDK_NODE_SHA256}" \
         "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/node-v${EMSDK_NODE_RELEASE}-linux-x64.tar.xz" \
-        "/fetched/emsdk/downloads/node-v${EMSDK_NODE_RELEASE}-linux-x64.tar.xz"
+        "/fetched/emsdk/downloads/node-v${EMSDK_NODE_RELEASE}-linux-x64.tar.xz" \
+    && sce_fetch_list /run/sce-fetch/emsdk-ports.txt /fetched/emsdk/ports
 
 # The wheels of the Python environment below.
 RUN --mount=type=tmpfs,target=/run/sce-fetch \
@@ -729,18 +733,51 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # fails here. The gate library finds it at EMSDK_ROOT below
 # (`sce_gate_activate_emsdk`) and moves its cache where the gate's account can
 # write (`sce_gate_writable_em_cache`).
+#
+# A library that is no part of the release is a port: emcc fetches its source
+# the first time a build asks for it and builds it into the cache, which a
+# frozen cache refuses ("Attempt to lock the cache but FROZEN_CACHE is set").
+# So the ports the gates' builds ask for are in the cache before it is frozen.
+# Each archive of emsdk-ports.txt is laid where emcc lays what it fetched,
+# under the port whose file names the archive's SHA-512 and with its URL in
+# the marker emcc reads, and the first link of /tmp/ports.c builds them, with
+# no network: a port the list lacks, or one the release takes from elsewhere,
+# fails there. What that link leaves beside them is removed (objects, locks,
+# the compiler's own notes), and the last link reads them from the frozen
+# cache. The settings of that link are the ones a build may ask for, and the
+# registry's self-test holds every build of the tree to them
+# (`a-build-asks-for-no-port-the-image-lacks`).
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=bind,source=emsdk-ports.txt,target=/run/sce-emsdk/emsdk-ports.txt \
     mkdir -p /opt/emsdk/downloads \
     && tar --no-same-owner -xzf /fetched/emsdk/emsdk.tar.gz -C /opt/emsdk --strip-components=1 \
     && cp /fetched/emsdk/downloads/* /opt/emsdk/downloads/ \
     && EMSDK_KEEP_DOWNLOADS=1 /opt/emsdk/emsdk install 6.0.13 \
     && /opt/emsdk/emsdk activate 6.0.13 \
-    && printf '\nFROZEN_CACHE = True\n' >>/opt/emsdk/.emscripten \
     && rm -rf /opt/emsdk/downloads \
     && /opt/emsdk/upstream/emscripten/emcc --version | grep -F " 6.0.13 " >/dev/null \
+    && while read -r sha url; do \
+        [[ -z "$sha" || "$sha" == "#"* ]] && continue; \
+        archive="/fetched/emsdk/ports/${url##*/}"; \
+        sum="$(sha512sum "$archive" | cut -d ' ' -f 1)" || exit 1; \
+        port="$(grep -lF "$sum" /opt/emsdk/upstream/emscripten/tools/ports/*.py)" \
+            || { echo "emsdk-ports.txt: no port of emsdk 6.0.13 names the bytes of $url" >&2; exit 1; }; \
+        port="/opt/emsdk/upstream/emscripten/cache/ports/$(basename "$port" .py)"; \
+        mkdir -p "$port" || exit 1; \
+        unzip -q "$archive" -d "$port" || exit 1; \
+        printf '%s\n' "$url" >"$port/.emscripten_url" || exit 1; \
+    done </run/sce-emsdk/emsdk-ports.txt \
+    && printf '#include <SDL.h>\n#include <SDL_mixer.h>\nint main(void) { return SDL_Init(0) + Mix_Init(0); }\n' >/tmp/ports.c \
+    && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/ports.c \
+        -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid -o /tmp/ports.js \
+    && find /opt/emsdk/upstream/emscripten/cache -mindepth 1 -maxdepth 1 \
+        ! -name ports ! -name 'sysroot*' -exec rm -rf {} + \
+    && printf '\nFROZEN_CACHE = True\n' >>/opt/emsdk/.emscripten \
     && printf '#include <pthread.h>\nint main(void) { return 0; }\n' >/tmp/probe.c \
     && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/probe.c -o /tmp/probe.js \
-    && rm -f /tmp/probe.c /tmp/probe.js /tmp/probe.wasm
+    && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/ports.c \
+        -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid -o /tmp/ports.js \
+    && rm -f /tmp/probe.c /tmp/probe.js /tmp/probe.wasm /tmp/ports.c /tmp/ports.js /tmp/ports.wasm
 
 # GenMC, the C11 memory-model checker genmc-queue runs, at the release
 # scripts/install_genmc.sh pins and the commit its tag names, built the way
