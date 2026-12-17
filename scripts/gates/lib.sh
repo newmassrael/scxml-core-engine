@@ -1330,21 +1330,27 @@ sce_gate_activate_emsdk() {
 # probe died writing `cache/symbol_lists` on a read-only file system.
 #
 # Emscripten's answer for such an install is `EM_CACHE`, a cache elsewhere.
-# It is placed per account and per release, seeded once from the cache the
-# SDK names so the prebuilt sysroot is not built again, and the seed is
-# renamed into place whole so two gates starting together never share a
-# half-copied one. A cache this account can write is used as it is. One
+# It is placed per account, per release and per what the SDK's cache holds (its
+# files, by name and size), seeded once from that cache so the prebuilt sysroot
+# is not built again, and the seed is renamed into place whole so two gates
+# starting together never share a half-copied one. What it holds is in the
+# name because a home outlives the SDK it was seeded from: a gate in an image
+# keeps its home from run to run (scripts/gate), and an image whose SDK gained
+# the ports of the DOOM example at the same release would have been given the
+# seed without them. A cache this account can write is used as it is. One
 # `emsdk_env.sh` set is not trusted for that: it exports `EM_CACHE` as the
 # SDK's own directory (measured 2026-11-24, the first version of this
 # function returned on any `EM_CACHE` and the fleet's links still failed).
 sce_gate_writable_em_cache() {
-    local emcc root sdk_cache version dest staging
+    local emcc root sdk_cache version held dest staging
     emcc="$(command -v emcc 2>/dev/null)" || return 0
     root="$(dirname "$(readlink -f "$emcc")")"
     sdk_cache="${EM_CACHE:-$root/cache}"
     [[ -w "$sdk_cache" ]] && return 0
     version="$(tr -d '"' <"$root/emscripten-version.txt" 2>/dev/null)"
-    dest="${XDG_CACHE_HOME:-$HOME/.cache}/sce-emscripten/${version:-unknown}"
+    held="$({ find "$sdk_cache" -type f -printf '%P %s\n' 2>/dev/null || true; } \
+        | LC_ALL=C sort | sha256sum | cut -c 1-16)"
+    dest="${XDG_CACHE_HOME:-$HOME/.cache}/sce-emscripten/${version:-unknown}-$held"
     if [[ ! -d "$dest" ]]; then
         mkdir -p "$(dirname "$dest")" || return 0
         staging="$(mktemp -d "$(dirname "$dest")/.seed.XXXXXX")" || return 0

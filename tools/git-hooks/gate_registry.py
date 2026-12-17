@@ -8564,6 +8564,55 @@ def self_test(repo_root: Path) -> int:
                 "emsdk: no workflow or gate image names an `emsdk install` "
                 "release, so this case read nothing")
 
+    # a-cache-is-seeded-from-what-the-sdk-holds. A gate's home outlives the SDK
+    # its emscripten cache was seeded from, so an SDK of one release whose cache
+    # gained a library (a port, SDL2) is given a seed of its own, and one
+    # whose cache did not change is given the seed it has. Run over the
+    # function as scripts/gates/lib.sh holds it, with an SDK that is not there
+    # to write.
+    cases += 1
+    seed_text = (repo_root / "scripts/gates/lib.sh").read_text(encoding="utf-8")
+    seed_function = re.search(r"^sce_gate_writable_em_cache\(\) \{\n.*?^\}\n", seed_text,
+                              re.M | re.S)
+    if seed_function is None:
+        failures.append("emscripten-seed: no sce_gate_writable_em_cache in scripts/gates/lib.sh")
+    elif os.geteuid() == 0:
+        pass  # Every directory is root's to write, so no SDK is sealed for it.
+    else:
+        with tempfile.TemporaryDirectory() as scratch:
+            sdk = Path(scratch) / "sdk"
+            library = sdk / "cache" / "sysroot" / "lib"
+            library.mkdir(parents=True)
+            (sdk / "emcc").write_text("#!/bin/sh\n", encoding="utf-8")
+            (sdk / "emcc").chmod(0o755)
+            (sdk / "emscripten-version.txt").write_text('"1.0.0"\n', encoding="utf-8")
+            (library / "libc.a").write_text("c\n", encoding="utf-8")
+
+            def seeded():
+                (sdk / "cache").chmod(0o555)
+                env = {k: v for k, v in os.environ.items()
+                       if k not in ("EM_CACHE", "XDG_CACHE_HOME")}
+                env.update(HOME=scratch, PATH=f"{sdk}:{os.environ.get('PATH', '')}")
+                done = subprocess.run(
+                    ["bash", "-c", f"set -euo pipefail\n{seed_function.group(0)}"
+                     "sce_gate_writable_em_cache\nprintf '%s' \"$EM_CACHE\""],
+                    env=env, capture_output=True, text=True, timeout=120, check=False)
+                (sdk / "cache").chmod(0o755)
+                names = sorted(p.name for p in Path(done.stdout).rglob("*.a")) \
+                    if done.returncode == 0 and done.stdout else done.stderr
+                return done.stdout, names
+
+            first_seed = seeded()
+            again = seeded()
+            (library / "libSDL2.a").write_text("sdl\n", encoding="utf-8")
+            grown = seeded()
+            if first_seed[1] != ["libc.a"] or again != first_seed:
+                failures.append(f"emscripten-seed: an unchanged SDK was seeded as {first_seed} "
+                                f"and then as {again}")
+            if grown[0] == first_seed[0] or grown[1] != ["libSDL2.a", "libc.a"]:
+                failures.append(f"emscripten-seed: an SDK whose cache gained libSDL2.a was "
+                                f"given {grown}, and the first seed was {first_seed}")
+
     # the-fleet-runs-the-wasm-bindgen-cargo-lock-holds. The tool refuses a
     # module another version of the crate built. The build machines install
     # the version scripts/install_wasm_bindgen.sh names (bx reads a version
