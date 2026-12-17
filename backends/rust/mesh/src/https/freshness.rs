@@ -11,7 +11,7 @@
 //! the HMAC-SHA-256 (RFC 2104) of the name and the step under the key, in base64url without
 //! padding. It gives the present value in `Sce-Mesh-Fresh` with every answer it makes to a
 //! request it admitted, and takes a request under the `key` authenticator only when it signs
-//! the value of the present step or of the one before ([`super::fresh_step::admitted`]); it
+//! the value of the present step or of the one before (`fresh_step::admitted`); it
 //! keeps nothing for it. A request that signs an older value, or none, is refused `401` before
 //! anything of it is taken in, and the refusal carries the present value, signed under `sign:`
 //! as a `200` is, so the client signs again (RFC 9449, sections 8 and 11.2, the same form for a

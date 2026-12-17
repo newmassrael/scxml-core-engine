@@ -608,8 +608,8 @@ macro_rules! proven_width {
 ///
 /// That stop is the answer of a body that has no failure to return. A body
 /// that declares `may-fail` has one, so the generator reads each index there,
-/// proven or not, through the checked [`super::checked::at`] and
-/// [`super::checked::at_ref`], whose out-of-range failure the body hands on: a
+/// proven or not, through the checked [`checked::at`] and
+/// [`checked::at_ref`], whose out-of-range failure the body hands on: a
 /// program whose every algorithm that reads an index declares `may-fail` holds no
 /// stop for a read.
 pub mod proven {
