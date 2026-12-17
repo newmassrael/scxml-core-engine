@@ -42,7 +42,7 @@ protected:
                 json_ << ",";
             }
             first_ = false;
-            // §scxml-5.5 + B.2: the canonical JSON serializer, so nested
+            // §scxml-5.5, §scxml-B-2: the canonical JSON serializer, so nested
             // ScriptObject/ScriptArray param values round-trip through the
             // wire / local JSON-fallback paths identically to typedData.
             json_ << JsonText::quoted(name) << ":" << EventDataHelper::scriptValueToJsonString(value);
