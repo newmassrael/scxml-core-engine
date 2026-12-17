@@ -7,8 +7,10 @@
 //! the values its field holds and each attribute to the fields that take it,
 //! and refuses a range beside a fixed value; no declaration derives a field a
 //! rule narrows, the encode refuses a value that breaks a rule, so a codec that
-//! states one states that its encode may fail, and a backend that prints no
-//! rule refuses the codec by name.
+//! states one states that its encode may fail. The Rust printer holds a frame
+//! to each rule where its decode reads the field and a value to it before its
+//! encode writes a byte; a backend that prints no rule refuses the codec by
+//! name.
 
 use sce_build::forge::codec_totality::{self, RefusalKind};
 use sce_build::forge::error::{ForgeError, ValidationError};
@@ -468,11 +470,143 @@ fn a_rule_is_on_the_page_as_the_author_spelled_it() {
     assert!(field(&back, "key").nonzero);
 }
 
+/// The Rust unit the codec fixture `codec_value_constraints` generates.
+fn rust_unit() -> String {
+    let name = "codec_value_constraints";
+    let path = resources().join(format!("{name}.scxml"));
+    let xml = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+    sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric(name),
+        Language::Rust,
+        &resources(),
+        &options(Language::Rust),
+    )
+    .unwrap_or_else(|e| panic!("{name} generates for Rust: {:?}", e.error))
+    .files
+    .into_iter()
+    .next()
+    .map(|(_, code)| code)
+    .unwrap_or_else(|| panic!("{name} generates a unit"))
+}
+
+/// The Rust decode holds each field to its rule where it reads it: a range
+/// of both ends by `contains`, an end the type holds already left out, and a
+/// byte string by the runtime's `all_zero` of the slice it read, before the
+/// slice is made a value of its bounds.
+///
+/// Turns red where the decode body drops `value_check` after a read, or
+/// `rust_value_broken` compares another end or keeps an end the type holds.
+#[test]
+fn a_rust_decode_holds_a_frame_to_each_rule() {
+    let code = rust_unit();
+    for held in [
+        "if !(1..=127).contains(&header) {",
+        "if !(1..=65520).contains(&port) {",
+        "if level > 100 {",
+        "if count < 1 {",
+        "if ::sce_forge_runtime::codec::all_zero(&key) {",
+        "if ::sce_forge_runtime::codec::all_zero(&token) {",
+        "cursor.fail(CodecError::ValueOutOfRange);",
+        "cursor.fail(CodecError::BytesAllZero);",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+    // `level` is narrowed at its most end alone, which leaves its least, the
+    // least value of a `u8`, out.
+    assert!(!code.contains("(0..=100)"), "{code}");
+    // The key is tested as the slice the cursor took, before it is bounded.
+    let tested = code.find("all_zero(&key)").expect("the key is tested");
+    assert!(
+        code[tested..].contains("let key = cursor.settle("),
+        "the key is made a value of its bounds after its test:\n{code}"
+    );
+}
+
+/// The Rust encode refuses a value that breaks a rule before it writes a
+/// byte, by the test its decode makes of what its source presents.
+///
+/// Turns red where `write_wire` stops calling `value_checks`, or the check
+/// reads another value than the source's.
+#[test]
+fn a_rust_encode_refuses_a_value_that_breaks_a_rule_before_its_first_byte() {
+    let code = rust_unit();
+    for held in [
+        "if !(1..=127).contains(&src.header()) {",
+        "if !(1..=65520).contains(&src.port()) {",
+        "if src.level() > 100 {",
+        "if src.count() < 1 {",
+        "if ::sce_forge_runtime::codec::all_zero(src.key().inner()) {",
+        "if ::sce_forge_runtime::codec::all_zero(src.token().inner()) {",
+        "return Err(CodecError::ValueOutOfRange);",
+        "return Err(CodecError::BytesAllZero);",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+    // Every function that writes the header checks the last field first.
+    let writes: Vec<usize> = code
+        .match_indices("w.write_u8(")
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!writes.is_empty(), "the encode writes the header:\n{code}");
+    for at in writes {
+        let start = code[..at].rfind("fn ").expect("a write is in a function");
+        assert!(
+            code[start..at].contains("all_zero(src.token().inner())"),
+            "a write before the token is checked:\n{}",
+            &code[start..at]
+        );
+    }
+}
+
+/// A gated field is held to its rule where the frame holds it: its decode's
+/// local and its source's read are each an `Option`.
+///
+/// Turns red where `value_check_stmt` or `value_checks` tests a gated
+/// field's `Option` as the value it holds.
+#[test]
+fn a_gated_field_is_held_to_its_rule_where_the_frame_holds_it() {
+    let gated = codec(
+        r#"<sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_port" bit="0"/>
+      <sce:flag name="has_key" bit="1"/>
+    </sce:flags>
+    <sce:field id="port" sce:type="uint16" sce:byte="1" sce:bit-size="16" sce:range="1.." sce:present-if="header.has_port"/>
+    <sce:field id="key" sce:type="bytes" sce:byte="3" sce:bit-size="tail" sce:max-size="8" sce:nonzero="true" sce:present-if="header.has_key"/>"#,
+    );
+    let code = sce_build::compile_forge_with_imports(
+        &gated,
+        sce_build::DocumentLabel::symmetric("ranged_frame"),
+        Language::Rust,
+        &resources(),
+        &options(Language::Rust),
+    )
+    .unwrap_or_else(|e| panic!("the gated frame generates for Rust: {:?}", e.error))
+    .files
+    .into_iter()
+    .next()
+    .map(|(_, code)| code)
+    .expect("the gated frame generates a unit");
+    for held in [
+        "if port.is_some_and(|_v| _v < 1) {",
+        "if key.is_some_and(|_v| ::sce_forge_runtime::codec::all_zero(&_v)) {",
+        "if src.port().is_some_and(|_v| _v < 1) {",
+        "if src.key().is_some_and(|_v| ::sce_forge_runtime::codec::all_zero(_v.inner())) {",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+}
+
 /// Turns red where a backend that prints no rule writes a codec that states
 /// one, or names it otherwise than by the field and the attribute.
 #[test]
 fn a_backend_that_prints_no_rule_refuses_the_codec_by_name() {
     for &lang in Language::ALL {
+        // The Rust printer prints each rule.
+        if lang == Language::Rust {
+            continue;
+        }
         let detail = match refused(&codec(FRAME), lang).error {
             ForgeError::Generate(boxed) => match *boxed {
                 sce_build::forge::error::GenerateError::UnsupportedFeature { detail, .. } => detail,

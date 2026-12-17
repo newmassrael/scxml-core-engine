@@ -8344,3 +8344,29 @@ length, and a decode yields one text, as before. What a Rust sender hands the pa
   a `Text` as a `FrameTextRun` of one text, by the type the field holds. A call that named the run's type,
   `Bounded::<FrameRun<'_>, N>::lent(..)`, compiles unchanged.
 - **The other backends** print no parts and are unchanged.
+## A codec narrows the values a frame holds in an element: `sce:range` and `sce:nonzero` (ADR 0100 §6)
+
+Landing: the commit that adds this section. No document that narrows no value changes: its model, its
+`--emit-ast`, its generated code and its bytes are as they were.
+
+- **`sce:range="min..max"` on a `<data>` or an `<sce:field>` of an integer, or on an `<sce:flags>` carrier,** states
+  the values a frame may hold in it: each end inclusive and written as every `sce:` integer is (decimal, `0x`, `0b`,
+  negative on a signed type), either end left out where the field's own least or most value is meant.
+  **`sce:nonzero="true"` on a byte string** (`sce:bit-size="tail"` or `"length-ref"`) states that it holds a byte
+  that is not zero, which an empty one does not. The forge AST carries them as `range` (`{"min": .., "max": ..}`, an
+  end left out absent) and `nonzero`, each absent where the attribute is.
+- **The build refuses** a malformed range, one whose least end is past its most, an end outside the values the field
+  holds, a range that admits every value, a range of an enum, a bool or a real, a range beside `sce:fixed` or beside a
+  fixed flag of its carrier, and `sce:nonzero` on anything but such a byte string, as
+  `validation/attribute-rule-violated`; and a rule on an element another declaration derives (a length, a count, a
+  gate flag, a tag) as `codec/constraint-on-derived-element`. A codec that states a rule declares
+  `sce:encode-may-fail="true"` (`codec/undeclared-encode-refusal`).
+- **A decode refuses a frame that breaks a rule** where it reads the element, and an encode refuses such a value
+  before its first byte: `CodecError::ValueOutOfRange` and `CodecError::BytesAllZero` on Rust, two new variants of
+  the `#[non_exhaustive]` enum, so a match with a wildcard arm compiles as before.
+  `sce_forge_runtime::codec::all_zero(&run)` is the test of a byte string both make.
+- **A link's refusal reasons name both** (`valueOutOfRange`, 11, and `bytesAllZero`, 12), so every reason after
+  `fixedValueMismatch` is numbered two higher on every backend: a consumer that stores or compares a reason by its
+  number regenerates and reads the new numbers.
+- **Only the Rust printer prints a rule yet.** Every other backend refuses a codec that states one by name
+  (`generate/unsupported-feature`), the field and the attribute named, and so is every document that imports it.

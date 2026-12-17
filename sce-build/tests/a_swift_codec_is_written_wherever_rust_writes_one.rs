@@ -45,7 +45,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
-/// docs/adr/0185, D8). Of Rust's own conformance fixtures, two hold what Rust alone prints and
+/// docs/adr/0185, D8); and a codec that narrows the values a frame holds (docs/adr/0100 §6),
+/// which Swift refuses by name until its step of the landing order. Of Rust's own conformance
+/// fixtures, two hold what Rust alone prints and
 /// every other backend refuses by name: a gated arm whose fields name a build feature
 /// (docs/adr/0201), and an arm a build without its feature crosses (docs/adr/0072, amendment of
 /// 2026-12-15), which Swift does not print yet. One codec of the resources
@@ -85,6 +87,10 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",
         "CodegenMcuClassKindOnNonMcuLanguage",
+    ),
+    (
+        "../tests/forge/resources/codec_value_constraints.scxml",
+        "the field 'header' narrows the values a frame holds in it",
     ),
     (
         "../tests/forge/resources/codec_variant_dispatch_at_arm.scxml",

@@ -35,8 +35,8 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 
         {{ field.fixed_check }}
 {%- endif %}
-{%- if field.bounded_rebind is defined %}''',
-     r'''{%- if field.bounded_rebind is defined %}''')
+{%- if field.value_check is defined %}''',
+     r'''{%- if field.value_check is defined %}''')
 PY
 
 mutation_case "a streaming decode holds no field to its fixed value" <<'PY'
@@ -44,6 +44,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
      r'''        {{ field.present_if_decode_stmt }}
 {% if field.fixed_check is defined %}
         {{ field.fixed_check }}
+{% endif %}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
 {% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
@@ -58,6 +61,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% elif view_decode %}
 {# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''',
      r'''        {{ field.present_if_decode_stmt }}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
+{% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
 {% endif %}
@@ -78,6 +84,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% if field.fixed_check is defined %}
         {{ field.fixed_check }}
 {% endif %}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
+{% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
 {% endif %}
@@ -88,6 +97,9 @@ edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
 {% endfor %}
 {% if variant.has_peek_byte %}''',
      r'''        {{ field.present_if_decode_stmt }}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
+{% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
 {% endif %}

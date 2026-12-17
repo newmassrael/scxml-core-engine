@@ -18753,6 +18753,23 @@ fn render_codec(
                 if let Some(check) = fixed_check {
                     obj.insert("fixed_check".into(), check.into());
                 }
+                // docs/adr/0100 §6: a field whose values the document narrows
+                // is held to them where it is read, after what it fixes of it,
+                // which a field that states a range never is.
+                let value_check = match lang {
+                    crate::generator::Language::Rust => {
+                        value_check_stmt(lang, f, &l.codec_field_decode_local(&f.id))
+                    }
+                    crate::generator::Language::C11
+                    | crate::generator::Language::Cpp
+                    | crate::generator::Language::Go
+                    | crate::generator::Language::Kotlin
+                    | crate::generator::Language::Python
+                    | crate::generator::Language::Swift => None,
+                };
+                if let Some(check) = value_check {
+                    obj.insert("value_check".into(), check.into());
+                }
                 // An enum-typed field is carried on the wire as the enum's
                 // carrier, so `decode_expr` reads that carrier and the template
                 // turns it into a value of the type. Which is a per-language
@@ -30091,6 +30108,81 @@ fn fixed_check_stmt(
     }
 }
 
+/// The statement a decode of `lang` holds a frame to the values the document
+/// narrows `field` to by (docs/adr/0100 §6), once its read has bound `local`;
+/// `None` where the document narrows none of them, and on a backend that
+/// prints no value constraint ([`prints_value_constraint`]). The test is
+/// [`rust_value_broken`]'s. A gated field's local is an `Option`, held where
+/// the frame holds the field. The Rust reader records the refusal and reads on
+/// (docs/adr/0128), as it does a fixed value's ([`fixed_check_stmt`]), so a
+/// frame that ended before the field keeps that verdict.
+fn value_check_stmt(
+    lang: crate::generator::Language,
+    field: &CodecField,
+    local: &str,
+) -> Option<String> {
+    use crate::forge::codec_failure::CodecFailure;
+    use crate::generator::Language;
+    if !prints_value_constraint(lang) {
+        return None;
+    }
+    let failure = if field.nonzero {
+        CodecFailure::BytesAllZero
+    } else {
+        CodecFailure::ValueOutOfRange
+    };
+    let raise = failure.raise_stmt(lang);
+    match lang {
+        Language::Rust => {
+            // A byte string's local is the slice its read took, which the
+            // test reads as a run of one slice.
+            let value = |v: &str| {
+                if field.nonzero {
+                    format!("&{v}")
+                } else {
+                    v.to_string()
+                }
+            };
+            let broken = if field.present_if.is_some() {
+                let test = rust_value_broken(field, &value("_v"))?;
+                format!("{local}.is_some_and(|_v| {test})")
+            } else {
+                rust_value_broken(field, &value(local))?
+            };
+            Some(format!("if {broken} {{\n            {raise}\n        }}"))
+        }
+        Language::C11
+        | Language::Cpp
+        | Language::Go
+        | Language::Kotlin
+        | Language::Python
+        | Language::Swift => None,
+    }
+}
+
+/// The Rust test that `value`, a value of `field`, breaks the rule the
+/// document narrows the field by (docs/adr/0100 §6): an integer outside its
+/// range, each end the type holds already left out
+/// ([`crate::forge::model::ValueRange::checked_ends`]), since a comparison
+/// with one is always false, which the compiler says; or a byte string of no
+/// byte that is not zero, an empty one among them, by the runtime's
+/// `all_zero` of a reference to the run of its bytes, which `value` is
+/// then. One test for a decode, of the local its read bound, and for an
+/// encode, of what its source presents, so the two refuse one set of values.
+/// `None` where the document narrows nothing of `field`.
+pub(crate) fn rust_value_broken(field: &CodecField, value: &str) -> Option<String> {
+    if field.nonzero {
+        return Some(format!("{RUNTIME_CODEC}::all_zero({value})"));
+    }
+    let range = field.range?;
+    match range.checked_ends(&field.sce_type) {
+        (Some(least), Some(most)) => Some(format!("!({least}..={most}).contains(&{value})")),
+        (Some(least), None) => Some(format!("{value} < {least}")),
+        (None, Some(most)) => Some(format!("{value} > {most}")),
+        (None, None) => None,
+    }
+}
+
 /// What a default instance holds in the carrier `field`: each flag's constant
 /// at its place, the value the document fixes it to (docs/adr/0100 §3) or the
 /// one its `value=` seeds ([`FlagDef::constant`]), and zero in every other
@@ -35519,12 +35611,13 @@ fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> 
 /// Whether the backend of `lang` prints a value constraint (docs/adr/0100 §6):
 /// a range of an integer field or a byte string that holds a byte that is not
 /// zero, which the decode refuses a frame for when it reads the field and the
-/// encode refuses a value for before it writes a byte. No printer prints one
-/// yet, so a codec that states one is refused by name on every backend.
+/// encode refuses a value for before it writes a byte. The Rust printer prints
+/// one ([`value_check_stmt`], `rust_source`'s `value_checks`); a codec that
+/// states one is refused by name on every other backend.
 pub(crate) fn prints_value_constraint(lang: crate::generator::Language) -> bool {
     match lang {
-        crate::generator::Language::Rust
-        | crate::generator::Language::C11
+        crate::generator::Language::Rust => true,
+        crate::generator::Language::C11
         | crate::generator::Language::Cpp
         | crate::generator::Language::Go
         | crate::generator::Language::Kotlin

@@ -14,7 +14,11 @@
        key_len  uint8, the length of key
        count    VLE u32; 1..
        key      key_len bytes, at most 16, not all zero
-       token    the bytes to the end of the frame, at most 8, not all zero -->
+       token    the bytes to the end of the frame, at most 8, not all zero
+
+     Frames:
+       01 0001 00 01 01 01 000001      the least end of each range
+       25 1234 32 02 AC02 0007 0900    a value inside each range -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"

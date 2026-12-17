@@ -1007,6 +1007,18 @@ pub trait ByteRun: Entries + RunWalk + Copy {
     }
 }
 
+/// Whether every byte of `run` is zero, which a run of no byte is too: a byte
+/// string the document states holds a byte that is not zero (`sce:nonzero`,
+/// docs/adr/0100 §6) is refused where this holds, as
+/// [`CodecError::BytesAllZero`](crate::codec::CodecError::BytesAllZero), by
+/// the decode of the slice it read and by the encode of the run its source
+/// presents, however that run is cut into slices.
+pub fn all_zero<R: RunWalk + ?Sized>(run: &R) -> bool {
+    let mut zero = true;
+    run.each(&mut |slice| zero &= slice.iter().all(|&byte| byte == 0));
+    zero
+}
+
 /// Write the slices `walk` hands into `w`, held to `len`, the length its run
 /// was made with: the write of every run that is not one slice or a run laid
 /// out, in place and out of line ([`crate::cold::put_run`]) alike.
@@ -2735,6 +2747,31 @@ mod tests {
         fn write_u8(&mut self, b: u8) -> Result<(), Self::Error> {
             self.write_bytes(&[b])
         }
+    }
+
+    /// A run is all zero where none of its slices holds a byte that is not
+    /// zero, however it is cut, and a run of no byte is all zero.
+    ///
+    /// Turns red where `all_zero` reads one slice of a run alone, or holds
+    /// an empty run to have a byte that is not zero.
+    #[test]
+    fn a_run_is_all_zero_where_no_slice_holds_another_byte() {
+        let zeros = [
+            FrameBytes::new(&[0, 0]),
+            FrameBytes::new(&[]),
+            FrameBytes::new(&[0]),
+        ];
+        assert!(all_zero(&FrameRun::new(&zeros)));
+        let late = [FrameBytes::new(&[0, 0]), FrameBytes::new(&[0, 7])];
+        assert!(!all_zero(&FrameRun::new(&late)));
+        let early = [FrameBytes::new(&[1]), FrameBytes::new(&[0])];
+        assert!(!all_zero(&FrameRun::new(&early)));
+        assert!(all_zero(&FrameRun::new(&[])));
+        assert!(all_zero(&&[0u8, 0][..]));
+        assert!(!all_zero(&&[0u8, 0x80][..]));
+        assert!(all_zero(&&[0u8; 0][..]));
+        let held = Bounded::<FrameRun<'_>, 4>::new(FrameRun::new(&late)).expect("four bytes");
+        assert!(!all_zero(held.inner()));
     }
 
     #[test]

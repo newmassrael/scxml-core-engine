@@ -53,7 +53,13 @@
     to what the document states (`fixed_check`, docs/adr/0100 §3): the reader
     records a frame that holds another value as `FixedValueMismatch`. The
     streaming reads below hold it the same way. A field fixed whole is read
-    off the wire (`wire_fields`) and is a member of no form (`fields`). #}
+    off the wire (`wire_fields`) and is a member of no form (`fields`).
+
+    A field whose values the document narrows is held to them where it is
+    read (`value_check`, docs/adr/0100 §6), before a byte string is made a
+    value of its bounds: the reader records a value outside its range as
+    `ValueOutOfRange` and a byte string of no byte that is not zero as
+    `BytesAllZero`. #}
 {% macro decode_field(field, view_decode) %}
 {% if field.bound_guard is defined %}
         {{ field.bound_guard }}
@@ -70,6 +76,10 @@
 {%- if field.fixed_check is defined %}
 
         {{ field.fixed_check }}
+{%- endif %}
+{%- if field.value_check is defined %}
+
+        {{ field.value_check }}
 {%- endif %}
 {%- if field.bounded_rebind is defined %}
 
@@ -234,6 +244,9 @@
         {{ field.present_if_decode_stmt }}
 {% if field.fixed_check is defined %}
         {{ field.fixed_check }}
+{% endif %}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
 {% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
@@ -501,6 +514,9 @@
         {{ field.present_if_decode_stmt }}
 {% if field.fixed_check is defined %}
         {{ field.fixed_check }}
+{% endif %}
+{% if field.value_check is defined %}
+        {{ field.value_check }}
 {% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}

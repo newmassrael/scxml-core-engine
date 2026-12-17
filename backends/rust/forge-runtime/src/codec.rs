@@ -209,6 +209,18 @@ pub enum CodecError {
     /// declares is refused as this and not as
     /// [`CodecError::UndeclaredEnumValue`].
     FixedValueMismatch,
+    /// Decode- and encode-side (docs/adr/0100 §6): an integer field holds a
+    /// value outside the range the document states for it (`sce:range`), each
+    /// end of which is a value the field may hold. A decode refuses the frame
+    /// where it reads the field, and an encode refuses the value before it
+    /// writes a byte.
+    ValueOutOfRange,
+    /// Decode- and encode-side (docs/adr/0100 §6): a byte string the document
+    /// states holds a byte that is not zero (`sce:nonzero`) holds none, an
+    /// empty one among them ([`all_zero`]). A decode refuses the frame where
+    /// it reads the field, and an encode refuses the value before it writes a
+    /// byte.
+    BytesAllZero,
 }
 
 /// Project an owned list into the bounded inline list
@@ -356,9 +368,9 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};
 // (docs/adr/0199, D7) as its parts or any source present them (docs/adr/0232),
 // spelled from the same path.
 pub use crate::bounded::{
-    placed_entries, placed_walk, try_collect_aligned, try_collect_bounded, Aligned, Bounded,
-    BoundedIter, ByteRun, Bytes, Counted, CountedEntries, EmptyRun, Entries, Fewest, FromEntries,
-    LentRun, PlacedEntries, PlacedWalk, RunBytes, Text, TextRun, Unfilled,
+    all_zero, placed_entries, placed_walk, try_collect_aligned, try_collect_bounded, Aligned,
+    Bounded, BoundedIter, ByteRun, Bytes, Counted, CountedEntries, EmptyRun, Entries, Fewest,
+    FromEntries, LentRun, PlacedEntries, PlacedWalk, RunBytes, Text, TextRun, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,

@@ -1342,6 +1342,19 @@ const DOCUMENTED_FRAMES: &[(&str, &[&[u8]])] = &[
         "codec_zenoh_ext_envelope",
         &[&[0x00, 0x80, 0x01], &[0x00, 0xA0, 0x05, 0x01]],
     ),
+    // A frame at the least end of each range, and one inside each with a count
+    // of two bytes of its VLE: a frame holds a value inside four ranges and two
+    // byte strings of a byte other than zero, which a random draw seldom makes
+    // (docs/adr/0100 §6).
+    (
+        "codec_value_constraints",
+        &[
+            &[0x01, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01],
+            &[
+                0x25, 0x12, 0x34, 0x32, 0x02, 0xAC, 0x02, 0x00, 0x07, 0x09, 0x00,
+            ],
+        ],
+    ),
 ];
 
 /// What `forge_source_round_trip` sweeps one codec with.

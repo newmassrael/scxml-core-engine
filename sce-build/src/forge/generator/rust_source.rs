@@ -25,7 +25,9 @@
 //! refuses a value refuses it with the sink untouched.
 
 use super::*;
-use crate::forge::codec_constraints::{fixed_flag_bits, DispatchBits, UseSite};
+use crate::forge::codec_constraints::{
+    fixed_flag_bits, value_constraints, DispatchBits, UseSite, ValueRule,
+};
 use crate::forge::codec_roles::{
     BindSite, CodecRoles, ElementId, GateGroup, GateVar, GroupArm, InputCheck, InputSource,
     InputValue,
@@ -4072,6 +4074,63 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// Each field `program` writes whose values the document narrows
+    /// (docs/adr/0100 §6), held to them before the first byte is written: a
+    /// value outside its range, or a byte string of no byte that is not zero,
+    /// is a value no frame of the codec holds, refused with the error the
+    /// decode of such a frame gives, by the test that decode makes
+    /// ([`rust_value_broken`]). A field the value may not hold
+    /// ([`Self::read_optional`]) is held where it does. A field the document
+    /// narrows is presented, never derived (`codec/constraint-on-derived-element`).
+    fn value_checks(&self, program: &[Write<'_>], derived: &Derived, lines: &mut Vec<String>) {
+        let writes = |id: &str| {
+            program.iter().any(|write| match write {
+                Write::Whole(field) | Write::Tail { field, .. } | Write::Streamed { field, .. } => {
+                    field.id == id
+                }
+                Write::Byte { pieces, .. } => pieces.iter().any(|(field, _)| field.id == id),
+                Write::Variant => false,
+            })
+        };
+        for constraint in value_constraints(self.m()) {
+            let kind = match constraint.rule {
+                ValueRule::Range(_) => RefusalKind::ValueOutOfRange,
+                ValueRule::NonZero => RefusalKind::BytesAllZero,
+            };
+            if !writes(constraint.field.as_str())
+                || !self.encode.totality.refuses(kind, &constraint.field)
+            {
+                continue;
+            }
+            let field = self
+                .m()
+                .fields
+                .iter()
+                .find(|field| field.id == constraint.field)
+                .expect("a constraint is of a field of the codec");
+            // A byte string is tested as the run of its bytes.
+            let value = |v: &str| match constraint.rule {
+                ValueRule::Range(_) => v.to_string(),
+                ValueRule::NonZero => format!("{v}.inner()"),
+            };
+            let broken = if self.read_optional(field) {
+                rust_value_broken(field, &value("_v"))
+                    .map(|test| format!("{}.is_some_and(|_v| {test})", self.read_src(field)))
+            } else {
+                rust_value_broken(field, &value(&self.read(field, derived)))
+            };
+            let Some(broken) = broken else {
+                continue;
+            };
+            lines.push(format!(
+                "if {broken} {{
+    return Err({});
+}}",
+                self.refuse(kind, &field.id)
+            ));
+        }
+    }
+
     fn m(&self) -> &CodecModel {
         self.input.m
     }
@@ -7376,6 +7435,7 @@ impl<'a> Plan<'a> {
         let derived = self.derivations(lines);
         self.gate_checks(&derived, lines);
         self.varint_checks(program, &derived, lines);
+        self.value_checks(program, &derived, lines);
         for input in self.given_inputs() {
             // A codec that does not test its input still takes it.
             lines.push(format!("let _ = {};", Self::input_name(input)));
