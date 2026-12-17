@@ -7,7 +7,7 @@
 // otherwise than through its source (docs/adr/0180, D5), so the two sides of
 // each comparison share no printed body.
 //
-// The value is a message of a consumer's: an optional timestamp whose bytes lie
+// One value is a message of a consumer's: an optional timestamp whose bytes lie
 // in chunks, and a chain of extensions held in the consumer's own records, of
 // every arm of their variant and the catch-all. For every number of entries:
 //
@@ -17,6 +17,11 @@
 // 3. the frame holds as many entries as the consumer's chain, so no writer put
 //    an entry in the place of one that is not there.
 //
+// The other is an address a consumer holds as the texts it is gathered from,
+// at every cut of it, an empty piece among them (docs/adr/0180, amendment of
+// 2026-12-17): its bytes are those its parts write, of the same pieces and of
+// the one text, and its count is their length.
+//
 // The writer is the one a build of the codec alone prints (`codecs`) and the
 // one a build prints its cold codecs with (`printed`).
 //
@@ -25,7 +30,8 @@
 
 use core::convert::Infallible;
 use sce_forge_runtime::codec::{
-    Bounded, CountSink, FrameRun, FrameSlice, Maybe, RunWalk, SceCursor, VecSink,
+    Bounded, CountSink, FrameRun, FrameSlice, FrameText, FrameTextRun, Maybe, RunWalk, SceCursor,
+    VecSink,
 };
 
 // The catalog's codecs, as `forge_source_round_trip` includes them, with no
@@ -182,6 +188,47 @@ fn written_by_the_table(message: &Message) -> Vec<u8> {
     written(|w| parts.encode(w))
 }
 
+/// An address as a consumer holds it: the texts it is gathered from, its
+/// scheme, its host and its port.
+struct Address<'t>([FrameText<'t>; 3]);
+
+/// The text each address is a cut of, characters of one byte and of two.
+const ADDRESS: &str = "tcp/h\u{e9}te:7447";
+
+/// Every cut of [`ADDRESS`] into three pieces, an empty one anywhere among
+/// them, each character whole in its piece.
+fn addresses() -> Vec<Address<'static>> {
+    let ends = || {
+        ADDRESS
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain([ADDRESS.len()])
+    };
+    ends()
+        .flat_map(|first| {
+            ends()
+                .filter(move |second| *second >= first)
+                .map(move |second| {
+                    Address([
+                        FrameText::new(&ADDRESS[..first]),
+                        FrameText::new(&ADDRESS[first..second]),
+                        FrameText::new(&ADDRESS[second..]),
+                    ])
+                })
+        })
+        .collect()
+}
+
+/// The bytes the parts of an address of the texts `pieces` write, by the
+/// codec's table.
+fn address_by_the_table(pieces: &[FrameText<'_>]) -> Vec<u8> {
+    use tables::codec_zenoh_locator::CodecZenohLocatorParts;
+    let parts = CodecZenohLocatorParts {
+        locator: Bounded::new(FrameTextRun::new(pieces)).expect("at most 255 bytes"),
+    };
+    written(|w| parts.encode(w))
+}
+
 /// The sources of the codecs of the module `$tree` over the consumer's types,
 /// and the tests of the writers that read them.
 macro_rules! written_from_its_source {
@@ -193,12 +240,19 @@ macro_rules! written_from_its_source {
         use super::$tree::codec_zenoh_ext_unit::CodecZenohExtUnitSource;
         use super::$tree::codec_zenoh_ext_zbuf::CodecZenohExtZbufSource;
         use super::$tree::codec_zenoh_ext_zint::CodecZenohExtZintSource;
+        use super::$tree::codec_zenoh_locator::{CodecZenohLocatorSource, CodecZenohLocatorWire};
         use super::$tree::codec_zenoh_msg_del::{
             CodecZenohMsgDelSource, CodecZenohMsgDelView, CodecZenohMsgDelWire,
         };
         use super::$tree::codec_zenoh_timestamp::CodecZenohTimestampSource;
         use super::*;
-        use sce_forge_runtime::codec::{BoundedIter, ByteRun};
+        use sce_forge_runtime::codec::{BoundedIter, ByteRun, TextRun};
+
+        impl CodecZenohLocatorSource for Address<'_> {
+            fn locator(&self) -> Bounded<impl TextRun, 255> {
+                Bounded::new(FrameTextRun::new(&self.0)).expect("at most 255 bytes")
+            }
+        }
 
         impl CodecZenohTimestampSource for Stamp {
             fn time(&self) -> u64 {
@@ -309,6 +363,36 @@ macro_rules! written_from_its_source {
                         .map_or(0, |list| list.iter().count()),
                     message.extensions.len(),
                     "{case}: the entries of the frame {bytes:02x?}"
+                );
+            }
+        }
+
+        /// An address gathered from pieces is written, at every cut, as the
+        /// bytes its parts write of the same pieces and of the one text, and
+        /// counted as many.
+        ///
+        /// Turns red where `value_type` of `rust_source.rs` presents a text
+        /// as one piece, or where the write or the length of a text reads one
+        /// piece of its run.
+        #[test]
+        fn a_text_in_pieces_writes_the_bytes_of_its_parts_and_counts_them() {
+            let whole = address_by_the_table(&[FrameText::new(ADDRESS)]);
+            for address in addresses() {
+                let case = format!("the address {:?}", address.0.map(|piece| piece.as_str()));
+                let bytes = written(|w| CodecZenohLocatorWire::encode_form(&address, w));
+                assert_eq!(
+                    bytes,
+                    address_by_the_table(&address.0),
+                    "{case}: the bytes of its parts"
+                );
+                assert_eq!(bytes, whole, "{case}: the bytes of its one text");
+                let mut counted = CountSink::new();
+                let Ok(()) = CodecZenohLocatorWire::encode_form(&address, &mut counted);
+                assert_eq!(counted.len(), bytes.len(), "{case}: a counting sink");
+                assert_eq!(
+                    CodecZenohLocatorWire::size_of(&address),
+                    bytes.len(),
+                    "{case}: the size"
                 );
             }
         }

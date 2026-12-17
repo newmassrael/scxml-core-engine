@@ -283,3 +283,162 @@ mod dispatch {
         assert_eq!(handed, Ok(Handed::Crossed(0x05, other.len())));
     }
 }
+
+/// A request a consumer relays, held in a type of its own (docs/adr/0171,
+/// amendment of 2026-12-17): the put as its own record, and what it does not
+/// serve as the read handed it over, an arm the build crossed among them. The
+/// printed writer reads it where it lies.
+mod relay {
+    use super::crossed_codecs::codec_crossed_put::CodecCrossedPutSource;
+    #[cfg(feature = "crossed-arm")]
+    use super::crossed_codecs::codec_crossed_query::{
+        CodecCrossedQuerySource, CodecCrossedQueryView,
+    };
+    #[cfg(feature = "crossed-arm")]
+    use super::crossed_codecs::codec_crossed_request::CodecCrossedRequestUnknownTag;
+    use super::crossed_codecs::codec_crossed_request::{
+        CodecCrossedRequestEnvelopeSource, CodecCrossedRequestParts, CodecCrossedRequestPartsBody,
+        CodecCrossedRequestSource, CodecCrossedRequestVariantForm, CodecCrossedRequestView,
+        CodecCrossedRequestViewVariant, CodecCrossedRequestWire,
+    };
+    use super::{OTHER, PUT, QUERY};
+    use sce_forge_runtime::codec::{
+        Bounded, ByteRun, Bytes, CountSink, FrameBytes, SceCursor, VecSink,
+    };
+    use sce_forge_runtime::cross::{self, Crossed};
+
+    /// An arm the build crossed, its bytes lent from the frame it was read
+    /// from.
+    type CrossedArm<'f> = Crossed<u8, Bytes<'f, { usize::MAX }>>;
+
+    /// A put as the consumer holds it.
+    struct Sent {
+        header: u8,
+        payload: Vec<u8>,
+    }
+
+    /// A request as the consumer relays it.
+    enum Relayed<'f> {
+        Put(Sent),
+        #[cfg(feature = "crossed-arm")]
+        Query(CodecCrossedQueryView<'f>),
+        #[cfg(feature = "crossed-arm")]
+        Other(CodecCrossedRequestUnknownTag, CodecCrossedQueryView<'f>),
+        Crossed(CrossedArm<'f>),
+    }
+
+    impl CodecCrossedPutSource for Sent {
+        fn header(&self) -> u8 {
+            self.header
+        }
+        fn payload(&self) -> Bounded<impl ByteRun, 16> {
+            Bounded::new(FrameBytes::new(&self.payload)).expect("at most 16 bytes")
+        }
+    }
+
+    impl CodecCrossedRequestEnvelopeSource for Relayed<'_> {}
+
+    impl CodecCrossedRequestSource for Relayed<'_> {
+        #[cfg(feature = "crossed-arm")]
+        fn body(
+            &self,
+        ) -> CodecCrossedRequestVariantForm<
+            '_,
+            impl CodecCrossedPutSource,
+            impl CodecCrossedQuerySource,
+            impl CodecCrossedQuerySource,
+        > {
+            match self {
+                Relayed::Put(put) => CodecCrossedRequestVariantForm::CodecCrossedPut(put),
+                Relayed::Query(query) => CodecCrossedRequestVariantForm::CodecCrossedQuery(query),
+                Relayed::Other(tag, body) => {
+                    CodecCrossedRequestVariantForm::Default { tag: *tag, body }
+                }
+                Relayed::Crossed(arm) => CodecCrossedRequestVariantForm::Crossed(arm.lend()),
+            }
+        }
+
+        #[cfg(not(feature = "crossed-arm"))]
+        fn body(&self) -> CodecCrossedRequestVariantForm<'_, impl CodecCrossedPutSource> {
+            match self {
+                Relayed::Put(put) => CodecCrossedRequestVariantForm::CodecCrossedPut(put),
+                Relayed::Crossed(arm) => CodecCrossedRequestVariantForm::Crossed(arm.lend()),
+            }
+        }
+    }
+
+    /// The request of `frame` as the consumer keeps what it read.
+    fn relayed(frame: &[u8]) -> Relayed<'_> {
+        let view = CodecCrossedRequestView::decode(&mut SceCursor::new(frame)).expect("decodes");
+        match view.body {
+            CodecCrossedRequestViewVariant::CodecCrossedPut(put) => Relayed::Put(Sent {
+                header: put.header,
+                payload: put.payload.as_slice().to_vec(),
+            }),
+            #[cfg(feature = "crossed-arm")]
+            CodecCrossedRequestViewVariant::CodecCrossedQuery(query) => Relayed::Query(query),
+            #[cfg(feature = "crossed-arm")]
+            CodecCrossedRequestViewVariant::Default { tag, body } => Relayed::Other(tag, body),
+            CodecCrossedRequestViewVariant::Crossed(arm) => Relayed::Crossed(arm),
+        }
+    }
+
+    /// `request` is written as `frame`, its arm's tag `tag`, and counted as
+    /// many bytes by a counting sink and by the codec's size.
+    fn writes(request: &Relayed<'_>, frame: &[u8], tag: u8) {
+        let mut bytes = Vec::new();
+        let Ok(()) = CodecCrossedRequestWire::encode_form(request, &mut VecSink::new(&mut bytes));
+        assert_eq!(bytes, frame, "the request {frame:02x?} from its source");
+        let mut counted = CountSink::new();
+        let Ok(()) = CodecCrossedRequestWire::encode_form(request, &mut counted);
+        assert_eq!(counted.len(), frame.len(), "{frame:02x?}: a counting sink");
+        assert_eq!(
+            CodecCrossedRequestWire::size_of(request),
+            frame.len(),
+            "{frame:02x?}: the size"
+        );
+        assert_eq!(
+            CodecCrossedRequestWire::tag_of(request),
+            tag,
+            "{frame:02x?}"
+        );
+    }
+
+    /// Each frame, read and kept in the consumer's own type, is written back
+    /// byte for byte in each build: where the build crosses the query and the
+    /// catch-all, from the bytes it read past.
+    ///
+    /// Turns red where `write_variant` of `rust_source.rs` writes another arm
+    /// than the source presents or leaves the crossed one out, or
+    /// `size_variant` counts it otherwise.
+    #[test]
+    fn a_relayed_request_is_written_back_as_it_was_read() {
+        for (frame, tag) in [(&QUERY[..], 0x03), (&PUT[..], 0x01), (&OTHER[..], 0x05)] {
+            let request = relayed(frame);
+            #[cfg(not(feature = "crossed-arm"))]
+            assert_eq!(
+                matches!(request, Relayed::Crossed(_)),
+                tag != 0x01,
+                "{frame:02x?}: the arm this build crosses"
+            );
+            writes(&request, frame, tag);
+        }
+    }
+
+    /// A crossed arm is a value of every build, so each build writes one, from
+    /// the consumer's type and from the parts, as the bytes it holds.
+    #[test]
+    fn a_crossed_arm_is_written_as_its_bytes_by_every_build() {
+        for (frame, tag) in [(&QUERY[..], 0x03), (&OTHER[..], 0x05)] {
+            let arm: CrossedArm<'_> = cross::lent(tag, frame);
+            let parts = CodecCrossedRequestParts {
+                body: CodecCrossedRequestPartsBody::Crossed(arm),
+            };
+            let mut bytes = Vec::new();
+            let Ok(()) = parts.encode(&mut VecSink::new(&mut bytes));
+            assert_eq!(bytes, frame, "the crossed arm {frame:02x?} from its parts");
+            assert_eq!(CodecCrossedRequestWire::size_of(&parts), frame.len());
+            writes(&Relayed::Crossed(arm), frame, tag);
+        }
+    }
+}

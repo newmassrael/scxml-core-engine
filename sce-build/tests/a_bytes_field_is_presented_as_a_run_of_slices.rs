@@ -134,35 +134,50 @@ fn a_printed_codecs_source_presents_whatever_run_holds_its_bytes() {
     );
 }
 
-/// Where the build reads the ZBuf extension by its table, a consumer's source
-/// presents the run the parts hold, which the parts are made of.
-///
-/// Turns red where `source_definition` of `rust_source.rs` presents a byte
-/// string otherwise than `parts_value_type` holds it.
-#[test]
-fn a_table_codecs_source_presents_the_run_its_parts_hold() {
+/// The Rust of the codec `name` in a build that reads every codec `document`
+/// reaches by its table.
+fn rust_by_table(document: &str, name: &str) -> String {
     let document = resource_dir()
-        .join("codec_zenoh_request.scxml")
+        .join(format!("{document}.scxml"))
         .display()
         .to_string();
     let sites = BodyReadSites::of_documents(&[document], &[], |_| true);
     let none_hot = sites
         .hot_codecs(core::iter::empty::<&str>())
         .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
-    let zbuf = rust_with(
-        "codec_zenoh_ext_zbuf",
+    rust_with(
+        name,
         &ForgeCompileOptions {
             inline_decode: InlineDecode::Codecs(none_hot),
             body_reads: sites,
             ..ForgeCompileOptions::default()
         },
-    );
+    )
+}
+
+/// Where the build reads a codec by its table, a consumer's source presents
+/// the run the parts hold, which the parts are made of: of the slices of the
+/// ZBuf extension's bytes, and of the texts of the locator's address.
+///
+/// Turns red where `source_definition` of `rust_source.rs` presents a byte
+/// string or a text otherwise than `parts_value_type` holds it.
+#[test]
+fn a_table_codecs_source_presents_the_run_its_parts_hold() {
+    let zbuf = rust_by_table("codec_zenoh_request", "codec_zenoh_ext_zbuf");
     let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameRun";
     assert!(
         zbuf.contains("pub fn of<S: CodecZenohExtZbufSource + ?Sized>")
             && zbuf.contains(&format!("    fn value(&self) -> {run}<'_>, 4294967295>;"))
             && zbuf.contains(&format!("    pub value: {run}<'a>, 4294967295>,")),
         "the ZBuf extension's source and parts do not hold its bytes as one run:\n{zbuf}"
+    );
+    let locator = rust_by_table("codec_zenoh_locator", "codec_zenoh_locator");
+    let run = "::sce_forge_runtime::codec::Bounded<::sce_forge_runtime::codec::FrameTextRun";
+    assert!(
+        locator.contains("pub fn of<S: CodecZenohLocatorSource + ?Sized>")
+            && locator.contains(&format!("    fn locator(&self) -> {run}<'_>, 255>;"))
+            && locator.contains(&format!("    pub locator: {run}<'a>, 255>,")),
+        "the locator's source and parts do not hold its text as one run:\n{locator}"
     );
 }
 
