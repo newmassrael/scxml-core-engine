@@ -16140,6 +16140,14 @@ fn rust_group_storage(
             accessor: &accessor,
         });
 
+        // The list the chain of the memberships is held in, at the storage
+        // parameter: the profile's container of the chain's entries, which
+        // every arm refines and a projection into an arm builds.
+        let chain_list = |f: &CodecField| -> Result<String, ForgeError> {
+            rust_owned_list_entry(f, &m.name, imports, l, false)
+                .map(|(entry, _)| rust_owned_list(m, f, &entry))
+        };
+
         // The owned form: each element projected as its field is.
         let owned_conv = |origin: bool| -> Result<String, ForgeError> {
             if !varies {
@@ -16240,8 +16248,7 @@ fn rust_group_storage(
                     // The chain of the memberships as the list every arm
                     // refines.
                     if holds_chain(group, f) {
-                        return rust_owned_list_entry(f, &m.name, imports, l, false)
-                            .map(|(entry, _)| rust_owned_list(m, f, &entry));
+                        return chain_list(f);
                     }
                     let mut value = (*f).clone();
                     value.present_if = None;
@@ -16305,7 +16312,9 @@ fn rust_group_storage(
         // A projection into a destination: each element built in a local of
         // the destination's type, then the side made of them. `profile` is the
         // profile the destination is at, which the field's type at the storage
-        // parameter is spelled at (docs/adr/0077 §7).
+        // parameter is spelled at (docs/adr/0077 §7). A chain's list is built
+        // by `fill` from the chain's field, the list's type at `profile` and
+        // the source's list.
         let at_profile = |f: &CodecField, profile: &str| -> String {
             let stored = str_of(obj_of(f), "rs_owned_type")
                 .or_else(|| str_of(obj_of(f), "rs_type"))
@@ -16314,7 +16323,7 @@ fn rust_group_storage(
         };
         let into_dest = |profile: &str,
                          stmt: &dyn Fn(&CodecField, &str, &str) -> Result<String, ForgeError>,
-                         fill: &dyn Fn(&CodecField, &str) -> String|
+                         fill: &dyn Fn(&CodecField, &str, &str) -> String|
          -> Result<String, ForgeError> {
             if !varies {
                 return Ok(format!("_out.{accessor} = self.{accessor};"));
@@ -16326,9 +16335,15 @@ fn rust_group_storage(
                     let local = format!("_o_{}", acc(f));
                     let t = at_profile(f, profile);
                     // The arm's field says what the chain's list is, so the local
-                    // names no type (`clippy::type_complexity`).
+                    // names no type (`clippy::type_complexity`). The list built
+                    // for it is bound at its type, which names its entries: the
+                    // profile's list is a projection (`HoldsList::List<T>`) that
+                    // no trait solver has to read `T` back from, so a list left
+                    // to inference states no entry type to the calls on it
+                    // (docs/adr/0077 §7, amendment of 2026-12-17).
                     if holds_chain(group, f) {
-                        let value = chain_into(f, arm, &acc(f), &|list| fill(f, list));
+                        let list_ty = rust_type_at_profile(&chain_list(f)?, profile);
+                        let value = chain_into(f, arm, &acc(f), &|list| fill(f, &list_ty, list));
                         body.push_str(&format!("                let {local} = {value};\n"));
                         continue;
                     }
@@ -16388,13 +16403,13 @@ fn rust_group_storage(
                 rust_as_borrowed_field_into_stmt(&value, &roles, imports, l, Some((src, dest)))
             },
             // An owned chain's entries re-borrowed into the builder's list.
-            &|f, list| {
+            &|f, list_ty, list| {
                 let elem = rust_as_borrowed_list_entry(
                     imports,
                     crate::forge::codec_totality::child_alias(f).unwrap_or_default(),
                 );
                 format!(
-                    "{{ let mut _v = {RUNTIME_CODEC}::SceList::empty(); {RUNTIME_CODEC}::try_project_bounded_into(&mut _v, {list}, |_e| {elem})?; _v }}"
+                    "{{ let mut _v: {list_ty} = {RUNTIME_CODEC}::SceList::empty(); {RUNTIME_CODEC}::try_project_bounded_into(&mut _v, {list}, |_e| {elem})?; _v }}"
                 )
             },
         )?;
@@ -16447,9 +16462,9 @@ fn rust_group_storage(
                 },
                 // A view's chain walked into the builder's list, each entry
                 // built where it sits from its view.
-                &|_, list| {
+                &|_, list_ty, list| {
                     format!(
-                        "{{ let mut _v = {RUNTIME_CODEC}::SceList::empty(); for _e in {RUNTIME_CODEC}::Entries::entries({list}) {{ {RUNTIME_CODEC}::SceList::try_push(&mut _v, Default::default())?; if let Some(_slot) = {RUNTIME_CODEC}::SceList::last_mut(&mut _v) {{ _e.into_builder(_slot)?; }} }} _v }}"
+                        "{{ let mut _v: {list_ty} = {RUNTIME_CODEC}::SceList::empty(); for _e in {RUNTIME_CODEC}::Entries::entries({list}) {{ {RUNTIME_CODEC}::SceList::try_push(&mut _v, Default::default())?; if let Some(_slot) = {RUNTIME_CODEC}::SceList::last_mut(&mut _v) {{ _e.into_builder(_slot)?; }} }} _v }}"
                     )
                 },
             )?;

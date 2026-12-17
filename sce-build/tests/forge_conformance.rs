@@ -4468,6 +4468,138 @@ const CHAIN_HAS_SET: &[&str] = &[
     "codec_chain_has_tagged.scxml",
 ];
 
+/// The documents of [`CHAIN_HAS_SET`] whose Rust golden is generated with
+/// views too (`expected/views/`): a chain an arm refines, which a view's
+/// builder fills entry by entry.
+const CHAIN_HAS_VIEW_SET: &[&str] = &[
+    "codec_chain_has_tagged_entry.scxml",
+    "codec_chain_has_tagged.scxml",
+];
+
+/// A chain's list a projection builds into an arm (a lent value re-borrowed
+/// from an owned one, a view's builder) is bound at its type, which names its
+/// entries (docs/adr/0077 §7, amendment of 2026-12-17). The profile's list is a
+/// projection, `<P as HoldsList<Tag>>::List<T>`, that no trait solver has to
+/// read `T` back from: rustc's next trait solver refuses a list left to
+/// inference there (E0283) at the calls on it, `SceList::last_mut` and
+/// `try_project_bounded_into`. Every list the generated sets make empty is
+/// bound at the profile's list of its entries, and where the nightly the gates
+/// pin is installed each set is compiled under that solver as well.
+#[test]
+fn a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver() {
+    use sce_build::generator::Language;
+    const EMPTY: &str = "::sce_forge_runtime::codec::SceList::empty()";
+    let mut sets = Vec::new();
+    for (views, documents) in [(false, CHAIN_HAS_SET), (true, CHAIN_HAS_VIEW_SET)] {
+        let mut opts = golden_options(Language::Rust);
+        opts.views = views;
+        let files =
+            generate_files_for_codec_set_with(&resource_dir(), documents, Language::Rust, opts)
+                .unwrap_or_else(|e| panic!("views {views}: the chain set generates: {e}"));
+        let mut bound = 0;
+        for (name, body) in &files {
+            for (at, _) in body.match_indices(EMPTY) {
+                let start = body[..at]
+                    .rfind("let ")
+                    .unwrap_or_else(|| panic!("views {views}: {name}: `{EMPTY}` is bound"));
+                let binding = &body[start..at];
+                let ty = binding
+                    .trim_end()
+                    .strip_suffix('=')
+                    .and_then(|b| b.split_once(':'))
+                    .map(|(_, ty)| ty.trim());
+                assert!(
+                    ty.is_some_and(
+                        |ty| ty.contains(" as ::sce_forge_runtime::codec::HoldsList<")
+                            && ty.contains(">::List<")
+                            && !ty.contains("List<_>")
+                    ),
+                    "views {views}: {name} makes a list empty in a binding that does not \
+                     name the profile's list of its entries: `{binding}`"
+                );
+                bound += 1;
+            }
+        }
+        let calls = |call: &str| {
+            files
+                .iter()
+                .map(|(_, body)| body.matches(call).count())
+                .sum::<usize>()
+        };
+        // Hold the sets to the calls the next solver refused, so a fixture that
+        // stops building a chain into an arm cannot empty the check.
+        assert!(
+            bound > 0 && calls("try_project_bounded_into(&mut _v,") > 0,
+            "views {views}: the chain set re-borrows no chain into an arm"
+        );
+        if views {
+            assert!(
+                calls("SceList::last_mut(&mut _v)") > 0,
+                "the chain set's view builds no chain into an arm entry by entry"
+            );
+        }
+        sets.push((views, files));
+    }
+
+    let Some(bin) = pinned_nightly_bin() else {
+        eprintln!(
+            "a_chain_list_built_into_an_arm_names_its_entries_to_the_next_trait_solver: \
+             the pinned nightly is not installed, so the sets were not compiled under the \
+             next trait solver; the bindings above were read"
+        );
+        return;
+    };
+    // The solver alone is judged here: the lints a nightly adds are its own,
+    // and the run's own toolchain holds the sets to every warning.
+    let nightly = RustToolchain {
+        bin,
+        rustflags: "-Znext-solver=globally --cap-lints=warn",
+        target_dir: "sce_rustc_check_next_solver",
+    };
+    for (views, files) in sets {
+        let id = if views {
+            "chain_next_solver_views"
+        } else {
+            "chain_next_solver"
+        };
+        rustc_run_generated_set_on(files, id, "build", RustcProfile::Alloc, Some(&nightly))
+            .unwrap_or_else(|e| {
+                panic!("views {views}: the chain set compiles under the next trait solver:\n{e}")
+            });
+    }
+}
+
+/// The directory of the nightly the gates pin (`SCE_RUST_NIGHTLY` in
+/// `scripts/lib/rust_toolchains.sh`), where its `cargo` and `rustc` both are:
+/// `~/.local/rust/<toolchain>/bin`, where `scripts/install_rust.sh` puts a
+/// declared toolchain, or the toolchain rustup installed under that name.
+fn pinned_nightly_bin() -> Option<std::path::PathBuf> {
+    let pins = project_root().join("scripts/lib/rust_toolchains.sh");
+    let text = std::fs::read_to_string(&pins).unwrap_or_else(|e| panic!("{}: {e}", pins.display()));
+    let toolchain = text
+        .lines()
+        .find_map(|line| line.strip_prefix("SCE_RUST_NIGHTLY=\"")?.strip_suffix('"'))
+        .unwrap_or_else(|| panic!("{} pins no SCE_RUST_NIGHTLY", pins.display()));
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map_or_else(|| home.join(".rustup"), std::path::PathBuf::from)
+        .join("toolchains");
+    let installed = std::fs::read_dir(&rustup)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&format!("{toolchain}-")))
+        })
+        .map(|path| path.join("bin"));
+    std::iter::once(home.join(".local/rust").join(toolchain).join("bin"))
+        .chain(installed)
+        .find(|bin| bin.join("cargo").is_file() && bin.join("rustc").is_file())
+}
+
 /// `generate --inline-encode` (docs/adr/0061) marks the functions that write each
 /// codec `#[inline(always)]` and changes nothing else. A codec set that nests
 /// bodies, lists, a chain and a variant, generated with it, still compiles as
@@ -21310,6 +21442,30 @@ fn rustc_run_generated_set(
     cargo_subcommand: &str,
     profile: RustcProfile,
 ) -> Result<(), String> {
+    rustc_run_generated_set_on(all_files, test_id, cargo_subcommand, profile, None)
+}
+
+/// A Rust toolchain other than the run's own, as [`rustc_run_generated_set_on`]
+/// builds a set with it.
+struct RustToolchain {
+    /// The directory its `cargo` and `rustc` are in.
+    bin: std::path::PathBuf,
+    /// What every crate of the build is compiled with (`RUSTFLAGS`).
+    rustflags: &'static str,
+    /// The target directory under `target/`: one of its own, since a compiler
+    /// reads no other compiler's artifacts.
+    target_dir: &'static str,
+}
+
+/// [`rustc_run_generated_set`] on `toolchain`, or on the run's own where it is
+/// `None`.
+fn rustc_run_generated_set_on(
+    all_files: Vec<(String, String)>,
+    test_id: &str,
+    cargo_subcommand: &str,
+    profile: RustcProfile,
+    toolchain: Option<&RustToolchain>,
+) -> Result<(), String> {
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -21435,14 +21591,26 @@ warnings = "deny"
     let workspace_target = std::path::Path::new(manifest_dir)
         .join("..")
         .join("target")
-        .join("sce_rustc_check");
+        .join(toolchain.map_or("sce_rustc_check", |t| t.target_dir));
 
     // Offline first: this project has no lock file, so cargo would otherwise
     // reach for the registry index on every run even though the local cache
     // already holds every version — which is how a brief `index.crates.io`
     // outage refused a push on 2026-08-19. See `common::run_cargo_offline_first`.
     let run = common::run_cargo_offline_first(|| {
-        let mut cmd = std::process::Command::new("cargo");
+        let mut cmd = match toolchain {
+            Some(t) => {
+                // Its own compiler, whatever a rustup proxy on the path or a
+                // toolchain file would pick, with its flags alone.
+                let mut cmd = std::process::Command::new(t.bin.join("cargo"));
+                cmd.env("RUSTC", t.bin.join("rustc"))
+                    .env("RUSTFLAGS", t.rustflags)
+                    .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                    .env_remove("RUSTUP_TOOLCHAIN");
+                cmd
+            }
+            None => std::process::Command::new("cargo"),
+        };
         cmd.arg(cargo_subcommand)
             .arg("--quiet")
             .current_dir(&proj_dir)
