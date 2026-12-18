@@ -72,6 +72,11 @@ mod codec_variant_session_close;
 #[rustfmt::skip]
 #[path = "../../../../tests/forge/expected/views/codec_variant_session_open.rs"]
 mod codec_variant_session_open;
+// The bodies the codecs of the directory share, a module of its own beside
+// them, as every crate that compiles a set declares it (docs/adr/0225, D6).
+#[rustfmt::skip]
+#[path = "../../../../tests/forge/expected/views/shared_bodies.rs"]
+mod shared_bodies;
 
 use codec_chain_prev_carrier::{CodecChainPrevCarrier, CodecChainPrevCarrierView};
 use codec_chain_prev_gated::{CodecChainPrevGated, CodecChainPrevGatedView};

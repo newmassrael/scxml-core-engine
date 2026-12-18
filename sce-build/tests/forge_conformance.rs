@@ -217,15 +217,21 @@ fn rust_golden_body_reads() -> &'static sce_build::forge::body_reads::BodyReadSi
     })
 }
 
-/// The module of shared bodies of the tree the goldens of
-/// `tests/forge/expected/` are (docs/adr/0225, D6), by its file and its text:
-/// every item the generation of a golden's document names of it, each once, as
-/// `generate --with-imports` writes it beside the codecs of a set. The text of
-/// one golden alone cannot hold it, since what a codec shares is printed in no
-/// codec's own file.
-fn rust_golden_shared_bodies() -> (String, String) {
+/// The module of shared bodies of the tree a directory of Rust codec goldens is
+/// (docs/adr/0225, D6), by its file and its text: every item the generation of
+/// a golden's document under `options_of` names of it, each once, as `generate
+/// --with-imports` writes it beside the codecs of a set, printed under
+/// `options`. The text of one golden alone cannot hold it, since what a codec
+/// shares is printed in no codec's own file. `shares` says why the directory's
+/// goldens share a body at all.
+fn rust_shared_bodies_of(
+    documents: &[String],
+    options_of: impl Fn(&str) -> sce_build::ForgeCompileOptions,
+    options: &sce_build::ForgeCompileOptions,
+    shares: &str,
+) -> (String, String) {
     let language = sce_build::generator::Language::Rust;
-    let shared: Vec<_> = rust_golden_documents()
+    let shared: Vec<_> = documents
         .iter()
         .flat_map(|document| {
             let path = resource_dir().join(document);
@@ -239,18 +245,40 @@ fn rust_golden_shared_bodies() -> (String, String) {
                 sce_build::DocumentLabel::symmetric(stem),
                 language,
                 &resource_dir(),
-                &golden_options_of_document(language, document),
+                &options_of(document),
             )
             .unwrap_or_else(|e| panic!("Forge codegen failed for {stem} ({language:?}): {e}"))
             .shared
         })
         .collect();
-    sce_build::compile_rust_shared_bodies(&shared, &golden_options(language))
+    sce_build::compile_rust_shared_bodies(&shared, options)
         .unwrap_or_else(|e| panic!("the goldens' shared bodies: {e}"))
         .files
         .into_iter()
         .next()
-        .expect("the chains of the goldens state one rule, so the goldens share a body")
+        .expect(shares)
+}
+
+/// [`rust_shared_bodies_of`] the goldens of `tests/forge/expected/`.
+fn rust_golden_shared_bodies() -> (String, String) {
+    let language = sce_build::generator::Language::Rust;
+    rust_shared_bodies_of(
+        &rust_golden_documents(),
+        |document| golden_options_of_document(language, document),
+        &golden_options(language),
+        "the chains of the goldens state one rule, so the goldens share a body",
+    )
+}
+
+/// [`rust_shared_bodies_of`] the goldens of `tests/forge/expected/views/`, a
+/// tree of its own: each is generated as [`assert_views_rust`] generates it.
+fn rust_view_golden_shared_bodies() -> (String, String) {
+    rust_shared_bodies_of(
+        &rust_view_golden_documents(),
+        |_| view_golden_options(),
+        &view_golden_options(),
+        "the carrying chains of the view goldens state one rule, so they share a body",
+    )
 }
 
 /// [`golden_options_for`] of the golden of the one document `document` in
@@ -3542,41 +3570,55 @@ fn views_options() -> sce_build::ForgeCompileOptions {
 /// where their own tree needs it ([`rust_goldens_with_views`]). The directory
 /// is linted as a crate of its own (`scripts/check_clippy_codec.sh`).
 fn assert_views_rust(scxml_name: &str) {
-    let mut options = views_options();
-    options.body_reads = rust_view_golden_body_reads().clone();
     assert_standalone_forge_with(
         scxml_name,
         &format!("views/{scxml_name}.rs"),
         sce_build::generator::Language::Rust,
-        options,
+        view_golden_options(),
     );
+}
+
+/// The options a golden of `expected/views/` is generated under: views, and the
+/// sites of the directory's tree that read each body
+/// ([`rust_view_golden_body_reads`]).
+fn view_golden_options() -> sce_build::ForgeCompileOptions {
+    let mut options = views_options();
+    options.body_reads = rust_view_golden_body_reads().clone();
+    options
+}
+
+/// The documents of the codec goldens of `expected/views/`, each named after
+/// its golden, sorted: every `codec_*.rs` but a round-trip sidecar
+/// (`*_test.rs`). The module of the bodies they share, beside them, is the
+/// golden of no document.
+fn rust_view_golden_documents() -> Vec<String> {
+    let dir = expected_dir().join("views");
+    let mut documents: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .filter_map(|entry| {
+            let name = entry.expect("dir entry").file_name().into_string().ok()?;
+            let stem = name.strip_suffix(".rs")?;
+            (stem.starts_with("codec_") && !stem.ends_with("_test"))
+                .then(|| format!("{stem}.scxml"))
+        })
+        .collect();
+    documents.sort();
+    documents
 }
 
 /// What the goldens of `expected/views/` read of each codec's body, as one set
 /// generated with its views (docs/adr/0137): the directory is a crate of its
 /// own, so a tree of its own, and a body two sites of it read is kept out of
 /// line in its golden as `generate --with-imports --views` keeps it out of line
-/// in the tree of a set. A golden is named after its document. Read once per
-/// run.
+/// in the tree of a set. Read once per run.
 fn rust_view_golden_body_reads() -> &'static sce_build::forge::body_reads::BodyReadSites {
     static READS: std::sync::OnceLock<sce_build::forge::body_reads::BodyReadSites> =
         std::sync::OnceLock::new();
     READS.get_or_init(|| {
-        let dir = expected_dir().join("views");
-        let mut documents: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .filter_map(|entry| {
-                let name = entry.expect("dir entry").file_name().into_string().ok()?;
-                let stem = name.strip_suffix(".rs")?;
-                Some(
-                    resource_dir()
-                        .join(format!("{stem}.scxml"))
-                        .display()
-                        .to_string(),
-                )
-            })
+        let documents: Vec<String> = rust_view_golden_documents()
+            .iter()
+            .map(|document| resource_dir().join(document).display().to_string())
             .collect();
-        documents.sort();
         sce_build::forge::body_reads::BodyReadSites::of_documents(&documents, &[], |_| true)
     })
 }
@@ -19715,8 +19757,24 @@ fn every_rust_codec_golden_names_only_what_the_goldens_beside_it_declare() {
 /// D6): the module they name them in is a golden of its own, beside them.
 #[test]
 fn the_shared_bodies_of_the_rust_codec_goldens_match_their_golden() {
-    let (file, generated) = rust_golden_shared_bodies();
-    let expected_path = expected_dir().join(file);
+    assert_shared_bodies_golden(&expected_dir(), rust_golden_shared_bodies());
+}
+
+/// The goldens of `expected/views/` are a tree of their own, so the bodies they
+/// share are a module of that tree, beside them (docs/adr/0225, D6): the two
+/// carrying chains state one rule alike, which each names in it.
+#[test]
+fn the_shared_bodies_of_the_rust_view_goldens_match_their_golden() {
+    assert_shared_bodies_golden(
+        &expected_dir().join("views"),
+        rust_view_golden_shared_bodies(),
+    );
+}
+
+/// The module of shared bodies `(file, generated)` of the goldens of `dir`
+/// matches its golden there, or is written there by an `UPDATE_GOLDEN` run.
+fn assert_shared_bodies_golden(dir: &std::path::Path, (file, generated): (String, String)) {
+    let expected_path = dir.join(file);
     if !goldens_on_disk_are_settled() {
         std::fs::write(&expected_path, generated.trim().to_string() + "\n")
             .unwrap_or_else(|e| panic!("Cannot write {}: {e}", expected_path.display()));

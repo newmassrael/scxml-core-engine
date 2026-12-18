@@ -235,14 +235,23 @@ sce-portable-bytes = { path = "$PORTABLE", default-features = false }
 
 [workspace]
 EOF
+# The bodies the views share are a module of their own beside them,
+# `shared_bodies` (docs/adr/0225, D6); a directory whose codecs share none
+# holds no such file.
+VIEW_MODULES=()
+for f in "$VIEWS"/codec_*.rs; do
+    VIEW_MODULES+=("$(basename "$f" .rs)")
+done
+if [[ -f "$VIEWS/shared_bodies.rs" ]]; then
+    VIEW_MODULES+=(shared_bodies)
+fi
 {
     echo '#![no_std]'
     echo '#![allow(dead_code)]'
-    for f in "$VIEWS"/codec_*.rs; do
-        b="$(basename "$f" .rs)"
+    for b in "${VIEW_MODULES[@]}"; do
         echo "#[path = \"${b}.rs\"]"
         echo "pub mod ${b};"
-        cp "$f" "$VIEW_WORK/src/${b}.rs"
+        cp "$VIEWS/${b}.rs" "$VIEW_WORK/src/${b}.rs"
     done
 } > "$VIEW_WORK/src/lib.rs"
 
