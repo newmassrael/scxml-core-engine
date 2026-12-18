@@ -361,20 +361,21 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // so the cost of being wrong is a row filed under the wrong population, not a missing guard.
     // Replace it after 25 runs of its own and delete this paragraph.
     ("generated-diff.yml", 13.9, 0, 0, 0),
-    // ⚠ STAND-IN, 2026-12-09, for two lanes of no history that no push starts: the builder of the
-    // gate images and its weekly rebuild. Each builds an image from its context on a hosted
-    // runner, and the host image compiles its transports from source, so a cold build is put at
-    // about three quarters of an hour; neither has been timed. Both declare `false` like every
-    // other lane and state the figure in their own workflow. Replace them after 25 runs of their
-    // own and delete this paragraph.
+    // ⚠ STAND-IN, 2026-12-09, for two lanes of no history: the builder of the gate images and
+    // its weekly rebuild. Each builds an image from its context on a hosted runner, and the host
+    // image compiles its transports from source, so a cold build is put at about three quarters
+    // of an hour; neither has been timed. Both declare `false` like every other lane and state
+    // the figure in their own workflow. Replace them after 25 runs of their own and delete this
+    // paragraph.
     //
-    // Since 2026-12-18 a clock starts the builder every ten minutes (ADR 0215, the amendment of
-    // that day), so the comparison applies to it: a run in flight is closer to the next start
-    // than either figure, and a sweep that waits is replaced by a newer one. That is
-    // subsumption and not a lost answer, since a sweep judges the queue and the registry as
-    // they stand when it starts rather than one commit. Most of its runs will be sweeps that
-    // find nothing to build and end in about a minute, so the figure that replaces this one
-    // will be a sweep's unless the row is measured over the runs that built.
+    // Since the second amendment of 2026-12-18 to ADR 0215 a push to main that moves a build
+    // context starts the builder, and no clock does, so the comparison applies to it on those
+    // pushes alone. A push that waits behind a build in flight and is replaced by a newer one
+    // loses nothing: a run builds every image of its commit that the registry lacks, not only
+    // the ones its push changed, so the newer commit's run builds what the replaced one would
+    // have that main still names. Most runs will find a context moved by a push that the
+    // registry lacks and build, so the figure that replaces this one is a build's; a run that
+    // finds nothing missing ends in about a minute.
     ("gate-images.yml", 45.0, 0, 0, 0),
     ("gate-images-reproduce.yml", 45.0, 0, 0, 0),
     // ⚠ STAND-IN, borrowed 2026-11-17 for a lane of no history: it builds `sce-codegen` and

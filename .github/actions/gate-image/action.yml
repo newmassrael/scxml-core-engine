@@ -3,10 +3,14 @@
 #
 # What a job does before `scripts/gate` runs a gate in an image (docs/adr/0215).
 # The runner checks the image at the address its build context names, by its
-# signature and its provenance, and pulls and runs it by its digest; it builds
-# none ("Gates that run in an image" in tools/git-hooks/gate_registry.py), and
+# signature and its provenance, and pulls and runs it by its digest; when the
+# registry holds nothing at the address (404), as on the push to main that
+# moves a context, it builds the image in the job with the builder's recipe,
+# loads it into the job's docker and runs the gate in it unsigned, pushing
+# nothing ("Gates that run in an image" in tools/git-hooks/gate_registry.py).
 # .github/workflows/gate-images.yml is the one path that writes an image. This
-# action gives the runner the two things a hosted job has to be given for that.
+# action gives the runner the two things a hosted job has to be given for the
+# check and the pull.
 #
 # cosign, the release scripts/install_cosign.sh pins, where the check looks for
 # it (`verified` in tools/git-hooks/gate_image.py), as bx provisions it on a

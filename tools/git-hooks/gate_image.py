@@ -28,13 +28,13 @@
 #
 # ── One builder writes an address, once ────────────────────────────
 #
-# An image is built by one workflow, .github/workflows/gate-images.yml, on
-# main, for a commit that main or a landing queue item reaches. A clock starts
-# it every ten minutes to build each image of main's head and of every open
-# item of the queue (`open_items`) that the registry holds nothing at
-# (`missing`), so an item whose change moves a context waits for no person;
-# a run by hand builds the images of one commit it is given. It builds the
-# context with a pinned BuildKit (`BUILDKIT_IMAGE`), the commit's time as
+# An image is published by one workflow, .github/workflows/gate-images.yml, on
+# main, for a commit that main or a landing queue item reaches. A push to main
+# that changes a build context starts it, and it builds each image of the
+# pushed commit that the registry holds nothing at (`missing`); a run by hand
+# builds the images of one commit it is given. It builds the context with
+# scripts/build_gate_image.sh, the one recipe of every build of an image, on a
+# pinned BuildKit (`BUILDKIT_IMAGE`), the commit's time as
 # SOURCE_DATE_EPOCH and the layers' times rewritten to it, pushes the image by
 # its digest alone, signs it without a key (Sigstore, the workflow's GitHub
 # identity), attests its provenance, a SLSA v1 statement (`predicate`) whose
@@ -64,9 +64,18 @@
 #   0  the image is the builder's, built from these inputs.
 #   1  it is not: a signature or a provenance that does not hold is refused,
 #      as a tree whose image cannot be trusted.
-#   3  it could not be asked: the registry holds nothing at the address
-#      (no build was run for it yet), or the registry, the transparency log
-#      or cosign could not be reached. Nothing was judged.
+#   3  it could not be asked: the registry, the transparency log or cosign
+#      could not be reached, or the registry would not show the address
+#      (401, 403). Nothing was judged.
+#   4  the registry holds nothing at the address: it answered the manifest
+#      request with 404, so no image was published for these inputs yet.
+#      Nothing was judged, and nothing stands in the way of a build of
+#      them: the runner builds the image where it judges, from the tree's
+#      own context, with the builder's recipe (`gate_image_build` in
+#      scripts/gate), and runs the gate in that image, which is not signed
+#      and is said to be so. The candidate's own code already runs in the
+#      judgment, so an image built from the candidate's own context grants
+#      it nothing more.
 #
 # A failure cosign reports in words this file does not know is 3, not 1:
 # neither status runs the image, and only a refusal blames the tree.
@@ -103,9 +112,6 @@
 #                                           on stdin, those whose address the
 #                                           registry holds nothing at; 3 when
 #                                           it could not be asked
-#   gate_image.py open-items <record>       the ids of the open items of the
-#                                           landing queue's record, its tree
-#                                           unpacked at <record>, one a line
 #
 # A Containerfile is named by its repository path from the working
 # directory, the checkout's root. Run with `python3 -I`: it imports the standard
@@ -194,17 +200,6 @@ COSIGN_REFUSALS = (
 # How often a registry or cosign is asked again when it could not answer.
 TRIES = 3
 
-# The landing queue's record (bx RFC 0024, 4.3): the tree of the commit the
-# ref `refs/bx-land/main/log` names holds `queue.toml` and a file for each
-# item, `items/<number>-<id>.toml`, which `submit` writes and `cancel`,
-# `land` and `return` each add a table to. An item is open, waiting or being
-# judged, while its file holds none of the three, and its commit is the one
-# `refs/bx-land/main/items/<id>` names. The refs of items that ended can stay
-# behind (a returned or cancelled item's ref is not deleted), so the refs alone
-# do not say which items are open.
-ITEM_ENDS = ("cancel", "land", "return")
-ITEM_FILE = re.compile(r"^([0-9]+)-([0-9a-f]+)\.toml$")
-
 # The cosign a check runs: the release scripts/install_cosign.sh pins, where
 # that script installs it when it is given no COSIGN_ROOT. A cosign on PATH is
 # not asked, since its release would be the machine's and not the tree's.
@@ -214,7 +209,14 @@ COSIGN_RELEASE = re.compile(r"^COSIGN_VERSION=([0-9][0-9.]*)$", re.MULTILINE)
 
 
 class Absent(Exception):
-    """The registry holds nothing at a reference, or shows nothing here."""
+    """The registry holds nothing at a reference, or shows nothing here.
+    `status` is the HTTP status of the manifest request that said so (404:
+    nothing there; 401, 403: nothing shown here), and `None` when the token
+    request said so."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class Unreachable(Exception):
@@ -461,7 +463,7 @@ def _answer(fetch, url: str, headers: dict[str, str], sleep) -> bytes:
         if status == 200:
             return body
         if status in (401, 403, 404):
-            raise Absent(f"{url} answered {status}")
+            raise Absent(f"{url} answered {status}", status)
         last = f"{url} answered {status}"
     raise Unreachable(last)
 
@@ -474,8 +476,11 @@ def registry_get(reference: str, fetch=http_fetch, sleep=time.sleep) -> bytes:
     else:
         name, _, tag = reference.rpartition(":")
     host, _, path = name.partition("/")
-    token_body = _answer(fetch, f"https://{host}/token?scope=repository:{path}:pull"
-                                f"&service={host}", {}, sleep)
+    try:
+        token_body = _answer(fetch, f"https://{host}/token?scope=repository:{path}:pull"
+                                    f"&service={host}", {}, sleep)
+    except Absent as error:
+        raise Absent(str(error)) from None
     try:
         token = json.loads(token_body)["token"]
     except (ValueError, KeyError, TypeError):
@@ -591,6 +596,11 @@ REFUSED = "refused"
 UNKNOWN = "unknown"
 READER_STATUS = {VERIFIED: 0, UNATTESTED: 1, REFUSED: 1, UNKNOWN: 3}
 
+# What a reader ends with when the registry answered the manifest request at
+# the address with 404: no image was published for these inputs, and the
+# runner builds one where it judges (the header's "4").
+ABSENT_STATUS = 4
+
 
 def standing(root: Path, containerfile: str, image_address: str, image: str,
              run=run_command, sleep=time.sleep) -> tuple[str, dict | str]:
@@ -625,7 +635,7 @@ def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
              sleep=time.sleep) -> tuple[int, dict | str]:
     """The check in the header, of the image of `containerfile` in the tree at
     `root`: `(0, parameters)` with the image by its digest under `image`,
-    or `(1, why)` or `(3, why)`."""
+    or `(1, why)`, `(3, why)` or `(ABSENT_STATUS, why)`."""
     try:
         image_address = address(root, containerfile)
     except (OSError, ValueError) as error:
@@ -633,41 +643,16 @@ def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
     try:
         image = resolve(image_address, fetch, sleep)
     except Absent as error:
-        return 3, (f"the registry holds no image at {image_address} ({error}); "
-                   f"{BUILDER_WORKFLOW} builds it on its next sweep when main's head or "
-                   f"an open landing queue item is of these inputs, and by hand otherwise")
+        if error.status == 404:
+            return ABSENT_STATUS, (f"the registry holds no image at {image_address} "
+                                   f"({error}): none was published for these inputs; "
+                                   f"{BUILDER_WORKFLOW} publishes it when main reaches "
+                                   f"them, and a runner builds it where it judges")
+        return 3, f"the registry does not show {image_address} here ({error})"
     except Unreachable as error:
         return 3, f"the registry could not be asked for {image_address}: {error}"
     found, answer = standing(root, containerfile, image_address, image, run, sleep)
     return READER_STATUS[found], answer
-
-
-def open_items(record: Path) -> list[str]:
-    """The ids of the open items of the landing queue's record whose tree is
-    unpacked at `record`, in the order of their numbers: an item whose file
-    holds `submit` and none of `ITEM_ENDS`. `ValueError` for a directory
-    that holds no `queue.toml`, and for a file under `items` of another name,
-    that is not TOML, or that names another id than its name does."""
-    import tomllib
-
-    if not (record / "queue.toml").is_file():
-        raise ValueError(f"{record} holds no queue.toml, so it is no landing queue's record")
-    items = record / "items"
-    found: list[tuple[int, str]] = []
-    for path in sorted(items.iterdir()) if items.is_dir() else []:
-        named = ITEM_FILE.match(path.name)
-        if named is None:
-            raise ValueError(f"items/{path.name} is no item of the record "
-                             f"(<number>-<id>.toml)")
-        try:
-            item = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-            raise ValueError(f"items/{path.name}: {error}") from None
-        if item.get("id", named.group(2)) != named.group(2):
-            raise ValueError(f"items/{path.name} names the id {item.get('id')!r}")
-        if isinstance(item.get("submit"), dict) and not any(end in item for end in ITEM_ENDS):
-            found.append((int(named.group(1)), named.group(2)))
-    return [ident for _, ident in sorted(found)]
 
 
 def _standing(root: Path, containerfile: str, image_address: str, image: str) -> int:
@@ -697,14 +682,14 @@ def main(argv: list[str]) -> int:
     """The questions in the header."""
     shapes = {"address": 1, "images": 0, "build-parameters": 0, "predicate": 6,
               "verified": 1, "standing": 3, "platform-manifest": 1, "cosign": 0,
-              "missing": 0, "open-items": 1}
+              "missing": 0}
     if not argv or argv[0] not in shapes or len(argv) - 1 != shapes[argv[0]]:
         print("usage: gate_image.py address <containerfile> | images | build-parameters"
               " | predicate <containerfile> <address> <commit> <epoch> <builder-id>"
               " <invocation> | verified <containerfile>"
               " | standing <containerfile> <address> <repository>@sha256:<digest>"
-              " | platform-manifest <repository>@sha256:<digest> | cosign | missing"
-              " | open-items <record>", file=sys.stderr)
+              " | platform-manifest <repository>@sha256:<digest> | cosign | missing",
+              file=sys.stderr)
         return 2
     question, args = argv[0], argv[1:]
     root = Path.cwd()
@@ -735,9 +720,6 @@ def main(argv: list[str]) -> int:
                 return 3
             for line in found:
                 print(line)
-        elif question == "open-items":
-            for ident in open_items(Path(args[0])):
-                print(ident)
         elif question == "cosign":
             program = cosign_program(root)
             if program is None:

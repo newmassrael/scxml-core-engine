@@ -1134,30 +1134,40 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # image and which run where the runner is; the dependencies only a gate in an
 # image needs go in with it.
 #
-# An image is named by its inputs, built once by one builder off every
-# judgment, and checked before anything runs in it (docs/adr/0215). Its address
-# is the digest of its build context, the Containerfile's directory, in its
-# family's repository: `ghcr.io/newmassrael/sce-gate-<family>:in-<digest>`
-# (`address` in tools/git-hooks/gate_image.py). .github/workflows/gate-images.yml,
-# run on main, is the one path that writes to an address: it builds the image,
-# signs it without a key and attests its provenance. The runner builds none
-# (`the-runner-builds-no-image`): it asks `gate_image.py verified` for the
-# image at the address, by the digest of the bytes the registry sent, whose
-# signature and provenance are the builder's and name these inputs, and pulls
-# and runs that digest. An image that does not verify is 1; an address the
-# registry holds nothing at, or a check or a pull that cannot be made, is 3. A
-# lane's job that runs such a gate uses `.github/actions/gate-image`, which
+# An image is named by its inputs, published once by one builder, and checked
+# before anything runs in it (docs/adr/0215). Its address is the digest of its
+# build context, the Containerfile's directory, in its family's repository:
+# `ghcr.io/newmassrael/sce-gate-<family>:in-<digest>` (`address` in
+# tools/git-hooks/gate_image.py). .github/workflows/gate-images.yml, run on
+# main by a push that moves a context, is the one path that writes to an
+# address: it builds the image, signs it without a key and attests its
+# provenance. The runner asks `gate_image.py verified` for the image at the
+# address, by the digest of the bytes the registry sent, whose signature and
+# provenance are the builder's and name these inputs, and pulls and runs that
+# digest. An image that does not verify is 1; a check or a pull that cannot
+# be made is 3. An address the registry answers with 404 has no image
+# published yet, and the runner builds it where it judges, from the tree's own
+# context, with the recipe the builder publishes with (`BUILD_RECIPE`), loads
+# it into the machine's docker and runs the gate in it, unsigned and said to
+# be; it pushes nothing (`the-runner-builds-only-by-the-recipe-and-pushes-nothing`).
+# A lane's job that runs such a gate uses `.github/actions/gate-image`, which
 # installs the cosign the check runs and logs in, and declares
 # `packages: read` (`a-lane-of-a-gate-in-an-image-pulls-it`); a build
 # machine is given that cosign by bx (`a-gate-image-is-checked-with-the-pinned-cosign`).
 #
 # Until 2026-12-09 the runner built an image the registry did not hold, inside
-# the unit that judged the gate, and pushed it from a run on main. The registry
-# held no host image of its context, so a unit of a gate in it built the image
-# from the package archive first: in the judgment of landing item 828,
-# `embed-manifest-failfast` (a gate of four seconds) spent some 4,000 seconds
-# on one build machine fetching the image's packages before the build failed,
-# and the build failed on a second one as well.
+# the unit that judged the gate, with a build of its own, and pushed it from a
+# run on main. The registry held no host image of its context, so a unit of a
+# gate in it built the image from the package archive first: in the judgment
+# of landing item 828, `embed-manifest-failfast` (a gate of four seconds)
+# spent some 4,000 seconds on one build machine fetching the image's packages
+# before the build failed, and the build failed on a second one as well. From
+# then until the second amendment of 2026-12-18 it built none, and a unit whose
+# image was not yet published ended 3 until a person ran the builder. A build
+# where the gate is judged now takes the builder's recipe, reads the fleet's
+# caches of the packages and the artifacts (docs/adr/0215 D6), and starts only
+# on a 404. Its memory is the unit's to ask for: a unit of a gate in an image
+# asks for at least `IMAGE_BUILD_PEAK_GB`.
 #
 # A rebuild of one context yields the same packages (D3): the base image named
 # by digest and the package archive read from a dated snapshot alone
@@ -1344,14 +1354,28 @@ def container_user_namespace_failures(table, runner_body):
 GATE_IMAGE_ACTION = "./.github/actions/gate-image"
 GATE_IMAGE_PERMISSION = "packages: read"
 
-# What a unit of a gate in an image reads beside the image's build context to
-# check the image (`gate_image` in scripts/gate): the reader of its address and
-# of its signature and provenance, and the line that pins the cosign it checks
-# with.
-GATE_IMAGE_INPUTS = ("tools/git-hooks/gate_image.py", "scripts/install_cosign.sh")
+# The one recipe of every build of a gate image: the builder's, the weekly
+# rebuild's and the runner's, where it judges (scripts/build_gate_image.sh).
+BUILD_RECIPE = "scripts/build_gate_image.sh"
 
-# What `the-runner-builds-no-image` refuses in the runner and in the lanes'
-# image action: a command that builds or pushes an image.
+# What a unit of a gate in an image reads beside the image's build context to
+# check the image, or to build it where none is published (`gate_image` and
+# `gate_image_build` in scripts/gate): the reader of its address and of its
+# signature and provenance, the line that pins the cosign it checks with, and
+# the recipe.
+GATE_IMAGE_INPUTS = ("tools/git-hooks/gate_image.py", "scripts/install_cosign.sh",
+                     BUILD_RECIPE)
+
+# The memory, in GiB, a unit of a gate in an image asks for at least: what a
+# build of the image where the gate is judged takes at its peak when the
+# registry holds none (`gate_image_build` in scripts/gate). The figure of a
+# gate that compiles (`peak_gb` below), since the host image compiles its
+# transports with `BUILD_JOBS` jobs; an estimate until a build is read.
+IMAGE_BUILD_PEAK_GB = 5
+
+# What `the-runner-builds-only-by-the-recipe-and-pushes-nothing` refuses
+# outside the recipe in the runner, the lanes' image action, the builder and
+# the weekly rebuild: a command that builds or pushes an image.
 BUILDS_AN_IMAGE = re.compile(
     r"\bdocker\s+(?:image\s+|buildx\s+)?(?:build|push)\b|\bpodman\s+(?:build|push)\b")
 
@@ -1783,8 +1807,9 @@ APT_RETRIES = 'Acquire::Retries "10";'
 APT_NO_DELAY = 'Acquire::Retries::Delay "false";'
 APT_WATCH = re.compile(r"\bsce_apt\s")
 APT_DOCKER_CLEAN = "/etc/apt/apt.conf.d/docker-clean"
-# How `scripts/gate` hands a build the cache bx names: a secret, read from the
-# environment, never a build argument.
+# How the recipe of every build of a gate image (`BUILD_RECIPE`) hands a build
+# the cache bx names: a secret, read from the environment, never a build
+# argument.
 APT_CACHE_SECRET = '--secret "id=apt-cache,env=BX_APT_CACHE"'
 PROXY_ARGUMENT = re.compile(r"^ARG\s+\S*(proxy|apt_cache|artifact_cache)", re.IGNORECASE)
 
@@ -1905,7 +1930,7 @@ DIRECT_FETCH = re.compile(
 TAR_COMMAND = re.compile(r"\btar\b[^;&|\n]*")
 TAR_EXTRACT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*x[A-Za-z]*|--extract|--get)\b")
 PIP_INSTALL = re.compile(r"\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b")
-# How `scripts/gate` hands a build the cache of fetched artifacts bx names.
+# How `BUILD_RECIPE` hands a build the cache of fetched artifacts bx names.
 ARTIFACT_CACHE_SECRET = '--secret "id=artifact-cache,env=BX_ARTIFACT_CACHE"'
 
 
@@ -2140,18 +2165,11 @@ BUILDER_WRITES = ("Build and push the image by its digest", "Sign the image",
                   "Attest GitHub's build provenance",
                   "Attest the provenance a reader checks", "Name the image by its address")
 
-# The build job's name, and the expression a sweep of the builder reads it back
-# with to count the builds that failed for a family and a commit
-# (`the-builder-sweeps-on-a-clock`).
-BUILDER_JOB_NAME = ("name: Build, sign and attest ${{ matrix.image.family }} of "
-                    "${{ matrix.image.commit }}")
-BUILDER_JOB_READ = (r"s/^Build, sign and attest \([a-z0-9-]*\) of "
-                    r"\([0-9a-f]\{40\}\)$/\1 \2/p")
-
 
 def builder_order_failures(text: str) -> list[str]:
     """What `the-builder-names-an-address-last` refuses in the builder's text:
-    a write out of `BUILDER_WRITES`'s order, a build that pushes to a tag,
+    a write out of `BUILDER_WRITES`'s order, a build that pushes to a tag
+    rather than by its digest to the repository (the recipe's `--publish`),
     and an address written by any step but the last."""
     steps = [(m.start(), m.group(1).strip())
              for m in re.finditer(r"^    - name: (.+)$", text, re.MULTILINE)]
@@ -2166,13 +2184,129 @@ def builder_order_failures(text: str) -> list[str]:
     if BUILDER_WRITES[0] in bounds:
         start, end = bounds[BUILDER_WRITES[0]]
         build = text[start:end]
-        if "push-by-digest=true" not in build or "name=$ADDRESS" in build:
-            failures.append("the build pushes to a tag, not by its digest alone")
+        if f'{BUILD_RECIPE} --publish "$repository"' not in build \
+                or '--publish "$ADDRESS"' in build:
+            failures.append(f"the build does not push by its digest alone to the "
+                            f"repository ({BUILD_RECIPE} --publish \"$repository\")")
     tagged = [name for name, (start, end) in bounds.items()
               if '--tag "$ADDRESS"' in text[start:end]]
     if tagged != [BUILDER_WRITES[-1]]:
         failures.append(f"the address is written by {tagged}, not by "
                         f"{BUILDER_WRITES[-1]!r} alone")
+    return failures
+
+# Who builds a gate image, and how (docs/adr/0215): the recipe builds, and
+# every other text that builds one calls it. The builder publishes with
+# `--publish`, the weekly rebuild compares with `--rebuild`, and the runner
+# loads with `--load` where it judges, only when the registry answered 404,
+# and never pushes or chooses a BuildKit (a build machine routes a run's builds
+# to its own). Keyed by repository path; the texts with their whole-line
+# comments removed.
+IMAGE_BUILD_CALLERS = {
+    "scripts/gate": "--load",
+    gate_image.BUILDER_WORKFLOW: "--publish",
+    ".github/workflows/gate-images-reproduce.yml": "--rebuild",
+}
+IMAGE_BUILD_READERS = (".github/actions/gate-image/action.yml",)
+
+
+def image_build_failures(texts: dict[str, str]) -> list[str]:
+    """What `the-runner-builds-only-by-the-recipe-and-pushes-nothing`
+    refuses in `texts` (a repository path to its text, comments removed):
+    a build or a push outside `BUILD_RECIPE`; a caller of
+    `IMAGE_BUILD_CALLERS` that does not call the recipe with its own mode,
+    or calls it with another; a runner that builds on any answer but the 404
+    (`gate_image.ABSENT_STATUS`) or hands the recipe a BuildKit; and a recipe
+    that holds anything but one build, pushes, or publishes to a tag."""
+    failures: list[str] = []
+    modes = ("--publish", "--rebuild", "--load")
+    for path in [*IMAGE_BUILD_CALLERS, *IMAGE_BUILD_READERS, BUILD_RECIPE]:
+        if path not in texts:
+            failures.append(f"{path} could not be read")
+    for path, text in sorted(texts.items()):
+        joined = text.replace("\\\n", " ")
+        if path == BUILD_RECIPE:
+            builds = [line for line in joined.splitlines() if BUILDS_AN_IMAGE.search(line)]
+            if len(builds) != 1 or not re.search(r"\bdocker\s+buildx\s+build\b", builds[0]):
+                failures.append(f"{path} holds {len(builds)} build(s) or push(es) of an "
+                                f"image, and it is the one `docker buildx build` of a "
+                                f"gate image")
+            if re.search(r"(?<![\w-])--push\b|\bpush=true\b",
+                         joined.replace("push-by-digest=true,push=true", "")):
+                failures.append(f"{path} pushes an image other than by its digest")
+            if "push-by-digest=true" not in joined or "type=docker,name=$name" not in joined:
+                failures.append(f"{path} does not publish by the digest alone "
+                                f"(push-by-digest=true) or does not load into the "
+                                f"machine's docker (type=docker)")
+            if re.search(r"(?<![\w-])--tag\b", joined):
+                failures.append(f"{path} names what it builds by a tag; the builder "
+                                f"writes the address last")
+            continue
+        for line in joined.splitlines():
+            if BUILDS_AN_IMAGE.search(line):
+                failures.append(f"{path} builds or pushes an image itself "
+                                f"({line.strip()[:70]!r}); every build of a gate image "
+                                f"is {BUILD_RECIPE}'s")
+        calls = [line for line in joined.splitlines() if BUILD_RECIPE in line]
+        mode = IMAGE_BUILD_CALLERS.get(path)
+        if mode is None:
+            if calls:
+                failures.append(f"{path} builds a gate image ({calls[0].strip()[:70]!r}); "
+                                f"it checks and pulls")
+            continue
+        if not any(mode in line for line in calls):
+            failures.append(f"{path} does not build with {BUILD_RECIPE} {mode}")
+        for line in calls:
+            other = [m for m in modes if m != mode and m in line]
+            if other:
+                failures.append(f"{path} calls {BUILD_RECIPE} {other[0]}, and its builds "
+                                f"are {mode}")
+        if path == "scripts/gate":
+            if any("--buildkit" in line or "--builder" in line for line in calls):
+                failures.append(f"{path} hands the recipe a BuildKit; a build machine "
+                                f"gives a run its own and refuses one the run chooses")
+            if f"(( status == {gate_image.ABSENT_STATUS} ))" not in joined \
+                    or not re.search(r"^gate_image_build\(\) \{$", text, re.M):
+                failures.append(f"{path} does not build only where the registry "
+                                f"answered 404 (`gate_image.py verified` ends "
+                                f"{gate_image.ABSENT_STATUS})")
+    return failures
+
+
+def builder_trigger_failures(repo_root: Path, name: str, contexts: list[str]) -> list[str]:
+    """What `the-builder-builds-on-the-push-that-needs-it` refuses of the
+    workflow `name` under `repo_root`, the builder: one that a push to main
+    does not start, one that keeps a clock, a push filter that leaves out a
+    build context of `contexts` (globs, `image_context`), the reader of
+    addresses or the recipe, and a builder that reads the landing queue's
+    record or asks for `actions: read`, which only a sweep of the queue
+    needed."""
+    path = repo_root / ".github" / "workflows" / name
+    if not path.is_file():
+        return [f"there is no {name}"]
+    text = path.read_text(encoding="utf-8")
+    started = events_after_landing(text)
+    failures: list[str] = []
+    if "push" not in started:
+        failures.append(f"{name} is started by no push to main, so the image a change "
+                        f"needs is published by no event")
+    if "schedule" in started:
+        failures.append(f"{name} keeps a clock; a push to main is the event that needs "
+                        f"an image, and GitHub drops and delays scheduled runs")
+    allow = workflow_paths(repo_root, name)
+    if allow != ["**"]:
+        patterns = [glob_to_regex(glob) for glob in allow]
+        for wanted in [*contexts, "tools/git-hooks/gate_image.py", BUILD_RECIPE]:
+            probe = wanted.replace("**", "Containerfile")
+            if not any(pattern.match(probe) for pattern in patterns):
+                failures.append(f"{name} does not start for a push that changes "
+                                f"{wanted}, whose image the registry would then lack")
+    code = "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#"))
+    for word in ("refs/bx-land/main/log", "actions: read"):
+        if word in code:
+            failures.append(f"{name} holds {word!r}, which only a sweep of the landing "
+                            f"queue read")
     return failures
 
 
@@ -2302,8 +2436,9 @@ UNMIRRORED_WORKFLOWS: dict[str, str] = {
     # stages.
     "fmt-check.yml": "commit-hook: staged_rustfmt.py",
     # The builder of the gate images and its weekly rebuild
-    # (tools/git-hooks/gate_image.py): a publication run on main, by a clock
-    # and by hand, and a check of what was published, with no verdict on a
+    # (tools/git-hooks/gate_image.py): a publication run on main, by a push
+    # that moves a build context and by hand, and a check of what was
+    # published, with no verdict on a
     # change to reach before a push. What a reader of an image relies on of
     # them is held by this file's cases on an image's address, its provenance
     # and its check.
@@ -3865,6 +4000,16 @@ def unit_gate(name: str) -> str:
     return found.group("gate") if found else name
 
 
+def unit_peak_gb(closure, table) -> float:
+    """The memory a unit that runs the gates of `closure` asks bx for: the
+    largest `peak_gb` among them, and at least `IMAGE_BUILD_PEAK_GB` when one
+    runs in an image, which the unit builds where the registry holds none."""
+    peak = max(table[s]["peak_gb"] for s in closure)
+    if any(table[s].get("container") for s in closure):
+        peak = max(peak, IMAGE_BUILD_PEAK_GB)
+    return peak
+
+
 def plan_units(selected, rust=None, tree_is_head=True, table=None,
                head=None, landing=False, changes=(), shards=None,
                triggers=None, reads=None) -> list[dict]:
@@ -3938,7 +4083,8 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
 
     `exclusive` is `UNIT_EXCLUSIVE` for every unit. `secs` is the declared
     cost of everything the unit runs, a first estimate that bx replaces with
-    its own timings, `mem_gb` the largest `peak_gb` among them, and
+    its own timings, `mem_gb` the largest `peak_gb` among them (at least
+    `IMAGE_BUILD_PEAK_GB` for a unit of a gate in an image, `unit_peak_gb`), and
     `parallelism` the largest `parallelism`. `needs` and `packages` are the union of what the
     gates it runs name in theirs, sorted, and absent when there is none, as bx
     reads an absent key.
@@ -3996,7 +4142,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
             }
             if cost > 0:
                 unit["secs"] = float(cost) / count
-            unit["mem_gb"] = float(max(table[s]["peak_gb"] for s in closure))
+            unit["mem_gb"] = float(unit_peak_gb(closure, table))
             unit["parallelism"] = float(max(table[s]["parallelism"] for s in closure))
             for key in UNIT_REQUIRES_KEYS:
                 wanted = {item for s in closure for item in table[s].get(key, [])}
@@ -4037,9 +4183,17 @@ def mapping_table() -> dict[str, dict]:
     lowering numbers somebody had deliberately chosen. Its value is the
     REASON rather than a flag, because `true` alone sends the reader back
     to the prose this key exists to replace.
+
+    `image_build_peak_gb` is the memory a unit of a gate in an image asks
+    for at least (`unit_peak_gb`), since it builds the image where the
+    registry holds none, and `None` for a gate that runs in no image: a
+    consumer that checks what a unit asks for reads the floor here rather
+    than spelling the number again.
     """
     return {
-        slug: dict(spec, pace_normalised=PACE_NORMALISED.get(slug))
+        slug: dict(spec, pace_normalised=PACE_NORMALISED.get(slug),
+                   image_build_peak_gb=(IMAGE_BUILD_PEAK_GB if spec.get("container")
+                                        else None))
         for slug, spec in GATES.items()
     }
 
@@ -7908,56 +8062,14 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"image-registry: {label} was asked {len(asked_manifest)} "
                             f"time(s), not {gate_image.TRIES}")
 
-    # the-sweep-builds-what-the-registry-lacks-for-the-open-items. A sweep of
-    # the builder takes main's head and the open items of the landing queue,
-    # read from the queue's record (`open_items`): an item whose file holds
-    # `submit` and none of `cancel`, `land` and `return`, in the order of
-    # its number. Of each commit's images it builds those whose address the
-    # registry holds nothing at (`missing`); one the registry will not show is
-    # kept, since the builder asks again with its credentials, and a registry
-    # that does not answer stops the sweep rather than reading as empty. The
-    # fixture holds the readers to each kind of item, to a record that is not
-    # one, and to each answer of the registry.
+    # the-builder-builds-what-the-registry-lacks. A push to main that moves a
+    # context starts the builder, and it builds the images of the pushed commit
+    # whose address the registry holds nothing at (`missing`); one the
+    # registry will not show is kept, since the builder asks again with its
+    # credentials, and a registry that does not answer stops the run rather
+    # than reading as empty. The fixture holds the reader to each answer of
+    # the registry and to a line of another shape.
     cases += 1
-    with tempfile.TemporaryDirectory() as scratch:
-        gi_record = Path(scratch)
-        (gi_record / "items").mkdir()
-        (gi_record / "queue.toml").write_text('format = 7\ntarget = "main"\n',
-                                              encoding="utf-8")
-        gi_submit = '[submit]\ncommit = "' + "3" * 40 + '"\nat = 1\n'
-        for gi_name, gi_ends in (("10-aa11", ""), ("2-bb22", "[land]\nat = 2\n"),
-                                 ("3-cc33", "[return]\nat = 2\n"),
-                                 ("4-dd44", "[cancel]\nat = 2\n"), ("9-ee55", "")):
-            gi_ident = gi_name.rpartition("-")[2]
-            (gi_record / "items" / f"{gi_name}.toml").write_text(
-                f'seq = 1\nid = "{gi_ident}"\n\n{gi_submit}{gi_ends}', encoding="utf-8")
-        try:
-            gi_open = gate_image.open_items(gi_record)
-        except ValueError as error:
-            gi_open = f"ValueError: {error}"
-        if gi_open != ["ee55", "aa11"]:
-            failures.append(f"image-sweep: the open items of the fixture's record were read "
-                            f"as {gi_open}, not ['ee55', 'aa11'] (no ended item, in the "
-                            f"order of their numbers)")
-        for label, name, text in (
-                ("a file of another name", "notes.toml", gi_submit),
-                ("a file that is not TOML", "0000000011-ff66.toml", "[submit\n"),
-                ("a file that names another id", "0000000012-ab12.toml",
-                 f'id = "cd34"\n{gi_submit}')):
-            (gi_record / "items" / name).write_text(text, encoding="utf-8")
-            try:
-                gate_image.open_items(gi_record)
-                failures.append(f"image-sweep: a record with {label} was read")
-            except ValueError:
-                pass
-            (gi_record / "items" / name).unlink()
-        (gi_record / "queue.toml").unlink()
-        try:
-            gate_image.open_items(gi_record)
-            failures.append("image-sweep: a directory with no queue.toml was read as a "
-                            "landing queue's record")
-        except ValueError:
-            pass
     gi_held = f"fam images/fam/Containerfile {gi_address}"
     gi_absent = f"fam images/fam/Containerfile {gi_address[:-1]}0"
     for label, answers, want in (
@@ -7973,8 +8085,8 @@ def self_test(repo_root: Path) -> int:
         except (gate_image.Unreachable, ValueError) as error:
             got = type(error).__name__
         if got != want:
-            failures.append(f"image-sweep: of {label}, the sweep would build {got}, "
-                            f"not {want}")
+            failures.append(f"image-missing: of {label}, the builder would build "
+                            f"{got}, not {want}")
     for label, line in (
             ("a line of two fields", f"fam {gi_address}"),
             ("a family the Containerfile is not of",
@@ -7984,7 +8096,7 @@ def self_test(repo_root: Path) -> int:
              + gi_address.replace("sce-gate-fam", "sce-gate-x"))):
         try:
             gate_image.missing([line], gi_registry([(404, b"")]), gi_no_wait)
-            failures.append(f"image-sweep: {label} was read as a line of `images`")
+            failures.append(f"image-missing: {label} was read as a line of `images`")
         except ValueError:
             pass
 
@@ -7992,8 +8104,9 @@ def self_test(repo_root: Path) -> int:
     # `verified` in gate_image.py is the whole check a reader makes before
     # running anything in an image: 0 with the image by its digest when the
     # signature and the provenance are the builder's and of these inputs, 1
-    # when either does not hold, and 3 when the registry holds nothing at the
-    # address or nothing could be asked. Each scenario stands in for the
+    # when either does not hold, 3 when nothing could be asked or the registry
+    # would not show the address, and `ABSENT_STATUS` (4), on which the
+    # runner builds the image itself, only when the registry answered 404. Each scenario stands in for the
     # registry and for cosign, and every cosign call is held to the image by
     # its digest (never the tag, which can move after the check) and to the
     # builder's identity on main.
@@ -8029,6 +8142,8 @@ def self_test(repo_root: Path) -> int:
         for label, answers, run, want in (
                 ("a verified image", [(200, gi_body)], gi_cosign(gi_signed, gi_attests), 0),
                 ("an address the registry holds nothing at", [(404, b"")],
+                 gi_cosign(gi_signed, gi_attests), gate_image.ABSENT_STATUS),
+                ("an address the registry will not show", [(403, b"")],
                  gi_cosign(gi_signed, gi_attests), 3),
                 ("a registry that does not answer", [(503, b"")] * gate_image.TRIES,
                  gi_cosign(gi_signed, gi_attests), 3),
@@ -8120,6 +8235,10 @@ def self_test(repo_root: Path) -> int:
                                 f"at {gi_address}; the builder checks its image by digest")
             except ValueError:
                 pass
+    if gate_image.ABSENT_STATUS in (0, 1, 2, 3):
+        failures.append(f"image-standing: a reader ends {gate_image.ABSENT_STATUS} on a "
+                        f"404, a status it ends with for another answer, so the runner "
+                        f"would build on that answer too")
     if gate_image.READER_STATUS != {gate_image.VERIFIED: 0, gate_image.UNATTESTED: 1,
                                     gate_image.REFUSED: 1, gate_image.UNKNOWN: 3}:
         failures.append(f"image-standing: a reader ends {gate_image.READER_STATUS}; only "
@@ -8136,7 +8255,7 @@ def self_test(repo_root: Path) -> int:
     gi_fixture = "".join(
         f"    - name: {name}\n      run: {body}\n" for name, body in (
             ("Build and push the image by its digest",
-             'build --output "type=image,name=$repository,push-by-digest=true"'),
+             f'builder/{BUILD_RECIPE} --publish "$repository" "source/$CONTAINERFILE"'),
             ("Sign the image", "sign"), ("Attest GitHub's build provenance", "a"),
             ("Attest the provenance a reader checks", "b"),
             ("Name the image by its address", 'create --tag "$ADDRESS" "$IMAGE"')))
@@ -8150,35 +8269,54 @@ def self_test(repo_root: Path) -> int:
                 "    - name: Name the image by its address\n"
                 "      run: x\n    - name: Sign the image\n")),
             ("a build that pushes to the address", gi_fixture.replace(
-                "name=$repository,push-by-digest=true", "name=$ADDRESS,push=true")),
+                '--publish "$repository"', '--publish "$ADDRESS"')),
             ("a tag written by the build", gi_fixture.replace(
                 "run: sign", 'run: sign; create --tag "$ADDRESS" x'))):
         if not builder_order_failures(broken):
             failures.append(f"image-builder: {label} was taken")
 
-    # the-builder-sweeps-on-a-clock. No push starts a workflow for a landing
-    # queue item, so the builder keeps a clock, and each run of it builds the
-    # images of main's head and of the open items the registry holds nothing at
-    # (docs/adr/0215, the amendment of 2026-12-18). A sweep leaves a build that
-    # failed twice for a family and a commit, read from the names of the build
-    # jobs that failed, so the job's name and the sweep's reading of it are one.
+    # the-builder-builds-on-the-push-that-needs-it. A push to main that moves
+    # a build context is the event that makes its image needed by every
+    # judgment after it, and the integrator's push to main starts workflows,
+    # so that push starts the builder (docs/adr/0215, the second amendment of
+    # 2026-12-18). No clock: GitHub delays and drops scheduled runs, and none
+    # fired in the four hours the clock stood. Its push filter holds every
+    # context a gate names, the reader of addresses and the recipe, and it
+    # reads nothing of the landing queue's record. The fixture holds the
+    # reader to a builder on a clock, one a push does not start, a filter
+    # short of a context, and a builder that still reads the queue.
     cases += 1
-    if "schedule" not in events_after_landing(gi_builder_text):
-        failures.append(f"image-sweep: {gate_image.BUILDER_WORKFLOW} starts on no clock, "
-                        f"so a queue item whose change moves a context waits for a run "
-                        f"by hand")
-    for gi_mark in (BUILDER_JOB_NAME, BUILDER_JOB_READ):
-        if gi_mark not in gi_builder_text:
-            failures.append(f"image-sweep: {gate_image.BUILDER_WORKFLOW} does not hold "
-                            f"{gi_mark!r}: the sweep counts the builds that failed by the "
-                            f"build job's name, so the two are one")
-    gi_read = re.match(r"s/\^(.*)\$/", BUILDER_JOB_READ.replace("\\(", "(").replace(
-        "\\)", ")").replace("\\{40\\}", "{40}"))
-    gi_named = BUILDER_JOB_NAME.removeprefix("name: ").replace(
-        "${{ matrix.image.family }}", "host").replace("${{ matrix.image.commit }}", "3" * 40)
-    if gi_read is None or not re.fullmatch(gi_read.group(1), gi_named):
-        failures.append(f"image-sweep: the sweep's reading {BUILDER_JOB_READ!r} does not "
-                        f"read back the build job's name {gi_named!r}")
+    gi_contexts = sorted(trigger_globs.image_context(containerfile)
+                         for _, containerfile in gi_images)
+    gi_builder_name = gate_image.BUILDER_WORKFLOW.rsplit("/", 1)[1]
+    failures.extend(f"image-trigger: {f}" for f in builder_trigger_failures(
+        repo_root, gi_builder_name, gi_contexts))
+    gi_on_push = ("on:\n  push:\n    branches: [main]\n    paths:\n"
+                  "      - 'images/fam/**'\n      - 'tools/git-hooks/gate_image.py'\n"
+                  f"      - '{BUILD_RECIPE}'\n  workflow_dispatch:\n\n"
+                  "permissions: {}\n\njobs:\n  plan:\n    permissions:\n"
+                  "      contents: read\n")
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_root = Path(scratch)
+        (gi_root / ".github" / "workflows").mkdir(parents=True)
+        gi_wf = gi_root / ".github" / "workflows" / gi_builder_name
+        for label, text, refused in (
+                ("a builder a push that moves a context starts", gi_on_push, False),
+                ("a builder on a clock", gi_on_push.replace(
+                    "  workflow_dispatch:\n",
+                    "  schedule:\n    - cron: '7 * * * *'\n  workflow_dispatch:\n"), True),
+                ("a builder a push does not start", gi_on_push.replace(
+                    "  push:\n    branches: [main]\n", "  pull_request:\n"), True),
+                ("a filter short of a context", gi_on_push.replace(
+                    "      - 'images/fam/**'\n", ""), True),
+                ("a builder that reads the queue's record", gi_on_push.replace(
+                    "      contents: read\n", "      contents: read\n      actions: read\n"),
+                 True)):
+            gi_wf.write_text(text, encoding="utf-8")
+            got = builder_trigger_failures(gi_root, gi_builder_name, ["images/fam/**"])
+            if bool(got) != refused:
+                failures.append(f"image-trigger: {label} was "
+                                f"{'taken' if refused else f'refused: {got}'}")
 
     # a-gate-image-fetches-its-packages-through-failures-and-a-cache. An
     # image that runs apt retries a fetch the archive fails with no delay
@@ -8188,8 +8326,8 @@ def self_test(repo_root: Path) -> int:
     # the cache of the archives the build may be given (the secret
     # `apt-cache`); the mounts and the cache write nothing into a layer, so
     # the image's bytes are the same with them and without them. Each image's
-    # copy of `APT_CACHE_HELPER` is one file, and `scripts/gate`, when it
-    # builds, hands the cache bx names as that secret. The fixture holds the
+    # copy of `APT_CACHE_HELPER` is one file, and the recipe every build
+    # takes (`BUILD_RECIPE`) hands the cache bx names as that secret. The fixture holds the
     # reader to each part a Containerfile could lose.
     cases += 1
     gi_helpers = {}
@@ -8208,16 +8346,16 @@ def self_test(repo_root: Path) -> int:
                         f"Containerfiles that run apt are not one file: "
                         f"{sorted(c for c, h in gi_helpers.items() if h is None)} have none, "
                         f"and {len(set(gi_helpers.values()) - {None})} differ")
-    gi_runner = script_code(repo_root / "scripts" / "gate")
-    gi_builds = [line for line in gi_runner.replace("\\\n", " ").splitlines()
+    gi_recipe = script_code(repo_root / BUILD_RECIPE)
+    gi_builds = [line for line in gi_recipe.replace("\\\n", " ").splitlines()
                  if re.search(r"\bdocker\s+(?:buildx\s+)?build\b", line)]
-    if gi_builds and (APT_CACHE_SECRET not in gi_runner
-                      or not all('"${apt_cache[@]}"' in line for line in gi_builds)):
-        failures.append(f"image-apt: scripts/gate builds an image without handing it "
+    if not gi_builds or APT_CACHE_SECRET not in gi_recipe \
+            or not all('"${apt_cache[@]}"' in line for line in gi_builds):
+        failures.append(f"image-apt: {BUILD_RECIPE} builds an image without handing it "
                         f"the cache bx names ({APT_CACHE_SECRET})")
-    if re.search(r"--build-arg\s+\S*(?:APT_CACHE|proxy)", gi_runner, re.IGNORECASE):
-        failures.append("image-apt: scripts/gate hands a cache or a proxy as a build "
-                        "argument, which the image's history keeps")
+    if re.search(r"--build-arg\s+\S*(?:APT_CACHE|proxy)", gi_recipe, re.IGNORECASE):
+        failures.append(f"image-apt: {BUILD_RECIPE} hands a cache or a proxy as a build "
+                        f"argument, which the image's history keeps")
     gi_mounts = " \\\n    ".join(APT_RUN_MOUNTS)
     gi_listed = "--mount=type=bind,source=mirrors-x.list,target=/run/sce-apt/mirrors-x.list"
     gi_apt = (f"FROM ubuntu@sha256:{'0' * 64}\n"
@@ -8436,9 +8574,9 @@ def self_test(repo_root: Path) -> int:
                         f"Containerfiles that fetch are not one file: "
                         f"{sorted(c for c, h in gi_fetchers.items() if h is None)} have none, "
                         f"and {len(set(gi_fetchers.values()) - {None})} differ")
-    if gi_builds and (ARTIFACT_CACHE_SECRET not in gi_runner
-                      or not all('"${artifact_cache[@]}"' in line for line in gi_builds)):
-        failures.append(f"image-fetch: scripts/gate builds an image without handing it "
+    if not gi_builds or ARTIFACT_CACHE_SECRET not in gi_recipe \
+            or not all('"${artifact_cache[@]}"' in line for line in gi_builds):
+        failures.append(f"image-fetch: {BUILD_RECIPE} builds an image without handing it "
                         f"the cache of fetched artifacts bx names ({ARTIFACT_CACHE_SECRET})")
     gi_digest = "b" * 64
     gi_fetch_mounts = " \\\n    ".join(FETCH_RUN_MOUNTS)
@@ -8602,28 +8740,60 @@ def self_test(repo_root: Path) -> int:
             if got != want:
                 failures.append(f"image-fetch-run: {label}: got {got!r}, not {want!r}")
 
-    # the-runner-builds-no-image. A judgment checks and pulls the image its
-    # inputs name and builds none: no line of the runner or of the lanes' image
-    # action builds or pushes an image (.github/workflows/gate-images.yml is
-    # the one path that does). The fixture holds the reader to both commands.
+    # the-runner-builds-only-by-the-recipe-and-pushes-nothing. Every build of
+    # a gate image is the recipe's (`BUILD_RECIPE`): the builder publishes
+    # with it, the weekly rebuild compares with it, and the runner loads with it
+    # where it judges, on a 404 alone and on the BuildKit its machine gives;
+    # no other text builds or pushes an image, and the lanes' image action
+    # builds none. The fixture holds the reader to each way a text could
+    # leave the recipe.
     cases += 1
     if not BUILDS_AN_IMAGE.search("docker build --tag t .") \
             or not BUILDS_AN_IMAGE.search("docker buildx build --push .") \
             or not BUILDS_AN_IMAGE.search("docker push t") \
-            or BUILDS_AN_IMAGE.search('docker pull --quiet "$image"'):
+            or BUILDS_AN_IMAGE.search('docker pull --quiet "$image"') \
+            or BUILDS_AN_IMAGE.search("docker buildx create --name b"):
         failures.append("image-build: the reader of a build or a push does not tell "
-                        "`docker build` and `docker push` from `docker pull`")
-    for runner in ("scripts/gate", ".github/actions/gate-image/action.yml"):
-        path = repo_root / runner
-        if not path.is_file():
-            failures.append(f"image-build: {runner} could not be read")
-            continue
-        for line in script_code(path).splitlines():
-            if BUILDS_AN_IMAGE.search(line):
-                failures.append(
-                    f"image-build: {runner} builds or pushes an image "
-                    f"({line.strip()[:70]!r}); a judgment checks and pulls the image "
-                    f"its inputs name, and {gate_image.BUILDER_WORKFLOW} builds it")
+                        "`docker build` and `docker push` from `docker pull` and "
+                        "`docker buildx create`")
+    gi_texts = {}
+    for gi_path in [*IMAGE_BUILD_CALLERS, *IMAGE_BUILD_READERS, BUILD_RECIPE]:
+        if (repo_root / gi_path).is_file():
+            gi_texts[gi_path] = script_code(repo_root / gi_path)
+    failures.extend(f"image-build: {f}" for f in image_build_failures(gi_texts))
+    if len(gi_texts) == len(IMAGE_BUILD_CALLERS) + len(IMAGE_BUILD_READERS) + 1:
+        gi_runner_path = "scripts/gate"
+        gi_builder_path = gate_image.BUILDER_WORKFLOW
+        for label, path, change in (
+                ("a runner that builds with docker itself", gi_runner_path,
+                 lambda t: t + "\ndocker build --tag t .\n"),
+                ("a runner that pushes", gi_runner_path,
+                 lambda t: t + '\ndocker push "$address"\n'),
+                ("a runner that publishes with the recipe", gi_runner_path,
+                 lambda t: t.replace(f"{BUILD_RECIPE} --load", f"{BUILD_RECIPE} --publish")),
+                ("a runner that chooses its BuildKit", gi_runner_path,
+                 lambda t: t.replace(f"{BUILD_RECIPE} --load",
+                                     f"{BUILD_RECIPE} --buildkit b --load")),
+                ("a runner that builds on another answer than 404", gi_runner_path,
+                 lambda t: t.replace(f"(( status == {gate_image.ABSENT_STATUS} ))",
+                                     "(( status == 3 ))")),
+                ("a builder that builds outside the recipe", gi_builder_path,
+                 lambda t: t + "\n        docker buildx build --push .\n"),
+                ("a rebuild that does not take the recipe",
+                 ".github/workflows/gate-images-reproduce.yml",
+                 lambda t: t.replace(BUILD_RECIPE, "scripts/other.sh")),
+                ("an image action that builds", ".github/actions/gate-image/action.yml",
+                 lambda t: t + f"\n      run: {BUILD_RECIPE} --load a x/Containerfile\n"),
+                ("a recipe of two builds", BUILD_RECIPE,
+                 lambda t: t + "\ndocker buildx build .\n"),
+                ("a recipe that pushes", BUILD_RECIPE,
+                 lambda t: t + "\ndocker buildx imagetools create --push x\n"),
+                ("a recipe that publishes to a tag", BUILD_RECIPE,
+                 lambda t: t.replace("push-by-digest=true,push=true", "push=true"))):
+            gi_changed = dict(gi_texts)
+            gi_changed[path] = change(gi_texts[path])
+            if gi_changed[path] == gi_texts[path] or not image_build_failures(gi_changed):
+                failures.append(f"image-build: {label} was taken")
 
     # only-the-builder-writes-packages. The builder of the gate images is the
     # one workflow whose jobs may write packages, be given an identity token or
@@ -10771,6 +10941,11 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             f"image-key: a gate in the image of images/fam was planned as "
             f"{boxed}; its key does not hold the context and {GATE_IMAGE_INPUTS}")
+    if boxed.get("mem_gb") != float(IMAGE_BUILD_PEAK_GB):
+        failures.append(
+            f"image-key: a gate of 1 GiB in the image of images/fam asks for "
+            f"{boxed.get('mem_gb')} GiB, not the {IMAGE_BUILD_PEAK_GB} a build of its "
+            f"image where it is judged takes")
     keyed_in_image = 0
     for slug, spec in sorted(GATES.items()):
         containerfile = spec.get("container")
@@ -11607,11 +11782,13 @@ def self_test(repo_root: Path) -> int:
                         f"{key}={unit.get(key, [])}, and what it runs requires "
                         f"{wanted}")
             peak = max(GATES[s]["peak_gb"] for s in closure)
+            if any(GATES[s].get("container") for s in closure):
+                peak = max(peak, IMAGE_BUILD_PEAK_GB)
             if unit.get("mem_gb") != float(peak):
                 failures.append(
                     f"plan[{label}]: unit {unit['name']} asks for "
                     f"{unit.get('mem_gb')} GiB, and the largest peak of what "
-                    f"it runs is {peak}")
+                    f"it runs, a build of its image counted, is {peak}")
             cores = max(GATES[s]["parallelism"] for s in closure)
             if unit.get("parallelism") != float(cores):
                 failures.append(

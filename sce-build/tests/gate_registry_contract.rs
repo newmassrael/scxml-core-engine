@@ -1711,15 +1711,25 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
                 "{changed:?}: unit {name} carries HEAD's id exactly when a gate \
                  it runs reads HEAD: {argv:?}"
             );
+            // A gate in an image builds its image where the registry holds
+            // none, so its unit asks for at least what that build takes; the
+            // registry publishes the floor beside the gate rather than this
+            // file spelling it again.
             let peak = closure
                 .iter()
-                .filter_map(|s| mapping[s.as_str()]["peak_gb"].as_f64())
+                .flat_map(|s| {
+                    [
+                        mapping[s.as_str()]["peak_gb"].as_f64(),
+                        mapping[s.as_str()]["image_build_peak_gb"].as_f64(),
+                    ]
+                })
+                .flatten()
                 .fold(0.0_f64, f64::max);
             assert_eq!(
                 unit["mem_gb"].as_f64(),
                 Some(peak),
                 "{changed:?}: unit {name} does not ask for the largest peak of \
-                 what it runs"
+                 what it runs, a build of its image counted"
             );
             let parallelism = closure
                 .iter()

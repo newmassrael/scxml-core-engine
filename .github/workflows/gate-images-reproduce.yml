@@ -10,9 +10,12 @@ name: Gate Images Reproduce
 # same image is the claim that lets anyone check the builder rather than trust
 # it, and this is where the claim is checked: the published image is first
 # checked as a reader checks it, then its context on main (the same files, as
-# the address is their digest) is built again with the BuildKit, the jobs and
+# the address is their digest) is built again with the recipe every build of a
+# gate image takes (scripts/build_gate_image.sh) and the BuildKit, the jobs and
 # the SOURCE_DATE_EPOCH its provenance names, and the linux/amd64 image's
-# digest is compared. An image that does not verify, or that does not
+# digest is compared. It is also what ties an image a judgment built where it
+# ran, before one was published, to the signed one: the same recipe over the
+# same inputs. An image that does not verify, or that does not
 # reproduce, opens an issue; one the registry does not hold is reported and
 # not compared. This workflow judges no change and gates nothing.
 #
@@ -92,7 +95,7 @@ jobs:
       run: scripts/install_cosign.sh
 
     # 0: the image and its parameters; 1: it does not verify; 3: the registry
-    # holds nothing at the address, or could not be asked.
+    # could not be asked; 4: it holds nothing at the address (404).
     - name: Check the published image as a reader checks it
       id: published
       run: |
@@ -106,7 +109,7 @@ jobs:
             cat "$RUNNER_TEMP/verified"
             cat "$RUNNER_TEMP/verified" >>"$GITHUB_OUTPUT"
             ;;
-          3)
+          3 | 4)
             echo "::warning title=gate-images::$ADDRESS could not be read, so nothing was compared: $(cat "$RUNNER_TEMP/why")"
             ;;
           *)
@@ -114,6 +117,13 @@ jobs:
             ;;
         esac
 
+    # With the recipe every build of a gate image takes
+    # (scripts/build_gate_image.sh), the builder's and a judgment's own, on the
+    # BuildKit, the jobs and the epoch the provenance names. That the digest
+    # it gives is the published one is what ties every build of the recipe to
+    # the signed image: a judgment that builds an image no one has published
+    # yet builds these bytes when its machine's BuildKit lays out what the
+    # pinned one does and its commit's time is the epoch.
     - name: Rebuild the image as its provenance says it was built
       id: rebuilt
       if: steps.published.outputs.status == '0'
@@ -122,30 +132,11 @@ jobs:
         BUILD_JOBS: ${{ steps.published.outputs.build_jobs }}
         EPOCH: ${{ steps.published.outputs.source_date_epoch }}
       run: |
-        docker buildx create --name reproduce --driver docker-container \
-          --driver-opt "image=$BUILDKIT" --bootstrap
-        # Tried again as the builder tries its build: from the steps the
-        # job's BuildKit finished, three times in all.
-        for attempt in 1 2 3; do
-          if SOURCE_DATE_EPOCH="$EPOCH" docker buildx build --builder reproduce \
-              --file "$CONTAINERFILE" \
-              --build-arg "BUILD_JOBS=$BUILD_JOBS" \
-              --provenance=false --sbom=false \
-              --output "type=image,name=sce-gate-reproduce,push=false,oci-mediatypes=true,rewrite-timestamp=true" \
-              --metadata-file "$RUNNER_TEMP/metadata.json" \
-              "$(dirname "$CONTAINERFILE")"; then
-            break
-          fi
-          if (( attempt == 3 )); then
-            echo "::error title=gate-images::the rebuild of $CONTAINERFILE failed three times"
-            exit 1
-          fi
-          echo "::warning title=gate-images::try $attempt of the rebuild of $CONTAINERFILE failed; it goes on from the steps it finished"
-          sleep $(( 120 * attempt ))
-        done
-        digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")"
+        built="$(scripts/build_gate_image.sh --rebuild --buildkit "$BUILDKIT" \
+          --epoch "$EPOCH" --jobs "$BUILD_JOBS" "$CONTAINERFILE")"
+        digest="$(sed -n 's/^digest=//p' <<<"$built")"
         if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          echo "::error title=gate-images::the rebuild named no digest ($digest)"
+          echo "::error title=gate-images::the rebuild named no digest ($built)"
           exit 1
         fi
         echo "digest=$digest" >>"$GITHUB_OUTPUT"

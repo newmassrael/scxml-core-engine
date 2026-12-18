@@ -584,10 +584,9 @@ fi
 
 # ── The image a gate runs in: the builder's, checked, by its digest ──
 #
-# An image is named by its inputs and built once, off every judgment, by one
-# builder (docs/adr/0215). Its address is the digest of its build context, the
-# directory its Containerfile is in, in its family's repository
-# (`ghcr.io/newmassrael/sce-gate-<family>:in-<digest>`), and
+# An image is named by its inputs (docs/adr/0215). Its address is the digest
+# of its build context, the directory its Containerfile is in, in its family's
+# repository (`ghcr.io/newmassrael/sce-gate-<family>:in-<digest>`), and
 # .github/workflows/gate-images.yml, run on main, is the one path that writes
 # to an address: it builds the image, signs it without a key and attests its
 # provenance. Before it runs anything in an image this runner asks
@@ -599,17 +598,30 @@ fi
 # judgment's record of what it ran in.
 #
 # An image that does not verify is the tree's own fault, status 1: what its
-# address holds is not the builder's image of its inputs. An address the
-# registry holds nothing at (the builder was not run for these inputs yet),
-# a registry, transparency log or cosign that cannot be asked, and an image
-# that cannot be pulled are 3, could not run: nothing is said of the tree.
+# address holds is not the builder's image of its inputs. A registry,
+# transparency log or cosign that cannot be asked, an address the registry
+# will not show, and an image that cannot be pulled are 3, could not run:
+# nothing is said of the tree.
 #
-# This runner builds no image. Until 2026-12-09 it built one wherever the
-# registry held none of its context, inside the unit that judged the gate: a
-# landing's judgment then spent some 4,000 seconds on one build machine
-# fetching the image's packages from the snapshot archive before the build
-# failed, and the build failed on a second machine as well, so a gate of a few
-# seconds held the judgment for hours and said nothing about the tree.
+# An address the registry answers with 404 holds nothing: no image was
+# published for these inputs yet, as when the change being judged is the one
+# that moves the context. The runner then builds the image here, from this
+# tree's own context, with the recipe the builder publishes with
+# (scripts/build_gate_image.sh), loads it into this machine's docker under the
+# address, and runs the gate in it, saying that it was built here and is not
+# signed (`gate_image_build`). The judgment already runs the candidate's own
+# code, so an image built from the candidate's own context grants it nothing
+# more. A build that fails is the gate's failure, 1, with the build's log
+# above it. Nothing built here is pushed.
+#
+# From 2026-12-09 to 2026-12-18 this runner built no image, and a unit of a
+# gate whose image was not published ended 3 until a person ran the builder:
+# landing queue items waited hours for one (docs/adr/0215, the amendments of
+# 2026-12-18). Before 2026-12-09 it built wherever the registry held nothing
+# readable, with no recipe of the builder's, fetched the image's packages from
+# the snapshot archive with no cache, and pushed from main: a judgment spent
+# some 4,000 seconds on one build machine before the build failed. A build
+# here now reads the fleet's caches (D6) and is started only by a 404.
 GATE_IMAGE="$REPO_ROOT/tools/git-hooks/gate_image.py"
 
 # gate_image_pull <image>: pull it, three tries with a growing pause between
@@ -639,10 +651,92 @@ gate_image_pull() {
     return 1
 }
 
+# gate_image_build <containerfile>: the image of the file's build context, which
+# the registry holds nothing at (404), built here, by its id on stdout.
+#
+# It is built from this tree's own context with the recipe the builder
+# publishes with (scripts/build_gate_image.sh --load): the parameters the
+# builder pins (`gate_image.py build-parameters`), and the time of the
+# tree's commit as SOURCE_DATE_EPOCH, as the builder takes its commit's, on
+# the BuildKit this machine gives (bx routes a run's builds to one of its own,
+# and refuses a builder a run makes). It is loaded into this machine's docker
+# under the address and never pushed, so a later unit on this machine finds it
+# by the address and does not build it again; a pull is always by digest, so
+# an image here under the address is one built here. One build of an address
+# at a time: a unit that waits for another's build takes what it built.
+#
+# The log says where the image came from: built here from the commit's
+# context (or from the working tree's, when it differs from the commit's),
+# not pulled, not signed. The run then takes it by its id, never the tag.
+# Status 1 when the build failed (its log is above), 3 when this machine
+# cannot build (no buildx, no commit to build as).
+gate_image_build() {
+    local containerfile="$1" address context commit epoch parameters jobs from id built
+    local lock_dir lock_fd
+    if ! address="$(cd "$REPO_ROOT" && python3 -I "$GATE_IMAGE" address "$containerfile")"; then
+        printf '\nERROR gate: the address of the image of %s could not be read\n' "$containerfile" >&2
+        return 3
+    fi
+    if ! docker buildx version >/dev/null 2>&1; then
+        printf '\nERROR gate: the registry holds no image at %s, and the docker here has no buildx to build it with\n' \
+            "$address" >&2
+        return 3
+    fi
+    context="$(dirname "$containerfile")"
+    commit="$(git -C "$REPO_ROOT" rev-parse --verify HEAD 2>/dev/null)" || commit=""
+    epoch="$(git -C "$REPO_ROOT" log -1 --format=%ct HEAD 2>/dev/null)" || epoch=""
+    if [[ ! "$commit" =~ ^[0-9a-f]{40}$ || ! "$epoch" =~ ^[0-9]+$ ]]; then
+        printf '\nERROR gate: the registry holds no image at %s, and this tree has no commit whose time to build it at\n' \
+            "$address" >&2
+        return 3
+    fi
+    from="$commit's context"
+    if [[ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- "$context" 2>/dev/null)" ]]; then
+        from="the working tree's context, which differs from $commit's"
+    fi
+    if ! parameters="$(python3 -I "$GATE_IMAGE" build-parameters)"; then
+        printf '\nERROR gate: the parameters the builder pins could not be read\n' >&2
+        return 3
+    fi
+    jobs="$(sed -n 's/^SCE_GATE_BUILD_JOBS=//p' <<<"$parameters")"
+    # The lock is held until the shell that asked for the image ends.
+    lock_dir="${XDG_CACHE_HOME:-$HOME/.cache}/sce-gate-images"
+    mkdir -p "$lock_dir"
+    if command -v flock >/dev/null 2>&1; then
+        exec {lock_fd}>"$lock_dir/$(basename "${address%%:*}")-${address##*:}.lock"
+        flock "$lock_fd"
+    fi
+    if id="$(docker image inspect --format '{{.Id}}' "$address" 2>/dev/null)"; then
+        printf 'gate: the registry holds no image at %s; this machine built %s from a context of that digest before: not pulled, not signed\n' \
+            "$address" "$id" >&2
+        printf '%s\n' "$id"
+        return 0
+    fi
+    printf '\ngate: the registry holds no image at %s (404); it is built here from %s\n' \
+        "$address" "$from" >&2
+    if ! built="$(cd "$REPO_ROOT" && bash scripts/build_gate_image.sh --load "$address" \
+            --epoch "$epoch" --jobs "$jobs" "$containerfile")"; then
+        printf '\nERROR gate: the image at %s did not build here from %s (its log is above); the gate fails with it\n' \
+            "$address" "$from" >&2
+        return 1
+    fi
+    if ! id="$(docker image inspect --format '{{.Id}}' "$address" 2>/dev/null)"; then
+        printf '\nERROR gate: the image at %s was built and the docker here does not hold it\n' \
+            "$address" >&2
+        return 3
+    fi
+    printf 'gate: %s built here from %s, not pulled; not signed (image %s%s)\n' \
+        "$address" "$from" "$id" "${built:+, $built}" >&2
+    printf '%s\n' "$id"
+}
+
 # gate_image <containerfile>: the image the gates of the file's build context
-# run in, by its digest, on stdout, checked and made present here: taken from
-# this machine when it holds that digest, else pulled. Status 1 when the image
-# at the address does not verify, 3 when it could not be checked or pulled.
+# run in, on stdout, checked or built, and present here: the builder's image by
+# its digest, taken from this machine when it holds that digest, else pulled;
+# or, when the registry holds nothing at the address (404), the image built
+# here (`gate_image_build`), by its id. Status 1 when the image at the
+# address does not verify or the build here failed, 3 when it could not be
+# checked, pulled or built here.
 gate_image() {
     local containerfile="$1" answer status=0 image address commit
     answer="$(cd "$REPO_ROOT" && python3 -I "$GATE_IMAGE" verified "$containerfile")" \
@@ -651,6 +745,9 @@ gate_image() {
         printf '\nERROR gate: the image at the address of %s is not one the builder made of its inputs (above)\n' \
             "$containerfile" >&2
         return 1
+    elif (( status == 4 )); then
+        gate_image_build "$containerfile"
+        return
     elif (( status != 0 )); then
         printf '\nERROR gate: the image of %s could not be checked here (above)\n' \
             "$containerfile" >&2
@@ -803,7 +900,8 @@ gate_in_container() {
         return 3
     fi
     # 1 when the image at the context's address is not the builder's image of
-    # it, 3 when this machine cannot check or pull it (`gate_image`).
+    # it or, with none published, did not build here; 3 when this machine
+    # cannot check, pull or build it (`gate_image`).
     tag="$(gate_image "$containerfile")" || return $?
     security="$(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true)"
     if [[ "$security" == *name=rootless* ]]; then

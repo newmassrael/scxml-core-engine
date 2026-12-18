@@ -68,6 +68,6 @@ PY
 
 mutation_case "--mapping stops publishing whether a cost is paced" <<'PY'
 edit("tools/git-hooks/gate_registry.py",
-     'slug: dict(spec, pace_normalised=PACE_NORMALISED.get(slug))',
-     'slug: spec')
+     'slug: dict(spec, pace_normalised=PACE_NORMALISED.get(slug),',
+     'slug: dict(spec,')
 PY
