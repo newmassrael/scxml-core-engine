@@ -441,6 +441,24 @@ fn main() {
         &options,
     );
 
+    // A chain that writes the identities it keeps from fields of their own
+    // (docs/adr/0180, amendment of 2026-12-18), over the catalog's
+    // `codec_zenoh_ext_entry` and `codec_zenoh_value_entry` (Step 2): with
+    // the entries after them as its list, with no list, a twin that holds the
+    // chain as its list, and the value of a query written after no marker.
+    // `forge_chain_kept.rs` holds each to the frames of the twin.
+    generate_stripped_fixtures(
+        &[
+            "codec_chain_kept",
+            "codec_chain_kept_listed",
+            "codec_chain_kept_unlisted",
+            "codec_chain_kept_query",
+        ],
+        &source_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7b''': an arm a build without its feature crosses (docs/adr/0072,
     // amendment of 2026-12-15): the query arm and the catch-all of a request
     // whose put arm every build reads, the query's extensions the catalog's

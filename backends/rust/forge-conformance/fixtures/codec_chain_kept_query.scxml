@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0180, amendment of 2026-12-18, SR30):
+     the extensions of a zenoh Query written from the value it keeps, the
+     ZBuf 0x43 in `value`, with no list (tail="none"). The chain hands each
+     entry `after_shm`, set after the shared memory marker 0x4, which a bind
+     waits for and so no field holds: the value is written first, after no
+     marker, and a value that says it follows one is refused before a byte is
+     written (sce:encode-may-fail).
+
+     Wire oracle:
+       a value of the one byte 0xAA = 0x83 0x43 0x01 0xAA 0x09
+
+     Wire shape:
+       byte 0  : header (kind:5 at bit 0, Z at bit 7, set where an entry is)
+       then    : the value entry of codec_zenoh_value_entry, Z clear
+       last    : trailer (uint8)
+
+     Read by tests/forge_chain_kept.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="codec_chain_kept_query">
+  <sce:import src="../../../../tests/forge/resources/codec_zenoh_value_entry.scxml" kind="codec"
+              as="codec_zenoh_value_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="5"/>
+      <sce:flag name="Z"    bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="exts" type="codec_zenoh_value_entry" sce:byte="1"
+                   max-depth="6" sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   tail="none">
+      <sce:entry-flag-bind input="after_shm" previous-entry-id="0x4"/>
+      <sce:known id="0x4" mandatory="false" keep="shm"/>
+      <sce:known id="0x43" mandatory="false" repeat="refuse" keep="value"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

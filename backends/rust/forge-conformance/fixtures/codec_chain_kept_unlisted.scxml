@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0180, amendment of 2026-12-18, SR30):
+     the chain of codec_chain_kept with no list (tail="none"): its parts hold
+     the three kept fields and nothing else of the chain, so a frame holds at
+     most the entries 0x02, 0x21 and 0x43, in that order.
+
+     Wire shape:
+       byte 0  : header (kind:5 at bit 0, Z at bit 7, set where an entry is)
+       then    : the entries of codec_zenoh_ext_entry, Z set on each but the
+                 last
+       last    : trailer (uint8)
+
+     Read by tests/forge_chain_kept.rs. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_chain_kept_unlisted">
+  <sce:import src="../../../../tests/forge/resources/codec_zenoh_ext_entry.scxml" kind="codec"
+              as="codec_zenoh_ext_entry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="5"/>
+      <sce:flag name="Z"    bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="exts" type="codec_zenoh_ext_entry" sce:byte="1"
+                   max-depth="6" sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   tail="none">
+      <sce:known id="0x02" mandatory="false" keep="marker"/>
+      <sce:known id="0x21" mandatory="false" keep="count"/>
+      <sce:known id="0x43" mandatory="false" keep="value"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
