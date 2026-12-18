@@ -5157,10 +5157,6 @@
           "kind": "references"
         },
         {
-          "file": "tools/codegen/templates/state_machine_inl.jinja2",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/parser.rs",
           "symbol": "parse_global_scripts",
           "kind": "implements"
@@ -8258,6 +8254,12 @@
       "target_kind": "section",
       "target_id": "synth-5-B",
       "reason": "a84f6dbafbd stopped tracking the Go round-trip tree"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-O",
+      "reason": "c9c75ac9156 took the SCE-MAP marker out of this template: the policy methods it renders are written in the class body of state_machine.jinja2, and each method opens with its own marker from entry_exit_actions.jinja2 and process_transition.jinja2, which cite and bind this section"
     }
   ],
   "frames": {},
