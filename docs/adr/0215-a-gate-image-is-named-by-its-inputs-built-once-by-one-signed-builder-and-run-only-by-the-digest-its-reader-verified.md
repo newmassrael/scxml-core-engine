@@ -5,7 +5,9 @@
 - Date: 2026-12-09; D6 (a cache of the package archives, and the watch over every apt fetch) added 2026-12-10; the
   builder's clock, a sweep of main and of the open queue items, added 2026-12-18 (its amendment below), and
   superseded the same day by the second amendment: the builder runs on the push to main that moves a build context,
-  and a judgment whose registry holds nothing at its image's address builds the image where it runs.
+  and a judgment whose registry holds nothing at its image's address builds the image where it runs. The third
+  amendment, the same day: an image's bytes are a function of its context alone (its epoch is the context's, and a
+  build leaves none of its machine in a layer).
 - Amends ADR 0145 (it gains the line "Amended by: ADR 0215"): D2, how an image is addressed, built and pulled. D1, D3
   and D4 stand.
 - Related: ADR 0160 (a landing is judged by every gate that can turn main red; a unit that could not run is
@@ -46,7 +48,8 @@ by a push to main that moves a build context, for the images of the pushed commi
 - It refuses a run from another ref, and a commit that neither `main` nor a landing queue item
   (`refs/bx-land/main/items/*`) reaches, so an image is the image of a tree pushed for a verdict.
 - It builds with `docker buildx`, provenance in mode `max` and an SBOM, BuildKit and the SBOM generator pinned by
-  digest, `SOURCE_DATE_EPOCH` the commit's time and `rewrite-timestamp` for the layers' files, and pushes the
+  digest, `SOURCE_DATE_EPOCH` the one its context declares (the third amendment of 2026-12-18) and
+  `rewrite-timestamp` for the layers' files, and pushes the
   image by its digest alone. The build is `scripts/build_gate_image.sh --publish`, the one recipe every build of a
   gate image takes (the second amendment of 2026-12-18).
 - It signs the image's digest without a key (Sigstore; the certificate names the workflow on `main` and the
@@ -59,7 +62,7 @@ by a push to main that moves a build context, for the images of the pushed commi
   verifies is not built, pushed, signed or attested again: a tag is written once. An image this builder signed and
   attested no provenance of, as a run that stopped between the two leaves one, is attested at the digest it has
   and not built again: its signature is what ties those bytes to this builder, and a rebuild need not give them.
-  Its provenance names the run's commit and that commit's time, so the image's own time must be that time. An image
+  Its own time must be the epoch its context declares (the third amendment of 2026-12-18). An image
   this builder did not sign, or attested as built from other inputs, stops the run: the builder signs only what
   it built and writes over no address (`a-builder-finishes-only-what-it-signed`).
 - Nothing of the commit's runs in the job that holds those permissions: its files are read as data, and its
@@ -95,8 +98,9 @@ by every gate in an image and no other), and a hosted job runs the script (`.git
 
 **D4. A rebuild of the same inputs gives the same bytes, and that is checked.** ADR 0145 D3 pins what a build reads
 from the network: base images by digest, packages from a dated snapshot, downloads by checksum. D2 pins the build
-itself. `.github/workflows/gate-images-reproduce.yml` rebuilds every image of `main` once a week with the BuildKit,
-the jobs and the `SOURCE_DATE_EPOCH` its provenance names, and compares the linux/amd64 image's digest with the
+itself. `.github/workflows/gate-images-reproduce.yml` rebuilds every image of `main` once a week with the BuildKit
+and the jobs its provenance names and the `SOURCE_DATE_EPOCH` its context declares (the third amendment of
+2026-12-18), and compares the linux/amd64 image's digest with the
 published one; an image that does not reproduce, or does not verify, opens an issue. It judges no change and gates
 nothing.
 
@@ -475,6 +479,68 @@ a gate in an image (`GATE_IMAGE_INPUTS`).
 - Every lane that runs a gate in an image builds the image on that push, beside the builder: the hosted minutes of
   one push are spent several times over, once.
 
+## Amendment, 2026-12-18 (third): an image's bytes are a function of its context alone
+
+Issues #2, #3 and #4 of the repository, opened by `gate-images-reproduce.yml` on 2026-12-16: the interface-standard,
+swift and host images do not reproduce. Owner's standing decision: fix each cause where it arises.
+
+**What happened.** A rebuild of the host context on a build machine, with the `SOURCE_DATE_EPOCH` the published
+image's provenance named (1797557674), gave another image: of 21 layers, 15 were the same by `diff_id` and 6 were
+not. A comparison of those six, file by file, found three causes:
+
+1. `rewrite-timestamp` lowers a time later than `SOURCE_DATE_EPOCH` to it and leaves an earlier one as it is. The
+   rebuild took the step that writes the package sources from its BuildKit's cache, from a build a week older than
+   the epoch, so 286 of the 449 files of that layer kept that build's times.
+2. The epoch was the time of a commit: the builder's commit's, and in a judgment the time of the tree's HEAD. An
+   address names the context, so two commits that hold one context named one address and built it at two times.
+3. Programs and the packages' scripts left in the layers what records the machine and the moment of the build: the
+   machine id (`/etc/machine-id`, `/var/lib/dbus/machine-id`), fontconfig's caches and ldconfig's `aux-cache` in
+   the packages' step; Go's telemetry under root's home in Go's; Node's compile cache under `/tmp`, named by a hash
+   of the machine, in TypeScript's, whose `tsc` turns it on; Swift's `TemporaryDirectory.*` under `/tmp` in
+   Swift's; and in the Python step 1,099 `.pyc` files, each stamped with the time pip wrote its source.
+
+**D1 of this amendment: the epoch is the context's.** Each Containerfile declares `ARG SOURCE_DATE_EPOCH=<seconds>`
+before its first stage: the time of the dated snapshot its packages are read at (2026-11-26 for host and swift,
+2026-12-09 for interface-standard). The recipe reads it (`gate_image.py epoch`) and hands it to the build; no caller
+gives one, and nothing reads a commit's time for a build. The recipe's `--epoch` is removed, and
+`source_date_epoch` with it from the provenance the builder attests and from what `verified` reads of one: the
+context's digest, which the address carries, names the epoch. The builder's check of an image it signed and did not
+attest compares the image's time with the context's epoch. This supersedes what the second amendment says of the
+epoch: a judgment's build at the time of its tree's HEAD, a tree with no commit ending 3, and the weekly rebuild's
+epoch taken from the provenance.
+
+**D2: the epoch is in the key of every step.** Every stage declares it again, bare, before it runs anything. A step a
+builder's cache holds from a build of another epoch is then built again, and a step it holds from a build of this
+one ran after this time, since the snapshot's date is past when it is written; so `rewrite-timestamp` lowers every
+time such a step wrote to the epoch, whichever build ran it. The declaration puts the epoch in every instruction's
+environment too, where Python compiles what pip installs by the hash of each source (`checked-hash`), not its time.
+
+**D3: a build leaves none of its machine in a layer.** Every instruction of the stages an image is made of (the last
+and each it is built on) runs with a tmpfs over `/tmp` and over root's home, so nothing a program keeps there for
+its next run reaches a layer. A build that needs room for a tree of its own builds in a stage of its own, whose
+result the image copies: GenMC moves into one, as the mesh SDKs and the Zenoh router were built. Every instruction
+that installs packages runs `sce_apt_settle` (`apt_through_cache.sh`) after its last install: it gives a machine id
+an install wrote one fixed value, and removes ldconfig's `aux-cache` and fontconfig's caches, which held the
+build's inodes and times.
+
+The registry's self-test holds D1 and D2 (`a-gate-image-takes-its-time-from-its-context`: the declarations, the
+snapshot's date, the recipe's reading, and no caller handing a time) and D3
+(`a-gate-image-keeps-no-state-of-its-build`: the tmpfs of every instruction of the image's stages, the settling
+after every install, and the settling run over a root of its own).
+
+**What it changes.** Every context changes, so every image has a new address. Since the second amendment the push
+to main that lands this publishes them, and a judgment before that builds them where it runs; nothing is dispatched
+by hand. No tree on main names the images at the old addresses, so the weekly rebuild compares the new ones, and
+#2 to #4 are judged by its next run.
+
+**Limits.**
+
+- One machine id is every gate image's. Docker gives a container no id, so every container of an image shared the
+  build's already; the empty file machine-id(5) asks of an image would end a program in libdbus, which aborts on
+  an empty id.
+- A BuildKit of another version may still lay the same inputs out in other bytes; that remains what the weekly
+  rebuild checks (D4 of the second amendment), and a cause other than these three is found the same way.
+
 ## Alternatives
 
 - **A lock file in the tree naming the published image by its digest, written by a publishing script.** It keeps a
@@ -494,6 +560,14 @@ a gate in an image (`GATE_IMAGE_INPUTS`).
   signature, and it would make an image anyone with write access to the package pushed there the builder's. With
   the address written last, an address the builder made always carries its signature; one that does not is
   deleted by the owner and built again.
+- **An epoch taken from the last commit that changed the context** (`git log -1 --format=%ct -- <context>`, the third
+  amendment of 2026-12-18). It is a function of the history, not of the bytes the address names: a context edited
+  and edited back, or rebased, gets another time under the same address, and a shallow checkout cannot read it. A
+  time the context declares is in the bytes the address is the digest of.
+- **Setting every file of a layer to the epoch, rather than lowering later times to it.** BuildKit's
+  `rewrite-timestamp` only lowers, and a step that set every file's time itself would write every file it touched
+  into its layer; declaring the epoch in every stage puts it in the key of every step, so a cached step's times are
+  ones it lowers.
 - **Verifying GitHub's attestation alone (`gh attestation verify`).** It names the workflow's own commit, not the
   commit and build context the image was built from, and needs GitHub's API at every judgment; the cosign provenance
   names the inputs and is verified from the registry and Sigstore alone.
