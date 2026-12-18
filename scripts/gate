@@ -656,8 +656,8 @@ gate_image_pull() {
 #
 # It is built from this tree's own context with the recipe the builder
 # publishes with (scripts/build_gate_image.sh --load): the parameters the
-# builder pins (`gate_image.py build-parameters`), and the time of the
-# tree's commit as SOURCE_DATE_EPOCH, as the builder takes its commit's, on
+# builder pins (`gate_image.py build-parameters`), and the SOURCE_DATE_EPOCH
+# the context declares, which the recipe reads as the builder's does, on
 # the BuildKit this machine gives (bx routes a run's builds to one of its own,
 # and refuses a builder a run makes). It is loaded into this machine's docker
 # under the address and never pushed, so a later unit on this machine finds it
@@ -669,9 +669,9 @@ gate_image_pull() {
 # context (or from the working tree's, when it differs from the commit's),
 # not pulled, not signed. The run then takes it by its id, never the tag.
 # Status 1 when the build failed (its log is above), 3 when this machine
-# cannot build (no buildx, no commit to build as).
+# cannot build (no buildx).
 gate_image_build() {
-    local containerfile="$1" address context commit epoch parameters jobs from id built
+    local containerfile="$1" address context commit parameters jobs from id built
     local lock_dir lock_fd
     if ! address="$(cd "$REPO_ROOT" && python3 -I "$GATE_IMAGE" address "$containerfile")"; then
         printf '\nERROR gate: the address of the image of %s could not be read\n' "$containerfile" >&2
@@ -684,15 +684,12 @@ gate_image_build() {
     fi
     context="$(dirname "$containerfile")"
     commit="$(git -C "$REPO_ROOT" rev-parse --verify HEAD 2>/dev/null)" || commit=""
-    epoch="$(git -C "$REPO_ROOT" log -1 --format=%ct HEAD 2>/dev/null)" || epoch=""
-    if [[ ! "$commit" =~ ^[0-9a-f]{40}$ || ! "$epoch" =~ ^[0-9]+$ ]]; then
-        printf '\nERROR gate: the registry holds no image at %s, and this tree has no commit whose time to build it at\n' \
-            "$address" >&2
-        return 3
-    fi
-    from="$commit's context"
-    if [[ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- "$context" 2>/dev/null)" ]]; then
+    if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+        from="the working tree's context, which no commit holds"
+    elif [[ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- "$context" 2>/dev/null)" ]]; then
         from="the working tree's context, which differs from $commit's"
+    else
+        from="$commit's context"
     fi
     if ! parameters="$(python3 -I "$GATE_IMAGE" build-parameters)"; then
         printf '\nERROR gate: the parameters the builder pins could not be read\n' >&2
@@ -715,7 +712,7 @@ gate_image_build() {
     printf '\ngate: the registry holds no image at %s (404); it is built here from %s\n' \
         "$address" "$from" >&2
     if ! built="$(cd "$REPO_ROOT" && bash scripts/build_gate_image.sh --load "$address" \
-            --epoch "$epoch" --jobs "$jobs" "$containerfile")"; then
+            --jobs "$jobs" "$containerfile")"; then
         printf '\nERROR gate: the image at %s did not build here from %s (its log is above); the gate fails with it\n' \
             "$address" "$from" >&2
         return 1

@@ -34,8 +34,9 @@
 # pushed commit that the registry holds nothing at (`missing`); a run by hand
 # builds the images of one commit it is given. It builds the context with
 # scripts/build_gate_image.sh, the one recipe of every build of an image, on a
-# pinned BuildKit (`BUILDKIT_IMAGE`), the commit's time as
-# SOURCE_DATE_EPOCH and the layers' times rewritten to it, pushes the image by
+# pinned BuildKit (`BUILDKIT_IMAGE`), the epoch its context declares as
+# SOURCE_DATE_EPOCH (`epoch`, below) and the layers' times rewritten to it,
+# pushes the image by
 # its digest alone, signs it without a key (Sigstore, the workflow's GitHub
 # identity), attests its provenance, a SLSA v1 statement (`predicate`) whose
 # dependencies name the commit and the context by its digest, and only then
@@ -49,6 +50,18 @@
 # builder and a rebuild need not give them; an image this builder did not
 # sign, or attested as built from other inputs, stops the builder, which
 # neither signs what it did not build nor writes over an address.
+#
+# ── Every time in an image is its context's ────────────────────────
+#
+# A Containerfile declares, before its first `FROM`, the one
+# `ARG SOURCE_DATE_EPOCH=<seconds>` every build of its context takes as
+# SOURCE_DATE_EPOCH (`source_date_epoch`): the time the image's `created`
+# and its history name, and the time `rewrite-timestamp` lowers every later
+# time of a layer's files to. It is the time of the dated snapshot the
+# context reads its packages from, and every stage declares it again, so it is
+# in the key of every instruction the builder's cache holds. A commit's time is
+# not an input: two commits of one context are one address, and must be one
+# image (docs/adr/0215, the third amendment of 2026-12-18).
 #
 # ── A reader checks before it runs ─────────────────────────────────
 #
@@ -88,8 +101,10 @@
 #                                           <address>
 #   gate_image.py build-parameters          the builder's pins, as lines of
 #                                           NAME=value
-#   gate_image.py predicate <containerfile> <address> <commit> <epoch>
-#                           <builder-id> <invocation>
+#   gate_image.py epoch <containerfile>     the SOURCE_DATE_EPOCH the file
+#                                           declares
+#   gate_image.py predicate <containerfile> <address> <commit> <builder-id>
+#                           <invocation>
 #                                           the provenance predicate the
 #                                           builder attests, as JSON
 #   gate_image.py verified <containerfile>  the check above; on 0, lines of
@@ -170,6 +185,10 @@ BUILD_JOBS = 4
 SBOM_GENERATOR = ("docker/buildkit-syft-scanner:1.13.0@sha256:"
                   "a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430")
 PLATFORM = ("linux", "amd64")
+
+# The declaration of a Containerfile's SOURCE_DATE_EPOCH (`source_date_epoch`).
+EPOCH_ARG = re.compile(r"^ARG\s+SOURCE_DATE_EPOCH=([0-9]+)$")
+STAGE_START = re.compile(r"^FROM\s", re.IGNORECASE)
 
 # The media types a registry may answer a manifest request with.
 MANIFEST_TYPES = (
@@ -313,24 +332,41 @@ def images(table) -> list[tuple[str, str]]:
     return sorted(by_family.items())
 
 
+def source_date_epoch(text: str) -> str:
+    """The SOURCE_DATE_EPOCH the Containerfile `text` declares: the value of
+    its one `ARG SOURCE_DATE_EPOCH=<seconds>` before its first `FROM`.
+    `ValueError` when it declares none there, or more than one."""
+    found = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if STAGE_START.match(stripped):
+            break
+        declared = EPOCH_ARG.match(stripped)
+        if declared:
+            found.append(declared.group(1))
+    if len(found) != 1:
+        raise ValueError(f"the Containerfile declares {len(found)} ARG SOURCE_DATE_EPOCH="
+                         f"<seconds> before its first FROM, not one")
+    return found[0]
+
+
 def build_parameters() -> list[str]:
     """The builder's pins, as the lines of NAME=value a workflow takes."""
     return [f"SCE_GATE_BUILDKIT={BUILDKIT_IMAGE}", f"SCE_GATE_BUILD_JOBS={BUILD_JOBS}",
             f"SCE_GATE_SBOM_GENERATOR={SBOM_GENERATOR}"]
 
 
-def predicate(containerfile: str, image_address: str, commit: str, epoch: str,
+def predicate(containerfile: str, image_address: str, commit: str,
               builder_id: str, invocation: str) -> dict:
     """The SLSA v1 provenance predicate of the image of `containerfile` at
-    `image_address`, built from `commit` with SOURCE_DATE_EPOCH `epoch`.
-    `ValueError` for an address, a commit or an epoch of another shape."""
+    `image_address`, built from the context of `commit`. The context's
+    digest, which the address carries, names its SOURCE_DATE_EPOCH too.
+    `ValueError` for an address or a commit of another shape."""
     digest = input_digest(containerfile, image_address)
     if digest is None:
         raise ValueError(f"{image_address} is no address of the image of {containerfile}")
     if not COMMIT.match(commit):
         raise ValueError(f"{commit!r} is no commit by its full id")
-    if not epoch.isdigit():
-        raise ValueError(f"{epoch!r} is no time in seconds")
     return {
         "buildDefinition": {
             "buildType": BUILD_TYPE,
@@ -342,7 +378,6 @@ def predicate(containerfile: str, image_address: str, commit: str, epoch: str,
                 "buildkit": BUILDKIT_IMAGE,
                 "build_jobs": str(BUILD_JOBS),
                 "sbom_generator": SBOM_GENERATOR,
-                "source_date_epoch": epoch,
                 "platform": "/".join(PLATFORM),
             },
             "resolvedDependencies": [
@@ -419,12 +454,10 @@ def provenance(text: str, containerfile: str, image_address: str,
         internal = definition.get("internalParameters") or {}
         parameters = {
             "commit": commits[0] if len(commits) == 1 else "",
-            "source_date_epoch": str(internal.get("source_date_epoch", "")),
             "build_jobs": str(internal.get("build_jobs", "")),
             "buildkit": str(internal.get("buildkit", "")),
         }
-        if not parameters["commit"] or not parameters["source_date_epoch"].isdigit() \
-                or not parameters["build_jobs"].isdigit() \
+        if not parameters["commit"] or not parameters["build_jobs"].isdigit() \
                 or not BUILDKIT_PINNED.match(parameters["buildkit"]):
             why = (f"the provenance of {image_digest} does not say what it was built "
                    f"from and with: {parameters}")
@@ -680,12 +713,13 @@ def _standing(root: Path, containerfile: str, image_address: str, image: str) ->
 
 def main(argv: list[str]) -> int:
     """The questions in the header."""
-    shapes = {"address": 1, "images": 0, "build-parameters": 0, "predicate": 6,
+    shapes = {"address": 1, "images": 0, "build-parameters": 0, "epoch": 1, "predicate": 5,
               "verified": 1, "standing": 3, "platform-manifest": 1, "cosign": 0,
               "missing": 0}
     if not argv or argv[0] not in shapes or len(argv) - 1 != shapes[argv[0]]:
         print("usage: gate_image.py address <containerfile> | images | build-parameters"
-              " | predicate <containerfile> <address> <commit> <epoch> <builder-id>"
+              " | epoch <containerfile>"
+              " | predicate <containerfile> <address> <commit> <builder-id>"
               " <invocation> | verified <containerfile>"
               " | standing <containerfile> <address> <repository>@sha256:<digest>"
               " | platform-manifest <repository>@sha256:<digest> | cosign | missing",
@@ -693,7 +727,7 @@ def main(argv: list[str]) -> int:
         return 2
     question, args = argv[0], argv[1:]
     root = Path.cwd()
-    if question in ("address", "verified", "predicate") \
+    if question in ("address", "epoch", "verified", "predicate") \
             and not (root / args[0]).is_file():
         print(f"gate_image: there is no {args[0]} under {root}", file=sys.stderr)
         return 2
@@ -705,6 +739,8 @@ def main(argv: list[str]) -> int:
                 print(f"{name} {containerfile} {address(root, containerfile)}")
         elif question == "build-parameters":
             print("\n".join(build_parameters()))
+        elif question == "epoch":
+            print(source_date_epoch((root / args[0]).read_text(encoding="utf-8")))
         elif question == "predicate":
             print(json.dumps(predicate(*args), indent=2, sort_keys=True))
         elif question == "platform-manifest":

@@ -27,6 +27,25 @@
 # from is named by the SHA-256 of its bytes and read with no network, as "What
 # the image fetches beside the packages" says.
 #
+# ## Every time in the image
+#
+# Every build of this context takes the SOURCE_DATE_EPOCH declared below,
+# before the first stage: the time of the snapshot the packages are read at
+# (mirrors-ubuntu.list), and not the time of a commit, since the image is
+# addressed by this directory and two commits that hold it are one image
+# (docs/adr/0215, the third amendment of 2026-12-18). The recipe
+# (scripts/build_gate_image.sh) reads it here and hands it to the build, which
+# writes it as the image's time and, with `rewrite-timestamp`, lowers every
+# later time of a layer's files to it. That only lowers, so every stage
+# declares it again before it runs anything: it is then in the key of every
+# step a builder's cache holds, a step cached under another epoch is built
+# again, and one cached under this one ran after this time, so every time it
+# wrote is lowered to it whichever build ran it. It is in the environment of
+# every instruction as well, where Python compiles what pip installs by the
+# hash of each source rather than by its time (py_compile's checked-hash). The
+# registry's self-test holds the declarations and the date
+# (`a-gate-image-takes-its-time-from-its-context`).
+#
 # The snapshot service is served over HTTPS only, and the base image carries no
 # certificate authority to check it with. The first step fetches the package
 # index and `ca-certificates` without checking the server's certificate, which
@@ -237,7 +256,12 @@ ARG EMSDK_RELEASES_SHA256=cda6801012ff3319a539111826ed02a9abd7eff135c2ef261c8941
 ARG EMSDK_NODE_RELEASE=24.19.0
 ARG EMSDK_NODE_SHA256=14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647
 
+# Every time in the image ("Every time in the image" above): 2026-11-26 00:00
+# UTC, the date of the snapshot mirrors-ubuntu.list reads.
+ARG SOURCE_DATE_EPOCH=1795651200
+
 FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS base
+ARG SOURCE_DATE_EPOCH
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
@@ -365,6 +389,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # image copies nothing of this stage: the stages that install read it from
 # /fetched with no network.
 FROM base AS fetched
+ARG SOURCE_DATE_EPOCH
 
 ARG GO_RELEASE
 ARG GO_SHA256
@@ -562,6 +587,7 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
 # installed from that release's archives; the image below copies the prefix
 # and nothing of this stage's toolchain.
 FROM base AS mesh-transports
+ARG SOURCE_DATE_EPOCH
 
 ARG ZENOH_C_RUST
 ENV CARGO_HOME=/tmp/sce-rust/cargo \
@@ -640,6 +666,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # carries records, which `--locked` holds the build to. The image copies the
 # program and nothing of this stage's toolchain.
 FROM base AS zenoh-router
+ARG SOURCE_DATE_EPOCH
 
 ARG ZENOHD_RUST
 ARG ZENOHD_RELEASE
@@ -676,6 +703,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 
 # ── The image the gates run in ──────────────────────────────────────
 FROM base
+ARG SOURCE_DATE_EPOCH
 
 ARG GO_RELEASE
 ARG NODE_RELEASE

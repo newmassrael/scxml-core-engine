@@ -27,7 +27,10 @@
 # used as that file says ("A package archive that fails to answer", "A cache of
 # the package archives"); the toolchain is fetched by its digest alone, through the cache
 # of fetched artifacts the build may be given, and installed with no network,
-# as that file says ("What the image fetches beside the packages"). Rust,
+# as that file says ("What the image fetches beside the packages"). Every
+# time in the image is the SOURCE_DATE_EPOCH declared below, the date of the
+# snapshot mirrors-ubuntu.list reads, declared again in every stage, as that
+# file says ("Every time in the image"). Rust,
 # sccache and the rev-pinned Mnemosyne build are handed in by the runner, as
 # they are to every image.
 #
@@ -39,7 +42,12 @@
 ARG SWIFT_RELEASE=6.4.0
 ARG SWIFT_SHA256=69f7b2b4dbce6090b6c92194b71149a057e16269093b5a9dded38afc4a05094e
 
+# Every time in the image: 2026-11-26 00:00 UTC, the date of the snapshot
+# mirrors-ubuntu.list reads.
+ARG SOURCE_DATE_EPOCH=1795651200
+
 FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS base
+ARG SOURCE_DATE_EPOCH
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
@@ -109,6 +117,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # The toolchain's archive, fetched by its digest and nothing else
 # (fetch_by_digest.sh); the image copies nothing of this stage.
 FROM base AS fetched
+ARG SOURCE_DATE_EPOCH
 
 ARG SWIFT_RELEASE
 ARG SWIFT_SHA256
@@ -121,6 +130,7 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
         /fetched/swift.tar.gz
 
 FROM base
+ARG SOURCE_DATE_EPOCH
 
 # The Swift toolchain: swift.org's tarball of the release bx.toml pins for
 # Ubuntu 24.04, fetched only as the bytes of the SHA-256 bx.toml carries, and

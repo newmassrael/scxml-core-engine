@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import calendar
 import contextlib
 import importlib.util
 import io
@@ -1174,7 +1175,10 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # (`a-gate-image-is-pinned`), and every other input named by the SHA-256 of
 # its bytes, fetched by that digest in instructions that do nothing else, and
 # read by the others with no network
-# (`a-gate-image-fetches-only-what-it-names-by-digest`, docs/adr/0215 D6). A
+# (`a-gate-image-fetches-only-what-it-names-by-digest`, docs/adr/0215 D6),
+# and every time in it is the epoch its Containerfile declares, the date of
+# its snapshot, never a commit's
+# (`a-gate-image-takes-its-time-from-its-context`). A
 # release a script or bx.toml pins already is written in the Containerfile
 # again, since nothing outside the context reaches the build, and
 # `an-image-installs-the-releases-the-tree-pins` holds every such copy to its
@@ -1562,6 +1566,112 @@ def image_pin_failures(path: str, text: str,
         failures.append(f"{path}: the first instruction that runs apt does not run "
                         f"{IMAGE_BASE_SOURCES_REMOVED!r} before it fetches, so apt "
                         f"reads the base image's own sources beside the snapshot")
+    return failures
+
+
+# What `a-gate-image-takes-its-time-from-its-context` reads (docs/adr/0215,
+# the third amendment of 2026-12-18). Every time in an image is the
+# SOURCE_DATE_EPOCH its Containerfile declares before its first stage
+# (`gate_image.source_date_epoch`), the date of the dated snapshot its lists
+# of mirrors read, and never a commit's: an image is addressed by its
+# context, so two commits that hold one context must build one image. Every
+# stage declares it again, bare, before it runs anything, which puts it in
+# the key of every step a builder's cache holds: `rewrite-timestamp` only
+# lowers a time to the epoch, so a step cached from a build of another epoch,
+# or from one that ran before it, would keep the times that build wrote.
+IMAGE_EPOCH_IN_STAGE = "ARG SOURCE_DATE_EPOCH"
+IMAGE_EPOCH_OF_ITS_OWN = re.compile(r"^ARG\s+SOURCE_DATE_EPOCH\s*=")
+IMAGE_MIRROR_LIST_NAME = re.compile(r"^mirrors-[a-z0-9-]+\.list$")
+IMAGE_SNAPSHOT_DATE = re.compile(r"/(\d{8}T\d{6}Z)/$")
+# How the recipe (`BUILD_RECIPE`) takes the epoch: it asks the reader of
+# addresses for the one the context declares and hands that one to the build.
+IMAGE_EPOCH_READ = re.compile(r'gate_image\.py"?\s+epoch\s+"\$containerfile"')
+IMAGE_EPOCH_HANDED = 'SOURCE_DATE_EPOCH="$epoch" docker buildx build'
+# What hands a build another time than its context's: the recipe's option of
+# an epoch, which it no longer takes, and the time of a commit read from git.
+IMAGE_OTHER_EPOCH = re.compile(r"(?<![\w-])--epoch\b|%[ac]t\b")
+
+
+def image_epoch_failures(path: str, text: str,
+                         context: dict[str, str] | None = None) -> list[str]:
+    """What `a-gate-image-takes-its-time-from-its-context` refuses in the
+    Containerfile `text` at `path`, whose build context holds the files
+    `context` (name to text): no one SOURCE_DATE_EPOCH declared before the
+    first stage, a stage that runs an instruction before it declares the
+    epoch again, a stage that declares a value of its own, and an epoch that
+    is not the time of the newest dated snapshot the context's lists of
+    mirrors read."""
+    failures: list[str] = []
+    try:
+        epoch: str | None = gate_image.source_date_epoch(text)
+    except ValueError as error:
+        failures.append(f"{path}: {error}")
+        epoch = None
+    stage = None
+    declared = False
+    for instruction in containerfile_instructions(text):
+        word = instruction.split(None, 1)[0].upper()
+        if word == "FROM":
+            stage, declared = instruction, False
+        elif stage is None:
+            continue
+        elif IMAGE_EPOCH_OF_ITS_OWN.match(instruction):
+            failures.append(f"{path}: the stage {stage!r} declares an epoch of its own "
+                            f"({instruction[:60]!r}); it declares the image's, bare "
+                            f"({IMAGE_EPOCH_IN_STAGE})")
+            declared = True
+        elif instruction == IMAGE_EPOCH_IN_STAGE:
+            declared = True
+        elif word == "RUN" and not declared:
+            failures.append(f"{path}: the stage {stage!r} runs {instruction[:50]!r} before "
+                            f"it declares {IMAGE_EPOCH_IN_STAGE}, so a step a builder's "
+                            f"cache holds from a build of another epoch is taken as it is")
+            declared = True
+    dates = []
+    for name, body in sorted((context or {}).items()):
+        if not IMAGE_MIRROR_LIST_NAME.match(name):
+            continue
+        for line in body.splitlines():
+            uri = line.partition("\t")[0]
+            if line.startswith("#") or not IMAGE_SNAPSHOT_ARCHIVE.match(uri):
+                continue
+            found = IMAGE_SNAPSHOT_DATE.search(uri)
+            if found:
+                dates.append(found.group(1))
+    if epoch is not None and dates:
+        newest = max(dates)
+        stamp = calendar.timegm((int(newest[0:4]), int(newest[4:6]), int(newest[6:8]),
+                                 int(newest[9:11]), int(newest[11:13]),
+                                 int(newest[13:15]), 0, 0, 0))
+        if epoch != str(stamp):
+            failures.append(f"{path} declares SOURCE_DATE_EPOCH={epoch}, and the newest "
+                            f"snapshot its context reads is of {newest} ({stamp}): an "
+                            f"image's time is the date its packages were taken at")
+    return failures
+
+
+def image_epoch_recipe_failures(texts: dict[str, str]) -> list[str]:
+    """What `a-gate-image-takes-its-time-from-its-context` refuses in `texts`
+    (a repository path to its text, comments removed): a recipe that does not
+    read the epoch its context declares (`gate_image.py epoch`) or does not
+    hand that one to the build, and a recipe or a caller of it that hands a
+    build another time or reads a commit's; of scripts/gate, the body of
+    `gate_image_build` is read."""
+    failures: list[str] = []
+    recipe = texts.get(BUILD_RECIPE, "")
+    if not IMAGE_EPOCH_READ.search(recipe) or IMAGE_EPOCH_HANDED not in recipe:
+        failures.append(f"{BUILD_RECIPE} does not build with the epoch its context "
+                        f"declares (gate_image.py epoch \"$containerfile\", handed to the "
+                        f"build as {IMAGE_EPOCH_HANDED!r})")
+    for path, text in sorted(texts.items()):
+        if path == "scripts/gate":
+            body = re.search(r"^gate_image_build\(\) \{\n(.*?)^\}", text, re.M | re.S)
+            text = body.group(1) if body else ""
+        found = IMAGE_OTHER_EPOCH.search(text)
+        if found:
+            failures.append(f"{path} names another time than the context's for a build "
+                            f"({found.group(0)!r}); the recipe reads the epoch the "
+                            f"Containerfile declares, and nothing hands it one")
     return failures
 
 
@@ -7821,6 +7931,92 @@ def self_test(repo_root: Path) -> int:
         failures.append(f"image-pinned: IMAGES_NOT_YET_PINNED names {containerfile}, "
                         f"which no gate runs in")
 
+    # a-gate-image-takes-its-time-from-its-context. Every time in an image is
+    # the SOURCE_DATE_EPOCH its Containerfile declares before its first stage,
+    # the date of the snapshot its packages are read at, and not a commit's: an
+    # image is addressed by its context, so two commits that hold one context
+    # build one image (docs/adr/0215, the third amendment of 2026-12-18; issues
+    # 2, 3 and 4, opened by the weekly rebuild, found the host image's layers
+    # differing by the times a cached step kept). Every stage declares it again
+    # before it runs anything, so a step a builder's cache holds was built with
+    # it, and `rewrite-timestamp`, which only lowers a time, gives every file
+    # that step wrote this one. The recipe reads it from the context and hands
+    # it to the build, and neither the recipe nor a caller of it hands a build
+    # another time or reads a commit's. The fixtures hold the readers to each.
+    cases += 1
+    for containerfile in image_files:
+        path = repo_root / containerfile
+        if not path.is_file():
+            continue
+        failures.extend(f"image-epoch: {f}" for f in image_epoch_failures(
+            containerfile, path.read_text(encoding="utf-8"),
+            {entry.name: entry.read_text(encoding="utf-8", errors="replace")
+             for entry in path.parent.iterdir() if entry.is_file()}))
+    gi_epoch = (f"ARG X_RELEASE=1\n"
+                f"ARG SOURCE_DATE_EPOCH=1795651200\n"
+                f"FROM ubuntu:24.04@sha256:{digest} AS base\n"
+                f"{IMAGE_EPOCH_IN_STAGE}\n"
+                f"RUN --network=none true\n"
+                f"FROM base AS built\n"
+                f"{IMAGE_EPOCH_IN_STAGE}\n"
+                f"RUN --network=none \\\n    true\n"
+                f"FROM base\n"
+                f"{IMAGE_EPOCH_IN_STAGE}\n"
+                f"COPY --from=built /x /x\n"
+                f"RUN --network=none true\n")
+    if gate_image.source_date_epoch(gi_epoch) != "1795651200":
+        failures.append(f"image-epoch: the epoch of the fixture was read as "
+                        f"{gate_image.source_date_epoch(gi_epoch)!r}, not '1795651200'")
+    for label, text, context, refused in (
+            ("an epoch every stage declares, the snapshot's", gi_epoch, pinned_context, False),
+            ("an image that reads no snapshot", gi_epoch, {}, False),
+            ("no epoch", gi_epoch.replace("ARG SOURCE_DATE_EPOCH=1795651200\n", ""),
+             pinned_context, True),
+            ("two epochs", gi_epoch.replace("ARG X_RELEASE=1\n",
+                                            "ARG SOURCE_DATE_EPOCH=1795651200\n"),
+             pinned_context, True),
+            ("an epoch declared in the first stage alone", gi_epoch.replace(
+                "ARG SOURCE_DATE_EPOCH=1795651200\n", "").replace(
+                f"AS base\n{IMAGE_EPOCH_IN_STAGE}\n",
+                f"AS base\n{IMAGE_EPOCH_IN_STAGE}=1795651200\n"), pinned_context, True),
+            ("a stage that runs before it declares the epoch", gi_epoch.replace(
+                f"FROM base AS built\n{IMAGE_EPOCH_IN_STAGE}\n", "FROM base AS built\n"),
+             pinned_context, True),
+            ("a stage that declares an epoch of its own", gi_epoch.replace(
+                f"FROM base\n{IMAGE_EPOCH_IN_STAGE}\n",
+                f"FROM base\n{IMAGE_EPOCH_IN_STAGE}=1\n"), pinned_context, True),
+            ("the time of the commit that built it", gi_epoch.replace(
+                "=1795651200", "=1797557674"), pinned_context, True),
+            ("the date of an older snapshot", gi_epoch, gi_listed(
+                gi_mirror_line, gi_snapshot_line.replace("20261126T", "20261127T")), True)):
+        got = image_epoch_failures("x/Containerfile", text, context)
+        if bool(got) != refused:
+            failures.append(f"image-epoch: the fixture {label} was "
+                            f"{'taken' if not got else f'refused: {got}'}")
+    gi_epoch_texts = {path: script_code(repo_root / path)
+                      for path in [*IMAGE_BUILD_CALLERS, BUILD_RECIPE]
+                      if (repo_root / path).is_file()}
+    failures.extend(f"image-epoch: {f}" for f in image_epoch_recipe_failures(gi_epoch_texts))
+    if len(gi_epoch_texts) == len(IMAGE_BUILD_CALLERS) + 1:
+        for label, path, change in (
+                ("a recipe that takes no epoch from the context", BUILD_RECIPE,
+                 lambda t: t.replace(' epoch "$containerfile"', ' address "$containerfile"')),
+                ("a recipe that builds at the time it runs", BUILD_RECIPE,
+                 lambda t: t.replace('SOURCE_DATE_EPOCH="$epoch"',
+                                     'SOURCE_DATE_EPOCH="$(date +%s)"')),
+                ("a builder that hands the recipe an epoch", gate_image.BUILDER_WORKFLOW,
+                 lambda t: t.replace('--jobs "$SCE_GATE_BUILD_JOBS"',
+                                     '--epoch "$SOURCE_DATE_EPOCH" --jobs "$SCE_GATE_BUILD_JOBS"')),
+                ("a runner that builds at its commit's time", "scripts/gate",
+                 lambda t: t.replace("gate_image_build() {\n",
+                                     "gate_image_build() {\n"
+                                     "    epoch=\"$(git log -1 --format=%ct HEAD)\"\n"))):
+            gi_changed = dict(gi_epoch_texts)
+            gi_changed[path] = change(gi_epoch_texts[path])
+            if gi_changed[path] == gi_epoch_texts[path] \
+                    or not image_epoch_recipe_failures(gi_changed):
+                failures.append(f"image-epoch: {label} was taken")
+
     # a-gate-image-is-addressed-by-its-inputs. An image's address is the
     # digest of its build context in its family's repository
     # (tools/git-hooks/gate_image.py), so the tree names the image a gate runs
@@ -7929,7 +8125,7 @@ def self_test(repo_root: Path) -> int:
                                json.dumps(statement).encode("utf-8")).decode("ascii"),
                            "signatures": []})
 
-    gi_built = gate_image.predicate(gi_file, gi_address, gi_commit, "1700000000",
+    gi_built = gate_image.predicate(gi_file, gi_address, gi_commit,
                                     "https://builder.invalid", "https://run.invalid")
 
     def gi_altered(change):
@@ -7940,7 +8136,7 @@ def self_test(repo_root: Path) -> int:
     for label, text in (("an envelope", gi_attested(gi_built)),
                         ("a bare statement", gi_attested(gi_built, envelope=False))):
         found, why = gate_image.provenance(text, gi_file, gi_address, gi_digest)
-        if found != {"commit": gi_commit, "source_date_epoch": "1700000000",
+        if found != {"commit": gi_commit,
                      "build_jobs": str(gate_image.BUILD_JOBS),
                      "buildkit": gate_image.BUILDKIT_IMAGE}:
             failures.append(f"image-provenance: the builder's provenance as {label} "
@@ -7968,10 +8164,8 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"image-provenance: a provenance {label} was taken")
     for label, arguments in (
             ("an address of another family",
-             (gi_file, gi_address.replace("sce-gate-fam", "sce-gate-other"),
-              gi_commit, "1")),
-            ("a commit by a short id", (gi_file, gi_address, gi_commit[:12], "1")),
-            ("a time that is no number", (gi_file, gi_address, gi_commit, "now"))):
+             (gi_file, gi_address.replace("sce-gate-fam", "sce-gate-other"), gi_commit)),
+            ("a commit by a short id", (gi_file, gi_address, gi_commit[:12]))):
         try:
             gate_image.predicate(*arguments, "b", "i")
             failures.append(f"image-provenance: a predicate was written for {label}")
@@ -8123,11 +8317,10 @@ def self_test(repo_root: Path) -> int:
         gi_body = b'{"schemaVersion": 2}'
         gi_image = (f"{gate_image.REGISTRY}/sce-gate-fam@sha256:"
                     f"{hashlib.sha256(gi_body).hexdigest()}")
-        gi_good = gi_attested(gate_image.predicate(gi_file, gi_address, gi_commit,
-                                                   "1700000000", "b", "i"),
+        gi_good = gi_attested(gate_image.predicate(gi_file, gi_address, gi_commit, "b", "i"),
                               subject=gi_image.partition("@")[2])
         gi_other = gi_attested(gate_image.predicate(
-            gi_file, f"{gi_address[:-64]}{'8' * 64}", gi_commit, "1700000000", "b", "i"),
+            gi_file, f"{gi_address[:-64]}{'8' * 64}", gi_commit, "b", "i"),
             subject=gi_image.partition("@")[2])
         gi_calls: list[list[str]] = []
 

@@ -11,9 +11,9 @@ name: Gate Images Reproduce
 # it, and this is where the claim is checked: the published image is first
 # checked as a reader checks it, then its context on main (the same files, as
 # the address is their digest) is built again with the recipe every build of a
-# gate image takes (scripts/build_gate_image.sh) and the BuildKit, the jobs and
-# the SOURCE_DATE_EPOCH its provenance names, and the linux/amd64 image's
-# digest is compared. It is also what ties an image a judgment built where it
+# gate image takes (scripts/build_gate_image.sh), the BuildKit and the jobs its
+# provenance names and the SOURCE_DATE_EPOCH its context declares, and the
+# linux/amd64 image's digest is compared. It is also what ties an image a judgment built where it
 # ran, before one was published, to the signed one: the same recipe over the
 # same inputs. An image that does not verify, or that does not
 # reproduce, opens an issue; one the registry does not hold is reported and
@@ -119,21 +119,20 @@ jobs:
 
     # With the recipe every build of a gate image takes
     # (scripts/build_gate_image.sh), the builder's and a judgment's own, on the
-    # BuildKit, the jobs and the epoch the provenance names. That the digest
-    # it gives is the published one is what ties every build of the recipe to
-    # the signed image: a judgment that builds an image no one has published
-    # yet builds these bytes when its machine's BuildKit lays out what the
-    # pinned one does and its commit's time is the epoch.
+    # BuildKit and with the jobs the provenance names; the epoch is the
+    # context's, which the recipe reads. That the digest it gives is the
+    # published one is what ties every build of the recipe to the signed
+    # image: a judgment that builds an image no one has published yet builds
+    # these bytes when its machine's BuildKit lays out what the pinned one does.
     - name: Rebuild the image as its provenance says it was built
       id: rebuilt
       if: steps.published.outputs.status == '0'
       env:
         BUILDKIT: ${{ steps.published.outputs.buildkit }}
         BUILD_JOBS: ${{ steps.published.outputs.build_jobs }}
-        EPOCH: ${{ steps.published.outputs.source_date_epoch }}
       run: |
         built="$(scripts/build_gate_image.sh --rebuild --buildkit "$BUILDKIT" \
-          --epoch "$EPOCH" --jobs "$BUILD_JOBS" "$CONTAINERFILE")"
+          --jobs "$BUILD_JOBS" "$CONTAINERFILE")"
         digest="$(sed -n 's/^digest=//p' <<<"$built")"
         if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo "::error title=gate-images::the rebuild named no digest ($built)"

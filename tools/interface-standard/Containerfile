@@ -34,7 +34,10 @@
 # of the archives is used when the build is given one ("A package archive that
 # fails to answer", "A cache of the package archives"), and the one wheel this
 # image installs is fetched by its digest and installed with no network ("What
-# the image fetches beside the packages").
+# the image fetches beside the packages"). Every time in the image is the
+# SOURCE_DATE_EPOCH declared below, the date of the snapshot its lists of
+# mirrors read, declared again in every stage, as that file says ("Every time
+# in the image").
 #
 # ## What the configure needs beside it
 #
@@ -65,7 +68,13 @@
 # header that needs one of them is reported by name as NOT MEASURED, which is
 # neither a pass nor a failure. The floors the gate holds are set below what
 # such an image measures.
+
+# Every time in the image: 2026-12-09 00:00 UTC, the date of the snapshot
+# mirrors-debian.list and mirrors-debian-security.list read.
+ARG SOURCE_DATE_EPOCH=1796774400
+
 FROM gcc:15.3.0@sha256:6b6ba0e5e405237d3cd0924b5bc4f3c401ab8138fd28052eceee21871d15b60c AS base
+ARG SOURCE_DATE_EPOCH
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
@@ -130,6 +139,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # The wheel of clang-format below, fetched by its digest and nothing else
 # (fetch_by_digest.sh); the image copies nothing of this stage.
 FROM base AS fetched
+ARG SOURCE_DATE_EPOCH
 
 RUN --mount=type=tmpfs,target=/run/sce-fetch \
     --mount=type=bind,source=fetch_by_digest.sh,target=/run/sce-fetch/fetch_by_digest.sh \
@@ -139,6 +149,7 @@ RUN --mount=type=tmpfs,target=/run/sce-fetch \
     && sce_fetch_list /run/sce-fetch/python-wheels.txt /fetched/wheels
 
 FROM base
+ARG SOURCE_DATE_EPOCH
 
 # clang-format 19 from its wheel (python-requirements.txt), installed from the
 # wheel fetched above with no index and no network.

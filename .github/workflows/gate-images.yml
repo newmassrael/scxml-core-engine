@@ -37,8 +37,10 @@ name: Gate Images
 #
 # A rebuild of one context yields the same bytes: the base images are named by
 # digest, the packages read from a dated snapshot, BuildKit is pinned by digest,
-# and every time in the image is the commit's (SOURCE_DATE_EPOCH, and
-# `rewrite-timestamp` for the layers' files). Its provenance (mode=max) and
+# and every time in the image is the one its context declares (the
+# SOURCE_DATE_EPOCH of its Containerfile, which the recipe reads, and
+# `rewrite-timestamp` for the layers' files), whichever commit holds the
+# context. Its provenance (mode=max) and
 # its SBOM are attestations beside the image and leave its bytes alone, and
 # gate-images-reproduce.yml rebuilds every week, with the same recipe, and
 # compares.
@@ -288,12 +290,6 @@ jobs:
         cosign="$(cd builder && python3 -I tools/git-hooks/gate_image.py cosign)"
         echo "COSIGN=$cosign" >>"$GITHUB_ENV"
 
-    # Every time in the image is the commit's.
-    - name: Take the commit's time
-      run: |
-        SOURCE_DATE_EPOCH="$(git -C source log -1 --format=%ct HEAD)"
-        echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >>"$GITHUB_ENV"
-
     # The address is written last, after the image it names is signed and
     # attested, so an address the registry holds is a finished build. What it
     # holds is asked first, by the image's digest and with main's check
@@ -304,10 +300,10 @@ jobs:
     #               stopped between the two leaves it: that image, at the
     #               digest it has, is attested, and is not built again, since
     #               only its signature ties those bytes to this builder and a
-    #               rebuild need not give them. Its provenance names this
-    #               run's commit and the commit's time, so the image's own
-    #               time must be that time: run this for the commit the image
-    #               was built from.
+    #               rebuild need not give them. Its own time must be the
+    #               epoch its context declares, which every build of the
+    #               recipe gives it: one of another time was not built from
+    #               this context by the recipe.
     #   refused     not signed by this builder, or attested as built from
     #               other inputs: the run stops. The builder signs only what it
     #               built and does not write over an address; the owner
@@ -343,10 +339,11 @@ jobs:
             echo "::notice title=gate-images::$ADDRESS holds $image, signed and attested; nothing is written"
             ;;
           unattested)
+            epoch="$(python3 -I builder/tools/git-hooks/gate_image.py epoch "source/$CONTAINERFILE")"
             created="$(docker buildx imagetools inspect "$image" --format '{{json .Image}}' \
               | jq -r 'if has("created") then .created else ."linux/amd64".created end')"
-            if [[ "$(date -u -d "$created" +%s)" != "$SOURCE_DATE_EPOCH" ]]; then
-              echo "::error title=gate-images::$image at $ADDRESS was built at $created, and $COMMIT is of $SOURCE_DATE_EPOCH; run this for the commit it was built from"
+            if [[ "$(date -u -d "$created" +%s)" != "$epoch" ]]; then
+              echo "::error title=gate-images::$image at $ADDRESS was built at $created, and its context declares the epoch $epoch; it is not this context's image"
               exit 1
             fi
             echo "::notice title=gate-images::$ADDRESS holds $image, signed by this builder and not attested; it is attested now"
@@ -387,7 +384,7 @@ jobs:
         repository="${ADDRESS%:*}"
         built="$(builder/scripts/build_gate_image.sh --publish "$repository" \
           --buildkit "$SCE_GATE_BUILDKIT" --sbom-generator "$SCE_GATE_SBOM_GENERATOR" \
-          --epoch "$SOURCE_DATE_EPOCH" --jobs "$SCE_GATE_BUILD_JOBS" "source/$CONTAINERFILE")"
+          --jobs "$SCE_GATE_BUILD_JOBS" "source/$CONTAINERFILE")"
         digest="$(sed -n 's/^digest=//p' <<<"$built")"
         if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo "::error title=gate-images::the build named no digest for $ADDRESS ($built)"
@@ -427,7 +424,7 @@ jobs:
         INVOCATION: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
       run: |
         python3 -I ../builder/tools/git-hooks/gate_image.py predicate "$CONTAINERFILE" \
-          "$ADDRESS" "$COMMIT" "$SOURCE_DATE_EPOCH" "$BUILDER" "$INVOCATION" \
+          "$ADDRESS" "$COMMIT" "$BUILDER" "$INVOCATION" \
           >"$RUNNER_TEMP/predicate.json"
         "$COSIGN" attest --yes --type slsaprovenance1 \
           --predicate "$RUNNER_TEMP/predicate.json" "$IMAGE"
