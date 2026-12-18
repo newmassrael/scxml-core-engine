@@ -3124,6 +3124,72 @@ def gate_script_code(path: Path) -> str:
     return "\n".join(parts)
 
 
+# A library of scripts/lib a shell file sources by the repository root, as the
+# runner, the gate library and a gate script name it.
+SOURCED_LIBRARY = re.compile(
+    r'^\s*source\s+"\$(?:SCE_)?REPO_ROOT/(scripts/lib/[A-Za-z0-9_]+\.sh)"', re.M)
+
+# What bash 4 and later added, each with the release that added it: a hosted
+# macOS runner's /bin/bash is 3.2, so a shell file a gate on that runner reads
+# writes none of these (the header of scripts/gates/lib.sh says why). Read off
+# the code of each line, a whole-line comment passed over.
+BASH_AFTER_3_2 = (
+    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*A"), "an associative array", "4.0"),
+    (re.compile(r"\b(?:mapfile|readarray)\b"), "mapfile", "4.0"),
+    (re.compile(r"\$\{[#!]?[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?[\^,]"),
+     "a case modification", "4.0"),
+    (re.compile(r"\|&|&>>"), "|& or &>>", "4.0"),
+    (re.compile(r";;&|;&\s*$"), "a case that falls through", "4.0"),
+    (re.compile(r"\bcoproc\b"), "coproc", "4.0"),
+    (re.compile(r"\bshopt\s+-s\s+(?:globstar|lastpipe|autocd|direxpand|checkjobs"
+                r"|inherit_errexit|localvar_inherit|localvar_unset|assoc_expand_once)\b"),
+     "a shell option bash 3.2 lacks", "4.0"),
+    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*n\b"), "a nameref", "4.3"),
+    (re.compile(r"\bdeclare\s+-[A-Za-z]*g"), "declare -g", "4.2"),
+    (re.compile(r"(?:\[\[|\[|\btest)\s+-v\s"), "a test of -v", "4.2"),
+    (re.compile(r"%\([^)]*\)T"), "printf's %(...)T", "4.2"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\[-[0-9]"), "a negative subscript", "4.3"),
+    (re.compile(r"\bwait\s+-n\b"), "wait -n", "4.3"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?@[A-Za-z]\}"),
+     "a parameter transformation", "4.4"),
+    (re.compile(r"\b(?:BASHPID|EPOCHSECONDS|EPOCHREALTIME|BASH_ARGV0)\b"),
+     "a variable bash 3.2 lacks", "4.0"),
+)
+
+
+def bash_after_3_2(label: str, text: str) -> list[str]:
+    """Each line of the shell `text` (named `label`) that writes what bash
+    3.2 lacks (`BASH_AFTER_3_2`), with its number and the release it needs."""
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        found.extend(f"{label}:{number}: {what} (bash {release}): {line.strip()}"
+                     for pattern, what, release in BASH_AFTER_3_2
+                     if pattern.search(line))
+    return found
+
+
+def shell_files_sourced(repo_root: Path, script: Path) -> list[Path]:
+    """`script`, the gate library, and every shell file either sources, through
+    the files they source: by the repository root (`SOURCED_LIBRARY`) or
+    beside the file (`SOURCED_GATE_SCRIPT`). A file that is not there is not
+    named here; the cases on a gate's inputs judge that."""
+    pending = [script, repo_root / "scripts" / "gates" / "lib.sh"]
+    seen: set = set()
+    while pending:
+        path = pending.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        code = script_code(path)
+        pending.extend(repo_root / lib for lib in SOURCED_LIBRARY.findall(code))
+        pending.extend(path.parent / f"{found.group(1)}.sh"
+                       for found in map(SOURCED_GATE_SCRIPT.match, code.splitlines())
+                       if found)
+    return sorted(seen)
+
+
 def gate_triggers(repo_root: Path, slugs=None) -> dict[str, list[str]]:
     """Each gate's trigger globs, derived from its workflow and its own lists
     (`triggers_of` in trigger_globs.py, which says how); those of `slugs`
@@ -11267,15 +11333,65 @@ def self_test(repo_root: Path) -> int:
         except OSError:
             failures.append(f"runner-inputs: {runner} could not be read")
             continue
-        sourced |= set(re.findall(
-            r'^\s*source\s+"\$(?:SCE_)?REPO_ROOT/(scripts/lib/[A-Za-z0-9_]+\.sh)"',
-            text, re.M))
+        sourced |= set(SOURCED_LIBRARY.findall(text))
     if len(sourced) < 5:
         failures.append(f"runner-inputs: the runner and the gate library source "
                         f"{sorted(sourced)}; the reader found too few to be reading")
     for lib in sorted(sourced - set(RUNNER_INPUTS)):
         failures.append(f"runner-inputs: {lib} is sourced by the runner or the gate "
                         f"library and RUNNER_INPUTS does not name it")
+
+    # a-gate-a-macos-host-runs-reads-as-bash-3.2. A gate whose platform is a
+    # macOS host runs its script on a hosted macOS runner, whose bash is 3.2
+    # and to which a workflow adds no package (docs/adr/0145). The script, the
+    # gate library and every file they source write nothing bash 3.2 lacks
+    # (`BASH_AFTER_3_2`): `tls-targets` ended every run with
+    # "declare: -A: invalid option" at the library's map of configured trees,
+    # before it built anything. A fixture shows each refusal, and what the
+    # library writes in its place passes.
+    cases += 1
+    for label, text, want in (
+            ("an associative array", "declare -A trees=()", 1),
+            ("an associative local", "    local -A seen=()", 1),
+            ("mapfile", "mapfile -t names < list", 1),
+            ("readarray", "readarray -d '' words < <(cmd)", 1),
+            ("a lowered case", 'name="${name,,}"', 1),
+            ("a raised case", 'echo "${name^}"', 1),
+            ("a pipe of stderr", "cmd |& tee log", 1),
+            ("an appending redirect of both", "cmd &>> log", 1),
+            ("a falling case", "    a) x ;;&", 1),
+            ("a nameref", "    local -n ref=$1", 1),
+            ("a global declare", "declare -g count=0", 1),
+            ("a test of a set variable", '[[ -v name ]] && echo "$name"', 1),
+            ("a negative subscript", 'echo "${words[-1]}"', 1),
+            ("a quoted transformation", 'echo "${name@Q}"', 1),
+            ("wait for any", "wait -n", 1),
+            ("an indexed array and its count", "dirs=()\n(( ${#dirs[@]} > 1 ))", 0),
+            ("an array that may be empty", 'cmd ${opts[@]+"${opts[@]}"}', 0),
+            ("a read of NUL-ended words",
+             "while IFS= read -r -d '' word; do\n    words+=(\"$word\")\ndone", 0),
+            ("a default with a comma", 'echo "${list:-a,b}"', 0),
+            ("a substitution of commas", 'echo "${list//,/ }"', 0),
+            ("a comment that names one", "# mapfile is bash 4.0", 0)):
+        got = bash_after_3_2("fixture.sh", text)
+        if len(got) != want:
+            failures.append(f"bash-3.2: the fixture {label} gave {len(got)} "
+                            f"refusal(s), not {want}: {got!r}")
+    macos_gates = sorted(slug for slug, spec in GATES.items()
+                         if "macos" in str(spec.get("platform") or ""))
+    if not macos_gates:
+        failures.append("bash-3.2: no gate's platform is a macOS host, so the "
+                        "check below read nothing; `tls-targets` is one")
+    for slug in macos_gates:
+        files = shell_files_sourced(repo_root, gate_script(repo_root, slug))
+        if gate_script(repo_root, slug) not in files:
+            failures.append(f"bash-3.2: {slug} runs on a macOS host and "
+                            f"scripts/gates/{slug}.sh is not there to read")
+        for path in files:
+            failures.extend(
+                f"bash-3.2: {slug} runs on a macOS host, whose bash is 3.2: {found}"
+                for found in bash_after_3_2(str(path.relative_to(repo_root)),
+                                            path.read_text(encoding="utf-8")))
 
     # a-unit-in-an-image-is-keyed-on-what-checks-its-image. The image a
     # unit's gate runs in is the one at the address its context's digest

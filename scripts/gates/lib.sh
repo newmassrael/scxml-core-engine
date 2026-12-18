@@ -13,6 +13,18 @@
 #
 # Sourcing this file puts the caller at the repository root, so a gate body
 # can use repo-relative paths without restating the `cd`.
+#
+# The bash this library is written for is 3.2, the one a hosted macOS runner
+# carries as /bin/bash: a gate whose target only a macOS host builds
+# (`tls-targets`, with Xcode and the Android NDK) runs its script on that
+# runner, where a workflow installs no package (docs/adr/0145), so no newer bash
+# is there to run it. Neither this file nor a library it sources uses what bash
+# 4 added (an associative array, `mapfile`, a case modification, a nameref),
+# and an array that may be empty is expanded as `${a[@]+"${a[@]}"}`, since a
+# bash before 4.4 reads an empty array as unset under `set -u`. A gate script
+# that only a Linux host runs may use any of it. The self-test of
+# tools/git-hooks/gate_registry.py holds this file, what it sources and every
+# gate a macOS host runs to that (`a-gate-a-macos-host-runs-reads-as-bash-3.2`).
 
 set -euo pipefail
 
@@ -224,22 +236,33 @@ if [[ -z "${SCE_GATE_REPRO_FILE:-}" ]]; then
     _SCE_GATE_REPRO_OWN=1
 fi
 export SCE_GATE_REPRO_FILE
-declare -A SCE_GATE_TREES=()
+# The trees, as two arrays of one index, a tree's directory in the first and the
+# command that configured it in the second, in the order they were registered:
+# a map of directory to command is an associative array, which bash 3.2 lacks.
+SCE_GATE_TREE_DIRS=()
+SCE_GATE_TREE_CONFIGURES=()
 
-# Register CMake tree `$1` as configured by the command `$2...`.
+# Register CMake tree `$1` as configured by the command `$2...`. A tree
+# configured again keeps its index and takes the later command.
 _sce_gate_tree_register() {
-    local dir="$1"
+    local dir="$1" at=0
     shift
-    SCE_GATE_TREES["$dir"]="$(printf '%q ' "$@")"
+    while (( at < ${#SCE_GATE_TREE_DIRS[@]} )); do
+        [[ "${SCE_GATE_TREE_DIRS[at]}" == "$dir" ]] && break
+        at=$(( at + 1 ))
+    done
+    SCE_GATE_TREE_DIRS[at]="$dir"
+    SCE_GATE_TREE_CONFIGURES[at]="$(printf '%q ' "$@")"
 }
 
 # What every record is handed besides the command: the trees and, while the
 # W3C HTTP fixture server is up, the path it serves.
 _sce_gate_repro_common() {
-    local dir
+    local at=0
     _SCE_GATE_REPRO_ARGS=()
-    for dir in "${!SCE_GATE_TREES[@]}"; do
-        _SCE_GATE_REPRO_ARGS+=(--tree "$dir" "${SCE_GATE_TREES[$dir]}")
+    while (( at < ${#SCE_GATE_TREE_DIRS[@]} )); do
+        _SCE_GATE_REPRO_ARGS+=(--tree "${SCE_GATE_TREE_DIRS[at]}" "${SCE_GATE_TREE_CONFIGURES[at]}")
+        at=$(( at + 1 ))
     done
     if [[ -n "${SCE_GATE_HTTP_FIXTURE_PID:-}" ]]; then
         _SCE_GATE_REPRO_ARGS+=(--http-fixture "${SCE_GATE_HTTP_FIXTURE_PATH:-/}")
@@ -290,7 +313,7 @@ _sce_gate_tested_show() {
 }
 
 sce_gate_tested() {
-    local cwd="" log="" dir render="-" since status=0 quiet=0
+    local cwd="" log="" dir render="-" since status=0 quiet=0 word
     local -a opts=() prepared=() run=()
     while (( $# )); do
         case "$1" in
@@ -325,10 +348,14 @@ sce_gate_tested() {
     run=("$@")
     # The command its runner reports in a form the reader takes. Should the
     # reader be missing or refuse, the command runs as given: a report is
-    # worth asking for, never worth not running the suite.
-    if [[ -f "$SCE_GATE_REPRO_PY" ]] \
-            && mapfile -d '' -t prepared < <(python3 -I "$SCE_GATE_REPRO_PY" prepare --dir "$dir" -- "$@") \
-            && (( ${#prepared[@]} > 1 )); then
+    # worth asking for, never worth not running the suite. The reader ends
+    # every word with a NUL, read one at a time (`mapfile -d ''` is bash 4.4).
+    if [[ -f "$SCE_GATE_REPRO_PY" ]]; then
+        while IFS= read -r -d '' word; do
+            prepared+=("$word")
+        done < <(python3 -I "$SCE_GATE_REPRO_PY" prepare --dir "$dir" -- "$@")
+    fi
+    if (( ${#prepared[@]} > 1 )); then
         render="${prepared[0]}"
         run=("${prepared[@]:1}")
     fi

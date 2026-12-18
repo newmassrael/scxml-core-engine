@@ -26,6 +26,11 @@ name: TLS targets
 # host's libxml2: the macOS image's pkg-config finds the system's, and the
 # Ubuntu image has none, and a workflow installs no package.
 #
+# For the same reason the script runs on the bash the macOS image carries, which
+# is 3.2: the gate library and every file it sources are written for that
+# release (the header of scripts/gates/lib.sh), and the self-test of
+# tools/git-hooks/gate_registry.py holds them to it.
+#
 # A target's standard library is added to the pinned release with rustup on the
 # runner; the release itself is the one rust-toolchain.toml pins
 # (.github/actions/install-rust). The macOS jobs compile without the shared
