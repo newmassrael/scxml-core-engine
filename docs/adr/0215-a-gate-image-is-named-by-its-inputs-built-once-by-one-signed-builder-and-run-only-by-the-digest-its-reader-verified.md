@@ -3,7 +3,9 @@
 - Status: Accepted (2026-12-09, by the main session under the owner's standing rule: the long-term correct, textbook
   structure, cost ignored, decided without asking; the reasons and the alternatives are recorded here).
 - Date: 2026-12-09; D6 (a cache of the package archives, and the watch over every apt fetch) added 2026-12-10; the
-  builder's clock, a sweep of main and of the open queue items, added 2026-12-18 (its amendment below).
+  builder's clock, a sweep of main and of the open queue items, added 2026-12-18 (its amendment below), and
+  superseded the same day by the second amendment: the builder runs on the push to main that moves a build context,
+  and a judgment whose registry holds nothing at its image's address builds the image where it runs.
 - Amends ADR 0145 (it gains the line "Amended by: ADR 0215"): D2, how an image is addressed, built and pulled. D1, D3
   and D4 stand.
 - Related: ADR 0160 (a landing is judged by every gate that can turn main red; a unit that could not run is
@@ -38,14 +40,15 @@ so an edit of a context is a new address and a new key.
 **D2. One trusted builder writes an address, once.** `.github/workflows/gate-images.yml` is the one path that writes
 to a gate image's repository and the one workflow that holds `packages: write`, `id-token: write` and
 `attestations: write` (`only-the-builder-writes-packages` in the registry's self-test). It runs on `main`, started
-by a clock for the images of main's head and of the open landing queue items that the registry holds nothing at (the
-amendment of 2026-12-18), and by hand for a commit and the families to build:
+by a push to main that moves a build context, for the images of the pushed commit that the registry holds nothing at
+(the second amendment of 2026-12-18), and by hand for a commit and the families to build:
 
 - It refuses a run from another ref, and a commit that neither `main` nor a landing queue item
   (`refs/bx-land/main/items/*`) reaches, so an image is the image of a tree pushed for a verdict.
 - It builds with `docker buildx`, provenance in mode `max` and an SBOM, BuildKit and the SBOM generator pinned by
   digest, `SOURCE_DATE_EPOCH` the commit's time and `rewrite-timestamp` for the layers' files, and pushes the
-  image by its digest alone.
+  image by its digest alone. The build is `scripts/build_gate_image.sh --publish`, the one recipe every build of a
+  gate image takes (the second amendment of 2026-12-18).
 - It signs the image's digest without a key (Sigstore; the certificate names the workflow on `main` and the
   GitHub Actions issuer), attests GitHub's own build provenance, and attests its SLSA v1 provenance with cosign, a
   statement whose dependencies name the commit and the build context by its digest (`predicate` in gate_image.py).
@@ -63,7 +66,8 @@ amendment of 2026-12-18), and by hand for a commit and the families to build:
   Containerfile runs inside BuildKit, which is handed no token. A job that holds only `packages: read` then checks
   the image with the commit's own code, as a judgment of the commit will.
 
-There is no other publication path: no script builds and pushes a gate image by hand.
+There is no other publication path: no script builds and pushes a gate image by hand. A judgment may build an image
+no one has published yet, and pushes nothing (the second amendment of 2026-12-18).
 
 **D3. A judgment only pulls what it verified.** Before it runs anything in an image, the runner asks
 `gate_image.py verified` (scripts/gate, `gate_image`):
@@ -76,11 +80,14 @@ There is no other publication path: no script builds and pushes a gate image by 
 
 It then pulls and runs that digest, never the tag, and writes the address, the digest and the commit its provenance
 names to the unit's log, the judgment's record of what it ran in. An image that does not verify ends 1: what the
-address holds is not the builder's image of the tree's inputs. An address the registry holds nothing at, a registry,
-transparency log or cosign that cannot be asked, and an image that cannot be pulled end 3, could not run, and every
-unit names 3 as its machine's status (bx `unmeasured_status`), so bx measures it elsewhere or reports it unmeasured.
+address holds is not the builder's image of the tree's inputs. A registry, transparency log or cosign that cannot be
+asked, an address the registry will not show (401, 403), and an image that cannot be pulled end 3, could not run, and
+every unit names 3 as its machine's status (bx `unmeasured_status`), so bx measures it elsewhere or reports it
+unmeasured. An address the registry answers with 404 holds nothing: `verified` ends 4, and the runner builds the
+image where it runs (the second amendment of 2026-12-18; until then it ended 3).
 A failure cosign reports in words the reader does not know is 3: neither status runs the image, and only a refusal
-blames the tree. The judgment path builds no image (`the-runner-builds-no-image`).
+blames the tree. The judgment path builds no image but on a 404, and then only with the builder's recipe, pushing
+nothing (`the-runner-builds-only-by-the-recipe-and-pushes-nothing`, the second amendment of 2026-12-18).
 
 The cosign the check runs is the release `scripts/install_cosign.sh` pins, checked against the SHA-256 its release
 lists, where that script installs it: bx provisions it on a build machine (`[platform.linux.tools.cosign]`, needed
@@ -112,8 +119,9 @@ failing answers (landing items 838 to 840). A machine of the fleet runs a cache 
   tree (ADR 0216). A build hands it to BuildKit as the secret `apt-cache`
   (`--secret id=apt-cache,env=BX_APT_CACHE`), never as a build argument: an `ARG` and its value are kept in the
   image's history. `scripts/gate` did so while a judgment still built the image it ran in, until D3 of this
-  record took that build away; since then no judgment builds one, and a build a machine of the fleet runs (a rebuild that checks an image
-  against the published one, a build by hand) is given the cache the same way. A build given no secret fetches
+  record took that build away; since the second amendment of 2026-12-18 the recipe every build takes
+  (`scripts/build_gate_image.sh`) hands it, so a judgment that builds an image no one has published yet, and any
+  other build a machine of the fleet runs, is given the cache the same way. A build given no secret fetches
   directly; the hosted builder is given none.
 - Every instruction that runs apt-get mounts the secret, a tmpfs at `/run/sce-apt` and `apt_through_cache.sh`,
   which stands beside each Containerfile that runs apt-get, and calls it before apt-get. With the secret, it writes in
@@ -250,10 +258,10 @@ fleet keeps each one by that hash for good, and an origin is asked for it only t
 
 - **A compromised or misused builder.** The builder signs whatever it builds, so its definition is what is trusted:
   it is the workflow file on `main`, and `main` moves only through the landing queue's judged updates. A dispatch
-  from another ref is refused (a scheduled run starts from `main` alone), and its certificate would name that ref,
-  which no reader accepts. Every signature and
-  attestation is entered in the public transparency log, so what the builder signed can be audited after the fact,
-  and the weekly rebuild catches a builder that put into an image what its inputs do not hold.
+  from another ref is refused (a run a push starts is on `main`, the one branch its filter names), and its
+  certificate would name that ref, which no reader accepts. Every signature and attestation is entered in the public
+  transparency log, so what the builder signed can be audited after the fact, and the weekly rebuild catches a
+  builder that put into an image what its inputs do not hold.
 - **The commit being built.** Its code does not run where the write token and the signing identity are; its
   Containerfile runs inside BuildKit with neither.
 - **A tag moved or overwritten.** A reader never trusts a tag: it resolves it, verifies the digest, and runs the
@@ -265,7 +273,15 @@ fleet keeps each one by that hash for good, and an origin is asked for it only t
   (1), and the builder will not overwrite it (D2). Recovery is the owner's: delete that version of the package and run
   the builder again.
 - **The registry or Sigstore unavailable.** The check cannot be made, so the unit ends 3 and nothing is claimed about
-  the tree: an outage delays a verdict and never decides one.
+  the tree: an outage delays a verdict and never decides one. Only a 404 to the manifest request makes a judgment
+  build (the second amendment of 2026-12-18), so an outage, a refusal to show (401, 403) or a network failure never
+  turns a published image into a local build.
+- **An image built where it is judged (the second amendment of 2026-12-18).** It is built from the candidate's own
+  context, with the candidate's own recipe, in the judgment that already runs the candidate's own code: it grants
+  the candidate nothing that running its code does not. It is never pushed, signed or attested, so no reader other
+  than a judgment on the same machine takes it, and that one takes it only by the address, which a pull never
+  writes (a pull is by digest). A candidate whose context makes a bad image fails its own gates and harms no other
+  tree's judgment: another context is another address.
 - **Residual.** The trust roots are GitHub's OIDC issuer and Sigstore's (Fulcio, Rekor, their TUF root); the weekly
   rebuild runs on the same hosted infrastructure as the builder, so it shows that a build is repeatable, not that the
   infrastructure is honest.
@@ -283,11 +299,17 @@ the first can build:
    (`sce-gate-host`, `sce-gate-swift`, `sce-gate-interface-standard`) public, since a judgment reads anonymously.
 3. The runner that checks and pulls, the lanes that read, this record, and the cosign tool table.
 
-After that, a change that moves a build context is submitted to the landing queue, the builder's next sweep builds
-its queue item's image (the amendment of 2026-12-18; until then a person ran the builder for it), and the judgment
-then measures it; until the image exists, the units of its gates end 3.
+After that, a change that moves a build context is submitted to the landing queue, and its judgment builds the image
+of its own context where each unit of a gate in it runs, unsigned, and measures the gate in it; the push of the
+change to main starts the builder, which publishes and signs the image, and every judgment after it pulls that one
+(the second amendment of 2026-12-18; before it a sweep on a clock was to build the queue item's image, and before
+that a person ran the builder, and until the image existed the units of its gates ended 3).
 
 ## Amendment, 2026-12-18: the builder sweeps main and the open queue items on a clock
+
+Superseded the same day by the second amendment below: no sweep fired, and its clock, the reading of the queue's
+record and the reading of failed runs are removed. The text stands as the record of what was decided and why it did
+not hold.
 
 **What happened.** The builder ran only when the owner dispatched it, and the sessions that submit to the landing
 queue hold a token that cannot (GitHub answers 403). A queue item whose change moves a build context names an
@@ -357,13 +379,111 @@ record no longer lists (252). A sweep of every ref would build the images of hun
 - Reading the record ties this repository to the record's form in bx RFC 0024, 4.3; a record that cannot be read
   stops the sweep, red, rather than building nothing in silence.
 
+## Amendment, 2026-12-18 (second): the image is published on the push that needs it, and built where it is judged until then
+
+Supersedes the amendment of the same morning above. Owner's decision of 2026-12-18: no token, no polling, no human
+step.
+
+**What happened.** The clock of the morning's amendment did not start the builder once in the four hours it stood.
+GitHub does not promise a scheduled run, delays and drops them under load, and runs a schedule of less than an hour
+least reliably of all; a poll is late by its interval at best and silent when it is dropped. The sessions' token
+cannot dispatch the builder (GitHub answers 403), and a push to `refs/bx-land/*` starts no workflow, since GitHub
+starts `push` for branches and tags alone. So a queue item whose change moves a build context still waited for a
+person, which the clock was to end.
+
+**D1 of this amendment: a judgment builds the image it needs when none is published.** When `gate_image.py
+verified` finds the registry answering the manifest request at the address with 404, it ends 4 (`ABSENT_STATUS`),
+not 3. The runner then (`gate_image_build` in scripts/gate):
+
+- builds the image from the tree's own context with `scripts/build_gate_image.sh --load <address>`, the one recipe
+  every build of a gate image takes: the builder's `--publish` and the weekly rebuild's `--rebuild` are the same
+  build with another output. The recipe fixes what two builds of a context share: the context and nothing else of
+  the tree, `BUILD_JOBS` as `gate_image.py build-parameters` pins it, `SOURCE_DATE_EPOCH` (here the time of the
+  tree's HEAD commit, as the builder takes its commit's), `rewrite-timestamp`, OCI media types, the caches of D6 as
+  secrets, and three tries on the BuildKit that goes on from what it finished;
+- loads it into the machine's docker under the address (the output `type=docker`, what `--load` is short for),
+  never pushes it, and holds a lock on the address so two units on one machine build it once; a later unit on the
+  machine takes the image under the address without building, since a pull is by digest and never writes the address;
+- says in the unit's log that the image at the address was built here from `<commit>`'s context (or from the working
+  tree's, when it differs from the commit's), not pulled, and not signed, and runs the gate in it by its id;
+- ends 1, the gate's failure, with the build's log above it, when the build fails: the tree's context does not build.
+  A machine whose docker has no buildx, or a tree with no commit to take the time of, ends 3.
+
+A registry that will not show the address (401, 403), one that does not answer, and any other failure to ask end 3
+as before: only a definite 404 builds.
+
+On a build machine of the fleet the run creates and chooses no builder: bx routes a run's builds to a BuildKit of its
+own at a version the fleet pins, and refuses `docker buildx create`, `--builder` and `BUILDX_BUILDER` (bx RFC 0014,
+4.3), and it holds no registry token. So `--load` takes no BuildKit, and the claim that a local build is the
+published image rests on the inputs alone: base images by digest, packages from a dated snapshot, every other input
+by its SHA-256, the same epoch and `rewrite-timestamp`. A BuildKit of another version can lay the same inputs out
+in other bytes; a hosted lane's docker driver may ignore `rewrite-timestamp`. Neither changes what the gate runs
+with, which the inputs decide, and neither is claimed away: the image is not signed, and is said to be built here.
+
+**Why the candidate may build its own image.** The judgment already runs the candidate's own code, every gate of it,
+with whatever that code reads. An image built from the candidate's own context, by the recipe the candidate's own
+tree holds, grants the candidate nothing more: it is the environment the candidate itself names. What the signature
+protects is a reader that runs an image it did not build, and a judgment that builds runs only what it built. The
+verdict is measured in the image of the candidate's inputs, which is what a judgment of the candidate is.
+
+**Why this answers what D3 and the Alternatives refused.** The build in the judgment that D3 removed (ADR 0145 D2 as
+it stood) waited on the snapshot archive with no cache, ran on any answer but a pulled image, had no recipe of the
+builder's, and pushed from main with a token every lane held. This one starts only on a 404, which until the builder
+publishes happens on the commits that move a context and on no other; it reads the fleet's caches (D6), and its
+inputs are all named by hash (Hermetic inputs), so a second machine fetches nothing the first did not name; it is the
+builder's own recipe; and it pushes nothing, so no lane holds a token that can write. That each machine judges with
+its own build stays true for those units, and is said in their logs.
+
+**D2 of this amendment: the builder runs on the push that makes the image needed by everyone.** `gate-images.yml`
+starts on `push` to `main` filtered by `paths:` to the build contexts the gates name (what `gate_image.py images`
+hashes), the reader of addresses, the recipe and its own file, and builds, signs and attests each image of the pushed
+commit that the registry lacks (`missing`), whichever context the push changed. The landing queue's integrator
+moves main with a deploy key, and a push by a deploy key starts workflows. The clock, the reading of the queue's
+record (`open-items`), the reading of failed runs and `actions: read` are removed; `workflow_dispatch` stays for a
+run by hand. The registry's self-test holds the trigger, the filter against every context and the absence of a clock
+(`the-builder-builds-on-the-push-that-needs-it`), and every build to the recipe
+(`the-runner-builds-only-by-the-recipe-and-pushes-nothing`). A push that waits behind a build in flight and is
+replaced by a newer one loses nothing, since the newer commit's run builds every image of its commit the registry
+lacks.
+
+**D3 of this amendment: the hosted lanes build the same way.** A lane that runs a gate in an image runs it through
+scripts/gate, so on the push to main that moves a context, before the builder has published, the lane builds the
+image in its job with the recipe and runs the gate in it, unsigned. Its `packages: read` is unchanged: it pushes
+nothing.
+
+**D4 of this amendment: what ties a local build to the signed image.** `gate-images-reproduce.yml` rebuilds each
+published image every week with the same recipe (`--rebuild`), on the BuildKit and with the jobs and the epoch its
+provenance names, and compares the linux/amd64 image's digest with the published one. That the comparison holds is
+the guarantee that the recipe over the same inputs gives the signed bytes; a local build is that recipe over the same
+inputs, on the fleet's BuildKit and its commit's time, so it gives the signed bytes when both match the provenance's.
+A difference opens an issue, as before.
+
+**A unit asks for the build's memory.** A unit of a gate in an image asks bx for at least `IMAGE_BUILD_PEAK_GB` (5
+GiB, the figure of a gate that compiles, an estimate until a build is read; `unit_peak_gb` in gate_registry.py),
+since it builds the image where none is published, and it names `needs = ["docker"]`, as every gate in an image
+already did (`a-gate-in-an-image-says-so-everywhere`). `scripts/build_gate_image.sh` is in the key of every unit of
+a gate in an image (`GATE_IMAGE_INPUTS`).
+
+**Limits.**
+
+- The first unit on each machine that needs an image no one has published builds it, and a build of the host image
+  is long: a judgment of a change that moves a context is slow once per machine, until the builder publishes.
+- A hosted lane that builds may run past its `timeout-minutes`, which were set for a pull
+  (`IMAGE_PULL_MINUTES` in gate_registry.py); the push that moves a context can then leave such a lane red for its
+  time and not for its tree. Its next run pulls the published image.
+- Each machine keeps the images it built under their addresses until its docker prunes them.
+- Every lane that runs a gate in an image builds the image on that push, beside the builder: the hosted minutes of
+  one push are spent several times over, once.
+
 ## Alternatives
 
 - **A lock file in the tree naming the published image by its digest, written by a publishing script.** It keeps a
   second record of what the context already determines, it must be committed with every context edit, and the script
   that writes it is a human push path with a personal credential and no attested provenance.
 - **Building in the judgment when the registry has no image (ADR 0145 D2 as it stood).** The verdict waits on the
-  package archive, each machine judges with its own build, and every lane holds a token that can move any tag.
+  package archive, each machine judges with its own build, and every lane holds a token that can move any tag. The
+  second amendment of 2026-12-18 builds in the judgment again in a narrower form, and why it answers each of these
+  is given there.
 - **Signing with a long-lived key.** A key must be stored, rotated and guarded, and its signature says nothing about
   which workflow on which ref made the image; keyless signing binds the image to the builder's identity and logs it.
 - **A build cache shared between runs (the GitHub Actions cache, or a cache image in the registry).** A re-run
