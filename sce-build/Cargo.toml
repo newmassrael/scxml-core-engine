@@ -101,6 +101,9 @@ yaml-rust2 = { version = "0.11", default-features = false }
 regex = "1"
 # Derive macros for std::error::Error — structured error hierarchy
 thiserror = "2"
+# A resolved path without Windows' verbatim prefix, so a generator's listed
+# reads compare with the checkout's root (`action::generation::canonical`).
+dunce = "1"
 # Python Jinja2 compatibility (dict.items(), str.strip(), etc.)
 minijinja-contrib = { version = "2", features = ["pycompat"] }
 # SHA-256 for spec §6.2.6 generated-source drift detection. See

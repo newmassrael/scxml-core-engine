@@ -4010,6 +4010,7 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "clap",
+ "dunce",
  "http",
  "jsonschema",
  "libxml",

@@ -179,6 +179,14 @@ pub struct Produced {
     pub absent: BTreeSet<String>,
 }
 
+/// The absolute path of `path` with every link resolved, in the form the
+/// platform writes paths in: on Windows without the verbatim prefix `\\?\`
+/// that `std::fs::canonicalize` adds wherever the plain form names the same
+/// file, so that it compares with the paths a generator lists.
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(path)
+}
+
 /// Why a generation produced nothing.
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
@@ -276,7 +284,11 @@ impl Generator {
         binary_digest: &str,
         identity: GeneratorIdentity,
     ) -> Result<Generator, GenerationError> {
-        let root = root.canonicalize()?;
+        // The root, the binary and every listed read are resolved by
+        // `canonical`, so on Windows a read the generator lists as
+        // `D:\a\...` is compared with a root of the same form, never with
+        // the verbatim `\\?\D:\a\...` the standard library returns.
+        let root = canonical(root)?;
         if binary_digest != identity.source_digest {
             return Err(GenerationError::StaleGenerator {
                 binary: binary.to_path_buf(),
@@ -287,7 +299,7 @@ impl Generator {
         }
         Ok(Generator {
             root,
-            binary: binary.canonicalize()?,
+            binary: canonical(binary)?,
             identity,
             hashed: RefCell::new(HashMap::new()),
         })
@@ -656,7 +668,7 @@ impl Generator {
         out: &Path,
         shown: &str,
     ) -> Result<ReadSet, GenerationError> {
-        let out = out.canonicalize()?;
+        let out = canonical(out)?;
         let mut reads = ReadSet::default();
         for line in listed.lines().filter(|l| !l.is_empty()) {
             if let Some(tool) = line.strip_prefix('!') {
@@ -667,10 +679,10 @@ impl Generator {
                 Some(path) => (true, Path::new(path)),
                 None => (false, Path::new(line)),
             };
-            if !absent && path.canonicalize().ok().as_deref() == Some(self.binary.as_path()) {
+            if !absent && canonical(path).ok().as_deref() == Some(self.binary.as_path()) {
                 continue;
             }
-            if path.starts_with(&out) || path.canonicalize().is_ok_and(|p| p.starts_with(&out)) {
+            if path.starts_with(&out) || canonical(path).is_ok_and(|p| p.starts_with(&out)) {
                 continue;
             }
             let Ok(relative) = path.strip_prefix(&self.root) else {
