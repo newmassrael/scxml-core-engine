@@ -4707,7 +4707,7 @@ fn read_codec_file_as<R>(
     .map_err(|err| loaded.positions.authored(err))?;
     // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
     // is the arm's own, imported beside the document's own imports.
-    let held = known_arm_imports(&model, &parsed.imports, &import_ctx, base_dir, language);
+    let mut held = known_arm_imports(&model, &parsed.imports, &import_ctx, base_dir, language);
     if !held.is_empty() {
         let mut held_ctx = forge::generator::resolve_imports(&held, &language, options)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
@@ -4721,6 +4721,24 @@ fn read_codec_file_as<R>(
         )
         .map_err(|err| loaded.positions.authored(err))?;
         import_ctx.extend(held_ctx);
+    }
+    // docs/adr/0180, amendment of 2026-12-18: the codec each kept identity's
+    // body is written by, imported beside them.
+    let kept = kept_arm_imports(&model, &parsed.imports, &import_ctx, base_dir, language);
+    if !kept.is_empty() {
+        let mut kept_ctx = forge::generator::resolve_imports(&kept, &language, options)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        validate_and_enrich_imports(
+            &mut kept_ctx,
+            &kept,
+            base_dir,
+            &language,
+            options,
+            label.diagnostic_label,
+        )
+        .map_err(|err| loaded.positions.authored(err))?;
+        import_ctx.extend(kept_ctx);
+        held.extend(kept);
     }
     let imported: Vec<ImportedCodec> = parsed
         .imports
@@ -6667,6 +6685,28 @@ pub fn compile_forge_from_parsed(
                 label.diagnostic_label,
             )?;
             import_ctx.extend(held_ctx);
+        }
+        // docs/adr/0180, amendment of 2026-12-18: the codec each kept
+        // identity's body is written by, kept as the arms' are.
+        let kept = kept_arm_imports(model, &parsed.imports, &import_ctx, base_dir, language);
+        held_aliases.extend(kept.iter().map(|i| i.alias.clone()));
+        if !kept.is_empty() {
+            let mut kept_ctx = forge::generator::resolve_imports(&kept, &language, options)
+                .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+            validate_and_enrich_imports(
+                &mut kept_ctx,
+                &kept,
+                base_dir,
+                &language,
+                options,
+                label.diagnostic_label,
+            )?;
+            // The writer names each by its module's path, and the value, its
+            // view and its storage hold none of them: no line imports one.
+            for imp in kept_ctx.iter_mut() {
+                imp.unspelled = true;
+            }
+            import_ctx.extend(kept_ctx);
         }
     }
 
@@ -9319,11 +9359,46 @@ fn codec_arm_documents(
                 .map(|arm| (None, &arm.body_alias)),
         )
         .filter_map(|(value, alias)| {
+            // docs/adr/0180, amendment of 2026-12-18: the inputs of the arm's
+            // body `cm` hands on from its own.
+            let binds: Vec<(String, String)> = imports
+                .iter()
+                .find(|i| &i.alias == alias)
+                .map(|i| {
+                    i.flag_binds
+                        .iter()
+                        .filter_map(|bind| match &bind.source {
+                            forge::model::FlagBindSource::Input { name } => {
+                                Some((bind.input.clone(), name.clone()))
+                            }
+                            forge::model::FlagBindSource::Carrier { .. } => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             with_resolved_import_codec(alias, imports, base_dir, visited, |body| {
+                let said = if binds.is_empty() {
+                    Vec::new()
+                } else {
+                    codec_says_inputs_recursive(
+                        body.model,
+                        body.imports,
+                        body.base_dir,
+                        body.visited,
+                    )
+                };
                 Some(forge::generator::ArmDocument {
                     value,
                     document_name: body.model.name.clone(),
                     presents_nothing: body.model.fields.is_empty() && body.model.variant.is_none(),
+                    forwarded: binds
+                        .iter()
+                        .map(|(input, from)| forge::generator::ForwardedInput {
+                            said: said.contains(input),
+                            input: input.clone(),
+                            from: from.clone(),
+                        })
+                        .collect(),
                 })
             })
         })
@@ -9464,6 +9539,123 @@ fn known_arm_imports(
     out
 }
 
+/// docs/adr/0180, amendment of 2026-12-18: the codecs a chain of `model` that
+/// writes its kept identities from fields of their own (`tail`) writes their
+/// bodies by, imported beside the document's own imports, for the backend of
+/// `language` that prints such a chain: for each identity the chain keeps in
+/// every build that names no codec of its own for its body (`body`), the
+/// codec of the arm of its entry codec's variant the identity's bits select
+/// (`forge::generator::identity_arm`). Each is the entry codec's own import of
+/// that codec, its `src` read from the directory of the entry codec's `src`
+/// ([`src_beside`]) and its alias `<entry alias>.<document>`, which no import
+/// the author writes can spell; one the codec already imports, by
+/// `import_ctx`'s document names, or imports here for another identity is not
+/// imported twice. The writer finds each by its document.
+fn kept_arm_imports(
+    model: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    import_ctx: &[forge::generator::ImportContext],
+    base_dir: &Path,
+    language: generator::Language,
+) -> Vec<forge::model::ForgeImport> {
+    if !forge::generator::prints_tail_chain(language) {
+        return Vec::new();
+    }
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut out: Vec<forge::model::ForgeImport> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for chain in &model.fields {
+        let forge::model::BitSize::TlvChain {
+            admission: Some(admission),
+            entry_id: Some(identifier),
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        if admission.tail.is_none() {
+            continue;
+        }
+        let Some(entry_alias) = chain.tlv_chain_body_alias.as_deref() else {
+            continue;
+        };
+        let Some(entry_import) = imports.iter().find(|i| i.alias == entry_alias) else {
+            continue;
+        };
+        let arms =
+            with_resolved_import_codec(entry_alias, imports, base_dir, &mut visited, |entry| {
+                let spans = forge::generator::resolve_chain_admission(
+                    identifier,
+                    admission,
+                    &entry.model.fields,
+                )
+                .ok()?;
+                let variant = entry.model.variant.as_ref()?;
+                let mut arms: Vec<(forge::model::ForgeImport, String)> = Vec::new();
+                for known in admission
+                    .known
+                    .iter()
+                    .filter(|k| k.keep.is_some() && k.feature.is_none() && k.body.is_none())
+                {
+                    let forge::generator::IdentityArm::Selected(tag) =
+                        forge::generator::identity_arm(
+                            &spans,
+                            Some(variant),
+                            &entry.model.fields,
+                            spans.whole(known.id, known.mandatory),
+                        )
+                    else {
+                        continue;
+                    };
+                    let arm_alias = match tag {
+                        Some(tag) => variant
+                            .arms
+                            .iter()
+                            .find(|arm| arm.value == tag)
+                            .map(|arm| arm.body_alias.clone()),
+                        None => variant
+                            .default_arm
+                            .as_ref()
+                            .map(|arm| arm.body_alias.clone()),
+                    };
+                    let Some(arm_alias) = arm_alias else {
+                        continue;
+                    };
+                    let Some(arm_import) = entry.imports.iter().find(|i| i.alias == arm_alias)
+                    else {
+                        continue;
+                    };
+                    let name = with_resolved_import_codec(
+                        &arm_alias,
+                        entry.imports,
+                        entry.base_dir,
+                        &mut *entry.visited,
+                        |arm| Some(arm.model.name.clone()),
+                    );
+                    if let Some(name) = name {
+                        arms.push((arm_import.clone(), name));
+                    }
+                }
+                Some(arms)
+            })
+            .unwrap_or_default();
+        for (arm_import, name) in arms {
+            if import_ctx.iter().any(|c| c.document_name == name) || names.contains(&name) {
+                continue;
+            }
+            out.push(forge::model::ForgeImport {
+                src: src_beside(&entry_import.src, &arm_import.src),
+                alias: format!("{entry_alias}.{name}"),
+                embed_dispatch: None,
+                flag_binds: Vec::new(),
+                ..arm_import
+            });
+            names.push(name);
+        }
+    }
+    out
+}
+
 /// The `src` that names, from the directory of a document that imports
 /// `holder_src`, the document `holder_src`'s own import `src` names: a
 /// standard document by its own name, and any other read from the directory
@@ -9545,6 +9737,12 @@ impl forge::codec_roles::InputImports for UnresolvedImports<'_> {
                 .into_iter()
                 .map(|arm| arm.value)
                 .collect(),
+                arms: codec_arm_documents(
+                    inner.model,
+                    inner.imports,
+                    inner.base_dir,
+                    inner.visited,
+                ),
             })
         })
     }

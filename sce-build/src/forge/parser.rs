@@ -11720,6 +11720,26 @@ fn parse_tlv_admission(
             ));
         }
     };
+    // docs/adr/0180, amendment of 2026-12-18: what the codec's parts hold of
+    // the chain beside the identities it keeps, where they are written from
+    // fields of their own.
+    let tail = match node.attribute("tail").map(str::trim) {
+        None => None,
+        Some("list") => Some(crate::forge::model::TlvTail::List),
+        Some("none") => Some(crate::forge::model::TlvTail::Unlisted),
+        Some(other) => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element,
+                    attr: "tail".into(),
+                    value: other.to_string(),
+                    allowed: vec!["list".into(), "none".into()],
+                },
+            ));
+        }
+    };
     let known_nodes: Vec<roxmltree::Node> = sce_children(node, "known").collect();
     let incomplete = |stated: &str, missing: &str| {
         located(
@@ -11762,6 +11782,14 @@ fn parse_tlv_admission(
             if place_by_identity {
                 return Err(incomplete(
                     "place=\"by-identity\"",
+                    "unknown-mandatory=\"refuse\"",
+                ));
+            }
+            // docs/adr/0180, amendment of 2026-12-18: the identities written
+            // from fields of their own are those the admission keeps.
+            if let Some(tail) = node.attribute("tail") {
+                return Err(incomplete(
+                    &format!("tail=\"{}\"", tail.trim()),
                     "unknown-mandatory=\"refuse\"",
                 ));
             }
@@ -11962,12 +11990,43 @@ fn parse_tlv_admission(
             line: Some(row_of(child)),
         });
     }
+    if tail.is_some() {
+        let written = node.attribute("tail").unwrap_or_default().trim();
+        let refuse_tail = |rule: &str| {
+            located(
+                node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:tlv-chain id='{chain}'>"),
+                    attr: "tail".into(),
+                    value: written.to_string(),
+                    rule: rule.into(),
+                },
+            )
+        };
+        // docs/adr/0199, D7: a chain placed by identity holds every entry in
+        // its placed parts, which a tail would hold a second time.
+        if place_by_identity {
+            return Err(refuse_tail(
+                "a chain whose kept identities are written from fields of their own holds the \
+                 entries after them as its tail, and a chain placed by identity holds them in \
+                 its placed parts; state one or the other",
+            ));
+        }
+        if !known.iter().any(|known| known.keep.is_some()) {
+            return Err(refuse_tail(
+                "the tail is the entries written after the identities the chain keeps, each \
+                 from a field of its own, and no <sce:known> of the chain names a keep",
+            ));
+        }
+    }
     Ok(Some(TlvAdmission {
         mandatory_carrier: mandatory_carrier.to_string(),
         mandatory_flag: mandatory_flag.to_string(),
         known,
         reserved,
         place_by_identity,
+        tail,
         line: Some(row_of(node)),
     }))
 }
@@ -12017,6 +12076,49 @@ fn validate_placed_chain(
         }
     }
     Ok(())
+}
+
+/// A chain whose kept identities are written from fields of their own
+/// (`tail="list|none"`, docs/adr/0180, amendment of 2026-12-18) is one those
+/// fields and its tail can write whole: each entry written says by its flag
+/// whether another follows, so the chain is ended by an entry flag; and its
+/// fields and its tail may hold no entry, where a chain ended by an entry flag
+/// holds one at least, so it is gated by `sce:present-if`, there where an entry
+/// is written.
+fn validate_tail_chain(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    chain: &str,
+    tail: crate::forge::model::TlvTail,
+    terminate_on: &TlvTerminateStrategy,
+    gated: bool,
+) -> Result<(), Located<ForgeError>> {
+    let rule = if !matches!(terminate_on, TlvTerminateStrategy::EntryFlag { .. }) {
+        "a chain whose kept identities are written from fields of their own says after each \
+         entry whether another follows, by the flag that ends it: end it by an entry flag \
+         (terminate-on=\"entry-flag\" entry-flag-name=\"<flag>\")"
+    } else if !gated {
+        "a chain whose kept identities are written from fields of their own is written from \
+         fields that may hold no entry, and a chain ended by an entry flag holds one entry at \
+         least wherever it is there: gate it by sce:present-if, so that it is there where an \
+         entry is written"
+    } else {
+        return Ok(());
+    };
+    let written = match tail {
+        crate::forge::model::TlvTail::List => "list",
+        crate::forge::model::TlvTail::Unlisted => "none",
+    };
+    Err(located(
+        node,
+        doc_name,
+        ValidationError::AttributeRuleViolated {
+            element: format!("<sce:tlv-chain id='{chain}'>"),
+            attr: "tail".into(),
+            value: written.into(),
+            rule: rule.into(),
+        },
+    ))
 }
 
 /// The value a chain reserves of a flag of its carrier (`reserved-flag="<carrier>.<flag>"
@@ -12692,6 +12794,16 @@ fn parse_codec_tlv_chain_from_node(
             &terminate_on,
             present_if.is_some(),
             max_depth,
+        )?;
+    }
+    if let Some(tail) = admission.as_ref().and_then(|a| a.tail) {
+        validate_tail_chain(
+            node,
+            doc_name,
+            &id,
+            tail,
+            &terminate_on,
+            present_if.is_some(),
         )?;
     }
 

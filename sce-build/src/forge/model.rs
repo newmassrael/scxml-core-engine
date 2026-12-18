@@ -2791,6 +2791,14 @@ pub struct TlvAdmission {
     /// of its entries, and is absent from the serialized form.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub place_by_identity: bool,
+    /// What the codec's parts hold of the chain beside the identities it keeps (`tail="list|none"`,
+    /// docs/adr/0180, amendment of 2026-12-18): where it is stated, each identity the chain keeps
+    /// is written from a field of its own of the codec's parts, in the order the document states
+    /// them, and the chain's member of the parts holds the entries written after them, or is
+    /// absent. Absent from the serialized form when `None`, the chain then held as the list of
+    /// its entries, so a document that does not use it keeps its AST.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tail: Option<TlvTail>,
     /// 1-based row of the `<sce:tlv-chain>` that states it, so a refusal of it names the row.
     /// Skipped from serialization, as every `line` on this model is.
     #[serde(skip)]
@@ -2905,6 +2913,22 @@ pub struct SetBodyDecl {
     /// this model is.
     #[serde(skip)]
     pub line: Option<u32>,
+}
+
+/// What the parts of a codec hold of a chain written from its kept identities beside them
+/// (`tail="list|none"`, docs/adr/0180, amendment of 2026-12-18): each identity the chain keeps
+/// (`keep`) in every build, other than one an `<sce:entry-flag-bind>` of the chain waits for, is
+/// written from a field of its own of the codec's parts, its body's parts, before the entries
+/// written after them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum TlvTail {
+    /// The entries written after the kept ones, held as a list.
+    #[serde(rename = "list")]
+    List,
+    /// No list: the chain is written from its kept fields alone.
+    #[serde(rename = "none")]
+    Unlisted,
 }
 
 /// What a chain does with a second entry of an identity it knows: `last` (the default) shows every

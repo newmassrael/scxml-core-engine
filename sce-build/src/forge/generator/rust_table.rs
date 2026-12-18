@@ -1111,6 +1111,18 @@ fn read_of(
             "the chain `{}` places its parts by identity, which no table writes",
             f.id
         )),
+        // docs/adr/0180, amendment of 2026-12-18: a chain whose kept
+        // identities are written from fields of their own writes each before
+        // its tail with a header the document fixes, which no row states: the
+        // codec is written printed.
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } if admission.tail.is_some() => no(format!(
+            "the chain `{}` writes its kept identities from fields of their own, which no \
+             table writes",
+            f.id
+        )),
         BitSize::TlvChain { .. } => {
             let (entry, held) = list_entry(at, inner, laid_out, stated)?;
             let alias = crate::forge::codec_totality::child_alias(f).unwrap_or_default();
@@ -2659,6 +2671,7 @@ mod tests {
             value: Some(0x02),
             document_name: "inner".into(),
             presents_nothing: false,
+            forwarded: Vec::new(),
         }];
         pick.rust_laid_out = false;
         let field = r#"<sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;

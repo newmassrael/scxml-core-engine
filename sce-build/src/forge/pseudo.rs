@@ -5831,6 +5831,15 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
             if admission.place_by_identity {
                 out.line("admit-place by-identity");
             }
+            // docs/adr/0180, amendment of 2026-12-18: the chain's tail beside
+            // the identities it writes from fields of their own; a chain that
+            // states none writes no line.
+            if let Some(tail) = admission.tail {
+                out.line(match tail {
+                    crate::forge::model::TlvTail::List => "admit-tail list",
+                    crate::forge::model::TlvTail::Unlisted => "admit-tail none",
+                });
+            }
             // Each identity whole, its id and the mandatory mark its entries
             // bear (docs/adr/0199, amendment of 2026-12-10), then its repeat,
             // then each optional part in one order: the field it is kept in,

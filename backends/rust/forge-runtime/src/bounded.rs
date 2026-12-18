@@ -1764,6 +1764,28 @@ impl<I: Iterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     }
 }
 
+impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
+    /// The same entries under the bound `TO`, at least `MAX`, which the build
+    /// checks: what holds at most `MAX` entries holds at most `TO`. The parts
+    /// of a chain that writes the identities it keeps from fields of their own
+    /// hold the entries after them within what the chain's bound leaves, and
+    /// present them as the chain's walk by this (docs/adr/0180, amendment of
+    /// 2026-12-18).
+    ///
+    /// ```
+    /// use sce_forge_runtime::codec::BoundedIter;
+    ///
+    /// let entries = [1u8, 2];
+    /// let walk: BoundedIter<_, 2> = BoundedIter::new(entries.iter()).expect("two entries");
+    /// let wide: BoundedIter<_, 4> = walk.widened::<4>();
+    /// assert_eq!(wide.len(), 2);
+    /// ```
+    pub fn widened<const TO: usize>(self) -> BoundedIter<I, TO, MIN> {
+        const { assert!(MAX <= TO, "a bound is widened to one no smaller") };
+        BoundedIter { iter: self.iter }
+    }
+}
+
 impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     /// The same entries as a list that is there, of at least `LEAST`: `None`
     /// where there are none, or fewer than `LEAST`. A chain placed by identity

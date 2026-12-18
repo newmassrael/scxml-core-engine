@@ -3986,6 +3986,7 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     known: Vec::new(),
                     reserved: None,
                     place_by_identity: false,
+                    tail: None,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 }));
@@ -4046,6 +4047,31 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     });
                 }
                 admission.place_by_identity = true;
+            }
+            // The chain's tail beside its kept identities (docs/adr/0180,
+            // amendment of 2026-12-18).
+            Some("admit-tail") => {
+                let BitSize::TlvChain {
+                    admission: Some(admission),
+                    ..
+                } = &mut f.bit_size
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit-tail` follows the `admit` clause of a tlv-chain field"
+                            .to_string(),
+                    });
+                };
+                admission.tail = match (kw.get(1).copied(), kw.get(2)) {
+                    (Some("list"), None) => Some(crate::forge::model::TlvTail::List),
+                    (Some("none"), None) => Some(crate::forge::model::TlvTail::Unlisted),
+                    _ => {
+                        return Err(ParseError {
+                            line: k.number,
+                            why: "`admit-tail` needs `list` or `none`".to_string(),
+                        });
+                    }
+                };
             }
             Some("known") => {
                 let BitSize::TlvChain {

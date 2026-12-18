@@ -14014,6 +14014,19 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   that order, then the forwarded ones, and sets the flag that ends the chain by
   each entry's place. A gated chain is there where its parts place an entry.
   The read is unchanged.
+- `tail="list"` or `tail="none"` on the chain (ADR 0180, amendment of
+  2026-12-18) writes each identity it keeps in every build (`keep`, no
+  `feature`), other than one an `<sce:entry-flag-bind>` waits for, from a
+  field of the codec's parts named by its `keep`: a `Maybe` of the body's
+  parts, read by the codec its `body` names, else by the arm of the entry
+  codec's variant its bits select. Under `list` the chain's own field holds the
+  entries after them, at most its `max-depth` less the kept fields; under
+  `none` the parts hold no such field. The encode writes the present kept
+  fields in the order the document states them, each a header of its identity
+  with the flag that ends the chain set where an entry follows it, then the
+  entries of the list, and a gated chain is there where an entry is written.
+  The value, its view and its builder hold the chain's list as before and write
+  the same bytes. The read is unchanged.
 
 - **Accepted** on the Rust backend, which judges each entry in a view's read
   before the chain's hook is shown it, by the set the read's cursor carries
@@ -14104,7 +14117,15 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   identity, else the `keep`, `feature` or `body` of the first `<sce:known>`
   that names one, else the chain's reserved value, else its admission, else
   the first `<sce:admission-set>`. On every backend but Rust, a chain placed by
-  identity is refused by its `place`. On every backend, a chain that states its admission and carries more than one
+  identity is refused by its `place`, and one that writes its kept identities
+  from fields of their own by its `tail`. On Rust, a chain of the latter whose
+  table would write the codec is printed, as a placed one is; one is refused
+  where a kept identity's body has no codec (no `body` and no arm its bits
+  select), where its carrier holds a flag that is neither the identity's nor
+  the one that ends the chain, where the arm's codec takes an input the chain
+  binds by no `<sce:entry-flag-bind>`, where the kept fields are more than its
+  `max-depth` (or as many, under `list`), or where the codec is read in place
+  (`sce:source="in-place"`). On every backend, a chain that states its admission and carries more than one
   flag from one entry to the next (`<sce:entry-flag-bind>`) is refused by its
   binds (ADR 0229, D1). On Rust, a chain that states admission and whose scan
   is no table (it carries a test of the entry before it, or ends on a flag of
@@ -14115,7 +14136,7 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   or the head without `mandatory-flag` or `entry-id`; a reserved value on a
   chain that states no admission, or one of its two attributes without the
   other; `place="by-identity"` without the head, or with a `<sce:known>` that
-  names no `keep`), `codec/chain-known-id-duplicate`,
+  names no `keep`; `tail` without the head), `codec/chain-known-id-duplicate`,
   `codec/chain-mandatory-flag-not-carrier-bit` and
   `codec/chain-known-id-outside-identity` (an identity no entry has, or one
   whose bits hold the reserved value); a malformed value is
@@ -14131,7 +14152,9 @@ The rest of a participant's rule is stated in the document too (ADR 0199):
   is no word it takes, a `mandatory` that is not `true` or `false`, a `keep`
   of a placed chain named `forwarded`, and a
   placed chain ended by an entry flag and not gated by `sce:present-if`, or
-  knowing more identities than its `max-depth`; a `<sce:known>` without
+  knowing more identities than its `max-depth`, a `tail` beside `place` or on a
+  chain none of whose `<sce:known>` names a `keep`, and a chain with a `tail`
+  not ended by an entry flag or not gated by `sce:present-if`; a `<sce:known>` without
   `mandatory`, or a set's `<sce:body>` without one of its attributes, is
   `validation/missing-attribute`.
 

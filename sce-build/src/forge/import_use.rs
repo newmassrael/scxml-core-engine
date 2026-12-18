@@ -149,7 +149,8 @@ enum Arms {
     /// The arms no build feature gates, and the catch-all, and the bodies of
     /// the known identities no build feature gates: what every build names.
     EveryBuild,
-    /// Every arm and no body: what a type of the codec holds.
+    /// Every arm, and no body but that of an identity a chain keeps in a
+    /// field of its own: what a type of the codec holds.
     Held,
 }
 
@@ -307,11 +308,17 @@ impl Names<'_> {
                 ..
             } = &field.bit_size
             {
+                // A chain that writes the identities it keeps from fields of
+                // their own (docs/adr/0180, amendment of 2026-12-18) holds the
+                // body of each it keeps in every build in its parts.
+                let held = |known: &crate::forge::model::TlvKnown| {
+                    admission.tail.is_some() && known.keep.is_some() && known.feature.is_none()
+                };
                 for known in &admission.known {
                     let read = match arms {
                         Arms::All => true,
                         Arms::EveryBuild => known.feature.is_none(),
-                        Arms::Held => false,
+                        Arms::Held => held(known),
                     };
                     if read {
                         self.opt_name(known.body.as_deref());

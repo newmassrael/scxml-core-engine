@@ -2913,6 +2913,19 @@
            `<sce:known>`. A backend that does not lower it refuses the codec
            by name. -->
       <xs:attribute name="place" type="sce:tlvPlaceType"/>
+      <!-- docs/adr/0180, amendment of 2026-12-18: `tail="list|none"` writes
+           each identity the chain keeps (`keep` on its `<sce:known>`) in
+           every build, other than one an `<sce:entry-flag-bind>` of the
+           chain waits for, from a field of its own of the codec's parts, its
+           body's parts, in the order the document states them; the chain's
+           member of the parts holds the entries written after them (`list`)
+           or is absent (`none`). Only with the head above
+           (`codec/chain-admission-incomplete`), never with
+           `place="by-identity"`, with a `keep` on some `<sce:known>`, and
+           on a chain gated by `sce:present-if` where it ends on an entry flag
+           or states `none`. A backend that does not lower it refuses the
+           codec by name. -->
+      <xs:attribute name="tail" type="sce:tlvTailType"/>
       <!-- RFC §synth-5-B — `<sce:tlv-chain sce:present-if="P">`
            gates the entire chain on a flag predicate (mirrors the
            repeat-with-present-if lift). When the predicate is
@@ -2959,6 +2972,17 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="list"/>
       <xs:enumeration value="by-identity"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- What the parts of a codec hold of a chain beside the identities it
+       writes from fields of their own (docs/adr/0180, amendment of
+       2026-12-18): `list`, the entries written after them, as a list;
+       `none`, no list. -->
+  <xs:simpleType name="tlvTailType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="list"/>
+      <xs:enumeration value="none"/>
     </xs:restriction>
   </xs:simpleType>
 

@@ -576,6 +576,18 @@ impl<I: Iterator, A: Law, const MAX: usize, const MIN: usize> Lawful<BoundedIter
             law: PhantomData,
         }
     }
+
+    /// The same entries from the same start under the bound `TO`, at least
+    /// `MAX` ([`BoundedIter::widened`]): the law holds of the entries whatever
+    /// their bound, so the walk keeps it (docs/adr/0180, amendment of
+    /// 2026-12-18).
+    pub fn widened<const TO: usize>(self) -> Lawful<BoundedIter<I, TO, MIN>, A> {
+        Lawful {
+            start: self.start,
+            list: self.list.widened::<TO>(),
+            law: PhantomData,
+        }
+    }
 }
 
 impl<I: Iterator, A: LawOver<I::Item>, const MAX: usize, const MIN: usize> IntoIterator

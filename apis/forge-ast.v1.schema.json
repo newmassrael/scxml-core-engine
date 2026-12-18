@@ -12385,6 +12385,17 @@
             }
           ],
           "description": "The value of a flag of the carrier that is reserved (`reserved-flag=\"<carrier>.<flag>\" reserved-value=\"V\"`, docs/adr/0199, D2), which a set that refuses it refuses first. Absent from the serialized form when `None`, so a document that does not use it keeps its AST."
+        },
+        "tail": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TlvTail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the codec's parts hold of the chain beside the identities it keeps (`tail=\"list|none\"`, docs/adr/0180, amendment of 2026-12-18): where it is stated, each identity the chain keeps is written from a field of its own of the codec's parts, in the order the document states them, and the chain's member of the parts holds the entries written after them, or is absent. Absent from the serialized form when `None`, the chain then held as the list of its entries, so a document that does not use it keeps its AST."
         }
       },
       "required": [
@@ -12522,6 +12533,25 @@
         "value"
       ],
       "type": "object"
+    },
+    "TlvTail": {
+      "description": "What the parts of a codec hold of a chain written from its kept identities beside them (`tail=\"list|none\"`, docs/adr/0180, amendment of 2026-12-18): each identity the chain keeps (`keep`) in every build, other than one an `<sce:entry-flag-bind>` of the chain waits for, is written from a field of its own of the codec's parts, its body's parts, before the entries written after them.",
+      "oneOf": [
+        {
+          "description": "The entries written after the kept ones, held as a list.",
+          "enum": [
+            "list"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No list: the chain is written from its kept fields alone.",
+          "enum": [
+            "none"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "TlvTerminateStrategy": {
       "description": "RFC §synth-5-B — TLV chain termination strategy. Names how the chain decoder decides where the chain ends; pairs with the `max_depth` bound. v1 has two shapes:\n\n- [`TlvTerminateStrategy::ExhaustOrDepth`] (trunk default): the chain consumes entries until the cursor exhausts or `max_depth` is reached. Used by `codec_tlv_chain_basic` + the `codec_zenoh_ext_envelope` demo. Acceptable when nothing follows the chain on the wire — the trailing cursor IS the chain's tail.\n\n- [`TlvTerminateStrategy::EntryFlag`]: each entry's outer header carries a \"next-entry follows\" boolean flag (zenoh-pico `_Z_FLAG_Z_Z = 0x80` at bit 7 in every ext_msg header). The chain decoder reads the flag *after* each entry and stops the loop when it's clear, leaving the cursor at the start of whatever follows the chain on the wire (e.g. zenoh-pico request body's query/put/del variant after the ext chain). Mirrors `_z_msg_ext_decode_iter` (ext.c:226-238) verbatim. `flag_name` references a flag declared on the entry codec's flags carrier (typically the entry's outer header byte). The codec author guarantees the entry codec exposes a flags-bearing carrier with that flag — codegen reads `entry.<flag_name>()` after each decode.\n\n`max_depth` applies uniformly across both strategies. A chain past it is a list past its count, `TooManyElements` (docs/adr/0077 §4, §7). What differs is the evidence each strategy has that the frame is past it:\n\n- under `ExhaustOrDepth` the chain owns the codec's remaining wire, so bytes left after the loop are themselves the excess;\n\n- under `EntryFlag` other fields follow the chain, so leftover bytes prove nothing and the evidence is the flag: the last entry decoded declared a successor the loop did not take. That happens for two disjoint reasons and they are different failures — with bytes still on the cursor the frame carries an entry past the depth; with the cursor empty the peer's frame simply ended mid-chain, which is a short frame.\n\nNeither is inferable from a downstream field's failure: whether the next field's read happens to fail on a refused entry's bytes is a property of the peer's wire, not of the codec.",

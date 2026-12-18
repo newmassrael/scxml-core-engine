@@ -511,3 +511,48 @@ fn a_chain_placed_by_identity_is_a_document_the_grammar_accepts() {
         } if admission.place_by_identity
     )));
 }
+
+/// `tail="list"` and `tail="none"` on a gated chain that states its admission
+/// and keeps its identities (docs/adr/0180, amendment of 2026-12-18): a codec
+/// that writes its kept identities from fields of their own reaches the
+/// parser through the grammar.
+#[test]
+fn a_chain_that_writes_its_kept_identities_from_fields_is_a_document_the_grammar_accepts() {
+    for tail in ["list", "none"] {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
+  <datamodel>
+    <sce:flags id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:tlv-chain id="exts" type="codec_zenoh_ext_entry" sce:byte="1"
+                   sce:present-if="kind.Z" max-depth="4"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   tail="{tail}">
+      <sce:known id="0x21" mandatory="false" keep="count"/>
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+        );
+        let doc = parse_forge(&xml, label("push_message"))
+            .expect("a chain of kept fields must reach the parser, not stop in libxml2")
+            .expect("the forge entry point must claim a codec");
+        let m = match doc {
+            ForgeDocument::Codec(m) => m,
+            other => panic!("expected a codec, got {:?}", other.kind()),
+        };
+        assert!(m.fields.iter().any(|f| matches!(
+            &f.bit_size,
+            sce_build::forge::model::BitSize::TlvChain {
+                admission: Some(admission),
+                ..
+            } if admission.tail.is_some()
+        )));
+    }
+}

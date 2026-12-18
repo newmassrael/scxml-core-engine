@@ -475,6 +475,11 @@ pub struct EntryShape {
     /// The values of the variant's arms whose body codec presents nothing: no
     /// field and no variant of its own.
     pub empty_arm_tags: Vec<u64>,
+    /// Each arm of the variant with the document of its body and the inputs
+    /// the codec hands it, which a chain that writes the identities it keeps
+    /// from fields of their own writes each such body by (docs/adr/0180,
+    /// amendment of 2026-12-18).
+    pub arms: Vec<crate::forge::generator::ArmDocument>,
 }
 
 /// Whether the identifier `id` of a chain's entries can hold the key `key`: a
@@ -646,6 +651,7 @@ impl InputImports for Contexts<'_> {
                 fields: i.codec_fields.clone(),
                 variant: i.codec_variant.clone(),
                 empty_arm_tags: i.codec_empty_arms.iter().map(|arm| arm.value).collect(),
+                arms: i.codec_arm_documents.clone(),
             })
     }
 }
@@ -2405,6 +2411,7 @@ mod tests {
             fields: model.fields,
             variant: model.variant,
             empty_arm_tags: vec![0],
+            arms: Vec::new(),
         }
     }
 

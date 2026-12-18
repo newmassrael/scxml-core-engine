@@ -8676,3 +8676,30 @@ takes the `CryptoProvider` it runs on from its caller; none installs a process d
 - **The HTTPS binding's secrets and incarnations** (`draw_install_secret`, `draw_epoch`, `Freshness::draw`) are drawn
   from the operating system's random source (`getrandom`), whatever provider the TLS runs on; they read the
   provider's `secure_random` before. Their signatures are unchanged.
+## A Rust chain may write the identities it keeps from fields of their own: `tail` (ADR 0180, amendment of 2026-12-18)
+
+Landing: the commit that adds this section. No byte any codec writes or reads changes, and a codec whose document does
+not state `tail` generates as it did. SR30.
+
+- **A chain that states its admission may state `tail="list"` or `tail="none"`** on its `<sce:tlv-chain>`, beside a
+  `<sce:known keep>`, never beside `place`; the chain is ended by an entry flag and gated by `sce:present-if`. Each
+  identity it keeps in every build, other than one an `<sce:entry-flag-bind>` waits for, is then a member of the
+  codec's parts named by its `keep`, a `Maybe` of the parts of its body's codec (the `body` codec, or the codec of
+  the arm of the entry codec's variant its bits select: the unit arm's empty parts, the integer arm's `value: u64`,
+  the byte string arm's run), and an accessor of `{Codec}Source` that returns `Option<&impl {Body}Source>`. The
+  chain's own member holds the entries written after them, within `max-depth` less the kept fields, under
+  `tail="list"`, and is gone under `tail="none"`.
+- **A sender fills the fields** where it staged each entry in a slot of its own and copied the slots into a list:
+  `value: Maybe::some(..)` for the entry, `Maybe::none()` for none. The encode writes each present field in the order
+  the document states the identities, then the list, sets the flag that another entry follows on each but the last
+  and the gate flag of the chain where any entry is; `size_of` counts the same bytes.
+- **A body that says an input the chain hands after a marker is held clear.** A field's entry follows no entry a bind
+  waits for, so the value of a query (`0x43`, a ZBuf that says `after_shm` by its arm) is written in its inline arm
+  and the encode refuses a value that says it follows the marker, `CodecError::PresentIfMismatch`, before a byte is
+  written: the codec states `sce:encode-may-fail="true"`. Such a sender builds no list and no `Lawful` of one.
+- **A consumer's own `impl {Codec}Source`** adds one accessor for each kept field, returning `None` where it holds
+  every entry in its list: the codec's owned value and its view do so, and their `{chain}()` presents every entry.
+- **`BoundedIter::widened` and `Lawful::widened`** are new in the runtime: the same walk under a bound no smaller,
+  checked where the program is built.
+- **Every other backend refuses such a chain by its tail** (`generate/unsupported-feature`). No table writes it, so
+  every build reads and writes such a codec by its printed body.

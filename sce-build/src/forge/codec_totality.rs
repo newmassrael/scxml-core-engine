@@ -876,6 +876,82 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
             }
         }
     }
+
+    // docs/adr/0180, amendment of 2026-12-18: a chain that writes its kept
+    // identities from fields of their own writes the body of one that names
+    // its codec (`<sce:known body>`) by that codec. A kept body read by an arm
+    // of the entry codec refuses where that arm does, which the entry codec's
+    // own refusal already names. Its tail holds no more entries than its
+    // max-depth leaves after the kept fields, so the two never pass it.
+    for field in &m.fields {
+        let BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } = &field.bit_size
+        else {
+            continue;
+        };
+        if admission.tail.is_none() {
+            continue;
+        }
+        let named = out
+            .iter()
+            .any(|r| r.kind == RefusalKind::Child && r.element == field.id);
+        let refusing = admission
+            .known
+            .iter()
+            .filter(|known| known.keep.is_some() && known.feature.is_none())
+            .filter_map(|known| known.body.as_deref())
+            .find(|alias| imports.codec_may_fail(alias));
+        if let (false, Some(alias)) = (named, refusing) {
+            push(
+                out,
+                RefusalKind::Child,
+                &field.id,
+                format!("it writes a kept body by `{alias}`, whose encode can refuse"),
+            );
+        }
+        // A kept body written by an arm of the entry codec whose value says an
+        // input the chain hands each entry by the entry before it: a kept
+        // field follows no entry that sets it, so a body that says it set is
+        // refused.
+        let BitSize::TlvChain { entry_binds, .. } = &field.bit_size else {
+            continue;
+        };
+        let Some(shape) = child_alias(field).and_then(|alias| imports.entry_shape(alias)) else {
+            continue;
+        };
+        let Some((_, kept)) =
+            crate::forge::generator::kept_in_fields(field, &shape.fields, shape.variant.as_ref())
+        else {
+            continue;
+        };
+        let says_bound = kept.iter().find_map(|kept| {
+            let crate::forge::generator::IdentityArm::Selected(tag) = kept.arm else {
+                return None;
+            };
+            if kept.known.body.is_some() {
+                return None;
+            }
+            let arm = shape.arms.iter().find(|arm| arm.value == tag)?;
+            arm.forwarded
+                .iter()
+                .find(|input| input.said && entry_binds.iter().any(|b| b.input == input.from))
+                .map(|input| (kept.known.keep.as_deref().unwrap_or_default(), input))
+        });
+        if let Some((keep, input)) = says_bound {
+            push(
+                out,
+                RefusalKind::PresentIfMismatch,
+                &field.id,
+                format!(
+                    "the body kept in `{keep}` may say `{}` set, which the chain sets only \
+                     after the entry its `<sce:entry-flag-bind>` names",
+                    input.input
+                ),
+            );
+        }
+    }
     if let Some(variant) = &m.variant {
         for arm in variant.arms.iter().chain(variant.default_arm.iter()) {
             if imports.codec_may_fail(&arm.body_alias) {

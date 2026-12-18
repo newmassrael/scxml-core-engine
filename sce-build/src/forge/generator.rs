@@ -309,6 +309,24 @@ pub struct ArmDocument {
     /// a chain's known identity is judged by (docs/adr/0199, amendment of
     /// 2026-12-10).
     pub presents_nothing: bool,
+    /// Each flag-input of the arm's body codec that the importer binds to a
+    /// flag-input of its own (`<sce:flag-bind input source>`, `source` an
+    /// input's name): what a chain that writes the arm's body from a kept field
+    /// hands the body (docs/adr/0180, amendment of 2026-12-18).
+    pub forwarded: Vec<ForwardedInput>,
+}
+
+/// A flag-input of the body codec of an arm that the importer binds to a
+/// flag-input of its own ([`ArmDocument::forwarded`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardedInput {
+    /// The body codec's flag-input.
+    pub input: String,
+    /// The importer's flag-input it is bound to.
+    pub from: String,
+    /// Whether the body's value says the input (docs/adr/0065 §6 R4a), its
+    /// write then taking no argument for it.
+    pub said: bool,
 }
 
 /// A list field of an imported codec and the codec of its entries
@@ -1069,7 +1087,7 @@ pub struct ImportContext {
 
     /// For an import the renderer holds to judge the body against but no
     /// backend's code spells, so that no include, `use` or import line names
-    /// it ([`build_template_imports`]); `false` for every other import. Two
+    /// it ([`build_template_imports`]); `false` for every other import. Three
     /// imports are held so:
     ///
     /// * an enum the document names only as the tag of a union local it builds
@@ -1080,7 +1098,11 @@ pub struct ImportContext {
     ///   elements of, and that no expression names
     ///   ([`listed_element_records`]): an item over the list is typed as a
     ///   record of it, and the code walks, measures and lends the list without
-    ///   writing the element's type.
+    ///   writing the element's type;
+    /// * a codec a chain writes the body of an identity it keeps from a field
+    ///   of its own by (docs/adr/0180, amendment of 2026-12-18): the writer
+    ///   names it by its module's path, and the codec's value, view and
+    ///   storage hold none of it.
     #[serde(skip)]
     pub unspelled: bool,
 
@@ -17964,6 +17986,11 @@ fn rust_head_shared(
     if options.inline_encode || m.group_feature().is_some() || own.table {
         return false;
     }
+    // docs/adr/0180, amendment of 2026-12-18: a head that writes identities a
+    // chain keeps from fields of their own reads accessors no field names.
+    if m.fields.iter().any(|f| rust_source::tail_of(f).is_some()) {
+        return false;
+    }
     let Some(group) = options.body_reads.head_shape_group(&m.name) else {
         return false;
     };
@@ -22412,6 +22439,7 @@ fn render_codec(
     if matches!(l.lang, crate::generator::Language::Rust) {
         let named: Vec<&ImportContext> = imports
             .iter()
+            .filter(|i| !i.unspelled)
             .filter(|i| !(i.kind == "codec" && i.codec_is_borrowed))
             .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias)))
             .collect();
@@ -22602,7 +22630,7 @@ fn render_codec(
         // by (`ImportContext::module`), as its import line is.
         let owned_imports: Vec<serde_json::Value> = imports
             .iter()
-            .filter(|i| i.kind == "codec" && i.codec_is_borrowed)
+            .filter(|i| i.kind == "codec" && i.codec_is_borrowed && !i.unspelled)
             .map(|i| gated_use(&i.alias, format!("use {}::{}Owned;", i.module, i.type_name)).into())
             .collect();
         ctx.insert(
@@ -22861,9 +22889,11 @@ fn render_codec(
         // applies it. There is no `alloc` gate: the non-allocating profile is
         // a type, so the mirror compiles on the heap-free tier too.
         let storage_trait = rust_storage_trait(&m.name);
+        // An import no line spells is held by no field of the value
+        // ([`ImportContext::unspelled`]), so its storage is not asked.
         let children: Vec<(String, Option<String>)> = imports
             .iter()
-            .filter(|i| i.kind == "codec" && i.codec_is_borrowed)
+            .filter(|i| i.kind == "codec" && i.codec_is_borrowed && !i.unspelled)
             .map(|i| {
                 (
                     format!("super::{}::{}", i.namespace, i.type_name),
@@ -24440,46 +24470,27 @@ fn body_encoding_refusal(
     identity: u64,
     body: &ImportContext,
 ) -> Option<String> {
-    let variant = entry.codec_variant.as_ref()?;
-    if variant.peek_byte.is_some()
-        || !variant.tag_except.is_empty()
-        || variant.tag_field.as_deref() != Some(spans.carrier.as_str())
-    {
-        return None;
-    }
-    let carrier = entry.codec_fields.iter().find(|f| f.id == spans.carrier)?;
-    let (bit, width) = match &variant.tag_flag {
-        Some(name) => carrier
-            .flags
-            .iter()
-            .find(|flag| &flag.name == name)
-            .map(|flag| (flag.bit, flag.width))?,
-        None => (0, carrier.sce_type.int_bit_width().unwrap_or(64)),
-    };
-    let tag_bits = crate::forge::codec_constraints::flag_bits(bit, width);
-    let whole = spans.id_mask.checked_shl(spans.id_shift).unwrap_or(0);
-    if tag_bits & !whole != 0 {
-        return None;
-    }
-    let tag = (identity.checked_shl(spans.id_shift).unwrap_or(0) & tag_bits)
-        .checked_shr(bit)
-        .unwrap_or(0);
     let arm_of = |value: Option<u64>| {
         value.map_or_else(
             || "<sce:default>".to_string(),
             |value| format!("{value:#x}"),
         )
     };
-    let selected = if variant.arms.iter().any(|arm| arm.value == tag) {
-        Some(tag)
-    } else if variant.default_arm.is_some() {
-        None
-    } else {
-        return Some(format!(
-            "is named for an identity whose bits select the tag {tag:#x}, which no arm of the \
-             variant of '{}' reads",
-            entry.document_name
-        ));
+    let selected = match identity_arm(
+        spans,
+        entry.codec_variant.as_ref(),
+        &entry.codec_fields,
+        identity,
+    ) {
+        IdentityArm::Unstated => return None,
+        IdentityArm::Unread(tag) => {
+            return Some(format!(
+                "is named for an identity whose bits select the tag {tag:#x}, which no arm of the \
+                 variant of '{}' reads",
+                entry.document_name
+            ));
+        }
+        IdentityArm::Selected(selected) => selected,
     };
     // An arm whose body codec cannot be read is refused where it is imported.
     let selected = entry
@@ -24519,6 +24530,153 @@ fn body_encoding_refusal(
         )),
         _ => None,
     }
+}
+
+/// The arm of an entry codec's variant the bits of a chain's known identity
+/// select (docs/adr/0199, amendment of 2026-12-10), the chain's admission
+/// being `spans`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdentityArm {
+    /// The variant does not dispatch on bits of the identifier carrier that
+    /// are all bits of the identity, or the entry codec has none: the identity
+    /// states no encoding.
+    Unstated,
+    /// The bits select this tag, which no arm reads and no default arm takes.
+    Unread(u64),
+    /// The arm the bits select, by its tag; `None` for the default arm, which
+    /// takes a tag no arm reads.
+    Selected(Option<u64>),
+}
+
+/// [`IdentityArm`] of the identity `identity`, whole, of a chain whose
+/// admission is `spans`, its entry codec's variant `variant` and fields
+/// `fields`: the arm the variant dispatches to where it dispatches on bits of
+/// the identifier carrier that are all bits of the identity. The one reading
+/// of an identity's encoding a body's codec is judged against
+/// ([`body_encoding_refusal`]) and a kept identity's field is written by
+/// (docs/adr/0180, amendment of 2026-12-18).
+pub(crate) fn identity_arm(
+    spans: &AdmissionSpans,
+    variant: Option<&crate::forge::model::CodecVariant>,
+    fields: &[CodecField],
+    identity: u64,
+) -> IdentityArm {
+    let Some(variant) = variant else {
+        return IdentityArm::Unstated;
+    };
+    if variant.peek_byte.is_some()
+        || !variant.tag_except.is_empty()
+        || variant.tag_field.as_deref() != Some(spans.carrier.as_str())
+    {
+        return IdentityArm::Unstated;
+    }
+    let Some(carrier) = fields.iter().find(|f| f.id == spans.carrier) else {
+        return IdentityArm::Unstated;
+    };
+    let (bit, width) = match &variant.tag_flag {
+        Some(name) => match carrier.flags.iter().find(|flag| &flag.name == name) {
+            Some(flag) => (flag.bit, flag.width),
+            None => return IdentityArm::Unstated,
+        },
+        None => (0, carrier.sce_type.int_bit_width().unwrap_or(64)),
+    };
+    let tag_bits = crate::forge::codec_constraints::flag_bits(bit, width);
+    let whole = spans.id_mask.checked_shl(spans.id_shift).unwrap_or(0);
+    if tag_bits & !whole != 0 {
+        return IdentityArm::Unstated;
+    }
+    let tag = (identity.checked_shl(spans.id_shift).unwrap_or(0) & tag_bits)
+        .checked_shr(bit)
+        .unwrap_or(0);
+    if variant.arms.iter().any(|arm| arm.value == tag) {
+        IdentityArm::Selected(Some(tag))
+    } else if variant.default_arm.is_some() {
+        IdentityArm::Selected(None)
+    } else {
+        IdentityArm::Unread(tag)
+    }
+}
+
+/// An identity a chain writes from a field of its own (`tail="list|none"`,
+/// docs/adr/0180, amendment of 2026-12-18): one it keeps in every build
+/// (`keep`, no `feature`) that no `<sce:entry-flag-bind>` of the chain waits
+/// for, so that no entry after it is handed an input by it.
+#[derive(Debug, Clone)]
+pub(crate) struct KeptInField<'m> {
+    /// The identity as the document knows it.
+    pub(crate) known: &'m TlvKnown,
+    /// The identifier carrier of its entry with no flag set but the bits of
+    /// the identity, whole: what the encode writes before the body, with the
+    /// flag that ends the chain set where an entry follows it.
+    pub(crate) header: u64,
+    /// The arm of the entry codec's variant the identity's bits select.
+    pub(crate) arm: IdentityArm,
+}
+
+/// The admission of the chain `chain` whose entry codec's fields are
+/// `entry_fields` and whose variant is `entry_variant`, and the identities it
+/// writes from fields of their own ([`KeptInField`]), in the order the
+/// document states them: the one reading of them the Rust writer prints and the
+/// totality of the encode judges (docs/adr/0180, amendment of 2026-12-18).
+/// `None` where the chain writes none so, or its admission does not resolve.
+pub(crate) fn kept_in_fields<'m>(
+    chain: &'m CodecField,
+    entry_fields: &[CodecField],
+    entry_variant: Option<&CodecVariant>,
+) -> Option<(AdmissionSpans, Vec<KeptInField<'m>>)> {
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        entry_id: Some(identifier),
+        entry_binds,
+        ..
+    } = &chain.bit_size
+    else {
+        return None;
+    };
+    admission.tail?;
+    let spans = resolve_chain_admission(identifier, admission, entry_fields).ok()?;
+    // The value the chain's `entry-id` reads off a carrier holding `header`.
+    let carrier_name = identifier.carrier.as_deref().unwrap_or(&identifier.name);
+    let carrier = entry_fields.iter().find(|f| f.id == carrier_name)?;
+    let width = carrier.sce_type.int_bit_width().unwrap_or(64);
+    let read = match &identifier.carrier {
+        Some(_) => {
+            let flag = carrier.flags.iter().find(|f| f.name == identifier.name)?;
+            (
+                flag.bit,
+                crate::forge::codec_constraints::flag_bits(0, flag.width),
+            )
+        }
+        None if identifier.except.is_empty() => {
+            (0, crate::forge::codec_constraints::flag_bits(0, width))
+        }
+        None => (
+            0,
+            crate::forge::codec_constraints::resolve_excepted(carrier, width, &identifier.except)
+                .ok()?
+                .mask,
+        ),
+    };
+    let entry_id = |header: u64| header.checked_shr(read.0).unwrap_or(0) & read.1;
+    let kept = admission
+        .known
+        .iter()
+        .filter(|known| known.keep.is_some() && known.feature.is_none())
+        .map(|known| {
+            let whole = spans.whole(known.id, known.mandatory);
+            KeptInField {
+                known,
+                header: whole.checked_shl(spans.id_shift).unwrap_or(0),
+                arm: identity_arm(&spans, entry_variant, entry_fields, whole),
+            }
+        })
+        .filter(|kept| {
+            entry_binds
+                .iter()
+                .all(|bind| bind.previous_entry_id != entry_id(kept.header))
+        })
+        .collect();
+    Some((spans, kept))
 }
 
 /// Each body an admission set of `parent` reads by a codec of its own
@@ -25728,9 +25886,41 @@ fn validate_cross_codec_flag_bind(
                     _ => false,
                 })
         };
+        // docs/adr/0180, amendment of 2026-12-18: the codec of the arm a body
+        // kept in a field of its own is written by (`<entry alias>.<document>`)
+        // is held by the chain that keeps it, and handed what the entry codec
+        // forwards to that arm; the writer judges where each such input comes
+        // from (`kept_writes`).
+        let forwarded_to_kept_arm = |input: &str| {
+            parent.fields.iter().any(|chain| {
+                let BitSize::TlvChain {
+                    admission: Some(admission),
+                    ..
+                } = &chain.bit_size
+                else {
+                    return false;
+                };
+                let Some(entry_alias) = chain.tlv_chain_body_alias.as_deref() else {
+                    return false;
+                };
+                admission.tail.is_some()
+                    && imp
+                        .alias
+                        .strip_prefix(entry_alias)
+                        .is_some_and(|rest| rest.starts_with('.'))
+                    && imports
+                        .iter()
+                        .filter(|entry| entry.alias == entry_alias)
+                        .flat_map(|entry| &entry.codec_arm_documents)
+                        .filter(|arm| arm.document_name == imp.document_name)
+                        .flat_map(|arm| &arm.forwarded)
+                        .any(|forwarded| forwarded.input == input)
+            })
+        };
         for input in leaf_inputs {
             if !bound_inputs.contains(input.name.as_str())
                 && !supplied_by_every_consumer(&input.name)
+                && !forwarded_to_kept_arm(&input.name)
             {
                 return Err(ForgeError::Validation(Box::new(
                     ValidationError::CodecFlagInputUnbound {
@@ -35766,6 +35956,16 @@ pub(crate) fn prints_placed_chain(lang: crate::generator::Language) -> bool {
     matches!(lang, crate::generator::Language::Rust)
 }
 
+/// Whether the backend of `lang` prints a chain whose kept identities are
+/// written from fields of their own (`tail="list|none"`, docs/adr/0180,
+/// amendment of 2026-12-18): the Rust printer, whose parts hold each such
+/// identity's body in a member of its own and the chain's tail beside them.
+/// Every other backend refuses such a chain by its tail, whether or not it
+/// prints a chain's admission ([`tail_chain_refusal`]).
+pub(crate) fn prints_tail_chain(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
 /// Whether the backend of `lang` prints a codec whose writer reads a
 /// consumer's value where it lies (`sce:source="in-place"`, docs/adr/0232):
 /// the Rust printer, whose source trait a consumer's type implements and whose
@@ -35796,13 +35996,16 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// chain's admission ([`prints_chain_admission`]), a gated arm under a build
 /// feature ([`prints_feature_group_arm`]), a fixed value
 /// ([`prints_fixed_value`]), a value constraint ([`prints_value_constraint`]) and
-/// a text to the end of its frame ([`prints_text_tail`]). A backend that does not
-/// is asked of each codec whether it refuses it ([`codec_construct_refusal`]).
+/// a text to the end of its frame ([`prints_text_tail`]), and a chain placed by
+/// identity ([`prints_placed_chain`]) or written from its kept identities
+/// ([`prints_tail_chain`]). A backend that does not is asked of each codec
+/// whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_in_place_source(lang)
         && prints_identity_dispatch(lang)
         && prints_chain_admission(lang)
         && prints_placed_chain(lang)
+        && prints_tail_chain(lang)
         && prints_feature_group_arm(lang)
         && prints_fixed_value(lang)
         && prints_value_constraint(lang)
@@ -36113,6 +36316,11 @@ pub(crate) fn codec_construct_refusal(
                 (!prints_placed_chain(lang))
                     .then(|| placed_chain_refusal(lang, m))
                     .flatten()
+                    .or_else(|| {
+                        (!prints_tail_chain(lang))
+                            .then(|| tail_chain_refusal(lang, m))
+                            .flatten()
+                    })
             } else {
                 own_chain_admission_refusal(lang, m)
             }
@@ -36230,6 +36438,11 @@ fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel)
     if let Some(why) = placed_chain_refusal(lang, m) {
         return Some(why);
     }
+    // docs/adr/0180, amendment of 2026-12-18: so is a chain written from its
+    // kept identities, by its tail.
+    if let Some(why) = tail_chain_refusal(lang, m) {
+        return Some(why);
+    }
     let chain = m.fields.iter().find_map(|f| match &f.bit_size {
         BitSize::TlvChain {
             admission: Some(admission),
@@ -36304,6 +36517,34 @@ fn placed_chain_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
              chain's entries in the codec's parts by identity, has no {lang:?} lowering yet",
             m.name, f.id
         )),
+        _ => None,
+    })
+}
+
+/// [`codec_construct_refusal`] of a chain of `m` whose kept identities are
+/// written from fields of their own (`tail="list|none"`, docs/adr/0180,
+/// amendment of 2026-12-18), the first in wire order, on a backend that does
+/// not print one ([`prints_tail_chain`]): named by its tail. A backend that
+/// prints a chain's admission reads it, and still has parts that hold a chain
+/// as the list of its entries.
+fn tail_chain_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.fields.iter().find_map(|f| match &f.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } => admission.tail.map(|tail| {
+            format!(
+                "codec '{}': the <sce:tlv-chain id='{}' tail=\"{}\">, which writes each \
+                 identity the chain keeps from a field of its own of the codec's parts, has no \
+                 {lang:?} lowering yet",
+                m.name,
+                f.id,
+                match tail {
+                    crate::forge::model::TlvTail::List => "list",
+                    crate::forge::model::TlvTail::Unlisted => "none",
+                }
+            )
+        }),
         _ => None,
     })
 }

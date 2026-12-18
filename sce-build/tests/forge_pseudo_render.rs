@@ -1471,6 +1471,7 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
                     value_text: "0b11".to_string(),
                 }),
                 place_by_identity: true,
+                tail: None,
                 line: None,
             })),
         },

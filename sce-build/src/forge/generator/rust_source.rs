@@ -880,6 +880,16 @@ pub(super) fn spelled(plan: &EncodePlan<'_>) -> Result<(), String> {
             arm.codec
         ));
     }
+    // docs/adr/0180, amendment of 2026-12-18: the parts of a chain that writes
+    // its kept identities from fields of their own hold those fields beside
+    // the chain, which no case states.
+    if let Some(chain) = plan.model.fields.iter().find(|f| tail_of(f).is_some()) {
+        return Err(format!(
+            "the chain `{}` writes its kept identities from fields of their own, which a \
+             literal does not spell yet",
+            chain.id
+        ));
+    }
     Ok(())
 }
 
@@ -2240,6 +2250,332 @@ struct Child {
     parts_type: String,
 }
 
+/// An identity a chain writes from a field of its own (`tail="list|none"`,
+/// docs/adr/0180, amendment of 2026-12-18), as the printer writes it: the
+/// header of its entry, then its body by the codec that body is.
+struct KeptWrite {
+    /// The chain's id.
+    chain: String,
+    /// The accessor of the form trait and the member of the parts the field is
+    /// read through: its `keep`.
+    member: String,
+    /// The identity as the document spells it.
+    identity: String,
+    /// The bytes of the identifier carrier of its entry, in wire order, each
+    /// with the bit of it the flag that says another entry follows is, where
+    /// that flag is in it.
+    header: Vec<(u8, Option<u32>)>,
+    /// The import alias of the codec its body is written by.
+    alias: String,
+    /// The flag-inputs of that codec the chain hands it, each clear: a kept
+    /// field follows no entry a `<sce:entry-flag-bind>` waits for.
+    supplied: Vec<String>,
+    /// The flag-inputs that codec says which the chain hands only after the
+    /// entry a bind waits for, each with whether it says it in some values
+    /// only: a body that says one set is refused.
+    clear: Vec<(String, bool)>,
+}
+
+/// The import the body of `kept`, an identity the chain whose entry codec is
+/// `entry` writes from a field of its own, is written by among `imports`: the
+/// codec its `body` names, else the codec of the arm of the entry codec's
+/// variant its bits select, which the generation imports beside the
+/// document's own imports where the document does not.
+fn kept_body_import<'i>(
+    entry: &ImportContext,
+    kept: &crate::forge::generator::KeptInField<'_>,
+    imports: &'i [ImportContext],
+) -> Option<&'i ImportContext> {
+    match (&kept.known.body, kept.arm) {
+        (Some(alias), _) => imports
+            .iter()
+            .find(|i| &i.alias == alias && i.kind == "codec"),
+        (None, crate::forge::generator::IdentityArm::Selected(tag)) => {
+            let arm = entry
+                .codec_arm_documents
+                .iter()
+                .find(|arm| arm.value == tag)?;
+            imports
+                .iter()
+                .find(|i| i.kind == "codec" && i.document_name == arm.document_name)
+        }
+        (None, _) => None,
+    }
+}
+
+/// Whether the parts of the body of some identity the chain `chain` writes
+/// from a field of its own borrow from the caller, `imports` saying which do.
+fn kept_bodies_borrow(chain: &CodecField, imports: &[ImportContext]) -> bool {
+    let Some(entry) =
+        child_alias(chain).and_then(|alias| imports.iter().find(|i| i.alias == alias))
+    else {
+        return false;
+    };
+    let Some((_, kept)) = crate::forge::generator::kept_in_fields(
+        chain,
+        &entry.codec_fields,
+        entry.codec_variant.as_ref(),
+    ) else {
+        return false;
+    };
+    kept.iter().any(|kept| {
+        kept_body_import(entry, kept, imports).is_some_and(|body| body.codec_parts_lifetime)
+    })
+}
+
+/// [`KeptWrite`] of each identity a chain of the codec `input` names writes
+/// from a field of its own, in the order of the chains and of the identities
+/// each states, or why the printer has no such write.
+fn kept_writes(input: &Input<'_>, encode: &EncodePlan<'_>) -> Result<Vec<KeptWrite>, Unsupported> {
+    let mut out = Vec::new();
+    for chain in input.m.fields.iter().filter(|f| tail_of(f).is_some()) {
+        let refuse = |why: String| {
+            no(format!(
+                "the chain `{}` writes its kept identities from fields of their own, and {why}",
+                chain.id
+            ))
+        };
+        let BitSize::TlvChain {
+            terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+            entry_binds,
+            ..
+        } = &chain.bit_size
+        else {
+            return refuse("it is not ended by an entry flag".to_string());
+        };
+        if input.m.source.is_in_place() {
+            return refuse(
+                "the codec reads a consumer's value where it lies (sce:source=\"in-place\")"
+                    .to_string(),
+            );
+        }
+        if encode.roles.group_of(&chain.id).is_some() {
+            return refuse("a group its gate decides holds it".to_string());
+        }
+        let Some(entry) =
+            child_alias(chain).and_then(|alias| input.imports.iter().find(|i| i.alias == alias))
+        else {
+            return refuse("its entry codec is not imported".to_string());
+        };
+        let Some((spans, kept)) = crate::forge::generator::kept_in_fields(
+            chain,
+            &entry.codec_fields,
+            entry.codec_variant.as_ref(),
+        ) else {
+            return refuse(format!(
+                "its admission reads no entry of '{}'",
+                entry.document_name
+            ));
+        };
+        let Some(width) = spans.body_at else {
+            return refuse(format!(
+                "its identifier carrier `{}` is not the first field of '{}', of whole bytes",
+                spans.carrier, entry.document_name
+            ));
+        };
+        let carrier = entry
+            .codec_fields
+            .iter()
+            .find(|f| f.id == spans.carrier)
+            .expect("the admission's carrier is a field of the entry codec");
+        let Some(end) = carrier
+            .flags
+            .iter()
+            .find(|flag| &flag.name == flag_name && flag.width == 1)
+        else {
+            return refuse(format!(
+                "the flag `{flag_name}` that ends it is no one-bit flag of its identifier carrier \
+                 `{}`",
+                carrier.id
+            ));
+        };
+        let identity_bits = spans.id_mask.checked_shl(spans.id_shift).unwrap_or(0);
+        let follows = 1u64.checked_shl(end.bit).unwrap_or(0);
+        if let Some(other) = carrier.flags.iter().find(|flag| {
+            crate::forge::codec_constraints::flag_bits(flag.bit, flag.width)
+                & !(identity_bits | follows)
+                != 0
+        }) {
+            return refuse(format!(
+                "the flag `{}` of its identifier carrier is neither a bit of the identity nor \
+                 the flag that ends the chain, so no field of its own says it",
+                other.name
+            ));
+        }
+        let endian = match (width, entry.codec_model.as_ref()) {
+            (1, _) => Endian::Big,
+            (_, Some(model)) => match carrier.effective_endian(model.default_endian) {
+                Endian::Native => {
+                    return refuse(format!(
+                        "its identifier carrier `{}` is of the native byte order",
+                        carrier.id
+                    ));
+                }
+                endian => endian,
+            },
+            (_, None) => {
+                return refuse(format!(
+                    "the byte order of its identifier carrier `{}` is not known here",
+                    carrier.id
+                ));
+            }
+        };
+        if let Some(most) = encode_plan::list_bound(chain, &input.m.fields).most {
+            let fields = kept.len() as u64;
+            if fields > most || (tail_of(chain) == Some(TlvTail::List) && fields == most) {
+                return refuse(format!(
+                    "it writes {fields} of them from fields of their own, which leaves no entry of \
+                     its max-depth ({most}) for its list"
+                ));
+            }
+        }
+        let binds: Vec<&str> = entry_binds.iter().map(|b| b.input.as_str()).collect();
+        for kept in &kept {
+            let identity = crate::source_literal::as_written(
+                &kept.known.id_text,
+                format!("{:#x}", kept.known.id),
+            );
+            let Some(body) = kept_body_import(entry, kept, input.imports) else {
+                return refuse(format!(
+                    "the identity `{identity}` names no codec its body is written by (`body`), \
+                     and its bits select no arm of the variant of '{}'",
+                    entry.document_name
+                ));
+            };
+            if kept.known.body.is_none() && entry.codec_fields.len() != 1 {
+                return refuse(format!(
+                    "'{}' holds fields beside its identifier carrier and its variant, which the \
+                     field of the identity `{identity}` holds none of",
+                    entry.document_name
+                ));
+            }
+            if !body.codec_has_source {
+                return refuse(format!(
+                    "the codec '{}' the body of the identity `{identity}` is written by has no \
+                     source interface",
+                    body.document_name
+                ));
+            }
+            let forwarded: Vec<crate::forge::generator::ForwardedInput> =
+                match (&kept.known.body, kept.arm) {
+                    (None, crate::forge::generator::IdentityArm::Selected(tag)) => entry
+                        .codec_arm_documents
+                        .iter()
+                        .find(|arm| arm.value == tag)
+                        .map(|arm| arm.forwarded.clone())
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+            let supplied: Vec<String> = forwarded
+                .iter()
+                .filter(|f| !f.said && binds.contains(&f.from.as_str()))
+                .map(|f| f.input.clone())
+                .collect();
+            if let Some(handed) = encode
+                .handed
+                .get(&body.alias)
+                .and_then(|handed| handed.iter().find(|h| !supplied.contains(&h.input)))
+            {
+                return refuse(format!(
+                    "the codec '{}' the body of the identity `{identity}` is written by takes \
+                     the input `{}`, which no <sce:entry-flag-bind> of the chain hands it",
+                    body.document_name, handed.input
+                ));
+            }
+            let clear = forwarded
+                .iter()
+                .filter(|f| f.said && binds.contains(&f.from.as_str()))
+                .map(|f| {
+                    let partly = body.codec_partly_says_inputs.iter().any(|s| s == &f.input);
+                    (f.input.clone(), partly)
+                })
+                .collect();
+            let header = (0..width)
+                .map(|place| {
+                    let shift = match endian {
+                        Endian::Little => 8 * place,
+                        _ => 8 * (width - 1 - place),
+                    };
+                    let byte = (kept.header.checked_shr(shift).unwrap_or(0) & 0xFF) as u8;
+                    let flag = (shift..shift + 8)
+                        .contains(&end.bit)
+                        .then(|| end.bit - shift);
+                    (byte, flag)
+                })
+                .collect();
+            out.push(KeptWrite {
+                chain: chain.id.clone(),
+                member: codec_field_local_name(
+                    kept.known.keep.as_deref().unwrap_or_default(),
+                    crate::generator::Language::Rust,
+                ),
+                identity,
+                header,
+                alias: body.alias.clone(),
+                supplied,
+                clear,
+            });
+        }
+    }
+    // A gate on which identities such a chain holds, an input the codec says
+    // by the start of its list or a flag bound to an input its entries say
+    // reads the list alone, which no longer holds the kept identities.
+    for field in input.m.fields.iter().filter(|f| f.present_if.is_some()) {
+        let gate = field.present_if.as_ref().expect("filtered on its gate");
+        for clause in encode.clauses(gate) {
+            if let Clause::Member { chain, .. } = clause {
+                if tail_of(chain).is_some() {
+                    return no(format!(
+                        "the gate of `{}` reads which identities the chain `{}` holds, which \
+                         writes its kept identities from fields of their own",
+                        field.id, chain.id
+                    ));
+                }
+            }
+        }
+    }
+    for (input_name, source) in &encode.roles.inputs {
+        if let InputSource::List { list, .. } = source {
+            if input
+                .m
+                .fields
+                .iter()
+                .any(|f| &f.id == list && tail_of(f).is_some())
+            {
+                return no(format!(
+                    "the codec says `{input_name}` by the start of the chain `{list}`, which \
+                     writes its kept identities from fields of their own"
+                ));
+            }
+        }
+    }
+    for (_, by) in encode.roles.derived() {
+        for derivation in by {
+            let crate::forge::codec_roles::Derivation::BoundInput { binders } = derivation else {
+                continue;
+            };
+            for binder in binders {
+                if let BindSite::List { field } = &binder.site {
+                    if input
+                        .m
+                        .fields
+                        .iter()
+                        .any(|f| &f.id == field && tail_of(f).is_some())
+                    {
+                        return no(format!(
+                            "a flag is bound to the input `{}` the entries of the chain \
+                             `{field}` say, which writes its kept identities from fields of \
+                             their own",
+                            binder.input
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The Rust printer of a codec's encode plan (docs/adr/0081 §2): the plan, and
 /// what the printer spells it with.
 struct Plan<'a> {
@@ -2282,6 +2618,9 @@ struct Plan<'a> {
     /// is its own `size_of`, so the size is the sum of the fields' widths and
     /// no write is run to find it.
     sizing: Cell<bool>,
+    /// Each identity a chain writes from a field of its own (docs/adr/0180,
+    /// amendment of 2026-12-18), in the order the encode writes them.
+    kept: Vec<KeptWrite>,
 }
 
 /// Whether `m` has a source interface, given whether each codec it imports has
@@ -2756,6 +3095,20 @@ pub(crate) fn placed_admission(field: &CodecField) -> Option<&TlvAdmission> {
     }
 }
 
+/// What the parts of the codec hold of `field` beside the identities it keeps,
+/// where it is a chain that writes them from fields of their own
+/// (`tail="list|none"`, docs/adr/0180, amendment of 2026-12-18), and `None` for
+/// every other field.
+pub(crate) fn tail_of(field: &CodecField) -> Option<TlvTail> {
+    match &field.bit_size {
+        BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } => admission.tail,
+        _ => None,
+    }
+}
+
 /// The member of a chain's placed parts that holds the entry of the identity
 /// `known`: the field its view keeps the entry in (docs/adr/0180, D6), every
 /// identity of a placed chain naming one.
@@ -2793,12 +3146,19 @@ pub(crate) fn parts_body_type(m: &CodecModel, imports: &[ImportContext]) -> Stri
 }
 
 /// Whether the fields of a codec beside its variant are borrowed from the
-/// caller in its parts: text, bytes, a list, or an embedded body whose own
-/// parts borrow (`imports` say which do). The parts of its envelope
+/// caller in its parts: text, bytes, a list, or an embedded body or a body a
+/// chain writes from a field of its own whose own parts borrow (`imports` say
+/// which do). The parts of its envelope
 /// (`{Codec}EnvelopeParts`, docs/adr/0171), which hold those fields alone,
 /// carry a lifetime exactly then.
 fn fields_borrow(m: &CodecModel, imports: &[ImportContext]) -> bool {
     m.fields.iter().any(|f| {
+        // docs/adr/0180, amendment of 2026-12-18: a chain whose parts hold no
+        // list borrows where the body of an identity it writes from a field of
+        // its own does.
+        if tail_of(f) == Some(TlvTail::Unlisted) {
+            return kept_bodies_borrow(f, imports);
+        }
         if f.is_embed() {
             return child_alias(f).is_some_and(|alias| {
                 imports
@@ -2950,6 +3310,7 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        let kept = kept_writes(input, &encode)?;
         Ok(Plan {
             input,
             encode,
@@ -2961,6 +3322,7 @@ impl<'a> Plan<'a> {
             fixed_arm: Cell::new(None),
             fixed_tag_read: Cell::new(false),
             sizing: Cell::new(false),
+            kept,
         })
     }
 
@@ -3118,12 +3480,15 @@ impl<'a> Plan<'a> {
     /// the refusal analysis decides: what a caller sees is a `Result` for every
     /// codec.
     fn children_can_refuse(&self) -> bool {
-        child_aliases(self.m()).into_iter().any(|alias| {
-            self.input
-                .imports
-                .iter()
-                .any(|i| i.alias == alias && i.codec_source_can_refuse)
-        })
+        child_aliases(self.m())
+            .into_iter()
+            .chain(self.kept.iter().map(|kept| kept.alias.as_str()))
+            .any(|alias| {
+                self.input
+                    .imports
+                    .iter()
+                    .any(|i| i.alias == alias && i.codec_source_can_refuse)
+            })
     }
 
     // ── flag-inputs ──────────────────────────────────────────────────
@@ -3983,14 +4348,15 @@ impl<'a> Plan<'a> {
         for check in &self.encode.input_checks {
             self.input_check(check, derived, lines);
         }
+        self.kept_checks(lines);
         for field in &self.encode.gate_checks {
             let Some(gate) = &field.present_if else {
                 continue;
             };
             lines.push(format!(
-                "if ({}) != {}.is_some() {{\n    return Err({});\n}}",
+                "if ({}) != {} {{\n    return Err({});\n}}",
                 self.gate_test(gate, derived),
-                self.read_src(field),
+                self.presence_operand(field),
                 self.refuse(RefusalKind::PresentIfMismatch, &field.id),
             ));
         }
@@ -4184,6 +4550,97 @@ impl<'a> Plan<'a> {
         } else {
             param
         }
+    }
+
+    /// The identities the chain `chain` writes from fields of their own
+    /// ([`KeptWrite`]), in the order the encode writes them.
+    fn kept_of<'k>(&'k self, chain: &'k CodecField) -> impl Iterator<Item = &'k KeptWrite> + 'k {
+        self.kept.iter().filter(move |kept| kept.chain == chain.id)
+    }
+
+    /// The read of the field `kept` is written from: its accessor, or, while
+    /// the writes before a variant's body are printed apart, the parameter
+    /// that holds what it returned (docs/adr/0126), as [`Self::source_read`]
+    /// reads a field.
+    fn kept_read(&self, kept: &KeptWrite) -> String {
+        let mut reads = self.envelope_reads.borrow_mut();
+        let Some(reads) = reads.as_mut() else {
+            return format!("src.{}()", kept.member);
+        };
+        reads.insert(kept.member.clone());
+        envelope_param(&kept.member)
+    }
+
+    /// The type the accessor of the field `kept` is written from returns: its
+    /// body by reference, or none.
+    fn kept_accessor_type(&self, kept: &KeptWrite) -> String {
+        format!(
+            "Option<&impl {}>",
+            self.child_of_plan(&kept.alias).trait_path
+        )
+    }
+
+    /// The impls of the accessors of the fields identities are written from
+    /// (docs/adr/0180, amendment of 2026-12-18), each read by `read`.
+    fn kept_items(&self, read: impl Fn(&KeptWrite) -> String) -> String {
+        self.kept
+            .iter()
+            .map(|kept| {
+                format!(
+                    "    fn {member}(&self) -> {ty} {{\n        {read}\n    }}\n",
+                    member = kept.member,
+                    ty = self.kept_accessor_type(kept),
+                    read = read(kept),
+                )
+            })
+            .collect()
+    }
+
+    /// The declarations of [`Self::kept_items`] in the form trait.
+    fn kept_declarations(&self) -> String {
+        self.kept
+            .iter()
+            .map(|kept| {
+                format!(
+                    "    /// The entry of the identity `{identity}` of the chain `{chain}`, written\n\
+                     \x20   /// before its list from a field of its own (docs/adr/0180, amendment\n\
+                     \x20   /// of 2026-12-18): its body, or none.\n\
+                     \x20   fn {member}(&self) -> {ty};\n",
+                    identity = kept.identity,
+                    chain = kept.chain,
+                    member = kept.member,
+                    ty = self.kept_accessor_type(kept),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether the value holds `field`: a chain that writes identities from
+    /// fields of their own is there where its list or one of them holds an
+    /// entry (docs/adr/0180, amendment of 2026-12-18).
+    fn presence(&self, field: &CodecField) -> String {
+        self.presence_terms(field).join(" || ")
+    }
+
+    /// [`Self::presence`] as the operand of an operator: in parentheses where
+    /// it is a disjunction.
+    fn presence_operand(&self, field: &CodecField) -> String {
+        let terms = self.presence_terms(field);
+        match terms.as_slice() {
+            [one] => one.clone(),
+            _ => format!("({})", terms.join(" || ")),
+        }
+    }
+
+    /// The tests [`Self::presence`] joins: the read of `field`, then each
+    /// field an identity the chain `field` keeps is written from.
+    fn presence_terms(&self, field: &CodecField) -> Vec<String> {
+        let mut terms = vec![format!("{}.is_some()", self.read_src(field))];
+        terms.extend(
+            self.kept_of(field)
+                .map(|kept| format!("{}.is_some()", self.kept_read(kept))),
+        );
+        terms
     }
 
     /// Whether the encode reads `field` as an `Option` ([`Self::read_src`]):
@@ -5509,7 +5966,7 @@ impl<'a> Plan<'a> {
                     format!(
                         "{RUNTIME_CODEC}::Bounded<{RUNTIME_CODEC}::FrameSlice<'a, {}>, {}>",
                         child.parts_type,
-                        super::rust_list_bound_args(field, &self.m().fields)
+                        self.parts_list_bound_args(field)
                     ),
                 )
             };
@@ -5517,6 +5974,63 @@ impl<'a> Plan<'a> {
         match &field.sce_type {
             SceType::Bytes | SceType::String => super::rust_run_type(field, &self.m().fields, "'a"),
             other => self.l().type_name(other).to_string(),
+        }
+    }
+
+    /// The bound of the list `field` as its parts hold it, as the const
+    /// arguments of a runtime list type: the list's own, less, for a chain that
+    /// writes identities from fields of their own, those fields, which its
+    /// parts hold beside it (docs/adr/0180, amendment of 2026-12-18).
+    fn parts_list_bound_args(&self, field: &CodecField) -> String {
+        let mut bound = encode_plan::list_bound(field, &self.m().fields);
+        if tail_of(field).is_some() {
+            let fields = self.kept_of(field).count() as u64;
+            bound.most = bound.most.map(|most| most.saturating_sub(fields));
+        }
+        super::rust_bound_args(bound)
+    }
+
+    /// The read of the chain `field` by its parts, where it writes
+    /// identities from fields of their own (docs/adr/0180, amendment of
+    /// 2026-12-18): the entries after them, under the chain's own bound, which
+    /// is no smaller than theirs; none where the parts hold no list.
+    fn tail_read(&self, field: &CodecField, tail: TlvTail) -> String {
+        let bound = encode_plan::list_bound(field, &self.m().fields);
+        match tail {
+            TlvTail::Unlisted => {
+                let entry = self
+                    .child(field)
+                    .expect("a chain imports its entry codec")
+                    .parts_type
+                    .replace("'a", "'static");
+                let law = match self.encode.value(field) {
+                    Value::List { law, .. } => law,
+                    _ => Law::default(),
+                };
+                let walk = lawful(
+                    self.name(),
+                    &field.id,
+                    &law,
+                    format!(
+                        "{RUNTIME_CODEC}::BoundedIter<::core::iter::Empty<&'static {entry}>, {}>",
+                        super::rust_bound_args(bound)
+                    ),
+                );
+                format!("None::<{walk}>")
+            }
+            TlvTail::List => {
+                let accessor = self.accessor(field);
+                let walk = self.walk_of(field, false);
+                let widen = bound
+                    .most
+                    .map(|most| format!(".widened::<{most}>()"))
+                    .unwrap_or_default();
+                if self.optional(field) {
+                    format!("self.{accessor}.as_option().map(|_l| _l.{walk}{widen})")
+                } else {
+                    format!("self.{accessor}.{walk}{widen}")
+                }
+            }
         }
     }
 
@@ -5583,6 +6097,22 @@ impl<'a> Plan<'a> {
         let mut members = String::new();
         for field in &self.m().fields {
             if !self.has_accessor(field) {
+                continue;
+            }
+            // docs/adr/0180, amendment of 2026-12-18: the body of each identity
+            // the chain writes from a field of its own, before the chain's list,
+            // which the parts hold only under `tail="list"`.
+            for kept in self.kept_of(field) {
+                members.push_str(&format!(
+                    "    /// The body of the entry of the identity `{identity}` of `{chain}`, written\n    \
+                     /// before its list, or none.\n    pub {member}: {RUNTIME_CODEC}::Maybe<{body}>,\n",
+                    identity = kept.identity,
+                    chain = kept.chain,
+                    member = kept.member,
+                    body = self.child_of_plan(&kept.alias).parts_type,
+                ));
+            }
+            if tail_of(field) == Some(TlvTail::Unlisted) {
                 continue;
             }
             members.push_str(&format!(
@@ -5890,6 +6420,9 @@ impl<'a> Plan<'a> {
     /// lent, a list walked, anything else copied; one a value may hold none
     /// of out of the runtime's `Maybe`, lent as an `Option`.
     fn parts_read(&self, field: &CodecField) -> String {
+        if let Some(tail) = tail_of(field) {
+            return self.tail_read(field, tail);
+        }
         let accessor = self.accessor(field);
         let optional = self.optional(field);
         // docs/adr/0199, D7: the placed entries in the order the encode writes
@@ -5953,6 +6486,7 @@ impl<'a> Plan<'a> {
                 read = self.parts_read(field),
             ));
         }
+        items.push_str(&self.kept_items(|kept| format!("self.{}.as_option()", kept.member)));
         let lt = self.parts_lt();
         let parts = self.parts_name();
         let writes = self.form_writes(None);
@@ -6087,8 +6621,19 @@ impl<'a> Plan<'a> {
             return String::new();
         };
         let mut members = String::new();
+        // docs/adr/0180, amendment of 2026-12-18: no identity written from a
+        // field of its own, and no list where the parts hold none.
+        for kept in &self.kept {
+            members.push_str(&format!(
+                "\x20       {}: {RUNTIME_CODEC}::Maybe::none(),\n",
+                kept.member
+            ));
+        }
         for (place, member) in &vacant.members {
             let field = &self.m().fields[*place];
+            if tail_of(field) == Some(TlvTail::Unlisted) {
+                continue;
+            }
             let value = match member {
                 VacantMember::Zero(literal) => (*literal).to_string(),
                 VacantMember::Absent => format!("{RUNTIME_CODEC}::Maybe::none()"),
@@ -6356,6 +6901,7 @@ impl<'a> Plan<'a> {
                 ty = self.group_accessor_type(group),
             ));
         }
+        items.push_str(&self.kept_declarations());
         let writes = self.form_write_items();
         if self.in_place() {
             return self.source_trait_definition(&items, &writes);
@@ -6427,6 +6973,7 @@ impl<'a> Plan<'a> {
                 ty = self.group_accessor_type(group),
             ));
         }
+        items.push_str(&self.kept_items(|kept| format!("(**self).{}()", kept.member)));
         let params = self.input_params();
         let args = self.input_args();
         let result = self.write_result("K");
@@ -6679,6 +7226,16 @@ impl<'a> Plan<'a> {
                 ty = self.accessor_type(field),
             ));
         }
+        // A form that holds the chain as its list holds every entry in it, and
+        // no field of its own (docs/adr/0180, amendment of 2026-12-18).
+        items.push_str(&self.kept_items(|kept| {
+            format!(
+                "None::<&{}>",
+                self.child_of_plan(&kept.alias)
+                    .parts_type
+                    .replace("'a", "'static")
+            )
+        }));
         let body = if self.m().variant.is_some() {
             // The arm the value holds, each body lent.
             let enum_name = self.body_enum();
@@ -7230,6 +7787,13 @@ impl<'a> Plan<'a> {
             .iter()
             .filter(|field| reads.contains(&self.accessor(field)))
             .collect();
+        // docs/adr/0180, amendment of 2026-12-18: each field an identity is
+        // written from that the head reads, after the codec's fields.
+        let kept: Vec<&KeptWrite> = self
+            .kept
+            .iter()
+            .filter(|kept| reads.contains(&kept.member))
+            .collect();
         let params: String = fields
             .iter()
             .map(|field| {
@@ -7239,10 +7803,18 @@ impl<'a> Plan<'a> {
                     self.accessor_type(field)
                 )
             })
+            .chain(kept.iter().map(|kept| {
+                format!(
+                    "{}: {}, ",
+                    envelope_param(&kept.member),
+                    self.kept_accessor_type(kept)
+                )
+            }))
             .collect();
         let args: String = fields
             .iter()
             .map(|field| format!("src.{}(), ", self.accessor(field)))
+            .chain(kept.iter().map(|kept| format!("src.{}(), ", kept.member)))
             .collect();
         let overridden = !self.overridable().is_empty();
         let (writer, over_param, over_arg) = if overridden {
@@ -7263,7 +7835,8 @@ impl<'a> Plan<'a> {
         lines.push("Ok(())".to_string());
         // Every field the head reads is a parameter, beside the sink, the flag
         // inputs and the flags a parent sets; clippy counts past seven.
-        let arity = fields.len() + 1 + self.given_inputs().count() + usize::from(overridden);
+        let arity =
+            fields.len() + kept.len() + 1 + self.given_inputs().count() + usize::from(overridden);
         let allow = if arity > 7 {
             "\x20   #[allow(clippy::too_many_arguments)]\n"
         } else {
@@ -8663,16 +9236,15 @@ impl<'a> Plan<'a> {
         };
         let mut presences: Vec<String> = Vec::new();
         for (index, (gated_field, when_clear)) in planned.of.iter().enumerate() {
-            let present = format!("{}.is_some()", self.read_src(gated_field));
             // The flag is set exactly when the field is present, or exactly when
             // it is absent for a field gated on `!flag`.
             let local = format!("{}_{index}", self.local("_p_", id));
             lines.push(format!(
                 "let {local}: bool = {};",
                 if *when_clear {
-                    format!("!{present}")
+                    format!("!{}", self.presence_operand(gated_field))
                 } else {
-                    present
+                    self.presence(gated_field)
                 }
             ));
             presences.push(local);
@@ -8805,6 +9377,9 @@ impl<'a> Plan<'a> {
         derived: &Derived,
         lines: &mut Vec<String>,
     ) {
+        // docs/adr/0180, amendment of 2026-12-18: the identities the chain
+        // writes from fields of their own, before its list.
+        self.kept_entries(field, derived, lines);
         // A field derived whole whose gate is its own is written where it is
         // present: the gate flag is derived from the field it gates, and a length
         // field that is itself gated is announced by the same flag.
@@ -9065,6 +9640,91 @@ impl<'a> Plan<'a> {
             // of a carrier, read as the codec reads it.
             Guard::Gate => lines.extend(self.guarded_by_flag(field, body, derived)),
             Guard::Always => lines.extend(body),
+        }
+    }
+
+    /// The entries of the identities the chain `chain` writes from fields of
+    /// their own (docs/adr/0180, amendment of 2026-12-18), each where its
+    /// field holds a body: the header of its identity, the flag that says
+    /// another entry follows set where a later field holds one or the list
+    /// holds any, then the body by its codec; or, sizing, the width of each.
+    fn kept_entries(&self, chain: &CodecField, derived: &Derived, lines: &mut Vec<String>) {
+        let kept: Vec<&KeptWrite> = self.kept_of(chain).collect();
+        for (place, entry) in kept.iter().enumerate() {
+            let follows = kept[place + 1..]
+                .iter()
+                .map(|later| format!("{}.is_some()", self.kept_read(later)))
+                .chain(std::iter::once(format!("{} > 0", self.count_local(chain))))
+                .collect::<Vec<_>>()
+                .join(" || ");
+            let body = self.child_of_plan(&entry.alias);
+            let args = self.thread_args_supplying(&entry.alias, derived, &|input| {
+                entry
+                    .supplied
+                    .iter()
+                    .any(|supplied| supplied == input)
+                    .then(|| "0".to_string())
+            });
+            lines.push(format!("if let Some(_b) = {} {{", self.kept_read(entry)));
+            for (byte, flag) in &entry.header {
+                let written = match flag {
+                    None => format!("0x{byte:02X}"),
+                    Some(bit) => {
+                        let set = match bit {
+                            0 => format!("u8::from({follows})"),
+                            bit => format!("(u8::from({follows}) << {bit})"),
+                        };
+                        match byte {
+                            0 => set,
+                            byte => format!("0x{byte:02X} | {set}"),
+                        }
+                    }
+                };
+                lines.push(format!("    {}", self.put_u8(&written)));
+            }
+            if self.sizing.get() {
+                lines.push(format!(
+                    "    _n += {}::size_of(_b{args}){};",
+                    body.type_name,
+                    self.size_pass(&entry.alias, &chain.id)
+                ));
+            } else {
+                lines.push(format!(
+                    "    {}::write_form(_b, w{args}){};",
+                    body.trait_path,
+                    self.child_write(&entry.alias, &chain.id)
+                ));
+            }
+            lines.push("}".to_string());
+        }
+    }
+
+    /// Each input the body of an identity a chain writes from a field of its
+    /// own says that the chain hands only after the entry a bind waits for,
+    /// held clear (docs/adr/0180, amendment of 2026-12-18): no entry is written
+    /// before such a field, so a body that says one set has no frame. Made in
+    /// the prologue, so nothing is written first.
+    fn kept_checks(&self, lines: &mut Vec<String>) {
+        for entry in &self.kept {
+            for (input, partly) in &entry.clear {
+                let says = format!(
+                    "{}::input_{}",
+                    self.child_of_plan(&entry.alias).type_name,
+                    filters::to_snake_case(input.clone())
+                );
+                // A body that says the input in every value is held by the
+                // function that reads it (clippy::redundant_closure).
+                let set = if *partly {
+                    format!("|_b| {says}(_b) == Some(true)")
+                } else {
+                    says
+                };
+                lines.push(format!(
+                    "if {}.is_some_and({set}) {{\n    return Err({});\n}}",
+                    self.kept_read(entry),
+                    self.refuse(RefusalKind::PresentIfMismatch, &entry.chain)
+                ));
+            }
         }
     }
 
