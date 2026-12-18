@@ -60,6 +60,10 @@
 - Amended 2026-12-11 by the main session under the owner's standing rule, at a consumer's exploration of three
   deployments, in one of which a feature is off: what stays possible may be asked from where a condition holds,
   `AG (from => EF cond)`, by the `from` of `<sce:possible>` (section D9, "Amended 2026-12-11").
+- Amended 2026-12-18 by the main session under the owner's standing rule, at four items of the landing queue refused
+  after hours for two commits that changed a proved file's contracts and named no reason, whose repair was a reworded
+  message: D11's judge is asked of each commit as it is made, by `commit-msg`, with the verdict the gate gives, and the
+  gate stays the judge of a push's ranges (section D11, "Amended 2026-12-18").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -431,6 +435,35 @@ gave the rest their runs was one, and is two. What it does not see: a definition
 both use is the model's, so a check made hollow through it is seen by the runs that must fail (D5) and not here; a rule
 that is itself changed, which is a commit of its own and a person's to read. D10's `<sce:ensure>` joins it when it is
 built, and the second judgement (the last bullet) is not a gate's: it is asked of whoever runs two agents.
+
+**Amended 2026-12-18: judged at the commit as well.** The rule is one commit's own, its files and its message, yet it
+was judged only by the gate `formal-isolation` over a push's ranges, which the landing queue reaches hours after the
+commit. On 2026-12-18 four items of the queue (927 to 930) were refused that way, for two commits that changed
+`backends/rust/formal-spec/view.rs` and gave no bullet `- Spec: <why>`; the repair was a reworded message. A rule of
+one commit belongs where the commit is made, where it costs nothing.
+- **The hook asks the same judge.** `commit-msg` (`tools/git-hooks/formal-isolation-gate.sh`) writes the commit being
+  made as an object no ref names, the index's tree under the parent the commit will have with its message as git keeps
+  it, and runs `sce-codegen formal isolation <parent>..<that commit>`, the command the gate runs. The hook holds no rule
+  and no classification of its own, so the commit and the gate give one verdict of one commit by one command.
+- **Not a declared list of paths.** What a commit changes of a check is read out of the parent by parsing what the
+  manifests declare: a property and what only it is made of, the checks and bounds of a configuration, the contracts of
+  a proved file. A path decides none of it (a model's module changes beside code unless a property of it changes), so
+  a data file read by the hook could name only paths, and a hook that read more would be a second judge, which ADR
+  0146 rejects ("A copy of the judge in the consumer").
+- **The commit judged is the one git makes.** Its parent is HEAD, or for an amend, which git does not name to the hook,
+  HEAD's parent: a message that carries HEAD's `Change-Id` is HEAD written again (COMMIT_FORMAT.md, "Trailers"). As
+  the gate does, the hook judges no merge (a merge is judged by the commits it brings) and no first commit; nor a
+  `fixup!`, `squash!` or `amend!` commit, which is folded into the commit it names before a push carries it.
+- **A missing generator is a stated skip.** A commit builds nothing, and a generator built from other sources may hold
+  another judge, which would refuse or pass a commit the gate does not. So the hook asks the shell locator for one built
+  from the sources of the tree (`sce_codegen_current`), and where there is none it says the commit was not judged and
+  leaves it to the gate, as pre-commit leaves a missing clang-format to CI and staged mutation anchors that read a
+  generated tree to the sweep. The cost of the choice: in a fresh worktree, which holds no build, the commit is judged
+  by the gate alone, as before. `SKIP_COMMIT_MSG=1` waives it with the format.
+- Its test is `tools/git-hooks/test-formal-isolation-commit.sh`, which the gate `tree-hygiene` runs with the generator
+  its `cargo test` built: through the real `commit-msg`, a change of a property with no reason, one with code beside
+  it, an amend that puts code beside one and an amend that takes the reason out are refused; the same change with its
+  reason, a change of the model beside code, a merge, a `fixup!` commit, and a commit with no generator to ask are made.
 
 ### D12. The composition
 

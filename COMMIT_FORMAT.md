@@ -34,7 +34,9 @@ Change-Id: I<40 hex digits>
 - **1-3 items** - focus on key changes (fewer is better)
 - Be specific and technical
 - A commit that changes what a formal check says (docs/adr/0115, D11) changes nothing
-  else but documents, and one bullet names why: `- Spec: <why>`
+  else but documents, and one bullet names why: `- Spec: <why>`. The commit-msg hook
+  refuses one that does not where sce-codegen is built from the tree's sources, and the
+  gate `formal-isolation` judges every push
 - Reference W3C SCXML sections when applicable (e.g., "W3C SCXML 3.12.1")
 
 ### 2a. Trailers: the change's identity
