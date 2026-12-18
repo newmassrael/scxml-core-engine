@@ -674,6 +674,55 @@ names.
   from pieces, holds its length to their sum, its bytes to their order and its bound to their sum, and reads the frame
   back as the one text.
 
+## Amendment of 2026-12-18: a kept identity is written from a field of its own (SR30)
+
+D6 keeps the entry of an identity in a field on the read side only: the view adds `Maybe` of the entry's view, and the
+parts still hold the chain as the list of its entries. A sender that holds the value of a query in a field of its own
+copied it into an entry, and the entry into a list. Under an `<sce:entry-flag-bind>` it also built that list as a
+`Lawful` over the marker the value follows or not. SR30 asks for the write side of `keep`. A chain now states what its
+parts hold of it beside the identities it keeps, and the parts hold each of those in a field of its own, as the view
+does.
+
+- **The document.** `tail="list|none"` on `<sce:tlv-chain>` (`schemas/sce-forge-ext.xsd`, `tlvTailType`; the forge
+  AST's `TlvAdmission.tail`, absent where it is not stated, so a document that does not state it keeps its AST). It
+  is a part of the admission and needs a `<sce:known keep>`. It is refused beside `place`, which holds every entry in
+  its places. A chain that states it is ended by an entry flag, by which each entry says whether another follows, and
+  is gated by `sce:present-if`, since its fields may hold no entry.
+- **The fields.** Each identity the chain keeps in every build (`keep`, no `feature`) is a field of the codec's
+  parts. An identity an `<sce:entry-flag-bind>` waits for is not one, since an entry must precede what it sets. The
+  field is a `Maybe` of the parts of the codec its body is written by: the `body` codec, or the codec of the arm of
+  the entry codec's variant its bits select. A unit's parts are empty, so the field is a presence; an integer's are a
+  `u64`; a byte string's are its run. The form presents the field as `Option<&impl {Body}Form>`. The chain's own member
+  holds the entries written after the fields: within `max-depth` less the fields under `tail="list"`, presented
+  under the chain's bound (`BoundedIter::widened`, `Lawful::widened`), and no member under `tail="none"`, presented
+  as none. The owned value and the view hold the chain as its list and present no field.
+- **The write.** The fields are written before the list, in the order the document states the identities. Each
+  present field is written as an entry: the header is the identity, and the flag that ends the chain is set where a
+  later field or the list holds an entry. The chain's gate flag is set where any entry is, and `size_of` counts by the
+  same rule. The identity fixes every bit of its carrier but that flag, so a carrier that holds another flag is
+  refused. The fields and the list write the bytes the same entries in a list write; no wire changes.
+- **The inputs.** A field's entry follows no entry a bind waits for, so the chain hands its body 0 for each input the
+  entry codec forwards from a bound input. A body that says such an input itself is held to it clear before a byte is
+  written (`PresentIfMismatch` at the chain, which the totality names). The value of a query is such a body: its ZBuf
+  says `after_shm` by its arm, so the value is written in the inline arm and never as the marker's sliced form. With
+  `tail="none"` the marker is not written, and a sender builds no list and no `Lawful`.
+- **What is refused, by name.** Every backend but Rust refuses such a chain by its tail (`tail_chain_refusal`). No
+  table writes it, so every build prints it. The Rust printer refuses it:
+  - where the codec is read in place;
+  - where a group holds the chain;
+  - where the carrier holds another flag;
+  - where the fields leave the list no entry of its depth;
+  - where a gate reads which identities the chain holds;
+  - where an input is said by the start of its list or bound to its entries;
+  - where a body has no codec, or takes an input the chain does not hand it.
+- **Tests.** `sce-build/tests/a_kept_identity_is_written_from_a_field_of_its_own.rs` holds the parse, each
+  refusal, the AST, the refusal of every other backend and the printed fields, flags and checks.
+  `the_grammar_accepts_what_the_parser_accepts.rs` holds the grammar.
+  `backends/rust/forge-conformance/tests/forge_chain_kept.rs` holds the bytes of each shape of fields and list to
+  the twin that holds them as its list, the flag of the first, a middle and the last entry with and without a list,
+  the chain of no list, `size_of` to the length written, the frame read back, and the value of a query written and
+  refused.
+
 ## Order of the changes
 
 1. This record.
