@@ -772,11 +772,15 @@ impl CodecVariantDispatchView {
     /// [`Self::read`] into `_out`, the place the caller names
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
-    /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does. An arm
-    /// `_out` does not hold, or a gated body it holds none of, is first made
-    /// holding its body's default, so each body is read by one call, and this
-    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// stands in `_out`. A body whose view is read by its value read is
+    /// stored there by that read, an arm made of it once whatever `_out` held
+    /// and a gated body made present holding it, with no default of it made
+    /// first (docs/adr/0227, amendment of 2026-12-18). Any other is read in
+    /// place where `_out` holds that arm or a present body already, as a
+    /// destination read into frame after frame does, and is otherwise first
+    /// made holding its body's default. So each body is read by one call, and
+    /// this is the one body of the view (docs/adr/0227, amendment of
+    /// 2026-12-13).
     /// On a refusal `_out` holds what the reads made of the frame and is not
     /// to be read.
     ///
@@ -789,45 +793,26 @@ impl CodecVariantDispatchView {
         // sit before the variant suffix on the wire).
         let raw = cursor.take_array::<1>();
         let msg_id = raw[0];
-        // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
-        // another arm, the arm is first made holding its body's default, as
-        // the eager form installs it, so the body is read in place by its read
-        // into place alone and no value read of it is reached from here
-        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
-        // frame after frame holds the arm already and is read as it is. The
+        // Dispatch on the tag field; each arm makes `_out.body` hold its body's
+        // view by one call (docs/adr/0227). A body whose view is read by its
+        // value read, which its read into place stores whole, is read so and
+        // made the arm once where `_out.body` stands, whatever arm it held: no
+        // default of the body is made first (docs/adr/0227, amendment of
+        // 2026-12-18). A body whose view is read where it stands is read in
+        // place where `_out.body` holds its arm, as a destination read into
+        // frame after frame does; where it holds another, the arm is first made
+        // holding the body's default, the one payload safe Rust makes an enum
+        // hold before a body is read into it, so no value read of the body is
+        // reached from here (docs/adr/0227, amendment of 2026-12-13). The
         // default arm (when declared) carries the runtime tag value so encode
         // can round-trip it back onto the wire.
         match msg_id {
-            1u8 => {
-                if !matches!(_out.body, CodecVariantDispatchViewVariant::CodecVariantSessionOpen(_)) {
-                    _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionOpen(CodecVariantSessionOpenView::default());
-                }
-                if let CodecVariantDispatchViewVariant::CodecVariantSessionOpen(_b) = &mut _out.body {
-                    CodecVariantSessionOpenView::read_into_with(cursor, _b, _hook);
-                }
-            }
-            2u8 => {
-                if !matches!(_out.body, CodecVariantDispatchViewVariant::CodecVariantSessionClose(_)) {
-                    _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionClose(CodecVariantSessionCloseView::default());
-                }
-                if let CodecVariantDispatchViewVariant::CodecVariantSessionClose(_b) = &mut _out.body {
-                    CodecVariantSessionCloseView::read_into_with(cursor, _b, _hook);
-                }
-            }
-            other => {
-                if let CodecVariantDispatchViewVariant::Default { tag: _t, .. } = &mut _out.body {
-                    *_t = CodecVariantDispatchUnknownTag(other);
-                } else {
-                    _out.body = CodecVariantDispatchViewVariant::Default {
-                        tag: CodecVariantDispatchUnknownTag(other),
-                        body: CodecVariantSessionCloseView::default(),
-                    };
-                }
-                if let CodecVariantDispatchViewVariant::Default { body: _b, .. } = &mut _out.body {
-                    CodecVariantSessionCloseView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            1u8 => _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionOpen(CodecVariantSessionOpenView::read_with(cursor, _hook)),
+            2u8 => _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionClose(CodecVariantSessionCloseView::read_with(cursor, _hook)),
+            other => _out.body = CodecVariantDispatchViewVariant::Default {
+                tag: CodecVariantDispatchUnknownTag(other),
+                body: CodecVariantSessionCloseView::read_with(cursor, _hook),
+            },
         }
         _out.msg_id = msg_id;
 

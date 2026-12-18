@@ -1153,11 +1153,15 @@ impl<'a> CodecZenohExtEntryView<'a> {
     /// [`Self::read`] into `_out`, the place the caller names
     /// (docs/adr/0227): each field is written there once and each body the
     /// view holds, an arm of its variant or an embedded body, is read where it
-    /// stands in `_out`, in place where `_out` holds that arm or a present
-    /// body already, as a destination read into frame after frame does. An arm
-    /// `_out` does not hold, or a gated body it holds none of, is first made
-    /// holding its body's default, so each body is read by one call, and this
-    /// is the one body of the view (docs/adr/0227, amendment of 2026-12-13).
+    /// stands in `_out`. A body whose view is read by its value read is
+    /// stored there by that read, an arm made of it once whatever `_out` held
+    /// and a gated body made present holding it, with no default of it made
+    /// first (docs/adr/0227, amendment of 2026-12-18). Any other is read in
+    /// place where `_out` holds that arm or a present body already, as a
+    /// destination read into frame after frame does, and is otherwise first
+    /// made holding its body's default. So each body is read by one call, and
+    /// this is the one body of the view (docs/adr/0227, amendment of
+    /// 2026-12-13).
     /// On a refusal `_out` holds what the reads made of the frame and is not
     /// to be read.
     ///
@@ -1171,24 +1175,21 @@ impl<'a> CodecZenohExtEntryView<'a> {
         // sit before the variant suffix on the wire).
         let raw = cursor.take_array::<1>();
         let header = raw[0];
-        // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
-        // another arm, the arm is first made holding its body's default, as
-        // the eager form installs it, so the body is read in place by its read
-        // into place alone and no value read of it is reached from here
-        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
-        // frame after frame holds the arm already and is read as it is. The
+        // Dispatch on the tag field; each arm makes `_out.body` hold its body's
+        // view by one call (docs/adr/0227). A body whose view is read by its
+        // value read, which its read into place stores whole, is read so and
+        // made the arm once where `_out.body` stands, whatever arm it held: no
+        // default of the body is made first (docs/adr/0227, amendment of
+        // 2026-12-18). A body whose view is read where it stands is read in
+        // place where `_out.body` holds its arm, as a destination read into
+        // frame after frame does; where it holds another, the arm is first made
+        // holding the body's default, the one payload safe Rust makes an enum
+        // hold before a body is read into it, so no value read of the body is
+        // reached from here (docs/adr/0227, amendment of 2026-12-13). The
         // default arm (when declared) carries the runtime tag value so encode
         // can round-trip it back onto the wire.
         match (header >> 5) & 0x03 {
-            0u8 => {
-                if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtUnit(_)) {
-                    _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::default());
-                }
-                if let CodecZenohExtEntryViewVariant::CodecZenohExtUnit(_b) = &mut _out.body {
-                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            0u8 => _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtUnit(CodecZenohExtUnitView::read_with(cursor, _hook)),
             1u8 => {
                 if !matches!(_out.body, CodecZenohExtEntryViewVariant::CodecZenohExtZint(_)) {
                     _out.body = CodecZenohExtEntryViewVariant::CodecZenohExtZint(CodecZenohExtZintView::default());
@@ -1205,19 +1206,10 @@ impl<'a> CodecZenohExtEntryView<'a> {
                     CodecZenohExtZbufView::read_into_with(cursor, _b, _hook);
                 }
             }
-            other => {
-                if let CodecZenohExtEntryViewVariant::Default { tag: _t, .. } = &mut _out.body {
-                    *_t = CodecZenohExtEntryUnknownTag(other);
-                } else {
-                    _out.body = CodecZenohExtEntryViewVariant::Default {
-                        tag: CodecZenohExtEntryUnknownTag(other),
-                        body: CodecZenohExtUnitView::default(),
-                    };
-                }
-                if let CodecZenohExtEntryViewVariant::Default { body: _b, .. } = &mut _out.body {
-                    CodecZenohExtUnitView::read_into_with(cursor, _b, _hook);
-                }
-            }
+            other => _out.body = CodecZenohExtEntryViewVariant::Default {
+                tag: CodecZenohExtEntryUnknownTag(other),
+                body: CodecZenohExtUnitView::read_with(cursor, _hook),
+            },
         }
         _out.header = header;
 

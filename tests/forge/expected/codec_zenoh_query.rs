@@ -738,8 +738,7 @@ pub type CodecZenohQueryExtensionsWalk = super::codec_zenoh_ext_entry::CodecZeno
 
 /// How a view scans the chain `extensions` (docs/adr/0173): where it ends,
 /// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, handed beside what the chain admits and the site
-/// its entries are shown to a hook at.
+/// runtime's one scan reads, which the rule of the chain's site points at.
 static CODEC_ZENOH_QUERY_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::Frame,
@@ -750,6 +749,13 @@ static CODEC_ZENOH_QUERY_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanT
     ),
     0,
 );
+
+/// The rule of the site of the chain `extensions` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_ZENOH_QUERY_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_QUERY_EXTENSIONS_SITE, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
@@ -855,7 +861,8 @@ impl<'a> CodecZenohQueryView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &CODEC_ZENOH_QUERY_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, ::sce_forge_runtime::codec::Kept::nothing(), None);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>, 0> = ::sce_forge_runtime::codec::Kept::new([]);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SITE_RULE, &mut _keep);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;

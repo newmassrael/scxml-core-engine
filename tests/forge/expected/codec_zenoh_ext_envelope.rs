@@ -551,6 +551,13 @@ pub type CodecZenohExtEnvelopeExtensionsWalk = super::codec_zenoh_ext_entry::Cod
 
 // The chain `extensions` is scanned by the rule other chains of its set state
 // alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
+
+/// The rule of the site of the chain `extensions` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SITE, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -622,7 +629,9 @@ impl<'a> CodecZenohExtEnvelopeView<'a> {
         {
             let _rest = cursor.rest();
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsEvery, &CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, ::sce_forge_runtime::codec::Kept::nothing(), Some(&mut ::sce_forge_runtime::codec::KeepFirst::<super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>>::new(&mut _first)));
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>, 0> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, &CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SITE_RULE, &mut _keep);
+            let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         Self {

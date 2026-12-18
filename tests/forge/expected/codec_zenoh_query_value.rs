@@ -582,15 +582,25 @@ impl<'f, H: super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>> ::sce_
     }
 }
 
-// The scan of `exts` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
-// (docs/adr/0173).
-impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'b>> for CodecZenohQueryValueExtsChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = CODEC_ZENOH_QUERY_VALUE_EXTS_SITE;
+/// How a view scans the chain `exts` (docs/adr/0173): where it ends,
+/// its depth and the bits of its entry's carrier that end it, as data the
+/// runtime's one scan reads, which the rule of the chain's site points at.
+static CODEC_ZENOH_QUERY_VALUE_EXTS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::Flag,
+        None,
+        ::sce_forge_runtime::codec::Span::range(7, 1),
+        &[],
+        1,
+    ),
+    0,
+);
 
-    fn follows(_e: &super::codec_zenoh_value_entry::CodecZenohValueEntryView<'b>) -> bool {
-        _e.z()
-    }
-}
+/// The rule of the site of the chain `exts` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_QUERY_VALUE_EXTS_SITE, &CODEC_ZENOH_QUERY_VALUE_EXTS_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -659,7 +669,9 @@ impl<'a> CodecZenohQueryValueView<'a> {
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecZenohQueryValueExtsLaw, _>::new(());
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain::<CodecZenohQueryValueExtsWalk, CodecZenohQueryValueExtsChain, _, 1>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0] }, Some(&mut (&mut _law, ::sce_forge_runtime::codec::KeepFirst::<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'_>>::new(&mut _first))));
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_value_entry::CodecZenohValueEntryView<'_>, 1> = ::sce_forge_runtime::codec::Kept::new([0]).heading(&mut _first).judging(&mut _law);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecZenohQueryValueExtsWalk, _, 1>(_hook, cursor, &CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE, &mut _keep);
+            let _first_end = _keep.first_end();
             exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {

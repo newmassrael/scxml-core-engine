@@ -856,8 +856,7 @@ pub type CodecChainHasTaggedEntriesWalk = super::codec_chain_has_tagged_entry::C
 
 /// How a view scans the chain `entries` (docs/adr/0173): where it ends,
 /// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, handed beside what the chain admits and the site
-/// its entries are shown to a hook at.
+/// runtime's one scan reads, which the rule of the chain's site points at.
 static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
     ::sce_forge_runtime::codec::ChainTable::new(
         ::sce_forge_runtime::codec::ChainEnd::Flag,
@@ -868,6 +867,13 @@ static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN: ::sce_forge_runtime::codec::ChainSca
     ),
     1,
 );
+
+/// The rule of the site of the chain `entries` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+
 /// The group `CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide` as `CodecChainHasTaggedView` holds it.
 #[allow(dead_code)]
 pub type CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWideView<'a> = CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, 0>>;
@@ -951,7 +957,10 @@ impl<'a> CodecChainHasTaggedView<'a> {
             }
             let _rest = cursor.rest();
             let mut _first = None;
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, first_end: _first_end } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, ::sce_forge_runtime::codec::Kept::nothing(), Some(&mut (::sce_forge_runtime::codec::NoteKinds::<Asked, 2>::new(&mut _notes_entries), ::sce_forge_runtime::codec::KeepFirst::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView>::new(&mut _first))));
+            let mut _judge = ::sce_forge_runtime::codec::NoteKinds::<Asked, 2>::new(&mut _notes_entries);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView, 0> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first).judging(&mut _judge);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, 0>(_hook, cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE, &mut _keep);
+            let _first_end = _keep.first_end();
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         let _has_entries_7 = _notes_entries.has(0);

@@ -731,6 +731,13 @@ pub type CodecZenohInterestExtensionsWalk = super::codec_zenoh_ext_entry::CodecZ
 
 // The chain `extensions` is scanned by the rule other chains of its set state
 // alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
+
+/// The rule of the site of the chain `extensions` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_ZENOH_INTEREST_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_INTEREST_EXTENSIONS_SITE, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+
 /// The group `CodecZenohInterestHeaderCurrentOrFuture` as `CodecZenohInterestView` holds it.
 #[allow(dead_code)]
 pub type CodecZenohInterestHeaderCurrentOrFutureView<'a> = CodecZenohInterestHeaderCurrentOrFuture<CodecZenohInterestBodyView<'a>>;
@@ -826,7 +833,8 @@ impl<'a> CodecZenohInterestView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, _, 0>(cursor, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsEvery, &CODEC_ZENOH_INTEREST_EXTENSIONS_SITE, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, ::sce_forge_runtime::codec::Kept::nothing(), None);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>, 0> = ::sce_forge_runtime::codec::Kept::new([]);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, &CODEC_ZENOH_INTEREST_EXTENSIONS_SITE_RULE, &mut _keep);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;

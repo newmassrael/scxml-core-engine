@@ -692,15 +692,14 @@ impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_fo
     }
 }
 
-// The scan of `entries` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
-// (docs/adr/0173).
-impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> for CodecChainPrevGatedEntriesChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = CODEC_CHAIN_PREV_GATED_ENTRIES_SITE;
+// The chain `entries` is scanned by the rule other chains of its set state
+// alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
 
-    fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {
-        _e.z()
-    }
-}
+/// The rule of the site of the chain `entries` (docs/adr/0225, D7): the site
+/// its entries are shown to a hook at, its scan table, what it admits and
+/// the slot and the kind its view keeps and notes the entry of each rank
+/// by, which the view's read hands the walk of its hook.
+static CODEC_CHAIN_PREV_GATED_ENTRIES_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_CHAIN_PREV_GATED_ENTRIES_SITE, &super::shared_bodies::CHAIN_SCAN_21B383047489E0AE, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -773,7 +772,8 @@ impl<'a> CodecChainPrevGatedView<'a> {
         if (head & 0x02u8) != 0 {
             let _rest = cursor.rest();
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecChainPrevGatedEntriesLaw, _>::new(((head & 0x1) != 0, (),));
-            let ::sce_forge_runtime::codec::ChainScanned { count: _count, .. } = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevGatedEntriesWalk, CodecChainPrevGatedEntriesChain, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] }, Some(&mut _law));
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2> = ::sce_forge_runtime::codec::Kept::new([0, head & 0x1]).judging(&mut _law);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecChainPrevGatedEntriesWalk, _, 2>(_hook, cursor, &CODEC_CHAIN_PREV_GATED_ENTRIES_SITE_RULE, &mut _keep);
             entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)).map(Some));
         } else {
             entries = None;
