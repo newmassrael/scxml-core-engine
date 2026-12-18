@@ -16,6 +16,9 @@
   instantiated at, so the scan is `walk_chain_with::<W, H, A, K>` and `walk_chain::<W, C, H, K>` (decision 2). ADR
   0130 and ADR 0171 (a view reads with `read_with`, `read` being that read with `()`): a printed view no read of
   which reaches a chain reads its body in `read`, and its `read_with` is that read (decision 1).
+- Amended by: ADR 0225, D7 (2026-12-18): what a scan judges each entry by is a value the keep of its site holds
+  (`Kept::judging`), not an argument of the walk, and a chain's first entry is kept by the keep itself, so
+  `KeepFirst` is gone; a view's read walks a chain whose rule is data through its hook (`ChainHook::walk`).
 - Related: ADR 0180 D1 (the build's lists decide which codecs stay printed), D2 (every public type is the same text in
   every build), D3 (one encoder, over an erased sink) and D4 (a table's hook is a trait object); ADR 0137 (a body read
   from one site is held in place); ADR 0140 (the forms held in place on the hot path); ADR 0065 section 6 R8 (the law

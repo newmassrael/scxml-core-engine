@@ -22,10 +22,15 @@
   request SR19).
 - Amended: 2026-12-17 (D1 and D3: a scan is handed its admission beside its rule, and a set prints each rule its
   chains state once, in its module of shared bodies, at a downstream consumer's request SR25).
+- Amended: 2026-12-18 (D7: a chain's read walks it through its hook, handed the rule of its site and a keep that
+  holds what the read keeps and notes; a chain that carries a value is scanned by its table, at a downstream
+  consumer's request for one chain walker per image).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
-  chain's admission is printed); docs/adr/0227 (a view a set reads alike with others is stored whole, D4);
+  chain's admission is printed) and decision 4 (a chain that carries a value keeps no typed rule, D7);
+  docs/adr/0195 (the judge is a value the keep holds, D7); docs/adr/0227 (a view a set reads alike with others is
+  stored whole, D4);
   docs/adr/0126 (a head a set writes alike with others is written by one body, D5).
 - Related: docs/adr/0137 (a fact of the set is counted once and handed to each generation); docs/adr/0140 (a hot
   body is printed a second time as a form held in place); docs/adr/0195 (the judge is a value the scan is handed);
@@ -300,6 +305,74 @@ Only the Rust lane prints a body a set shares: the Go, Kotlin, Swift, C, C++ and
 the codec's own unit, and no item of theirs is named by a digest. Their units are not gated module by module by a
 build feature either, so nothing there takes this rule.
 
+### D7. A chain's read walks it through its hook, handed the rule of its site and a keep
+
+Amendment of 2026-12-18, at a downstream consumer's request (one chain walker per image): the walk of a chain was
+`walk_chain_with`, handed eight arguments at every site: the reader, the scan table, the admission, the site, the
+hook, the inputs the first entry is read with (`ChainScan`), the keep, and an `Option` of a judge; its answer was a
+`ChainScanned` of the count and where the first entry ended. A chain that carried a value from one entry to the next
+and stated no admission kept a typed rule (docs/adr/0173, decision 4, `ChainScanByType::CarriesATest`), so an image
+held a second walker, `walk_chain`, for it, and `KeepFirst`, a judge the walker called through a trait object to
+keep a chain's first entry.
+
+A site's rule is now one `static` the codec prints beside its scan table, `<CODEC>_<FIELD>_SITE_RULE`, a
+`ChainSiteRule<A>` made by `ChainSiteRule::new`: the site, the scan table, what the chain admits (`A`: `&'static
+ChainAdmit`, or `AdmitsEvery` where the document states none), and the two tables by rank D2 made, the slot of each
+rank and the kind of each rank, each `&[]` where the view keeps or notes nothing by rank. Every generated read of a
+chain whose rule is data calls `ChainHook::walk` with the reader, that rule and a keep, and nothing else of the site
+is an argument. `walk` is a provided method of `ChainHook` whose body is the runtime's walker, `walk_chain_with`, so
+a hook that names none walks by it, and a hook may name a walker of its own for every chain it is handed, telling
+the chains apart by `ChainSiteRule::site`. A hook that does answers what the runtime's answers of each frame: the
+walker it names is a hook's to state, not the generator's. The one body of the views a set reads alike (D4) is
+handed each chain's rule, `_rule_<field>`, in place of its site.
+
+The keep, `Kept<'n, E, K>`, a local of the site's read, holds what the read keeps and notes of the chain: the inputs
+the next entry is read with, which the walk's own `advance` rewrites; the slots of the kept entries (`keeping`);
+where the first entry of each kind stands (`noting`); where the view holds the chain's first entry (`heading`); and
+what judges each entry by what no rank says, a law's judgement or the kinds a gate tests entry by entry, as the one
+trait object every such site hands (`judging`, docs/adr/0195). It notes where the first entry counted ends
+(`first_end`), so the walk answers its count alone, a `u32`. `KeepFirst`, `ChainScan`, `ChainScanned` and
+`Kept::nothing` are gone; the view's judges are the law's and `NoteKinds`, alone or as the runtime's pair, as D2
+left them.
+
+The walker takes each step in one order: read the entry; stop where its read failed; read its carrier; read the rank
+of its identity once (`Admits::rank`, `ChainAdmit::rank_of`); judge it (`Admits::admits`); show it to the hook where
+it is shown; stop where the judgement or the hook refused it; count it; carry what it carries; keep and note it by
+its rank; and ask the table whether another follows. `ChainAdmit::rank_of`, `ChainAdmit::judge` and
+`ChainAdmit::admits` are public and out of line: `judge` answers whether an entry whose rank is read is shown or
+read past, or the entry it refused with its identity, its mark and why (`RefusedEntry`), so a walker a hook names
+records the refusal itself; `admits` records it in the reader. Each takes the carrier beside the rank, since the
+refusal names the identity the carrier holds and a set may read a body by it. The walker of a table's chain
+(`table/walker.rs`) answers `EntryAdmitted` of their composition, `ChainAdmit::admit`, as before.
+
+`ChainScanByType::CarriesATest` is gone: a chain that carries a value from one entry to the next is scanned by its
+table whether it states its admission or not, its inputs held in the keep and rewritten by its walk's own `advance`,
+so every chain whose rule is a range of a carrier its entry answers is walked through its hook. A chain whose end
+flag is of no carrier its entry answers (`FlagOfNoCarrier`) still keeps its typed rule and the runtime's
+`walk_chain`, which takes the reader, the hook and the same keep and takes its steps in the same order: no rule of
+it is data a walker could be handed, so it is the smallest second form, and no fixture of the tree has one.
+
+The consumer asked whether a chain of another entry codec, whose entries carry a value from one to the next, is read
+as an extension entry is, its input carried by the keep. Its input is carried by the keep, and its chain is walked
+through its hook by the one walker with the rule of its site; its entries are not read as the extension entry is.
+They are another codec, of another view and another read, so the walk `W` the walker is generic over differs, and
+the compiler makes one instance of the walker per entry walk, hook, admission and count of inputs: one source, one
+instance for the extension entries (no input, an admission) and one for that chain (one input, none). A walker that
+held one instance for both would read an entry through a function it is handed, a pointer the stack bound of a
+bare-metal image does not follow (docs/adr/0136).
+
+The consumer asked too that each entry be read into the slot its rank keeps, and that no slot of a refused entry be
+read. It is not done. The rank is read off the entry's carrier, a field of the entry, so it is known only once the
+entry is read; to read the entry into its slot, the walker would need where the carrier lies before the read, a
+second statement of the entry's layout beside its read, which the entry's codec states once (Zero Duplication). So
+the entry is read into a local and moved, once, into its slot after it is counted: a move and no copy, the one copy
+being a chain's first entry that the view keeps both as its first entry and in a slot (`E: Clone`). A refused entry
+is not counted, so it is neither kept nor noted, and no slot holds one.
+
+No answer of a read moves: each entry is read, judged, shown, counted, kept and noted as it was, and a chain that
+carried a value is read by its table as by its typed rule. A site prints one `static` more, five words, and its call
+takes four arguments, not eight.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -319,6 +392,15 @@ build feature either, so nothing there takes this rule.
 - **Print the body in the first codec's module and declare that module under every feature of its group (D6).**
   Rejected: the consumer's gates would follow the generator's choice of a first codec by name, which moves when a
   codec joins the set, and a build would compile a codec it asked to leave out.
+- **Read each entry into the slot its rank keeps (D7).** Rejected: the rank is a field of the entry, so the walker
+  would read where the carrier lies before the entry, a second statement of the entry's layout beside its read.
+  The entry is moved into its slot once it is counted, and no refused entry is kept.
+- **Hand the walker a function that reads an entry, so the walks of two entry codecs are one instance (D7).**
+  Rejected: a function a walker is handed is a pointer the stack bound of a bare-metal image does not follow
+  (docs/adr/0136); one source and one instance per entry walk is the walker's cost.
+- **Keep the site, the table and the admission as arguments and the inputs beside the keep (D7).** Rejected: each
+  is a fact of the site and not of the read, and a walker a hook names would take eight arguments that a generated
+  read could hand it otherwise than in one order.
 - **Make the shared body generic over the codecs it reads (D6).** Rejected: the module then names no codec, but
   each call names the codecs again, the instructions are one copy per codec after monomorphisation, and the cost the
   sharing removes comes back.
@@ -373,6 +455,17 @@ build feature either, so nothing there takes this rule.
   the shared module, which names no codec of its group, and each codec calls it there; every function of the set
   and of the module is named in snake case; each codec of the group compiles, every warning denied, beside the
   shared module and its own imports alone.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7): a hook that names a walker of its own walks every
+  chain it is handed and one that names none walks by the runtime's
+  (`a_hook_walks_its_chains_by_the_walker_it_names`); a judgement by an entry's rank answers the entry it
+  refuses (`a_judgement_by_an_entrys_rank_answers_the_entry_it_refuses`); a chain's first entry is kept both as
+  its first and in its slot; the walker stops at a failed read; one function of a scan judges by each judge its
+  keep holds.
+- `sce-build/src/forge/generator/rust_view.rs`, `tests` (D7): a chain that carries a value is scanned by its
+  table, with and without an admission.
+- `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed
+  read (D7): every chain is walked through its hook with the rule of its site and its keep, the rule names the
+  site, the table and the admission, and a chain that carries a value prints no typed rule.
 
 ## Consequences
 
@@ -395,3 +488,7 @@ build feature either, so nothing there takes this rule.
   no longer prints the body, and each call names `super::shared_bodies`. A consumer that generates its set one
   document at a time collects `GeneratedOutput::shared` of each and writes `compile_rust_shared_bodies` of them.
   No golden of the tree holds such a set.
+- Every generated Rust codec with a chain its view scans moves (D7): it prints the rule of each chain's site, and its
+  read builds a keep and calls `ChainHook::walk`; a chain that carries a value prints a scan table and no typed
+  rule. A consumer whose code names `walk_chain_with`'s eight arguments, `ChainScan`, `ChainScanned`,
+  `KeepFirst` or `Kept::nothing` moves to the rule and the keep (`docs/SCE_CODEC_CONSUMER_MIGRATION.md`).

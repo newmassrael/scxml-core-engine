@@ -19,7 +19,10 @@
   (proposed 2026-12-06), decision 2: what decision 4's scan hands each entry it counts to is a value it is handed, not
   a type it is instantiated at. ADR 0228 (2026-12-14): decision 3's writes take the sink itself, generic over it and
   made once for each sink, where they took a sink object and were made once for each error, and the write of a run
-  presents the sink to the one write of a walked run's slices.
+  presents the sink to the one write of a walked run's slices. ADR 0225, D7 (2026-12-18): decision 4's chain that
+  carries a value from one entry to the next is scanned by its table whether it states its admission or not
+  (`ChainScanByType::CarriesATest` is gone), and the scan of every chain whose rule is data is a walk through the
+  view's hook, handed the rule of the chain's site and a keep.
 - Related: ADR 0100 sections 1.1 and 1.2 (the masked tag and dispatch at every use, landed 2026-11-30 as the request
   SR6 of the same lane), ADR 0171 decisions 2 and 6 (an arm's entry; the length of an embedded body), ADR 0128 (every
   read total, one verdict), ADR 0137 (a body is read by one function placed by its sites), ADR 0077 section 7 (storage
