@@ -28,10 +28,12 @@
     (`read_into`, `read_into_with`, docs/adr/0227): its fields are stored
     into `_out` where the value form builds a struct literal of them, and each
     body the view holds, an arm of its variant and an embedded body, is read
-    where it stands in `_out` by one call of its read into place. It is the
-    one body of a view that holds a body (docs/adr/0227, amendment of
-    2026-12-13), and an entry point, so `site_suffix` is empty wherever it is
-    set. -#}
+    where it stands in `_out` by one call: of its read into place where its
+    view is read where it stands, and of its value read, stored there once,
+    where its view is read by its value read, so no default of such a body is
+    made first (docs/adr/0227, amendment of 2026-12-18). It is the one body of
+    a view that holds a body (docs/adr/0227, amendment of 2026-12-13), and an
+    entry point, so `site_suffix` is empty wherever it is set. -#}
 {#- One field of the positional prefix, bound to its own local. An
     enum-typed field travels on the wire as the enum's carrier, so
     `decode_expr` reads that carrier and the enum's own conversion
@@ -278,13 +280,17 @@
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}{% endfor %}
 {% if variant.default_arm and variant.default_arm.rust_cfg %}{% set gated_ns.gated = true %}{% endif %}
 {% if view_decode and view_in_place %}
-        // Dispatch on the tag field; each arm reads its body's view where
-        // `_out.body` holds it (docs/adr/0227), by one call: where it holds
-        // another arm, the arm is first made holding its body's default, as
-        // the eager form installs it, so the body is read in place by its read
-        // into place alone and no value read of it is reached from here
-        // (docs/adr/0227, amendment of 2026-12-13). A destination read into
-        // frame after frame holds the arm already and is read as it is. The
+        // Dispatch on the tag field; each arm makes `_out.body` hold its body's
+        // view by one call (docs/adr/0227). A body whose view is read by its
+        // value read, which its read into place stores whole, is read so and
+        // made the arm once where `_out.body` stands, whatever arm it held: no
+        // default of the body is made first (docs/adr/0227, amendment of
+        // 2026-12-18). A body whose view is read where it stands is read in
+        // place where `_out.body` holds its arm, as a destination read into
+        // frame after frame does; where it holds another, the arm is first made
+        // holding the body's default, the one payload safe Rust makes an enum
+        // hold before a body is read into it, so no value read of the body is
+        // reached from here (docs/adr/0227, amendment of 2026-12-13). The
         // default arm (when declared) carries the runtime tag value so encode
         // can round-trip it back onto the wire.
         match {{ variant.tag_match_expr }} {
@@ -292,6 +298,9 @@
 {% if arm.rust_cfg %}
             {{ arm.rust_cfg }}
 {% endif %}
+{% if arm.view_body_by_value %}
+            {{ arm.value_literal }} => _out.body = {{ decode_variant_enum }}::{{ arm.variant_name }}({{ arm.view_body_type }}::read_with(cursor{{ arm.body_decode_args_after_cursor }}, _hook)),
+{% else %}
             {{ arm.value_literal }} => {
 {% if gated_ns.gated %}
                 #[allow(unreachable_patterns)]
@@ -306,6 +315,7 @@
                     {{ arm.view_body_type }}::read_into_with(cursor, _b{{ arm.body_decode_args_after_cursor }}, _hook);
                 }
             }
+{% endif %}
 {% if arm.rust_cfg_off %}
             {{ arm.rust_cfg_off }}
 {% if arm.crosses %}
@@ -321,6 +331,12 @@
             other => _out.body = {{ decode_variant_enum }}::{{ variant.crossing.alternative }}({{ crossing_m.read(variant.crossing, variant.default_arm, "other", "cursor") }}),
             {{ variant.default_arm.rust_cfg }}
 {% endif %}
+{% if variant.default_arm.view_body_by_value %}
+            other => _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
+                tag: {{ variant.unknown_tag.type_name }}(other),
+                body: {{ variant.default_arm.view_body_type }}::read_with(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
+            {{ variant.dclose }},
+{% else %}
             other => {
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
@@ -340,6 +356,7 @@
                     {{ variant.default_arm.view_body_type }}::read_into_with(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }}, _hook);
                 }
             }
+{% endif %}
 {% else %}
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag

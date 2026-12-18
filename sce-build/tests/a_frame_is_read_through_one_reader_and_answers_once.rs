@@ -20,7 +20,10 @@
 //! place does not hold, or a gated body it holds none of, first made holding
 //! the body's default, as the eager form installs it. A view that holds a body
 //! is read by that read into place alone, and its value read is the read into
-//! a place made of its default (docs/adr/0227, amendment of 2026-12-13).
+//! a place made of its default (docs/adr/0227, amendment of 2026-12-13). A body
+//! whose view is read by its value read is stored where it stands by that
+//! read, an arm made of it once and a gated body made present holding it, so
+//! no default of it is made first (docs/adr/0227, amendment of 2026-12-18).
 //!
 //! What the decode does, frame by frame, is held by the round trips the
 //! conformance crate runs over the committed goldens.
@@ -328,19 +331,22 @@ fn a_views_arm_is_read_where_its_place_holds_it() {
 }
 
 /// An embedded body is read where it stands in the view's place, by one call
-/// of its read into place (docs/adr/0227, amendment of 2026-12-13): an
-/// ungated one in place, through a length or not, and a gated one in place
-/// where the place holds a body and made present holding the body's default
-/// where it holds none.
+/// (docs/adr/0227, amendments of 2026-12-13 and 2026-12-18): an ungated one by
+/// its read into place, through a length or not; a gated one whose view is
+/// read where it stands in place where the place holds a body, and made
+/// present holding the body's default where it holds none; and a gated one
+/// whose view is read by its value read made present holding that read, with
+/// no default of it made first.
 #[test]
 fn a_views_embedded_body_is_read_where_its_place_holds_it() {
+    // The nested body holds a list and no body, so its view is read by its
+    // value read.
     let code = rust_of("codec_nested_parent");
     let body = view_read_into("codec_nested_parent", &code, "_out.required_body");
     let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
     for read in [
         "CodecNestedBodyView::read_into_with(cursor, &mut _out.required_body, _hook);",
-        "CodecNestedBodyView::read_into_with(cursor, \
-         _out.optional_body.get_or_insert_with(CodecNestedBodyView::default), _hook);",
+        "_out.optional_body.set(CodecNestedBodyView::read_with(cursor, _hook));",
         "_out.optional_body = Default::default();",
     ] {
         assert!(
@@ -352,14 +358,38 @@ fn a_views_embedded_body_is_read_where_its_place_holds_it() {
     for stored in [
         "_out.required_body = ",
         "let required_body",
-        "_out.optional_body.set(",
+        "get_or_insert_with(",
+        "CodecNestedBodyView::default",
         "as_option_mut()",
     ] {
         assert!(
             !body.contains(stored),
-            "codec_nested_parent stores an embedded body it read elsewhere (`{stored}`):\n{body}"
+            "codec_nested_parent makes a default of a body its value read makes, or \
+             stores one it read elsewhere (`{stored}`):\n{body}"
         );
     }
+
+    // The keyexpr extension holds a body a length bounds, so its view is read
+    // where it stands, and the undeclaration that holds it gated reads it in
+    // place, made present holding its default where the place holds none.
+    let code = rust_of("codec_zenoh_undecl_subscriber");
+    let body = view_read_into("codec_zenoh_undecl_subscriber", &code, "_out.ext_keyexpr");
+    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    for read in [
+        "CodecZenohDeclExtKeyexprView::read_into_with(cursor, \
+         _out.ext_keyexpr.get_or_insert_with(CodecZenohDeclExtKeyexprView::default), _hook);",
+        "_out.ext_keyexpr = Default::default();",
+    ] {
+        assert!(
+            flat.contains(read),
+            "codec_zenoh_undecl_subscriber does not read its gated body where it stands \
+             (`{read}`):\n{body}"
+        );
+    }
+    assert!(
+        !body.contains("CodecZenohDeclExtKeyexprView::read_with("),
+        "codec_zenoh_undecl_subscriber reaches the value read of a body read in place:\n{body}"
+    );
 
     let code = rust_of("codec_zenoh_decl_ext_keyexpr");
     assert!(
@@ -369,6 +399,51 @@ fn a_views_embedded_body_is_read_where_its_place_holds_it() {
         ),
         "the view does not read its bounded body where it stands:\n{code}"
     );
+}
+
+/// An arm whose body's view is read by its value read is made of that read
+/// once, where `_out.body` stands, whatever arm the place held: no default of
+/// the body is made first and the place is not tested for the arm
+/// (docs/adr/0227, amendment of 2026-12-18). The bodies of
+/// `codec_variant_dispatch` are codecs that are their own views, laid out by
+/// position, so each is read as a value; the default arm holds the tag beside
+/// the body.
+#[test]
+fn a_views_arm_whose_body_is_read_by_value_is_made_of_that_read_once() {
+    let code = rust_of("codec_variant_dispatch");
+    let body = view_read_into(
+        "codec_variant_dispatch",
+        &code,
+        "CodecVariantDispatchViewVariant::",
+    );
+    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    for made in [
+        "=> _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionOpen(\
+         CodecVariantSessionOpenView::read_with(cursor, _hook)),",
+        "=> _out.body = CodecVariantDispatchViewVariant::CodecVariantSessionClose(\
+         CodecVariantSessionCloseView::read_with(cursor, _hook)),",
+        "other => _out.body = CodecVariantDispatchViewVariant::Default { \
+         tag: CodecVariantDispatchUnknownTag(other), \
+         body: CodecVariantSessionCloseView::read_with(cursor, _hook), },",
+    ] {
+        assert!(
+            flat.contains(made),
+            "codec_variant_dispatch does not make its arm of its body's value read once \
+             (`{made}`):\n{body}"
+        );
+    }
+    for installed in [
+        "::default()",
+        "matches!(_out.body",
+        "if let CodecVariantDispatchViewVariant::",
+        "::read_into_with(",
+    ] {
+        assert!(
+            !body.contains(installed),
+            "codec_variant_dispatch installs or tests an arm its body's value read makes \
+             (`{installed}`):\n{body}"
+        );
+    }
 }
 
 /// The inherent methods of the view of the codec whose type is `ty`: every

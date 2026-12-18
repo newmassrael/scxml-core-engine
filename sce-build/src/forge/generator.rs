@@ -19909,7 +19909,9 @@ fn render_codec(
                                         body_decoder: &body_decoder,
                                         thread_arg: &embed_thread.decode_arg,
                                         fields: &m.fields,
-                                        into: EmbedDecodeInto::ViewInPlace,
+                                        into: EmbedDecodeInto::ViewInPlace {
+                                            by_value: rust_view::read_by_value(imports, alias),
+                                        },
                                         derived: &c11_derived_numbers,
                                         site,
                                         lang,
@@ -21629,6 +21631,13 @@ fn render_codec(
                     // body's view, read with a hook its hook trait names
                     // (docs/adr/0171).
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
+                    // docs/adr/0227, amendment of 2026-12-18: a body whose view is
+                    // read by its value read is made the arm by that read, with no
+                    // default of it made first.
+                    obj.insert(
+                        "view_body_by_value".into(),
+                        rust_view::read_by_value(imports, &held).into(),
+                    );
                     obj.insert("view_hook".into(), rust_view::hook_path(arm_import).into());
                     obj.insert(
                         "view_body_lifetime".into(),
@@ -21802,6 +21811,10 @@ fn render_codec(
                 }
                 if emit_views {
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
+                    obj.insert(
+                        "view_body_by_value".into(),
+                        rust_view::read_by_value(imports, &d.body_alias).into(),
+                    );
                     obj.insert(
                         "view_body_lifetime".into(),
                         rust_view::view_lifetime(import_codec_view_borrowed(
@@ -26908,8 +26921,11 @@ enum EmbedDecodeInto {
     /// view's read into place, docs/adr/0227): in place where the place holds
     /// a body already, and otherwise made present holding the body's default
     /// and read in place, one call either way (docs/adr/0227, amendment of
-    /// 2026-12-13). A view stores nothing and cannot run out.
-    ViewInPlace,
+    /// 2026-12-13). A gated body whose view is read by its value read
+    /// (`by_value`, [`rust_view::read_by_value`]) is made present holding
+    /// that read, with no default of it made first (docs/adr/0227, amendment
+    /// of 2026-12-18). A view stores nothing and cannot run out.
+    ViewInPlace { by_value: bool },
 }
 
 /// RFC §synth-5-B embed primitive — pre-rendered streaming decode statement for
@@ -26994,11 +27010,16 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             // default where it holds none, so the body is read by one call of
             // its read into place and no value read of it is reached from here
             // (docs/adr/0227, amendment of 2026-12-13); that read is an entry
-            // point, which reads by entry points.
-            let in_place = matches!(into, EmbedDecodeInto::ViewInPlace);
+            // point, which reads by entry points. A gated body whose view is
+            // read by its value read, which its read into place stores whole, is
+            // made present holding that read, so no default of it is made first
+            // (docs/adr/0227, amendment of 2026-12-18).
+            let in_place = matches!(into, EmbedDecodeInto::ViewInPlace { .. });
+            let by_value = matches!(into, EmbedDecodeInto::ViewInPlace { by_value: true });
             let form = if in_place { "" } else { site.suffix() };
             let read_in_place =
                 |from: &str, into: &str| format!("{body_type}::read_into_with({from}, {into}{thread_arg}, _hook)");
+            let read_by_value = |from: &str| format!("{body_type}::read_with({from}{thread_arg}, _hook)");
             let read = |from: &str, into: &str| {
                 if stores {
                     format!("{body_type}::read_into{form}({from}, {into}{thread_arg})")
@@ -27015,6 +27036,7 @@ fn embed_streaming_decode_stmt(ctx: EmbedDecode<'_>) -> String {
             let into_field = |from: &str, gated: bool| {
                 match (in_place, stores, gated) {
                     (true, _, false) => format!("{};", read_in_place(from, &held)),
+                    (true, _, true) if by_value => format!("{place}.set({});", read_by_value(from)),
                     (true, _, true) => format!("{};", read_in_place(from, &inserted)),
                     (false, true, false) => format!("{};", read(from, &held)),
                     (false, true, true) => format!("{};", read(from, &inserted)),

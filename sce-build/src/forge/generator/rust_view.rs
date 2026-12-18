@@ -39,6 +39,36 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
     }
 }
 
+/// Whether the view of the codec imported as `alias` is read by its value
+/// read, so that a read into a place stores that value there whole: a view of
+/// its own that holds no variant and no embedded body (docs/adr/0227,
+/// amendment of 2026-12-13), or a codec that is its own view and is read as a
+/// value, one laid out by position or with no field. A view read in place
+/// holds such a body by one call of its value read, stored where the place
+/// stands, and makes no default of it first (docs/adr/0227, amendment of
+/// 2026-12-18): its read into place would store that same value read whole.
+///
+/// The same rule the body's own generation reads its view by
+/// (`view_read_in_place` of `forge/rust/codec.rs.jinja2`, the decode of a
+/// codec that is its own view), from its model alone. A view that rule reads by
+/// its value read only for a fact of its set, a table or a body shared with
+/// views read alike (docs/adr/0180, D4; docs/adr/0225, D4), is answered
+/// `false` here, and an import whose model the enrichment did not read: such a
+/// body is read into its place as it was, which is sound for every view.
+pub(super) fn read_by_value(imports: &[ImportContext], alias: &str) -> bool {
+    imports
+        .iter()
+        .find(|i| i.alias == alias && i.kind == "codec")
+        .and_then(|i| i.codec_model.as_deref())
+        .is_some_and(|m| {
+            if m.has_own_view() {
+                m.variant.is_none() && !m.fields.iter().any(|f| f.is_embed())
+            } else {
+                m.fields.is_empty() || m.positional_layout_is_valid()
+            }
+        })
+}
+
 /// The type of a list field of a view: a `sce_forge_runtime::view::ListView` read by
 /// the marker type `walk` ([`list_walk`]), `K` being how many flag inputs an entry's decode
 /// takes, held as a list inside the bounds of list field `field` of the codec

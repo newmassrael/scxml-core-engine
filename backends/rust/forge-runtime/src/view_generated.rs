@@ -15,7 +15,9 @@
 //! frame, a repeat with a flag carried to its entries, a chain that ends on a flag,
 //! a chain that carries the previous entry's flag), the view and the eager decode
 //! must answer alike, and the builder a view fills must equal what the eager decode
-//! returned.
+//! returned. A variant's view read into a destination it holds is asked one more
+//! thing: that it reads each frame as a fresh read does, whatever arm the
+//! destination held (docs/adr/0227).
 //!
 //! The goldens are compiled as modules of this crate, from where they are, so what
 //! is run is what is committed. Each is `#[rustfmt::skip]`: a golden is the
@@ -61,6 +63,15 @@ mod codec_tlv_entry;
 #[rustfmt::skip]
 #[path = "../../../../tests/forge/expected/views/codec_until_eof_basic.rs"]
 mod codec_until_eof_basic;
+#[rustfmt::skip]
+#[path = "../../../../tests/forge/expected/views/codec_variant_dispatch.rs"]
+mod codec_variant_dispatch;
+#[rustfmt::skip]
+#[path = "../../../../tests/forge/expected/views/codec_variant_session_close.rs"]
+mod codec_variant_session_close;
+#[rustfmt::skip]
+#[path = "../../../../tests/forge/expected/views/codec_variant_session_open.rs"]
+mod codec_variant_session_open;
 
 use codec_chain_prev_carrier::{CodecChainPrevCarrier, CodecChainPrevCarrierView};
 use codec_chain_prev_gated::{CodecChainPrevGated, CodecChainPrevGatedView};
@@ -68,6 +79,7 @@ use codec_repeat_basic::{CodecRepeatBasic, CodecRepeatBasicView};
 use codec_repeat_flag_carrier::{CodecRepeatFlagCarrier, CodecRepeatFlagCarrierView};
 use codec_tlv_chain_basic::{CodecTlvChainBasic, CodecTlvChainBasicView};
 use codec_until_eof_basic::{CodecUntilEofBasic, CodecUntilEofBasicView};
+use codec_variant_dispatch::CodecVariantDispatchView;
 
 /// A small xorshift generator: the frames are a function of the seed alone.
 struct Rng(u64);
@@ -160,5 +172,76 @@ fn a_view_answers_as_the_eager_decode_does_for_every_kind_of_list() {
             *count >= 25,
             "codec {codec} accepted {count} frames: too few for the comparison to say anything"
         );
+    }
+}
+
+/// The frames of `codec_variant_dispatch` its test reads: the session open
+/// (tag 1, a version of two bytes), the session close (tag 2, a reason byte),
+/// and a tag no arm names, which the default arm holds beside the body of a
+/// session close.
+const DISPATCH_FRAMES: [&[u8]; 3] = [&[0x01, 0x12, 0x34], &[0x02, 0x07], &[0x09, 0x05]];
+
+/// The view `bytes` decodes to, read as a fresh value.
+fn dispatch_of(bytes: &[u8]) -> CodecVariantDispatchView {
+    CodecVariantDispatchView::decode(&mut SceCursor::new(bytes))
+        .unwrap_or_else(|e| panic!("the frame {bytes:?} decodes: {e:?}"))
+}
+
+/// Read `bytes` into `place`, which the frame `held` was read into last, and
+/// require what a fresh read of it gives: the same view and every byte of the
+/// frame consumed.
+fn read_into_as_fresh(place: &mut CodecVariantDispatchView, bytes: &[u8], held: &[u8]) {
+    let mut cursor = SceCursor::new(bytes);
+    CodecVariantDispatchView::decode_into(&mut cursor, place).unwrap_or_else(|e| {
+        panic!("the frame {bytes:?} read into a place that held {held:?} decodes: {e:?}")
+    });
+    assert_eq!(
+        *place,
+        dispatch_of(bytes),
+        "the frame {bytes:?} read into a place that held {held:?} is not what a fresh read of it is"
+    );
+    assert_eq!(
+        cursor.remaining(),
+        0,
+        "the frame {bytes:?} read into a place that held {held:?} is not read whole"
+    );
+}
+
+/// A view read into a place reads as a fresh read does, whatever arm the place
+/// held: a frame of another arm, of the same arm and of the default arm, each
+/// read into a place that holds each of them. Every field of the arm the frame
+/// names is written where the place stands, the tag of the default arm among
+/// them (docs/adr/0227, amendments of 2026-12-13 and 2026-12-18). A frame the
+/// view refuses is refused into a place as a fresh read refuses it, the cursor
+/// left where it was; the place it leaves is not to be read, and the next
+/// frame read into it reads as a fresh read does.
+#[test]
+fn a_view_read_into_a_place_that_holds_another_arm_reads_as_a_fresh_read() {
+    for held in DISPATCH_FRAMES {
+        for read in DISPATCH_FRAMES {
+            let mut place = dispatch_of(held);
+            read_into_as_fresh(&mut place, read, held);
+        }
+    }
+    // The session open's version cut short.
+    let refused: &[u8] = &[0x01, 0x12];
+    for held in DISPATCH_FRAMES {
+        let fresh = CodecVariantDispatchView::decode(&mut SceCursor::new(refused)).map(|_| ());
+        assert!(fresh.is_err(), "the cut frame {refused:?} decodes");
+        let mut place = dispatch_of(held);
+        let mut cursor = SceCursor::new(refused);
+        let into = CodecVariantDispatchView::decode_into(&mut cursor, &mut place);
+        assert_eq!(
+            into, fresh,
+            "the cut frame read into a place that held {held:?} is refused otherwise"
+        );
+        assert_eq!(
+            cursor.remaining(),
+            refused.len(),
+            "the cut frame read into a place that held {held:?} moves the cursor"
+        );
+        for read in DISPATCH_FRAMES {
+            read_into_as_fresh(&mut place, read, refused);
+        }
     }
 }
