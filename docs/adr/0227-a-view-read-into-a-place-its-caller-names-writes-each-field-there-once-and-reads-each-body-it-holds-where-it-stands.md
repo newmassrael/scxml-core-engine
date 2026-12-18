@@ -16,6 +16,10 @@
   it holds absent, is made holding the body's default and read into, so each body a view holds is read by one call.
   D2's value read on an arm change, D3 for a view, D4's "a site of a body is still one site" and the refusal of
   "Install a default arm and read into it" are withdrawn.
+- Amended 2026-12-18 (section "Amendment of 2026-12-18" below): a body whose view is read by its value read is read
+  where its place stands by that read, an arm made of it once and a gated body made present holding it, with no default
+  of it made first. A body read in place keeps the default on an arm change, which safe Rust cannot drop without
+  reading the body as a value; the alternative that would is recorded, not decided.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -259,3 +263,87 @@ against a second body of every view in the image, and a default of a view is a f
 - `a_body_read_is_out_of_line_where_its_set_reads_it_twice`: a view is read by one body, placed by its sites.
 - `a_view_shows_each_chain_entry_to_its_hook`: the one body hands its hook to every body it reads.
 - The consumer generates its set again and measures the growth gone.
+
+## Amendment of 2026-12-18: a body its view reads by its value read is made where it stands by that read
+
+### Context
+
+The consumer asked (its request SR31) that a read into place make an arm with no default of its body: where
+`read_into_with` reads an arm into a destination that holds another, it stores `V::Arm(BodyView::default())` and then
+reads the body into it. In its declare read the store costs 86 bytes for each of four arms and 44 for each of three,
+about 700 bytes in the read of one declare view. zenoh-pico calls one function per arm and builds no default
+(`src/protocol/codec/declarations.c`, lines 323 to 360). Since a read that succeeds writes every field of the arm, and
+a destination a frame was refused into is not to be read, it asked that only the discriminant be set and the fields
+written where they stand.
+
+### What safe Rust allows
+
+- A place of an enum type holds a whole value of one of its arms wherever safe code can observe it. Safe Rust makes a
+  place hold another arm by writing a whole value of that arm; it has no write of the discriminant alone, and
+  `core::mem::discriminant` only reads one. C has no such rule for the member of a union, which is how zenoh-pico
+  writes the fields of an arm the union did not hold.
+- The read into place of a body read in place takes `&mut BodyView`, a reference to a valid value, and reads what the
+  place holds before it writes it: a body that holds a variant tests the arm its own place holds (`matches!`), and one
+  that holds a gated body whether that body is present (`get_or_insert_with`). A payload left unwritten would be read
+  there, which is undefined behaviour in unsafe code as well, not only unsound to state in safe code.
+- A refused frame does not write every field: a group is stored only on a frame the reader did not refuse, and an
+  undeclared tag is recorded with no arm written. The destination is read again by the next frame and dropped, so it
+  must hold a valid value after a refusal too.
+- A generated read holds no unsafe code (ADR 0128, section 6), and this record refused a primitive that emplaces an
+  arm through `MaybeUninit`.
+
+So an arm whose body is read in place is made holding a whole value of its body before the body is read into it, and
+the default is the value at hand. A decoder that reads into a reused destination does the same where the language
+holds its values valid: protobuf's C++ `mutable_<field>()` of a oneof constructs a default message before the merge
+reads into it, prost merges an arm into `Default::default()` and moves it in, and serde's `deserialize_in_place`
+reads a struct in place and an enum as a value.
+
+### Decision
+
+- **A body whose view is read by its value read is read where its place stands by that read, and no default of it is
+  made.** Such a view is one of its own that holds no variant and no embedded body (the amendment of 2026-12-13), or
+  a codec that is its own view and is read as a value: laid out by position, or of no field. Its read into place is
+  that value read stored whole, so the read into place of the view that holds it stores the value read there itself:
+  an arm `_out.body = V::Arm(BodyView::read_with(cursor, .., _hook))`, whatever arm the place held, the default arm
+  with its tag beside the body; a gated body `_out.x.set(BodyView::read_with(cursor, .., _hook))`. A frame that keeps
+  the arm writes what it wrote before, the value read stored whole; a frame that changes it writes no default and
+  tests no arm. The value read is the body's one body, so no second body is linked.
+- **The rule is the body's own, read from its model** (`rust_view::read_by_value`): the parent's generation asks of
+  the body what the body's generation reads its view by. A view its set reads by its value read only for a fact of
+  the set (a table, docs/adr/0180, D4; a body shared with views read alike, docs/adr/0225, D4) is read as before, its
+  arm made holding its default and its read into place, a store of its value read, called: sound, and no larger than
+  it was.
+- **A body read in place keeps the default on an arm change**, as the amendment of 2026-12-13 decided, for the reasons
+  above. The declare bodies the consumer measured are such bodies: each embeds a wire expression, which makes its view
+  read in place.
+
+### The alternative, recorded and not decided
+
+A view is read in place where it holds a variant or an embedded body (the amendment of 2026-12-13). Reading a view
+that holds no variant, its own or in a body it embeds, by its value read instead would make the declare bodies such
+views, and every other body that embeds a body and holds no variant, and their arms would be made by the rule above
+with no default. It would move each such body once into its arm on every read, the move D2 and D5 removed for an arm
+a destination keeps frame after frame (the consumer's put, about 200 bytes, read message after message). Whether the optimiser builds the value read in the
+arm's place (LLVM's call-slot optimisation, which a `&mut` parameter and a build that does not unwind may allow) is not
+promised. It trades the time a held arm is read in for the size of an arm change, which only the consumer's image can
+weigh; it is a change of one predicate and its tests, and is left to the consumer's measurement.
+
+### Consequences
+
+- Every view golden and every committed tree of generated Rust codecs with views whose variant has an arm, or whose
+  view has a gated body, of a body read by its value read is generated again. A body read in place prints as before.
+- The bytes each read accepts, its refusals and their texts are unchanged. A destination a frame was refused into is
+  not to be read, as before, and the next frame read into it reads as a fresh read does.
+
+### How the result is held
+
+- `a_frame_is_read_through_one_reader_and_answers_once`: an arm whose body is read by its value read is made of that
+  read once, with no default, no test of the arm and no read into place
+  (`a_views_arm_whose_body_is_read_by_value_is_made_of_that_read_once`); a gated body read by its value read is made
+  present holding it, and a gated body read in place is made present holding its default and read in place
+  (`a_views_embedded_body_is_read_where_its_place_holds_it`).
+- `sce-forge-runtime`'s `view_generated`: the committed view of a variant read into a destination that holds each of
+  its arms reads each frame as a fresh read does, and a frame it refuses is refused alike, the cursor not moved, the
+  destination read into again as a fresh one is
+  (`a_view_read_into_a_place_that_holds_another_arm_reads_as_a_fresh_read`).
+- The consumer generates its set again and measures the arms whose bodies are read by their value reads.
