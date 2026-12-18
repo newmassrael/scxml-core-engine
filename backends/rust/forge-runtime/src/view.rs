@@ -62,7 +62,8 @@ pub trait ListWalk<const K: usize> {
 /// frame of the lifetime `'f` (docs/adr/0171): [`ListWalk::read`] with each
 /// chain the entry holds shown to the hook as its entries are read
 /// (docs/adr/0130). The scan of a chain reads its entries here, with the hook
-/// of the view it reads (`crate::chain::walk_chain`, docs/adr/0136).
+/// of the view it reads (`crate::chain::walk_chain`, docs/adr/0136;
+/// `crate::records::ChainHook::walk`, docs/adr/0225, D7).
 ///
 /// Generated for every hook that is a hook of each entry type the entry's read
 /// reaches, so a hook of other entry types is refused where the walk is named.
@@ -267,9 +268,9 @@ impl<'a, W: ListWalk<K>, const K: usize> NonEmptyListView<'a, W, K> {
     /// The list `list` a view's scan counted as its first entry and the list
     /// after it, the values the chain carries advanced past the first: `first`
     /// is the first entry the scan read and kept, and `first_end` where it ends
-    /// among the list's bytes, which the scan answers
-    /// ([`ChainScanned`](crate::chain::ChainScanned)), so no entry is read
-    /// again (docs/adr/0180, D6). `None` where the scan counted none or kept
+    /// among the list's bytes, which the scan's keep notes
+    /// ([`Kept::first_end`](crate::chain::Kept::first_end)), so no entry is
+    /// read again (docs/adr/0180, D6). `None` where the scan counted none or kept
     /// none, or where the first entry would end past the list's bytes. The
     /// generated scan is the only caller.
     pub fn scanned(

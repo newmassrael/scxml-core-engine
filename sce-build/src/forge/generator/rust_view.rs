@@ -973,7 +973,7 @@ impl ViewList<'_> {
     /// What the scan of a list held as its first entry and the list after it
     /// opens with ([`Self::headed`]): the first entry it keeps, none before it
     /// reads one, and for a repeat, whose scan is its own lines, where that
-    /// entry ends; a chain's scan answers where ([`tlv_chain_decode_stmt`]).
+    /// entry ends; a chain's keep notes where ([`tlv_chain_decode_stmt`]).
     fn keeping_first(&self) -> &'static str {
         if !self.headed() {
             ""
@@ -981,17 +981,6 @@ impl ViewList<'_> {
             "let mut _first = None;\n            "
         } else {
             "let mut _first = None;\n            let mut _first_end = 0;\n            "
-        }
-    }
-
-    /// What the runtime's scan of a chain hands each entry it counts to: the
-    /// law's judgement as the trait object the scan takes, and none where the
-    /// list has no law (docs/adr/0195).
-    fn judge(&self) -> &'static str {
-        if self.law.is_some() {
-            "Some(&mut _law)"
-        } else {
-            "None"
         }
     }
 
@@ -1408,34 +1397,30 @@ pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> 
 }
 
 impl ChainNotes<'_> {
-    /// What the scan is handed to judge each entry it counts by: the law's
-    /// judgement of the list, where it has one (`plain`); the kinds the gates
-    /// ask for, where no admission's rank says them, by the runtime's
-    /// `NoteKinds` at `Asked`, a type that says the test of each
-    /// (`EntryKinds`, docs/adr/0136), so the scan is handed no function; and,
-    /// for a chain held as its first entry and the list after it, the runtime's
-    /// `KeepFirst` (docs/adr/0225, D2, amendment of 2026-12-17). The entries the
-    /// view keeps by identity, and the kinds its gates ask for where its
-    /// admission states them, the scan keeps and notes itself ([`Self::keep`]). Each judge is the
-    /// runtime's, so a view declares none, and two or three are handed as the
-    /// runtime's pair of them, in the order they are named here. They are handed
-    /// as the trait object the scan's routine takes, so none makes an instance
-    /// of the routine of its own (docs/adr/0195).
+    /// What the scan's keep judges each entry it counts by, by what no rank
+    /// says (docs/adr/0225, D7): the law's judgement of the list, where it has
+    /// one (`law`); and the kinds the gates ask for, where no admission's rank
+    /// says them, by the runtime's `NoteKinds` at `Asked`, a type that says
+    /// the test of each (`EntryKinds`, docs/adr/0136), so the scan is handed no
+    /// function. The entries the view keeps by identity, the kinds its gates
+    /// ask for where its admission states them and the first entry of a list
+    /// held as its first entry and the list after it, the keep keeps and notes
+    /// itself ([`Self::keep`]). Each judge is the runtime's, so a view declares
+    /// none, and two are the runtime's pair of them, in the order they are
+    /// named here. The keep holds the judge as the trait object every such keep
+    /// holds, so none makes an instance of the walker of its own
+    /// (docs/adr/0195).
     ///
     /// Answers the declaration to print before the scan, `Asked` where the kinds
-    /// are tested and nothing otherwise, and what the scan is handed. `Asked` is
-    /// an item of the scan's block and not of the module: the views of one
-    /// shape, which a set reads by one body, keep one text (docs/adr/0227), and
-    /// an entry whose view is the codec itself, which the chain's own rule asks
-    /// the kinds of, has no second impl on that rule.
-    fn judge(&self, plain: &str, law: bool, headed: bool) -> (String, String) {
+    /// are tested and nothing otherwise; the local the judge is held in, where
+    /// it is no law alone, to print after the law's; and what the keep is made
+    /// with besides, none where nothing judges. `Asked` is an item of the scan's
+    /// block and not of the module: the views of one shape, which a set reads by
+    /// one body, keep one text (docs/adr/0227), and an entry whose view is the
+    /// codec itself, which the chain's own rule asks the kinds of, has no second
+    /// impl on that rule.
+    fn judge(&self, law: bool) -> (String, String, String) {
         let mut declared = String::new();
-        // The entry's view as an expression names it: its lifetime the frame's,
-        // left to the compiler.
-        let entry = match self.entry.strip_suffix("<'a>") {
-            Some(view) => format!("{view}<'_>"),
-            None => self.entry.to_string(),
-        };
         let mut judges: Vec<String> = Vec::new();
         if law {
             judges.push("&mut _law".to_string());
@@ -1467,67 +1452,71 @@ impl ChainNotes<'_> {
                 self.local
             ));
         }
-        if headed {
-            judges.push(format!(
-                "{RUNTIME_CODEC}::KeepFirst::<{entry}>::new(&mut _first)"
-            ));
-        }
-        let judge = match judges.as_slice() {
-            [] => plain.to_string(),
-            [_] if law => plain.to_string(),
-            [one] => format!("Some(&mut {one})"),
-            [one, two] => format!("Some(&mut ({one}, {two}))"),
-            [one, two, three, ..] => format!("Some(&mut ({one}, ({two}, {three})))"),
+        let held = |judge: String| {
+            (
+                format!("let mut _judge = {judge};\n            "),
+                ".judging(&mut _judge)".to_string(),
+            )
         };
-        (declared, judge)
+        let (local, judging) = match judges.as_slice() {
+            [] => (String::new(), String::new()),
+            [_] if law => (String::new(), ".judging(&mut _law)".to_string()),
+            [one] => held(one.clone()),
+            [one, two, ..] => held(format!("({one}, {two})")),
+        };
+        (declared, local, judging)
     }
 
-    /// The keep the view's scan of the chain by its table hands the runtime
-    /// (docs/adr/0225, D2, amendment of 2026-12-17): where the view keeps an
-    /// entry of the chain, the slot of each rank, a constant the chain's
-    /// admission makes of each kept identity and its slot, in the order the
-    /// admission states them, and the slots ([`Self::around`]), the keep of
-    /// nothing otherwise; and where the scan notes the kinds by rank
-    /// ([`Self::ranked`]), the kind of each rank, made alike, and where it
-    /// notes the first entry of each ([`NOTED_KINDS`]). An identity this
-    /// build does not know is kept in no slot by the admission itself
-    /// (docs/adr/0199, D3), and noted as in every build.
-    fn keep(&self) -> String {
+    /// The tables of the site's rule the view keeps and notes the entries of
+    /// the chain by (docs/adr/0225, D2, amendment of 2026-12-17, and D7): where
+    /// the view keeps an entry of the chain, the slot of each rank, a constant
+    /// the chain's admission makes of each kept identity and its slot, in the
+    /// order the admission states them; and where the scan notes the kinds by
+    /// rank ([`Self::ranked`]), the kind of each rank, made alike; each empty
+    /// otherwise. An identity this build does not know is kept in no slot by
+    /// the admission itself (docs/adr/0199, D3), and noted as in every build.
+    fn rule_tables(&self) -> (String, String) {
         let Some((admit, known)) = &self.admit else {
-            return format!("{RUNTIME_CODEC}::Kept::nothing()");
+            return ("&[]".to_string(), "&[]".to_string());
         };
         let table = |by: &str, placed: Vec<String>| {
-            format!(
-                "&const {{ {admit}.{by}::<{known}>(&[{}]) }}",
-                placed.join(", ")
-            )
+            if placed.is_empty() {
+                "&[]".to_string()
+            } else {
+                format!(
+                    "&const {{ {admit}.{by}::<{known}>(&[{}]) }}",
+                    placed.join(", ")
+                )
+            }
         };
-        let mut keep = if self.kept.is_empty() {
-            format!("{RUNTIME_CODEC}::Kept::nothing()")
-        } else {
-            let slots = self
-                .kept
-                .iter()
-                .enumerate()
-                .map(|(slot, kept)| format!("({:#x}, {slot})", kept.identity))
-                .collect();
-            format!(
-                "{RUNTIME_CODEC}::Kept::new({}, &mut {})",
-                table("kept_by_rank", slots),
-                self.slots
-            )
-        };
+        let slots = self
+            .kept
+            .iter()
+            .enumerate()
+            .map(|(slot, kept)| format!("({:#x}, {slot})", kept.identity))
+            .collect();
+        let kinds = self
+            .ranked
+            .iter()
+            .enumerate()
+            .map(|(kind, id)| format!("({id:#x}, {kind})"))
+            .collect();
+        (table("kept_by_rank", slots), table("by_rank", kinds))
+    }
+
+    /// What the keep the view's scan of the chain hands the walker is made with
+    /// besides the inputs its first entry is read with (docs/adr/0225, D7):
+    /// the slots of the kept entries ([`Self::around`]), where the view keeps
+    /// an entry of the chain, and where the scan notes the kinds by rank, where
+    /// it notes the first entry of each ([`NOTED_KINDS`]), each filled by the
+    /// tables of the site's rule ([`Self::rule_tables`]).
+    fn keep(&self) -> String {
+        let mut keep = String::new();
+        if !self.kept.is_empty() {
+            keep.push_str(&format!(".keeping(&mut {})", self.slots));
+        }
         if !self.ranked.is_empty() {
-            let kinds = self
-                .ranked
-                .iter()
-                .enumerate()
-                .map(|(kind, id)| format!("({id:#x}, {kind})"))
-                .collect();
-            keep.push_str(&format!(
-                ".noting({}, &mut {NOTED_KINDS})",
-                table("by_rank", kinds)
-            ));
+            keep.push_str(&format!(".noting(&mut {NOTED_KINDS})"));
         }
         keep
     }
@@ -1583,21 +1572,17 @@ impl ChainNotes<'_> {
 /// How a view's scan of a chain reads the chain's rule (docs/adr/0173 decision 4).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ScanBy<'a> {
-    /// As data: the `static` of the chain's scan table ([`ChainScanPlan`]), read
-    /// by the runtime's `walk_chain_with`, one function for every chain of one
-    /// entry walk, hook and admission, and what the chain admits and the site its
-    /// entries are shown to a hook at, which the scan is handed beside its table
-    /// (docs/adr/0225).
-    Table {
-        /// The path of the scan table.
-        scan: &'a str,
-        /// The expression of what each entry is judged by ([`scan_admission`]).
-        admit: &'a str,
-        /// The expression of the place of the site the scan is handed, a
-        /// `&'static ChainSite`: of the chain's public constant
-        /// ([`chain_site_name`]).
-        site: &'a str,
-    },
+    /// As data: the rule of the chain's site ([`chain_site_rule_item`]), which
+    /// points at its scan table ([`ChainScanPlan`]) and holds what the chain
+    /// admits, the site its entries are shown to a hook at and the tables its
+    /// view keeps and notes them by, handed to the hook's walk
+    /// (`ChainHook::walk`), whose walker, the runtime's `walk_chain_with` where
+    /// the hook names none of its own, is one function for every chain of one
+    /// entry walk, hook and admission (docs/adr/0225, D7). The expression of a
+    /// `&'static ChainSiteRule`: of the codec's `static`, or of the parameter
+    /// the one body of the views a set reads alike is handed it by
+    /// ([`chain_site_rule_param`]).
+    Table(&'a str),
     /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its
     /// depth and the flag that ends it read off the entry the walk reads
     /// ([`chain_scan_rule_item`]), at which the runtime's `walk_chain` is
@@ -1605,9 +1590,10 @@ pub(super) enum ScanBy<'a> {
     Rule(&'a str),
 }
 
-/// The expression a chain's scan by its table is handed as what the chain
-/// admits: the admission whose `static` is at `path`, or the runtime's admission
-/// of every entry where the chain states none (docs/adr/0173 decision 5).
+/// The expression of what a chain scanned by its table admits, which its site's
+/// rule holds ([`chain_site_rule_item`]): the admission whose `static` is at
+/// `path`, or the runtime's admission of every entry where the chain states
+/// none (docs/adr/0173 decision 5).
 pub(super) fn scan_admission(path: Option<&str>) -> String {
     match path {
         Some(path) => format!("&{path}"),
@@ -1621,13 +1607,6 @@ pub(super) fn scan_admission(path: Option<&str>) -> String {
 /// ([`chain_scan_rule_item`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChainScanByType {
-    /// The chain carries a value from one entry to the next
-    /// (`<sce:entry-flag-bind>`): whether the entry before had a given
-    /// identifier, a test of the identifier and no range of a carrier, and
-    /// states no admission, so its walk of its own carries it and a table would
-    /// save no instance. A chain that states its admission is scanned by its
-    /// table whatever it carries ([`chain_scan_plan`]).
-    CarriesATest,
     /// The flag that ends the chain is no flag of a carrier its entry answers:
     /// an unsigned `<sce:flags>` field of the entry codec that no gate reads
     /// ([`entry_carriers`]).
@@ -1639,27 +1618,22 @@ pub(crate) enum ChainScanByType {
     /// The chain states which entries it admits, and the flag that ends it is
     /// of another carrier of its entry than the one its identity and mark are
     /// read from: the scan reads one carrier of each entry.
-    AdmissionOfAnotherCarrier,
+    AdmissionAndEndOnTwoCarriers,
 }
 
 #[cfg(test)]
 impl ChainScanByType {
     /// Every reason, in the order they are judged.
-    pub(crate) const ALL: [Self; 4] = [
-        Self::CarriesATest,
+    pub(crate) const ALL: [Self; 3] = [
         Self::FlagOfNoCarrier,
         Self::AdmissionOfNoCarrier,
-        Self::AdmissionOfAnotherCarrier,
+        Self::AdmissionAndEndOnTwoCarriers,
     ];
 }
 
 impl std::fmt::Display for ChainScanByType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::CarriesATest => {
-                "the chain carries a test of an entry's identifier to the next entry, \
-                 which is no bit range of a carrier"
-            }
             Self::FlagOfNoCarrier => {
                 "the flag that ends the chain is no flag of an unsigned flags carrier \
                  of its entry that no gate reads"
@@ -1668,7 +1642,7 @@ impl std::fmt::Display for ChainScanByType {
                 "the chain's admission reads its entry's identity off no unsigned flags \
                  carrier of its entry that no gate reads"
             }
-            Self::AdmissionOfAnotherCarrier => {
+            Self::AdmissionAndEndOnTwoCarriers => {
                 "the chain's admission reads its entry's identity off another carrier \
                  than the flag that ends the chain is of"
             }
@@ -1743,15 +1717,15 @@ pub(super) struct ChainScanPlan {
 /// A chain that carries a value from one entry to the next
 /// (`<sce:entry-flag-bind>`) carries a test of the entry's identifier, no range
 /// of its carrier, and reads by a walk of its own (`shared_entry_walk`), whose
-/// `advance` rewrites the inputs the scan hands each entry
-/// ([`chain_advance`]). Where it states no admission its typed rule costs no
-/// instance a table would save, so it keeps it. Where it states its admission
-/// it is scanned by its table as every other such chain is, since only a table
-/// judges an admission: the scan's state, the inputs it hands each entry,
-/// carries the one flag it binds, rewritten by that walk, and the admission
-/// reads nothing of it (docs/adr/0173 decision 5); a chain that states its
-/// admission and binds more is refused before any backend prints it
-/// ([`super::chain_admission_carry_refusal`], docs/adr/0229). A chain that
+/// `advance` rewrites the inputs the keep hands each entry
+/// ([`chain_advance`]). It is scanned by its table as every other chain is,
+/// whether it states its admission or not, so its read walks it through its
+/// hook as every other chain's does (docs/adr/0225, D7): the inputs the keep
+/// hands each entry carry what it binds, rewritten by that walk, and the table
+/// reads nothing of them; where it states its admission, the admission reads
+/// nothing of them either (docs/adr/0173 decision 5), and a chain that states
+/// its admission and binds more than one flag is refused before any backend
+/// prints it ([`super::chain_admission_carry_refusal`], docs/adr/0229). A chain that
 /// ends on an entry flag reads that flag off the carrier of the entry that
 /// declares it, one the entry answers ([`entry_carriers`]). A chain that ends
 /// with its frame reads no carrier.
@@ -1763,16 +1737,13 @@ pub(super) fn chain_scan_plan(
     let BitSize::TlvChain {
         max_depth,
         terminate_on,
-        entry_binds,
         entry_id,
         admission,
+        ..
     } = &chain.bit_size
     else {
         unreachable!("a chain's scan plan is asked of a chain");
     };
-    if !entry_binds.is_empty() && admission.is_none() {
-        return Err(ChainScanByType::CarriesATest);
-    }
     let carriers = entry_carriers(entry);
     let (flag, follows, end_carrier) = match terminate_on {
         crate::forge::model::TlvTerminateStrategy::ExhaustOrDepth => (false, (0, 0), None),
@@ -1804,7 +1775,7 @@ pub(super) fn chain_scan_plan(
                 .map(|&(place, _)| place)
                 .ok_or(ChainScanByType::AdmissionOfNoCarrier)?;
             if end_carrier.is_some_and(|end| end != place) {
-                return Err(ChainScanByType::AdmissionOfAnotherCarrier);
+                return Err(ChainScanByType::AdmissionAndEndOnTwoCarriers);
             }
             place
         }
@@ -2005,11 +1976,60 @@ pub(super) fn chain_site_name(codec: &str, field: &str) -> String {
     )
 }
 
+/// The name of the `static` rule of the site of the chain field `field` of
+/// codec `codec` (docs/adr/0225, D7): `{CODEC}_{FIELD}_SITE_RULE`, beside its
+/// site ([`chain_site_name`]) and its scan table ([`chain_scan_name`]).
+pub(super) fn chain_site_rule_name(codec: &str, field: &str) -> String {
+    format!("{}_RULE", chain_site_name(codec, field))
+}
+
 /// The parameter the one body of the views a set reads alike is handed the
-/// site of the chain field `field` by (docs/adr/0225, D4): `_site_{field}`,
-/// which each view's read passes its own [`chain_site_name`] for.
-pub(super) fn chain_site_param(field: &str) -> String {
-    format!("_site_{}", filters::to_snake_case(field.to_string()))
+/// rule of the site of the chain field `field` by (docs/adr/0225, D4 and D7):
+/// `_rule_{field}`, which each view's read passes its own
+/// [`chain_site_rule_name`] for.
+pub(super) fn chain_site_rule_param(field: &str) -> String {
+    format!("_rule_{}", filters::to_snake_case(field.to_string()))
+}
+
+/// The type of the rule of the site of a chain (docs/adr/0225, D7), a
+/// `'static` reference to it: what it admits is the chain's `ChainAdmit` where
+/// its document states which entries it admits (`states_admission`), and the
+/// runtime's admission of every entry otherwise ([`scan_admission`]).
+pub(super) fn chain_site_rule_ty(states_admission: bool) -> String {
+    let admit = if states_admission {
+        format!("&'static {RUNTIME_CODEC}::ChainAdmit")
+    } else {
+        format!("{RUNTIME_CODEC}::AdmitsEvery")
+    };
+    format!("&'static {RUNTIME_CODEC}::ChainSiteRule<{admit}>")
+}
+
+/// The `static` rule of the site of the chain field `field` of codec `codec`
+/// (docs/adr/0225, D7), with what it says: the site its entries are shown to a
+/// hook at, its scan table at `scan`, what it admits, the admission whose
+/// `static` is at `admission` or every entry where the chain states none
+/// ([`scan_admission`]), and the tables the view keeps and notes its entries
+/// by ([`ChainNotes::rule_tables`]). The view's read hands it, and nothing
+/// else of the site, to the walk of its hook (`ChainHook::walk`).
+pub(super) fn chain_site_rule_item(
+    (codec, field): (&str, &str),
+    scan: &str,
+    admission: Option<&str>,
+    notes: &ChainNotes,
+) -> String {
+    let (slots, kinds) = notes.rule_tables();
+    let admit = scan_admission(admission);
+    let ty = chain_site_rule_ty(admission.is_some());
+    let ty = ty.trim_start_matches("&'static ");
+    format!(
+        "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
+         /// its entries are shown to a hook at, its scan table, what it admits and\n\
+         /// the slot and the kind its view keeps and notes the entry of each rank\n\
+         /// by, which the view's read hands the walk of its hook.\n\
+         static {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, &{scan}, {admit}, {slots}, {kinds});\n",
+        name = chain_site_rule_name(codec, field),
+        site = chain_site_name(codec, field),
+    )
 }
 
 /// The public constant [`chain_site_name`] names, with what it says.
@@ -2210,9 +2230,13 @@ pub(super) fn chain_scan_rule_item(
     )
 }
 
-/// A `<sce:tlv-chain>` field of a view: one call of the runtime's `walk_chain`
-/// (docs/adr/0136), instantiated at the list's walk and the chain's rule, which
-/// says where the chain ends and its depth as it says them to the eager read. It
+/// A `<sce:tlv-chain>` field of a view: one walk of the chain through the
+/// view's hook (`ChainHook::walk`, docs/adr/0225, D7), handed the rule of the
+/// chain's site and the keep of what the view's read keeps and notes of its
+/// entries, or, where the chain's rule is a type (docs/adr/0173 decision 4),
+/// one call of the runtime's `walk_chain` (docs/adr/0136), instantiated at
+/// the list's walk and the chain's rule. Either rule says where the chain ends
+/// and its depth as it says them to the eager read. It
 /// makes every check the eager decode makes, in the same order: the entry's own
 /// read, the flag that ends the chain, and the guards after the loop that tell a
 /// chain cut short from one that ran past `max-depth` (`tlv_chain_guard`). Each
@@ -2232,25 +2256,36 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let value = list.value();
     let inputs = list.inputs.len();
     let headed = list.headed();
-    let (asked, judge) = notes.judge(list.judge(), list.law.is_some(), headed);
-    let call = match *by {
-        ScanBy::Table { scan: table, admit, site } => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, {admit}, {site}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {keep}, {judge})",
-            args = list.start_args(),
-            keep = notes.keep(),
-        ),
-        ScanBy::Rule(rule) => format!(
-            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
-            args = list.start_args(),
-        ),
+    let (asked, judge, judging) = notes.judge(list.law.is_some());
+    // docs/adr/0225, D7: the keep holds what the walk starts with, what it
+    // keeps and notes of each entry and what judges it, so the walk is handed
+    // the hook, the reader, the site's rule and the keep, and nothing else.
+    let heading = if headed { ".heading(&mut _first)" } else { "" };
+    // The entry's view as an expression names it: its lifetime the frame's,
+    // left to the compiler.
+    let entry = match notes.entry.strip_suffix("<'a>") {
+        Some(view) => format!("{view}<'_>"),
+        None => notes.entry.to_string(),
     };
-    // The scan answers how many entries it counted and, for a list held as its
-    // first entry and the list after it, where the first ended
-    // (`ChainScanned`, docs/adr/0180, D6).
+    let keep = format!(
+        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
+        args = list.start_args(),
+        kept = notes.keep(),
+    );
+    let call = match *by {
+        ScanBy::Table(rule) => format!(
+            "{RUNTIME_CODEC}::ChainHook::walk::<{walk}, _, {inputs}>(_hook, cursor, {rule}, &mut _keep)"
+        ),
+        ScanBy::Rule(rule) => {
+            format!("{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, &mut _keep)")
+        }
+    };
+    // The keep notes, for a list held as its first entry and the list after
+    // it, where the first entry ended (docs/adr/0180, D6).
     let first_end = if headed {
-        "first_end: _first_end"
+        "let _first_end = _keep.first_end();\n            "
     } else {
-        ".."
+        ""
     };
     // docs/adr/0225, D2, amendment of 2026-12-17: the kinds the scan notes by
     // rank are the notes of the count it answers and of where it noted the
@@ -2269,11 +2304,11 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
             ),
         )
     };
-    let judging = format!("{}{}", list.judging(), list.keeping_first());
+    let opening = format!("{}{}", list.judging(), list.keeping_first());
     let scan = format!(
         "{asked}let _rest = cursor.rest();\n            \
-         {judging}{ranking}let {RUNTIME_CODEC}::ChainScanned {{ count: _count, {first_end} }} = {call};\n            \
-         {ranked}_out.{id} = {value};"
+         {opening}{judge}{ranking}{keep}let _count = {call};\n            \
+         {first_end}{ranked}_out.{id} = {value};"
     );
     match &field.present_if {
         None => format!("{{\n            {scan}\n        }}"),
@@ -2501,15 +2536,28 @@ mod tests {
         );
     }
 
-    /// A chain that carries a test of the entry before keeps its typed rule, and
-    /// so does one whose flag is of a carrier its entry does not answer.
+    /// A chain that carries a test of the entry before is scanned by its table,
+    /// the inputs it carries among those the keep hands each entry, and so walked
+    /// through its hook as every chain scanned by its table is (docs/adr/0225,
+    /// D7); a chain whose flag is of a carrier its entry does not answer keeps
+    /// its typed rule, and says why.
+    ///
+    /// Turns red where `chain_scan_plan` keeps a typed rule for a chain because
+    /// it carries a value from one entry to the next.
     #[test]
     fn a_chain_whose_rule_is_no_range_of_a_carrier_keeps_its_typed_rule_and_says_why() {
         let chain = field_of("codec_chain_prev_carrier", "entries");
         let entry = codec("codec_chain_prev_entry");
         assert_eq!(
             chain_scan_plan(&chain, &entry.fields, 2),
-            Err(ChainScanByType::CarriesATest)
+            Ok(ChainScanPlan {
+                flag: true,
+                depth: Some(4),
+                follows: (7, 1),
+                carrier: 0,
+                inputs: 2,
+                admit: None,
+            })
         );
         // The entry's carrier read as a signed number is no carrier it answers.
         let chain = field_of("codec_zenoh_ext_envelope", "extensions");
@@ -2592,15 +2640,16 @@ mod tests {
         entry.fields.push(other);
         assert_eq!(
             chain_scan_plan(&chain, &entry.fields, 0),
-            Err(ChainScanByType::AdmissionOfAnotherCarrier)
+            Err(ChainScanByType::AdmissionAndEndOnTwoCarriers)
         );
     }
 
     /// A chain that carries whether the entry before it was a marker
     /// (`<sce:entry-flag-bind>`) and states which entries it admits is scanned by
-    /// its table, the input it carries among those the scan hands each entry and
+    /// its table, the input it carries among those the keep hands each entry and
     /// its admission read off the carrier its flag is of; the same chain with no
-    /// admission keeps its typed rule (docs/adr/0173 decisions 4 and 5).
+    /// admission is scanned by the same table, admitting every entry
+    /// (docs/adr/0173 decisions 4 and 5; docs/adr/0225, D7).
     #[test]
     fn a_chain_that_carries_a_test_and_states_its_admission_is_scanned_by_its_table() {
         let chain = field_of("codec_admission_query", "exts");
@@ -2630,9 +2679,18 @@ mod tests {
         if let BitSize::TlvChain { admission, .. } = &mut unadmitted.bit_size {
             *admission = None;
         }
+        let unadmitted =
+            chain_scan_plan(&unadmitted, &entry.fields, 1).expect("the chain is scanned");
         assert_eq!(
-            chain_scan_plan(&unadmitted, &entry.fields, 1),
-            Err(ChainScanByType::CarriesATest)
+            (
+                unadmitted.flag,
+                unadmitted.depth,
+                unadmitted.follows,
+                unadmitted.carrier,
+                unadmitted.inputs,
+                unadmitted.admit
+            ),
+            (true, Some(4), (7, 1), 0, 1, None)
         );
     }
 

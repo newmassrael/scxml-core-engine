@@ -631,13 +631,14 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
 /// body names both in one `ChainRules` its admission is ruled by, the body
 /// read by the runtime's read of a body at the walk of the body's codec
 /// (amendment of 2026-12-17), which no function of the module wraps, and the
-/// scan is handed the chain's site by the public constant of the module.
+/// rule of the chain's site, which the walk is handed, names the site by the
+/// public constant of the module (docs/adr/0225, D7).
 ///
 /// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` or the
 /// `rules` of `ChainScanPlan::context` change the rules, where
 /// `chain_admit_new` leaves out `.ruled`, where `codec_walk` or `body_read`
 /// of `rust_view.rs` name another read, or where `chain_site_item` or
-/// `tlv_chain_decode_stmt` spell the site.
+/// `chain_site_rule_item` spell the site.
 #[test]
 fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
@@ -661,9 +662,10 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
         ),
-        "(cursor, &PUSH_MESSAGE_EXTS_SCAN, &PUSH_MESSAGE_EXTS_ADMIT, &PUSH_MESSAGE_EXTS_SITE, \
-         _hook,"
+        "ChainSiteRule::new(&PUSH_MESSAGE_EXTS_SITE, &PUSH_MESSAGE_EXTS_SCAN, \
+         &PUSH_MESSAGE_EXTS_ADMIT,"
             .to_string(),
+        "(_hook, cursor, &PUSH_MESSAGE_EXTS_SITE_RULE, &mut _keep)".to_string(),
     ] {
         assert!(
             code.contains(&said),
@@ -697,7 +699,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 ///
 /// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` or
 /// `rust_identities_left_out` of `generator.rs` drops what the build leaves
-/// out, or where `ChainNotes::keep` in `rust_view.rs`
+/// out, or where `ChainNotes::rule_tables` in `rust_view.rs`
 /// counts the identities otherwise than as the document knows them.
 #[test]
 fn rust_knows_a_featured_identity_only_under_its_feature() {
@@ -713,10 +715,10 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
              .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
         ),
-        format!(
-            "{RUNTIME}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
-             &mut _slots_exts)"
-        ),
+        "&PUSH_MESSAGE_EXTS_ADMIT, &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(\
+         &[(0x1, 0), (0x2, 1)]) },"
+            .to_string(),
+        ".keeping(&mut _slots_exts)".to_string(),
         "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
         format!("pub shm_ext: {RUNTIME}Maybe<"),
     ] {
@@ -754,7 +756,8 @@ fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
              .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
         ),
-        "kept_by_rank::<3>(&[(0x11, 0), (0x3, 1)]) }, &mut _slots_exts)".to_string(),
+        "kept_by_rank::<3>(&[(0x11, 0), (0x3, 1)]) },".to_string(),
+        ".keeping(&mut _slots_exts)".to_string(),
     ] {
         assert!(
             code.contains(&said),

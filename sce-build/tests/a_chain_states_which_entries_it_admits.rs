@@ -261,16 +261,22 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
              (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x7f }}, \
              {runtime}Span::range(4, 1), );"
         ),
-        // The rule states nothing of what the chain admits, which the scan is
-        // handed beside it (docs/adr/0225, D3, amendment of 2026-12-17).
+        // The rule states nothing of what the chain admits, which the rule of
+        // the chain's site holds beside it (docs/adr/0225, D3, amendment of
+        // 2026-12-17, and D7).
         format!(
             "static CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN: {runtime}ChainScanTable = \
              {runtime}ChainScanTable::new("
         ),
         format!(
-            "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
-             _, _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, \
-             &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook,"
+            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE: \
+             {runtime}ChainSiteRule<&'static {runtime}ChainAdmit> = \
+             {runtime}ChainSiteRule::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, \
+             &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT,"
+        ),
+        format!(
+            "{runtime}ChainHook::walk::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
+             _, 0>(_hook, cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep)"
         ),
     ] {
         assert!(
@@ -379,9 +385,10 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
 /// identity and its slot, and the slots, each taken into its field after the
 /// scan; the chain's first entry is kept by the runtime's keep of it.
 ///
-/// Turns red where `ChainNotes::keep` of `rust_view.rs` writes a slot other
-/// than the kept field's place, an identity other than the whole one, or a
-/// count other than the identities the document knows, or where
+/// Turns red where `ChainNotes::rule_tables` of `rust_view.rs` writes a slot
+/// other than the kept field's place, an identity other than the whole one, or
+/// a count other than the identities the document knows, where
+/// `ChainNotes::keep` hands the walk other slots, or where
 /// `ChainNotes::around` takes the slots into the fields out of order.
 #[test]
 fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
@@ -396,13 +403,15 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
              [{runtime}Maybe::none(), {runtime}Maybe::none()];"
         ),
         // The scan keeps each entry by the rank its admission reads, in the
-        // slot of the field it is kept in; the chain ends at the entry whose
-        // flag is clear, so it holds one entry or more, and the runtime's keep
-        // of the first entry holds its first.
+        // slot of the field it is kept in, which the rule of the chain's site
+        // names for each rank; the chain ends at the entry whose flag is clear,
+        // so it holds one entry or more, and the keep holds its first.
+        "&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, &const { \
+         CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }, &[]);"
+            .to_string(),
         format!(
-            "{runtime}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(\
-             &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
-             Some(&mut {runtime}KeepFirst::<{entry}>::new(&mut _first)))"
+            "let mut _keep: {runtime}Kept<'_, {entry}, 0> = {runtime}Kept::new([])\
+             .keeping(&mut _slots_extensions).heading(&mut _first);"
         ),
         "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;".to_string(),
         "ext_one: _kept_ext_one,".to_string(),
@@ -565,11 +574,10 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
     let code = rust_with_views("push_message", &gated_by("0x2"));
     for said in [
         "let mut _noted_kinds = [None::<usize>; 1];".to_string(),
-        format!(
-            "{runtime}Kept::new(&const {{ PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }}, \
-             &mut _slots_exts).noting(&const {{ PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) }}, \
-             &mut _noted_kinds)"
-        ),
+        "PUSH_MESSAGE_EXTS_ADMIT, &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }, \
+         &const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) });"
+            .to_string(),
+        ".keeping(&mut _slots_exts).noting(&mut _noted_kinds)".to_string(),
         format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
         "let _has_exts_2 = _notes_exts.has(0);".to_string(),
     ] {
@@ -589,12 +597,13 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
     let code = rust_with_views("push_message", &gated_by("0x3"));
     let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
     let asked = format!("impl {runtime}EntryKinds<{entry}> for Asked {{");
-    let judges = format!(
-        "Some(&mut ({runtime}NoteKinds::<Asked, 1>::new(&mut _notes_exts), \
-         {runtime}KeepFirst::<{entry}>::new(&mut _first)))"
-    );
+    let judges = format!("let mut _judge = {runtime}NoteKinds::<Asked, 1>::new(&mut _notes_exts);");
+    let keep = ".keeping(&mut _slots_exts).heading(&mut _first).judging(&mut _judge);";
     assert!(
-        code.contains(&asked) && code.contains(&judges) && !code.contains(".noting("),
+        code.contains(&asked)
+            && code.contains(&judges)
+            && code.contains(keep)
+            && !code.contains(".noting("),
         "push_message does not note a kind its admission does not state entry by entry:\n{code}"
     );
     assert!(
@@ -626,8 +635,8 @@ fn a_gate_on_an_identity_known_under_a_feature_is_noted_by_its_rank_in_every_bui
     for said in [
         format!("&[(0x1, {runtime}Repeat::Last), (0x2, {runtime}Repeat::Refuse)],"),
         ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2])".to_string(),
-        ".noting(&const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) }, &mut _noted_kinds)"
-            .to_string(),
+        "&const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) });".to_string(),
+        ".noting(&mut _noted_kinds)".to_string(),
         format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
     ] {
         assert!(

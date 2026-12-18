@@ -31,9 +31,10 @@
 
 use core::marker::PhantomData;
 
-use crate::chain::BodyRead;
+use crate::chain::{walk_chain_with, Admits, BodyRead, ChainSiteRule, EntryCarriers, Kept};
 use crate::codec::CodecError;
 use crate::reader::SceReader;
+use crate::view::{ListWalk, ListWalkWith};
 
 /// The chain an entry belongs to: the codec that declares it and the chain's
 /// field.
@@ -286,9 +287,37 @@ impl HeldRefusal {
 /// nothing. A reader names the set of rules its read judges by
 /// ([`crate::codec::SceCursor::admitting`], docs/adr/0229, D2), and the hook
 /// says nothing of it.
+///
+/// Every generated read of a chain whose rule is data walks it through the
+/// hook it reads with ([`Self::walk`], docs/adr/0225, D7), so the hook is the
+/// one place a reader names the walker of its chains: the runtime's, which
+/// every hook that names none walks by, or one of its own.
 pub trait ChainHook<'f, E: ?Sized> {
     /// Admit or refuse one entry of the chain `site`.
     fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>;
+
+    /// Scan the chain whose site's rule is `rule` from `reader`, each entry
+    /// read by the walk `W` with the inputs `keep` holds, judged by what the
+    /// rule admits, shown to this hook, and kept and noted in `keep`, and
+    /// answer how many entries a walk of the chain yields (docs/adr/0225, D7).
+    /// It walks by the runtime's one walker, [`walk_chain_with`]; a hook that
+    /// names a walker of its own answers what that one answers of each frame,
+    /// shows each entry as it does and keeps and notes each in `keep` alike.
+    #[inline(always)]
+    fn walk<W, A, const K: usize>(
+        &mut self,
+        reader: &mut SceReader<'f>,
+        rule: &ChainSiteRule<A>,
+        keep: &mut Kept<'_, E, K>,
+    ) -> u32
+    where
+        Self: Sized,
+        E: Sized + Clone + EntryCarriers,
+        W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = E>,
+        A: Admits,
+    {
+        walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+    }
 }
 
 impl<'f, E: ?Sized> ChainHook<'f, E> for () {

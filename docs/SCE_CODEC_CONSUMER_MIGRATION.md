@@ -8703,3 +8703,29 @@ not state `tail` generates as it did. SR30.
   checked where the program is built.
 - **Every other backend refuses such a chain by its tail** (`generate/unsupported-feature`). No table writes it, so
   every build reads and writes such a codec by its printed body.
+
+## A Rust read walks each chain through its hook, handed the rule of its site and a keep (ADR 0225, D7, amendment of 2026-12-18)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no entry is judged, shown,
+kept or noted otherwise; what a chain's read hands its walk changes.
+
+- **A codec prints `<CODEC>_<FIELD>_SITE_RULE`**, a `static ChainSiteRule<A>` beside each chain's scan table: the
+  chain's site, its scan table, what it admits (`&'static ChainAdmit`, or `AdmitsEvery`) and the slot and kind of
+  each rank its view keeps and notes. Its read calls `ChainHook::walk::<W, _, K>(hook, reader, &RULE, &mut keep)`
+  and takes the count it answers, a `u32`.
+- **`walk_chain_with` takes the reader, the hook, the rule and the keep**, in that order, and answers a `u32`.
+  Code that called it with eight arguments builds a `ChainSiteRule::new(&SITE, &SCAN, admit, slot_of, kind_of)`
+  and a keep. `walk_chain` takes the reader, the hook and the keep.
+- **`ChainScan`, `ChainScanned`, `KeepFirst` and `Kept::nothing` are gone.** The keep is
+  `Kept::new(args)`, the inputs the first entry is read with, made with `.keeping(&mut slots)`,
+  `.noting(&mut first_of_kind)`, `.heading(&mut first)` and `.judging(&mut judge)` as the site needs; where the
+  first entry ended is `keep.first_end()`. The tables of a slot and a kind by rank are the rule's.
+- **A hook may name a walker of its own** by overriding `ChainHook::walk`; one that does answers what the runtime's
+  walker answers. `ChainSiteRule::site` tells its chains apart. `ChainAdmit::rank_of`, `ChainAdmit::judge`
+  (whether an entry is shown, or the `RefusedEntry` it is) and `ChainAdmit::admits` (the same, recorded in the
+  reader) are the admission's steps, public for such a walker.
+- **A chain that carries a value from one entry to the next is scanned by its table** whether it states its admission
+  or not: its codec prints a scan table and a site rule in place of the `ChainScanRule` impl of its typed rule. A
+  chain whose end flag is of no carrier its entry answers keeps its typed rule and `walk_chain`.
+- **The one body of the views a set reads alike takes `_rule_<field>`**, the rule of each chain's site, in place of
+  `_site_<field>`.

@@ -1071,9 +1071,12 @@ static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ layout_table.cha
 {% else %}
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
 /// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, handed beside what the chain admits and the site
-/// its entries are shown to a hook at.
+/// runtime's one scan reads, which the rule of the chain's site points at.
 static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ layout_table.chain_scan_new(s) }};
+{% endif %}
+{% if field.view_chain_site_rule is defined %}
+
+{{ field.view_chain_site_rule }}
 {% endif %}
 {% endif %}
 {% endfor %}

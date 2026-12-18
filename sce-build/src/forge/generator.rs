@@ -19666,11 +19666,9 @@ fn render_codec(
                                         spans.known.len(),
                                     )
                                 });
-                            // The admission is handed to the scan beside its
-                            // rule (docs/adr/0225, D3, amendment of 2026-12-17).
-                            let scan_admit = rust_view::scan_admission(
-                                admission.as_ref().map(|(path, _)| path.as_str()),
-                            );
+                            // The path of the admission the site's rule holds
+                            // (docs/adr/0225, D3, amendment of 2026-12-17, and D7).
+                            let admitted = admission.as_ref().map(|(path, _)| path.clone());
                             let names_its_own = admission.is_some() && shared_admit.is_none();
                             let admit = admission
                                 .filter(|_| !kept.is_empty() || !ranked.is_empty());
@@ -19691,15 +19689,29 @@ fn render_codec(
                                 admit,
                                 entry: &entry_view,
                             };
-                            let site = format!("&{}", rust_view::chain_site_name(&m.name, &f.id));
+                            // docs/adr/0225, D7: the rule of the chain's site, a
+                            // `static` of the module the read hands the walk of
+                            // its hook, of a chain scanned by its table.
+                            let site_rule = format!(
+                                "&{}",
+                                rust_view::chain_site_rule_name(&m.name, &f.id)
+                            );
+                            if scan_plan.is_ok() {
+                                obj.insert(
+                                    "view_chain_site_rule".into(),
+                                    rust_view::chain_site_rule_item(
+                                        (m.name.as_str(), f.id.as_str()),
+                                        shared_scan.as_deref().unwrap_or(&scan_table),
+                                        admitted.as_deref(),
+                                        &notes,
+                                    )
+                                    .into(),
+                                );
+                            }
                             let view_chain = rust_view::ViewChain {
                                 walk: &scan.name,
                                 by: match scan_plan {
-                                    Ok(_) => rust_view::ScanBy::Table {
-                                        scan: shared_scan.as_deref().unwrap_or(&scan_table),
-                                        admit: &scan_admit,
-                                        site: &site,
-                                    },
+                                    Ok(_) => rust_view::ScanBy::Table(&site_rule),
                                     Err(_) => rust_view::ScanBy::Rule(&chain_rule),
                                 },
                                 notes,
@@ -19709,22 +19721,17 @@ fn render_codec(
                                 "view_tlv_chain_decode_stmt".into(),
                                 view_chain.notes.around(view_stmt).into(),
                             );
-                            // docs/adr/0225, D4 and D6: the scan of the one
+                            // docs/adr/0225, D4, D6 and D7: the scan of the one
                             // body of the views the set reads alike with this
-                            // one, handed the site as the body's parameter.
+                            // one, handed the rule of the site as the body's
+                            // parameter.
                             // Only a chain the set's shared table scans and no
                             // admission of its own module judges has one, which
                             // every view of the shape names alike.
-                            if let (true, Some(scan), false) =
-                                (view_shared, shared_scan.as_deref(), names_its_own)
-                            {
-                                let param = rust_view::chain_site_param(&f.id);
+                            if view_shared && shared_scan.is_some() && !names_its_own {
+                                let param = rust_view::chain_site_rule_param(&f.id);
                                 let shaped = rust_view::ViewChain {
-                                    by: rust_view::ScanBy::Table {
-                                        scan,
-                                        admit: &scan_admit,
-                                        site: &param,
-                                    },
+                                    by: rust_view::ScanBy::Table(&param),
                                     ..view_chain
                                 };
                                 let stmt = rust_view::tlv_chain_decode_stmt(&view_list, &shaped);
@@ -23000,8 +23007,12 @@ fn render_codec(
                     .filter(|f| matches!(f.bit_size, BitSize::TlvChain { .. }))
                     .map(|f| {
                         serde_json::json!({
-                            "param": rust_view::chain_site_param(&f.id),
-                            "value": format!("&{}", rust_view::chain_site_name(&m.name, &f.id)),
+                            "param": rust_view::chain_site_rule_param(&f.id),
+                            "ty": rust_view::chain_site_rule_ty(matches!(
+                                f.bit_size,
+                                BitSize::TlvChain { admission: Some(_), .. }
+                            )),
+                            "value": format!("&{}", rust_view::chain_site_rule_name(&m.name, &f.id)),
                         })
                     })
                     .collect();

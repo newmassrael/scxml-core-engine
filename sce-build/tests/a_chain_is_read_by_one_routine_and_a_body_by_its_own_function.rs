@@ -9,9 +9,10 @@
 //! the chain ends, what it carries, which kinds the gates ask for). The eager
 //! decode hands `read_chain_into` the list it fills and the inputs its first
 //! entry is read with, and prints no loop of its own; a view hands `walk_chain`
-//! its walk and its hook, or `walk_chain_with` its walk, its hook and its rule
-//! as data where every part of the rule is a range of a carrier its entry
-//! answers (docs/adr/0173), which
+//! its walk, its hook and its keep, or walks the chain through its hook
+//! (`ChainHook::walk`) by its walk, the rule of the chain's site, whose rule is
+//! data where every part of it is a range of a carrier its entry answers
+//! (docs/adr/0173; docs/adr/0225, D7), and its keep, which
 //! `a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` holds. No part of a rule reaches a routine as a function
 //! pointer, so a bare-metal image's call graph has the callee of every call.
 //! What the routines do, frame by frame, is held by their unit tests in
@@ -434,11 +435,12 @@ fn call_of<'b>(body: &'b str, routine: &str) -> &'b str {
     panic!("`{routine}`'s arguments close:\n{body}")
 }
 
-/// The routine a view's read scans its chain by: `walk_chain_with` where the
-/// chain's rule is data (docs/adr/0173), `walk_chain` where it is a type.
+/// The routine a view's read scans its chain by: the walk of its hook
+/// (`ChainHook::walk`) where the chain's rule is data (docs/adr/0173;
+/// docs/adr/0225, D7), `walk_chain` where it is a type.
 fn scan_routine(body: &str) -> &'static str {
-    if body.contains("walk_chain_with::<") {
-        "walk_chain_with::<"
+    if body.contains("ChainHook::walk::<") {
+        "ChainHook::walk::<"
     } else {
         "walk_chain::<"
     }
@@ -524,10 +526,10 @@ fn the_kinds_a_gate_asks_of_a_chain_are_the_list_the_routine_notes_them_in() {
     }
 }
 
-/// A view scans a chain by one call of the runtime's `walk_chain` with its walk,
-/// its hook and the inputs its first entry is read with, the site the hook is
-/// told being a constant of the chain's rule (docs/adr/0171): no loop, no show
-/// of an entry and no count of its own.
+/// A view scans a chain by one walk through its hook, with its walk, the rule
+/// of the chain's site and the keep that holds the inputs its first entry is
+/// read with (docs/adr/0225, D7), the site the hook is told being one the rule
+/// holds (docs/adr/0171): no loop, no show of an entry and no count of its own.
 #[test]
 fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     for name in ONE_CHAIN {
@@ -535,7 +537,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         let body = view_read(name, &code);
         let calls = body.matches(&format!("{RUNTIME}walk_chain::<")).count()
             + body
-                .matches(&format!("{RUNTIME}walk_chain_with::<"))
+                .matches(&format!("{RUNTIME}ChainHook::walk::<"))
                 .count();
         assert_eq!(
             calls, 1,
@@ -561,20 +563,20 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     // The list is one entry or more, held as its first entry and the list
-    // after it: the scan hands each entry to the judgement of the law and to
-    // the runtime's keep of the first entry, one pair of them and no judge of
-    // the view's own, and the list is made of that entry and of where the scan
+    // after it: the keep holds the inputs the first entry is read with, keeps
+    // that entry and hands each entry to the judgement of the law, no judge of
+    // the view's own, and the list is made of that entry and of where the keep
     // says it ended, so no entry is read again (docs/adr/0180, D6;
-    // docs/adr/0225, D2).
+    // docs/adr/0225, D2 and D7).
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, Some(&mut (&mut _law, {RUNTIME}KeepFirst::<super::codec_chain_prev_entry::CodecChainPrevEntryView>::new(&mut _first))))"
+        "let mut _keep: {RUNTIME}Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2> = {RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law); let _count = {RUNTIME}ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, &CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);"
     );
     assert!(
         body.contains(&said),
         "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
     );
     for noted in [
-        format!("let {RUNTIME}ChainScanned {{ count: _count, first_end: _first_end }} ="),
+        "let _first_end = _keep.first_end();".to_string(),
         format!("{RUNTIME}NonEmptyListView::scanned(ListView::new(_rest, _count, [0, head & 0x1]), _first, _first_end)"),
     ] {
         assert!(
@@ -592,18 +594,19 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         body.contains(&judging) && body.contains("_law.lawful(_l)") && !body.contains("Lawful::new("),
         "codec_chain_prev_carrier's view does not hold its list to its law by the scan's judgement:\n{body}"
     );
-    // The scan reads where the chain ends off the rule the eager read reads it
-    // off, of the entry as the walk reads it, and the site its entries are shown
-    // at off the same rule.
+    // The scan reads where the chain ends off its scan table, as every chain
+    // whose rule is a range of a carrier its entry answers, though the chain
+    // carries a value from one entry to the next, and the site its entries are
+    // shown at off the rule of its site, which points at that table
+    // (docs/adr/0225, D7): no rule of the chain is printed as a type for it.
     let said = format!(
-        "impl {RUNTIME}ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> \
-         for CodecChainPrevCarrierEntriesChain {{ \
-         const SITE: {RUNTIME}ChainSite = CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE; \
-         fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {{ _e.z() }} }}"
+        "static CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE: {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery> = \
+         {RUNTIME}ChainSiteRule::new(&CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE, \
+         &CODEC_CHAIN_PREV_CARRIER_ENTRIES_SCAN, {RUNTIME}AdmitsEvery, &[], &[]);"
     );
     assert!(
-        flat(&code).contains(&said),
-        "codec_chain_prev_carrier's scan does not read its end off the chain's rule:\n{code}"
+        flat(&code).contains(&said) && !code.contains("ChainScanRule<"),
+        "codec_chain_prev_carrier's scan does not read its end off its site's rule:\n{code}"
     );
 }
 
@@ -621,18 +624,13 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
     // codec_chain_prev_carrier to keep its first entry beside its law's judge
     // (docs/adr/0225, D2): the keep each fills is the scan's own.
     let admit_scan = format!(
-        "{RUNTIME}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, _, 0>(\
-         cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, \
-         &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, _hook, \
-         {RUNTIME}ChainScan {{ args: [] }}, \
-         {RUNTIME}Kept::new(&const {{ CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(\
-         &[(0x1, 0), (0x2, 1)]) }}, &mut _slots_extensions), \
-         Some(&mut {RUNTIME}KeepFirst::<super::codec_chain_admit_entry::CodecChainAdmitEntryView>\
-         ::new(&mut _first)))"
+        "{RUNTIME}Kept::new([]).keeping(&mut _slots_extensions).heading(&mut _first); \
+         let _count = {RUNTIME}ChainHook::walk::<\
+         super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, 0>(\
+         _hook, cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep);"
     );
-    let prev_first = format!(
-        "Some(&mut (&mut _law, {RUNTIME}KeepFirst::<super::codec_chain_prev_entry::CodecChainPrevEntryView>::new(&mut _first)))"
-    );
+    let prev_first =
+        format!("{RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);");
     // Each codec, the chain the gates after it ask of, and what its read
     // builds of the scan's notes.
     let cases: [(&str, Option<&str>, &[&str]); 6] = [
@@ -678,7 +676,7 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
         let body = flat(view_read(name, &code));
         let scans = body.matches(&format!("{RUNTIME}walk_chain::<")).count()
             + body
-                .matches(&format!("{RUNTIME}walk_chain_with::<"))
+                .matches(&format!("{RUNTIME}ChainHook::walk::<"))
                 .count();
         assert_eq!(
             scans, 1,

@@ -195,7 +195,7 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         let code = flat(&codes, twin);
         assert!(
             code.contains(&format!(
-                "(cursor, &super::shared_bodies::{}, &{shared}, &{own}_SITE, _hook,",
+                "ChainSiteRule::new(&{own}_SITE, &super::shared_bodies::{}, &{shared},",
                 scans[0]
             )),
             "{twin} does not scan by the rule and the admission its set shares, at its own site:\n{code}"
@@ -209,37 +209,36 @@ fn a_set_prints_one_admission_for_the_chains_that_state_it_alike() {
         );
     }
     let keeping = flat(&codes, "codec_twin_keeping");
-    let keep = format!(
-        "::sce_forge_runtime::codec::Kept::new(&const {{ {shared}.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, \
-         &mut _slots_extensions), Some(&mut ::sce_forge_runtime::codec::KeepFirst::\
-         <super::{ENTRY}::CodecChainAdmitEntryView>::new(&mut _first))"
-    );
-    assert!(
-        keeping.contains(&keep),
-        "codec_twin_keeping does not keep by the admission its set shares:\n{keeping}"
-    );
+    for keep in [
+        format!("&{shared}, &const {{ {shared}.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }}, &[]);"),
+        "::sce_forge_runtime::codec::Kept::new([]).keeping(&mut _slots_extensions)\
+         .heading(&mut _first);"
+            .to_string(),
+    ] {
+        assert!(
+            keeping.contains(&keep),
+            "codec_twin_keeping does not keep by the admission its set shares (`{keep}`):\n{keeping}"
+        );
+    }
     let other = flat(&codes, "codec_other");
     assert!(
         other.contains(
             "static CODEC_OTHER_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="
         ) && other.contains(&format!(
-            "(cursor, &super::shared_bodies::{}, &CODEC_OTHER_EXTENSIONS_ADMIT, \
-             &CODEC_OTHER_EXTENSIONS_SITE, _hook,",
+            "ChainSiteRule::new(&CODEC_OTHER_EXTENSIONS_SITE, &super::shared_bodies::{}, \
+             &CODEC_OTHER_EXTENSIONS_ADMIT,",
             scans[0]
         )) && !other.contains("CHAIN_ADMIT_"),
         "codec_other, whose admission no other chain states, does not judge by its own and \
          scan by the rule its set shares:\n{other}"
     );
     // A chain that keeps entries keeps them by its scan, by the shared
-    // admission's ranks; each chain keeps its first entry by the runtime's keep
-    // of the first entry (docs/adr/0225, D2, amendment of 2026-12-17).
+    // admission's ranks; each chain keeps its first entry in the keep it
+    // hands the walk (docs/adr/0225, D2, amendment of 2026-12-17, and D7).
     let bare = flat(&codes, "codec_twin_bare");
-    let first = format!(
-        "Some(&mut ::sce_forge_runtime::codec::KeepFirst::<super::{ENTRY}::CodecChainAdmitEntryView>\
-         ::new(&mut _first))"
-    );
+    let first = "::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);";
     assert!(
-        bare.contains(&first),
+        bare.contains(first),
         "codec_twin_bare does not keep its first entry by the runtime's keep:\n{bare}"
     );
     for (name, _) in CHAINS {
@@ -495,8 +494,8 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         let own = name.to_ascii_uppercase();
         assert!(
             code.contains(&format!(
-                "(cursor, &super::shared_bodies::{}, &super::shared_bodies::{shared}, \
-                 &{own}_EXTENSIONS_SITE, _hook,",
+                "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, &super::shared_bodies::{}, \
+                 &super::shared_bodies::{shared},",
                 rules[0]
             )),
             "{name} does not judge by the admission its set shares:\n{code}"
@@ -719,8 +718,8 @@ fn chains_over_two_entry_codecs_name_one_rule() {
         let own = name.to_ascii_uppercase();
         assert!(
             code.contains(&format!(
-                "(cursor, &super::shared_bodies::{}, &{own}_EXTENSIONS_ADMIT, \
-                 &{own}_EXTENSIONS_SITE, _hook,",
+                "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, &super::shared_bodies::{}, \
+                 &{own}_EXTENSIONS_ADMIT,",
                 scans[0]
             )),
             "{name} does not scan by the one rule:\n{code}"

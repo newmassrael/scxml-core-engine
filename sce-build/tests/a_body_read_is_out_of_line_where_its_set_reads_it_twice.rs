@@ -1237,18 +1237,18 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     // nothing, so each printed scan reads its rule as data (docs/adr/0173).
     let (_, held) = held_view_body_read("codec_zenoh_msg_put", &put);
     assert!(
-        held.contains(&format!("walk_chain_with::<{held_walk}, ")),
+        held.contains(&format!("ChainHook::walk::<{held_walk}, ")),
         "the form held in place of codec_zenoh_msg_put does not scan its chain by the walk \
          held in place:\n{held}"
     );
     let (_, body) = view_body_read("codec_zenoh_msg_put", &put);
     assert!(
-        body.contains(&format!("walk_chain_with::<{walk}, ")) && held_calls(body).is_empty(),
+        body.contains(&format!("ChainHook::walk::<{walk}, ")) && held_calls(body).is_empty(),
         "the view entry point of codec_zenoh_msg_put does not scan its chain by the one \
          walk:\n{body}"
     );
     assert!(
-        del.contains(&format!("walk_chain_with::<{walk}, ")) && !del.contains("_inline"),
+        del.contains(&format!("ChainHook::walk::<{walk}, ")) && !del.contains("_inline"),
         "the cold codec_zenoh_msg_del scans its chain by a read held in place:\n{del}"
     );
     assert!(
@@ -1306,13 +1306,13 @@ fn a_hot_scan_of_a_chain_with_a_walk_of_its_own_reads_by_its_walk_held_in_place(
     );
     let (_, body) = held_view_body_read("codec_chain_prev_carrier", &code);
     assert!(
-        body.contains(&format!("walk_chain::<{held}, ")),
+        body.contains(&format!("ChainHook::walk::<{held}, ")),
         "the form held in place of codec_chain_prev_carrier does not scan by the walk held \
          in place:\n{body}"
     );
     let (_, body) = view_body_read("codec_chain_prev_carrier", &code);
     assert!(
-        body.contains(&format!("walk_chain::<{own}, ")) && held_calls(body).is_empty(),
+        body.contains(&format!("ChainHook::walk::<{own}, ")) && held_calls(body).is_empty(),
         "the view entry point of codec_chain_prev_carrier does not scan by the list's walk:\n{body}"
     );
     let rule = chain_rule_read(&code, "CodecChainPrevCarrierEntriesHeldChain");
