@@ -362,11 +362,19 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // Replace it after 25 runs of its own and delete this paragraph.
     ("generated-diff.yml", 13.9, 0, 0, 0),
     // ⚠ STAND-IN, 2026-12-09, for two lanes of no history that no push starts: the builder of the
-    // gate images, run by hand on main, and its weekly rebuild. Each builds an image from its
-    // context on a hosted runner, and the host image compiles its transports from source, so a
-    // cold build is put at about three quarters of an hour; neither has been timed. Both declare
-    // `false` like every other lane and state the figure in their own workflow. Replace them after
-    // 25 runs of their own and delete this paragraph.
+    // gate images and its weekly rebuild. Each builds an image from its context on a hosted
+    // runner, and the host image compiles its transports from source, so a cold build is put at
+    // about three quarters of an hour; neither has been timed. Both declare `false` like every
+    // other lane and state the figure in their own workflow. Replace them after 25 runs of their
+    // own and delete this paragraph.
+    //
+    // Since 2026-12-18 a clock starts the builder every ten minutes (ADR 0215, the amendment of
+    // that day), so the comparison applies to it: a run in flight is closer to the next start
+    // than either figure, and a sweep that waits is replaced by a newer one. That is
+    // subsumption and not a lost answer, since a sweep judges the queue and the registry as
+    // they stand when it starts rather than one commit. Most of its runs will be sweeps that
+    // find nothing to build and end in about a minute, so the figure that replaces this one
+    // will be a sweep's unless the row is measured over the runs that built.
     ("gate-images.yml", 45.0, 0, 0, 0),
     ("gate-images-reproduce.yml", 45.0, 0, 0, 0),
     // ⚠ STAND-IN, borrowed 2026-11-17 for a lane of no history: it builds `sce-codegen` and

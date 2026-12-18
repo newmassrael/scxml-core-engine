@@ -28,15 +28,18 @@
 #
 # ── One builder writes an address, once ────────────────────────────
 #
-# An image is built by one workflow, .github/workflows/gate-images.yml, run
-# by hand on main for a commit that main or a landing queue item reaches.
-# It builds the context with a pinned BuildKit (`BUILDKIT_IMAGE`), the
-# commit's time as SOURCE_DATE_EPOCH and the layers' times rewritten to it,
-# pushes the image by its digest alone, signs it without a key (Sigstore, the
-# workflow's GitHub identity), attests its provenance, a SLSA v1 statement
-# (`predicate`) whose dependencies name the commit and the context by its
-# digest, and only then writes the address, the tag, to name it. No other
-# path pushes to an address.
+# An image is built by one workflow, .github/workflows/gate-images.yml, on
+# main, for a commit that main or a landing queue item reaches. A clock starts
+# it every ten minutes to build each image of main's head and of every open
+# item of the queue (`open_items`) that the registry holds nothing at
+# (`missing`), so an item whose change moves a context waits for no person;
+# a run by hand builds the images of one commit it is given. It builds the
+# context with a pinned BuildKit (`BUILDKIT_IMAGE`), the commit's time as
+# SOURCE_DATE_EPOCH and the layers' times rewritten to it, pushes the image by
+# its digest alone, signs it without a key (Sigstore, the workflow's GitHub
+# identity), attests its provenance, a SLSA v1 statement (`predicate`) whose
+# dependencies name the commit and the context by its digest, and only then
+# writes the address, the tag, to name it. No other path pushes to an address.
 #
 # So an address the registry holds is a finished build, and the builder asks
 # what it holds (`standing`) before it builds: an image that verifies is
@@ -96,6 +99,13 @@
 #                                           lists
 #   gate_image.py cosign                    where the cosign the tree pins is
 #                                           installed
+#   gate_image.py missing                   of the lines `images` prints, read
+#                                           on stdin, those whose address the
+#                                           registry holds nothing at; 3 when
+#                                           it could not be asked
+#   gate_image.py open-items <record>       the ids of the open items of the
+#                                           landing queue's record, its tree
+#                                           unpacked at <record>, one a line
 #
 # A Containerfile is named by its repository path from the working
 # directory, the checkout's root. Run with `python3 -I`: it imports the standard
@@ -183,6 +193,17 @@ COSIGN_REFUSALS = (
 
 # How often a registry or cosign is asked again when it could not answer.
 TRIES = 3
+
+# The landing queue's record (bx RFC 0024, 4.3): the tree of the commit the
+# ref `refs/bx-land/main/log` names holds `queue.toml` and a file for each
+# item, `items/<number>-<id>.toml`, which `submit` writes and `cancel`,
+# `land` and `return` each add a table to. An item is open, waiting or being
+# judged, while its file holds none of the three, and its commit is the one
+# `refs/bx-land/main/items/<id>` names. The refs of items that ended can stay
+# behind (a returned or cancelled item's ref is not deleted), so the refs alone
+# do not say which items are open.
+ITEM_ENDS = ("cancel", "land", "return")
+ITEM_FILE = re.compile(r"^([0-9]+)-([0-9a-f]+)\.toml$")
 
 # The cosign a check runs: the release scripts/install_cosign.sh pins, where
 # that script installs it when it is given no COSIGN_ROOT. A cosign on PATH is
@@ -464,6 +485,29 @@ def registry_get(reference: str, fetch=http_fetch, sleep=time.sleep) -> bytes:
                     "Accept": ", ".join(MANIFEST_TYPES)}, sleep)
 
 
+def missing(lines: list[str], fetch=http_fetch, sleep=time.sleep) -> list[str]:
+    """Of `lines`, each a line `images` prints (`<family> <containerfile>
+    <address>`), those whose address the registry holds nothing at, in their
+    order; a blank line is passed over. `ValueError` for a line of another
+    shape, `Unreachable` when the registry could not be asked. An address read
+    as `Absent` because the registry would not show it (401, 403) is kept: the
+    builder asks again with its own credentials before it builds."""
+    kept = []
+    for line in lines:
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) != 3 or family(fields[1]) != fields[0] \
+                or input_digest(fields[1], fields[2]) is None:
+            raise ValueError(f"{line.strip()!r} is no line of `images`: "
+                             f"<family> <containerfile> <address>")
+        try:
+            registry_get(fields[2], fetch, sleep)
+        except Absent:
+            kept.append(" ".join(fields))
+    return kept
+
+
 def resolve(image_address: str, fetch=http_fetch, sleep=time.sleep) -> str:
     """The image the registry holds at `image_address`, by the digest of the
     bytes it sent: `<repository>@sha256:<hex>`."""
@@ -590,11 +634,40 @@ def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
         image = resolve(image_address, fetch, sleep)
     except Absent as error:
         return 3, (f"the registry holds no image at {image_address} ({error}); "
-                   f"{BUILDER_WORKFLOW} builds it")
+                   f"{BUILDER_WORKFLOW} builds it on its next sweep when main's head or "
+                   f"an open landing queue item is of these inputs, and by hand otherwise")
     except Unreachable as error:
         return 3, f"the registry could not be asked for {image_address}: {error}"
     found, answer = standing(root, containerfile, image_address, image, run, sleep)
     return READER_STATUS[found], answer
+
+
+def open_items(record: Path) -> list[str]:
+    """The ids of the open items of the landing queue's record whose tree is
+    unpacked at `record`, in the order of their numbers: an item whose file
+    holds `submit` and none of `ITEM_ENDS`. `ValueError` for a directory
+    that holds no `queue.toml`, and for a file under `items` of another name,
+    that is not TOML, or that names another id than its name does."""
+    import tomllib
+
+    if not (record / "queue.toml").is_file():
+        raise ValueError(f"{record} holds no queue.toml, so it is no landing queue's record")
+    items = record / "items"
+    found: list[tuple[int, str]] = []
+    for path in sorted(items.iterdir()) if items.is_dir() else []:
+        named = ITEM_FILE.match(path.name)
+        if named is None:
+            raise ValueError(f"items/{path.name} is no item of the record "
+                             f"(<number>-<id>.toml)")
+        try:
+            item = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+            raise ValueError(f"items/{path.name}: {error}") from None
+        if item.get("id", named.group(2)) != named.group(2):
+            raise ValueError(f"items/{path.name} names the id {item.get('id')!r}")
+        if isinstance(item.get("submit"), dict) and not any(end in item for end in ITEM_ENDS):
+            found.append((int(named.group(1)), named.group(2)))
+    return [ident for _, ident in sorted(found)]
 
 
 def _standing(root: Path, containerfile: str, image_address: str, image: str) -> int:
@@ -623,13 +696,15 @@ def _standing(root: Path, containerfile: str, image_address: str, image: str) ->
 def main(argv: list[str]) -> int:
     """The questions in the header."""
     shapes = {"address": 1, "images": 0, "build-parameters": 0, "predicate": 6,
-              "verified": 1, "standing": 3, "platform-manifest": 1, "cosign": 0}
+              "verified": 1, "standing": 3, "platform-manifest": 1, "cosign": 0,
+              "missing": 0, "open-items": 1}
     if not argv or argv[0] not in shapes or len(argv) - 1 != shapes[argv[0]]:
         print("usage: gate_image.py address <containerfile> | images | build-parameters"
               " | predicate <containerfile> <address> <commit> <epoch> <builder-id>"
               " <invocation> | verified <containerfile>"
               " | standing <containerfile> <address> <repository>@sha256:<digest>"
-              " | platform-manifest <repository>@sha256:<digest> | cosign", file=sys.stderr)
+              " | platform-manifest <repository>@sha256:<digest> | cosign | missing"
+              " | open-items <record>", file=sys.stderr)
         return 2
     question, args = argv[0], argv[1:]
     root = Path.cwd()
@@ -651,6 +726,18 @@ def main(argv: list[str]) -> int:
             print(platform_manifest(args[0]))
         elif question == "standing":
             return _standing(root, *args)
+        elif question == "missing":
+            try:
+                found = missing(sys.stdin.read().splitlines())
+            except Unreachable as error:
+                print(f"gate_image: missing: the registry could not be asked: {error}",
+                      file=sys.stderr)
+                return 3
+            for line in found:
+                print(line)
+        elif question == "open-items":
+            for ident in open_items(Path(args[0])):
+                print(ident)
         elif question == "cosign":
             program = cosign_program(root)
             if program is None:

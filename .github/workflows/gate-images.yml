@@ -4,6 +4,22 @@ name: Gate Images
 # to their repositories (tools/git-hooks/gate_image.py says what an image's
 # address is and how a reader checks it).
 #
+# A clock starts it every ten minutes. Such a run, a sweep, builds each image
+# of main's head and of every open item of the landing queue that the
+# registry holds nothing at, and stops; with nothing missing it ends in about
+# a minute. The open items are read from the queue's record
+# (refs/bx-land/main/log, `open-items` in gate_image.py), not from the refs
+# under refs/bx-land/main/items/, which keep the commits of items that were
+# returned or cancelled; an item's commit is the one its ref names, so a
+# sweep builds only what main or a queue item reaches. Why a clock: a push to
+# refs/bx-land/ starts no workflow (GitHub starts `push` for branches and
+# tags alone), and a dispatch needs a person or a token allowed to start
+# workflows. A scheduled run starts from the default branch, so what it signs
+# names main, as a run by hand on main does. A sweep does not start a build
+# that failed twice in the last seven days for the same family and commit
+# (the build job's name carries both); it says so, and a run by hand builds
+# it.
+#
 # Run by hand, on main, for a commit and the families of the images to build:
 #
 #     gh workflow run gate-images.yml --ref main \
@@ -34,10 +50,20 @@ name: Gate Images
 # self-test); every lane that runs a gate in an image reads (docs/adr/0215).
 #
 # Its row in sce-build/tests/ci_supersession_policy.rs is a stand-in of
-# 45.0 min median, against a 17.6 min median gap between pushes to `main`; no
-# push starts this workflow, so the comparison decides nothing here.
+# 45.0 min median, against a 17.6 min median gap between pushes to `main`.
+# No push starts it; the clock does, every ten minutes, more often than
+# either figure, so a sweep often waits behind a run in flight and is then
+# replaced by a newer one (one group, `cancel-in-progress: false`). That
+# loses nothing: a sweep's answer is about the queue and the registry when it
+# starts, not about a commit, and the newer sweep reads both again. A run by
+# hand that waits can be replaced the same way: a sweep builds it when it
+# names main's head or an open item, and any other commit is run by hand
+# again once the builder is idle.
 
 on:
+  # Every ten minutes, off the hour, which GitHub's scheduled runs crowd.
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
     inputs:
       commit:
@@ -63,13 +89,15 @@ defaults:
 
 jobs:
   plan:
-    name: Check the commit and name the images
+    name: Name the images to build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+      # A sweep reads which of this workflow's builds failed.
+      actions: read
     outputs:
-      images: ${{ steps.images.outputs.images }}
+      images: ${{ steps.images.outputs.images || steps.sweep.outputs.images }}
     steps:
     # A signature names the ref the workflow ran from, and a reader takes only
     # one made on main; a run from another ref would fill an address with an
@@ -83,13 +111,16 @@ jobs:
           exit 1
         fi
 
-    - name: Check out main with its history
+    # A run by hand checks its commit against main's history; a sweep takes its
+    # commits from the remote's refs and needs main's tree alone.
+    - name: Check out main
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        fetch-depth: 0
+        fetch-depth: ${{ github.event_name == 'schedule' && 1 || 0 }}
         persist-credentials: false
 
     - name: Check that main or a landing queue item reaches the commit
+      if: github.event_name == 'workflow_dispatch'
       env:
         COMMIT: ${{ inputs.commit }}
       run: |
@@ -115,6 +146,7 @@ jobs:
     # its tree names the images its gates run in.
     - name: Name the images of the commit
       id: images
+      if: github.event_name == 'workflow_dispatch'
       env:
         COMMIT: ${{ inputs.commit }}
         IMAGES: ${{ inputs.images }}
@@ -134,8 +166,8 @@ jobs:
             exit 1
           fi
           read -r family containerfile address <<<"$line"
-          chosen="$(jq -c --arg f "$family" --arg c "$containerfile" --arg a "$address" \
-            '. + [{family: $f, containerfile: $c, address: $a}] | unique_by(.family)' <<<"$chosen")"
+          chosen="$(jq -c --arg k "$COMMIT" --arg f "$family" --arg c "$containerfile" --arg a "$address" \
+            '. + [{commit: $k, family: $f, containerfile: $c, address: $a}] | unique_by(.family)' <<<"$chosen")"
         done
         if [[ "$chosen" == '[]' ]]; then
           echo "::error title=gate-images::no image was named"
@@ -143,9 +175,117 @@ jobs:
         fi
         echo "images=$chosen" >>"$GITHUB_OUTPUT"
 
+    # A build job's name carries its family and its commit, so the jobs of the
+    # runs that failed say which builds failed. The token is this step's
+    # alone: no commit's code runs while it is in reach.
+    - name: Read the builds that failed in the last seven days
+      if: github.event_name == 'schedule'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+        failed="$RUNNER_TEMP/failed-builds"
+        : >"$failed"
+        runs="$(gh api --method GET "repos/$REPOSITORY/actions/workflows/gate-images.yml/runs" \
+          -f status=failure -f "created=>=$since" -f per_page=100 --jq '.workflow_runs[].id')"
+        for run in $runs; do
+          gh api --method GET "repos/$REPOSITORY/actions/runs/$run/jobs" -f per_page=100 \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' \
+            | sed -n 's/^Build, sign and attest \([a-z0-9-]*\) of \([0-9a-f]\{40\}\)$/\1 \2/p' \
+            >>"$failed"
+        done
+        echo "builds that failed, by family and commit:"
+        sort "$failed" | uniq -c
+
+    # The commits are main's head and the commit of every open item of the
+    # queue, as the remote's refs name them now. Each commit's own code names
+    # its images, as a judgment of it will, in a tree of its own beside main's;
+    # main's code asks the registry which of them it holds nothing at. The
+    # build job reads each address again with main's code over the commit's
+    # files.
+    - name: Name the images the registry holds nothing at
+      id: sweep
+      if: github.event_name == 'schedule'
+      env:
+        ATTEMPTS: 2
+      run: |
+        git fetch --quiet --no-tags --depth=1 origin '+refs/bx-land/main/log:refs/bx-land/main/log'
+        record="$RUNNER_TEMP/record"
+        mkdir -p "$record"
+        git archive refs/bx-land/main/log | tar -x -C "$record"
+        open="$(python3 -I tools/git-hooks/gate_image.py open-items "$record")"
+        refs="$(git ls-remote origin refs/heads/main 'refs/bx-land/main/items/*')"
+        commits="$(awk '$2 == "refs/heads/main" { print $1 }' <<<"$refs")"
+        echo "main: $commits"
+        for id in $open; do
+          commit="$(awk -v ref="refs/bx-land/main/items/$id" '$2 == ref { print $1 }' <<<"$refs")"
+          if [[ -z "$commit" ]]; then
+            echo "::notice title=gate-images::the open item $id has no ref; it is passed over"
+            continue
+          fi
+          echo "open item $id: $commit"
+          commits="$commits"$'\n'"$commit"
+        done
+        source="$RUNNER_TEMP/source"
+        git worktree add --quiet --detach --no-checkout "$source"
+        seen=""
+        entries='[]'
+        for commit in $commits; do
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] || grep -qxF "$commit" <<<"$seen"; then
+            continue
+          fi
+          seen="$seen"$'\n'"$commit"
+          if ! git fetch --quiet --no-tags --depth=1 origin "$commit"; then
+            echo "::warning title=gate-images::$commit could not be fetched; it is passed over"
+            continue
+          fi
+          git -C "$source" -c advice.detachedHead=false checkout --quiet --force --detach "$commit"
+          git -C "$source" clean -ffdxq
+          if [[ ! -f "$source/tools/git-hooks/gate_image.py" ]]; then
+            echo "$commit runs no gate in an image"
+            continue
+          fi
+          if ! listed="$(cd "$source" && python3 -I tools/git-hooks/gate_image.py images)"; then
+            echo "::warning title=gate-images::$commit could not name its images; it is passed over"
+            continue
+          fi
+          status=0
+          absent="$(python3 -I tools/git-hooks/gate_image.py missing <<<"$listed")" || status=$?
+          if (( status == 3 )); then
+            echo "::error title=gate-images::the registry could not be asked which images of $commit it holds"
+            exit 1
+          elif (( status != 0 )); then
+            echo "::warning title=gate-images::$commit named its images in a shape main does not read; it is passed over"
+            continue
+          fi
+          while read -r family containerfile address; do
+            if [[ -z "$family" ]]; then
+              continue
+            fi
+            tries="$(grep -cxF "$family $commit" "$RUNNER_TEMP/failed-builds" || true)"
+            if (( tries >= ATTEMPTS )); then
+              echo "::warning title=gate-images::the build of $family of $commit failed $tries times in seven days; a sweep leaves it, and a run by hand builds it"
+              continue
+            fi
+            echo "$address is missing: $family of $commit"
+            entries="$(jq -c --arg k "$commit" --arg f "$family" --arg c "$containerfile" --arg a "$address" \
+              'if any(.[]; .address == $a) then . else . + [{commit: $k, family: $f, containerfile: $c, address: $a}] end' \
+              <<<"$entries")"
+          done <<<"$absent"
+        done
+        if [[ "$entries" == '[]' ]]; then
+          echo "::notice title=gate-images::the registry holds every image of main's head and of the open queue items; nothing is built"
+        fi
+        echo "images=$entries" >>"$GITHUB_OUTPUT"
+
   build:
-    name: Build, sign and attest ${{ matrix.image.family }}
+    # The name carries the family and the commit: a sweep reads them from the
+    # jobs that failed ("Read the builds that failed in the last seven days").
+    name: Build, sign and attest ${{ matrix.image.family }} of ${{ matrix.image.commit }}
     needs: plan
+    # A sweep that finds nothing missing names no image.
+    if: needs.plan.outputs.images != '[]'
     runs-on: ubuntu-24.04
     # The host image compiles its transports from source and reads a few
     # thousand packages from the snapshot archive; a cold build on a hosted
@@ -163,7 +303,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.plan.outputs.images) }}
     env:
-      COMMIT: ${{ inputs.commit }}
+      COMMIT: ${{ matrix.image.commit }}
       CONTAINERFILE: ${{ matrix.image.containerfile }}
       ADDRESS: ${{ matrix.image.address }}
     steps:
@@ -182,7 +322,7 @@ jobs:
     - name: Check out the commit
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        ref: ${{ inputs.commit }}
+        ref: ${{ matrix.image.commit }}
         path: source
         persist-credentials: false
 
@@ -395,8 +535,9 @@ jobs:
         echo "$ADDRESS names $IMAGE"
 
   check:
-    name: Check ${{ matrix.image.family }} as a reader of the commit does
+    name: Check ${{ matrix.image.family }} of ${{ matrix.image.commit }} as a reader of the commit does
     needs: [plan, build]
+    if: needs.plan.outputs.images != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -418,7 +559,7 @@ jobs:
     - name: Check out the commit
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        ref: ${{ inputs.commit }}
+        ref: ${{ matrix.image.commit }}
         persist-credentials: false
 
     - name: Install cosign

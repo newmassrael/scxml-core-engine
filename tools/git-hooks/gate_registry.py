@@ -2140,6 +2140,14 @@ BUILDER_WRITES = ("Build and push the image by its digest", "Sign the image",
                   "Attest GitHub's build provenance",
                   "Attest the provenance a reader checks", "Name the image by its address")
 
+# The build job's name, and the expression a sweep of the builder reads it back
+# with to count the builds that failed for a family and a commit
+# (`the-builder-sweeps-on-a-clock`).
+BUILDER_JOB_NAME = ("name: Build, sign and attest ${{ matrix.image.family }} of "
+                    "${{ matrix.image.commit }}")
+BUILDER_JOB_READ = (r"s/^Build, sign and attest \([a-z0-9-]*\) of "
+                    r"\([0-9a-f]\{40\}\)$/\1 \2/p")
+
 
 def builder_order_failures(text: str) -> list[str]:
     """What `the-builder-names-an-address-last` refuses in the builder's text:
@@ -2294,10 +2302,11 @@ UNMIRRORED_WORKFLOWS: dict[str, str] = {
     # stages.
     "fmt-check.yml": "commit-hook: staged_rustfmt.py",
     # The builder of the gate images and its weekly rebuild
-    # (tools/git-hooks/gate_image.py): a publication run by hand on main and a
-    # check of what was published, with no verdict on a change to reach
-    # before a push. What a reader of an image relies on of them is held by
-    # this file's cases on an image's address, its provenance and its check.
+    # (tools/git-hooks/gate_image.py): a publication run on main, by a clock
+    # and by hand, and a check of what was published, with no verdict on a
+    # change to reach before a push. What a reader of an image relies on of
+    # them is held by this file's cases on an image's address, its provenance
+    # and its check.
     "gate-images.yml": "publication: builds, signs and attests the gate images",
     "gate-images-reproduce.yml": "publication: rebuilds the published gate images "
                                  "every week and opens an issue on a difference",
@@ -7899,6 +7908,86 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"image-registry: {label} was asked {len(asked_manifest)} "
                             f"time(s), not {gate_image.TRIES}")
 
+    # the-sweep-builds-what-the-registry-lacks-for-the-open-items. A sweep of
+    # the builder takes main's head and the open items of the landing queue,
+    # read from the queue's record (`open_items`): an item whose file holds
+    # `submit` and none of `cancel`, `land` and `return`, in the order of
+    # its number. Of each commit's images it builds those whose address the
+    # registry holds nothing at (`missing`); one the registry will not show is
+    # kept, since the builder asks again with its credentials, and a registry
+    # that does not answer stops the sweep rather than reading as empty. The
+    # fixture holds the readers to each kind of item, to a record that is not
+    # one, and to each answer of the registry.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_record = Path(scratch)
+        (gi_record / "items").mkdir()
+        (gi_record / "queue.toml").write_text('format = 7\ntarget = "main"\n',
+                                              encoding="utf-8")
+        gi_submit = '[submit]\ncommit = "' + "3" * 40 + '"\nat = 1\n'
+        for gi_name, gi_ends in (("10-aa11", ""), ("2-bb22", "[land]\nat = 2\n"),
+                                 ("3-cc33", "[return]\nat = 2\n"),
+                                 ("4-dd44", "[cancel]\nat = 2\n"), ("9-ee55", "")):
+            gi_ident = gi_name.rpartition("-")[2]
+            (gi_record / "items" / f"{gi_name}.toml").write_text(
+                f'seq = 1\nid = "{gi_ident}"\n\n{gi_submit}{gi_ends}', encoding="utf-8")
+        try:
+            gi_open = gate_image.open_items(gi_record)
+        except ValueError as error:
+            gi_open = f"ValueError: {error}"
+        if gi_open != ["ee55", "aa11"]:
+            failures.append(f"image-sweep: the open items of the fixture's record were read "
+                            f"as {gi_open}, not ['ee55', 'aa11'] (no ended item, in the "
+                            f"order of their numbers)")
+        for label, name, text in (
+                ("a file of another name", "notes.toml", gi_submit),
+                ("a file that is not TOML", "0000000011-ff66.toml", "[submit\n"),
+                ("a file that names another id", "0000000012-ab12.toml",
+                 f'id = "cd34"\n{gi_submit}')):
+            (gi_record / "items" / name).write_text(text, encoding="utf-8")
+            try:
+                gate_image.open_items(gi_record)
+                failures.append(f"image-sweep: a record with {label} was read")
+            except ValueError:
+                pass
+            (gi_record / "items" / name).unlink()
+        (gi_record / "queue.toml").unlink()
+        try:
+            gate_image.open_items(gi_record)
+            failures.append("image-sweep: a directory with no queue.toml was read as a "
+                            "landing queue's record")
+        except ValueError:
+            pass
+    gi_held = f"fam images/fam/Containerfile {gi_address}"
+    gi_absent = f"fam images/fam/Containerfile {gi_address[:-1]}0"
+    for label, answers, want in (
+            ("a held address and an absent one", [(200, gi_index), (404, b"")], [gi_absent]),
+            ("an address the registry will not show", [(200, gi_index), (403, b"")],
+             [gi_absent]),
+            ("two held addresses", [(200, gi_index), (200, gi_index)], []),
+            ("a registry that does not answer",
+             [(200, gi_index)] + [(503, b"")] * gate_image.TRIES, "Unreachable")):
+        try:
+            got = gate_image.missing([gi_held, "", gi_absent], gi_registry(answers),
+                                     gi_no_wait)
+        except (gate_image.Unreachable, ValueError) as error:
+            got = type(error).__name__
+        if got != want:
+            failures.append(f"image-sweep: of {label}, the sweep would build {got}, "
+                            f"not {want}")
+    for label, line in (
+            ("a line of two fields", f"fam {gi_address}"),
+            ("a family the Containerfile is not of",
+             f"other images/fam/Containerfile {gi_address}"),
+            ("an address of another repository",
+             "fam images/fam/Containerfile "
+             + gi_address.replace("sce-gate-fam", "sce-gate-x"))):
+        try:
+            gate_image.missing([line], gi_registry([(404, b"")]), gi_no_wait)
+            failures.append(f"image-sweep: {label} was read as a line of `images`")
+        except ValueError:
+            pass
+
     # a-reader-refuses-what-does-not-verify-and-cannot-run-on-what-is-absent.
     # `verified` in gate_image.py is the whole check a reader makes before
     # running anything in an image: 0 with the image by its digest when the
@@ -8066,6 +8155,30 @@ def self_test(repo_root: Path) -> int:
                 "run: sign", 'run: sign; create --tag "$ADDRESS" x'))):
         if not builder_order_failures(broken):
             failures.append(f"image-builder: {label} was taken")
+
+    # the-builder-sweeps-on-a-clock. No push starts a workflow for a landing
+    # queue item, so the builder keeps a clock, and each run of it builds the
+    # images of main's head and of the open items the registry holds nothing at
+    # (docs/adr/0215, the amendment of 2026-12-18). A sweep leaves a build that
+    # failed twice for a family and a commit, read from the names of the build
+    # jobs that failed, so the job's name and the sweep's reading of it are one.
+    cases += 1
+    if "schedule" not in events_after_landing(gi_builder_text):
+        failures.append(f"image-sweep: {gate_image.BUILDER_WORKFLOW} starts on no clock, "
+                        f"so a queue item whose change moves a context waits for a run "
+                        f"by hand")
+    for gi_mark in (BUILDER_JOB_NAME, BUILDER_JOB_READ):
+        if gi_mark not in gi_builder_text:
+            failures.append(f"image-sweep: {gate_image.BUILDER_WORKFLOW} does not hold "
+                            f"{gi_mark!r}: the sweep counts the builds that failed by the "
+                            f"build job's name, so the two are one")
+    gi_read = re.match(r"s/\^(.*)\$/", BUILDER_JOB_READ.replace("\\(", "(").replace(
+        "\\)", ")").replace("\\{40\\}", "{40}"))
+    gi_named = BUILDER_JOB_NAME.removeprefix("name: ").replace(
+        "${{ matrix.image.family }}", "host").replace("${{ matrix.image.commit }}", "3" * 40)
+    if gi_read is None or not re.fullmatch(gi_read.group(1), gi_named):
+        failures.append(f"image-sweep: the sweep's reading {BUILDER_JOB_READ!r} does not "
+                        f"read back the build job's name {gi_named!r}")
 
     # a-gate-image-fetches-its-packages-through-failures-and-a-cache. An
     # image that runs apt retries a fetch the archive fails with no delay
