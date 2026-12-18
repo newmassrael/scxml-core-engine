@@ -2,7 +2,8 @@
 
 - Status: Accepted (2026-12-09, by the main session under the owner's standing rule: the long-term correct, textbook
   structure, cost ignored, decided without asking; the reasons and the alternatives are recorded here).
-- Date: 2026-12-09; D6 (a cache of the package archives, and the watch over every apt fetch) added 2026-12-10.
+- Date: 2026-12-09; D6 (a cache of the package archives, and the watch over every apt fetch) added 2026-12-10; the
+  builder's clock, a sweep of main and of the open queue items, added 2026-12-18 (its amendment below).
 - Amends ADR 0145 (it gains the line "Amended by: ADR 0215"): D2, how an image is addressed, built and pulled. D1, D3
   and D4 stand.
 - Related: ADR 0160 (a landing is judged by every gate that can turn main red; a unit that could not run is
@@ -36,8 +37,9 @@ so an edit of a context is a new address and a new key.
 
 **D2. One trusted builder writes an address, once.** `.github/workflows/gate-images.yml` is the one path that writes
 to a gate image's repository and the one workflow that holds `packages: write`, `id-token: write` and
-`attestations: write` (`only-the-builder-writes-packages` in the registry's self-test). It is run by hand, on
-`main`, for a commit and the families to build:
+`attestations: write` (`only-the-builder-writes-packages` in the registry's self-test). It runs on `main`, started
+by a clock for the images of main's head and of the open landing queue items that the registry holds nothing at (the
+amendment of 2026-12-18), and by hand for a commit and the families to build:
 
 - It refuses a run from another ref, and a commit that neither `main` nor a landing queue item
   (`refs/bx-land/main/items/*`) reaches, so an image is the image of a tree pushed for a verdict.
@@ -248,7 +250,8 @@ fleet keeps each one by that hash for good, and an origin is asked for it only t
 
 - **A compromised or misused builder.** The builder signs whatever it builds, so its definition is what is trusted:
   it is the workflow file on `main`, and `main` moves only through the landing queue's judged updates. A dispatch
-  from another ref is refused, and its certificate would name that ref, which no reader accepts. Every signature and
+  from another ref is refused (a scheduled run starts from `main` alone), and its certificate would name that ref,
+  which no reader accepts. Every signature and
   attestation is entered in the public transparency log, so what the builder signed can be audited after the fact,
   and the weekly rebuild catches a builder that put into an image what its inputs do not hold.
 - **The commit being built.** Its code does not run where the write token and the signing identity are; its
@@ -280,8 +283,79 @@ the first can build:
    (`sce-gate-host`, `sce-gate-swift`, `sce-gate-interface-standard`) public, since a judgment reads anonymously.
 3. The runner that checks and pulls, the lanes that read, this record, and the cosign tool table.
 
-After that, a change that moves a build context is submitted to the landing queue, the builder is run for its queue
-item's commit, and the judgment then measures it; until the image exists, the units of its gates end 3.
+After that, a change that moves a build context is submitted to the landing queue, the builder's next sweep builds
+its queue item's image (the amendment of 2026-12-18; until then a person ran the builder for it), and the judgment
+then measures it; until the image exists, the units of its gates end 3.
+
+## Amendment, 2026-12-18: the builder sweeps main and the open queue items on a clock
+
+**What happened.** The builder ran only when the owner dispatched it, and the sessions that submit to the landing
+queue hold a token that cannot (GitHub answers 403). A queue item whose change moves a build context names an
+address the registry holds nothing at, so every unit of a gate in that image ended 3 on every machine ("the registry
+holds no image at ... (404)") and the item was held: items 927 and 931 waited hours for a person. ADR 0237 lists the
+same cost under "What it cost on 2026-12-16 and 2026-12-17".
+
+**Decision.** A clock starts the builder every ten minutes (`schedule`, at minute 7 of each ten). Such a run, a sweep:
+
+- takes main's head and the commit of every open item of the landing queue. The open items are read from the queue's
+  record, the tree of `refs/bx-land/main/log` (bx RFC 0024, 4.3): an item whose file holds `submit` and none of
+  `cancel`, `land` and `return` (`open_items` in gate_image.py). An item's commit is the one its ref
+  `refs/bx-land/main/items/<id>` names when the sweep asks, so every commit a sweep builds is reached by main or a
+  queue item, as D2 requires;
+- names each commit's images with that commit's own code (`gate_image.py images`, in a tree of its own) and asks with
+  main's code which of their addresses the registry holds nothing at (`gate_image.py missing`); a registry that does
+  not answer stops the sweep, red, rather than reading as empty;
+- builds, signs, attests and checks those, one build an address, exactly as a run by hand does, and stops. With
+  nothing missing the build and check jobs are skipped and the run ends in about a minute;
+- leaves a build that failed twice in the last seven days for the same family and commit, and says so: the build
+  job's name carries both, and the sweep reads them from the jobs of the runs that failed. A run by hand builds it.
+
+A run by hand stays as it was, for a commit no sweep takes (a returned item's, say) or a build a sweep left.
+
+**Why these guarantees still hold.**
+
+- *Signed as main.* A scheduled run starts from the default branch's latest commit, so `github.ref` is
+  `refs/heads/main` (the first step still refuses anything else), and the certificate names
+  `gate-images.yml@refs/heads/main`, the identity a reader takes (`BUILDER_IDENTITY`). The certificate also records
+  the event that started the run; no reader asks for one, so a sweep's image and a run by hand's verify alike.
+- *Reached by main or a queue item.* By construction: the commits are the targets of those refs.
+- *One run at a time.* The concurrency group is unchanged, so a sweep never races a build to an address. A sweep that
+  waits behind a run in flight is replaced by a newer one, which loses nothing, since a sweep reads the queue and the
+  registry when it starts. A run by hand that waits can be replaced by a sweep too: when it names main's head or an
+  open item the sweep builds it, and otherwise it is run again once the builder is idle.
+- *Only the builder writes packages.* The plan job gains `actions: read`, to read the jobs of the runs that failed,
+  and nothing that writes; the token is that step's alone, and no commit's code runs in it.
+- *The commits a sweep reads.* A queue item's code now runs in the plan job without a person choosing it, as the code
+  of the commit a person dispatched did: with `contents: read` and no secret, and what it names is read again with
+  main's code over the commit's files in the build job (the address must agree), whose BuildKit is handed no token.
+  Pushing a queue item needs write access to the repository, the same trust a dispatch needs.
+
+**Why a clock and not an event.** GitHub starts `push` for branches and tags alone, so a push to
+`refs/bx-land/main/items/*` starts no workflow. `repository_dispatch` and `workflow_dispatch` need a token allowed
+to start workflows, which the integrator and the sessions do not hold, and giving them one would let them start any
+workflow on any ref. `workflow_run` follows another workflow, and no workflow runs for a queue item. A reconciling
+loop that compares what should exist (the images of main and of the open items) with what does (the registry) is the
+textbook form for state with no event of its own, and it repairs a missed run by itself: a sweep that did not happen
+is done by the next.
+
+**Why the record and not the refs.** On 2026-12-18 the remote held 337 refs under `refs/bx-land/main/items/`, of 324
+commits back to 2026-11-07; the record named two open items. The integrator deletes an item's ref when it lands, and
+the ref of an item that was returned or cancelled stays (83 of the record's 202 items), as do refs of items the
+record no longer lists (252). A sweep of every ref would build the images of hundreds of trees no judgment will read.
+
+**Limits.**
+
+- GitHub may start a scheduled run late, or drop it, under load, most at the top of the hour (hence minute 7), and
+  disables the schedules of a public repository with no activity for 60 days. A late or dropped sweep delays an
+  image by one interval; a person can always run the builder by hand.
+- A sweep waits behind a build in flight: an item submitted while the host image of another is building waits for
+  that run to end, as D2's one run at a time requires.
+- The integrator judges a candidate, the item put on main as it is then. When main moved the same build context
+  after the item was submitted, the candidate's address is neither the item's nor main's, its tree is pushed nowhere
+  before it lands, and no build can be made for it; the item is returned or submitted again on the new main, whose
+  sweep builds its image.
+- Reading the record ties this repository to the record's form in bx RFC 0024, 4.3; a record that cannot be read
+  stops the sweep, red, rather than building nothing in silence.
 
 ## Alternatives
 
