@@ -1178,7 +1178,9 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # (`a-gate-image-fetches-only-what-it-names-by-digest`, docs/adr/0215 D6),
 # and every time in it is the epoch its Containerfile declares, the date of
 # its snapshot, never a commit's
-# (`a-gate-image-takes-its-time-from-its-context`). A
+# (`a-gate-image-takes-its-time-from-its-context`), and nothing a program of
+# the build keeps for itself, or a package's script writes of the machine, is
+# in a layer as the build left it (`a-gate-image-keeps-no-state-of-its-build`). A
 # release a script or bx.toml pins already is written in the Containerfile
 # again, since nothing outside the context reaches the build, and
 # `an-image-installs-the-releases-the-tree-pins` holds every such copy to its
@@ -1675,6 +1677,75 @@ def image_epoch_recipe_failures(texts: dict[str, str]) -> list[str]:
     return failures
 
 
+# What `a-gate-image-keeps-no-state-of-its-build` reads (docs/adr/0215, the
+# third amendment of 2026-12-18). A program a build runs keeps state of its
+# own for its next run in its home and in /tmp (Go's telemetry, Node's compile
+# cache, Swift's TemporaryDirectory.*), and that state is of the machine and
+# the moment, not of the inputs. Every instruction of the stages an image is
+# made of runs with a tmpfs over both, so none of it reaches a layer; a build
+# that needs room for a tree of its own builds in a stage the image copies
+# from. What the packages' scripts write of the machine as they install is
+# put in a state of the packages alone by `APT_SETTLE` (`APT_CACHE_HELPER`),
+# which an instruction that installs runs after its last install.
+IMAGE_TOOL_STATE_MOUNTS = ("--mount=type=tmpfs,target=/tmp", "--mount=type=tmpfs,target=/root")
+APT_SETTLE = "sce_apt_settle"
+APT_INSTALLS = re.compile(r"^sce_apt\b.*\binstall\b")
+
+
+def image_held_stages(text: str) -> list[list[str]]:
+    """The instructions of the stages the image of the Containerfile `text` is
+    made of, each stage's after its `FROM`: its last stage, then the stage
+    that one is built on (`FROM <stage>`), and so on to one built on an
+    image of a registry."""
+    stages: list[tuple[str, str, list[str]]] = []
+    for instruction in containerfile_instructions(text):
+        words = [word for word in instruction.split() if not word.startswith("--")]
+        if words[0].upper() == "FROM":
+            named = (words[3].lower() if len(words) >= 4 and words[2].upper() == "AS"
+                     else "")
+            stages.append((named, words[1].lower() if len(words) > 1 else "", []))
+        elif stages:
+            stages[-1][2].append(instruction)
+    if not stages:
+        return []
+    by_name = {named: (base, body) for named, base, body in stages if named}
+    _, base, body = stages[-1]
+    held = [body]
+    seen: set[str] = set()
+    while base in by_name and base not in seen:
+        seen.add(base)
+        base, body = by_name[base]
+        held.append(body)
+    return held
+
+
+def image_tool_state_failures(path: str, text: str) -> list[str]:
+    """What `a-gate-image-keeps-no-state-of-its-build` refuses in the
+    Containerfile `text` at `path`: an instruction of a stage the image is
+    made of that runs without a tmpfs over /tmp and over root's home
+    (`IMAGE_TOOL_STATE_MOUNTS`), and one that installs packages and does not
+    run `APT_SETTLE` after its last install."""
+    failures: list[str] = []
+    for body in image_held_stages(text):
+        for instruction in body:
+            if not instruction.startswith("RUN "):
+                continue
+            flags, parts = image_run_parts(instruction)
+            lacking = [mount for mount in IMAGE_TOOL_STATE_MOUNTS if mount not in flags]
+            if lacking:
+                failures.append(f"{path}: {instruction[:60]!r} runs in a stage of the image "
+                                f"without {lacking}, so what a program keeps there for its "
+                                f"next run is written into a layer")
+            installs = [k for k, part in enumerate(parts) if APT_INSTALLS.match(part)]
+            settled = [k for k, part in enumerate(parts) if part == APT_SETTLE]
+            if installs and (not settled or max(settled) < max(installs)):
+                failures.append(f"{path}: {instruction[:60]!r} installs packages and does "
+                                f"not run {APT_SETTLE} after its last install, so the "
+                                f"machine id and the caches the packages' scripts write "
+                                f"are the build's")
+    return failures
+
+
 def image_release_failures(repo_root: Path) -> list[str]:
     """What `an-image-installs-the-releases-the-tree-pins` refuses: a release or
     checksum written in an image's Containerfile that is not the one the tree
@@ -1967,10 +2038,11 @@ def apt_fetch_failures(text: str) -> list[str]:
             if not word.startswith("--mount="):
                 break
             mounts.append(word)
-        if sorted(m for m in mounts if not APT_MIRROR_MOUNT.match(m)) != sorted(APT_RUN_MOUNTS):
+        if sorted(m for m in mounts if not APT_MIRROR_MOUNT.match(m)
+                  and m not in IMAGE_TOOL_STATE_MOUNTS) != sorted(APT_RUN_MOUNTS):
             failures.append(f"{instruction[:70]!r} runs apt with the mounts {mounts}, "
                             f"not {list(APT_RUN_MOUNTS)} and the lists of mirrors its "
-                            f"sources name")
+                            f"sources name (and the tmpfs of IMAGE_TOOL_STATE_MOUNTS)")
         if re.search(r"\bapt-get\b", instruction):
             failures.append(f"{instruction[:70]!r} runs apt-get outside the watch "
                             f"sce_apt, so a fetch that stops (LP#2003851) stops the "
@@ -8733,6 +8805,95 @@ def self_test(repo_root: Path) -> int:
                 failures.append(f"image-through-cache: with {label} it ended "
                                 f"{done.returncode} naming {done.stdout!r} and wrote "
                                 f"{sorted(copies)}, not 0, nothing and the log directory")
+
+    # a-gate-image-keeps-no-state-of-its-build. What a program a build runs
+    # keeps for its next run (Go's telemetry under the home, Node's compile
+    # cache and Swift's TemporaryDirectory.* under /tmp) and what the packages'
+    # scripts write of the machine as they install (a machine id, ldconfig's
+    # and fontconfig's caches) made two builds of one context two images
+    # (issues 2, 3 and 4, opened by the weekly rebuild; docs/adr/0215, the
+    # third amendment of 2026-12-18). Every instruction of the stages an image
+    # is made of runs with a tmpfs over /tmp and over root's home, and every
+    # instruction that installs runs `APT_SETTLE` after its last install. The
+    # fixtures hold the reader to each, and `APT_SETTLE` is run here over the
+    # helper as an image holds it, over a root of its own.
+    cases += 1
+    for containerfile in image_files:
+        path = repo_root / containerfile
+        if path.is_file():
+            failures.extend(f"image-state: {f}" for f in image_tool_state_failures(
+                containerfile, path.read_text(encoding="utf-8")))
+    gi_state_mounts = " ".join(IMAGE_TOOL_STATE_MOUNTS)
+    gi_state = (f"FROM ubuntu:24.04@sha256:{'0' * 64} AS base\n"
+                f"RUN --network=none {gi_state_mounts} true\n"
+                f"RUN {gi_state_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
+                f"    && sce_apt update && sce_apt install -y git \\\n"
+                f"    && {APT_SETTLE}\n"
+                f"FROM base AS built\n"
+                f"RUN --network=none make -C /tmp/tree install\n"
+                f"FROM base\n"
+                f"COPY --from=built /opt/x /opt/x\n"
+                f"RUN --network=none {gi_state_mounts} /opt/x/bin/x --version\n")
+    for label, text, refused in (
+            ("an image whose stages keep no state, one apart building in /tmp",
+             gi_state, False),
+            ("a last stage with no tmpfs over /tmp", gi_state.replace(
+                f"--network=none {gi_state_mounts} /opt/x",
+                f"--network=none {IMAGE_TOOL_STATE_MOUNTS[1]} /opt/x"), True),
+            ("a last stage with no tmpfs over the home", gi_state.replace(
+                f"--network=none {gi_state_mounts} /opt/x",
+                f"--network=none {IMAGE_TOOL_STATE_MOUNTS[0]} /opt/x"), True),
+            ("a stage the image is built on with no tmpfs", gi_state.replace(
+                f"RUN --network=none {gi_state_mounts} true", "RUN --network=none true"), True),
+            ("an install that leaves the machine's state", gi_state.replace(
+                f" \\\n    && {APT_SETTLE}", ""), True),
+            ("a settling before the install", gi_state.replace(
+                "&& sce_apt install -y git \\\n", f"&& {APT_SETTLE} \\\n").replace(
+                f"    && {APT_SETTLE}\n", "    && sce_apt install -y git\n"), True)):
+        got = image_tool_state_failures("x/Containerfile", text)
+        if bool(got) != refused:
+            failures.append(f"image-state: the fixture {label} was "
+                            f"{'taken' if not got else f'refused: {got}'}")
+    if [len(body) for body in image_held_stages(gi_state)] != [2, 2]:
+        failures.append(f"image-state: the fixture's image was read as made of the stages "
+                        f"{image_held_stages(gi_state)}, not its last and base")
+    gi_machine_id = re.search(r'^SCE_APT_MACHINE_ID="([0-9a-f]{32})"$',
+                              gi_helper_path.read_text(encoding="utf-8"), re.M)
+    if gi_machine_id is None:
+        failures.append(f"image-state: {APT_CACHE_HELPER} gives no machine id of 32 hex "
+                        f"digits (SCE_APT_MACHINE_ID) to the packages that write one")
+    else:
+        with tempfile.TemporaryDirectory() as scratch:
+            gi_root = Path(scratch)
+            gi_written = {"etc/machine-id": "e38bd2cb98290000000000000000000\n",
+                          "var/lib/dbus/machine-id": "e38bd2cb98290000000000000000000\n",
+                          "var/cache/ldconfig/aux-cache": "inodes\n",
+                          "var/cache/fontconfig/d589-le64.cache-9": "times\n"}
+            for gi_name, gi_content in gi_written.items():
+                (gi_root / gi_name).parent.mkdir(parents=True, exist_ok=True)
+                (gi_root / gi_name).write_text(gi_content, encoding="utf-8")
+            (gi_root / "unwritten" / "etc").mkdir(parents=True)
+            for gi_settled in (gi_root, gi_root / "unwritten"):
+                done = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "$1"; {APT_SETTLE}', "bash",
+                     str(gi_helper_path)], env={**os.environ, "SCE_APT_ROOT": str(gi_settled)},
+                    capture_output=True, text=True, timeout=60, check=False)
+                if done.returncode != 0:
+                    failures.append(f"image-state: {APT_SETTLE} over {gi_settled} ended "
+                                    f"{done.returncode}: {done.stderr[-300:]!r}")
+            gi_left = sorted(str(p.relative_to(gi_root)) for p in gi_root.rglob("*")
+                             if p.is_file())
+            gi_ids = {name: (gi_root / name).read_text(encoding="utf-8")
+                      for name in ("etc/machine-id", "var/lib/dbus/machine-id")
+                      if (gi_root / name).is_file()}
+            if gi_left != ["etc/machine-id", "var/lib/dbus/machine-id"] \
+                    or set(gi_ids.values()) != {gi_machine_id.group(1) + "\n"} \
+                    or not (gi_root / "var" / "cache" / "fontconfig").is_dir():
+                failures.append(f"image-state: {APT_SETTLE} left {gi_left} with the ids "
+                                f"{gi_ids}, not the two machine ids given "
+                                f"{gi_machine_id.group(1)}, the caches removed and "
+                                f"fontconfig's directory kept, and wrote no id where an "
+                                f"install wrote none")
 
     # a-gate-image-fetches-only-what-it-names-by-digest. Every input of an
     # image beside its packages is named by the SHA-256 of its bytes and

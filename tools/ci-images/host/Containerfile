@@ -46,6 +46,23 @@
 # registry's self-test holds the declarations and the date
 # (`a-gate-image-takes-its-time-from-its-context`).
 #
+# ## What a build leaves behind
+#
+# A program a build runs keeps state of its own for its next run, and that
+# state is of the machine and the moment, not of the inputs: Go's telemetry
+# under the home, Node's compile cache and Swift's TemporaryDirectory.* under
+# /tmp. Every instruction of the stages the image is made of (`base` and the
+# last) runs with a tmpfs over /tmp and over root's home, so nothing a program
+# leaves there reaches a layer, and a build that needs room for a tree of its
+# own builds in a stage of its own, which the image copies the result of
+# (mesh-transports, zenoh-router, genmc). What the packages' own scripts write of the machine
+# as they install (a machine id, ldconfig's and fontconfig's caches) is put
+# in a state of the packages alone by `sce_apt_settle` (apt_through_cache.sh
+# says how), which every instruction that installs runs last. The registry's
+# self-test holds both (`a-gate-image-keeps-no-state-of-its-build`), and
+# issues 2, 3 and 4 of the repository, opened by the weekly rebuild, are what
+# each of these made differ between two builds of one context.
+#
 # The snapshot service is served over HTTPS only, and the base image carries no
 # certificate authority to check it with. The first step fetches the package
 # index and `ca-certificates` without checking the server's certificate, which
@@ -267,7 +284,8 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN --network=none [[ "$(dpkg --print-architecture)" == amd64 ]] \
+RUN --network=none --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
+    [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
 # The archive as the one package source, its indexes from the dated snapshot
@@ -277,6 +295,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
     --mount=type=bind,source=mirrors-ubuntu.list,target=/run/sce-apt/mirrors-ubuntu.list \
@@ -300,7 +319,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && sce_apt_through_cache \
     && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
     && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
-        install -y --no-install-recommends ca-certificates
+        install -y --no-install-recommends ca-certificates \
+    && sce_apt_settle
 
 # The system packages, one line per group, and the gates that need each:
 #
@@ -364,6 +384,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
     source /run/sce-apt/apt_through_cache.sh \
@@ -380,7 +401,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 libdrm2 libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libatspi2.0-0t64 libgtk-3-0t64 \
         libdbus-glib-1-2 libx11-xcb1 libxtst6 \
         patch rsync perl gawk time \
-        iproute2 util-linux
+        iproute2 util-linux \
+    && sce_apt_settle
 
 # ── What the image is built from beside the packages ────────────────────
 #
@@ -701,6 +723,30 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
     && [[ "$(/opt/zenohd/bin/zenohd --version)" == *"${ZENOHD_RELEASE}"* ]] \
     && rm -rf /tmp/zenohd /tmp/sce-rust
 
+# ── GenMC, built apart ──────────────────────────────────────────────
+#
+# GenMC, the C11 memory-model checker genmc-queue runs, at the release
+# scripts/install_genmc.sh pins and the commit its tag names, built the way
+# that script builds it (g++-14, LLVM 19) and installed at GENMC_ROOT below.
+# Its build tree is this stage's, which the image does not copy: an
+# instruction of the image keeps /tmp in memory ("What a build leaves
+# behind"), and a tree of objects with their debugging information does not
+# belong there. The image copies the prefix.
+FROM base AS genmc
+ARG SOURCE_DATE_EPOCH
+RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    mkdir -p /tmp/genmc \
+    && tar --no-same-owner -xzf /fetched/genmc.tar.gz -C /tmp/genmc --strip-components=1 \
+    && cmake -S /tmp/genmc -B /tmp/genmc/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DCMAKE_CXX_COMPILER=g++-14 \
+        -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19 \
+        -DCMAKE_INSTALL_PREFIX=/opt/genmc >/dev/null \
+    && cmake --build /tmp/genmc/build \
+    && cmake --install /tmp/genmc/build >/dev/null \
+    && rm -rf /tmp/genmc \
+    && /opt/genmc/bin/genmc --version
+
 # ── The image the gates run in ──────────────────────────────────────
 FROM base
 ARG SOURCE_DATE_EPOCH
@@ -721,6 +767,7 @@ ARG SWIFT_RELEASE
 # GOTOOLCHAIN=local below: a module asking for another release fails here
 # rather than fetching one at run time.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     tar --no-same-owner -xzf /fetched/go.tar.gz -C /usr/local \
     && [[ "$(GOTOOLCHAIN=local /usr/local/go/bin/go version)" == "go version go${GO_RELEASE} "* ]]
 
@@ -731,6 +778,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # Kotlin jars its suites start) run it; `sce_gate_require_jdk` in
 # scripts/gates/lib.sh takes JAVA_HOME below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/jdk-17 \
     && tar --no-same-owner -xzf /fetched/jdk.tar.gz -C /opt/jdk-17 --strip-components=1 \
     && /opt/jdk-17/bin/javac -version \
@@ -741,6 +789,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # SHASUMS256.txt. wasm32-scenarios runs the wasm32 machines on it, and the
 # suites' BasicHTTP fixtures post to the echo server it runs.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/node \
     && tar --no-same-owner -xJf /fetched/node.tar.xz -C /opt/node --strip-components=1 \
     && [[ "$(/opt/node/bin/node --version)" == "v${NODE_RELEASE}" ]]
@@ -750,6 +799,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # publishes, both of which scripts/install_arm_gnu_toolchain.sh pins
 # (docs/adr/0110, D4). The gate refuses a compiler that is not Arm's build.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/arm-gnu-toolchain \
     && tar --no-same-owner -xJf /fetched/arm-gnu-toolchain.tar.xz -C /opt/arm-gnu-toolchain --strip-components=1 \
     && /opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | grep -F "Arm GNU Toolchain ${ARM_GNU_TOOLCHAIN_REV}" >/dev/null
@@ -779,6 +829,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # registry's self-test holds every build of the tree to them
 # (`a-build-asks-for-no-port-the-image-lacks`).
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=emsdk-ports.txt,target=/run/sce-emsdk/emsdk-ports.txt \
     mkdir -p /opt/emsdk/downloads \
     && tar --no-same-owner -xzf /fetched/emsdk/emsdk.tar.gz -C /opt/emsdk --strip-components=1 \
@@ -807,30 +858,17 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
     && printf '#include <pthread.h>\nint main(void) { return 0; }\n' >/tmp/probe.c \
     && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/probe.c -o /tmp/probe.js \
     && EM_CONFIG=/opt/emsdk/.emscripten /opt/emsdk/upstream/emscripten/emcc /tmp/ports.c \
-        -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid -o /tmp/ports.js \
-    && rm -f /tmp/probe.c /tmp/probe.js /tmp/probe.wasm /tmp/ports.c /tmp/ports.js /tmp/ports.wasm
+        -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sSDL2_MIXER_FORMATS=mid -o /tmp/ports.js
 
-# GenMC, the C11 memory-model checker genmc-queue runs, at the release
-# scripts/install_genmc.sh pins and the commit its tag names, built the way
-# that script builds it (g++-14, LLVM 19) and installed at GENMC_ROOT below.
-RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
-    mkdir -p /tmp/genmc \
-    && tar --no-same-owner -xzf /fetched/genmc.tar.gz -C /tmp/genmc --strip-components=1 \
-    && cmake -S /tmp/genmc -B /tmp/genmc/build -G Ninja \
-        -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DCMAKE_CXX_COMPILER=g++-14 \
-        -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19 \
-        -DCMAKE_INSTALL_PREFIX=/opt/genmc >/dev/null \
-    && cmake --build /tmp/genmc/build \
-    && cmake --install /tmp/genmc/build >/dev/null \
-    && rm -rf /tmp/genmc \
-    && /opt/genmc/bin/genmc --version
+# GenMC, built in its stage above; GENMC_ROOT below names it.
+COPY --from=genmc /opt/genmc /opt/genmc
 
 # Chrome for Testing, the browser wasm32-scenarios replays its scenarios in,
 # at the release scripts/install_chrome.sh pins and with the SHA-256 that
 # script records for its linux64 archive, unpacked at CHROME_ROOT below as
 # that script unpacks it. Its shared libraries are group 8 above.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/chrome-for-testing \
     && unzip -q -o /fetched/chrome-linux64.zip -d /opt/chrome-for-testing \
     && /opt/chrome-for-testing/chrome-linux64/chrome --version | grep -F " ${CHROME_REV}" >/dev/null
@@ -841,6 +879,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # at FIREFOX_ROOT below as that script unpacks it. Its shared libraries are
 # groups 8 and 9 above.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/firefox \
     && tar --no-same-owner -xJf /fetched/firefox.tar.xz -C /opt/firefox \
     && /opt/firefox/firefox/firefox --version | grep -F " ${FIREFOX_REV}" >/dev/null
@@ -851,6 +890,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # for its archive on the npm registry, unpacked at TYPESCRIPT_ROOT below as
 # that script unpacks it. It runs on the Node above.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/typescript \
     && tar --no-same-owner -xzf /fetched/typescript.tgz -C /opt/typescript \
     && chmod 0755 /opt/typescript/package/bin/tsc \
@@ -863,6 +903,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # here instead, held to the SHA-256 its release publishes, at
 # WASM_BINDGEN_ROOT below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/wasm-bindgen/bin \
     && tar --no-same-owner -xzf /fetched/wasm-bindgen.tar.gz -C /opt/wasm-bindgen/bin --strip-components=1 \
     && [[ "$(/opt/wasm-bindgen/bin/wasm-bindgen --version)" == "wasm-bindgen ${WASM_BINDGEN_REV}" ]]
@@ -871,16 +912,17 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # deploy-visualizer.yml installed before this image held it, with the SHA-256
 # its release publishes for the x86_64 build.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /tmp/wasm-pack \
     && tar --no-same-owner -xzf /fetched/wasm-pack.tar.gz -C /tmp/wasm-pack --strip-components=1 \
     && install -m 0755 /tmp/wasm-pack/wasm-pack /usr/local/bin/wasm-pack \
-    && rm -rf /tmp/wasm-pack \
     && wasm-pack --version
 
 # Bazel, which the Bazel consumer smoke of the embed gates builds with, at the
 # release scripts/lib/bazel_pins.sh pins and the SHA-256 scripts/install_bazel.sh
 # records for its x86_64 binary, installed at BAZEL_ROOT below.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/bazel/bin \
     && install -m 0755 /fetched/bazel /opt/bazel/bin/bazel
 
@@ -894,6 +936,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # carried none, and every Kotlin compile check of the suite failed under
 # SCE_REQUIRE_TOOLS.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     unzip -q /fetched/kotlin-compiler.zip -d /opt \
     && JAVA_HOME=/opt/jdk-17 /opt/kotlinc/bin/kotlinc -version 2>&1 | grep -F "kotlinc-jvm ${KOTLIN_RELEASE}" >/dev/null
 
@@ -909,6 +952,7 @@ RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetche
 # below: it holds a clang, an lld and LLVM tools of Swift's own build beside
 # swift and swiftc, and none of them may stand in for the image's.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     mkdir -p /opt/swift \
     && tar --no-same-owner -xzf /fetched/swift.tar.gz -C /opt/swift --strip-components=1 \
     && /opt/swift/usr/bin/swift --version 2>&1 | grep -F "swift-${SWIFT_RELEASE%.0}-RELEASE" >/dev/null \
@@ -930,6 +974,7 @@ COPY --from=zenoh-router /opt/zenohd /opt/zenohd
 # targets, w3c-python and workspace-tests run on it: it is first on PATH, so
 # it is the `python3` of `sce_gate_python` here.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=python-requirements.txt,target=/run/sce-python/requirements.txt \
     python3 -m venv /opt/sce-python \
     && /opt/sce-python/bin/python -m pip install --no-cache-dir --disable-pip-version-check \

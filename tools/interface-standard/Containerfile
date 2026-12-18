@@ -36,8 +36,9 @@
 # image installs is fetched by its digest and installed with no network ("What
 # the image fetches beside the packages"). Every time in the image is the
 # SOURCE_DATE_EPOCH declared below, the date of the snapshot its lists of
-# mirrors read, declared again in every stage, as that file says ("Every time
-# in the image").
+# mirrors read, declared again in every stage, and its instructions keep no
+# state of the build, as that file says ("Every time in the image", "What a
+# build leaves behind").
 #
 # ## What the configure needs beside it
 #
@@ -88,6 +89,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
     --mount=type=bind,source=mirrors-debian.list,target=/run/sce-apt/mirrors-debian.list \
@@ -134,7 +136,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libbrotli-dev \
         libglib2.0-dev \
         libxml2-dev \
-        libclang-dev
+        libclang-dev \
+    && sce_apt_settle
 
 # The wheel of clang-format below, fetched by its digest and nothing else
 # (fetch_by_digest.sh); the image copies nothing of this stage.
@@ -154,6 +157,7 @@ ARG SOURCE_DATE_EPOCH
 # clang-format 19 from its wheel (python-requirements.txt), installed from the
 # wheel fetched above with no index and no network.
 RUN --network=none --mount=type=bind,from=fetched,source=/fetched,target=/fetched \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=/root \
     --mount=type=bind,source=python-requirements.txt,target=/run/sce-python/requirements.txt \
     python3 -m venv /opt/clang-format-19 \
     && /opt/clang-format-19/bin/pip install --no-cache-dir --disable-pip-version-check \

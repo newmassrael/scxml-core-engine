@@ -3,8 +3,8 @@
 # shellcheck shell=bash
 #
 # Sourced by every instruction of this image that runs apt, which then calls
-# `sce_apt_through_cache` and runs apt-get only through `sce_apt`
-# (docs/adr/0215, D6). The same file stands beside every Containerfile that
+# `sce_apt_through_cache`, runs apt-get only through `sce_apt` (docs/adr/0215,
+# D6), and, when it installs, runs `sce_apt_settle` last. The same file stands beside every Containerfile that
 # runs apt, since a build reads its own directory alone; the registry's
 # self-test holds the copies to one another and to what they do
 # (`a-gate-image-fetches-its-packages-through-failures-and-a-cache`).
@@ -200,4 +200,47 @@ sce_apt_watched() {
     done
     printf 'apt: apt-get %s ended %d on each of %d tries\n' "$*" "$status" "$SCE_APT_TRIES" >&2
     return "$status"
+}
+
+# ── What an install leaves of the machine and the moment ──────────────
+#
+# Some packages' scripts write, as they install, files that record the
+# machine and the moment of the build rather than what was installed, and
+# each made two builds of one context two images (issues 2, 3 and 4 of the
+# repository; docs/adr/0215, the third amendment of 2026-12-18).
+# `sce_apt_settle`, which every instruction that installs runs after its last
+# install, leaves each in a state of the packages alone:
+#
+#   /etc/machine-id, /var/lib/dbus/machine-id
+#             the random id systemd's and dbus's scripts write where there is
+#             none. Each one an install wrote is given SCE_APT_MACHINE_ID, the
+#             MD5 of the words `sce-gate-image`. Docker gives a container no
+#             id of its own, so every container of an image shared the build's
+#             id anyway; and the empty file machine-id(5) asks of an image
+#             would end a program libdbus runs in, which reads the id and
+#             aborts on an empty one ("failed to read machine uuid").
+#   /var/cache/ldconfig/aux-cache
+#             ldconfig's record of the libraries it read, by their inode and
+#             change time on the machine that built: removed. ldconfig reads
+#             the libraries without it and writes it again when it runs.
+#   /var/cache/fontconfig/*
+#             fc-cache's caches, which hold the times of the font directories
+#             as the build wrote them. `rewrite-timestamp` moves those times
+#             in the layer, so every image held caches fontconfig found stale:
+#             removed, and fontconfig reads the fonts themselves.
+#
+# SCE_APT_ROOT names the root elsewhere, for the registry's self-test, which
+# runs this as a user over a directory of its own
+# (`a-gate-image-keeps-no-state-of-its-build`).
+SCE_APT_MACHINE_ID="694e6e4fba65e43e419131ae93c1aec8"
+
+sce_apt_settle() {
+    local root="${SCE_APT_ROOT:-}" id
+    for id in "$root/etc/machine-id" "$root/var/lib/dbus/machine-id"; do
+        if [[ -s "$id" ]]; then
+            printf '%s\n' "$SCE_APT_MACHINE_ID" >"$id"
+        fi
+    done
+    rm -f "$root/var/cache/ldconfig/aux-cache"
+    rm -rf "$root"/var/cache/fontconfig/*
 }
