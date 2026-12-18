@@ -225,8 +225,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # its part, and the lane's last job holds the plans of all the parts to one
 # digest and every part to a report that each of its targets ran
 # (`ctest_shards.py verify`); `hook_ci_parity` holds the parts to every target
-# the command names, each in one part. The two hook tests at the end build
-# nothing and take seconds; the first part runs them. Unset, the gate runs the
+# the command names, each in one part. The hook tests at the end build
+# nothing (the last asks for the generator the `cargo test` built) and take
+# seconds; the first part runs them. Unset, the gate runs the
 # whole suite, which is what a developer and the build machines run.
 SHARD_PLAN=""
 SHARD_UNITS=()
@@ -405,3 +406,18 @@ bash tools/git-hooks/test-prepush-gates.sh \
 # repository of a small corpus and runs the stage and the whole hook on it.
 bash tools/git-hooks/test-mutation-anchors-staged.sh \
     || sce_gate_fail "the commit hook's refusal of a commit that moves a mutation anchor"
+
+# A commit that changes what a formal check says beside anything but documents,
+# or names no reason in a bullet `- Spec: <why>`, is refused at that commit by
+# the judge the gate `formal-isolation` runs (commit-msg,
+# tools/git-hooks/formal-isolation-gate.sh; docs/adr/0115, D11). The test commits
+# on a repository it makes, through the real commit-msg, and asks the generator
+# built from these sources. The `cargo test` above built it, as cargo builds a
+# package's programs for its integration tests, so the locator is asked for that
+# one and builds nothing (`sce_codegen_current`); none found is no verdict.
+# shellcheck source=scripts/lib/sce_codegen.sh
+source "$SCE_REPO_ROOT/scripts/lib/sce_codegen.sh"
+isolation_codegen="$(sce_codegen_current "$SCE_REPO_ROOT")" \
+    || sce_gate_cannot_run "the cargo test above left no sce-codegen built from these sources for the commit hook's formal isolation test"
+SCE_CODEGEN="$isolation_codegen" bash tools/git-hooks/test-formal-isolation-commit.sh \
+    || sce_gate_fail "the commit hook's refusal of a commit that changes a formal check beside code or without its reason"

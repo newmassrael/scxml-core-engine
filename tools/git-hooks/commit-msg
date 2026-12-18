@@ -97,3 +97,12 @@ fi
 # shellcheck source=tools/git-hooks/consumer-guide-gate.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/consumer-guide-gate.sh"
 consumer_guide_gate_commit "$MSG_FILE" || exit 1
+
+# What a formal check says is changed by a commit of its own, beside documents
+# alone, for a reason the message names (docs/adr/0115, D11): the judge of the
+# gate formal-isolation, asked of the commit being made, so the author meets its
+# verdict here and not hours later in the landing queue. Waived by
+# SKIP_COMMIT_MSG=1 above, as the format is; the gate still judges the push.
+# shellcheck source=tools/git-hooks/formal-isolation-gate.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/formal-isolation-gate.sh"
+formal_isolation_gate_commit "$MSG_FILE" || exit 1
