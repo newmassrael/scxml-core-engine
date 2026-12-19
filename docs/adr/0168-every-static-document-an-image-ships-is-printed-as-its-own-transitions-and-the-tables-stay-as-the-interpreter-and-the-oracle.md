@@ -1048,6 +1048,76 @@ scheduler (`sce_build::scheduler_bound`). The engine's form of a document is pri
 bare-metal document whose timer re-arms itself still declares `sce:scheduler-capacity`, though its machine keeps no
 queue.
 
+### An effect's content selected in one body, and a chain or a path of one hook called as that hook (2026-12-19)
+
+A downstream consumer measured the compiled Rust form of a session machine of the class in its release image: three
+effect functions of 87 B each are "call the exit chain X, run one content, call the entry path Y", with the same X and
+Y and only the content different; a fourth calls the same X and another path (85 B); a fifth (96 B) runs one content
+and then a path whose one call is a state's `<onentry>`, whose function (`sce_enter_N`, 68 B) the image holds
+already. Decision 2 makes each distinct chain and path one function, but an effect is one function for each distinct
+tuple of its exits, its content, its entries, the state after and whether the run ends, so the calls around a content
+are printed again for each content, and a path of one hook is a function that only calls it.
+
+**The textbook.** Printing a repeated sequence once and calling it is procedural abstraction, the code compaction of
+Fraser, Myers and Wendt ("Analyzing and compressing assembly code", SIGPLAN '84) and of Debray et al. ("Compiler
+techniques for code compaction", TOPLAS 22(2), 2000), where sequences that differ in an operand are abstracted with the
+operand as a parameter. The operand here is code, the content run between the exits and the entries, so the shared
+body is of a higher order. ADR 0136 bounds how such a parameter is passed: a function pointer, or a `dyn` call, is a
+call with no callee, and an image whose call graph holds one has no stack bound a tool proves (its amendment of
+2026-11-26, where the chain walker took its rule as a type and called each part of it by name). A type parameter would
+print one body for each content, which is what is to be removed. So the parameter is defunctionalised (Reynolds,
+"Definitional interpreters for higher-order programming languages", 1972): each content a body is called with is a
+variant of a first-order type of that body's own, and the body's `match` on it is the apply function, which calls each
+content by name. Every call keeps its callee.
+
+**The two forms, measured by reasoning** on a 32-bit Thumb-2 image, where a call with its arguments moved is about
+8 B and an immediate into a free argument register 2 B, for the consumer's three effects of 261 B:
+
+- *The caller runs the content between two shared calls*: each call site holds the chain, the content and a shared
+  rest (the path, the store of the state, the end): three calls where it held one, about 16 B more a site, and the rest
+  one function of about 70 B. About 70 + 3 x 16 = 118 B with one site each. A candidate of the null event has two
+  sites, the selection a host's null event reaches and the macrostep's, and a transition of an ancestor one in each
+  atomic state below it, so the cost grows with the sites. They are in the selection and the macrostep, which the
+  compiler inlines into `process_event`, and a candidate there is no longer one call (stage 1; the note of
+  2026-12-17 on a reactive machine).
+- *A selector*: one body of the shared calls, whose `match` holds a compare and a branch for each content and a call of
+  each where the effect held one call: about 87 + 30 = 117 B, and one immediate at each site, 6 B. About 123 B, and each
+  further site 2 B. At run time, one compare for each arm passed before the content runs; where the compiler inlines
+  the body at a site, the selector is a constant there and the `match` folds.
+
+The two are alike on these three effects, and the selector is chosen: its cost is a function of the contents of one
+body, which the document fixes, and not of the sites that call it; a candidate stays one call; and an effect that
+shares its calls with no other takes no selector and is printed as before, so a document with nothing to share pays
+nothing, and the call that takes such an effect is the call it was.
+
+**The rule.** The effects whose calls are equal but for the content (the hooks their exits run, the hooks their
+entries run, the state after, whether the run ends there, and the exits of that end) are one shell,
+`sce_effect_<name>`, and their contents are its arms, none among them where a transition has no content, in the order
+of the contents' functions. A shell of one arm is called with nothing more. A shell of more takes
+`<Machine>Content<name>`, an enum of a variant for each arm (`T<n>` for `sce_content_<n>`, a content printed for its
+`In()` answers among them, and `Nothing`), and runs between its exits and its entries the arm it is told, in Appendix
+D's order as before. The lean C11 machine (step 8) takes an unsigned selector and a `switch` whose last arm is
+`default`.
+
+**A chain or a path of one hook is that hook.** Where the exits of an effect, or of a stop, run one state's
+`<onexit>` alone, or its entries run one state's `<onentry>` alone or one state's `<initial>` content alone, the
+effect calls the policy's `sce_exit_N`, `sce_enter_N` or `sce_initial_N` itself, and no function of the chain or
+the path is printed: a function of one call holds nothing but the call. Decision 2's one function for each distinct
+chain and path stands for each that runs two hooks or more, and for a path whose state defers an invocation.
+
+**One producer.** `sce_build::effect_plan::Shells::of` decides both, from the plan and the hooks each state runs
+(`StateHooks`, the reading the generator kept to itself until now), and `rows_machine` spells it; the Rust template
+and the C11 template of the lean machine print it and derive nothing. A shell is named by the digest of its
+description, as ADR 0234's D7 names every function of a compiled machine: a shell of one arm is described, and so
+named, as its effect was, and one of more by each arm's content. The plan of a configuration (stage 3) prints its
+effects by its own producer and is not changed here, and neither is the C11 walk over a machine's tables.
+
+**Held by** the unit tests of the plan: a document whose three transitions share their exits and their entries and
+differ in their content is one shell of three arms, and a transition whose entry path is one state's `<onentry>` and
+the entry into the initial configuration call that hook, one shell of one arm; each is red where the sharing is
+removed. The differential test of the compiled form against its engine
+(`backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs`) holds the printed bodies to the tables.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain
