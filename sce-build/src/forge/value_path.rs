@@ -572,9 +572,14 @@ pub fn resolve_narrowed<'r>(
 /// Whether the place `at` holds a composed value whose parts are places of
 /// their own (docs/adr/0086, section 1.1): a list, a union, a value that may be
 /// absent of one of those or of a record, or a record a field of which is one
-/// of those or a record. A record of entries alone holds none: its fields are
-/// the entries a schema has always held. A record the scope does not resolve
-/// holds none that can be named.
+/// of those, a record or a regular expression. A record of entries alone holds
+/// none: its fields are the entries a schema has always held. A record the
+/// scope does not resolve holds none that can be named.
+///
+/// A regular expression is no entry ([`ValueType::entry`], docs/adr/0149, D3):
+/// a record that holds one is held as the composed record the walks declare,
+/// each text of it in the buffer of its bound, so a read of it goes through
+/// that buffer as a read of a composed record's text does.
 pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
     fn composed(ty: &ValueType) -> bool {
         match ty {
@@ -583,12 +588,12 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Set { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
-            | ValueType::Inductive { .. } => true,
+            | ValueType::Inductive { .. }
+            | ValueType::Regexp { .. } => true,
             ValueType::Optional { elem } => composed(elem),
             // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
             | ValueType::Text { .. }
-            | ValueType::Regexp { .. }
             | ValueType::Bytes { .. }
             | ValueType::Decimal(_)
             | ValueType::Param { .. } => false,

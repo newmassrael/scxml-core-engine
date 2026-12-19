@@ -174,3 +174,28 @@ fn the_param_asker_compiles_optimized_with_every_warning_an_error() {
         );
     }
 }
+
+/// `static_regexp` (`sce-build/tests/fixtures/static_datamodel`), a machine of
+/// `sce_c_integration_static_scalars`, compiles: the present value of
+/// `former`, an `optional<regexp[16]>`, is written into `rule` as the text
+/// of its buffer, as the present value of an optional text is. Red if a place
+/// of an optional regular expression is read as the buffer itself, which
+/// neither `memmove` nor `sce_text_length` takes.
+#[test]
+fn the_static_regexp_machine_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) =
+        compiler("the_static_regexp_machine_compiles_optimized_with_every_warning_an_error")
+    else {
+        return;
+    };
+    let fixtures = repo_root().join("sce-build/tests/fixtures/static_datamodel");
+    let out = generate(&fixtures.join("static_regexp.scxml"), &fixtures, true);
+    if let Some(said) = refused(
+        &cc,
+        out.path(),
+        "static_regexp_sm.c",
+        &["SCE_MAX_INVOKES=8"],
+    ) {
+        panic!("static_regexp_sm.c compiles as sce_c_integration_static_scalars does:\n{said}");
+    }
+}
