@@ -129,18 +129,27 @@ core knows no product line.
 The Rust dialect writes
 
 ```rust
-TransitionId(40 + if cfg!(feature = "a") { 1 } else { 0 } + if cfg!(feature = "b") { 2 } else { 0 })
+TransitionId(const { 40 + if cfg!(feature = "a") { 1 } else { 0 } + if cfg!(feature = "b") { 2 } else { 0 } })
 ```
 
 - `if cfg!(P) { c } else { 0 }` and not `cfg!(P) as u16`: the merge reads tokens and knows no types, and an unsuffixed
   literal takes the type of its place, so the `if` is right for a `u16` of a table, a `usize` of a length and the
   representation of an enum alike, where a cast would have to name the type. Both are constant expressions; `if` in
   a constant is Rust 1.46, below every MSRV of the workspace.
+- The sum is an inline constant, `const { … }` (Rust 1.79, below the 1.85 of the runtime every generated machine
+  depends on). An `if` is a constant expression but not one rustc promotes to a `'static` value, since its value is
+  chosen on a branch, so an array that holds a bare sum is a temporary, and a borrow of it lives as long as the
+  constant around it only where a rule of the language extends the temporary. Rust 1.88 extends none through a call:
+  `Some(Row { first_cell: &[0 + if cfg!(P) { 2 } else { 0 }] })` in a constant is E0716, and a later release that
+  extends through the constructor still extends nothing through a `const fn`'s argument. An inline constant is a
+  constant operand, which promotion always admits, so the borrow is `'static` wherever the number stands and on every
+  release, and the writer needs to know neither its place nor its type. Amended 2026-12-20, after the bare sum failed
+  to compile under the 1.88 that `backends/rust/feature-conformance` declares.
 - The constant is written first and carries the number's suffix; a constant of zero is left out (Clippy's
-  `identity_op`), and the first term then carries the suffix.
-- A number that begins its member, an element of an array, is written in parentheses: an attribute before an
-  expression governs its first operand alone (`#[cfg(P)] 1 + x` is `(#[cfg(P)] 1) + x` to `syn` and rustc), and
-  the selector of the element must govern all of it.
+  `identity_op`), and the first term then carries the suffix. A block's statement that begins with `if` ends at its
+  `else` block, so a first term that more terms follow is written in parentheses.
+- An inline constant is one primary expression, so the selector of a number that begins its member, an element of an
+  array, governs all of it (an attribute before `1 + x` would govern `1` alone, as `syn` and rustc read it).
 - Every addition is written before any subtraction. Every partial sum of the additions is at most the build's value
   plus the subtractions still to come, and every partial sum of the subtractions is at least the build's value, which
   is not negative, so no partial sum leaves the type of an unsigned number.
@@ -152,9 +161,10 @@ C++ and Swift readers mark none, so their output does not change (D6).
 
 §9's check resolves the output for each build the product line tells apart and compares it, token for token, with
 what that build's variant generates alone. Its resolver now also evaluates an expression of D3's shape whose every
-`cfg!` names only the product line's features, in parentheses or not, and writes the integer it has in the build,
-with its suffix; an
-expression of any other shape, and a `cfg!` of anything else, are left as written. The predicates of those `cfg!` are
+`cfg!` names only the product line's features, and writes the integer it has in the build, with its suffix; an
+expression of any other shape, a sum outside an inline constant among them, and a `cfg!` of anything else, are left
+as written. The form is written by `lift_validation::number_over_the_builds` and read beside it, so the writer and
+the reader are one definition. The predicates of those `cfg!` are
 among the ones whose valuation tells two builds apart, so the check resolves the output for each valuation they give.
 
 The check is still the judge: a fold that is wrong for any build refuses the generation
@@ -281,6 +291,8 @@ Fixed before measurement:
   terms of the expressions. The effects of the compiled machine are seven functions, as in the
   largest variant, each under the selector of the builds that call it.
 - `LEDGER_TABLES` was measured from the text the test prints; the line counts of the machine are the test's.
+- Measured again on 2026-12-20, each number an inline constant (D3): the machine for every build is 1,454 lines and
+  108,021 bytes, the largest variant 1,432 lines and 72,958 bytes, so criterion 2's bound is 1,468 and it holds.
 
 ## Alternatives considered
 
@@ -293,6 +305,10 @@ Fixed before measurement:
   of the variants is affine in the conditions (an event named under `a` and under `b` is present under `a ∨ b`), and
   where the conditions are linearly dependent the solution is not unique. The Möbius expansion always exists, is
   unique, and is the affine one wherever the conditions are independent.
-- **`cfg!(P) as u16`**: names the type, which the merge does not know (D3).
+- **`cfg!(P) as u16`**: names the type, which the merge does not know (D3). It is promotable, which is what the
+  inline constant buys without the type.
+- **Each table that holds a folded number as a `const` item of its own**: the item names the table's type, which the
+  merge does not know either, and moves text out of the row it belongs to; the inline constant is that item, unnamed
+  and in place.
 - **A `const fn` of the runtime that maps a `bool` to its count**: one per integer type, or a trait a constant cannot
   call on the MSRV (ADR 0231 D2); `if` needs neither.

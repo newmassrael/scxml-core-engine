@@ -71,20 +71,14 @@ pub trait Dialect {
     /// predicates spelled as [`Dialect::spell`] spells a selector and no
     /// coefficient zero. `suffix` is the suffix every version writes the
     /// number with. In every build the value is not negative, and the
-    /// expression is to be written so that no partial sum it evaluates is.
-    /// `leads` says the number begins the member it stands in, so a selector
-    /// written before that member stands right before the expression.
+    /// expression is to be written so that no partial sum it evaluates is,
+    /// and so that a selector written before it governs all of it, where the
+    /// number is an element of an array.
     ///
     /// Asked only of a number the reader marked ([`Interner::number`]); a
     /// language whose reader marks none answers `None`, and a member that
     /// differs in numbers is then written as alternatives.
-    fn number(
-        &self,
-        _constant: u128,
-        _suffix: &str,
-        _terms: &[(String, i128)],
-        _leads: bool,
-    ) -> Option<String> {
+    fn number(&self, _constant: u128, _suffix: &str, _terms: &[(String, i128)]) -> Option<String> {
         None
     }
 

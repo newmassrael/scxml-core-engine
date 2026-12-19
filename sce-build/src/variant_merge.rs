@@ -689,12 +689,7 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
         let (version, member) = members[lender];
         let mut replacements: Vec<(Range<usize>, String)> = list.into_iter().collect();
         for number in numbers {
-            self.fold(
-                number,
-                &sets,
-                (lender, member.range.start),
-                &mut replacements,
-            )?;
+            self.fold(number, &sets, lender, &mut replacements)?;
         }
         replacements.sort_by_key(|(range, _)| range.start);
         let text = versions[version].source.text;
@@ -711,30 +706,28 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
 
     /// Each number in which `trees`, one tree of each member written by the
     /// variants of `sets` and alike but for numbers, differ, written into
-    /// `out` at its place in the tree of the member `lender.0`, whose text
-    /// starts at `lender.1`, as one expression whose value in each build is
-    /// the number that build's variant writes.
+    /// `out` at its place in the tree of the member `lender`, as one
+    /// expression whose value in each build is the number that build's variant
+    /// writes.
     fn fold(
         &self,
         trees: &[&Tree],
         sets: &[&VariantSet],
-        lender: (usize, usize),
+        lender: usize,
         out: &mut Vec<(Range<usize>, String)>,
     ) -> Option<()> {
         if trees.iter().all(|tree| tree.id == trees[0].id) {
             return Some(());
         }
-        let (index, start) = lender;
-        if let Some(number) = &trees[index].number {
+        if let Some(number) = &trees[lender].number {
             let mut values: BTreeMap<usize, u128> = BTreeMap::new();
             for (tree, set) in trees.iter().zip(sets) {
                 let value = tree.number.as_ref()?.value;
                 values.extend(set.iter().map(|&variant| (variant, value)));
             }
-            let leads = number.range.start == start;
             out.push((
                 number.range.clone(),
-                self.expression(&values, &number.suffix, leads)?,
+                self.expression(&values, &number.suffix)?,
             ));
             return Some(());
         }
@@ -757,13 +750,7 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
     /// numbers over the order `below` gives them ([`merge_folding`]), the
     /// term of a variant every one of them is above in the constant, and each
     /// other term under the selector of the variants at or above its own.
-    /// `leads` says the number begins its member ([`Dialect::number`]).
-    fn expression(
-        &self,
-        values: &BTreeMap<usize, u128>,
-        suffix: &str,
-        leads: bool,
-    ) -> Option<String> {
+    fn expression(&self, values: &BTreeMap<usize, u128>, suffix: &str) -> Option<String> {
         let below = self.below?;
         let within: VariantSet = values.keys().copied().collect();
         // A variant after every variant below it: one strictly below another
@@ -794,7 +781,7 @@ impl<D: Dialect + ?Sized> Merge<'_, D> {
             }
         }
         self.dialect
-            .number(u128::try_from(constant).ok()?, suffix, &written, leads)
+            .number(u128::try_from(constant).ok()?, suffix, &written)
     }
 }
 

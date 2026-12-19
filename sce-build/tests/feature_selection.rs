@@ -113,11 +113,13 @@ fn the_rust_backend_writes_one_machine_for_every_build() {
     );
     // A state's number is its place in the build's own states, so `open`'s
     // differs between the builds that hold it: it is written once, under its
-    // presence, its number one expression over the features (docs/adr/0234).
+    // presence, its number one inline constant over the features
+    // (docs/adr/0234).
     let open: Vec<&str> = code.lines().filter(|l| l.contains(" Open = ")).collect();
     assert!(
         open.len() == 1
             && open[0].contains(r#"#[cfg(feature = "session-unicast")]"#)
+            && open[0].contains(" Open = const { ")
             && open[0].contains(r#"if cfg!(feature = "session-unicast-accept") { 1 } else { 0 }"#),
         "the gated state is declared once, under its presence, its number over the features: {open:?}"
     );

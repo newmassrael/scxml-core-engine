@@ -24,9 +24,10 @@
 //! layout and ordinary comments, which no build reads, are not compared.
 //!
 //! A number the merge wrote as one expression over the builds (docs/adr/0234),
-//! `c + if cfg!(P) { k } else { 0 } …`, is resolved to the integer it has in
-//! the build, as rustc evaluates the constant, so it is compared with the
-//! number the variant writes.
+//! `const { c + if cfg!(P) { k } else { 0 } … }`, is resolved to the integer
+//! it has in the build, as rustc evaluates the constant, so it is compared with
+//! the number the variant writes. The form is written by
+//! [`number_over_the_builds`] and read by the resolver, here, side by side.
 
 use std::collections::BTreeMap;
 
@@ -132,23 +133,26 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     /// The integer a number the merge wrote as one expression over the builds
     /// (docs/adr/0234) has in this build, written with the suffix it carries:
-    /// a sum or a difference of integer literals and `if cfg!(P) { k } else
-    /// { 0 }`, at least one of the latter, every `P` over the product line's
-    /// features, or such an expression in parentheses, which the merge writes
-    /// for a number that is an element of an array. `None` for any other
-    /// expression, which is left as written.
+    /// the form [`number_over_the_builds`] writes, an inline constant that
+    /// holds a sum or a difference of integer literals and `if cfg!(P) { k }
+    /// else { 0 }`, at least one of the latter, every `P` over the product
+    /// line's features. `None` for any other expression, a bare sum among
+    /// them, which is left as written, so a number written in another form is
+    /// a difference the check names.
     fn number(&self, expr: &Expr) -> Option<Expr> {
-        if let Expr::Paren(paren) = expr {
-            return if paren.attrs.is_empty() {
-                self.number(&paren.expr)
-            } else {
-                None
-            };
+        let Expr::Const(constant) = expr else {
+            return None;
+        };
+        if !constant.attrs.is_empty() {
+            return None;
         }
+        let [Stmt::Expr(sum, None)] = constant.block.stmts.as_slice() else {
+            return None;
+        };
         let mut total: i128 = 0;
         let mut suffix = String::new();
         let mut selected = false;
-        let mut rest = expr;
+        let mut rest = sum;
         loop {
             let (operand, sign, left) = match rest {
                 Expr::Binary(binary) => {
@@ -187,9 +191,13 @@ impl Resolver<'_> {
 
     /// An operand of a number [`Resolver::number`] reads: its value in this
     /// build, the suffix it is written with, and whether it is selected by the
-    /// product line's features.
+    /// product line's features. A term in parentheses is the one that opens a
+    /// sum ([`number_over_the_builds`]).
     fn operand(&self, expr: &Expr) -> Option<(i128, String, bool)> {
         match expr {
+            Expr::Paren(paren) if paren.attrs.is_empty() && matches!(*paren.expr, Expr::If(_)) => {
+                self.operand(&paren.expr)
+            }
             Expr::Lit(syn::ExprLit {
                 attrs,
                 lit: syn::Lit::Int(int),
@@ -261,6 +269,74 @@ impl Resolver<'_> {
         *attrs = resolved;
         keep
     }
+}
+
+/// A number the merge writes as one expression over the builds
+/// (docs/adr/0234, D3): `constant`, and each term's coefficient added in the
+/// builds where its predicate holds, as
+/// `const { c + if cfg!(P) { k } else { 0 } + … - … }`. [`Resolver::number`]
+/// reads this form and no other, so the check refuses a number written
+/// otherwise.
+///
+/// - Each term is an `if` and not `cfg!(P) as u16`: the merge reads tokens
+///   and knows no types, and an unsuffixed literal takes the type of its
+///   place, so the `if` is right for a `u16` of a table, a `usize` of a
+///   length and the representation of an enum alike.
+/// - The sum is an inline constant (Rust 1.79), because an `if` is a constant
+///   expression that rustc does not promote to a `'static` value: an array
+///   that holds a bare sum is a temporary, and its borrow lives as long as the
+///   constant only where a rule of the language extends it. Rust 1.88 extends
+///   none through a call (`Some(Row { first_cell: &[...] })`, E0716), and
+///   none does through a `const fn`'s argument. An inline constant is a
+///   constant operand, which is always promoted, so the borrow is `'static`
+///   wherever the number stands, on every release from 1.79, and the writer
+///   needs to know neither its place nor its type.
+/// - An inline constant is one primary expression, so an attribute before an
+///   element of an array governs all of it.
+/// - The constant comes first and carries the number's suffix; a constant of
+///   zero is left out (Clippy's `identity_op`), and the first term then
+///   carries the suffix. A block's statement that begins with `if` ends at
+///   its `else` block, so a first term that more terms follow is in
+///   parentheses.
+/// - Every addition comes before any subtraction, so that no partial sum is
+///   below the build's value, which is not negative.
+///
+/// With no term the number is `constant`, as every build writes it.
+pub(crate) fn number_over_the_builds(
+    constant: u128,
+    suffix: &str,
+    terms: &[(String, i128)],
+) -> String {
+    if terms.is_empty() {
+        return format!("{constant}{suffix}");
+    }
+    let (added, taken): (Vec<_>, Vec<_>) =
+        terms.iter().partition(|(_, coefficient)| *coefficient > 0);
+    let mut sum = String::new();
+    let mut suffix = suffix;
+    if constant > 0 || added.is_empty() {
+        sum.push_str(&format!("{constant}{suffix}"));
+        suffix = "";
+    }
+    let count = terms.len();
+    for (at, (predicate, coefficient)) in added.into_iter().chain(taken).enumerate() {
+        let term = format!(
+            "if cfg!({predicate}) {{ {}{suffix} }} else {{ 0 }}",
+            coefficient.unsigned_abs()
+        );
+        suffix = "";
+        if sum.is_empty() {
+            sum = if at + 1 < count {
+                format!("({term})")
+            } else {
+                term
+            };
+        } else {
+            sum.push_str(if *coefficient > 0 { " + " } else { " - " });
+            sum.push_str(&term);
+        }
+    }
+    format!("const {{ {sum} }}")
 }
 
 /// The integer a block holds and nothing else, with its suffix.
@@ -900,26 +976,29 @@ mod tests {
     #[test]
     fn a_number_written_over_the_features_resolves_to_the_builds_own() {
         let lifted = r#"
-            const N: u16 = 10 + if cfg!(feature = "unicast") { 3 } else { 0 }
+            const N: u16 = const { 10 + if cfg!(feature = "unicast") { 3 } else { 0 }
                 - if cfg!(feature = "unicast") { 1 } else { 0 }
-                + if cfg!(feature = "accept") { 5 } else { 0 };
-            const S: u8 = if cfg!(any(feature = "accept", feature = "unicast")) { 2u8 } else { 0 };
-            const ROW: Row = Row::new(StateId(4 + if cfg!(feature = "accept") { 1 } else { 0 }));
+                + if cfg!(feature = "accept") { 5 } else { 0 } };
+            const S: u8 = const { if cfg!(any(feature = "accept", feature = "unicast")) { 2u8 } else { 0 } };
+            const T: u8 = const { (if cfg!(feature = "unicast") { 1u8 } else { 0 })
+                + if cfg!(feature = "accept") { 4 } else { 0 } };
+            const ROW: Row = Row::new(StateId(const { 4 + if cfg!(feature = "accept") { 1 } else { 0 } }));
             const CELLS: &[u16] = &[
                 0,
-                #[cfg(feature = "unicast")] (1 + if cfg!(feature = "accept") { 2 } else { 0 }),
-                #[cfg(feature = "accept")] (7 + if cfg!(feature = "unicast") { 1 } else { 0 }),
+                #[cfg(feature = "unicast")] const { 1 + if cfg!(feature = "accept") { 2 } else { 0 } },
+                #[cfg(feature = "accept")] const { 7 + if cfg!(feature = "unicast") { 1 } else { 0 } },
             ];
             const SUM: u8 = 1 + 2;
-            const STD: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
+            const STD: u8 = const { 1 + if cfg!(feature = "std") { 1 } else { 0 } };
         "#;
         let variant = r#"
             const N: u16 = 12;
             const S: u8 = 2u8;
+            const T: u8 = 1u8;
             const ROW: Row = Row::new(StateId(4));
             const CELLS: &[u16] = &[0, 1];
             const SUM: u8 = 1 + 2;
-            const STD: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
+            const STD: u8 = const { 1 + if cfg!(feature = "std") { 1 } else { 0 } };
         "#;
         assert_eq!(
             first_difference(&resolved(lifted), &reference(variant)),
@@ -930,6 +1009,133 @@ mod tests {
         assert!(first_difference(&resolved(lifted), &reference(&other)).is_some());
     }
 
+    /// A number written over the features in any form but the one
+    /// [`number_over_the_builds`] writes is left as written, so the check
+    /// names it where the variant writes the integer: a bare sum, which no
+    /// borrow of the array it stands in may outlive on Rust 1.88, among them.
+    /// Red if the resolver reads a sum outside an inline constant.
+    #[test]
+    fn a_number_outside_an_inline_constant_is_not_read_over_the_features() {
+        for lifted in [
+            r#"const N: u16 = 10 + if cfg!(feature = "unicast") { 2 } else { 0 };"#,
+            r#"const N: u16 = (10 + if cfg!(feature = "unicast") { 2 } else { 0 });"#,
+            r#"const N: u16 = { 10 + if cfg!(feature = "unicast") { 2 } else { 0 } };"#,
+        ] {
+            assert!(
+                first_difference(&resolved(lifted), &reference("const N: u16 = 12;")).is_some(),
+                "{lifted} is read as the build's 12"
+            );
+        }
+    }
+
+    /// What [`number_over_the_builds`] writes, the resolver reads back, in
+    /// every build, as the constant and the coefficients of the terms whose
+    /// predicates hold, with the suffix: the writer and the reader are one
+    /// form. Red if either changes the form without the other.
+    #[test]
+    fn a_number_the_merge_writes_is_read_back_in_every_build() {
+        let unicast = || "feature = \"unicast\"".to_string();
+        let accept = || "feature = \"accept\"".to_string();
+        let either = || "any(feature = \"accept\", feature = \"unicast\")".to_string();
+        let cases = [
+            (4, "", vec![(accept(), 1)]),
+            (0, "u8", vec![(unicast(), 2)]),
+            (0, "u16", vec![(unicast(), 1), (accept(), 4)]),
+            (0, "", vec![(unicast(), 1), (accept(), 1), (either(), -1)]),
+            (10, "usize", vec![(either(), -3), (unicast(), 5)]),
+        ];
+        for (constant, suffix, terms) in &cases {
+            let text = number_over_the_builds(*constant, suffix, terms);
+            for (unicast_on, accept_on) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let features = move |name: &str| match name {
+                    "unicast" => Some(unicast_on),
+                    "accept" => Some(accept_on),
+                    _ => None,
+                };
+                let on = |predicate: &str| match predicate {
+                    p if p == unicast() => unicast_on,
+                    p if p == accept() => accept_on,
+                    _ => unicast_on || accept_on,
+                };
+                let value = terms
+                    .iter()
+                    .filter(|(predicate, _)| on(predicate))
+                    .map(|(_, coefficient)| *coefficient)
+                    .sum::<i128>()
+                    + i128::try_from(*constant).expect("small");
+                let lifted = format!("const N: Row = Row::new({text});");
+                let resolved = Lifted::parse(&lifted, &|name| features(name).is_some())
+                    .expect("reads")
+                    .resolve(&features);
+                let own = reference(&format!("const N: Row = Row::new({value}{suffix});"));
+                assert_eq!(
+                    first_difference(&resolved, &own),
+                    None,
+                    "{text} with unicast {unicast_on} and accept {accept_on} is not {value}{suffix}"
+                );
+            }
+        }
+    }
+
+    /// A number [`number_over_the_builds`] writes is a constant wherever it
+    /// stands, on every release of Rust: in an array whose borrow is the
+    /// argument of a `const fn`, which no rule of the language extends (only
+    /// promotion makes it `'static`), in the representation of an enum and in
+    /// the length of an array type, each compiled under `-D warnings` in a
+    /// build where its feature is on and one where it is off, its value held
+    /// by a constant assertion. Red if the writer goes back to a sum outside an
+    /// inline constant (E0716, as Rust 1.88 refused `Some(Row { first_cell:
+    /// &[...] })`), or to any form rustc does not promote.
+    #[test]
+    fn a_number_the_merge_writes_is_a_constant_a_borrow_may_outlive() {
+        let Some(rustc) = crate::toolchain::require_any_or_skip(
+            &["rustc"],
+            "compile the number the merge writes behind a borrow no rule extends",
+        ) else {
+            return;
+        };
+        let on = || "feature = \"on\"".to_string();
+        let off = || "feature = \"off\"".to_string();
+        let opened = number_over_the_builds(0, "", &[(on(), 3), (off(), 4)]);
+        let based = number_over_the_builds(2, "", &[(on(), 3)]);
+        let taken = number_over_the_builds(9, "u16", &[(on(), -4)]);
+        let program = |own: [u16; 3]| {
+            format!(
+                "const fn lend(cells: &'static [u16]) -> &'static [u16] {{\n    cells\n}}\n\
+                 pub const CELLS: &[u16] = lend(&[{opened}, {based}, {taken}]);\n\
+                 const _: () = assert!(CELLS[0] == {} && CELLS[1] == {} && CELLS[2] == {});\n\
+                 #[repr(u16)]\npub enum Kind {{\n    Only = {based},\n}}\n\
+                 const _: () = assert!(Kind::Only as u16 == {});\n\
+                 pub type Cells = [u8; {based}];\n\
+                 const _: () = assert!(core::mem::size_of::<Cells>() == {});\n",
+                own[0], own[1], own[2], own[1], own[1]
+            )
+        };
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        for (cfg, own) in [(None, [0, 2, 9]), (Some("feature=\"on\""), [3, 5, 5])] {
+            let lib = dir.path().join("lib.rs");
+            std::fs::write(&lib, program(own)).expect("write the crate root");
+            let mut command = std::process::Command::new(&rustc);
+            command
+                .args(["--edition=2021", "--crate-type=lib", "--emit=metadata"])
+                .args(["-D", "warnings", "--out-dir"])
+                .arg(dir.path().join("out"))
+                .arg(&lib);
+            if let Some(cfg) = cfg {
+                command.args(["--cfg", cfg]);
+            }
+            let out = command.output().expect("rustc runs");
+            assert!(
+                out.status.success(),
+                "the number the merge writes is no constant a borrow may outlive ({cfg:?}):\n{}\n{}",
+                program(own),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
     /// The predicate of a `cfg!` tells builds apart as a `#[cfg]`'s does, so
     /// the check resolves the source for each value it takes.
     #[test]
@@ -937,8 +1143,8 @@ mod tests {
         let lifted = Lifted::parse(
             r#"
             #[cfg(feature = "unicast")] fn a() {}
-            const N: u8 = 1 + if cfg!(feature = "accept") { 1 } else { 0 };
-            const M: u8 = 1 + if cfg!(feature = "std") { 1 } else { 0 };
+            const N: u8 = const { 1 + if cfg!(feature = "accept") { 1 } else { 0 } };
+            const M: u8 = const { 1 + if cfg!(feature = "std") { 1 } else { 0 } };
             "#,
             &|name| product_line(name).is_some(),
         )

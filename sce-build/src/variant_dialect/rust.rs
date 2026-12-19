@@ -18,8 +18,9 @@
 //! The reader marks the integers a fold may write (docs/adr/0234, D1): one
 //! written in decimal that stands where Rust takes any expression of its type
 //! and no operator binds it ([`Numbers`]). The writer writes such a number as
-//! `c + if cfg!(P) { k } else { 0 } + …`, which a constant evaluates and whose
-//! literals take the type of their place, whatever it is.
+//! `const { c + if cfg!(P) { k } else { 0 } + … }`, an inline constant whose
+//! literals take the type of their place, whatever it is, and which a borrow
+//! may outlive wherever it stands ([`number_over_the_builds`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -33,7 +34,7 @@ use syn::Expr;
 use super::Dialect;
 use crate::feature_selector::{Refusal, Selector};
 use crate::generator::Language;
-use crate::lift_validation::{first_difference, Lifted, Reference};
+use crate::lift_validation::{first_difference, number_over_the_builds, Lifted, Reference};
 use crate::variant_merge::{Interner, List, Member, Source, Tree, Unmerged};
 
 /// Rust, as the Rust backend writes it.
@@ -105,41 +106,10 @@ impl Dialect for Rust {
             .join(&format!("\n{indent}"))
     }
 
-    /// `constant`, then each term as `if cfg!(P) { k } else { 0 }`, every
-    /// addition before any subtraction, so that no partial sum is below the
-    /// build's value, which is not negative. The first operand carries
-    /// `suffix`; a constant of zero before an addition is left out.
-    ///
-    /// A number that begins its member is an element of an array, and an
-    /// attribute before an expression governs its first operand alone (as
-    /// `syn` and rustc read `#[cfg(P)] 1 + x`), so such a number is enclosed
-    /// in parentheses, which the `#[cfg]` of its element then governs whole.
-    fn number(
-        &self,
-        constant: u128,
-        suffix: &str,
-        terms: &[(String, i128)],
-        leads: bool,
-    ) -> Option<String> {
-        let (added, taken): (Vec<_>, Vec<_>) =
-            terms.iter().partition(|(_, coefficient)| *coefficient > 0);
-        let mut out = String::new();
-        let mut suffix = suffix;
-        if constant > 0 || added.is_empty() {
-            out.push_str(&format!("{constant}{suffix}"));
-            suffix = "";
-        }
-        for (predicate, coefficient) in added.into_iter().chain(taken) {
-            if !out.is_empty() {
-                out.push_str(if *coefficient > 0 { " + " } else { " - " });
-            }
-            out.push_str(&format!(
-                "if cfg!({predicate}) {{ {}{suffix} }} else {{ 0 }}",
-                coefficient.unsigned_abs()
-            ));
-            suffix = "";
-        }
-        Some(if leads { format!("({out})") } else { out })
+    /// `const { c + if cfg!(P) { k } else { 0 } + … }`, the form the
+    /// resolver reads back ([`number_over_the_builds`] says why).
+    fn number(&self, constant: u128, suffix: &str, terms: &[(String, i128)]) -> Option<String> {
+        Some(number_over_the_builds(constant, suffix, terms))
     }
 
     fn guarded_file(&self, stem: &str) -> String {
@@ -576,7 +546,7 @@ mod tests {
         let b = "const ROWS: &[Row] = &[\n    Row::new(StateId(2), 4),\n];\n";
         assert_eq!(
             folded(&[(set(&[0]), a), (set(&[1]), b)]),
-            "const ROWS: &[Row] = &[\n    Row::new(StateId(1 + if cfg!(feature = \"v1\") { 1 } else { 0 }), 4),\n];\n"
+            "const ROWS: &[Row] = &[\n    Row::new(StateId(const { 1 + if cfg!(feature = \"v1\") { 1 } else { 0 } }), 4),\n];\n"
         );
         // Without the fold the row is written once for each number, each
         // under its selector, as before.
@@ -611,8 +581,8 @@ mod tests {
         assert_eq!(merged.matches("Row::new(").count(), 3, "{merged}");
         for row in [
             "#[cfg(feature = \"v1\")] Row::new(StateId(0), Kind::Atomic, None, None),",
-            "Row::new(StateId(if cfg!(feature = \"v1\") { 1 } else { 0 }), Kind::Atomic, None, None),",
-            "Row::new(StateId(1 + if cfg!(feature = \"v1\") { 1 } else { 0 }), Kind::Atomic, None, None),",
+            "Row::new(StateId(const { if cfg!(feature = \"v1\") { 1 } else { 0 } }), Kind::Atomic, None, None),",
+            "Row::new(StateId(const { 1 + if cfg!(feature = \"v1\") { 1 } else { 0 } }), Kind::Atomic, None, None),",
         ] {
             assert!(merged.contains(row), "{row} is not in:\n{merged}");
         }
@@ -656,7 +626,9 @@ mod tests {
     /// each leave out another row of it place those rows in no order of their
     /// own, so each row is written once. Red if the variants are aligned in
     /// their own order, where the first two place `b` before `a` and the
-    /// third, `a` before `b`, writes one of them twice.
+    /// third, `a` before `b`, writes one of them twice. The rows are as
+    /// long as a table's, so that each row is shorter written once, its number
+    /// folded, than under the selector of each variant.
     #[test]
     fn rows_of_many_variants_are_aligned_around_the_one_that_holds_the_most() {
         let table = |rows: &[(&str, u8)]| {
@@ -664,7 +636,8 @@ mod tests {
                 .iter()
                 .map(|(name, id)| {
                     format!(
-                        "    // {name}\n    Row::new(StateId({id}), Kind::Atomic, None, None),\n"
+                        "    // {name}\n    Row::new(StateId({id}), Kind::Atomic, None, None, \
+                         Parent::Root, Depth::Top),\n"
                     )
                 })
                 .collect();
@@ -721,27 +694,50 @@ mod tests {
         assert_eq!(merged.matches("Row::new(").count(), 4, "{merged}");
         for row in [
             "#[cfg(feature = \"v1\")] Row::new(0, Kind::Atomic, None, None),",
-            "Row::new(if cfg!(feature = \"v1\") { 1 } else { 0 }, Kind::Atomic, None, None),",
+            "Row::new(const { if cfg!(feature = \"v1\") { 1 } else { 0 } }, Kind::Atomic, None, None),",
             "#[cfg(feature = \"v2\")] Row::new(1, Kind::Atomic, None, None),",
         ] {
             assert!(merged.contains(row), "{row} is not in:\n{merged}");
         }
     }
 
-    /// A number that is an element of an array is enclosed in parentheses: a
-    /// selector before `1 + x` would govern `1` alone. A constant of zero is
-    /// left out.
+    /// A number the dialect writes is one primary expression, so a selector
+    /// before the element of an array it is governs all of it: `syn` and
+    /// rustc read `#[cfg(P)] 1 + x` as `(#[cfg(P)] 1) + x`. Red if the number
+    /// is written as a bare sum.
     #[test]
-    fn a_number_that_is_an_element_is_folded_in_parentheses() {
-        let sources = [
-            (set(&[0]), "const FIRST: &[u16] = &[0, 0, 2];\n"),
-            (set(&[1]), "const FIRST: &[u16] = &[0, 1, 3, 5];\n"),
-        ];
-        assert_eq!(
-            folded(&sources),
-            "const FIRST: &[u16] = &[0, (if cfg!(feature = \"v1\") { 1 } else { 0 }), \
-             (2 + if cfg!(feature = \"v1\") { 1 } else { 0 }), #[cfg(feature = \"v1\")] 5,];\n"
-        );
+    fn a_selector_before_a_number_that_is_an_element_governs_all_of_it() {
+        let terms = |pairs: &[(&str, i128)]| -> Vec<(String, i128)> {
+            pairs
+                .iter()
+                .map(|(predicate, coefficient)| (predicate.to_string(), *coefficient))
+                .collect()
+        };
+        for (constant, terms) in [
+            (2, terms(&[("feature = \"v1\"", 1)])),
+            (0, terms(&[("feature = \"v1\"", 1)])),
+            (
+                0,
+                terms(&[("feature = \"v1\"", 1), ("feature = \"v2\"", 2)]),
+            ),
+            (
+                7,
+                terms(&[("feature = \"v1\"", 2), ("feature = \"v2\"", -1)]),
+            ),
+        ] {
+            let number = Rust
+                .number(constant, "", &terms)
+                .expect("Rust writes a number");
+            let array: syn::ExprArray = syn::parse_str(&format!(
+                "[0, {}]",
+                Rust.select("feature = \"v0\"", &number)
+            ))
+            .expect("the element reads");
+            assert!(
+                matches!(&array.elems[1], Expr::Const(c) if c.attrs.len() == 1),
+                "the selector before {number} does not govern all of it"
+            );
+        }
     }
 
     /// Over two independent conditions a dense number is its base and a term
@@ -757,8 +753,8 @@ mod tests {
         ];
         assert_eq!(
             folded(&sources),
-            "const N: u16 = 10 + if cfg!(any(feature = \"v1\", feature = \"v3\")) { 1 } else { 0 } \
-             + if cfg!(any(feature = \"v2\", feature = \"v3\")) { 2 } else { 0 };\n"
+            "const N: u16 = const { 10 + if cfg!(any(feature = \"v1\", feature = \"v3\")) { 1 } else { 0 } \
+             + if cfg!(any(feature = \"v2\", feature = \"v3\")) { 2 } else { 0 } };\n"
         );
     }
 
@@ -781,9 +777,9 @@ mod tests {
         assert_eq!(
             folded(&sources),
             row(
-                "if cfg!(any(feature = \"v1\", feature = \"v3\")) { 1u8 } else { 0 } \
+                "const { (if cfg!(any(feature = \"v1\", feature = \"v3\")) { 1u8 } else { 0 }) \
                  + if cfg!(any(feature = \"v2\", feature = \"v3\")) { 1 } else { 0 } \
-                 - if cfg!(feature = \"v3\") { 1 } else { 0 }"
+                 - if cfg!(feature = \"v3\") { 1 } else { 0 } }"
             )
         );
         // Where the versions under their selectors are shorter than the sum,
@@ -807,7 +803,7 @@ mod tests {
         let b = "const R: Row = Row { at: 2, items: &[A, B] };\n";
         assert_eq!(
             folded(&[(set(&[0]), a), (set(&[1]), b)]),
-            "const R: Row = Row { at: 1 + if cfg!(feature = \"v1\") { 1 } else { 0 }, \
+            "const R: Row = Row { at: const { 1 + if cfg!(feature = \"v1\") { 1 } else { 0 } }, \
              items: &[A, #[cfg(feature = \"v1\")] B,] };\n"
         );
     }
