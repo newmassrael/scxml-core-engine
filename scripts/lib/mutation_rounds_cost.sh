@@ -62,7 +62,15 @@
 #                    held_within_its_bound_ctest`: setup 32, two cases in
 #                    88 minutes. That is the heaviest target a ctest casefile
 #                    selects, `static_datamodel_generated_cpp_test`.
-#   *       17  24   On run 45318713297 (2026-11-24) `a_static_rust_record_
+#   *       20  29   On run 50388659146 (2026-12-18) `a_build_without_an_
+#                    arms_feature_refuses_its_tag` took 76 minutes against the
+#                    65 that 17 24 promised it, setup 19.5 (job start to
+#                    baseline) and two cases in 56.5, 28.3 each. Its oracle
+#                    is `sce-forge-conformance`, whose build script runs the
+#                    generator in process, so each case rebuilds `sce-build`
+#                    twice, as the build script's dependency and as the
+#                    tests'. It was 17 24 before that, as follows.
+#                    On run 45318713297 (2026-11-24) `a_static_rust_record_
 #                    string_field_is_held_within_its_bound_rust` took 63
 #                    minutes against the 55 it was promised, setup 15.3 and two
 #                    cases in 47, 23.9 each; the worst cargo setup of that
@@ -90,7 +98,7 @@
 mutation_rounds_cost() {
     case "$1" in
         ctest) printf '88 62\n' ;;
-        *) printf '17 24\n' ;;
+        *) printf '20 29\n' ;;
     esac
 }
 
