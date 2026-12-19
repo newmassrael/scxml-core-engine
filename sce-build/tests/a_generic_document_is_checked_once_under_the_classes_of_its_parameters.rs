@@ -884,7 +884,7 @@ fn an_order_that_is_an_algorithm_parameter_is_held_to_its_declared_signature() {
         let rule = order_refused(&ordered_by(&declared, "before"));
         assert!(
             rule.starts_with(
-                "`before`, the order of `set<$K, order:before>`, is no comparison of its key `$K`: "
+                "`before`, the order of `set<$K, order:before>[64]`, is no comparison of its key `$K`: "
             ) && rule.contains(why),
             "{why}: {rule}"
         );
