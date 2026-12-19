@@ -1236,9 +1236,9 @@ impl Shape for Endmark {
                 open.push(*w);
             } else {
                 // ⚠ A value is free text, so a line can spell a marker:
-                // `log end` logs the text `end`, and `raise beginning`
-                // starts with `raise begin`. The reader would close or
-                // open a block there, so the page is refused instead.
+                // `log end` logs the text `end`, and `raise begin` raises
+                // the event `begin`. The reader would close or open a
+                // block there, so the page is refused instead.
                 let line = join_parts(node, lexicon, false);
                 if let Some(read) = markers.misread(line.trim_start_matches(' ')) {
                     return Err(Refusal {
@@ -1350,11 +1350,17 @@ impl<'l> Markers<'l> {
     }
 
     /// The word whose block `line`, taken without its indentation, opens.
+    ///
+    /// ⚠ The open marker is a word of its own: what follows it is the end
+    /// of the line, a space, or the punctuation a construct glues to its
+    /// word (`log begin:`), never a letter or a digit. A line that goes on
+    /// in letters (`in begins: int64`, `log beginning`) holds a value that
+    /// starts with the marker's letters, and opens nothing.
     fn opened(&self, line: &str) -> Option<Word> {
-        self.words
-            .iter()
-            .copied()
-            .find(|&w| line.starts_with(&format!("{} {}", (self.lexicon.word)(w), self.begin)))
+        self.words.iter().copied().find(|&w| {
+            line.strip_prefix(&format!("{} {}", (self.lexicon.word)(w), self.begin))
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
     }
 
     /// The word whose block `line`, taken without its indentation, closes.
@@ -2099,11 +2105,15 @@ mod tests {
     }
 
     /// ⚠ A value that spells a marker. The reader would end the block
-    /// at `log end` or open one at `log beginning`, so the writer
-    /// refuses both lines and names them.
+    /// at `log end` or open one at `log begin`, so the writer refuses
+    /// both lines and names them.
     #[test]
     fn endmark_refuses_a_line_that_reads_back_as_a_marker() {
-        for (value, read) in [("end", "the close"), ("beginning", "the open")] {
+        for (value, read) in [
+            ("end", "the close"),
+            ("begin", "the open"),
+            ("begin: x", "the open"),
+        ] {
             let nodes = vec![Node {
                 depth: 0,
                 parts: vec![Part::Word(Word::Log), Part::Text(value.into())],
@@ -2124,6 +2134,22 @@ mod tests {
             Endmark.write(&nodes, &KO).is_err(),
             "출력 종료 closes a block"
         );
+    }
+
+    /// A value that only starts with the open marker's letters is no
+    /// marker: `in begins: int64` declares the field `begins`, and the
+    /// page reads back as the canonical one.
+    #[test]
+    fn endmark_writes_a_value_that_only_starts_with_a_marker() {
+        for (word, value) in [(Word::In, "begins: int64"), (Word::Log, "beginning")] {
+            let nodes = vec![Node {
+                depth: 0,
+                parts: vec![Part::Word(word), Part::Text(value.into())],
+            }];
+            let page = Endmark.write(&nodes, &EN).unwrap();
+            assert_eq!(format!("{} {value}\n", (EN.word)(word)), page);
+            assert_eq!(canonical(&nodes), Endmark.normalise(&page, &EN).unwrap());
+        }
     }
 
     /// ⚠⚠ The law every shape and lexicon owes, walked over the
