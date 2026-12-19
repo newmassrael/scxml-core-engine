@@ -409,8 +409,10 @@ gate_select_rust() {
 # a silent coverage loss rather than a loud failure. Exercise its own cases
 # first — it is the only thing standing between a table typo and a gate that
 # quietly stops running. A unit (`--unit`) skips it: its plan ran it.
-if (( ! UNIT )) && ! python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" >/dev/null 2>&1; then
-    python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" >&2 || true
+# It runs once, and what that run said is what a failure shows: a second run
+# to explain the first can pass where the first failed, and print a pass.
+if (( ! UNIT )) && ! REGISTRY_SELF_TEST="$(python3 "$REGISTRY" --self-test --repo-root "$REPO_ROOT" 2>&1)"; then
+    printf '%s\n' "$REGISTRY_SELF_TEST" >&2
     printf '\nERROR gate: registry self-test failed — refusing to run.\n' >&2
     exit 1
 fi

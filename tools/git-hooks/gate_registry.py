@@ -3090,6 +3090,27 @@ def script_code(path: Path) -> str:
     )
 
 
+# The runner runs this file's self-test once, and what a failure shows is what
+# that run said (`the-runner-shows-the-self-test-run-that-failed`).
+SELF_TEST_RUN = re.compile(r"--self-test\b")
+
+
+def runner_self_test_failures(code: str) -> list[str]:
+    """What `the-runner-shows-the-self-test-run-that-failed` refuses in the
+    runner's `code` (`script_code`, whole-line comments removed): a number of
+    self-test runs other than one, and a run whose output is thrown away. A
+    second run to explain a failed first prints its own verdict, which passes
+    where the first failed on a moment of its own."""
+    runs = [line.strip() for line in code.splitlines() if SELF_TEST_RUN.search(line)]
+    failures = []
+    if len(runs) != 1:
+        failures.append(f"scripts/gate runs the registry's self-test {len(runs)} "
+                        f"time(s), not once: {runs}")
+    failures.extend(f"scripts/gate throws away what a run of the self-test says: {run}"
+                    for run in runs if "/dev/null" in run)
+    return failures
+
+
 def shell_functions_reaching(code: str, names: set) -> set:
     """`names`, and every function of the shell text `code` (`name() {` to the
     `}` alone at the start of a line) whose body names one of them, through
@@ -11340,6 +11361,31 @@ def self_test(repo_root: Path) -> int:
     for lib in sorted(sourced - set(RUNNER_INPUTS)):
         failures.append(f"runner-inputs: {lib} is sourced by the runner or the gate "
                         f"library and RUNNER_INPUTS does not name it")
+
+    # the-runner-shows-the-self-test-run-that-failed. scripts/gate runs this
+    # self-test once and, when it fails, prints what that run said
+    # (`runner_self_test_failures`). The runner ran it quietly and, on a
+    # failure, ran it again to show why: twice on hosted runners on 2026-12-19
+    # the second run printed "247 cases OK" under the refusal, and what failed
+    # the first was lost. A fixture shows each refusal, and the shape the
+    # runner writes passes.
+    cases += 1
+    failures.extend(f"runner-self-test: {f}" for f in runner_self_test_failures(
+        script_code(repo_root / "scripts" / "gate")))
+    for label, text, refused in (
+            ("one run whose output is kept and shown on a failure",
+             'if ! said="$(python3 "$REGISTRY" --self-test 2>&1)"; then\n'
+             '    printf \'%s\\n\' "$said" >&2\n    exit 1\nfi', False),
+            ("a quiet run and a loud one to explain it",
+             'if ! python3 "$REGISTRY" --self-test >/dev/null 2>&1; then\n'
+             '    python3 "$REGISTRY" --self-test >&2 || true\n    exit 1\nfi', True),
+            ("one run whose output is thrown away",
+             'python3 "$REGISTRY" --self-test >/dev/null 2>&1 || exit 1', True),
+            ("no run", 'python3 "$REGISTRY" --list', True)):
+        got = runner_self_test_failures(text)
+        if bool(got) != refused:
+            failures.append(f"runner-self-test: the fixture {label} was "
+                            f"{'taken' if not got else f'refused: {got}'}")
 
     # a-gate-a-macos-host-runs-reads-as-bash-3.2. A gate whose platform is a
     # macOS host runs its script on a hosted macOS runner, whose bash is 3.2
