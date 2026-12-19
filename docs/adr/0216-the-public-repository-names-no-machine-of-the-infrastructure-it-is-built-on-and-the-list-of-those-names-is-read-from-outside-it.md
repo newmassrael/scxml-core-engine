@@ -9,6 +9,8 @@
   registry), and every tracked file that named a machine, an account, an integrator's path or a person's home.
 - Related: the restricted-term gate (`restricted-term-gate.sh`, whose list is kept outside every repository for
   the same reason), `ident-gate.sh` (the identity a commit carries, refused before it is published).
+- Amended 2026-12-19 (section "Amendment, 2026-12-19" below): an account is matched only where text uses it as an
+  account; D3's whole-word match anywhere stays for machine names and the home directory.
 
 ## Context
 
@@ -96,3 +98,33 @@ assumes either answer.
 - A generated file that embeds an absolute path under the home directory is refused on that machine: the path was
   never one to publish, and the generator is the place to fix it (as `scripts/lib/reproducible_paths.sh` does for
   Cargo's paths).
+
+## Amendment, 2026-12-19: an account is found where text uses it as one
+
+D3 matched every name as a whole word anywhere. That is right for a machine's name, which identifies the machine
+wherever it is written, and wrong for an account. An account is often an ordinary word: one installation's was a
+common noun, and a scenario fixture whose turnstile event was spelled the same (`"event": "<the noun>"`) was refused
+as naming a machine. The one way past was `SCE_RESTRICTED_OVERRIDE=1`, which turns the whole gate off, terms
+included: a tier that refuses ordinary text teaches the override, which is what D3 set out to avoid. A bare word
+names no account; an account is disclosed where text uses it as one. So the names are read with their kind, and the
+kind decides where a name is found, as secret scanners such as gitleaks anchor a rule to the context in which a
+string identifies something, to keep precision without losing recall there:
+
+- A **machine** name (each `[[host]]`'s `alias`, an `ssh_config` `Host` that is not a pattern, every `HostName`,
+  `uname -n`) and the **home** directory are matched as before: a fixed string, a whole word, case ignored.
+- An **account** (each `[[host]]`'s `account`, an `ssh_config` `User`) is matched, case ignored and bounded on both
+  sides by a character that is not a letter, a digit or `_`, only in an account's contexts: `<name>@` (user@host);
+  a home path, `/home/<name>`, `/Users/<name>`, `C:\Users\<name>` (any number of `/` or `\`), `~<name>`; and
+  after a key that names a user, an account or a login (`user`, `username`, `user_name`, `account`, `login`,
+  also at the end of a longer key such as `remote_user`), followed by `=`, `:` or blanks and an optional quote
+  (`User <name>`, `user=<name>`, `account = "<name>"`, `login: <name>`). The name is escaped for the extended
+  regex before it is placed in the pattern.
+- A name read as both a machine's and an account (an account that is also an alias) is a machine name: the stricter
+  reading wins. Each name keeps the one number it was first read at, so the numbers a refusal prints and the list
+  `restricted_term_gate_host_names` prints still agree; the list now prints each name's kind beside it.
+- One helper, `_rt_host_grep`, runs the match for a name in both readings (the staged lines and the message), and a
+  name is still one `grep` whatever its kind, so the gate's cost follows the name count as before.
+
+What is given up: an account written as a bare word in prose (`ran as <account>`) is no longer refused. Such a line
+does not say that the word is an account; the contexts above are the ones that do. The push range still holds no
+host tier (the alternative recorded above).
