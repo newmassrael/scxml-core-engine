@@ -27,7 +27,8 @@
 // diagnostic, is skipped as not yet lowered by the Interpreter, which is the rule
 // tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp holds
 // the native Interpreter to (the scenarios of such machines are listed in
-// `NOT_YET_LOWERED`, a_static_datamodel_holds_every_variable_to_a_type.rs). Any
+// `NOT_YET_LOWERED`, a_static_datamodel_holds_every_variable_to_a_type.rs), and so
+// is a machine that prints, refused with `codegen/text-codec-not-served`. Any
 // other refusal is a failure.
 //
 // Usage: node web/visualizer/measure/scenario-replay.js [scenario.json ...]
@@ -67,6 +68,14 @@ const JUDGED = new Set(['state', 'configuration', 'variables', 'ended']);
 const NOT_YET_LOWERED = 'generate/unsupported-feature';
 
 /**
+ * The code of the product's diagnostic for a text codec, a print or a lift by a
+ * codec's grammar, whose printer and reader Rust's runtime alone holds
+ * (docs/adr/0185, D8; docs/adr/0163, D12): a refusal by name of what the
+ * Interpreter does not serve, and not a failure here either.
+ */
+const TEXT_CODEC_NOT_SERVED = 'codegen/text-codec-not-served';
+
+/**
  * Elements that make a machine need more than this runner is given. What the
  * lowering does not spell is not listed: the lowering says so itself
  * (`NOT_YET_LOWERED`).
@@ -77,18 +86,94 @@ const NEEDS = [
     [/<sce:action\b/, 'a host action: the runner is given no host'],
 ];
 
+/**
+ * The largest magnitude of an integer the Interpreter's data model holds exactly, a
+ * Number's 2^53 - 1 (docs/SCE_ACCEPTED_SUBSET.md). A scenario states its integers within
+ * it, the range every lane holds; a step that expects one past it holds the generated
+ * backends to a 64-bit value this engine fails `unrepresentable` for, which is its own
+ * answer and is pinned by the native Interpreter's own case
+ * (`ACodeBitsWordPastTheDataModelFailsTheAssignmentItLeavesTheCallFor`), not here.
+ */
+const LARGEST_HELD_INTEGER = 9007199254740991n;
+
+/**
+ * Whether `value` states an integer past +-(2^53 - 1) anywhere in it: a JSON integer, or
+ * the text of the digits a scenario writes a 64-bit integer as.
+ */
+function statesAnIntegerPastTheDataModel(value) {
+    if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value);
+    if (typeof value === 'string') {
+        if (!/^-?[0-9]+$/.test(value)) return false;
+        const n = BigInt(value);
+        return n > LARGEST_HELD_INTEGER || n < -LARGEST_HELD_INTEGER;
+    }
+    if (Array.isArray(value)) return value.some(statesAnIntegerPastTheDataModel);
+    if (value !== null && typeof value === 'object') {
+        return Object.values(value).some(statesAnIntegerPastTheDataModel);
+    }
+    return false;
+}
+
 /** Why a scenario cannot be replayed here, or null when it can. */
 function whyNot(scenario, document) {
     for (const [pattern, why] of NEEDS) {
         if (pattern.test(document)) return why;
     }
     for (const step of scenario.steps) {
-        if ('advance_ms' in step) return 'a step that waits: the runner has no clock to move on';
+        if ('advance_ms' in step || 'advance_us' in step) {
+            return 'a step that waits: the runner has no clock to move on';
+        }
         for (const key of Object.keys(step.expect || {})) {
             if (!JUDGED.has(key)) return `an expectation of \`${key}\`, which this runner cannot observe`;
         }
+        if (statesAnIntegerPastTheDataModel(step.expect || {})) {
+            return 'a step that expects an integer past +-(2^53 - 1), which the data model does not hold';
+        }
     }
     return null;
+}
+
+/**
+ * The wire's text of the bytes `digits` writes, two hexadecimal digits a byte, either
+ * case: each byte the character of that code point, as a machine's wire writes a byte
+ * string (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay scenario"). Digits that are not
+ * two a byte are refused: the vocabulary refuses the scenario (`bytes-hex`), and a
+ * replay that went on would hold the machine to a value nobody meant.
+ */
+function wireText(digits) {
+    if (!/^(?:[0-9a-fA-F]{2})*$/.test(digits)) {
+        throw new Error(JSON.stringify(digits) + ' is no byte string written two hexadecimal digits a byte');
+    }
+    let text = '';
+    for (let at = 0; at < digits.length; at += 2) {
+        text += String.fromCharCode(parseInt(digits.slice(at, at + 2), 16));
+    }
+    return text;
+}
+
+/**
+ * `value` with every byte string in it, an object whose one member is `hex` (written
+ * `{"hex": "<digits>"}`), written as the machine's wire writes one (`wireText`).
+ */
+function bytesAsWire(value) {
+    if (Array.isArray(value)) return value.map(bytesAsWire);
+    if (value === null || typeof value !== 'object') return value;
+    const keys = Object.keys(value);
+    if (keys.length === 1 && keys[0] === 'hex') {
+        if (typeof value.hex !== 'string') throw new Error("a byte string's hex is a text of hexadecimal digits");
+        return wireText(value.hex);
+    }
+    return Object.fromEntries(keys.map((key) => [key, bytesAsWire(value[key])]));
+}
+
+/**
+ * `scenario` as a replay reads it: every byte string it states outside its
+ * `deployment`, the text of a configuration file the machine's own reader reads,
+ * written as the machine's wire writes one.
+ */
+function asReplayed(scenario) {
+    return Object.fromEntries(Object.entries(scenario).map(
+        ([key, member]) => [key, key === 'deployment' ? member : bytesAsWire(member)]));
 }
 
 /** A list the engine returns, whether it is an array or an embind vector. */
@@ -235,7 +320,7 @@ async function main(files) {
     const skipped = [];
     const carried = [];
     for (const file of files) {
-        const scenario = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const scenario = asReplayed(JSON.parse(fs.readFileSync(file, 'utf8')));
         const document = documentOf(scenario);
         const why = whyNot(scenario, document);
         if (why) {
@@ -258,6 +343,10 @@ async function main(files) {
             // when the product refused the document.
             if (e.code === NOT_YET_LOWERED) {
                 skipped.push(`${scenario.machine}: not yet lowered by the Interpreter: ${e.message}`);
+                continue;
+            }
+            if (e.code === TEXT_CODEC_NOT_SERVED) {
+                skipped.push(`${scenario.machine}: a text codec the Interpreter does not serve: ${e.message}`);
                 continue;
             }
             failures = [`could not be lowered${e.code ? ` (${e.code})` : ''}: ${firstLine(e)}`];

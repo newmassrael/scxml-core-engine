@@ -34,7 +34,7 @@ export function compile_scxml_lang(scxml_content: string, scxml_name: string, la
 
 /**
  * The documents `scxml_content` names beside itself, as a JSON array of paths;
- * see [`documents_named_by_content`].
+ * see `documents_named_by_content`.
  */
 export function documents_named_by(scxml_content: string): string;
 
@@ -53,8 +53,8 @@ export function gui_structure(scxml_content: string, scxml_name: string): string
 
 /**
  * The documents the Interpreter runs for `scxml_content`, or the refusal of
- * them, as the JSON of [`lowering_answer`]. `siblings_json` is an object of
- * the documents beside it, by name. See [`lowered_for_interpreter`].
+ * them, as the JSON of `lowering_answer`. `siblings_json` is an object of
+ * the documents beside it, by name. See `lowered_for_interpreter`.
  */
 export function lower_for_interpreter(scxml_content: string, scxml_name: string, siblings_json: string): string;
 

@@ -86,7 +86,7 @@ class WasmCodegen {
         try {
             const jsonResult = this.module.compile_scxml_lang(scxmlContent, name, language);
             const files = JSON.parse(jsonResult);
-            // files is [[filename, code], ...] — C++ returns 2 files (.h + .inl), others return 1
+            // files is [[filename, code], ...] — C++ returns 2 files (.h + its saved unit _sm_saved.h), others return 1
             return {
                 files,
                 primaryCode: files.map(([, code]) => code).join('\n'),
