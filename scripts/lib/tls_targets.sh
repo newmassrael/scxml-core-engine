@@ -31,6 +31,18 @@
 # backends/kotlin/android-app/build.gradle.kts).
 SCE_TLS_ANDROID_API=24
 
+# The release of iOS and of macOS the Apple builds state they run on: the lowest
+# the Swift packages of this repository support (`platforms` of
+# backends/swift/*/Package.swift). Each is named to both compilers of the build,
+# rustc and the C compiler the `cc` crate runs, which take it from
+# IPHONEOS_DEPLOYMENT_TARGET and MACOSX_DEPLOYMENT_TARGET. Without it they
+# disagree: rustc builds and links for its own floor (iOS 10.0, macOS 11.0) and
+# `cc` compiles AWS-LC for the floor of the Xcode SDK it finds. The objects then
+# call what that SDK's release first has (`___chkstk_darwin`, from iOS 13), and
+# a link for iOS 10.0 does not find it.
+SCE_TLS_IOS_RELEASE=18.0
+SCE_TLS_MACOS_RELEASE=15.0
+
 # Every target the gates build, and which of the two gates builds it.
 SCE_TLS_HOSTED_TARGETS="aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc"
 SCE_TLS_IMAGE_TARGETS="x86_64-unknown-linux-musl"
@@ -68,6 +80,10 @@ sce_tls_targets_prepare() {
             command -v xcrun >/dev/null 2>&1 || sce_gate_cannot_run "no xcrun on PATH: Xcode is not installed"
             xcode="$(xcodebuild -version 2>/dev/null)" || xcode="(xcodebuild -version failed)"
             printf '  [%s] Xcode: %s\n' "$SCE_GATE_SLUG" "${xcode%%$'\n'*}"
+            case "$target" in
+                *-apple-ios) export IPHONEOS_DEPLOYMENT_TARGET="$SCE_TLS_IOS_RELEASE" ;;
+                *) export MACOSX_DEPLOYMENT_TARGET="$SCE_TLS_MACOS_RELEASE" ;;
+            esac
             ;;
         x86_64-pc-windows-msvc)
             case "$host" in
