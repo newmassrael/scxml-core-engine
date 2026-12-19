@@ -128,7 +128,9 @@ fn run_on(args: &[&str], path: &Path) -> (bool, String) {
 /// field of the schema's first revision, which every delivery carries
 /// (docs/adr/0086, section 10.1), each the received event's own (a variable
 /// cannot hold a list of records that hold lists, so `static_composed_send`
-/// passes them on the same way).
+/// passes them on the same way). It then rests in `sent`, which takes no
+/// event, so what it sends itself ends the macrostep: an internal event that
+/// raises itself again is refused as state with no bound (docs/adr/0169, D2).
 fn sender(data: &str, params: &str) -> String {
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -141,7 +143,7 @@ fn sender(data: &str, params: &str) -> String {
     {data}
   </datamodel>
   <state id="idle">
-    <transition event="batch.sent" target="idle">
+    <transition event="batch.sent" target="sent">
       <send event="batch.sent" target="#_internal">
         <param name="items" expr="_event.data.items"/>
         <param name="grid" expr="_event.data.grid"/>
@@ -152,6 +154,7 @@ fn sender(data: &str, params: &str) -> String {
       </send>
     </transition>
   </state>
+  <state id="sent"/>
 </scxml>
 "##
     )
@@ -279,7 +282,7 @@ fn each_value_is_written_by_walking_its_type() {
             &format!("{s}::Array(ev.levels.iter().map(|h| {s}::String(h.sce_name().to_string())).collect())"),
             &format!("{s}::Array(ev.maybe.iter().map(|h| h.as_ref().map_or({s}::Null, |h| {s}::Int(i64::from(*h)))).collect())"),
             &format!("ev.spare.as_ref().map_or({s}::Null, |h| {s}::Array(h.iter().map(|h| {s}::Int(i64::from(*h))).collect()))"),
-            &format!(".late.iter().map(|h| {s}::Int(i64::from(*h))).collect())"),
+            &format!("self.v_late.iter().map(|h| {s}::Int(i64::from(*h))).collect())"),
         ],
     );
 }
@@ -310,7 +313,8 @@ fn counted_sender(data: &str, expr: &str) -> String {
 }
 
 /// A statechart that holds the variables `data` and, on the event `on`, sends
-/// `counted.sent` with `kept` given by `kept` and `hops` by `hops`.
+/// `counted.sent` with `kept` given by `kept` and `hops` by `hops`, and rests in
+/// `sent`, which takes no event, as [`sender`] does.
 fn counted_send(data: &str, on: &str, kept: &str, hops: &str) -> String {
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -321,13 +325,14 @@ fn counted_send(data: &str, on: &str, kept: &str, hops: &str) -> String {
     {data}
   </datamodel>
   <state id="idle">
-    <transition event="{on}" target="idle">
+    <transition event="{on}" target="sent">
       <send event="counted.sent" target="#_internal">
         <param name="kept" expr="{kept}"/>
         <param name="hops" expr="{hops}"/>
       </send>
     </transition>
   </state>
+  <state id="sent"/>
 </scxml>
 "##
     )
