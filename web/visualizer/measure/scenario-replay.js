@@ -86,6 +86,34 @@ const NEEDS = [
     [/<sce:action\b/, 'a host action: the runner is given no host'],
 ];
 
+/**
+ * The largest magnitude of an integer the Interpreter's data model holds exactly, a
+ * Number's 2^53 - 1 (docs/SCE_ACCEPTED_SUBSET.md). A scenario states its integers within
+ * it, the range every lane holds; a step that expects one past it holds the generated
+ * backends to a 64-bit value this engine fails `unrepresentable` for, which is its own
+ * answer and is pinned by the native Interpreter's own case
+ * (`ACodeBitsWordPastTheDataModelFailsTheAssignmentItLeavesTheCallFor`), not here.
+ */
+const LARGEST_HELD_INTEGER = 9007199254740991n;
+
+/**
+ * Whether `value` states an integer past +-(2^53 - 1) anywhere in it: a JSON integer, or
+ * the text of the digits a scenario writes a 64-bit integer as.
+ */
+function statesAnIntegerPastTheDataModel(value) {
+    if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value);
+    if (typeof value === 'string') {
+        if (!/^-?[0-9]+$/.test(value)) return false;
+        const n = BigInt(value);
+        return n > LARGEST_HELD_INTEGER || n < -LARGEST_HELD_INTEGER;
+    }
+    if (Array.isArray(value)) return value.some(statesAnIntegerPastTheDataModel);
+    if (value !== null && typeof value === 'object') {
+        return Object.values(value).some(statesAnIntegerPastTheDataModel);
+    }
+    return false;
+}
+
 /** Why a scenario cannot be replayed here, or null when it can. */
 function whyNot(scenario, document) {
     for (const [pattern, why] of NEEDS) {
@@ -97,6 +125,9 @@ function whyNot(scenario, document) {
         }
         for (const key of Object.keys(step.expect || {})) {
             if (!JUDGED.has(key)) return `an expectation of \`${key}\`, which this runner cannot observe`;
+        }
+        if (statesAnIntegerPastTheDataModel(step.expect || {})) {
+            return 'a step that expects an integer past +-(2^53 - 1), which the data model does not hold';
         }
     }
     return null;

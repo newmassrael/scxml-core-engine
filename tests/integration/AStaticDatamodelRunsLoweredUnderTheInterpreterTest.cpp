@@ -209,6 +209,50 @@ bool holds(const nlohmann::json &got, const nlohmann::json &want) {
     return got == want;
 }
 
+/// The largest magnitude of an integer the Interpreter's data model holds exactly, a
+/// Number's 2^53 - 1 (docs/SCE_ACCEPTED_SUBSET.md): a 64-bit value past it leaves an
+/// expression for a variable, an event or a log through the library's `out`, which
+/// fails `unrepresentable`, so the statement is skipped and error.execution is raised.
+constexpr std::uint64_t kLargestHeldInteger = 9007199254740991ULL;
+
+/// Whether @p value states an integer past +-(2^53 - 1) anywhere in it: a JSON integer,
+/// or the text of the digits a scenario writes a 64-bit integer as (`holds`).
+bool statesAnIntegerPastTheDataModel(const nlohmann::json &value) {
+    if (value.is_number_unsigned()) {
+        return value.get<std::uint64_t>() > kLargestHeldInteger;
+    }
+    if (value.is_number_integer()) {
+        const auto held = static_cast<std::int64_t>(kLargestHeldInteger);
+        const std::int64_t n = value.get<std::int64_t>();
+        return n > held || n < -held;
+    }
+    if (value.is_string()) {
+        const std::string &text = value.get_ref<const std::string &>();
+        const std::string digits = !text.empty() && text.front() == '-' ? text.substr(1) : text;
+        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) {
+            return false;
+        }
+        const std::string largest = std::to_string(kLargestHeldInteger);
+        return digits.size() > largest.size() || (digits.size() == largest.size() && digits > largest);
+    }
+    if (value.is_array() || value.is_object()) {
+        return std::any_of(value.begin(), value.end(), statesAnIntegerPastTheDataModel);
+    }
+    return false;
+}
+
+/// Whether a step of @p scenario expects an integer past what the data model holds.
+bool expectsAnIntegerPastTheDataModel(const nlohmann::json &scenario) {
+    const auto &steps = scenario.at("steps");
+    return std::any_of(steps.begin(), steps.end(), [](const nlohmann::json &step) {
+        return step.contains("expect") && statesAnIntegerPastTheDataModel(step.at("expect"));
+    });
+}
+
+/// The scenarios a step of which expects an integer past +-(2^53 - 1), each replayed by a
+/// case of its own with that step carried on as this engine's answer.
+const std::set<std::string> kPinnedPastTheDataModel = {"static_code_bits"};
+
 /// What a machine sent its Mesh peers (`<send target="#name">`), kept in the
 /// order it was sent. Written where the send is delivered and read by the test,
 /// under one lock.
@@ -836,6 +880,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     std::vector<std::string> replayed;
     std::vector<std::string> notYetLowered;
     std::vector<std::string> restoring;
+    std::set<std::string> pastTheDataModel;
     for (const auto &entry : std::filesystem::directory_iterator(kFixtures / "scenarios")) {
         if (entry.path().extension() != ".json") {
             continue;
@@ -886,6 +931,19 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
             EXPECT_TRUE(code == "generate/unsupported-feature" || code == "codegen/text-codec-not-served")
                 << set.refusal.dump();
             notYetLowered.push_back(name);
+            std::filesystem::remove_all(dir, ec);
+            continue;
+        }
+        // A scenario is the table every lane is held to, so the integers it states lie
+        // within what every lane holds, +-(2^53 - 1) (static_wire_wide, static_lift), and
+        // an answer past that is the engine's own and pinned by its own test, never the
+        // shared table's (`ALiftOfAnIntegerTheDataModelCannotHoldIsRefusedNotThrown`). One
+        // whose step expects an integer past it holds the generated backends to a 64-bit
+        // value this engine's data model does not hold: it is skipped and counted, never
+        // passed, and named in `kPinnedPastTheDataModel`, whose case replays it with that
+        // step carried on as this engine's documented answer.
+        if (expectsAnIntegerPastTheDataModel(scenario)) {
+            pastTheDataModel.insert(name);
             std::filesystem::remove_all(dir, ec);
             continue;
         }
@@ -1035,13 +1093,17 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_returned"), replayed.end())
         << "static_map_returned was not replayed: a map an algorithm returns has no lowering for the Interpreter";
     // ... and a record's field that takes a list whole, from a call of an algorithm and from a
-    // list variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3); and
-    // a list of texts lent to an algorithm with a map, what it returns and the map each taken
-    // whole into a record's field (D6).
-    for (const char *whole : {"static_whole_field", "static_code_bits"}) {
-        EXPECT_NE(std::find(replayed.begin(), replayed.end(), whole), replayed.end())
-            << whole << " was not replayed: a record's field taken whole has no lowering for the Interpreter";
-    }
+    // list variable, and keeps what it held where the call fails (docs/adr/0223, D1 to D3).
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_whole_field"), replayed.end())
+        << "static_whole_field was not replayed: a record's field taken whole has no lowering for the Interpreter";
+    // A scenario that expects an integer past what the data model holds is one whose case
+    // pins this engine's answer, and each such case still stands for its scenario: a list of
+    // texts lent to an algorithm with a map, what it returns and the map each taken whole into
+    // a record's field (docs/adr/0223, D6), is replayed by
+    // `ACodeBitsWordPastTheDataModelFailsTheAssignmentItLeavesTheCallFor`.
+    EXPECT_EQ(pastTheDataModel, kPinnedPastTheDataModel)
+        << "the scenarios that expect an integer past +-(2^53 - 1) are not the ones a case of their own "
+           "replays with this engine's answer";
     // ... and a regular expression supplied at run time (docs/adr/0149, D3), checked where an
     // event's field is read and where `regexp(t)` makes one of a text.
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_regexp"), replayed.end())
@@ -1120,6 +1182,52 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AUnionIsReadBuiltWrit
     std::filesystem::remove_all(dir, ec);
     const LoweredSet set = lowerSet(kFixtures / "static_union.scxml", dir);
     ASSERT_TRUE(set.ok) << "static_union is not lowered: " << set.refusal.dump();
+    replay(set.documents.at(0), carried);
+    std::filesystem::remove_all(dir, ec);
+}
+
+// The scenario of a list of texts lent to an algorithm with a map, the words it returns
+// taken whole into a record's field (docs/adr/0223, D1, D2 and D6), on the Interpreter. Its
+// last step sets bit 63 of the first word, a uint64 the generated backends hold and this
+// engine's data model does not: the words leave the call for `entry` through the library's
+// `out`, which fails `unrepresentable` for one past 2^53 - 1, so the assignment is skipped,
+// the rest of its block is not run, and error.execution is raised
+// (docs/SCE_ACCEPTED_SUBSET.md). The scan above skips the scenario; every other step is this
+// engine's as written, and that one is carried on here as this engine's answer: `entry` takes
+// the release's id, keeps the words the step before it left, and `errors` counts the one
+// error. What that step holds the generated backends to is theirs.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest,
+       ACodeBitsWordPastTheDataModelFailsTheAssignmentItLeavesTheCallFor) {
+    const auto text = nlohmann::json::parse(slurp(kFixtures / "scenarios" / "static_code_bits.json"), nullptr, false);
+    ASSERT_FALSE(text.is_discarded()) << "a scenario is JSON";
+    nlohmann::json carried = ::SCE::Tests::Scenario::asReplayed(text);
+    auto &steps = carried.at("steps");
+    ASSERT_GE(steps.size(), 2u) << "the scenario has a step past the data model and one before it";
+    // The last step is the one past the data model, and the only one.
+    for (std::size_t n = 0; n + 1 < steps.size(); ++n) {
+        EXPECT_FALSE(statesAnIntegerPastTheDataModel(steps[n].at("expect")))
+            << "step " << n << " expects an integer past +-(2^53 - 1) as well";
+    }
+    auto &last = steps.back().at("expect").at("variables");
+    ASSERT_TRUE(statesAnIntegerPastTheDataModel(last.at("entry")))
+        << "the last step no longer expects a word past +-(2^53 - 1): " << last.dump();
+    // The record the last step before it that states one expects.
+    nlohmann::json before;
+    for (std::size_t n = 0; n + 1 < steps.size(); ++n) {
+        const auto &expect = steps[n].at("expect");
+        if (expect.contains("variables") && expect.at("variables").contains("entry")) {
+            before = expect.at("variables").at("entry");
+        }
+    }
+    ASSERT_TRUE(before.is_object()) << "no step before the last states `entry`";
+    last["entry"]["required"] = before.at("required");
+    last["errors"] = last.at("errors").get<int>() + 1;
+
+    const auto dir = std::filesystem::temp_directory_path() / ("sce-code-bits-" + std::to_string(::getpid()));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    const LoweredSet set = lowerSet(kFixtures / "static_code_bits.scxml", dir);
+    ASSERT_TRUE(set.ok) << "static_code_bits is not lowered: " << set.refusal.dump();
     replay(set.documents.at(0), carried);
     std::filesystem::remove_all(dir, ec);
 }
