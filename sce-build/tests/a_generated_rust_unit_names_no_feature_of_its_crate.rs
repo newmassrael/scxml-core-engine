@@ -16,10 +16,12 @@
 //! The rule is over every Rust kind: each document of `tests/forge/resources`
 //! is printed as it is, and a codec's view besides, and a bounded collection
 //! with its element and a statechart are printed through the set compiler.
-//! No `cfg` predicate of any printed file names a feature. A feature a document
-//! declares itself (docs/adr/0072, docs/adr/0057) is the document's, spelled by
-//! its author for the crate they build, and no document here declares one.
+//! No `cfg` predicate of any printed file names a feature but one its document
+//! declares itself: a feature a document declares (docs/adr/0072, docs/adr/0057,
+//! docs/adr/0199) is the document's, spelled by its author for the crate they
+//! build, and the generator prints it because the document names it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use sce_build::generator::Language;
@@ -39,6 +41,60 @@ fn declared_kind(text: &str) -> Option<String> {
     let at = text.find("sce:kind=\"")? + "sce:kind=\"".len();
     let len = text[at..].find('"')?;
     Some(text[at..at + len].to_string())
+}
+
+/// The features a document declares itself: the value of every `feature`
+/// attribute in `text` (an arm's, docs/adr/0072; a known identity's,
+/// docs/adr/0199).
+fn declared_features(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("feature=\"") {
+        let start = from + at;
+        let open = start + "feature=\"".len();
+        from = open;
+        // An attribute of another name that only ends in `feature` is not it.
+        if !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+        {
+            continue;
+        }
+        if let Some(len) = text[open..].find('"') {
+            found.insert(text[open..open + len].to_string());
+        }
+    }
+    found
+}
+
+/// The feature each `feature = "..."` of `predicate` names.
+fn features_named(predicate: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = predicate[from..].find("feature") {
+        let start = from + at;
+        from = start + "feature".len();
+        let rest = predicate[from..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        if let Some(len) = rest.find('"') {
+            found.push(rest[..len].to_string());
+        }
+    }
+    found
+}
+
+/// A file printed for the rule: its name, its text, and the features the
+/// document it was printed from declares itself.
+struct Printed {
+    name: String,
+    text: String,
+    declared: BTreeSet<String>,
 }
 
 /// The predicate of every `cfg(..)`, `cfg_attr(..)` and `cfg!(..)` in
@@ -78,11 +134,12 @@ fn cfg_predicates(source: &str) -> Vec<String> {
     found
 }
 
-/// The Rust files of every document of `tests/forge/resources`, each as
-/// (file name, text), and the kinds that printed one. A document the forge
-/// route does not print alone (a statechart, a kind with no Rust unit, one
-/// whose imports reach outside the directory) prints nothing here.
-fn printed_resources() -> (Vec<(String, String)>, Vec<String>) {
+/// The Rust files of every document of `tests/forge/resources`, each with
+/// the features its document declares, and the kinds that printed one. A
+/// document the forge route does not print alone (a statechart, a kind with no
+/// Rust unit, one whose imports reach outside the directory) prints nothing
+/// here.
+fn printed_resources() -> (Vec<Printed>, Vec<String>) {
     let resources = repo_root().join("tests/forge/resources");
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&resources)
         .expect("read tests/forge/resources")
@@ -97,6 +154,7 @@ fn printed_resources() -> (Vec<(String, String)>, Vec<String>) {
         let Some(kind) = declared_kind(&text) else {
             continue;
         };
+        let declared = declared_features(&text);
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -122,10 +180,15 @@ fn printed_resources() -> (Vec<(String, String)>, Vec<String>) {
             ) else {
                 continue;
             };
-            let rust: Vec<(String, String)> = output
+            let rust: Vec<Printed> = output
                 .files
                 .into_iter()
                 .filter(|(name, _)| name.ends_with(".rs"))
+                .map(|(name, text)| Printed {
+                    name,
+                    text,
+                    declared: declared.clone(),
+                })
                 .collect();
             if !rust.is_empty() && !kinds.contains(&kind) {
                 kinds.push(kind.clone());
@@ -258,21 +321,39 @@ fn no_printed_rust_unit_names_a_feature_of_the_crate_that_includes_it() {
         set.iter().any(|(name, _)| name.ends_with("_sm.rs")),
         "the statechart printed no machine"
     );
-    files.extend(set);
+    files.extend(set.into_iter().map(|(name, text)| Printed {
+        name,
+        text,
+        declared: BTreeSet::new(),
+    }));
     // A codec declares what exists only with an allocator through the
     // runtime, which is what this rule asks of it.
     assert!(
         files
             .iter()
-            .any(|(_, text)| text.contains("sce_forge_runtime::with_alloc! {")),
+            .any(|printed| printed.text.contains("sce_forge_runtime::with_alloc! {")),
         "no codec declared its heap-backed facade through the runtime's `with_alloc!`"
     );
 
+    // A document of the directory declares a feature of its own, so the rule
+    // reads a feature its document names as the author's, not as a violation.
+    assert!(
+        files.iter().any(|printed| cfg_predicates(&printed.text)
+            .iter()
+            .flat_map(|predicate| features_named(predicate))
+            .any(|feature| printed.declared.contains(&feature))),
+        "no document of tests/forge/resources printed a feature it declares itself"
+    );
+
     let mut violations = Vec::new();
-    for (name, text) in &files {
-        for predicate in cfg_predicates(text) {
-            if predicate.contains("feature") {
-                violations.push(format!("  {name}: cfg({predicate})"));
+    for printed in &files {
+        for predicate in cfg_predicates(&printed.text) {
+            if !predicate.contains("feature") {
+                continue;
+            }
+            let named = features_named(&predicate);
+            if named.is_empty() || named.iter().any(|f| !printed.declared.contains(f)) {
+                violations.push(format!("  {}: cfg({predicate})", printed.name));
             }
         }
     }
@@ -284,6 +365,26 @@ fn no_printed_rust_unit_names_a_feature_of_the_crate_that_includes_it() {
          built (docs/adr/0053, amendment of 2026-12-07):\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn a_document_declares_the_features_its_attributes_name() {
+    let text = "<sce:known id=\"0x02\" feature=\"gated-known\" keep=\"shm\"/>\n\
+                <sce:arm tag=\"1\"\n     feature=\"extra\"/>\n\
+                <sce:x sce:features=\"not-this\" my-feature=\"nor-this\"/>\n";
+    assert_eq!(
+        declared_features(text),
+        BTreeSet::from(["extra".to_string(), "gated-known".to_string()])
+    );
+}
+
+#[test]
+fn a_predicate_names_each_feature_it_tests() {
+    assert_eq!(
+        features_named("all(not(feature = \"a\"), feature=\"b\", test)"),
+        vec!["a".to_string(), "b".to_string()]
+    );
+    assert!(features_named("target_has_atomic = \"64\"").is_empty());
 }
 
 #[test]
