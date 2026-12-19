@@ -61940,6 +61940,12 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// run time (docs/adr/0149, D3, [`crate::forge::types::TypeCtx::regexps`]),
     /// beside the text or the optional value it is read as.
     pub(crate) regexps: Vec<(String, crate::forge::regexp_value::RegexpName)>,
+    /// Every text local, `<sce:var type="string[B]">` but a text buffer, by
+    /// name, with the bound its type states: it holds at most that many bytes,
+    /// what a value read from it is bounded by and a call it is lent to is held
+    /// to, as a parameter that states its bound is
+    /// ([`crate::forge::types::TypeCtx::stated_lengths`], docs/adr/0192, D3).
+    text_locals: Vec<(String, crate::forge::value_type::Bound)>,
     /// `"<name>.<field>"` for a collection element's fields.
     members: Vec<(String, SceType)>,
     /// Each field of a collection element the backend prints from its plan,
@@ -62259,6 +62265,7 @@ impl<'a> AlgorithmTypes<'a> {
         let mut record_list_buffers: Vec<(String, AlgorithmValueType)> = Vec::new();
         let mut bytes_buffers: Vec<String> = Vec::new();
         let mut text_buffers: Vec<String> = Vec::new();
+        let mut text_locals: Vec<(String, crate::forge::value_type::Bound)> = Vec::new();
         let declared_text_buffers = m.text_buffers();
         let bindings = m.body_bindings();
         let regexp = |name: &str, ty: &AlgorithmValueType, max| {
@@ -62340,7 +62347,18 @@ impl<'a> AlgorithmTypes<'a> {
                             text_buffers.push(name.to_string());
                             continue;
                         }
-                        Some(t) => t.clone(),
+                        Some(t) => {
+                            // A text local holds at most the bound its type
+                            // states. A bound of bound parameters has no
+                            // number before its instance, whose body is the
+                            // one judged.
+                            if let AlgorithmValueType::Text { max: Some(bound) } = sce_type {
+                                if bound.expr.is_none() {
+                                    text_locals.push((name.to_string(), bound.clone()));
+                                }
+                            }
+                            t.clone()
+                        }
                         None => {
                             if let Some(elem) = held_elem(sce_type) {
                                 let held = crate::forge::types::HeldList {
@@ -62779,6 +62797,7 @@ impl<'a> AlgorithmTypes<'a> {
             borrowed_records,
             codec_calls: crate::forge::codec_call::signatures(imports),
             regexps,
+            text_locals,
             members,
             member_accessors,
             record_members,
@@ -63219,6 +63238,11 @@ impl<'a> AlgorithmTypes<'a> {
                     .stated_lengths
                     .insert(param.name.as_str(), bound.clone());
             }
+        }
+        // A text local holds at most the bound its type states, as a
+        // parameter holds the bound it states.
+        for (name, bound) in &self.text_locals {
+            type_ctx.stated_lengths.insert(name.as_str(), bound.clone());
         }
         for (name, regexp) in &self.regexps {
             type_ctx.regexps.insert(name.as_str(), regexp.clone());

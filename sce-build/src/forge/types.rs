@@ -1896,7 +1896,8 @@ pub struct TypeCtx<'a> {
     /// name with no bound here has a size nothing declares.
     pub string_capacities: HashMap<&'a str, usize>,
     /// The most each parameter of an algorithm holds where it states a bound
-    /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4): the bytes of a
+    /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4), and each text
+    /// local the bound its type states: the bytes of a
     /// text or a byte string, what the bound of a value read from it is
     /// ([`crate::forge::text_bound`]), and the elements or entries of a list,
     /// a map or a set, what an argument it is lent as is held to. The bound is

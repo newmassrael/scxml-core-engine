@@ -225,6 +225,80 @@ fn a_text_lent_under_a_named_bound_is_refused_naming_its_limit() {
     }
 }
 
+/// An algorithm `probe_holder` that imports `probe_label` as `Label`,
+/// declares the text local `tag` of `ty` and hands it to `Label` in `body`.
+fn holder(ty: &str, body: &str) -> String {
+    algorithm(
+        "probe_holder",
+        r#"  <sce:import kind="algorithm" src="probe_label.scxml" as="Label"/>"#,
+        r#"    <sce:return type="bool"/>"#,
+        &format!(
+            r#"    <sce:var name="tag" type="{ty}" init="'ok'"/>
+{body}"#
+        ),
+    )
+}
+
+/// The call of `Label` with the local `tag`, in an expression and as a
+/// `<sce:call>` statement.
+const LOCAL_CALLS: [&str; 2] = [
+    r#"    <sce:return expr="Label(tag)"/>"#,
+    r#"    <sce:call target="Label" args="tag"/>
+    <sce:return expr="true"/>"#,
+];
+
+/// The holder of a local `tag` of `tag_ty` that lends it to `probe_label`
+/// at `label_ty` in `body`, written into a directory of its own, and its
+/// path.
+fn hold(label_ty: &str, tag_ty: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempdir().expect("tempdir");
+    write_all(
+        dir.path(),
+        &[
+            ("probe_label.scxml", label(label_ty)),
+            ("probe_holder.scxml", holder(tag_ty, body)),
+        ],
+    );
+    let path = dir.path().join("probe_holder.scxml");
+    (dir, path)
+}
+
+/// A text local holds at most the bound its type states, so it is lent to a
+/// parameter that takes as much, in both forms of the call, and refused where
+/// the parameter takes less, naming both bounds and the limit a name carries,
+/// as a parameter that states its bound is. Red where
+/// `AlgorithmTypes::type_ctx` (`sce-build/src/forge/generator.rs`) puts no
+/// text local in `TypeCtx::stated_lengths`: every such call was refused as a
+/// string of no bound the build knows.
+#[test]
+fn a_text_local_is_lent_within_the_bound_its_type_states() {
+    for body in LOCAL_CALLS {
+        let (_dir, path) = hold("string[8]", "string[8]", body);
+        generated(&path, Language::Rust)
+            .unwrap_or_else(|e| panic!("a local of at most 8 bytes is lent: {e}\n{body}"));
+        let (_dir, path) = hold("string[8]", "string[16]", body);
+        let (code, why) = refused_on(&path, Language::Rust);
+        assert!(
+            matches!(code, DiagnosticCode::ExpressionTypeMismatch),
+            "{code:?}: {why}\n{body}"
+        );
+        assert!(why.contains("`tag`, a string[16],"), "{why}");
+        assert!(
+            why.contains("string[8], the most the parameter of `Label` takes"),
+            "{why}"
+        );
+        let (_dir, path) = hold("string[8]", "string[title=16]", body);
+        let (_, why) = refused_on(&path, Language::Rust);
+        assert!(
+            why.contains(
+                "`tag`, a string[title=16] as this build bounds `title` (`--limit title=N` \
+                 gives it another number),"
+            ),
+            "{why}"
+        );
+    }
+}
+
 /// A parameter that states no bound is refused at its type, on every backend
 /// alike, before any call of it is judged: the bound is the precondition of
 /// every call (docs/adr/0169, D2.4). Turns red if `parse_algorithm_signature`
