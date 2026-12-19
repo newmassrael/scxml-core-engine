@@ -8757,26 +8757,47 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"image-apt: a Containerfile with {label} was taken")
 
     # the-watch-ends-a-fetch-that-stops-and-never-an-install. `sce_apt`
-    # (`APT_CACHE_HELPER`) runs every fetch apt-get makes under `timeout` and
-    # runs it again, and installs what was fetched with no fetch and no watch,
-    # so a fetch that stops (LP#2003851) costs a try, and dpkg is never ended
-    # half way. Run here over the helper as an image holds it, with an
-    # apt-get that answers as each scenario says and says what ran it.
+    # (`APT_CACHE_HELPER`) runs every fetch apt-get makes under `timeout`,
+    # bounded as what it fetches is, and runs it again when it fails or is
+    # ended, and installs what was fetched with no fetch and no watch, so a
+    # fetch that stops (LP#2003851) costs a try, and dpkg is never ended half
+    # way. Run here over the helper as an image holds it, with an apt-get that
+    # answers as each scenario says and says what ran it and with what bound.
+    # No answer races a clock: the watch keeps the bounds the helper declares,
+    # which an answer given at once never comes near, and a fetch the watch
+    # ended answers what `timeout` gives for one (124); ending a run past its
+    # bound is timeout(1)'s, not the helper's. Measured 2026-12-19: with a
+    # bound of 2 s, short enough to end a stub that stops, a stub held 2.5 s,
+    # as a stalled runner holds a process, failed all four fetch scenarios.
     cases += 1
     gi_helper_path = next((repo_root / c).parent / APT_CACHE_HELPER
                           for c in sorted(gi_helpers))
+    gi_helper_text = gi_helper_path.read_text(encoding="utf-8")
+    gi_bound = {}
+    for gi_name in ("SCE_APT_UPDATE_SECONDS", "SCE_APT_DOWNLOAD_SECONDS"):
+        gi_declared = re.search(rf'^{gi_name}="\$\{{{gi_name}:-([0-9]+)\}}"$',
+                                gi_helper_text, re.M)
+        if gi_declared is None:
+            failures.append(f"image-watch: {APT_CACHE_HELPER} declares no default "
+                            f"{gi_name}, the bound the watch gives a fetch")
+        gi_bound[gi_name] = (f"--kill-after=60 {gi_declared.group(1)}"
+                             if gi_declared else "no bound declared")
     with tempfile.TemporaryDirectory() as scratch:
         gi_scratch = Path(scratch)
         gi_stub = gi_scratch / "apt-get"
         gi_stub.write_text(
             "#!/bin/bash\n"
             "comm=\"$(cat \"/proc/$PPID/comm\" 2>/dev/null || echo unknown)\"\n"
-            "printf '%s|%s\\n' \"$comm\" \"$*\" >>\"$STUB_LOG\"\n"
+            "bound=''\n"
+            "if [[ \"$comm\" == timeout ]]; then\n"
+            "    bound=\"$(tr '\\0' ' ' <\"/proc/$PPID/cmdline\" | cut -d ' ' -f 2-3)\"\n"
+            "fi\n"
+            "printf '%s|%s|%s\\n' \"$comm\" \"$bound\" \"$*\" >>\"$STUB_LOG\"\n"
             "n=$(( $(cat \"$STUB_COUNT\" 2>/dev/null || echo 0) + 1 ))\n"
             "echo \"$n\" >\"$STUB_COUNT\"\n"
             "case \"$STUB_MODE\" in\n"
             "    fail-twice) (( n > 2 )) || exit 100 ;;\n"
-            "    stop-once) (( n > 1 )) || exec sleep 30 ;;\n"
+            "    ended-once) (( n > 1 )) || exit 124 ;;\n"
             "    fail) exit 100 ;;\n"
             "esac\n"
             "exit 0\n", encoding="utf-8")
@@ -8786,31 +8807,38 @@ def self_test(repo_root: Path) -> int:
             log, count = gi_scratch / "log", gi_scratch / "count"
             for stale in (log, count):
                 stale.unlink(missing_ok=True)
-            env = {**os.environ, "PATH": f"{gi_scratch}:{os.environ.get('PATH', '')}",
-                   "STUB_LOG": str(log), "STUB_COUNT": str(count), "STUB_MODE": mode,
-                   "SCE_APT_TRIES": "3", "SCE_APT_BACKOFF_SECONDS": "0",
-                   "SCE_APT_UPDATE_SECONDS": "2", "SCE_APT_DOWNLOAD_SECONDS": "2"}
-            done = subprocess.run(
-                ["bash", "-c", f'set -euo pipefail; source "$1"; {command}', "bash",
-                 str(gi_helper_path)], env=env, capture_output=True, text=True,
-                timeout=120, check=False)
-            calls = ([line.split("|", 1) for line in log.read_text().splitlines()]
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("SCE_APT_")}
+            env.update(PATH=f"{gi_scratch}:{os.environ.get('PATH', '')}",
+                       STUB_LOG=str(log), STUB_COUNT=str(count), STUB_MODE=mode,
+                       SCE_APT_TRIES="3", SCE_APT_BACKOFF_SECONDS="0")
+            try:
+                status = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; source "$1"; {command}', "bash",
+                     str(gi_helper_path)], env=env, capture_output=True, text=True,
+                    timeout=120, check=False).returncode
+            except subprocess.TimeoutExpired:
+                status = "still running after 120 s"
+            calls = ([line.split("|", 2) for line in log.read_text().splitlines()]
                      if log.exists() else [])
-            return done.returncode, calls
+            return status, calls
 
         gi_get = "--download-only"
         gi_put = "--no-download"
+        gi_update_bound = gi_bound["SCE_APT_UPDATE_SECONDS"]
+        gi_download_bound = gi_bound["SCE_APT_DOWNLOAD_SECONDS"]
         for label, mode, command, status, calls in (
                 ("an update that fails twice", "fail-twice", "sce_apt -o A=b update", 0,
-                 [["timeout", "-o A=b update"]] * 3),
+                 [["timeout", gi_update_bound, "-o A=b update"]] * 3),
                 ("an install", "ok", "sce_apt -o A=b install -y git", 0,
-                 [["timeout", f"-o A=b install -y git {gi_get}"],
-                  ["bash", f"-o A=b install -y git {gi_put}"]]),
-                ("an install whose fetch stops once", "stop-once", "sce_apt install -y git", 0,
-                 [["timeout", f"install -y git {gi_get}"]] * 2
-                 + [["bash", f"install -y git {gi_put}"]]),
+                 [["timeout", gi_download_bound, f"-o A=b install -y git {gi_get}"],
+                  ["bash", "", f"-o A=b install -y git {gi_put}"]]),
+                ("an install whose fetch the watch ends once", "ended-once",
+                 "sce_apt install -y git", 0,
+                 [["timeout", gi_download_bound, f"install -y git {gi_get}"]] * 2
+                 + [["bash", "", f"install -y git {gi_put}"]]),
                 ("an install whose fetch always fails", "fail", "sce_apt install -y git",
-                 100, [["timeout", f"install -y git {gi_get}"]] * 3),
+                 100, [["timeout", gi_download_bound, f"install -y git {gi_get}"]] * 3),
                 ("a command the watch does not know", "ok", "sce_apt upgrade", 2, [])):
             got_status, got_calls = gi_watch(mode, command)
             if (got_status, got_calls) != (status, calls):
