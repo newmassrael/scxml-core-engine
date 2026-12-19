@@ -260,13 +260,7 @@ fn nothing_outside_the_locators_reaches_into_a_profile_directory() {
 /// locator keeps it to about a second.
 #[test]
 fn the_cmake_locator_drops_a_cached_path_that_no_longer_exists() {
-    if std::process::Command::new("cmake")
-        .arg("--version")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
-        eprintln!("SKIP: cmake not on PATH");
+    if !cmake_on_path() {
         return;
     }
     let root = repo_root();
@@ -321,6 +315,170 @@ fn the_cmake_locator_drops_a_cached_path_that_no_longer_exists() {
         !second.contains(&format!("RESOLVED={}", stub.display())),
         "the cache kept a generator path that no longer exists; every call \
          through it fails with an empty error:\n{second}"
+    );
+}
+
+/// Whether `cmake` runs here; says so when it does not, and the caller
+/// skips.
+fn cmake_on_path() -> bool {
+    let runs = std::process::Command::new("cmake")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !runs {
+        eprintln!("SKIP: cmake not on PATH");
+    }
+    runs
+}
+
+/// A checkout holding the CMake locator and nothing it could ask: a copy of
+/// the module under `cmake/`, and a probe project under `probe/` whose
+/// subdirectory reports what `SCE_CODEGEN` names there, where a
+/// subdirectory's generation rules read it. With no `sce-build/src` beside
+/// the copy the module asks the binary nothing, so a stub stands in for the
+/// generator. Returns the checkout's root, with its links resolved: that is
+/// how a process started in it sees its working directory.
+fn locator_checkout(scratch: &Path) -> PathBuf {
+    let root = std::fs::canonicalize(scratch)
+        .expect("the scratch directory resolves")
+        .join("checkout");
+    std::fs::create_dir_all(root.join("cmake")).expect("create the module directory");
+    std::fs::create_dir_all(root.join("probe").join("tests")).expect("create the probe");
+    std::fs::copy(
+        repo_root().join("cmake").join("SCEFindCodegen.cmake"),
+        root.join("cmake").join("SCEFindCodegen.cmake"),
+    )
+    .expect("copy the locator");
+    // `project(... NONE)`: no compiler probe, as in the test above.
+    std::fs::write(
+        root.join("probe").join("CMakeLists.txt"),
+        format!(
+            "cmake_minimum_required(VERSION 3.16)\n\
+             project(sce_codegen_path_probe NONE)\n\
+             include(\"{}/cmake/SCEFindCodegen.cmake\")\n\
+             add_subdirectory(tests)\n",
+            root.display()
+        ),
+    )
+    .expect("write the probe");
+    std::fs::write(
+        root.join("probe").join("tests").join("CMakeLists.txt"),
+        "message(STATUS \"RESOLVED=${SCE_CODEGEN}\")\n",
+    )
+    .expect("write the probe's subdirectory");
+    root
+}
+
+/// Configure the probe of `checkout` from `checkout` itself, as a command
+/// printed "from the root of a clean checkout" is run there. Returns CMake's
+/// exit status and its combined output.
+fn configure_from(checkout: &Path, define: Option<&str>) -> (bool, String) {
+    let mut cmd = std::process::Command::new("cmake");
+    cmd.current_dir(checkout)
+        .arg("-S")
+        .arg("probe")
+        .arg("-B")
+        .arg("probe/build");
+    if let Some(define) = define {
+        cmd.arg(define);
+    }
+    let out = cmd.output().expect("cmake runs");
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+/// What the probe's subdirectory read `SCE_CODEGEN` as.
+fn resolved_in_a_subdirectory(output: &str) -> Option<&str> {
+    output.lines().find_map(|line| {
+        line.split_once("RESOLVED=")
+            .map(|(_, path)| path.trim_end())
+    })
+}
+
+/// A relative generator path given with `-D` names the file from the
+/// directory cmake ran in, in every subdirectory.
+///
+/// A gate printed `cmake -S . -B <tree> ... -DSCE_CODEGEN=target/debug/sce-codegen`
+/// to be run from the root of a clean checkout, and the build that followed
+/// stopped on "'tests/target/debug/sce-codegen', needed by
+/// 'tests/w3c/aot_briefs.checked', missing": the untyped cache entry kept the
+/// relative text, and the generation rules of `tests/` resolved it against
+/// their own build directory. The stub sits where the locator's own search
+/// does not look, so only the path as given can name it.
+///
+/// The cache then holds an absolute path, which the stale-path check reads
+/// as it reads one the search wrote: the second configure, after the stub is
+/// gone, drops it.
+#[test]
+fn a_relative_generator_path_names_the_file_from_where_cmake_ran() {
+    if !cmake_on_path() {
+        return;
+    }
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let checkout = locator_checkout(scratch.path());
+    std::fs::create_dir_all(checkout.join("bin")).expect("create the stub's directory");
+    let stub = checkout.join("bin").join("sce-codegen");
+    common::executable::install_executable(&stub, "#!/bin/sh\nexit 0\n").expect("install stub");
+
+    let (ok, first) = configure_from(&checkout, Some("-DSCE_CODEGEN=bin/sce-codegen"));
+    assert!(
+        ok,
+        "the configure refused a generator path that names a file:\n{first}"
+    );
+    let expected = stub.display().to_string();
+    assert_eq!(
+        resolved_in_a_subdirectory(&first),
+        Some(expected.as_str()),
+        "a subdirectory read the generator path otherwise than as the file it \
+         names from where cmake ran; its rules resolve a relative path against \
+         their own build directory:\n{first}"
+    );
+
+    std::fs::remove_file(&stub).expect("remove the stub the cache names");
+    let (_, second) = configure_from(&checkout, None);
+    assert!(
+        second.contains(&format!(
+            "SCE: cached sce-codegen '{expected}' no longer exists"
+        )),
+        "the cache kept a generator path given relative after its file was \
+         gone:\n{second}"
+    );
+}
+
+/// An empty `-DSCE_CODEGEN=` names no generator, and the search runs.
+///
+/// Kept as an entry, empty, it is a result `find_program` takes as found
+/// already: the search would not run, and the configure would stop on "not
+/// found" with a generator in the checkout's debug profile.
+#[test]
+fn an_empty_generator_path_leaves_the_search_to_run() {
+    if !cmake_on_path() {
+        return;
+    }
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let checkout = locator_checkout(scratch.path());
+    let profile = checkout.join("target").join("debug");
+    std::fs::create_dir_all(&profile).expect("create the profile directory");
+    let stub = profile.join("sce-codegen");
+    common::executable::install_executable(&stub, "#!/bin/sh\nexit 0\n").expect("install stub");
+
+    let (ok, output) = configure_from(&checkout, Some("-DSCE_CODEGEN="));
+    assert!(
+        ok,
+        "an empty generator path stopped the configure:\n{output}"
+    );
+    assert_eq!(
+        resolved_in_a_subdirectory(&output),
+        Some(stub.display().to_string().as_str()),
+        "the search did not find the generator in the checkout's debug \
+         profile:\n{output}"
     );
 }
 

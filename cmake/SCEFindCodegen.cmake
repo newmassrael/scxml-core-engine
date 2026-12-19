@@ -4,7 +4,8 @@
 #   include(${REPO_ROOT}/cmake/SCEFindCodegen.cmake)
 #   # SCE_CODEGEN now holds the resolved path
 #
-# Priority: 1) SCE_CODEGEN (already set by a parent CMake / installed package)
+# Priority: 1) SCE_CODEGEN (already set by a parent CMake / installed package,
+#              or given with -D, relative to the directory cmake runs in)
 #           2) In-tree cargo build output (debug, then release)
 #           3) System PATH
 #
@@ -23,6 +24,40 @@
 # them — the conformance jobs then looked for a release binary CI no
 # longer produced. `codegen_binary_resolution.rs` fails if a profile-
 # specific path reappears outside the four ecosystem locators.
+
+# A path given on the command line is a path to a file, and is declared one
+# here, before anything reads it. `-DSCE_CODEGEN=target/debug/sce-codegen`
+# makes an untyped cache entry that keeps the text as written, and a relative
+# path then names another file to each reader: the generation rules list
+# SCE_CODEGEN in DEPENDS, and a subdirectory's rule resolves it against that
+# subdirectory's build directory, so the build of `tests/` needed
+# `tests/target/debug/sce-codegen`, which no rule makes. That is the reproduce
+# command a red ThreadSanitizer gate printed, run from the root of a clean
+# checkout as it said. CMake has its own answer for such an entry: typing an
+# untyped one FILEPATH with `set(CACHE)` converts a relative value to an
+# absolute one against the directory cmake was run from, the directory the
+# person who wrote the path meant it from. A guess at the base here (the
+# source or the build directory) would be right only for some callers.
+#
+# Only an untyped entry is touched: an includer's typed entry is its own to
+# spell, and so is a normal variable it set over the entry, which this
+# configure reads instead (declaring the entry would remove that variable
+# under the OLD behaviour of CMP0126). An empty entry names no file, and is
+# dropped rather than declared: kept, typed or not, its empty value is one
+# `find_program` below reads as a result already found, so the search would
+# not run and the configure would stop on "not found" with the generator in
+# place.
+get_property(_sce_codegen_type CACHE SCE_CODEGEN PROPERTY TYPE)
+get_property(_sce_codegen_given CACHE SCE_CODEGEN PROPERTY VALUE)
+if(_sce_codegen_type STREQUAL "UNINITIALIZED"
+        AND "${SCE_CODEGEN}" STREQUAL "${_sce_codegen_given}")
+    if("${_sce_codegen_given}" STREQUAL "")
+        unset(SCE_CODEGEN CACHE)
+    else()
+        set(SCE_CODEGEN "${_sce_codegen_given}" CACHE FILEPATH
+            "The sce-codegen binary the configure and the generation rules run")
+    endif()
+endif()
 
 # A cached path that no longer exists is worse than no path at all.
 # `find_program` writes SCE_CODEGEN into CMakeCache.txt, CI restores that
