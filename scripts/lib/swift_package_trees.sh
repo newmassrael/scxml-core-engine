@@ -48,7 +48,8 @@ sce_swift_package_trees() {
             grep -qE '^committed *= *false' "$tree" || continue
             roots="$(sed -nE '/^roots *=/,/\]/p' "$tree")"
             grep -qF "\"${dir#"$checkout"/}/" <<<"$roots" || continue
-            name="$(sed -nE 's/^name *= *"([^"]+)".*/\1/p' "$tree" | head -n 1)"
+            name="$(sed -nE 's/^name *= *"([^"]+)".*/\1/p' "$tree")"
+            name="${name%%$'\n'*}"
             [[ -n "$name" && -z "${named[$name]+set}" ]] || continue
             named[$name]=1
             printf '%s\n' "$name"

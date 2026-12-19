@@ -40,7 +40,7 @@ SCE_TLS_IMAGE_TARGETS="x86_64-unknown-linux-musl"
 # target's standard library present. A part that is missing ends the gate as
 # "could not run" and names it.
 sce_tls_targets_prepare() {
-    local target="$1" host ndk prebuilt bin clang
+    local target="$1" host ndk prebuilt bin clang xcode
     host="$(uname -s)"
     case "$target" in
         aarch64-linux-android)
@@ -66,7 +66,8 @@ sce_tls_targets_prepare() {
             [[ "$host" == Darwin ]] ||
                 sce_gate_cannot_run "$target is built with Xcode, on a macOS host; this host is $host"
             command -v xcrun >/dev/null 2>&1 || sce_gate_cannot_run "no xcrun on PATH: Xcode is not installed"
-            printf '  [%s] Xcode: %s\n' "$SCE_GATE_SLUG" "$(xcodebuild -version 2>/dev/null | head -n 1)"
+            xcode="$(xcodebuild -version 2>/dev/null)" || xcode="(xcodebuild -version failed)"
+            printf '  [%s] Xcode: %s\n' "$SCE_GATE_SLUG" "${xcode%%$'\n'*}"
             ;;
         x86_64-pc-windows-msvc)
             case "$host" in
