@@ -233,13 +233,14 @@ fn algorithm_pairs() -> Vec<(&'static Form, &'static Form)> {
 }
 
 /// Whether two texts are one: what an argument of a `string` parameter is
-/// handed to.
+/// handed to. Each parameter takes 257 bytes, the most a form of [`FORMS`]
+/// holds: `word + '~'`, a byte past the 256 of `word` ([`WORD_PARAM`]).
 const SAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_same" version="1.0">
   <sce:signature>
-    <sce:param name="t" type="string[256]"/>
-    <sce:param name="u" type="string[256]"/>
+    <sce:param name="t" type="string[257]"/>
+    <sce:param name="u" type="string[257]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
