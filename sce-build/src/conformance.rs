@@ -8806,6 +8806,35 @@ mod tests {
         ] {
             assert!(cpp.contains(line), "the C++ harness lacks `{line}`");
         }
+        // The catalog's cases of the codec hand every pair of the input N and
+        // the tag, so the set of decode lines is the same whichever of the two
+        // comes first: each case's decode is read beside its own note, which
+        // its check that the decode answered follows it with.
+        let decode = "SCE::Generated::CodecEveryArmSays::CodecEveryArmSays::decode(";
+        let handed: Vec<(&str, &str)> = cpp
+            .split(decode)
+            .skip(1)
+            .filter_map(|case| {
+                let (args, rest) = case.split_once(");")?;
+                let checked = rest.split("if (decoded.has_value())").next()?;
+                Some((args, checked))
+            })
+            .collect();
+        for (note, args) in [
+            ("the near arm without it says N clear", "cursor, 0, 1"),
+            (
+                "the far arm without it says N set, and writes nothing",
+                "cursor, 1, 0",
+            ),
+        ] {
+            assert!(
+                handed
+                    .iter()
+                    .any(|(given, checked)| *given == args && checked.contains(note)),
+                "the C++ decode of the case `{note}` is not handed `{args}`: the flag \
+                 inputs, then the tag; handed {handed:?}"
+            );
+        }
     }
 
     /// The tag a case hands is the one of the arm its source holds, stated

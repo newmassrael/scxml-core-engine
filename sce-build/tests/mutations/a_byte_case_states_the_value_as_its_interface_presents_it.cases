@@ -26,10 +26,17 @@ mutation_tests -p sce-build --features cli --lib conformance::
 mutation_targets sce-build/src/conformance.rs sce-build/src/forge/generator/rust_source.rs sce-build/src/forge/generator/cpp_source/source_case.rs
 mutation_oracles sce-build/src/conformance.rs
 
+# The Rust harness is handed the C++ printer's cases. `CasePrinter::Rust` is
+# built nowhere else, so the mutant keeps it under a condition no key meets: a
+# variant that is never constructed does not compile under `-D warnings`.
 mutation_case "the byte cases reach the wrong backend" <<'PY'
 edit("sce-build/src/conformance.rs",
      r'''            Language::Rust => Some(CasePrinter::Rust),''',
-     r'''            Language::Rust => Some(CasePrinter::Cpp),''')
+     r'''            Language::Rust => Some(if key.is_empty() {
+                CasePrinter::Rust
+            } else {
+                CasePrinter::Cpp
+            }),''')
 PY
 
 mutation_case "a refused case states a refusal its encode never answers" <<'PY'
@@ -77,11 +84,14 @@ edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
         arm.index + 1''')
 PY
 
+# The mutant still borrows `given` mutably, so its binding stays one that must
+# be `mut` and the tree compiles under `-D warnings`.
 mutation_case "an input the value does not say is not handed to the Rust encode" <<'PY'
 edit("sce-build/src/forge/generator/rust_source.rs",
      r'''            given.push(value.to_string());
             continue;''',
-     r'''            continue;''')
+     r'''            let _ = &mut given;
+            continue;''')
 PY
 
 mutation_case "a C++ enum is named from the namespace the harness is in" <<'PY'
@@ -99,10 +109,12 @@ edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
                 );''')
 PY
 
+# A mutable borrow, as above: the destructured `mut inputs` stays one that must
+# be `mut`.
 mutation_case "a caller's tag is not handed to the Rust decode" <<'PY'
 edit("sce-build/src/forge/generator/rust_source.rs",
      r'''        inputs.push(tag.to_string());''',
-     r'''        let _ = &inputs;''')
+     r'''        let _ = &mut inputs;''')
 PY
 
 mutation_case "a case hands the tag of another arm" <<'PY'
@@ -111,6 +123,11 @@ edit("sce-build/src/forge/generator/rust_source.rs",
      r'''    if stated != held && held > u64::from(u8::MAX) {''')
 PY
 
+# The catalog's cases of `codec_every_arm_says` hand every pair of N and the
+# tag, so a decode handed the two the other way round prints the same set of
+# lines. Killed by
+# `a_caller_tag_case_hands_its_decode_the_tag_of_its_arm_in_both_harnesses`,
+# which reads each case's decode beside its own note.
 mutation_case "the C++ decode is handed the tag before the flag inputs" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source/source_case.rs",
      r'''        args.push(tag.to_string());''',

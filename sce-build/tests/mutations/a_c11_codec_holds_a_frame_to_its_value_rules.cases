@@ -109,10 +109,12 @@ PY
 
 # A codec whose plan the printer does not lower generates on the template's
 # encode, which holds no value to a rule. Killed by
-# `a_c11_codec_refuses_a_rule_of_a_gated_element_by_name`.
+# `a_c11_codec_refuses_a_rule_of_a_gated_element_by_name`. The refusal is
+# never made, rather than never asked for: `value_constraint_unprinted` is
+# called from one place, and a mutant that drops the call leaves it dead code,
+# which does not compile under `-D warnings`.
 mutation_case "a C11 codec on the template's encode keeps its rule" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        .or_else(|| value_constraint_unprinted(lang, m, imports))
-''',
-     r'''''')
+     r'''    let construct = own_value_constraint_refusal(lang, m)?;''',
+     r'''    let construct = own_value_constraint_refusal(lang, m).filter(|_| false)?;''')
 PY

@@ -62,11 +62,12 @@ PY
 
 # An embedded body counted for nothing leaves the largest frame of every codec
 # that embeds one below what it writes. Killed by the goldens' `MAX_ENCODED_BYTES`
-# and `_MAX_BYTES` of the embedding codecs.
+# and `_MAX_BYTES` of the embedding codecs. The size is a `Term` of the limits
+# the bounds name, so the least of it and zero is `Term::zero()`.
 mutation_case "an embedded body is left out of the largest frame" <<'PY'
 edit("sce-build/src/forge/codec_size.rs",
      r'''                let alias = field.embed_body_alias.as_deref().unwrap_or_default();
                 held_bytes(&site, alias, held(alias))?''',
      r'''                let alias = field.embed_body_alias.as_deref().unwrap_or_default();
-                held_bytes(&site, alias, held(alias))?.min(0)''')
+                held_bytes(&site, alias, held(alias))?.min(&Term::zero())''')
 PY
