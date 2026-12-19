@@ -16,9 +16,9 @@
     "",
     "A response case: `seed` is the server's signing key, known to clients as `key_id`; the",
     "server answers `status` with `body` and the fields `headers` to the request `answered`",
-    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body and,",
-    "when it named one, the incarnation in its If-Match), and signs it with exactly the fields",
-    "`signed`.",
+    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body when",
+    "it carried one, as a request signed under `key` does, and, when it named one, the incarnation",
+    "in its If-Match), and signs it with exactly the fields `signed`.",
     "",
     "Each lane signs every request case into `signed` and verifies it; the Rust host core signs",
     "every response case into `signed`, and each lane verifies it under `key_id` and refuses it",
@@ -270,6 +270,41 @@
         [
           "Signature",
           "sce=:ruQRz4sUVb3fbH1CumLEZqwiRjq56j5oAatNF29HfvW8SL+GlHky3kHZy/JohYon1/hgpYG/PRjM6nggN2VlBg==:"
+        ]
+      ]
+    },
+    {
+      "name": "unsigned",
+      "kind": "response",
+      "about": "A 200 to a client that verifies under a bearer token: its request carries no digest.",
+      "seed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "public_key": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+      "key_id": "server-2026",
+      "status": 200,
+      "body": "",
+      "headers": [
+        [
+          "Content-Digest",
+          "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+        ],
+        [
+          "Sce-Mesh-Epoch",
+          "0123456789abcdef0123456789abcdef"
+        ]
+      ],
+      "answered": {
+        "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone",
+        "ack": "3",
+        "nonce": "MDEyMzQ1Njc4OTo7PD0-Pw"
+      },
+      "signed": [
+        [
+          "Signature-Input",
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+        ],
+        [
+          "Signature",
+          "sce=:dQzYFAAHSJeaSwxjNdFEodkv2L33MCCXwg/JWIF6QHse943h11sP+/z1W0faZcr2uEb8O2VqJT4kRdYfDrLFDw==:"
         ]
       ]
     },

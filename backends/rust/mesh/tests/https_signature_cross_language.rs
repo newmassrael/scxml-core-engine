@@ -296,17 +296,32 @@ fn every_response_case_verifies_and_a_changed_one_is_refused() {
             Err(Refusal::Signature),
             "{label}: an answer to another request"
         );
-        // docs/adr/0152, D3: a response answers the body its request carried.
-        let another_body = Answered {
-            content_digest: Some(
-                "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:".to_string(),
-            ),
+        // docs/adr/0152, D3: an answer to a request that carried a digest answers that body alone,
+        // and one to a request that carried none covers none.
+        let other_digest = "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:".to_string();
+        if request.content_digest.is_some() {
+            let another_body = Answered {
+                content_digest: Some(other_digest.clone()),
+                ..request.clone()
+            };
+            assert_eq!(
+                verify(&trusted, status, &field, &body, &another_body),
+                Err(Refusal::Signature),
+                "{label}: an answer to another body"
+            );
+        }
+        let another_digesting = Answered {
+            content_digest: if request.content_digest.is_some() {
+                None
+            } else {
+                Some(other_digest)
+            },
             ..request.clone()
         };
         assert_eq!(
-            verify(&trusted, status, &field, &body, &another_body),
-            Err(Refusal::Signature),
-            "{label}: an answer to another body"
+            verify(&trusted, status, &field, &body, &another_digesting),
+            Err(Refusal::Profile),
+            "{label}: an answer to a request that carried no digest, or to one that carried a digest"
         );
         let another_incarnation = Answered {
             if_match: if request.if_match.is_some() {

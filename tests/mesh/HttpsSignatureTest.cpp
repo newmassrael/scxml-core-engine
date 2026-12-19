@@ -276,10 +276,20 @@ TEST(HttpsSignatureTest, EveryResponseCaseVerifiesAndAChangedOneIsRefused) {
         anotherRequest.nonce = "AAAAAAAAAAAAAAAAAAAAAA";
         EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherRequest), Sig::Refusal::Signature)
             << "an answer to another request";
-        Sig::Answered anotherBody = answered;
-        anotherBody.contentDigest = "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:";
-        EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherBody), Sig::Refusal::Signature)
-            << "an answer to another body (docs/adr/0152, D3)";
+        // docs/adr/0152, D3: an answer to a request that carried a digest answers
+        // that body alone, and one to a request that carried none covers none.
+        const std::string otherDigest = "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:";
+        if (answered.contentDigest) {
+            Sig::Answered anotherBody = answered;
+            anotherBody.contentDigest = otherDigest;
+            EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherBody), Sig::Refusal::Signature)
+                << "an answer to another body";
+        }
+        Sig::Answered anotherDigesting = answered;
+        anotherDigesting.contentDigest =
+            answered.contentDigest ? std::nullopt : std::optional<std::string>(otherDigest);
+        EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherDigesting), Sig::Refusal::Profile)
+            << "an answer to a request that carried no digest, or to one that carried a digest";
         Sig::Answered anotherIncarnation = answered;
         anotherIncarnation.ifMatch = answered.ifMatch ? std::nullopt : std::optional<std::string>("\"8\"");
         EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherIncarnation), Sig::Refusal::Profile)
@@ -498,6 +508,11 @@ private:
         }
         covered.push_back({{"@method", true}, "POST"});
         covered.push_back({{"@target-uri", true}, Sig::normalizeTargetUri(request.url).value_or("")});
+        // docs/adr/0152, D3: the body the request carried, when it carried a
+        // digest of it, as a request signed under `key` does.
+        if (const auto requestDigest = Sig::fieldValue(request.headers, Sig::kContentDigestHeader)) {
+            covered.push_back({{"content-digest", true}, *requestDigest});
+        }
         covered.push_back({{"sce-mesh-ack", true}, Sig::fieldValue(request.headers, Https::kAckHeader).value_or("")});
         covered.push_back({{"sce-mesh-nonce", true}, Sig::fieldValue(request.headers, Sig::kNonceHeader).value_or("")});
         std::vector<Sig::Item> items;

@@ -51,6 +51,7 @@ INSTANCE_TARGET = "https://cal.example:9443/api/sce-mesh/1/phone/a1"
 CLOSED_NONCE = "AAECAwQFBgcICQoLDA0ODw"
 JOIN_NONCE = "EBESExQVFhcYGRobHB0eHw"
 UNDER_NONCE = "ICEiIyQlJicoKSorLC0uLw"
+BEARER_NONCE = "MDEyMzQ1Njc4OTo7PD0-Pw"
 
 
 def b64url(data):
@@ -174,13 +175,19 @@ def cases():
     closed_body = bytes([0xA1, 0x01, 0x02])
     mailbox_body = bytes([0xA1, 0x02, 0x03])
     empty = b""
-    # Each request is signed under `key`, so each carries its body's digest, which the response
-    # covers (`content-digest;req`, docs/adr/0152, D3).
+    # A request signed under `key` carries its body's digest, which the response covers
+    # (`content-digest;req`, docs/adr/0152, D3); one a client that verifies under a bearer token
+    # makes is not signed and carries none, and the response covers none.
     closed_answered = {
         "target_uri": CLOSED_TARGET,
         "ack": "3",
         "nonce": CLOSED_NONCE,
         "content_digest": content_digest(closed_body),
+    }
+    bearer_answered = {
+        "target_uri": CLOSED_TARGET,
+        "ack": "3",
+        "nonce": BEARER_NONCE,
     }
     join_answered = {
         "target_uri": INSTANCE_TARGET,
@@ -278,6 +285,17 @@ def cases():
              ("sce-mesh-ack", True), ("sce-mesh-nonce", True)],
         ),
         response_case(
+            "unsigned",
+            "A 200 to a client that verifies under a bearer token: its request carries no digest.",
+            200,
+            empty,
+            [["Content-Digest", content_digest(empty)], ["Sce-Mesh-Epoch", EPOCH]],
+            bearer_answered,
+            [("@status", False), ("content-digest", False), ("sce-mesh-epoch", False),
+             ("@method", True), ("@target-uri", True), ("sce-mesh-ack", True),
+             ("sce-mesh-nonce", True)],
+        ),
+        response_case(
             "offer",
             "The 200 that answers a join and offers an incarnation in its ETag.",
             200,
@@ -346,9 +364,9 @@ ABOUT = [
     "",
     "A response case: `seed` is the server's signing key, known to clients as `key_id`; the",
     "server answers `status` with `body` and the fields `headers` to the request `answered`",
-    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body and,",
-    "when it named one, the incarnation in its If-Match), and signs it with exactly the fields",
-    "`signed`.",
+    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body when",
+    "it carried one, as a request signed under `key` does, and, when it named one, the incarnation",
+    "in its If-Match), and signs it with exactly the fields `signed`.",
     "",
     "Each lane signs every request case into `signed` and verifies it; the Rust host core signs",
     "every response case into `signed`, and each lane verifies it under `key_id` and refuses it",
