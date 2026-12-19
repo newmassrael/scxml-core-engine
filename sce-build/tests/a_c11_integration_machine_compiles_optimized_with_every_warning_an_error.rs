@@ -148,3 +148,29 @@ fn the_link_events_gate_compiles_optimized_with_every_warning_an_error() {
         );
     }
 }
+
+/// `param_asker` (`sce-build/tests/fixtures/test_profile/runtime`), the test
+/// component of `sce_c_integration_a_test_suite_runs_through_its_runner` that
+/// reads the suite's module parameter, compiles: its read of the parameter
+/// names it to the saved value reader as the C string `"job"`. Red if the
+/// template lexer ends a tag at a `}}` inside a string the tag holds
+/// (`end_of_tag`, `sce-build/src/template_lexing.rs`): the quote after the
+/// regexp frame's initializer in `_macros/c_saved_value.jinja2` then opens a
+/// C string to the end of the macro, and the name is escaped as if it stood in
+/// one, `\"job\"`. The program's one definition, `SCE_PROJECT_ROOT`, names a
+/// path its runner reads and the machine does not.
+#[test]
+fn the_param_asker_compiles_optimized_with_every_warning_an_error() {
+    let Some(cc) = compiler("the_param_asker_compiles_optimized_with_every_warning_an_error")
+    else {
+        return;
+    };
+    let fixtures = repo_root().join("sce-build/tests/fixtures/test_profile/runtime");
+    let out = generate(&fixtures.join("param_asker.scxml"), &fixtures, true);
+    if let Some(said) = refused(&cc, out.path(), "param_asker_sm.c", &[]) {
+        panic!(
+            "param_asker_sm.c compiles as \
+             sce_c_integration_a_test_suite_runs_through_its_runner does:\n{said}"
+        );
+    }
+}

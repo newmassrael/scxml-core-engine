@@ -471,12 +471,40 @@ fn count_newlines(span: &[char]) -> usize {
     span.iter().filter(|c| **c == '\n').count()
 }
 
-/// One past the `close` that ends the span opening at `at`, or the end of the
+/// One past the `close` that ends the tag opening at `at`, or the end of the
 /// text when it never closes.
 fn end_of_span(s: &[char], at: usize, close: &str) -> usize {
-    let mut i = at + 2;
+    end_of_tag(s, at + 2, close)
+}
+
+/// One past the `close` that ends a template tag whose expression starts at
+/// `from`, or the end of the text when it never closes.
+///
+/// Read as Jinja reads it: a string the expression holds, `'…'` or `"…"`
+/// with a backslash escaping the character after it, ends nothing, so
+/// `{{ "{{0u}}" }}` is one tag that renders `{{0u}}`. Ending that tag at the
+/// first `}}` left `" }}` behind it as text, whose quote opened a C string
+/// that ran to the end of the template, and every value written after it was
+/// escaped for a literal it did not stand in.
+fn end_of_tag(s: &[char], from: usize, close: &str) -> usize {
+    let mut i = from;
+    let mut quote: Option<char> = None;
     while i < s.len() {
-        if starts_with(s, i, close) {
+        let c = s[i];
+        if let Some(q) = quote {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else if starts_with(s, i, close) {
             return i + close.chars().count();
         }
         i += 1;
@@ -951,17 +979,11 @@ fn mark(class: &mut [Class], start: usize, end: usize, kind: Class) {
     }
 }
 
-/// Where an opaque span opening at `at` ends, one past its closing delimiter.
+/// Where an opaque span opening at `at` ends, one past its closing delimiter:
+/// a template tag, whose end [`end_of_tag`] reads.
 fn end_of_opaque(s: &[char], at: usize, rules: &Rules) -> Option<usize> {
     let (open, close) = rules.opaque.iter().find(|(o, _)| starts_with(s, at, o))?;
-    let mut i = at + open.chars().count();
-    while i < s.len() {
-        if starts_with(s, i, close) {
-            return Some(i + close.chars().count());
-        }
-        i += 1;
-    }
-    Some(s.len())
+    Some(end_of_tag(s, at + open.chars().count(), close))
 }
 
 /// Whether only whitespace precedes `at` on its line.
@@ -1346,6 +1368,30 @@ mod tests {
         assert!(contexts(t, Syntax::CFamily)
             .iter()
             .all(|(_, c)| *c == Class::Code));
+    }
+
+    /// A `}}` or `%}` inside a string a tag's expression holds ends no tag,
+    /// as Jinja reads it, and a backslash in that string escapes the quote after
+    /// it. Read the other way, the first tag here ended inside its string and
+    /// the quote left behind opened a C string, which put `{{ a }}` and
+    /// `{{ b }}` in a literal: the shape that wrote a test component's
+    /// module parameter name as `\"job\"` (`_macros/c_saved_value.jinja2`).
+    #[test]
+    fn a_close_inside_a_tags_string_ends_no_tag() {
+        let t = "f((t[{{ n }}]){{ \"{{0u, false}}\" }}, {{ a }});\n\
+                 {% if x == \"%}\" %}g({{ b }});{% endif %}\n\
+                 h({{ 'q\\'}}' }}, {{ c }});\n";
+        assert_eq!(
+            contexts(t, Syntax::CFamily),
+            vec![
+                ("{{ n }}".to_string(), Class::Code),
+                ("{{ \"{{0u, false}}\" }}".to_string(), Class::Code),
+                ("{{ a }}".to_string(), Class::Code),
+                ("{{ b }}".to_string(), Class::Code),
+                ("{{ 'q\\'}}' }}".to_string(), Class::Code),
+                ("{{ c }}".to_string(), Class::Code),
+            ]
+        );
     }
 
     #[test]
