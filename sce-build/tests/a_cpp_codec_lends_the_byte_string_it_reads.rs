@@ -255,19 +255,118 @@ int main() {
 /// Red if the decode that borrows copies, or reads the tail at another offset.
 #[test]
 fn the_value_that_borrows_views_the_frame_it_was_decoded_from() {
+    runs_against(
+        "the_value_that_borrows_views_the_frame_it_was_decoded_from",
+        "codec_tail",
+        VIEWS_THE_FRAME,
+    );
+}
+
+/// A codec whose byte string holds at least one byte lends it to a value that
+/// has no value made by default: a view holds no bytes of its own to start at,
+/// so the value that borrows is made by its decode or of the views its
+/// constructor is handed, and its view takes no initializer. The owning value
+/// keeps its default, which holds the fewest bytes the bound admits. Red if the
+/// value that borrows declares a default, which does not compile.
+#[test]
+fn a_value_that_borrows_bytes_its_bound_asks_of_has_no_default() {
+    let header = generated("codec_scout_zid_body");
+    let borrowed = between(&header, "struct CodecScoutZidBodyBorrowed {", "\n};\n");
+    assert_has(
+        "the value that borrows",
+        borrowed,
+        &[
+            "    CodecScoutZidBodyBorrowed(::SCE::Forge::Bytes<16, 1> zid)\n",
+            "    ::SCE::Forge::Bytes<16, 1> zid_;\n",
+        ],
+    );
+    assert_lacks(
+        "the value that borrows",
+        borrowed,
+        &["CodecScoutZidBodyBorrowed() = default;", "zid_{}"],
+    );
+    let owned = between(&header, "struct CodecScoutZidBody {", "\n};\n");
+    assert_has(
+        "the owning value",
+        owned,
+        &[
+            "    CodecScoutZidBody() = default;\n",
+            "    ::SCE::Forge::Bounded<std::vector<std::uint8_t>, 16, 1> zid_{};\n",
+        ],
+    );
+}
+
+/// The program [`a_value_that_borrows_bytes_its_bound_asks_of_compiles_and_views_them`]
+/// compiles: the value that borrows the byte string of `codec_scout_zid_body`,
+/// which holds at least one byte, has no default, and views the frame it was
+/// decoded from; the owning value's default holds one zero byte.
+const VIEWS_A_BOUNDED_FRAME: &str = r#"#include <cstdint>
+#include <cstdio>
+#include <type_traits>
+
+#include "codec_scout_zid_body.h"
+
+namespace G = ::SCE::Generated::CodecScoutZidBody;
+
+static_assert(!std::is_default_constructible<G::CodecScoutZidBodyBorrowed>::value,
+              "a value that views a byte string of one byte or more has no default");
+static_assert(std::is_default_constructible<G::CodecScoutZidBody>::value,
+              "the owning value holds the fewest bytes itself");
+
+int main() {
+    const std::uint8_t frame[] = {2u, 0x01u, 0x02u, 0x03u};
+    ::SCE::Forge::SceCursor lending(frame, sizeof frame);
+    const auto lent = G::CodecScoutZidBodyBorrowed::decode(lending);
+    if (!lent.has_value()) {
+        std::puts("the value that borrows does not decode the frame");
+        return 1;
+    }
+    if (lent->zid().data() != frame + 1 || lent->zid().size() != 3u) {
+        std::puts("the value that borrows views the byte string where the frame holds it");
+        return 2;
+    }
+    if (lending.position() != sizeof frame) {
+        std::puts("the decode that borrows moves the cursor past the frame");
+        return 3;
+    }
+    const G::CodecScoutZidBody made{};
+    if (made.zid().size() != 1u || made.zid().data()[0] != 0u) {
+        std::puts("the owning value made by default holds one zero byte");
+        return 4;
+    }
+    return 0;
+}
+"#;
+
+/// The header of a codec whose lent byte string holds at least one byte
+/// compiles alone, as the interface lane compiles each golden, and its value
+/// that borrows views the frame. Red if the value that borrows initializes its
+/// view by default, which no view of a lower bound has.
+#[test]
+fn a_value_that_borrows_bytes_its_bound_asks_of_compiles_and_views_them() {
+    runs_against(
+        "a_value_that_borrows_bytes_its_bound_asks_of_compiles_and_views_them",
+        "codec_scout_zid_body",
+        VIEWS_A_BOUNDED_FRAME,
+    );
+}
+
+/// Compiles `program` under `g++` at C++17 with every warning an error,
+/// against the files the resource `name` generates on C++, and runs it: the
+/// test `test` passes where the program exits 0, and is skipped where no
+/// `g++` is on the path.
+fn runs_against(test: &str, name: &str, program: &str) {
     let Some(compiler) = toolchain::locate("g++") else {
-        toolchain::skipped(
-            "the_value_that_borrows_views_the_frame_it_was_decoded_from: g++ not on PATH",
-        );
+        toolchain::skipped(&format!("{test}: g++ not on PATH"));
         return;
     };
     let out = tempfile::tempdir().expect("a directory to generate into");
-    for (name, text) in files("codec_tail") {
-        std::fs::write(out.path().join(&name), text).expect("write a generated file");
+    for (file, text) in files(name) {
+        std::fs::write(out.path().join(&file), text).expect("write a generated file");
     }
-    let unit = out.path().join("views_the_frame.cpp");
-    std::fs::write(&unit, VIEWS_THE_FRAME).expect("write the unit");
-    let program = out.path().join("views_the_frame");
+    let unit = out.path().join("program.cpp");
+    std::fs::write(&unit, program).expect("write the unit");
+    let built_program = out.path().join("program");
     let built = Command::new(&compiler)
         .args(["-std=c++17", "-Wall", "-Wextra", "-Wpedantic", "-Werror"])
         .arg("-I")
@@ -276,7 +375,7 @@ fn the_value_that_borrows_views_the_frame_it_was_decoded_from() {
         .arg(out.path())
         .arg(&unit)
         .arg("-o")
-        .arg(&program)
+        .arg(&built_program)
         .output()
         .expect("run the compiler");
     assert!(
@@ -284,7 +383,9 @@ fn the_value_that_borrows_views_the_frame_it_was_decoded_from() {
         "the unit compiles against the generated codec:\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(&program).output().expect("run the program");
+    let ran = Command::new(&built_program)
+        .output()
+        .expect("run the program");
     assert!(
         ran.status.success(),
         "{}",

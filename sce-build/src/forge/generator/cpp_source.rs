@@ -1678,6 +1678,9 @@ struct Presented<'p> {
     /// Whether a gate decides it, so that it is presented as an optional
     /// value (docs/adr/0055).
     optional: bool,
+    /// The fewest elements it holds where it is a byte string, a text or a
+    /// list, its bound's least; none for anything else.
+    least: u64,
     /// Where it is the body of a codec it holds, that codec.
     body: Option<HeldCodec>,
     /// Where it is a list of entries of a codec, that codec and the list's
@@ -2152,6 +2155,7 @@ impl<'p> GroupPart<'p> {
                 bytes: false,
                 text: false,
                 optional: one.optional,
+                least: one.least.max(two.least),
                 body: None,
                 list: None,
                 law: None,
@@ -3435,6 +3439,15 @@ impl<'p> Presented<'p> {
         self.body.is_some() || self.list.is_some() || self.aligned.is_some()
     }
 
+    /// Whether what it is presented as has a value made by default: an absent
+    /// one where a gate decides it, and otherwise the fewest elements its
+    /// bound admits. A view holds no elements of its own, so a byte string, a
+    /// text or a list viewed has one only where its bound admits none
+    /// (`Bounded`'s default, sce/forge/bounded.h).
+    fn presented_has_default(&self) -> bool {
+        self.optional || self.least == 0
+    }
+
     /// What it is presented as: its accessor's type, its constructor's
     /// parameter, and what a source's read of it converts to.
     fn presented(&self) -> String {
@@ -3537,6 +3550,7 @@ impl<'p> Presented<'p> {
                     bytes: false,
                     text: false,
                     optional,
+                    least: 0,
                     body: Some(HeldCodec {
                         namespace: namespace.to_string(),
                         alias: (*codec).to_string(),
@@ -3567,6 +3581,7 @@ impl<'p> Presented<'p> {
                     bytes: false,
                     text: false,
                     optional,
+                    least: bound.least,
                     body: None,
                     list: Some((
                         HeldCodec {
@@ -3596,6 +3611,7 @@ impl<'p> Presented<'p> {
                     bytes: true,
                     text,
                     optional,
+                    least: bound.least,
                     body: None,
                     list: None,
                     law: None,
@@ -3613,6 +3629,7 @@ impl<'p> Presented<'p> {
                     bytes: false,
                     text: false,
                     optional,
+                    least: 0,
                     body: None,
                     list: None,
                     law: None,
@@ -5382,8 +5399,14 @@ pub(super) fn render(
         }
         signature = Some((params.join(", "), inits.join(", ")));
     }
-    let constructors = |name: &str| {
-        let mut text = format!("    {name}() = default;\n");
+    // A value with no value made by default, such as the value that borrows a
+    // byte string its bound asks bytes of, declares no default constructor.
+    let constructors = |name: &str, by_default: bool| {
+        let mut text = if by_default {
+            format!("    {name}() = default;\n")
+        } else {
+            String::new()
+        };
         if let Some((params, inits)) = &signature {
             let (constexpr, noexcept) = if holds_bytes {
                 ("", "")
@@ -5398,7 +5421,7 @@ pub(super) fn render(
         }
         text
     };
-    let mut members = constructors(struct_name);
+    let mut members = constructors(struct_name, true);
     // Where the accessors start, which the value that borrows its byte string
     // declares as they are.
     let accessors_at = members.len();
@@ -5724,23 +5747,36 @@ pub(super) fn render(
     // The value that borrows the byte string the codec's decode lends: its
     // constructors and accessors are the value's, its byte string is held as
     // the view, and its decode makes it of the same locals, the byte string's
-    // a view of the frame.
+    // a view of the frame. It has a value made by default only where every
+    // view it holds has one; where a bound asks bytes of a view, it is made by
+    // its decode or of the views its constructor is handed, and its members
+    // take no initializer that no constructor would read.
     let borrowed = plan.model.c11_lent_bytes().map(|_| {
         let name = borrowed_type(struct_name);
+        let by_default = elements.iter().all(Presented::presented_has_default);
         let mut private = String::from("\nprivate:\n");
         for part in &parts {
             if let Part::Element(index) = part {
                 let e = &elements[*index];
+                let init = if by_default {
+                    init_of(e)
+                } else {
+                    String::new()
+                };
                 private.push_str(&format!(
                     "    {} {}{};\n",
                     e.presented(),
                     member(&e.name),
-                    init_of(e)
+                    init
                 ));
             }
         }
         CppBorrowed {
-            members: format!("{}{}", constructors(&name), &members[accessors_at..]),
+            members: format!(
+                "{}{}",
+                constructors(&name, by_default),
+                &members[accessors_at..]
+            ),
             private,
             decoded: format!("{decoded}        {name} _decoded{{\n{made}"),
             name,
