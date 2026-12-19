@@ -33,7 +33,10 @@ const CODEC_ROOTS: &[&str] = &[
 
 /// The codecs of the repository Rust writes and Swift does not, by path from `sce-build`, each
 /// with what its refusal names as its `Debug` form prints it (a quote inside the detail escaped),
-/// in order: the CBOR map of every constructor of the language, which
+/// in order: a chain that writes each identity it keeps from a field of its own of the codec's
+/// parts (`tail="list|none"`, docs/adr/0180, amendment of 2026-12-18), which Rust alone prints
+/// and every other backend refuses by its tail, while its list twin Swift prints too; the CBOR
+/// map of every constructor of the language, which
 /// Rust, the reference, prints and Swift does not yet (docs/adr/0101, Landing order steps 4a and
 /// 4g), the maps of one record a record signed by name is held to (docs/adr/0109, D9), whose
 /// record entry Swift does not print yet either; a chain whose parts place its entries by
@@ -56,6 +59,21 @@ const CODEC_ROOTS: &[&str] = &[
 /// bounds a text by a limit the build that compiles the tree fixes, a constant Rust alone reads
 /// (docs/adr/0222).
 const REFUSED: &[(&str, &str)] = &[
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_chain_kept.scxml",
+        "the <sce:tlv-chain id='exts' tail=\\\"list\\\">, which writes each identity the \
+         chain keeps from a field of its own of the codec's parts, has no Swift lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_chain_kept_query.scxml",
+        "the <sce:tlv-chain id='exts' tail=\\\"none\\\">, which writes each identity the \
+         chain keeps from a field of its own of the codec's parts, has no Swift lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_chain_kept_unlisted.scxml",
+        "the <sce:tlv-chain id='exts' tail=\\\"none\\\">, which writes each identity the \
+         chain keeps from a field of its own of the codec's parts, has no Swift lowering yet",
+    ),
     (
         "../backends/rust/forge-conformance/fixtures/codec_crossed_request.scxml",
         "the arm of 'codec_crossed_query' is crossed by a build without its feature \
