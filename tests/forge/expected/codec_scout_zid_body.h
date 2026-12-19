@@ -170,7 +170,6 @@ private:
 /// as long as those bytes stand, and is read, neither kept nor encoded:
 /// `CodecScoutZidBody` is the value that owns its bytes.
 struct CodecScoutZidBodyBorrowed {
-    CodecScoutZidBodyBorrowed() = default;
     /// The value of each element it presents, in declaration order (ADR 0059 §5).
     CodecScoutZidBodyBorrowed(::SCE::Forge::Bytes<16, 1> zid)
         : zid_(zid) {}
@@ -212,7 +211,7 @@ struct CodecScoutZidBodyBorrowed {
     }
 
 private:
-    ::SCE::Forge::Bytes<16, 1> zid_{};
+    ::SCE::Forge::Bytes<16, 1> zid_;
 };
 
 }  // namespace SCE::Generated::CodecScoutZidBody
