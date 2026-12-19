@@ -581,6 +581,59 @@ TEST_F(WhatAnotherThreadPostsEntersThroughTheInterpretersInbox, AnEventPostedBef
     EXPECT_EQ(sm->refusedInboxPosts(), 0u);
 }
 
+// A host draining the raiser's queue from its own thread while another thread runs
+// the machine takes nothing: the queues are the running thread's. Inside a
+// macrostep the `<raise>`d `inner` is queued, and a host-served `<send>` that
+// waits for a thread it joins has that thread call `processNextQueuedEvent` and
+// `processQueuedEvents`, as a host polling its raiser does. Taken there, `inner`
+// would come back only through the inbox, at a later boundary; left where it is,
+// the macrostep takes it before the external `outer` its `<onentry>` sends next.
+// The join is the only ordering; nothing sleeps.
+TEST_F(WhatAnotherThreadPostsEntersThroughTheInterpretersInbox, AHostDrainLeavesTheQueuesOfAMachineAnotherThreadRuns) {
+    auto sm = prepareText(R"scxml(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"
+       initial="s" name="inbox_host_drain">
+  <datamodel>
+    <data id="taken" expr="''"/>
+  </datamodel>
+  <state id="s">
+    <onentry>
+      <raise event="inner"/>
+      <send type="x-sce-host" event="host.call" target="pane://call"/>
+      <send event="outer"/>
+    </onentry>
+    <transition event="inner">
+      <assign location="taken" expr="taken + 'inner;'"/>
+    </transition>
+    <transition event="outer">
+      <assign location="taken" expr="taken + 'outer;'"/>
+    </transition>
+  </state>
+</scxml>)scxml");
+    const std::shared_ptr<EventRaiserImpl> raiser = raisers_.back();
+    bool served = false;
+    bool stepped = true;
+    bool stillQueued = false;
+    sm->registerEventProcessor(TYPE, [&](const HostSendRequest &) {
+        // On the thread running the macrostep the `<onentry>` belongs to.
+        served = true;
+        std::thread host([&] {
+            stepped = raiser->processNextQueuedEvent();
+            raiser->processQueuedEvents();
+        });
+        host.join();
+        stillQueued = raiser->hasQueuedInternalEvents();
+        return std::vector<HostSendResponse>{};
+    });
+    ASSERT_TRUE(sm->start());
+
+    ASSERT_TRUE(served) << "the processor was never handed the send";
+    EXPECT_TRUE(stillQueued) << "a thread not running the machine took `inner` off the queue its macrostep reads";
+    EXPECT_FALSE(stepped) << "a host step took an event of a machine another thread runs";
+    EXPECT_EQ(taken(*sm), "inner;outer;") << "the machine did not take its own internal event first";
+    EXPECT_EQ(sm->refusedInboxPosts(), 0u);
+}
+
 // An ending of `job` made on another thread while the machine's macrostep runs is
 // posted, and the thread running the machine applies it at the boundary by the
 // call a direct one makes: a stale token is refused, the first ending of the

@@ -168,13 +168,18 @@ void EventRaiserImpl::clearForeignEntry() {
     foreignEntry_.reset();
 }
 
+std::shared_ptr<const EventRaiserImpl::ForeignEntry> EventRaiserImpl::installedForeignEntry() const {
+    std::lock_guard<std::mutex> lock(callbackMutex_);
+    return foreignEntry_;
+}
+
+bool EventRaiserImpl::runByAnotherThread(const std::shared_ptr<const ForeignEntry> &entry) {
+    return entry && entry->isForeignNow && entry->isForeignNow();
+}
+
 std::optional<bool> EventRaiserImpl::postFromAnotherThread(const Core::EventMetadata &raised, EventPriority priority) {
-    std::shared_ptr<const ForeignEntry> entry;
-    {
-        std::lock_guard<std::mutex> lock(callbackMutex_);
-        entry = foreignEntry_;
-    }
-    if (!entry || !entry->isForeignNow || !entry->post || !entry->isForeignNow()) {
+    const std::shared_ptr<const ForeignEntry> entry = installedForeignEntry();
+    if (!entry || !entry->post || !runByAnotherThread(entry)) {
         return std::nullopt;
     }
     // The event as the machine's queue would have held it; its `_event.type` is
@@ -188,11 +193,7 @@ std::optional<bool> EventRaiserImpl::postFromAnotherThread(const Core::EventMeta
 }
 
 void EventRaiserImpl::applyHeldBeforeExternalEnqueue() {
-    std::shared_ptr<const ForeignEntry> entry;
-    {
-        std::lock_guard<std::mutex> lock(callbackMutex_);
-        entry = foreignEntry_;
-    }
+    const std::shared_ptr<const ForeignEntry> entry = installedForeignEntry();
     if (entry && entry->beforeExternalEnqueue) {
         entry->beforeExternalEnqueue();
     }
@@ -610,10 +611,25 @@ void EventRaiserImpl::processQueuedEvents() {
 
     // Process all currently queued synchronous events with W3C SCXML priority ordering
     std::vector<QueuedEvent> eventsToProcess;
+    const std::shared_ptr<const ForeignEntry> entry = installedForeignEntry();
 
     // Move all synchronous queued events to local vector under lock
     {
         std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+
+        // docs/adr/0084, D8: while another thread runs the machine, the queues are
+        // that thread's, and its main event loop takes what they hold. A drain made
+        // here then would take an internal event off the queue the running
+        // macrostep reads and hand it back through the inbox, which applies it only
+        // at a later boundary: an `error.communication` a `<send>` raised was
+        // taken after the external event the same `<onentry>` sent next, once the
+        // machine had left the state that answers it. Asked under the queue's lock,
+        // so a thread that claims the machine after the answer queues nothing until
+        // this drain has taken what was there before.
+        if (runByAnotherThread(entry)) {
+            SCE_LOG_TRACE("EventRaiserImpl: another thread runs the machine; its loop takes the queued events");
+            return;
+        }
         SCE_LOG_TRACE("EventRaiserImpl: Synchronous queue size before processing: {}", synchronousQueue_.size());
 
         // W3C SCXML compliance: priority_queue already maintains priority order
@@ -671,9 +687,17 @@ bool EventRaiserImpl::processNextQueuedEvent() {
     // One `<send>` inside a targetless transition was enough to reprocess a
     // single event hundreds of times while the event it raised never ran.
     QueuedEvent eventToProcess{"", "", EventPriority::EXTERNAL};
+    const std::shared_ptr<const ForeignEntry> entry = installedForeignEntry();
 
     {
         std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+
+        // docs/adr/0084, D8: the queues of a machine another thread runs are that
+        // thread's (`processQueuedEvents`), so this step takes nothing.
+        if (runByAnotherThread(entry)) {
+            SCE_LOG_DEBUG("EventRaiserImpl: another thread runs the machine; it takes the queued events");
+            return false;
+        }
 
         if (synchronousQueue_.empty()) {
             SCE_LOG_DEBUG("EventRaiserImpl: No queued events to process");

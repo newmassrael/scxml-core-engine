@@ -324,7 +324,8 @@ public:
     /**
      * @brief W3C SCXML compliance: Process only ONE event from the queue
      * @return true if an event was taken and processed — whether or not a
-     *         transition answered it — false if the queue is empty
+     *         transition answered it — false if the queue is empty, or another
+     *         thread runs the machine and takes the queue itself (docs/adr/0084, D8)
      */
     bool processNextQueuedEvent() override;
 
@@ -515,6 +516,15 @@ private:
      *              this call returns
      */
     template <typename Visit> auto overTheHeadOf(EventQueue queue, Visit &&visit);
+
+    /// The inbox installed with `setForeignEntry`, or none.
+    std::shared_ptr<const ForeignEntry> installedForeignEntry() const;
+
+    /**
+     * @brief Whether another thread runs the machine @p entry belongs to now
+     *        (`ForeignEntry::isForeignNow`); false when no machine installed one
+     */
+    static bool runByAnotherThread(const std::shared_ptr<const ForeignEntry> &entry);
 
     /**
      * @brief Post a raise this raiser was about to queue to its machine's inbox,
