@@ -38,11 +38,13 @@
 //! refused run states no read set, so nothing could tell when its answer stops
 //! holding.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -182,9 +184,43 @@ pub struct Produced {
 /// The absolute path of `path` with every link resolved, in the form the
 /// platform writes paths in: on Windows without the verbatim prefix `\\?\`
 /// that `std::fs::canonicalize` adds wherever the plain form names the same
-/// file, so that it compares with the paths a generator lists.
+/// file, so that it compares with the paths a generator lists ([`plain_form`]).
 fn canonical(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)
+}
+
+/// A path a generator listed, in the plain form [`canonical`] gives the root
+/// in, so that the two compare: on Windows a verbatim disk path
+/// `\\?\D:\...` is read as `D:\...`, and a verbatim share
+/// `\\?\UNC\server\share\...` as `\\server\share\...`. One run lists both
+/// forms: a file it made absolute against its working directory is plain,
+/// and a document it resolved to its one spelling
+/// (`crate::confine::canonicalize`, which is `std::fs::canonicalize`) is
+/// verbatim.
+///
+/// Lexical, so a file the run looked for and did not find is taken to the
+/// same form as one it read, and whatever the path's length: the form is
+/// only compared here, never opened, and a file of the checkout is opened
+/// by the root joined with its relative path.
+fn plain_form(path: &Path) -> Cow<'_, Path> {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Cow::Borrowed(path);
+    };
+    let plain = match prefix.kind() {
+        Prefix::VerbatimDisk(disk) => OsString::from(format!("{}:", char::from(disk))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut plain = OsString::from(r"\\");
+            plain.push(server);
+            plain.push(r"\");
+            plain.push(share);
+            plain
+        }
+        _ => return Cow::Borrowed(path),
+    };
+    let mut plain = PathBuf::from(plain);
+    plain.extend(components);
+    Cow::Owned(plain)
 }
 
 /// Why a generation produced nothing.
@@ -284,10 +320,10 @@ impl Generator {
         binary_digest: &str,
         identity: GeneratorIdentity,
     ) -> Result<Generator, GenerationError> {
-        // The root, the binary and every listed read are resolved by
-        // `canonical`, so on Windows a read the generator lists as
-        // `D:\a\...` is compared with a root of the same form, never with
-        // the verbatim `\\?\D:\a\...` the standard library returns.
+        // The root and the binary are resolved by `canonical`, and every
+        // listed read is taken to the same form by `plain_form`, so on Windows
+        // a read the generator lists as `D:\a\...` or as `\\?\D:\a\...` is
+        // compared with a root of the plain form.
         let root = canonical(root)?;
         if binary_digest != identity.source_digest {
             return Err(GenerationError::StaleGenerator {
@@ -675,10 +711,12 @@ impl Generator {
                 reads.tools.insert(tool.to_string());
                 continue;
             }
-            let (absent, path) = match line.strip_prefix('?') {
-                Some(path) => (true, Path::new(path)),
-                None => (false, Path::new(line)),
+            let (absent, written) = match line.strip_prefix('?') {
+                Some(path) => (true, path),
+                None => (false, line),
             };
+            let plain = plain_form(Path::new(written));
+            let path: &Path = &plain;
             if !absent && canonical(path).ok().as_deref() == Some(self.binary.as_path()) {
                 continue;
             }
@@ -916,6 +954,49 @@ mod tests {
             ReadSet::parse(text.as_bytes(), &Digest::of(text.as_bytes())).unwrap(),
             reads
         );
+    }
+
+    /// On Windows one run lists a file it made absolute in the plain form and
+    /// a document it resolved to its one spelling in the verbatim form
+    /// `\\?\D:\...`, whatever their length: each is a file of the checkout,
+    /// read or looked for, never one outside it.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_listed_in_the_verbatim_form_is_a_file_of_the_checkout() {
+        let tools = tempfile::tempdir().expect("a directory for the generator");
+        let binary = tools.path().join("sce-codegen.exe");
+        fs::write(&binary, b"").expect("write the generator's stand-in");
+        let checkout = tempfile::tempdir().expect("a checkout");
+        let identity = GeneratorIdentity {
+            source_digest: "s".into(),
+            run_time: RunTime::InInputRoot,
+            rustc: "r".into(),
+            os_family: "windows".into(),
+        };
+        let generator =
+            Generator::new(checkout.path(), &binary, "s", identity).expect("the generator");
+        let out = tempfile::tempdir().expect("an output directory");
+        let root = generator.root().to_path_buf();
+        let deep = format!("{}/{}/deep.scxml", "a".repeat(130), "b".repeat(130));
+        let listed = format!(
+            "\\\\?\\{document}\n\\\\?\\{deep}\n?\\\\?\\{deploy}\n{template}\n",
+            document = root.join("stdlib").join("mesh").join("doc.scxml").display(),
+            deep = root.join(deep.replace('/', "\\")).display(),
+            deploy = root.join("deploy.yaml").display(),
+            template = root.join("a.jinja2").display(),
+        );
+        let reads = generator
+            .read_set_of_run(&listed, out.path(), "generate")
+            .unwrap_or_else(|e| panic!("the listed reads are refused: {e}"));
+        assert_eq!(
+            reads.present,
+            BTreeSet::from([
+                "a.jinja2".to_string(),
+                deep,
+                "stdlib/mesh/doc.scxml".to_string(),
+            ])
+        );
+        assert_eq!(reads.absent, BTreeSet::from(["deploy.yaml".to_string()]));
     }
 
     /// A stand-in generator, called as a run calls the generator
