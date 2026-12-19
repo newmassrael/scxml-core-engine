@@ -67,6 +67,7 @@ int main() {
     using NestedWorker = SCE::Generated::worker_session_f_donedata_nested::worker_session_f_donedata_nested;
 
     ParamWorker w_param;
+    ::SCE::Test::inject_build_engine(w_param);
     ::SCE::Test::start_or_abort(w_param);
     SCE::Generated::worker_session_f_donedata_param::TransportRouter<ParamWorker> r_param({&w_param});
     if (!r_param.init()) {
@@ -75,6 +76,7 @@ int main() {
     }
 
     ContentWorker w_content;
+    ::SCE::Test::inject_build_engine(w_content);
     ::SCE::Test::start_or_abort(w_content);
     SCE::Generated::worker_session_f_donedata_content::TransportRouter<ContentWorker> r_content({&w_content});
     if (!r_content.init()) {
@@ -83,6 +85,7 @@ int main() {
     }
 
     NestedWorker w_nested;
+    ::SCE::Test::inject_build_engine(w_nested);
     ::SCE::Test::start_or_abort(w_nested);
     SCE::Generated::worker_session_f_donedata_nested::TransportRouter<NestedWorker> r_nested({&w_nested});
     if (!r_nested.init()) {

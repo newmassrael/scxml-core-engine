@@ -51,6 +51,8 @@ int main() {
     // O(1) per peer, not O(N) per declaration).
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
+    ::SCE::Test::inject_build_engine(parent);
+
     ::SCE::Test::start_or_abort(parent);
 
     using State = SCE::Generated::parent_session_f_donedata::State;

@@ -63,6 +63,8 @@ int main() {
     // same physics whether the routers share a process or share a wire.
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
+    ::SCE::Test::inject_build_engine(parent);
+
     ::SCE::Test::start_or_abort(parent);
 
     using State = SCE::Generated::scxml_invoke_someip_crossdev_parent::State;

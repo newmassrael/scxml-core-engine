@@ -55,6 +55,7 @@ int main() {
 
     using WorkerEngine = SCE::Generated::scxml_invoke_someip_crossdev_worker::scxml_invoke_someip_crossdev_worker;
     WorkerEngine worker;
+    ::SCE::Test::inject_build_engine(worker);
     ::SCE::Test::start_or_abort(worker);
     SCE::Generated::scxml_invoke_someip_crossdev_worker::TransportRouter<WorkerEngine> worker_router({&worker});
     if (!worker_router.init()) {

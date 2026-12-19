@@ -48,6 +48,8 @@ int main() {
     // the loopback case.
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
+    ::SCE::Test::inject_build_engine(parent);
+
     ::SCE::Test::start_or_abort(parent);
 
     using State = SCE::Generated::scxml_invoke_zenoh_crossdev_parent::State;
