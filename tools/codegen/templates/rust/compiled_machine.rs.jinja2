@@ -493,6 +493,24 @@ pub struct {{ machine_name }}Compiled{{ policy_slot_decl }} {
 /// `LentHost` in place of the host.
 pub type {{ machine_name }}Run = {{ machine_name }}Compiled<::sce_rust_runtime::compiled::LentHost>;
 {% endif %}
+{% if not configured %}
+{# docs/adr/0168, the amendment of 2026-12-19: a shell the effects share
+   that differ only in their content is told which content to run by its
+   caller, one variant for each arm, and calls each by name. #}
+{% for shell in compiled.shells | sort(attribute='name', case_sensitive=true) %}
+{% if shell.arms is not none %}
+
+/// The contents `sce_effect_{{ shell.name }}` runs one of, between its exits
+/// and its entries: one for each effect it takes, which its caller selects
+/// (docs/adr/0168, the amendment of 2026-12-19).
+enum {{ machine_name }}Content{{ shell.name }} {
+{% for arm in shell.arms %}
+    {{ arm.variant }},
+{% endfor %}
+}
+{% endif %}
+{% endfor %}
+{% endif %}
 
 impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
 {% if configured %}
@@ -609,7 +627,8 @@ impl{{ policy_slot_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
 {% if configured %}
         self.sce_enter_initial({{ lend_arg }});
 {% else %}
-        self.sce_effect_{{ compiled.effects[compiled.initial_effect].name }}({{ lend_arg }});
+{% set effect_call = compiled.effects[compiled.initial_effect] %}
+        self.sce_effect_{{ effect_call.name }}({% if effect_call.variant is not none %}{{ lend_first }}{{ machine_name }}Content{{ effect_call.name }}::{{ effect_call.variant }}{% else %}{{ lend_arg }}{% endif %});
 {% endif %}
 {% if invokes %}
         self.sce_run_loop(::core::option::Option::None);
@@ -977,13 +996,14 @@ impl<A> {{ machine_name }}Compiled<A> {
 {% for cell in state.cells %}
                 {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
 {% for candidate in cell.candidates %}
+{% set effect_call = compiled.effects[candidate.effect] %}
 {% if candidate.guarded %}
                     if self.policy.sce_guard_{{ candidate.guard }}({{ lend_first }}sce_event_data) {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
 {% if macrostep %}
                         self.run.count_microstep();
 {% endif %}
-                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
+                        self.sce_effect_{{ effect_call.name }}({% if effect_call.variant is not none %}{{ lend_first }}{{ machine_name }}Content{{ effect_call.name }}::{{ effect_call.variant }}{% else %}{{ lend_arg }}{% endif %});
                         return;
                     }
 {% else %}
@@ -991,7 +1011,7 @@ impl<A> {{ machine_name }}Compiled<A> {
 {% if macrostep %}
                     self.run.count_microstep();
 {% endif %}
-                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
+                    self.sce_effect_{{ effect_call.name }}({% if effect_call.variant is not none %}{{ lend_first }}{{ machine_name }}Content{{ effect_call.name }}::{{ effect_call.variant }}{% else %}{{ lend_arg }}{% endif %});
                     return;
 {% endif %}
 {% endfor %}
@@ -1018,7 +1038,7 @@ impl<A> {{ machine_name }}Compiled<A> {
             match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.stop_exits is not none %}
-                {{ machine_name }}State::{{ state.id | to_state_variant }} => self.sce_exits_{{ compiled.exit_chain_names[state.stop_exits] }}({{ lend_arg }}),
+                {{ machine_name }}State::{{ state.id | to_state_variant }} => {% if state.stop_exits.hook is not none %}self.policy.sce_exit_{{ state.stop_exits.hook }}({{ body_args }}){% else %}self.sce_exits_{{ compiled.exit_chain_names[state.stop_exits.chain] }}({{ lend_arg }}){% endif %},
 {% endif %}
 {% endfor %}
                 _ => {}
@@ -1310,12 +1330,13 @@ impl<A> {{ machine_name }}Compiled<A> {
 {% if state.eventless %}
             {{ machine_name }}State::{{ state.id | to_state_variant }} => {
 {% for candidate in state.eventless %}
+{% set effect_call = compiled.effects[candidate.effect] %}
 {% if candidate.guarded %}
                 if self.policy.sce_guard_{{ candidate.guard }}({{ lend_first }}sce_event_data) {
                     if !self.run.refuse_spent_macrostep() {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                         self.run.count_microstep();
-                        self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
+                        self.sce_effect_{{ effect_call.name }}({% if effect_call.variant is not none %}{{ lend_first }}{{ machine_name }}Content{{ effect_call.name }}::{{ effect_call.variant }}{% else %}{{ lend_arg }}{% endif %});
                     }
                     return true;
                 }
@@ -1323,7 +1344,7 @@ impl<A> {{ machine_name }}Compiled<A> {
                 if !self.run.refuse_spent_macrostep() {
                     self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                     self.run.count_microstep();
-                    self.sce_effect_{{ compiled.effects[candidate.effect].name }}({{ lend_arg }});
+                    self.sce_effect_{{ effect_call.name }}({% if effect_call.variant is not none %}{{ lend_first }}{{ machine_name }}Content{{ effect_call.name }}::{{ effect_call.variant }}{% else %}{{ lend_arg }}{% endif %});
                 }
                 return true;
 {% endif %}
@@ -1345,29 +1366,53 @@ impl<A> {{ machine_name }}Compiled<A> {
    entries is printed as is named by what it does, by the ids and names no
    build of a product line changes, and printed in the order of the names, so
    every build that prints one prints it alike and at its place. #}
-{% for effect in compiled.effects | sort(attribute='name', case_sensitive=true) %}
+{# docs/adr/0168, the amendment of 2026-12-19: the effects whose calls are
+   the same but for their content are one shell, which runs between its exits
+   and its entries the content its caller selects where it has more than one;
+   a chain or a path that runs one hook is that hook, called in its place. #}
+{% for shell in compiled.shells | sort(attribute='name', case_sensitive=true) %}
 
 {% set effect_body %}
-{% if effect.exits is not none %}
-        self.sce_exits_{{ compiled.exit_chain_names[effect.exits] }}({{ lend_arg }});
+{% if shell.exits is not none %}
+{% if shell.exits.hook is not none %}
+        self.policy.sce_exit_{{ shell.exits.hook }}({{ body_args }});
+{% else %}
+        self.sce_exits_{{ compiled.exit_chain_names[shell.exits.chain] }}({{ lend_arg }});
 {% endif %}
-{% if effect.content is not none %}
-        self.policy.sce_content_{{ effect.content }}({{ body_args }});
 {% endif %}
-{% if effect.entries is not none %}
-        self.sce_entries_{{ compiled.entry_path_names[effect.entries] }}({{ lend_arg }});
+{% if shell.arms is not none %}
+        match sce_content {
+{% for arm in shell.arms %}
+            {{ machine_name }}Content{{ shell.name }}::{{ arm.variant }} => {% if arm.content is not none %}self.policy.sce_content_{{ arm.content }}({{ body_args }}){% else %}{}{% endif %},
+{% endfor %}
+        }
+{% elif shell.content is not none %}
+        self.policy.sce_content_{{ shell.content }}({{ body_args }});
 {% endif %}
-        self.run.enter({{ machine_name }}State::{{ effect.next | to_state_variant }});
-{% if effect.ends %}
-        self.run.end_in({{ machine_name }}State::{{ effect.next | to_state_variant }});
-{% if effect.end_exits is not none %}
-        self.sce_exits_{{ compiled.exit_chain_names[effect.end_exits] }}({{ lend_arg }});
+{% if shell.entries is not none %}
+{% if shell.entries.enter is not none %}
+        self.policy.sce_enter_{{ shell.entries.enter }}({{ body_args }});
+{% elif shell.entries.initial is not none %}
+        self.policy.sce_initial_{{ shell.entries.initial }}({{ body_args }});
+{% else %}
+        self.sce_entries_{{ compiled.entry_path_names[shell.entries.path] }}({{ lend_arg }});
+{% endif %}
+{% endif %}
+        self.run.enter({{ machine_name }}State::{{ shell.next | to_state_variant }});
+{% if shell.ends %}
+        self.run.end_in({{ machine_name }}State::{{ shell.next | to_state_variant }});
+{% if shell.end_exits is not none %}
+{% if shell.end_exits.hook is not none %}
+        self.policy.sce_exit_{{ shell.end_exits.hook }}({{ body_args }});
+{% else %}
+        self.sce_exits_{{ compiled.exit_chain_names[shell.end_exits.chain] }}({{ lend_arg }});
+{% endif %}
 {% endif %}
         self.run.exit();
 {% endif %}
 {% endset %}
-    // {{ effect.description }}
-    fn sce_effect_{{ effect.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(effect_body) }}: &mut L{% endif %}){{ lend_where }} {
+    // {{ shell.description }}
+    fn sce_effect_{{ shell.name }}{{ lend_generics }}(&mut self{% if lent_form %}, {{ "sce_lend" | named_if_read(effect_body) }}: &mut L{% endif %}{% if shell.arms is not none %}, sce_content: {{ machine_name }}Content{{ shell.name }}{% endif %}){{ lend_where }} {
 {{ effect_body }}    }
 {% endfor %}
 {% for function in compiled.exit_chain_functions %}

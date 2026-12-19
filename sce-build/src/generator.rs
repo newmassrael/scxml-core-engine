@@ -3890,9 +3890,14 @@ fn c11_engine_tables(
 /// `<sce:action>` calls the backend has lowered, so it is judged on what is
 /// printed. Each state's onentry, onexit and initial content, and each
 /// transition's guard and content, is one function of the policy, and each
-/// distinct exit chain and entry path of those calls is one function of the
-/// machine (docs/adr/0168, decision 2): the lists of those functions say which
-/// are written, and an effect names only the ones that have something to run.
+/// distinct exit chain and entry path of two of those calls or more is one
+/// function of the machine (docs/adr/0168, decision 2): the lists of those
+/// functions say which are written, and an effect names only the ones that
+/// have something to run, and a hook itself where its chain or its path would
+/// call that hook alone. The effects whose calls are the same but for their
+/// content are one function, a shell (`shells`), told its content by a
+/// selector where it has more than one (docs/adr/0168, the amendment of
+/// 2026-12-19); an effect (`effects`) names its shell and its arm.
 /// A guard may read the typed payload of the event its transition takes
 /// (docs/adr/0168, stage 2): each guard function is handed the data the door
 /// delivered, as the policy's `guard_holds` is.
@@ -4015,177 +4020,210 @@ fn rows_machine(
     events: &[&str],
     null_event: u16,
 ) -> Option<serde_json::Value> {
-    use crate::effect_plan::{content_configuration, ids, in_predicate, Effect, PlanCell};
+    use crate::effect_plan::{
+        content_configuration, ids, in_predicate, Effect, EntriesCall, EntryCall, ExitsCall,
+        PlanCell, ShellCall, Shells,
+    };
+    use serde_json::Value;
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
     // The functions of the policy that ask `In()`, each printed once for each
     // set of answers the configurations it runs in give it (docs/adr/0168, the
     // amendment of 2026-12-17).
     let guard_variants: std::cell::RefCell<InVariants> = std::cell::RefCell::default();
-    let content_variants: std::cell::RefCell<InVariants> = std::cell::RefCell::default();
+    let mut content_variants = InVariants::default();
     let acts = CompiledActs {
-        lowered,
-        tables,
-        finals: &plan.finals,
-        invoking: &plan.invoking,
+        hooks: crate::effect_plan::StateHooks {
+            model: lowered,
+            tables,
+            finals: &plan.finals,
+            invoking: &plan.invoking,
+        },
     };
-    let enters = |state: u16| acts.enters(state);
-    let invokes = |state: u16| acts.invokes(state);
-    let initial = |state: u16| acts.initial(state);
-    let acting_exits = |states: &[u16]| -> Vec<u16> {
-        states.iter().copied().filter(|&s| acts.exits(s)).collect()
+    // What an effect's content is printed as: the function of the policy that
+    // runs it, the one printed for the configuration it runs in where it asks
+    // `In()`, and what it does, by what no build of a product line changes
+    // (docs/adr/0234).
+    let content_of = |effect: &Effect| -> Option<PrintedContent> {
+        let transition = effect.content?;
+        let asked = crate::effect_plan::written(lowered, tables, transition)
+            .map(|written| in_predicate::asked_by_content(&written.actions))
+            .unwrap_or_default();
+        let active = ids(tables, &content_configuration(tables, effect));
+        let function = match content_variants.function(transition, &asked, &active) {
+            Value::String(name) => name,
+            number => number.to_string(),
+        };
+        let written = tables
+            .transitions
+            .get(usize::from(transition))
+            .map(|row| rust_transition_name(lowered, tables, row))
+            .unwrap_or_default();
+        let answered = function
+            .split_once("_in_")
+            .map(|(_, answers)| format!(", In() {answers}"))
+            .unwrap_or_default();
+        Some(PrintedContent {
+            described: format!("{written}{answered}"),
+            function,
+        })
     };
-    // Each distinct exit chain and each distinct entry path is one function
-    // the effects call (docs/adr/0168, decision 2): the code twin of the
-    // tables' pool of entry paths. A chain with nothing to run is no function.
-    let exit_chains: std::cell::RefCell<Vec<Vec<u16>>> = std::cell::RefCell::default();
-    let entry_paths: std::cell::RefCell<Vec<Vec<serde_json::Value>>> =
-        std::cell::RefCell::default();
-    fn pooled<T: PartialEq>(pool: &std::cell::RefCell<Vec<T>>, item: T) -> usize {
-        let mut pool = pool.borrow_mut();
-        match pool.iter().position(|known| *known == item) {
-            Some(position) => position,
-            None => {
-                pool.push(item);
-                pool.len() - 1
-            }
-        }
-    }
-    let exit_chain = |states: &[u16]| -> Option<usize> {
-        let chain = acting_exits(states);
-        (!chain.is_empty()).then(|| pooled(&exit_chains, chain))
-    };
-    // What a chain of exits or a path of entries does, by the ids no build of a
-    // product line changes: what the function it is printed as is named by
-    // (docs/adr/0234), as an effect is by what it does.
-    let exits_text = |chain: &[u16]| {
-        chain
+    // The functions of the effects, the chains and the paths, and the call
+    // that takes each effect, as the plan shares them (docs/adr/0168, decision
+    // 2 and the amendment of 2026-12-19).
+    let shells = Shells::of(plan, &acts.hooks, content_of);
+    // What a chain of exits or a path of entries does, by the ids no build of
+    // a product line changes: what the function it is printed as is named by
+    // (docs/adr/0234), as a shell is by what it does.
+    let exits_text = |states: &[u16]| {
+        states
             .iter()
             .map(|&state| id(state))
             .collect::<Vec<&str>>()
             .join(" ")
     };
-    let entries_text = |path: &[serde_json::Value]| {
+    let entries_text = |path: &[EntryCall]| {
         path.iter()
             .map(|entry| {
                 format!(
                     "{} (enter {}, initial {}, invokes {})",
-                    entry["id"].as_str().unwrap_or_default(),
-                    entry["enter"],
-                    entry["initial"],
-                    entry["invokes"]
+                    id(entry.state),
+                    entry.enter,
+                    entry.initial,
+                    entry.invokes
                 )
             })
             .collect::<Vec<String>>()
             .join(" ")
     };
-    let effect_json = |effect: &Effect| {
-        let entries: Vec<serde_json::Value> = effect
-            .entries
-            .iter()
-            .filter(|step| {
-                enters(step.state)
-                    || (step.by_default && initial(step.state))
-                    || invokes(step.state)
-            })
-            .map(|step| {
-                serde_json::json!({
-                    "state": step.state,
-                    "id": id(step.state),
-                    "enter": enters(step.state),
-                    "initial": step.by_default && initial(step.state),
-                    "invokes": invokes(step.state),
-                })
-            })
-            .collect();
-        let entered = entries_text(&entries);
-        let entries = (!entries.is_empty()).then(|| pooled(&entry_paths, entries));
-        // A run that ends is exited where it ended, as Appendix D's
-        // exitInterpreter exits it: the top-level <final>, alone.
-        let end_chain = if effect.ends {
-            plan.state(effect.next)
-                .map(|state| acting_exits(&state.stop_exits))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let end_exits = (!end_chain.is_empty()).then(|| pooled(&exit_chains, end_chain.clone()));
-        // Content that asks `In()` is run by the function printed for the
-        // configuration the effect runs it in.
-        let content_function = effect.content.map(|transition| {
-            let asked = crate::effect_plan::written(lowered, tables, transition)
-                .map(|written| in_predicate::asked_by_content(&written.actions))
-                .unwrap_or_default();
-            let active = ids(tables, &content_configuration(tables, effect));
-            content_variants
-                .borrow_mut()
-                .function(transition, &asked, &active)
-        });
-        let content = effect
-            .content
-            .and_then(|transition| tables.transitions.get(usize::from(transition)))
-            .map(|row| rust_transition_name(lowered, tables, row))
-            .unwrap_or_default();
-        let answered = content_function
-            .as_ref()
-            .and_then(serde_json::Value::as_str)
-            .and_then(|name| name.split_once("_in_"))
-            .map(|(_, answers)| format!(", In() {answers}"))
-            .unwrap_or_default();
-        let description = format!(
-            "exits [{}], runs [{}{}], enters [{}], is in {}{}",
-            exits_text(&acting_exits(&effect.exits)),
-            content,
-            answered,
-            entered,
-            id(effect.next),
-            if effect.ends {
-                format!(", ends, exits [{}]", exits_text(&end_chain))
-            } else {
-                String::new()
-            }
-        );
-        serde_json::json!({
-            "exits": exit_chain(&effect.exits),
-            "content": content_function,
-            "entries": entries,
-            "next": id(effect.next),
-            "ends": effect.ends,
-            "end_exits": end_exits,
-            "description": description,
-        })
+    let exited = |call: Option<ExitsCall>| {
+        call.map(|call| exits_text(&shells.exited(call)))
+            .unwrap_or_default()
     };
-    // An effect is printed by the calls it makes, so effects that differ only
-    // in states with nothing to run are one function: the effect classes of
-    // the printed body. The initial entry is one more effect, printed with the
-    // others.
-    let mut effects: Vec<serde_json::Value> = Vec::new();
-    let mut class_of = |effect: &Effect| -> usize {
-        let printed = effect_json(effect);
-        match effects.iter().position(|known| *known == printed) {
-            Some(position) => position,
-            None => {
-                effects.push(printed);
-                effects.len() - 1
-            }
+    let entered = |call: Option<EntriesCall>| {
+        call.map(|call| entries_text(&shells.entered(call)))
+            .unwrap_or_default()
+    };
+    // A call of exits or of entries as the template prints it: the hook of
+    // the one state that runs one (`hook`; `enter`, `initial`), or the
+    // function of a chain or a path by its place in its pool (`chain`, `path`).
+    let exits_json = |call: Option<ExitsCall>| match call {
+        None => Value::Null,
+        Some(ExitsCall::Hook(state)) => serde_json::json!({ "hook": state, "chain": null }),
+        Some(ExitsCall::Chain(chain)) => serde_json::json!({ "hook": null, "chain": chain }),
+    };
+    let entries_json = |call: Option<EntriesCall>| match call {
+        None => Value::Null,
+        Some(EntriesCall::Enter(state)) => {
+            serde_json::json!({ "enter": state, "initial": null, "path": null })
+        }
+        Some(EntriesCall::Initial(state)) => {
+            serde_json::json!({ "enter": null, "initial": state, "path": null })
+        }
+        Some(EntriesCall::Path(path)) => {
+            serde_json::json!({ "enter": null, "initial": null, "path": path })
         }
     };
-    let classes: Vec<usize> = plan.effects.iter().map(&mut class_of).collect();
-    let initial_effect = class_of(&plan.initial);
-    // Each effect's function is named by what it does (docs/adr/0234).
-    let descriptions: Vec<String> = effects
+    // Each shell is named by what it does (docs/adr/0234): one of one arm as
+    // its effect was, and one of more by each content it may run.
+    let descriptions: Vec<String> = shells
+        .shells
         .iter()
-        .map(|effect| {
-            effect["description"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string()
+        .map(|shell| {
+            let runs = match shell.arms.as_slice() {
+                [arm] => format!(
+                    "runs [{}]",
+                    arm.as_ref()
+                        .map_or("", |content| content.described.as_str())
+                ),
+                arms => format!(
+                    "runs one of [{}]",
+                    arms.iter()
+                        .map(|arm| {
+                            arm.as_ref()
+                                .map_or("nothing", |content| content.described.as_str())
+                        })
+                        .collect::<Vec<&str>>()
+                        .join("; ")
+                ),
+            };
+            format!(
+                "exits [{}], {runs}, enters [{}], is in {}{}",
+                exited(shell.exits),
+                entered(shell.entries),
+                id(shell.next),
+                if shell.ends {
+                    format!(", ends, exits [{}]", exited(shell.end_exits))
+                } else {
+                    String::new()
+                }
+            )
         })
         .collect();
-    for (effect, name) in effects.iter_mut().zip(rust_identity_names(&descriptions)) {
-        effect["name"] = serde_json::Value::String(name);
-    }
-    let candidates_of = |cell: &PlanCell, active: &[&str]| -> Vec<serde_json::Value> {
+    let names = rust_identity_names(&descriptions);
+    // The variant of a shell's selector that runs `content`: `T` and the
+    // function's name, or `Nothing` for no content.
+    let variant = |content: &Option<PrintedContent>| match content {
+        Some(content) => format!("T{}", content.function.replace("_in_", "In")),
+        None => "Nothing".to_owned(),
+    };
+    let shells_json: Vec<Value> = shells
+        .shells
+        .iter()
+        .zip(&descriptions)
+        .zip(&names)
+        .map(|((shell, description), name)| {
+            let selects = shell.selects();
+            let arms = selects.then(|| {
+                shell
+                    .arms
+                    .iter()
+                    .map(|arm| {
+                        serde_json::json!({
+                            "variant": variant(arm),
+                            "content": arm.as_ref().map(|content| content.function.as_str()),
+                        })
+                    })
+                    .collect::<Vec<Value>>()
+            });
+            let content = shell
+                .arms
+                .first()
+                .filter(|_| !selects)
+                .and_then(Option::as_ref)
+                .map(|content| content.function.as_str());
+            serde_json::json!({
+                "name": name,
+                "description": description,
+                "exits": exits_json(shell.exits),
+                "content": content,
+                "arms": arms,
+                "entries": entries_json(shell.entries),
+                "next": id(shell.next),
+                "ends": shell.ends,
+                "end_exits": exits_json(shell.end_exits),
+            })
+        })
+        .collect();
+    // The call that takes an effect: its shell by its place (`shell`) and by
+    // its name (`name`), and, for a shell that selects, its arm by its place
+    // (`arm`) and by its variant (`variant`).
+    let call_json = |call: &ShellCall| {
+        let shell = &shells.shells[call.shell];
+        let arm = shell.selects().then_some(call.arm);
+        serde_json::json!({
+            "shell": call.shell,
+            "name": names[call.shell],
+            "arm": arm,
+            "variant": arm.map(|arm| variant(&shell.arms[arm])),
+        })
+    };
+    // Each effect of the plan, by its place in the plan, and the initial entry
+    // after them.
+    let mut effects: Vec<Value> = shells.effects.iter().map(call_json).collect();
+    let initial_effect = effects.len();
+    effects.push(call_json(&shells.initial));
+    let candidates_of = |cell: &PlanCell, active: &[&str]| -> Vec<Value> {
         cell.candidates
             .iter()
             .map(|candidate| {
@@ -4205,22 +4243,23 @@ fn rows_machine(
                     "source": id(candidate.source),
                     "index": candidate.index_in_source,
                     "guarded": candidate.guarded,
-                    "effect": classes[candidate.effect],
+                    "effect": candidate.effect,
                 })
             })
             .collect()
     };
-    let states: Vec<serde_json::Value> = plan
+    let states: Vec<Value> = plan
         .states
         .iter()
-        .map(|state| {
+        .zip(&shells.stops)
+        .map(|(state, &stop)| {
             // The states active while it is the atomic one: it and its
             // ancestors, in exit order, each by its id.
             let active = ids(tables, &state.stop_exits);
             // The null event's cell among them: a host may deliver the null
             // event itself, and the engine selects for it what it selects for
             // no event, the eventless transitions (docs/adr/0168, stage 2).
-            let cells: Vec<serde_json::Value> = state
+            let cells: Vec<Value> = state
                 .cells
                 .iter()
                 .map(|cell| {
@@ -4239,7 +4278,7 @@ fn rows_machine(
                 .collect();
             // The cell of the null event: the eventless transitions the
             // macrostep asks for after each microstep, in the order asked.
-            let eventless: Vec<serde_json::Value> = state
+            let eventless: Vec<Value> = state
                 .cells
                 .iter()
                 .find(|cell| cell.event == null_event)
@@ -4249,7 +4288,7 @@ fn rows_machine(
                 "id": id(state.state),
                 "cells": cells,
                 "eventless": eventless,
-                "stop_exits": exit_chain(&state.stop_exits),
+                "stop_exits": exits_json(stop),
                 "active": active,
             })
         })
@@ -4272,30 +4311,46 @@ fn rows_machine(
             crate::effect_plan::written(lowered, tables, function)
                 .is_some_and(|written| !in_predicate::asked_by_guard(written).is_empty())
         });
-    functions.contents = content_variants
-        .into_inner()
-        .of(functions.contents, |function| {
-            crate::effect_plan::written(lowered, tables, function)
-                .is_some_and(|written| !in_predicate::asked_by_content(&written.actions).is_empty())
-        });
+    functions.contents = content_variants.of(functions.contents, |function| {
+        crate::effect_plan::written(lowered, tables, function)
+            .is_some_and(|written| !in_predicate::asked_by_content(&written.actions).is_empty())
+    });
     // The functions of the chains and the paths, each named by what it does,
     // in the order of their names, which no build of a product line changes
     // (docs/adr/0234); `exit_chain_names` and `entry_path_names` name each by
     // its number in its pool.
-    let exit_chains = exit_chains.into_inner();
-    let entry_paths = entry_paths.into_inner();
     let exit_chain_names = rust_identity_names(
-        &exit_chains
+        &shells
+            .exit_chains
             .iter()
             .map(|chain| exits_text(chain.as_slice()))
             .collect::<Vec<String>>(),
     );
     let entry_path_names = rust_identity_names(
-        &entry_paths
+        &shells
+            .entry_paths
             .iter()
             .map(|path| entries_text(path.as_slice()))
             .collect::<Vec<String>>(),
     );
+    // Each entry of a path as the template prints it.
+    let entry_paths: Vec<Vec<Value>> = shells
+        .entry_paths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "state": entry.state,
+                        "id": id(entry.state),
+                        "enter": entry.enter,
+                        "initial": entry.initial,
+                        "invokes": entry.invokes,
+                    })
+                })
+                .collect()
+        })
+        .collect();
     let functions_of = |names: &[String], bodies: Vec<serde_json::Value>| {
         let by_name: std::collections::BTreeMap<&String, serde_json::Value> =
             names.iter().zip(bodies).collect();
@@ -4306,7 +4361,8 @@ fn rows_machine(
     };
     let exit_chain_functions = functions_of(
         &exit_chain_names,
-        exit_chains
+        shells
+            .exit_chains
             .iter()
             .map(|chain| serde_json::json!(chain))
             .collect(),
@@ -4329,6 +4385,7 @@ fn rows_machine(
         "eventless": eventless,
         "eventless_guarded": eventless_guarded,
         "states": states,
+        "shells": shells_json,
         "effects": effects,
         "initial_effect": initial_effect,
         "enter": functions.enter,
@@ -4336,13 +4393,23 @@ fn rows_machine(
         "initial": functions.initial,
         "guards": functions.guards,
         "contents": functions.contents,
-        "exit_chains": exit_chains,
+        "exit_chains": shells.exit_chains,
         "entry_paths": entry_paths,
         "exit_chain_names": exit_chain_names,
         "entry_path_names": entry_path_names,
         "exit_chain_functions": exit_chain_functions,
         "entry_path_functions": entry_path_functions,
     }))
+}
+
+/// The content an effect of a machine of rows runs, as its shell prints it:
+/// the function of the policy that runs it (`sce_content_<function>`), and
+/// what it does, by the transition it is written in and the `In()` answers it
+/// is printed for. Ordered by the function, which orders a shell's arms.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct PrintedContent {
+    function: String,
+    described: String,
 }
 
 /// The functions of the policy that ask `In()` as a printed body calls them:
@@ -4555,10 +4622,12 @@ fn rust_configured_machine(
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
     let acts = CompiledActs {
-        lowered,
-        tables,
-        finals: &plan.finals,
-        invoking: &plan.invoking,
+        hooks: crate::effect_plan::StateHooks {
+            model: lowered,
+            tables,
+            finals: &plan.finals,
+            invoking: &plan.invoking,
+        },
     };
     let mask = |set: u128| -> Value {
         if set == 0 {
@@ -4752,7 +4821,7 @@ fn rust_configured_machine(
     // last first.
     let exits: Vec<Value> = numbers(tables.states.len())
         .rev()
-        .filter(|&state| acts.exits(state))
+        .filter(|&state| acts.hooks.exits(state))
         .map(|state| {
             serde_json::json!({
                 "number": state,
@@ -4771,9 +4840,9 @@ fn rust_configured_machine(
                 })
                 .map(|history| serde_json::json!({ "number": history, "bit": mask(bit(history)) }))
                 .collect();
-            let acting = acts.enters(state)
-                || acts.initial(state)
-                || acts.invokes(state)
+            let acting = acts.hooks.enters(state)
+                || acts.hooks.initial(state)
+                || acts.hooks.invokes(state)
                 || !histories.is_empty();
             acting.then(|| {
                 serde_json::json!({
@@ -4781,9 +4850,9 @@ fn rust_configured_machine(
                     "id": id(state),
                     "bit": mask(bit(state)),
                     "upto": mask(upto(state)),
-                    "enter": acts.enters(state),
-                    "initial": acts.initial(state),
-                    "invokes": acts.invokes(state),
+                    "enter": acts.hooks.enters(state),
+                    "initial": acts.hooks.initial(state),
+                    "invokes": acts.hooks.invokes(state),
                     "histories": histories,
                 })
             })
@@ -4839,16 +4908,14 @@ fn rust_configured_machine(
 }
 
 /// What each state and each written transition of a machine printed as its
-/// own transition body has to run, read from the lowered model as the
-/// engine's hooks read it: one reading for both plans (docs/adr/0168, stages 2
-/// and 3), so the policy's functions of either are chosen alike.
+/// own transition body has to run, spelled for the template: the hooks each
+/// state runs as the plan reads them ([`StateHooks`]), one reading for both
+/// plans (docs/adr/0168, stages 2 and 3), so the policy's functions of either
+/// are chosen alike.
+///
+/// [`StateHooks`]: crate::effect_plan::StateHooks
 struct CompiledActs<'m> {
-    lowered: &'m SCXMLModel,
-    tables: &'m crate::document_tables::DocumentTables,
-    /// The plan's `<final>`s whose entry does more than their `<onentry>`.
-    finals: &'m [crate::effect_plan::PlanFinal],
-    /// The plan's states that invoke.
-    invoking: &'m [u16],
+    hooks: crate::effect_plan::StateHooks<'m>,
 }
 
 /// The policy's functions a printed body calls, as the template names them:
@@ -4871,47 +4938,7 @@ struct PolicyFunctions {
 
 impl<'m> CompiledActs<'m> {
     fn id(&self, state: u16) -> &'m str {
-        self.tables.states[usize::from(state)].id.as_str()
-    }
-
-    fn state_of(&self, state: u16) -> Option<&'m crate::model::State> {
-        self.lowered.states.get(self.id(state))
-    }
-
-    /// A `<final>` whose entry raises a done event, evaluates `<donedata>` or
-    /// may complete a `<parallel>` does so in the function of its entry, after
-    /// its `<onentry>`, as the engine's entry hook does (docs/adr/0168, stage
-    /// 2, step 4).
-    fn finishes(&self, state: u16) -> bool {
-        self.finals
-            .iter()
-            .any(|plan_final| plan_final.state == state)
-    }
-
-    fn enters(&self, state: u16) -> bool {
-        self.finishes(state)
-            || self
-                .state_of(state)
-                .is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
-    }
-
-    /// A state that invokes defers its invocations in its entry and cancels
-    /// them in its exit, as the engine's hooks do (docs/adr/0168, stage 2,
-    /// step 5).
-    fn invokes(&self, state: u16) -> bool {
-        self.invoking.contains(&state)
-    }
-
-    fn exits(&self, state: u16) -> bool {
-        self.invokes(state)
-            || self
-                .state_of(state)
-                .is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
-    }
-
-    fn initial(&self, state: u16) -> bool {
-        self.state_of(state)
-            .is_some_and(|s| !s.initial_transition_actions.is_empty())
+        self.hooks.tables.states[usize::from(state)].id.as_str()
     }
 
     /// The states active while the entry, the initial content or the exit of
@@ -4922,8 +4949,8 @@ impl<'m> CompiledActs<'m> {
     /// is of the class only where it asks none.
     fn active(&self, state: u16) -> Vec<&'m str> {
         crate::effect_plan::ids(
-            self.tables,
-            &crate::effect_plan::active_from(self.tables, state),
+            self.hooks.tables,
+            &crate::effect_plan::active_from(self.hooks.tables, state),
         )
     }
 
@@ -4934,31 +4961,31 @@ impl<'m> CompiledActs<'m> {
         use crate::document_tables::TransitionOrigin;
 
         let states =
-            || (0..self.tables.states.len()).filter_map(|number| u16::try_from(number).ok());
+            || (0..self.hooks.tables.states.len()).filter_map(|number| u16::try_from(number).ok());
         let enter = states()
-            .filter(|&number| self.enters(number))
+            .filter(|&number| self.hooks.enters(number))
             .map(|number| {
                 serde_json::json!({
                     "number": number,
                     "id": self.id(number),
                     "active": self.active(number),
-                    "final": self.finishes(number),
+                    "final": self.hooks.finishes(number),
                 })
             })
             .collect();
         let exit = states()
-            .filter(|&number| self.exits(number))
+            .filter(|&number| self.hooks.exits(number))
             .map(|number| {
                 serde_json::json!({
                     "number": number,
                     "id": self.id(number),
                     "active": self.active(number),
-                    "cancels": self.invokes(number),
+                    "cancels": self.hooks.invokes(number),
                 })
             })
             .collect();
         let initial = states()
-            .filter(|&number| self.initial(number))
+            .filter(|&number| self.hooks.initial(number))
             .map(|number| {
                 serde_json::json!({
                     "number": number,
@@ -4969,7 +4996,7 @@ impl<'m> CompiledActs<'m> {
             .collect();
         let mut guards: Vec<serde_json::Value> = Vec::new();
         let mut contents: Vec<serde_json::Value> = Vec::new();
-        for (number, row) in self.tables.transitions.iter().enumerate() {
+        for (number, row) in self.hooks.tables.transitions.iter().enumerate() {
             let (TransitionOrigin::Written { index_in_source }, Some(source)) =
                 (row.origin, row.source)
             else {
@@ -4985,7 +5012,7 @@ impl<'m> CompiledActs<'m> {
                 })
             };
             let transition = u16::try_from(number).ok()?;
-            if crate::effect_plan::is_guarded(self.lowered, self.tables, transition) {
+            if crate::effect_plan::is_guarded(self.hooks.model, self.hooks.tables, transition) {
                 guards.push(function());
             }
             if row.has_content {
@@ -13428,13 +13455,15 @@ mod tests {
             let mut model = parse(&format!(
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
   {before}
-  <state id="idle">
+  <state id="idle" initial="resting">
     <onexit><log label="out"/></onexit>
     <transition event="open" target="busy"/>
+    <state id="resting"><onexit><log label="rested"/></onexit></state>
   </state>
-  <state id="busy">
+  <state id="busy" initial="working">
     <onentry><log label="in"/></onentry>
     <transition event="close" target="idle"/>
+    <state id="working"><onentry><log label="working"/></onentry></state>
   </state>
 </scxml>"#
             ));
@@ -13460,34 +13489,43 @@ mod tests {
                 .unwrap_or_else(|| panic!("no cell of `{state}` for `{event}` in {compiled}"));
             let class = cell["candidates"][0]["effect"].as_u64().expect("an effect");
             let effect = &compiled["effects"][usize::try_from(class).expect("an index")];
-            let pooled = |key: &str, pool: &str| match effect[key].as_u64() {
+            let shell = effect["shell"].as_u64().expect("a shell");
+            let shell = &compiled["shells"][usize::try_from(shell).expect("an index")];
+            let pooled = |key: &str, function: &str, pool: &str| match shell[key][function].as_u64()
+            {
                 Some(number) => compiled[pool][usize::try_from(number).expect("an index")].clone(),
                 None => serde_json::Value::Null,
             };
             (
                 effect["name"].clone(),
-                pooled("exits", "exit_chain_names"),
-                pooled("entries", "entry_path_names"),
+                pooled("exits", "chain", "exit_chain_names"),
+                pooled("entries", "path", "entry_path_names"),
             )
         };
         let alone = machine("");
         let after = machine(r#"<state id="audit"><transition event="go" target="idle"/></state>"#);
-        let (open, idle_exits, busy_entries) = names(&alone, "idle", "open");
+        let (open, idle_exits, busy_entries) = names(&alone, "resting", "open");
         assert_eq!(
             open.as_str().map(str::len),
             Some(16),
             "64 bits of a digest, in hexadecimal: {open}"
         );
-        assert!(idle_exits.is_string(), "`idle` runs its exit: {alone}");
-        assert!(busy_entries.is_string(), "`busy` runs its entry: {alone}");
+        assert!(
+            idle_exits.is_string(),
+            "`resting` and `idle` run their exits: {alone}"
+        );
+        assert!(
+            busy_entries.is_string(),
+            "`busy` and `working` run their entries: {alone}"
+        );
         assert_eq!(
-            names(&after, "idle", "open"),
+            names(&after, "resting", "open"),
             (open.clone(), idle_exits, busy_entries),
             "a state written before moves no name"
         );
-        let (close, ..) = names(&alone, "busy", "close");
+        let (close, ..) = names(&alone, "working", "close");
         assert_ne!(close, open, "two effects that do two things have two names");
-        assert_eq!(names(&after, "busy", "close").0, close);
+        assert_eq!(names(&after, "working", "close").0, close);
         // Each function is printed in the order of the names.
         for key in ["exit_chain_functions", "entry_path_functions"] {
             let printed: Vec<&str> = alone[key]
@@ -13499,6 +13537,194 @@ mod tests {
             let mut sorted = printed.clone();
             sorted.sort_unstable();
             assert_eq!(printed, sorted, "{key}");
+        }
+    }
+
+    /// docs/adr/0168, the amendment of 2026-12-19: the effects of a compiled
+    /// Rust machine that differ only in their content are spelled as one
+    /// shell, whose arms the template prints as the variants of its selector,
+    /// each naming the content it runs, and each effect names the shell and
+    /// the variant it takes; the exit of `idle` and the entry of `busy` are
+    /// each one state's hook, called as that hook. A shell of one arm takes no
+    /// selector. Red if `rows_machine` spells a shell for each effect, or a
+    /// selector for a shell of one arm.
+    #[test]
+    fn rust_compiled_effects_alike_but_for_content_share_a_shell_told_its_arm() {
+        let mut model = parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
+  <state id="idle">
+    <onexit><log label="out"/></onexit>
+    <transition event="one" target="busy"><log label="first"/></transition>
+    <transition event="two" target="busy"><log label="second"/></transition>
+    <transition event="three" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry><log label="in"/></onentry>
+    <transition event="close" target="idle"/>
+  </state>
+</scxml>"#,
+        );
+        crate::analyzer::analyze(&mut model, "");
+        let compiled = rust_compiled_machine(&model, &model).expect("of the class");
+        let effect_of = |state: &str, event: &str| {
+            let cell = compiled["states"]
+                .as_array()
+                .expect("states")
+                .iter()
+                .find(|s| s["id"] == state)
+                .and_then(|s| {
+                    s["cells"]
+                        .as_array()
+                        .expect("cells")
+                        .iter()
+                        .find(|c| c["event"] == event)
+                        .cloned()
+                })
+                .unwrap_or_else(|| panic!("no cell of `{state}` for `{event}` in {compiled}"));
+            let class = cell["candidates"][0]["effect"].as_u64().expect("an effect");
+            compiled["effects"][usize::try_from(class).expect("an index")].clone()
+        };
+        let shell_of = |effect: &serde_json::Value| {
+            let shell = effect["shell"].as_u64().expect("a shell");
+            compiled["shells"][usize::try_from(shell).expect("an index")].clone()
+        };
+        let taken = ["one", "two", "three"].map(|event| effect_of("idle", event));
+        assert!(
+            taken
+                .iter()
+                .all(|effect| effect["name"] == taken[0]["name"]),
+            "one shell: {taken:?}"
+        );
+        let shell = shell_of(&taken[0]);
+        let variants: Vec<&str> = shell["arms"]
+            .as_array()
+            .expect("the arms of a shell that selects")
+            .iter()
+            .map(|arm| arm["variant"].as_str().expect("a variant"))
+            .collect();
+        assert_eq!(variants.len(), 3, "{shell}");
+        assert!(
+            variants.contains(&"Nothing"),
+            "`three` runs no content: {shell}"
+        );
+        let mut selected: Vec<&str> = taken
+            .iter()
+            .map(|effect| effect["variant"].as_str().expect("a variant"))
+            .collect();
+        selected.sort_unstable();
+        let mut printed = variants.clone();
+        printed.sort_unstable();
+        assert_eq!(selected, printed, "each effect selects its own arm");
+        assert!(shell["content"].is_null(), "{shell}");
+        assert_eq!(shell["exits"]["hook"], serde_json::json!(0), "{shell}");
+        assert_eq!(shell["entries"]["enter"], serde_json::json!(1), "{shell}");
+        assert!(
+            shell["description"]
+                .as_str()
+                .is_some_and(|description| description.contains("runs one of [")),
+            "{shell}"
+        );
+        assert_eq!(compiled["entry_paths"], serde_json::json!([]), "{compiled}");
+        assert_eq!(compiled["exit_chains"], serde_json::json!([]), "{compiled}");
+        let close = effect_of("busy", "close");
+        assert!(close["variant"].is_null(), "{close}");
+        assert!(close["arm"].is_null(), "{close}");
+        assert!(shell_of(&close)["arms"].is_null(), "{close}");
+    }
+
+    /// docs/adr/0168, the amendment of 2026-12-19: where effects differ only
+    /// in their content, the Rust template prints one shell with an enum of a
+    /// variant for each arm, which its callers name and its `match` runs, and
+    /// the lean C11 template one function taking the arm as a number, which a
+    /// `switch` runs; the lone exit and entry hooks are called in place of a
+    /// chain or a path. Red if either template prints a body for each effect,
+    /// or stops telling a shell its arm.
+    #[test]
+    fn a_shell_and_its_selector_are_printed_by_the_rust_and_the_c11_templates() {
+        const SHARED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext" version="1.0" initial="idle" datamodel="null">
+  <state id="idle">
+    <onexit><sce:action name="left" effect="notice"/></onexit>
+    <transition event="one" target="busy"><sce:action name="first" effect="notice"/></transition>
+    <transition event="two" target="busy"><sce:action name="second" effect="notice"/></transition>
+    <transition event="three" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry><sce:action name="arrived" effect="notice"/></onentry>
+    <transition event="close" target="idle"/>
+  </state>
+</scxml>"#;
+        let squeezed =
+            |code: &str| -> String { code.chars().filter(|c| !c.is_whitespace()).collect() };
+        let mut model = parse(SHARED);
+        crate::analyzer::analyze(&mut model, "");
+        let rust = squeezed(
+            &generate(&model, &crate::find_template_base().join("rust"), false).expect("rust"),
+        );
+        // The machine's name, the shell's and the selector's variants.
+        let selector =
+            regex::Regex::new(r"enum([A-Za-z0-9]+)Content([0-9a-f]+)\{([A-Za-z0-9,]*)\}")
+                .expect("the pattern of a selector");
+        let selectors: Vec<(String, String, String)> = selector
+            .captures_iter(&rust)
+            .map(|found| {
+                (
+                    found[1].to_string(),
+                    found[2].to_string(),
+                    found[3].to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            selectors.len(),
+            1,
+            "one shell selects: {selectors:?}\n{rust}"
+        );
+        let (machine, shell, variants) = &selectors[0];
+        let variants: Vec<&str> = variants.split(',').filter(|v| !v.is_empty()).collect();
+        assert_eq!(variants.len(), 3, "{variants:?}");
+        assert!(variants.contains(&"Nothing"), "{variants:?}");
+        assert!(
+            rust.contains(&format!("sce_content:{machine}Content{shell})")),
+            "the shell takes its arm:\n{rust}"
+        );
+        assert!(rust.contains("matchsce_content{"), "{rust}");
+        assert_eq!(
+            rust.matches(&format!("self.sce_effect_{shell}(")).count(),
+            3,
+            "each of the three candidates calls the shell:\n{rust}"
+        );
+        for hook in ["self.policy.sce_exit_0(", "self.policy.sce_enter_1("] {
+            assert!(rust.contains(hook), "`{hook}` called in place:\n{rust}");
+        }
+        for function in ["fnsce_exits_", "fnsce_entries_"] {
+            assert!(!rust.contains(function), "no `{function}`:\n{rust}");
+        }
+
+        let (_, source) = c11_machine_of(SHARED);
+        let c = squeezed(&source);
+        let shells =
+            regex::Regex::new(r"voidcompiled_effect_([0-9]+)\(brake_compiled_t\*sm,uint32_tarm\)")
+                .expect("the pattern of a shell");
+        let selecting: Vec<String> = shells
+            .captures_iter(&c)
+            .map(|found| found[1].to_string())
+            .collect();
+        assert_eq!(
+            selecting.len(),
+            1,
+            "one shell selects: {selecting:?}\n{source}"
+        );
+        assert!(c.contains("switch(arm){case0u:break;"), "{source}");
+        assert_eq!(
+            c.matches(&format!("compiled_effect_{}(sm,", selecting[0]))
+                .count(),
+            3,
+            "each of the three candidates names its arm:\n{source}"
+        );
+        assert!(c.contains("compiled_enter_1(sm);"), "{source}");
+        for function in ["voidcompiled_exits_", "voidcompiled_entries_"] {
+            assert!(!c.contains(function), "no `{function}`:\n{source}");
         }
     }
 

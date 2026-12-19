@@ -54,6 +54,7 @@ use crate::model::{
 mod configured;
 mod due_slots;
 pub(crate) mod in_predicate;
+mod shells;
 
 pub use configured::{
     members, ConfiguredAsk, ConfiguredCandidate, ConfiguredCell, ConfiguredPlan, PlanConflict,
@@ -61,6 +62,7 @@ pub use configured::{
     TransitionEntry, MOST_BITS,
 };
 pub use due_slots::{DelayedSends, DueName, DueSlots, KeptScheduler, MOST_SLOTS};
+pub use shells::{EntriesCall, EntryCall, ExitsCall, Shell, ShellCall, Shells, StateHooks};
 
 /// The machine of a document of the compiled class, as its printed body takes
 /// each event.
@@ -2335,5 +2337,146 @@ mod tests {
                 state: "idle".to_string(),
             })
         );
+    }
+
+    /// StateIds: idle 0, busy 1, inner 2. `idle` runs a hook as it is entered
+    /// and as it is left, `busy` and `inner` each as they are entered, and
+    /// the three transitions of `idle` into `busy` differ only in their
+    /// content.
+    const SHARED: &str = r#"
+        <state id="idle">
+            <onentry><sce:action name="arrived" effect="notice"/></onentry>
+            <onexit><sce:action name="left" effect="notice"/></onexit>
+            <transition event="a" target="busy"><sce:action name="one" effect="notice"/></transition>
+            <transition event="b" target="busy"><sce:action name="two" effect="notice"/></transition>
+            <transition event="c" target="busy"><sce:action name="three" effect="notice"/></transition>
+        </state>
+        <state id="busy" initial="inner">
+            <onentry><sce:action name="working" effect="notice"/></onentry>
+            <transition event="back" target="idle"/>
+            <state id="inner"><onentry><sce:action name="deep" effect="notice"/></onentry></state>
+        </state>"#;
+
+    /// The plan of `model` and its shells, each content named by the
+    /// transition it is written in.
+    fn shells_of(model: &SCXMLModel) -> (EffectPlan, Shells<u16>) {
+        let plan = plan_of(model).expect("of the class");
+        let tables = DocumentTables::of(model).expect("tables");
+        let hooks = StateHooks {
+            model,
+            tables: &tables,
+            finals: &plan.finals,
+            invoking: &plan.invoking,
+        };
+        let shells = Shells::of(&plan, &hooks, |effect| effect.content);
+        (plan, shells)
+    }
+
+    /// The place in the plan's effects of the effect a state's cell for
+    /// `event` takes by its first candidate.
+    fn effect_at(plan: &EffectPlan, state: u16, event: u16) -> usize {
+        plan.state(state)
+            .and_then(|state| state.cells.iter().find(|cell| cell.event == event))
+            .expect("a cell")
+            .candidates[0]
+            .effect
+    }
+
+    /// docs/adr/0168, the amendment of 2026-12-19: the three transitions of
+    /// `idle` exit and enter alike and differ in their content, so their
+    /// effects are one shell of three arms, each taken by the arm of its own
+    /// content, between the exit hook of `idle` and the path into `busy`.
+    /// Red if a shell is told apart by its content, so that each effect is a
+    /// shell of its own.
+    #[test]
+    fn effects_that_differ_only_in_their_content_are_one_shell_of_an_arm_each() {
+        let model = model_of(SHARED);
+        let (plan, shells) = shells_of(&model);
+        let taken: Vec<(usize, ShellCall)> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                let at = effect_at(&plan, 0, event(&model, name));
+                (at, shells.effects[at])
+            })
+            .collect();
+        let shell = taken[0].1.shell;
+        assert!(
+            taken.iter().all(|(_, call)| call.shell == shell),
+            "one shell: {taken:?}"
+        );
+        let mut contents: Vec<Option<u16>> = taken
+            .iter()
+            .map(|(at, _)| plan.effects[*at].content)
+            .collect();
+        assert!(contents.iter().all(Option::is_some), "{contents:?}");
+        contents.sort_unstable();
+        contents.dedup();
+        assert_eq!(contents.len(), 3, "three contents: {contents:?}");
+        let shared = &shells.shells[shell];
+        assert_eq!(shared.arms, contents, "an arm for each content, in order");
+        assert!(shared.selects(), "a shell of three arms is told which");
+        for (at, call) in &taken {
+            assert_eq!(
+                shared.arms[call.arm], plan.effects[*at].content,
+                "each effect selects the arm of its own content"
+            );
+        }
+        assert_eq!(shared.exits, Some(ExitsCall::Hook(0)));
+        let entered = shared.entries.map(|entries| shells.entered(entries));
+        let entry = |state: u16| EntryCall {
+            state,
+            enter: true,
+            initial: false,
+            invokes: false,
+        };
+        assert_eq!(entered, Some(vec![entry(1), entry(2)]));
+        assert!(
+            matches!(shared.entries, Some(EntriesCall::Path(_))),
+            "a path of two hooks is a function of its own"
+        );
+        assert_eq!(
+            (shared.next, shared.ends, shared.end_exits),
+            (2, false, None)
+        );
+        assert_eq!(
+            shells.shells.len(),
+            2,
+            "the three transitions' shell, and the one `back` shares with the initial entry"
+        );
+    }
+
+    /// docs/adr/0168, the amendment of 2026-12-19: `back` exits nothing that
+    /// runs a hook and enters `idle` alone, whose entry is its `<onentry>`,
+    /// so its effect calls that hook where a path would be, as the entry into
+    /// the initial configuration does, and the two are one shell of one arm,
+    /// which takes no selector. No chain or path of one hook is a function.
+    /// Red if a path of one hook is pooled as a function of its own, or if the
+    /// two effects that call the same hook are two shells.
+    #[test]
+    fn an_entry_path_of_one_onentry_calls_that_states_entry_hook() {
+        let model = model_of(SHARED);
+        let (plan, shells) = shells_of(&model);
+        let back = shells.effects[effect_at(&plan, 2, event(&model, "back"))];
+        assert_eq!(back, shells.initial, "one shell, one arm");
+        let shell = &shells.shells[back.shell];
+        assert_eq!(shell.entries, Some(EntriesCall::Enter(0)));
+        assert_eq!(
+            shell.exits, None,
+            "neither inner nor busy runs a hook as it is left"
+        );
+        assert_eq!(shell.arms, [None]);
+        assert!(!shell.selects(), "a shell of one arm is told nothing");
+        assert!(
+            shells.entry_paths.iter().all(|path| path.len() > 1),
+            "{:?}",
+            shells.entry_paths
+        );
+        assert!(
+            shells.exit_chains.is_empty(),
+            "the exit of idle alone is its hook: {:?}",
+            shells.exit_chains
+        );
+        // A stop in `idle` runs its exit hook, and one in `inner` none.
+        assert_eq!(shells.stops, [Some(ExitsCall::Hook(0)), None]);
     }
 }
