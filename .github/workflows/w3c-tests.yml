@@ -717,7 +717,11 @@ jobs:
     # Gradle's caches as the gate in the image keeps them: its home is the
     # image's own cache directory on this runner (`gate_in_container` in
     # scripts/gate), so `~/.gradle` inside is this path outside. The key names
-    # the image, whose JDK the caches were filled by.
+    # the image, whose JDK the caches were filled by. A new image restores the
+    # caches of the one before it, whose downloads are the same artifacts by
+    # coordinate and checksum: with nothing restored, the first run of a new
+    # image fetched every plugin and library from Maven Central at once and
+    # was refused with 429 (run of d8b4a467135).
     - name: Cache Gradle
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
@@ -727,6 +731,7 @@ jobs:
         key: ${{ runner.os }}-gradle-w3c-host-image-${{ hashFiles('tools/ci-images/host/**') }}-${{ hashFiles('**/*.gradle.kts', '**/gradle-wrapper.properties') }}
         restore-keys: |
           ${{ runner.os }}-gradle-w3c-host-image-${{ hashFiles('tools/ci-images/host/**') }}-
+          ${{ runner.os }}-gradle-w3c-host-image-
 
     # The gate runs in the host image (`container` of its registry entry),
     # which holds the JDK the suites run on. The runner inside the image builds
