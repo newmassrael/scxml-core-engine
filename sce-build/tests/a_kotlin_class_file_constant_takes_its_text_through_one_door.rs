@@ -135,6 +135,30 @@ const FIXED_VOCABULARY: &[Fixed] = &[
                  contract: a `&'static str` of that table",
     },
     Fixed {
+        file: "tools/codegen/templates/forge/kotlin/queue.kt.jinja2",
+        name: "ON_FULL_WORD",
+        attribute: Attribute::ConstVal,
+        reason: "a word of the on-full vocabulary (`refuse`, `drop-newest`, \
+                 `evict-oldest`), written from the enum the document's \
+                 `<sce:on-full>` was read into (`QueueOnFull::word`)",
+    },
+    Fixed {
+        file: "sce-build/src/forge/turn_sample.rs",
+        name: "MIN",
+        attribute: Attribute::ConstVal,
+        reason: "the least number of a ranged input: its type is the Kotlin \
+                 integer type `integer_bounds` admits, never `String`, and its \
+                 value digits or that type's `MIN_VALUE` (`kotlin_bound`)",
+    },
+    Fixed {
+        file: "sce-build/src/forge/turn_sample.rs",
+        name: "MAX",
+        attribute: Attribute::ConstVal,
+        reason: "the most number of a ranged input: its type is the Kotlin \
+                 integer type `integer_bounds` admits, never `String`, and its \
+                 value digits or that type's `MAX_VALUE` (`kotlin_bound`)",
+    },
+    Fixed {
         file: "tools/codegen/templates/forge/kotlin/broadcast_log.kt.jinja2",
         name: "DECLARED_PROGRESS",
         attribute: Attribute::ConstVal,
@@ -291,7 +315,24 @@ fn fills_in(text: &str) -> bool {
     text.replace("{{", "").replace("}}", "").contains('{')
 }
 
-/// The lines of a Rust file that are not inside a `#[cfg(test)] mod`.
+/// `line` with the visibility a Rust item may open with left out: `pub`,
+/// `pub(crate)`, `pub(super)` or `pub(in path)`.
+fn without_visibility(line: &str) -> &str {
+    let Some(rest) = line.strip_prefix("pub") else {
+        return line;
+    };
+    let rest = rest.trim_start();
+    match rest.strip_prefix('(') {
+        Some(scoped) => scoped
+            .split_once(')')
+            .map_or(line, |(_, after)| after.trim_start()),
+        None if rest.len() < line.len() - "pub".len() => rest,
+        None => line,
+    }
+}
+
+/// The lines of a Rust file that are not inside a `#[cfg(test)] mod`, of
+/// any visibility.
 fn production_lines(src: &str) -> Vec<(usize, String)> {
     let only: Vec<String> = code_only(src).lines().map(str::to_string).collect();
     let mask: Vec<String> = code_mask(src).lines().map(str::to_string).collect();
@@ -303,8 +344,8 @@ fn production_lines(src: &str) -> Vec<(usize, String)> {
                 .iter()
                 .find(|l| !l.trim().is_empty())
                 .is_some_and(|l| {
-                    let l = l.trim_start();
-                    (l.starts_with("mod ") || l.starts_with("pub mod ")) && l.contains('{')
+                    let l = without_visibility(l.trim_start());
+                    l.starts_with("mod ") && l.contains('{')
                 });
         if opens_test_module {
             let mut depth = 0i64;
@@ -514,4 +555,12 @@ fn the_readers_find_a_constant_and_an_annotation_and_nothing_else() {
     );
     let kept: Vec<&str> = lines.iter().map(|(_, l)| l.trim()).collect();
     assert_eq!(kept, ["fn a() {}", "fn c() {}"]);
+    let lines = production_lines(
+        "fn a() {}\n#[cfg(test)]\npub(crate) mod tests {\n    fn b() {}\n}\nfn c() {}\n",
+    );
+    let kept: Vec<&str> = lines.iter().map(|(_, l)| l.trim()).collect();
+    assert_eq!(kept, ["fn a() {}", "fn c() {}"]);
+    assert_eq!(without_visibility("pub(in crate::a) mod m {"), "mod m {");
+    assert_eq!(without_visibility("pub mod m {"), "mod m {");
+    assert_eq!(without_visibility("public mod m {"), "public mod m {");
 }
