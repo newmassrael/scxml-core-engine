@@ -276,8 +276,8 @@ static void a_waiting_send_survives_a_restore(void) {
     // 500 ms on, `beat` then `echo`, in the order they were sent.
     static_timers_advance_time_ms(&restored, 500u);
     static_timers_run(&restored);
-    CHECK(trace_of(&restored) == 124, "the sends due together are delivered in the order they were sent: %ld",
-          (long)trace_of(&restored));
+    CHECK(trace_of(&restored) == 124, "the sends due together are delivered in the order they were sent: %lld",
+          (long long)trace_of(&restored));
 
     // `timeout` is due 3 s after that and takes the machine to `done`, not a moment before.
     {
@@ -315,8 +315,8 @@ static void the_id_a_cancel_names_is_part_of_what_is_saved(void) {
     static_timers_advance_time_ms(&restored, 10000u);
     static_timers_run(&restored);
     CHECK(!static_timers_terminal_state(&restored, &done), "the cancelled `timeout` was never delivered");
-    CHECK(trace_of(&restored) == 124, "the sends that were not cancelled were delivered: %ld",
-          (long)trace_of(&restored));
+    CHECK(trace_of(&restored) == 124, "the sends that were not cancelled were delivered: %lld",
+          (long long)trace_of(&restored));
 }
 
 static void a_queued_event_is_delivered_after_a_restore(void) {

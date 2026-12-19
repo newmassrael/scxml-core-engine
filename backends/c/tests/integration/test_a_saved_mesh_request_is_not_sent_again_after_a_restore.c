@@ -205,8 +205,8 @@ static void a_call_is_interrupted_whenever_the_machine_comes_back(void) {
         shared_text(false, text, sizeof(text));
         restores(&sm, &log, text, elapsed[i]);
         M(step)(&sm);
-        CHECK(log.starts == 0, "%ld ms: %d starts", (long)elapsed[i], log.starts);
-        CHECK(M(get_failed)(&sm) == 1u, "%ld ms after the save: failed is %u", (long)elapsed[i],
+        CHECK(log.starts == 0, "%lld ms: %d starts", (long long)elapsed[i], log.starts);
+        CHECK(M(get_failed)(&sm) == 1u, "%lld ms after the save: failed is %u", (long long)elapsed[i],
               (unsigned)M(get_failed)(&sm));
         M(destroy)(&sm);
     }

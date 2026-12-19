@@ -241,7 +241,7 @@ static void a_restored_send_is_made_when_its_moment_comes_with_the_job_it_was_ar
     CHECK(host.count == 1, "the send is made once: %d calls", host.count);
     if (host.count == 1) {
         const call_t *made = &host.calls[0];
-        CHECK(made->at == 350u, "at the moment it came due: %lu", (unsigned long)made->at);
+        CHECK(made->at == 350u, "at the moment it came due: %llu", (unsigned long long)made->at);
         CHECK(strcmp(made->event, "audit") == 0 && strcmp(made->target, "job://report") == 0 &&
                   strcmp(made->send_id, "a") == 0,
               "the request is %s to %s as %s", made->event, made->target, made->send_id);

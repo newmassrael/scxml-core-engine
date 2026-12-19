@@ -610,6 +610,29 @@ static void a_count_a_token_and_a_moment_are_whole_numbers_within_what_they_can_
           "%s", err.message);
 }
 
+// A count is written with every digit of its 64 bits. A due moment in milliseconds since the
+// epoch is past what a 32-bit `long` holds, and a conversion through `long` cut it on an ILP32 or
+// LLP64 target.
+static void a_count_is_written_with_every_digit_it_holds(void) {
+    static const struct {
+        int64_t count;
+        const char *want;
+    } cases[] = {
+        {INT64_C(1734567890123), "\"1734567890123\""},
+        {INT64_C(2147483648), "\"2147483648\""},
+        {INT64_MAX, "\"9223372036854775807\""},
+    };
+
+    for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char buf[32];
+        sce_jw_t w;
+        sce_jw_init(&w, buf, sizeof(buf));
+        sce_saved_write_count(&w, cases[i].count);
+        CHECK(sce_jw_finish(&w) && strcmp(buf, cases[i].want) == 0, "the count %s is written as %s", cases[i].want,
+              buf);
+    }
+}
+
 static void a_machine_writes_the_members_the_other_backends_write(void) {
     char buf[1024];
     sce_jw_t w;
@@ -1111,6 +1134,7 @@ int main(void) {
     a_format_three_origin_that_is_not_whole_is_refused();
     a_format_three_act_holds_what_its_event_will_carry();
     a_count_a_token_and_a_moment_are_whole_numbers_within_what_they_can_hold();
+    a_count_is_written_with_every_digit_it_holds();
     a_machine_writes_the_members_the_other_backends_write();
     a_state_is_bound_to_its_shape_and_to_the_revision_each_schema_was_saved_at();
     a_value_of_a_variant_a_later_revision_added_is_refused();

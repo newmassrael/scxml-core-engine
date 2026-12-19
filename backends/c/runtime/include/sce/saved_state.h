@@ -1842,17 +1842,17 @@ static inline bool sce_saved_check_shape(const sce_saved_session_t *session, con
         }
         if (revision > (int64_t)found->revision) {
             return sce_saved_refuse(err,
-                                    "the saved state was saved at revision %ld of '%s', later than this machine's %u: "
+                                    "the saved state was saved at revision %lld of '%s', later than this machine's %u: "
                                     "a machine does not restore what it does not know",
-                                    (long)revision, name, found->revision);
+                                    (long long)revision, name, found->revision);
         }
         /* The digest of revision r is the (r - 2)th: the first has none. */
         digest = (size_t)(revision - 2);
         if (revision < 2 || digest >= found->digest_count || !sce_jv_string_is(fields, found->digests[digest])) {
             return sce_saved_refuse(err,
-                                    "revision %ld of '%s' declared other members where the state was saved than it "
+                                    "revision %lld of '%s' declared other members where the state was saved than it "
                                     "does in this machine",
-                                    (long)revision, name);
+                                    (long long)revision, name);
         }
         *at = (unsigned)revision;
     }
@@ -1896,10 +1896,12 @@ static inline uint64_t sce_saved_ready_at(int64_t wall_now_ms, uint64_t now_us, 
 
 /* ── Writing ──────────────────────────────────────────────────────────────── */
 
-/* `text` as a number written the way a saved state writes a count: the digits as a text. */
+/* `text` as a number written the way a saved state writes a count: the digits as a text. As
+ * `long long`, never `long`, which is 32 bits on an ILP32 or LLP64 target and would cut a due
+ * moment in milliseconds since the epoch. */
 static inline void sce_saved_write_count(sce_jw_t *w, int64_t count) {
     char digits[24];
-    (void)snprintf(digits, sizeof(digits), "%ld", (long)count);
+    (void)snprintf(digits, sizeof(digits), "%lld", (long long)count);
     sce_jw_string(w, digits);
 }
 

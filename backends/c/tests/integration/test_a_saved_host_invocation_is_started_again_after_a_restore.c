@@ -278,11 +278,11 @@ static void a_restored_invocation_is_started_again_from_the_request_it_was_saved
         return;
     }
     CHECK(again->restarted, "the host is told this is a resumption");
-    CHECK(again->token == 1u, "the next token the saved state carried on: %lu", (unsigned long)again->token);
+    CHECK(again->token == 1u, "the next token the saved state carried on: %llu", (unsigned long long)again->token);
     CHECK(strcmp(again->session_id, "fixture-root") == 0, "the session that started it: %s", again->session_id);
     // docs/adr/0107, D4: the same invocation, under the identity it had.
-    CHECK(again->number == before->number, "the start it repeats: %lu, was %lu", (unsigned long)again->number,
-          (unsigned long)before->number);
+    CHECK(again->number == before->number, "the start it repeats: %llu, was %llu", (unsigned long long)again->number,
+          (unsigned long long)before->number);
     CHECK(strcmp(again->invoke_id, before->invoke_id) == 0, "the same id");
     CHECK(strcmp(again->src, before->src) == 0, "the same src: %s", again->src);
     CHECK(strcmp(again->event_data, before->event_data) == 0, "the same event data: %s", again->event_data);
@@ -544,8 +544,8 @@ static void a_start_after_the_restored_one_takes_the_next_number(void) {
             if (found == 2) {
                 CHECK(starts[0]->restarted && starts[0]->number == 1u, "format %d: the restart repeats start 1",
                       formats[f]);
-                CHECK(!starts[1]->restarted && starts[1]->number == 2u, "format %d: the next start is 2, %lu",
-                      formats[f], (unsigned long)starts[1]->number);
+                CHECK(!starts[1]->restarted && starts[1]->number == 2u, "format %d: the next start is 2, %llu",
+                      formats[f], (unsigned long long)starts[1]->number);
             }
         }
         CHECK(statechart_static_host_invoke_save(&sm, SAVED_AT_MS, saved, sizeof(saved), &len, &err), "%s",
