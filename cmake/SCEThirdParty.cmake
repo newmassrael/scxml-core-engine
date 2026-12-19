@@ -54,6 +54,12 @@ if(POLICY CMP0168)
     cmake_policy(SET CMP0168 NEW)
 endif()
 
+# `if(... IN_LIST ...)` is a condition (CMP0057), recorded with the functions
+# below where they are defined: a script run (`-P`) sets no policy, and an
+# includer's own `cmake_minimum_required` may be older. An `include()` pushes
+# a policy scope of its own, so this does not leak into the includer.
+cmake_policy(SET CMP0057 NEW)
+
 get_filename_component(_SCE_TP_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(_SCE_TP_RECORD "${_SCE_TP_ROOT}/third_party/dependencies.json")
 if(NOT CMAKE_SCRIPT_MODE_FILE)
