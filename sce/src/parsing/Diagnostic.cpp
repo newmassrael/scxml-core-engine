@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -80,9 +81,12 @@ std::string computeFnv1aDiagnosticId(std::string_view code, std::string_view sta
         hasher.write(fragment);
     }
 
+    // `PRIx64`, the conversion of the hash's own type. `unsigned long` is 32 bits
+    // on wasm32 and every ILP32 or LLP64 target, where a cast to it dropped the
+    // high half of the hash and the id read `fnv1a:00000000xxxxxxxx`.
     std::array<char, 32> buffer{};
-    const int written =
-        std::snprintf(buffer.data(), buffer.size(), "fnv1a:%016lx", static_cast<unsigned long>(hasher.finish()));
+    const uint64_t hash = hasher.finish();
+    const int written = std::snprintf(buffer.data(), buffer.size(), "fnv1a:%016" PRIx64, hash);
     return std::string(buffer.data(), static_cast<std::size_t>(written));
 }
 

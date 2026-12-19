@@ -5,9 +5,11 @@
 
 #include "events/EmscriptenFetchClient.h"
 #include "common/LogToLogger.h"
+#include <algorithm>
 #include <cstring>
 #include <emscripten.h>
 #include <emscripten/fetch.h>
+#include <limits>
 #include <sstream>
 #include <vector>
 
@@ -237,7 +239,13 @@ std::future<HttpClient::Response> EmscriptenFetchClient::sendRequest(const HttpC
 
     // §scxml-C-2: Use synchronous mode for Node.js compatibility with ASYNCIFY
     attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_SYNCHRONOUS;
-    attr.timeoutMSecs = static_cast<unsigned long>(timeout_.count());
+    // `timeoutMSecs` is an `unsigned long`, 32 bits on wasm32: a longer bound is held at the
+    // largest it says rather than cut to its low half, and a bound of none or less is 0, no bound.
+    const long long timeoutMs = timeout_.count();
+    attr.timeoutMSecs =
+        timeoutMs <= 0 ? 0UL
+                       : static_cast<unsigned long>(std::min<unsigned long long>(
+                             static_cast<unsigned long long>(timeoutMs), std::numeric_limits<unsigned long>::max()));
 
     // Success callback
     attr.onsuccess = [](emscripten_fetch_t *fetch) {

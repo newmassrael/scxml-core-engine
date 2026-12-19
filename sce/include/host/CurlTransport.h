@@ -57,6 +57,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -161,6 +162,13 @@ struct CurlTransportSettings {
 };
 
 namespace detail {
+
+/// A bound as the `long` milliseconds libcurl's `*TIMEOUT_MS` options take, held at the largest a
+/// `long` says. `long` is 32 bits on an ILP32 or LLP64 target, where a cast cut a bound past about
+/// 24.8 days to its low half, a short or negative one.
+inline long curlMilliseconds(std::chrono::milliseconds bound) {
+    return static_cast<long>(std::min<long long>(bound.count(), (std::numeric_limits<long>::max)()));
+}
 
 /// libcurl's global state, set up once per process before the first handle.
 inline bool curlReady() {
@@ -492,8 +500,8 @@ private:
         curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
         curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS,
-                         static_cast<long>((settings_.timeouts.connect + settings_.timeouts.tls).count()));
-        curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, static_cast<long>(settings_.timeouts.total.count()));
+                         detail::curlMilliseconds(settings_.timeouts.connect + settings_.timeouts.tls));
+        curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, detail::curlMilliseconds(settings_.timeouts.total));
         curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(settings_.maxResponseBytes));
         if (!settings_.caBundle.empty()) {
             curl_easy_setopt(handle, CURLOPT_CAINFO, settings_.caBundle.c_str());
