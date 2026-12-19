@@ -203,19 +203,36 @@ _rt_log_override() {
 # machine's own.
 #
 # What is read, in this order, each name once (case ignored):
-#   * each `[[host]]`'s `alias` and `account`, in the registry's order;
+#   * each `[[host]]`'s `alias` (a machine) and `account` (an account), in
+#     the registry's order;
 #   * the `ssh_config` beside the registry, when there is one (bx reaches a
 #     fleet machine with `ssh -F` on it): every `Host` name that is not a
-#     pattern, every `HostName` and every `User`;
+#     pattern and every `HostName` (machines) and every `User` (an account);
 #   * this machine's own name (`uname -n`, unless it is `localhost`) and the
 #     home directory (`$HOME`, unless it is `/`): a path under it names the
 #     person's account.
 #
-# Each name is matched EXACTLY, as a whole word and with case ignored, over the
-# lines a commit adds and over its message, and over nothing else: a general
-# pattern (letters and a number) would refuse ordinary text, and a file that
-# already holds a name is not the commit's to answer for. History is not
-# rewritten by this gate or by its ADR.
+# Each name is read with its kind, and the kind decides where it is found:
+#   * a MACHINE name (an alias, an ssh `Host` or `HostName`, `uname -n`) and the
+#     HOME directory are matched exactly, as a whole word with case ignored,
+#     wherever they stand: a machine's name identifies the machine anywhere;
+#   * an ACCOUNT (a registry `account`, an ssh `User`) is matched only where the
+#     text uses it as an account: `<name>@` (user@host), a home path
+#     (`/home/<name>`, `/Users/<name>`, `C:\Users\<name>`, `~<name>`), or after a
+#     key that names a user, an account or a login (`User <name>`, `user=<name>`,
+#     `account = "<name>"`, `login: <name>`), case ignored and the name bounded
+#     by characters that are not letters, digits or `_`. An account is often an
+#     ordinary word, and a bare word names no account: matched anywhere, such a
+#     name refused a fixture's event of the same spelling, and the one way past
+#     was the override that turns the whole gate off (ADR 0216, amendment of
+#     2026-12-19). Where text uses the name as an account it is still found.
+#   * a name that is both a machine's and an account is a machine name: the
+#     stricter reading wins, and the name keeps the one number it was read at.
+# Each name is ONE grep, whatever its kind (`_rt_host_grep`, the one place a name
+# is matched), over the lines a commit adds and over its message, and over
+# nothing else: a general pattern (letters and a number) would refuse ordinary
+# text, and a file that already holds a name is not the commit's to answer for.
+# History is not rewritten by this gate or by its ADR.
 #
 # Where there is no registry (a hosted runner, a contributor without bx) the
 # tier says so in one line and checks nothing; that is not a failure, because
@@ -223,16 +240,25 @@ _rt_log_override() {
 # exists and cannot be read REFUSES, as the term list does: a check that could
 # not run is not reported as one that passed. As with the terms, the gate never
 # prints a name it matched, only its number; `restricted_term_gate_host_names`
-# prints the numbered list to the person who asks for it.
+# prints the numbered list, each name with its kind, to the person who asks.
+#
+# RT_HOST_NAMES[k] is name k as read, RT_HOST_KINDS[k] its kind (`machine`,
+# `account` or `home`), and RT_HOST_PATS[k], for an account, the extended
+# regex that finds it where it is used as one (empty for the other kinds).
 RT_HOST_NAMES=()
+RT_HOST_KINDS=()
+RT_HOST_PATS=()
 RT_HOST_REGISTRY=""
 
-# Read the names into RT_HOST_NAMES and the registry's path into
-# RT_HOST_REGISTRY. Returns 1 (after saying why under `label`) only when a
-# registry exists and cannot be read; no registry is an empty list and a line.
+# Read the names into RT_HOST_NAMES, RT_HOST_KINDS and RT_HOST_PATS and the
+# registry's path into RT_HOST_REGISTRY. Returns 1 (after saying why under
+# `label`) only when a registry exists and cannot be read; no registry is an
+# empty list and a line.
 _rt_host_load() {
     local label="$1" registry="" asked out
     RT_HOST_NAMES=()
+    RT_HOST_KINDS=()
+    RT_HOST_PATS=()
     RT_HOST_REGISTRY=""
     if [[ -n "${SCE_HOST_REGISTRY+x}" ]]; then
         registry="$SCE_HOST_REGISTRY"
@@ -254,16 +280,25 @@ import sys
 import tomllib
 
 registry, machine, home = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
-names, seen = [], set()
+# [kind, name] in the order first read; a name's number is its place here.
+names, place = [], {}
 
 
-def add(value):
+def add(value, kind):
     if not isinstance(value, str):
         return
     value = value.strip().strip('"')
-    if value and "\n" not in value and value.lower() not in seen:
-        seen.add(value.lower())
-        names.append(value)
+    if not value or "\n" in value or "\t" in value:
+        return
+    key = value.lower()
+    if key in place:
+        # Read again as a machine (or a home), an account keeps its number and
+        # takes the stricter reading.
+        if names[place[key]][0] == "account" and kind != "account":
+            names[place[key]][0] = kind
+        return
+    place[key] = len(names)
+    names.append([kind, value])
 
 
 with open(registry, "rb") as handle:
@@ -272,8 +307,8 @@ if not isinstance(hosts, list):
     sys.exit(2)
 for host in hosts:
     if isinstance(host, dict):
-        add(host.get("alias"))
-        add(host.get("account"))
+        add(host.get("alias"), "machine")
+        add(host.get("account"), "account")
 
 ssh_config = os.path.join(os.path.dirname(registry), "ssh_config")
 if os.path.exists(ssh_config):
@@ -286,15 +321,26 @@ if os.path.exists(ssh_config):
             if key == "host":
                 for token in value.split():
                     if not any(mark in token for mark in "*?!"):
-                        add(token)
-            elif key in ("hostname", "user"):
-                add(value)
+                        add(token, "machine")
+            elif key == "hostname":
+                add(value, "machine")
+            elif key == "user":
+                add(value, "account")
 
 if machine and not machine.lower().startswith("localhost"):
-    add(machine)
+    add(machine, "machine")
 if home and home != "/":
-    add(home.rstrip("/"))
-print("\n".join(names))
+    add(home.rstrip("/"), "home")
+# kind, name, and the name with every character an extended regex reads
+# specially escaped, one name to a line.
+special = re.compile(r"([][\\.^$*+?(){}|])")
+
+
+def ere(name):
+    return special.sub(r"\\\1", name)
+
+
+print("\n".join(f"{kind}\t{name}\t{ere(name)}" for kind, name in names))
 PY
 )"; then
         printf '\nERROR %s: the host registry exists and could not be read:\n    %s\n' "$label" "$registry" >&2
@@ -303,28 +349,67 @@ PY
         return 1
     fi
     RT_HOST_REGISTRY="$registry"
-    [[ -n "$out" ]] && mapfile -t RT_HOST_NAMES <<<"$out"
+    [[ -z "$out" ]] && return 0
+    # Where an account is used as one, written once: `<name>@`, a home path,
+    # `~<name>`, or a key that names a user, an account or a login, then
+    # `=`, `:` or blanks and a quote or none. The name is bounded by a
+    # character that is not a letter, a digit or `_` on both sides.
+    local edge='[^[:alnum:]_]' end='([^[:alnum:]_]|$)'
+    local key="(user|username|user_name|account|login)[\"']?([[:space:]]*[:=]+[[:space:]]*|[[:space:]]+)[\"']?"
+    local kind name escaped
+    while IFS=$'\t' read -r kind name escaped; do
+        RT_HOST_KINDS+=("$kind")
+        RT_HOST_NAMES+=("$name")
+        if [[ "$kind" == account ]]; then
+            RT_HOST_PATS+=("(^|$edge)$escaped@|[/\\](home|users)[/\\]+$escaped$end|~$escaped$end|$key$escaped$end")
+        else
+            RT_HOST_PATS+=("")
+        fi
+    done <<<"$out"
     return 0
+}
+
+# The one grep that finds host name k in `where` (a file, or with `-r` a
+# scratch root), every other argument being a grep option of the caller's. It
+# prints grep's `<line>:<text>` (with `-Z`, after each path and a NUL) and
+# never the name. Every reading of the tier calls it, so a staged file and a
+# message hold a name to the same rule, and a name is one grep whatever its kind.
+_rt_host_grep() {
+    local k="$1" where="$2"
+    shift 2
+    if [[ "${RT_HOST_KINDS[$k]}" == account ]]; then
+        grep "$@" -n -i -E -e "${RT_HOST_PATS[$k]}" -- "$where"
+    else
+        grep "$@" -n -i -w -F -e "${RT_HOST_NAMES[$k]}" -- "$where"
+    fi
 }
 
 # What a refusal of the host tier says, after its hits were named.
 _rt_host_refused() {
     local label="$1" what="$2"
-    printf '\nERROR %s: %s names a machine of the host registry.\n' "$label" "$what" >&2
+    printf '\nERROR %s: %s names a machine of the host registry\n' "$label" "$what" >&2
+    printf '  (or uses one of its accounts as an account).\n' >&2
+    printf '  A machine name is found as a whole word anywhere; an account only where\n' >&2
+    printf '  it is used as one: name@host, /home/name, /Users/name, C:\\Users\\name,\n' >&2
+    printf '  ~name, or after a user, account or login key (User name, user=name).\n' >&2
     printf '  The name is deliberately NOT printed. Host name numbers count the names\n' >&2
     printf '  read from (with the ssh_config beside it, this machine and its home):\n    %s\n' "$RT_HOST_REGISTRY" >&2
-    printf '  restricted_term_gate_host_names (source this file) prints the list.\n' >&2
-    printf '  Say "a build machine" instead (ADR 0216). SCE_RESTRICTED_OVERRIDE=1\n' >&2
+    printf '  restricted_term_gate_host_names (source this file) prints the list,\n' >&2
+    printf '  each name with its kind. Say "a build machine" or "the build account"\n' >&2
+    printf '  instead (ADR 0216). SCE_RESTRICTED_OVERRIDE=1\n' >&2
     printf '  covers this gate and says so.\n' >&2
 }
 
 # The numbered names the host tier checks, for the person who asks: the one place
-# this gate prints them, on standard output and only when called.
+# this gate prints them, on standard output and only when called. Each line is
+# `#<k> <kind> <name>`, the number the refusals print and the kind that says
+# where the name is found (`machine` and `home` anywhere, `account` where it
+# is used as one).
 restricted_term_gate_host_names() {
     _rt_host_load host-names || return 1
     local k
     for k in "${!RT_HOST_NAMES[@]}"; do
-        printf '#%d %s\n' "$k" "${RT_HOST_NAMES[$k]}"
+        printf '#%d %s %s\n' "$k" "${RT_HOST_KINDS[$k]}" "${RT_HOST_NAMES[$k]}"
     done
 }
 
@@ -474,8 +559,8 @@ restricted_term_gate_staged() {
             done < <(grep -r -I -n -i -Z -E -- "${RT_LOOSE_PATS[$j]}" "$root" 2>/dev/null)
         done
     fi
-    # The host tier: each name as a fixed string, a whole word, case ignored,
-    # over the same scratch root and the added lines only.
+    # The host tier: each name by its kind (`_rt_host_grep`), one grep per
+    # name over the same scratch root, and the added lines only.
     local -A hfound=()
     local k
     for k in "${!RT_HOST_NAMES[@]}"; do
@@ -485,7 +570,7 @@ restricted_term_gate_staged() {
             if _rt_is_added "$rel" "$n"; then
                 hfound["$k:$rel"]+="$n,"
             fi
-        done < <(grep -r -I -n -i -w -F -Z -e "${RT_HOST_NAMES[$k]}" "$root" 2>/dev/null)
+        done < <(_rt_host_grep "$k" "$root" -r -I -Z 2>/dev/null)
     done
     rm -rf "$root"
 
@@ -592,7 +677,7 @@ restricted_term_gate_message() {
     for k in "${!RT_HOST_NAMES[@]}"; do
         nums=""
         while IFS= read -r hit; do nums+="${hit%%:*},"; done \
-            < <(grep -n -i -w -F -e "${RT_HOST_NAMES[$k]}" "$body" 2>/dev/null)
+            < <(_rt_host_grep "$k" "$body" 2>/dev/null)
         if [[ -n "$nums" ]]; then
             printf '  commit message: line(s) %s — host name #%d\n' "${nums%,}" "$k" >&2
             hhits=$((hhits + 1))

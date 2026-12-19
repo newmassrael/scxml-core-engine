@@ -1123,13 +1123,44 @@ Host *\n\
 /// The machine's own name, as the `uname` shim of these tests says it.
 const MACHINE: &str = "probe-machine";
 
+/// A synthetic registry whose accounts are ordinary words. `probe-gamma` is read first as an
+/// account and then as a machine, `dot.ted` holds a character an extended regex reads specially,
+/// and the `ssh_config` beside it adds one more account by `User`. Its numbers: #0 probe-beta,
+/// #1 probe-gamma, #2 lantern, #3 probe-delta, #4 dot.ted, #5 wick, #6 the machine, #7 the home.
+const WORD_HOSTS: &str = "# synthetic registry whose accounts are ordinary words\n\
+[[host]]\n\
+alias = \"probe-beta\"\n\
+account = \"probe-gamma\"\n\
+\n\
+[[host]]\n\
+alias = \"probe-gamma\"\n\
+account = \"lantern\"\n\
+\n\
+[[host]]\n\
+alias = \"probe-delta\"\n\
+account = \"dot.ted\"\n";
+
+/// The `ssh_config` beside [`WORD_HOSTS`]: an account the registry does not list.
+const WORD_SSH_CONFIG: &str = "Host probe-beta\n\
+    User wick\n";
+
 impl Sandbox {
     /// Write the synthetic registry and the `ssh_config` beside it; return the registry's path.
     fn fleet(&self) -> PathBuf {
-        let dir = self.dir.join("fleet");
+        self.registry_of("fleet", HOSTS, SSH_CONFIG)
+    }
+
+    /// Write [`WORD_HOSTS`] and [`WORD_SSH_CONFIG`]; return the registry's path.
+    fn word_fleet(&self) -> PathBuf {
+        self.registry_of("word-fleet", WORD_HOSTS, WORD_SSH_CONFIG)
+    }
+
+    /// Write `hosts` as `<dir>/hosts.toml` and `ssh_config` beside it; return the registry's path.
+    fn registry_of(&self, dir: &str, hosts: &str, ssh_config: &str) -> PathBuf {
+        let dir = self.dir.join(dir);
         std::fs::create_dir_all(&dir).expect("create the registry's directory");
-        std::fs::write(dir.join("hosts.toml"), HOSTS).expect("write the registry");
-        std::fs::write(dir.join("ssh_config"), SSH_CONFIG).expect("write the ssh_config");
+        std::fs::write(dir.join("hosts.toml"), hosts).expect("write the registry");
+        std::fs::write(dir.join("ssh_config"), ssh_config).expect("write the ssh_config");
         dir.join("hosts.toml")
     }
 
@@ -1220,17 +1251,17 @@ fn the_host_names_are_read_from_the_registry_the_ssh_config_beside_it_and_this_m
     assert_eq!(
         listed,
         vec![
-            "#0 probe-alpha".to_string(),
-            "#1 probeacct".to_string(),
-            "#2 probe7".to_string(),
-            "#3 192.0.2.17".to_string(),
-            "#4 probe7-tunnel".to_string(),
-            "#5 probe7.example.invalid".to_string(),
-            format!("#6 {MACHINE}"),
-            format!("#7 {}", sb.probe_home().display()),
+            "#0 machine probe-alpha".to_string(),
+            "#1 account probeacct".to_string(),
+            "#2 machine probe7".to_string(),
+            "#3 machine 192.0.2.17".to_string(),
+            "#4 machine probe7-tunnel".to_string(),
+            "#5 machine probe7.example.invalid".to_string(),
+            format!("#6 machine {MACHINE}"),
+            format!("#7 home {}", sb.probe_home().display()),
         ],
         "each alias and account once, then the ssh_config's names and addresses but no \
-         pattern, then this machine's name and home:\n{}",
+         pattern, then this machine's name and home, each with its kind:\n{}",
         stderr_of(&out)
     );
 }
@@ -1424,4 +1455,191 @@ fn the_commit_hooks_refuse_a_machine_name_past_their_bypasses() {
         stderr_of(&message)
     );
     assert!(!stderr_of(&message).contains("check skipped"));
+}
+
+// ── An account is found where text uses it as one ─────────────────────────
+
+/// Whether the report carries any name of [`WORD_HOSTS`] or [`WORD_SSH_CONFIG`], in any case.
+fn says_a_word_name(said: &str) -> bool {
+    let said = said.to_lowercase();
+    [
+        "probe-beta",
+        "probe-gamma",
+        "probe-delta",
+        "lantern",
+        "dot.ted",
+        "wick",
+    ]
+    .iter()
+    .any(|name| said.contains(name))
+}
+
+#[test]
+fn the_host_names_are_listed_with_their_kind_and_a_name_read_as_both_is_a_machine() {
+    let sb = Sandbox::new("host-kinds");
+    let terms = sb.terms(TERMS);
+    let registry = sb.word_fleet();
+
+    let out = sb.host_bash("restricted_term_gate_host_names", &terms, &registry);
+
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            "#0 machine probe-beta".to_string(),
+            "#1 machine probe-gamma".to_string(),
+            "#2 account lantern".to_string(),
+            "#3 machine probe-delta".to_string(),
+            "#4 account dot.ted".to_string(),
+            "#5 account wick".to_string(),
+            format!("#6 machine {MACHINE}"),
+            format!("#7 home {}", sb.probe_home().display()),
+        ],
+        "a name read as an account and then as a machine keeps its first number and is a \
+         machine; an ssh User is an account:\n{}",
+        stderr_of(&out)
+    );
+}
+
+/// The defect this rule repairs: an account that is an ordinary word refused a fixture whose
+/// event was spelled the same, and the one way past turned the whole gate off. A bare word names
+/// no account, and a word that merely holds the name, or a name whose `.` is any character, is
+/// not one either.
+#[test]
+fn an_account_that_is_an_ordinary_word_passes_as_a_bare_word_on_an_added_line() {
+    let sb = Sandbox::new("host-account-bare");
+    let terms = sb.terms(TERMS);
+    let registry = sb.word_fleet();
+    sb.stage(
+        "turnstile.json",
+        b"{\"event\": \"lantern\"}\n{\"event\": \"Wick\"}\n",
+    );
+    sb.stage(
+        "notes.txt",
+        b"the lantern was lit\nLANTERNS, a wick and a candle\n/home/lanterns\nxlantern@host\n\
+          user lanterns\n~lanternfish\ndotxted@host\nusers: wick\n",
+    );
+
+    let out = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+
+    assert!(
+        out.status.success(),
+        "a bare account word is ordinary text:\n{}",
+        stderr_of(&out)
+    );
+    assert!(host_lines(&out).is_empty(), "{}", stderr_of(&out));
+}
+
+#[test]
+fn an_account_is_refused_where_a_line_uses_it_as_an_account() {
+    let sb = Sandbox::new("host-account-uses");
+    let terms = sb.terms(TERMS);
+    let registry = sb.word_fleet();
+    sb.stage(
+        "uses.txt",
+        b"the lantern was lit\n\
+          ssh lantern@probe-host\n\
+          cd /home/lantern/src\n\
+          open /Users/Lantern/Desktop\n\
+          C:\\Users\\lantern\\AppData\n\
+          ls ~lantern\n\
+          User lantern\n\
+          user=lantern\n\
+          account = \"lantern\"\n\
+          login: LANTERN\n\
+          \"username\": \"lantern\"\n\
+          mail dot.ted@probe-host\n\
+          User wick\n",
+    );
+
+    let out = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+
+    assert!(
+        !out.status.success(),
+        "an account in use must refuse the commit"
+    );
+    assert_eq!(
+        host_lines(&out),
+        vec![
+            "  uses.txt: line(s) 2,3,4,5,6,7,8,9,10,11 — host name #2",
+            "  uses.txt: line(s) 12 — host name #4",
+            "  uses.txt: line(s) 13 — host name #5",
+        ],
+        "each use of the account is named and the bare word on line 1 is not:\n{}",
+        stderr_of(&out)
+    );
+    let said = stderr_of(&out);
+    assert!(
+        said.contains("names a machine of the host registry"),
+        "{said}"
+    );
+    assert!(
+        !says_a_word_name(&said),
+        "the report must not carry a name:\n{said}"
+    );
+}
+
+#[test]
+fn a_machine_name_and_a_name_read_as_both_are_refused_as_bare_words() {
+    let sb = Sandbox::new("host-account-both");
+    let terms = sb.terms(TERMS);
+    let registry = sb.word_fleet();
+    sb.stage(
+        "ran.txt",
+        b"ran on probe-beta\nthen on PROBE-GAMMA\nand by a lantern\n",
+    );
+
+    let out = sb.host_bash("restricted_term_gate_staged", &terms, &registry);
+
+    assert!(
+        !out.status.success(),
+        "a machine name must refuse the commit"
+    );
+    assert_eq!(
+        host_lines(&out),
+        vec![
+            "  ran.txt: line(s) 1 — host name #0",
+            "  ran.txt: line(s) 2 — host name #1",
+        ],
+        "a machine name is found anywhere, and so is an account that is also a machine; \
+         the bare account on line 3 is not:\n{}",
+        stderr_of(&out)
+    );
+    assert!(!says_a_word_name(&stderr_of(&out)), "{}", stderr_of(&out));
+}
+
+#[test]
+fn a_message_holds_an_account_to_where_it_is_used_as_one() {
+    let sb = Sandbox::new("host-account-message");
+    let terms = sb.terms(TERMS);
+    let registry = sb.word_fleet();
+
+    let out = sb.host_message(
+        &terms,
+        &registry,
+        "subject\n\n- the turnstile event lantern fires\n- ssh lantern@probe-host\n\
+         - built on probe-gamma\n# a comment with ~lantern is dropped by git\n",
+    );
+    assert!(!out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(
+        host_lines(&out),
+        vec![
+            "  commit message: line(s) 5 — host name #1",
+            "  commit message: line(s) 4 — host name #2",
+        ],
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(!says_a_word_name(&stderr_of(&out)), "{}", stderr_of(&out));
+
+    let clean = sb.host_message(
+        &terms,
+        &registry,
+        "subject\n\n- a lantern event and a Wick event\n",
+    );
+    assert!(clean.status.success(), "{}", stderr_of(&clean));
 }
