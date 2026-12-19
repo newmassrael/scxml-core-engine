@@ -123,7 +123,7 @@ const CASES: &[Case] = &[
     Case {
         name: "unbounded_bytes",
         body: r#"  <sce:operation name="tx">
-    <sce:param name="frame" type="bytes[256]"/>
+    <sce:param name="frame" type="bytes"/>
   </sce:operation>"#,
         code: "validation/seam-type-unbounded",
         exit: 3,
