@@ -62,7 +62,7 @@
     },
     {
       "kind": "arrive",
-      "after": 1,
+      "after": 2,
       "event": "push",
       "data": null
     },
