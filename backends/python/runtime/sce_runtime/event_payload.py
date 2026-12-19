@@ -263,7 +263,7 @@ class UnionOf:
         return f"UnionOf({self.tag!r}, {self.tag_type!r}, {list(self.cases.values())!r})"
 
 
-_COMPOSED = (Whole, WideOf, Text, Bytes, ListOf, RecordOf, UnionOf)
+_COMPOSED = (Whole, WideOf, Text, Regexp, Bytes, ListOf, RecordOf, UnionOf)
 
 
 class RefusalCode(enum.IntEnum):
@@ -936,8 +936,9 @@ def lift(data: Any, fields: Sequence[tuple], defaults: str | None = None) -> lis
 
     A field of a composed type, or a text or byte string held to its bound, is
     `(name, declared)` with `declared` one of the type names `read_value` takes
-    (`ListOf`, `RecordOf`, `Text`, `Bytes`, `Whole`, `WideOf`, `OptionalOf` of
-    any of them), and is read at the path its name begins (docs/adr/0086).
+    (`ListOf`, `RecordOf`, `Text`, `Regexp`, `Bytes`, `Whole`, `WideOf`,
+    `OptionalOf` of any of them), and is read at the path its name begins
+    (docs/adr/0086).
 
     Raises `TypedPayloadError` naming the first thing that is wrong, which the
     caller reports as `error.execution` — the answer W3C SCXML 3.13 gives for
