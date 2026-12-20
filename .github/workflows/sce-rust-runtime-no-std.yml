@@ -186,7 +186,15 @@ jobs:
   no-std-thumbv7em:
     name: Build sce-rust-runtime --no-default-features --target=thumbv7em-none-eabihf
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The gate first builds the generator it runs (scripts/gates/codegen-build.sh).
+    # A commit that changes sce-build misses the compile cache for that build:
+    # 8m22s on run 50618283769 (d486ba1f46d), and the gate's own probes take
+    # about four minutes after it, so a cold run takes about twelve. Under a
+    # limit of 10 the job was cancelled at ten minutes on three main commits of
+    # 2026-12-19 and 2026-12-20, one of which changed no Rust, while its warm
+    # successes take 3.4 to 4.7 minutes. 30 is two and a half times the cold
+    # run; no cold run has finished yet to measure against.
+    timeout-minutes: 30
 
     steps:
     - name: Checkout Repository
