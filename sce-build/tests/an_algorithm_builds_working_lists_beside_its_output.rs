@@ -163,7 +163,10 @@ fn expected(language: Language) -> &'static [&'static str] {
             " items[3];\n        size_t len;\n    } seen;\n",
             "    struct {\n        uint64_t items[7];\n        size_t len;\n    } his;\n} \
              probe_distinct_work_t;",
-            "probe_distinct_list_t *out, probe_distinct_work_t *sce_work_)",
+            // The work after the destination, and the caller's failure record
+            // last, which the document's `may-fail` gives the signature.
+            "probe_distinct_list_t *out, probe_distinct_work_t *sce_work_, \
+             sce_forge_algorithm_failure_t *sce_caller_failure_)",
             "sce_work_->seen.len = 0u;",
             "if (sce_work_->seen.len < 3u)",
             "sce_work_->his.len = 0u;",
