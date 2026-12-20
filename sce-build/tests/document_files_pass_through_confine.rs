@@ -284,6 +284,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Output,
         &[("locked", 1), ("sweep", 2)],
     ),
+    // The high-water mark of the memory a tool the judge runs held: the `VmHWM` line of
+    // `/proc/<pid>/status`.
+    ("src/formal/ending.rs", Why::Host, &[("high_water_kb", 1)]),
     // The memory the judge may give TLC: `/proc/self/cgroup`, each `memory.max` up to
     // `/sys/fs/cgroup`, and `/proc/meminfo`.
     (
@@ -299,7 +302,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         "src/formal/mod.rs",
         Why::Operator,
         &[
-            ("stage_modules", 1),
+            // The one account of the files a run is staged with, which the copy writes
+            // and the store of runs keys a run by (docs/adr/0230, D7).
+            ("staged_files", 2),
             ("semantics_problems", 1),
             ("written_against_problems", 2),
         ],
@@ -439,7 +444,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/formal/tlaps.rs",
         Why::Installation,
-        &[("apalache_modules", 1), ("bundled_z3", 1)],
+        // The standard modules of Apalache and those of proofs of TLAPS are each read by
+        // the one reader of the `.tla` files of an installed directory.
+        &[("modules_in", 1), ("bundled_z3", 1)],
     ),
     // What z3 spent on each obligation, which the solver command the judge gives tlapm
     // writes into a directory of the judge's own run (docs/adr/0217, D2).
@@ -576,10 +583,10 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // The verdicts a formal properties run is told were recorded (`--recorded`):
             // the operator's record of a judgement, not a document a document names. It
             // is read inside the judge the arm hands to `judged`, and the nearest `fn`
-            // above it is `read_alone`, the nested function a `--parse` run's report goes
-            // through, so the scan finds it there. So is the look of `formal grandfather
+            // above it is `say_runs`, the nested function that writes what became of each
+            // run of TLC, so the scan finds it there. So is the look of `formal grandfather
             // --write` for the list it is named, which it writes afresh where none is there.
-            ("read_alone", 2),
+            ("say_runs", 2),
             // The replay scenario a command is named: the operator's own
             // argument, as `cmd_scenarios` reads it. (The document a command is
             // named is read through `confine`, so a plan run can answer for a
@@ -656,6 +663,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("build_manifest", 1), ("collect_scxml_files", 1)],
     ),
     // `verify` hands this the algorithm document the operator names on the command line.
+    // The paths `param-bounds` is named on the command line: each file, or each `.scxml`
+    // under a directory at any depth (docs/adr/0169, the amendment of 2026-12-17). Each
+    // document found, and every one it imports, is read through `confine`.
+    (
+        "src/forge/param_bounds.rs",
+        Why::Operator,
+        &[("documents_in", 3)],
+    ),
     (
         "src/forge/static_js.rs",
         Why::Operator,
