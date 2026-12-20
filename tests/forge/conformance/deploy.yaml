@@ -90,3 +90,19 @@ codecs:
   codec_zenoh_response_final:
     capacity:
       extensions: 4
+  # The chains of the bodies set state no depth: the probe that reads them reads
+  # views, which take their bound from the profile, and a consumer's chains are
+  # unbounded lists (docs/adr/0225, D7). No case of the run states one of their
+  # values, so each holds what the Zenoh fixtures they mirror hold.
+  codec_bodies_one_plain:
+    capacity:
+      extensions: 4
+  codec_bodies_one_reading:
+    capacity:
+      extensions: 4
+  codec_bodies_two_plain:
+    capacity:
+      extensions: 4
+  codec_bodies_two_reading:
+    capacity:
+      extensions: 4
