@@ -3556,7 +3556,7 @@ mod tests {
             "<H as CodecChainAdmitHook<'f>>::show_table_entry(self.0, site, bytes, entry)"
                 .to_string(),
             format!(
-                "if <Self as {child}>::read_table_body(self, reader, admit, entry_of, rank, entry) {{"
+                "\n        <Self as {child}>::read_table_body(self, reader, admit, entry_of, rank, entry)\n    }}"
             ),
             "<H as CodecChainAdmitHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);"
                 .to_string(),
