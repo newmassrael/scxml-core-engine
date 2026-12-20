@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0225, D4, amendment of 2026-12-20: the arms of a dispatching codec
+//! that are one shape are read by one body of the set's module of shared
+//! bodies, whatever the build makes of them: a view that reaches no chain as
+//! one that does, a view that keeps an entry of its chain, an arm on the
+//! build's hot path, whose forms held in place stay its own, and an arm the
+//! build lists as a table whose forms no table states, which every build
+//! prints.
+//!
+//! Two sets are generated as a build generates one ([`common::shared_set`]).
+//! The tree's declaration set (`codec_zenoh_declare` and every document it
+//! reads), whose undeclarations of a subscriber, a queryable and a token read
+//! one identifier and one optional extension body alike, and whose
+//! declarations of a subscriber and a token read one identifier and one wire
+//! expression alike; none of them reaches a chain. And a dispatcher of four
+//! undeclarations the test writes, each an identifier and a chain of the
+//! tree's extension entry its caller's `Z` gates, which keeps the entry of the
+//! key expression, three of one shape and the key expression's of a narrower
+//! identifier. Each set is compiled with `rustc`, and the dispatcher's frames
+//! are read through each arm so its hook is shown the entry at that arm's own
+//! site.
+
+mod common;
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use common::shared_set::{compile_alone, flat, generated_with, rustc_present, GeneratedSet};
+use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
+use sce_build::ForgeCompileOptions;
+
+/// The tree's fixtures.
+fn resources() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// A document of the tree's fixtures, by its codec's name and its text.
+fn fixture(name: &str) -> (String, String) {
+    let text = std::fs::read_to_string(resources().join(format!("{name}.scxml")))
+        .unwrap_or_else(|e| panic!("{name} is a fixture of the tree: {e}"));
+    (name.to_string(), text)
+}
+
+/// The tree's declaration set: the envelope, its dispatcher of nine arms and
+/// every document they read.
+const DECLARATION_SET: [&str; 18] = [
+    "codec_zenoh_declare",
+    "codec_zenoh_ext_entry",
+    "codec_zenoh_ext_unit",
+    "codec_zenoh_ext_zint",
+    "codec_zenoh_ext_zbuf",
+    "codec_zenoh_declaration",
+    "codec_zenoh_decl_kexpr",
+    "codec_zenoh_wireexpr",
+    "codec_zenoh_undecl_kexpr",
+    "codec_zenoh_decl_subscriber",
+    "codec_zenoh_undecl_subscriber",
+    "codec_zenoh_decl_ext_keyexpr",
+    "codec_zenoh_decl_ext_keyexpr_inner",
+    "codec_zenoh_decl_queryable",
+    "codec_zenoh_undecl_queryable",
+    "codec_zenoh_decl_token",
+    "codec_zenoh_undecl_token",
+    "codec_zenoh_decl_final",
+];
+
+/// The undeclarations of the dispatcher the test writes, by name and the width
+/// of their identifier: the first three of one shape, the last of another.
+const UNDECLARATIONS: [(&str, u32); 4] = [
+    ("codec_arm_undecl_subscriber", 32),
+    ("codec_arm_undecl_queryable", 32),
+    ("codec_arm_undecl_token", 32),
+    ("codec_arm_undecl_kexpr", 16),
+];
+
+/// The dispatcher of the undeclarations.
+const DISPATCHER: &str = "codec_arm_declaration";
+
+/// The arms of one shape of the dispatcher.
+const SHAPED_ARMS: [&str; 3] = [
+    "codec_arm_undecl_subscriber",
+    "codec_arm_undecl_queryable",
+    "codec_arm_undecl_token",
+];
+
+/// An undeclaration named `name`: an identifier of `bits` bits and a chain
+/// of the tree's extension entry, present where its caller's `Z` is set,
+/// that admits the key expression's entry (identity 0xF of a buffer, its
+/// mandatory mark set) and keeps it.
+fn undeclaration(name: &str, bits: u32) -> (String, String) {
+    (
+        name.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <sce:import src="codec_zenoh_ext_entry.scxml" kind="codec" as="codec_zenoh_ext_entry"/>
+  <sce:flag-inputs>
+    <sce:flag-input name="Z" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:field id="id" sce:type="uint{bits}" sce:byte="0" sce:bit-size="vle"/>
+    <sce:tlv-chain id="extensions" type="codec_zenoh_ext_entry" sce:byte="1"
+                   sce:present-if="Z" max-depth="4"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      <sce:known id="0x4f" mandatory="true" keep="keyexpr"/>
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+        ),
+    )
+}
+
+/// The dispatcher: a header of an identity and the flag `Z` each arm is
+/// handed, and a variant of the undeclarations on the identity.
+fn dispatcher() -> (String, String) {
+    let imports: String = UNDECLARATIONS
+        .iter()
+        .map(|(name, _)| {
+            format!(
+                r#"  <sce:import src="{name}.scxml" kind="codec" as="{name}">
+    <sce:flag-bind input="Z" source="header.Z"/>
+  </sce:import>
+"#
+            )
+        })
+        .collect();
+    (
+        DISPATCHER.to_string(),
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{DISPATCHER}">
+{imports}  <sce:import src="codec_zenoh_decl_final.scxml" kind="codec" as="codec_zenoh_decl_final"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.mid">
+      <sce:arm value="0x01" type="codec_arm_undecl_kexpr"/>
+      <sce:arm value="0x03" type="codec_arm_undecl_subscriber"/>
+      <sce:arm value="0x05" type="codec_arm_undecl_queryable"/>
+      <sce:arm value="0x07" type="codec_arm_undecl_token"/>
+      <sce:arm value="0x1a" type="codec_zenoh_decl_final" default="true"/>
+      <sce:default type="codec_zenoh_decl_final"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+        ),
+    )
+}
+
+/// The dispatcher's set: the tree's extension entry and what it reads, the
+/// closing body, the undeclarations and the dispatcher.
+fn dispatcher_set() -> Vec<(String, String)> {
+    [
+        "codec_zenoh_ext_entry",
+        "codec_zenoh_ext_unit",
+        "codec_zenoh_ext_zint",
+        "codec_zenoh_ext_zbuf",
+        "codec_zenoh_decl_final",
+    ]
+    .iter()
+    .copied()
+    .map(fixture)
+    .chain(
+        UNDECLARATIONS
+            .iter()
+            .map(|(name, bits)| undeclaration(name, *bits)),
+    )
+    .chain(std::iter::once(dispatcher()))
+    .collect()
+}
+
+/// A build of a set: its name and the options it makes of the set's sites.
+type Build = (&'static str, fn(BodyReadSites) -> ForgeCompileOptions);
+
+/// The builds of the dispatcher's set: one that names no hot root; one whose
+/// hot root is the dispatcher, so every arm is hot; and, naming none hot, one
+/// that makes its cold codecs tables, which no undeclaration can be (its
+/// caller hands it a flag), one that keeps them printed, and one that makes
+/// each the smaller of its forms.
+fn builds() -> [Build; 5] {
+    fn listed(sites: BodyReadSites, hot: &[&str], cold_codecs: ColdCodecs) -> ForgeCompileOptions {
+        let lists = sites
+            .hot_codecs(hot.iter().copied())
+            .unwrap_or_else(|e| panic!("the hot roots {hot:?} are codecs of the set: {e}"));
+        ForgeCompileOptions {
+            views: true,
+            inline_decode: InlineDecode::Codecs(lists),
+            cold_codecs,
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        }
+    }
+    [
+        ("no hot root", |sites| ForgeCompileOptions {
+            views: true,
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        }),
+        ("the dispatcher hot", |sites| {
+            listed(sites, &[DISPATCHER], ColdCodecs::Tables)
+        }),
+        ("none hot, tables", |sites| {
+            listed(sites, &[], ColdCodecs::Tables)
+        }),
+        ("none hot, printed", |sites| {
+            listed(sites, &[], ColdCodecs::Printed)
+        }),
+        ("none hot, the smaller form", |sites| {
+            listed(sites, &[], ColdCodecs::Smaller)
+        }),
+    ]
+}
+
+/// The types of the module of shared bodies `code` names
+/// (`super::shared_bodies::ShapedView<DIGEST>`), each once, in its order.
+fn shaped_views(code: &str) -> Vec<String> {
+    let mut types: Vec<String> = Vec::new();
+    for after in code.split("super::shared_bodies::ShapedView").skip(1) {
+        let digest: String = after
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        let name = format!("ShapedView{digest}");
+        if !types.contains(&name) {
+            types.push(name);
+        }
+    }
+    types
+}
+
+/// The types the module of shared bodies `module` declares.
+fn declared_types(module: &str) -> Vec<String> {
+    module
+        .split("pub(super) struct ")
+        .skip(1)
+        .map(|after| {
+            after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .collect()
+}
+
+/// The one type of the module of shared bodies each of `names` reads by, the
+/// same for all of them.
+fn one_body_of(set: &GeneratedSet, names: &[&str], build: &str) -> String {
+    let bodies: Vec<Vec<String>> = names
+        .iter()
+        .map(|name| shaped_views(&flat(set.code(name))))
+        .collect();
+    assert!(
+        bodies
+            .iter()
+            .all(|named| named.len() == 1 && *named == bodies[0]),
+        "{names:?} do not read by one body ({build}): {bodies:?}"
+    );
+    bodies[0][0].clone()
+}
+
+/// The tree's declaration set: the undeclarations of a subscriber, a queryable
+/// and a token read by one body, the declarations of a subscriber and a token
+/// by another, each a type of the module of shared bodies whose read is handed
+/// no site and no hook, since none of them reaches a chain. The declaration of
+/// a queryable, whose fields are others, and the two of a key expression,
+/// whose identifier is narrower, read by their own.
+///
+/// Turns red where `generator.rs` gives a view a shape only where its read
+/// reaches a chain (`view_shape` under `codec_self_view_reaches_chain`), or
+/// where `shared_view.rs.jinja2` or `codec.rs.jinja2` print the read of a
+/// view that reaches no chain otherwise than one body each calls.
+#[test]
+fn the_arms_of_the_declaration_of_one_shape_are_read_by_one_body() {
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let documents: Vec<(String, String)> = DECLARATION_SET.iter().copied().map(fixture).collect();
+    let set = generated_with(dir.path(), &documents, |sites| ForgeCompileOptions {
+        views: true,
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    });
+    let declared = declared_types(&set.shared);
+    assert_eq!(
+        declared.len(),
+        2,
+        "the module of shared bodies holds two reads:\n{}",
+        set.shared
+    );
+    let undeclared = one_body_of(
+        &set,
+        &[
+            "codec_zenoh_undecl_subscriber",
+            "codec_zenoh_undecl_queryable",
+            "codec_zenoh_undecl_token",
+        ],
+        "no hot root",
+    );
+    let declared_by = one_body_of(
+        &set,
+        &["codec_zenoh_decl_subscriber", "codec_zenoh_decl_token"],
+        "no hot root",
+    );
+    assert_ne!(undeclared, declared_by, "two shapes read by one body");
+    for body in [&undeclared, &declared_by] {
+        assert!(
+            declared.contains(body),
+            "{body} is not in the module:\n{}",
+            set.shared
+        );
+    }
+    let module = flat(&set.shared);
+    assert!(
+        module.contains("pub(super) fn read(cursor: &mut SceReader<")
+            && !module.contains("_hook: &mut H")
+            && !module.contains("codec_zenoh_undecl")
+            && !module.contains("CodecZenohUndecl")
+            && !module.contains("codec_zenoh_decl_subscriber")
+            && !module.contains("CodecZenohDeclToken"),
+        "the reads of the module take a hook or name a codec that calls them:\n{module}"
+    );
+    for name in [
+        "codec_zenoh_undecl_subscriber",
+        "codec_zenoh_undecl_queryable",
+        "codec_zenoh_undecl_token",
+    ] {
+        let code = flat(set.code(name));
+        assert!(
+            code.contains(&format!(
+                "super::shared_bodies::{undeclared}::read(cursor, z)"
+            )),
+            "{name} does not read by the body of its shape:\n{code}"
+        );
+    }
+    for name in [
+        "codec_zenoh_decl_queryable",
+        "codec_zenoh_decl_kexpr",
+        "codec_zenoh_undecl_kexpr",
+    ] {
+        let code = flat(set.code(name));
+        assert!(
+            shaped_views(&code).is_empty(),
+            "{name}, of a shape of its own, reads by a shared body:\n{code}"
+        );
+    }
+}
+
+/// The tree's declaration set compiles, every warning denied, with its arms
+/// read by the bodies of their shapes.
+///
+/// Turns red where `shared_view.rs.jinja2` prints a read that reaches no chain
+/// with a name it does not carry, or where `codec.rs.jinja2` builds a view of
+/// fields the one body does not answer.
+#[test]
+fn the_declaration_set_compiles_with_its_arms_read_by_one_body() {
+    if !rustc_present() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a scratch folder");
+    let documents: Vec<(String, String)> = DECLARATION_SET.iter().copied().map(fixture).collect();
+    let set = generated_with(dir.path(), &documents, |sites| ForgeCompileOptions {
+        views: true,
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    });
+    assert!(!set.shared.is_empty(), "the set shares a read");
+    if let Err(refusal) = compile_alone(&dir.path().join("build"), &set, &DECLARATION_SET) {
+        panic!("the declaration set does not compile:\n{refusal}");
+    }
+}
+
+/// In every build, the three undeclarations of one shape read by one body of
+/// the module of shared bodies, each handing it the rule of its own chain's
+/// site; the body walks the chain and keeps the key expression's entry, and no
+/// arm walks it in the body of its entry points. In the build whose hot root
+/// is the dispatcher, each arm still holds its own form held in place, which
+/// walks by the entry's form held in place; the key expression's
+/// undeclaration, of a narrower identifier, reads by its own.
+///
+/// Turns red where `rust_view_shared` of `generator.rs` refuses a hot body, or
+/// a codec the build lists as a table whose forms no table states (`own.table`
+/// in place of the form it is read by).
+#[test]
+fn the_arms_of_one_shape_share_one_body_in_every_build() {
+    for (build, options) in builds() {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = generated_with(dir.path(), &dispatcher_set(), options);
+        let declared = declared_types(&set.shared);
+        assert_eq!(
+            declared.len(),
+            1,
+            "the module of shared bodies holds one read ({build}):\n{}",
+            set.shared
+        );
+        let body = one_body_of(&set, &SHAPED_ARMS, build);
+        assert_eq!(
+            declared[0], body,
+            "the arms read by a body the module does not hold ({build})"
+        );
+        let module = flat(&set.shared);
+        assert!(
+            module.contains(
+                "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _,"
+            ) && module
+                .contains("_rule_extensions: &'static ::sce_forge_runtime::codec::ChainSiteRule<")
+                && module.contains("keyexpr")
+                && !module.contains("HeldWalk"),
+            "the module's read does not walk the chain by the rule it is handed and keep its \
+             entry, by the entry's entry points ({build}):\n{module}"
+        );
+        for name in SHAPED_ARMS {
+            let code = flat(set.code(name));
+            let site = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
+            assert!(
+                code.contains(&format!(
+                    "super::shared_bodies::{body}::read_with(cursor, z, &{site}, _hook)"
+                )) && !code.contains(
+                    "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk,"
+                ),
+                "{name} does not read by the body of its shape with the rule of its own site \
+                 ({build}):\n{code}"
+            );
+            assert_eq!(
+                code.contains("CodecZenohExtEntryHeldWalk"),
+                build == "the dispatcher hot",
+                "{name} holds a form in place otherwise than it is hot ({build}):\n{code}"
+            );
+        }
+        let narrow = flat(set.code("codec_arm_undecl_kexpr"));
+        assert!(
+            shaped_views(&narrow).is_empty() && narrow.contains("ChainHook::walk::<"),
+            "codec_arm_undecl_kexpr, of another shape, does not read by its own body \
+             ({build}):\n{narrow}"
+        );
+    }
+}
+
+/// The dispatcher's set compiles in the build that names it hot and in the one
+/// that makes its cold codecs tables, and a frame of each undeclaration, read
+/// through the dispatcher, reads its identifier, keeps the key expression's
+/// entry and shows it to the hook at that undeclaration's own site, the three
+/// of one shape by their one body.
+///
+/// Turns red where the one body is handed the rule of another arm's site, where
+/// `codec.rs.jinja2` builds an arm's view of fields the body does not answer,
+/// or where the body keeps no entry of the chain.
+#[test]
+fn each_arm_of_a_shape_shows_its_entry_at_its_own_site() {
+    if !rustc_present() {
+        return;
+    }
+    for (build, options) in builds() {
+        if build != "the dispatcher hot" && build != "none hot, tables" {
+            continue;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = generated_with(dir.path(), &dispatcher_set(), options);
+        let mut program = String::new();
+        for (name, code) in set.modules() {
+            writeln!(
+                program,
+                "#[allow(dead_code, unused_imports)]\nmod {name} {{\n{code}\n}}"
+            )
+            .expect("write a module");
+        }
+        // The header of each arm's identity with `Z` set, the identifier 5,
+        // and one entry, the key expression's (identity 0xF of a buffer, its
+        // mandatory mark set, its `Z` clear), of one byte.
+        program.push_str(
+            r#"
+use ::sce_forge_runtime::codec::{ChainHook, ChainSite, EntryRefused, SceCursor};
+use codec_arm_declaration::{CodecArmDeclarationView, CodecArmDeclarationViewVariant as Arm};
+
+struct Sites(Vec<&'static str>);
+
+impl<'f> ChainHook<'f, codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> for Sites {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        _entry: &codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.0.push(site.codec);
+        Ok(())
+    }
+}
+
+fn main() {
+    for mid in [0x01u8, 0x03, 0x05, 0x07] {
+        let frame = [0x80 | mid, 0x05, 0x5F, 0x01, 0xAA];
+        let mut sites = Sites(Vec::new());
+        let mut view = CodecArmDeclarationView::new();
+        let verdict = CodecArmDeclarationView::decode_with(&mut SceCursor::new(&frame), &mut view, &mut sites);
+        let read = match &view.body {
+            Arm::CodecArmUndeclKexpr(v) => (u64::from(v.id), v.keyexpr.as_option().is_some()),
+            Arm::CodecArmUndeclSubscriber(v) => (u64::from(v.id), v.keyexpr.as_option().is_some()),
+            Arm::CodecArmUndeclQueryable(v) => (u64::from(v.id), v.keyexpr.as_option().is_some()),
+            Arm::CodecArmUndeclToken(v) => (u64::from(v.id), v.keyexpr.as_option().is_some()),
+            _ => (0, false),
+        };
+        println!("{mid} {verdict:?} {read:?} {}", sites.0.join(","));
+    }
+}
+"#,
+        );
+        let compiled_in = dir.path().join("build");
+        std::fs::create_dir_all(&compiled_in).expect("a build folder");
+        std::fs::write(compiled_in.join("main.rs"), program).expect("write the program");
+        let compiled = Command::new("rustc")
+            .args(["--edition", "2021", "main.rs", "-o", "probe"])
+            .args(common::rust_runtime::rustc_flags(
+                &compiled_in.join("runtime"),
+            ))
+            .current_dir(&compiled_in)
+            .output()
+            .expect("run rustc");
+        assert!(
+            compiled.status.success(),
+            "the set does not compile ({build}):\n{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let ran = Command::new(compiled_in.join("probe"))
+            .output()
+            .expect("run the probe");
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout)
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                "1 Ok(()) (5, true) codec_arm_undecl_kexpr",
+                "3 Ok(()) (5, true) codec_arm_undecl_subscriber",
+                "5 Ok(()) (5, true) codec_arm_undecl_queryable",
+                "7 Ok(()) (5, true) codec_arm_undecl_token",
+            ],
+            "{build}"
+        );
+    }
+}

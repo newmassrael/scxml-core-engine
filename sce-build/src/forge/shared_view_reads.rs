@@ -17,7 +17,7 @@
 //! The shape is a fact of the set, counted once beside the bodies it reads
 //! twice (docs/adr/0137): each codec's model and imports, less what no read
 //! reads, is its key, and the codecs of one key are a group. Each codec of a
-//! group that is printed alike (no hot body, no table, the same field forms) is
+//! group that is printed alike (read by no table, the same field forms) is
 //! read by one body, printed in the set's module of shared bodies
 //! ([`crate::forge::shared_bodies`], docs/adr/0225, D6), the site of each
 //! chain handed as a value as the scan's table is (docs/adr/0225, D3). The
@@ -208,6 +208,52 @@ mod tests {
         match crate::forge::parser::parse_forge(&xml, crate::DocumentLabel::symmetric(name)) {
             Ok(Some(crate::forge::model::ForgeDocument::Codec(codec))) => codec,
             other => panic!("{name} is no codec: {other:?}"),
+        }
+    }
+
+    /// Of the arms of the tree's declaration dispatcher, the undeclarations of
+    /// a subscriber, a queryable and a token are one shape, an identifier and
+    /// an extension body their caller's `Z` gates, and the declarations of a
+    /// subscriber and a token another, an identifier and a wire expression.
+    /// The declaration of a queryable, whose fields are others, and the two of
+    /// a key expression, whose identifier is narrower, are each of a shape of
+    /// their own (docs/adr/0225, D4, amendment of 2026-12-20).
+    ///
+    /// Turns red where `shape_key` keeps a codec's name in its key, or leaves a
+    /// field or an identifier's width out of it, or where `SetViewReads::count`
+    /// keys only a codec whose read reaches a chain.
+    #[test]
+    fn the_arms_of_the_declaration_are_grouped_by_what_they_read() {
+        let declare = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources/codec_zenoh_declare.scxml");
+        let sites = crate::forge::body_reads::BodyReadSites::of_documents(
+            &[declare.display().to_string()],
+            &[],
+            |_| true,
+        );
+        let group = |name: &str| {
+            sites
+                .view_shape_group(name)
+                .map(|members| members.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let undeclarations = [
+            "codec_zenoh_undecl_queryable",
+            "codec_zenoh_undecl_subscriber",
+            "codec_zenoh_undecl_token",
+        ];
+        for name in undeclarations {
+            assert_eq!(group(name), Some(undeclarations.to_vec()), "{name}");
+        }
+        let declarations = ["codec_zenoh_decl_subscriber", "codec_zenoh_decl_token"];
+        for name in declarations {
+            assert_eq!(group(name), Some(declarations.to_vec()), "{name}");
+        }
+        for alone in [
+            "codec_zenoh_decl_queryable",
+            "codec_zenoh_decl_kexpr",
+            "codec_zenoh_undecl_kexpr",
+        ] {
+            assert_eq!(group(alone), None, "{alone} shares a shape");
         }
     }
 
