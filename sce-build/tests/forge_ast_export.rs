@@ -1318,6 +1318,8 @@ fn written_types() -> Vec<WrittenType> {
         "string[8]",
         "string[$N]",
         "bytes[8]",
+        "regexp",
+        "regexp[16]",
         "optional<int64>",
         "record:Item",
         "union:Shape",

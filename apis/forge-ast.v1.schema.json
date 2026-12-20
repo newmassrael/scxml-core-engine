@@ -14438,6 +14438,10 @@
           "type": "object"
         },
         {
+          "const": "regexp",
+          "type": "string"
+        },
+        {
           "properties": {
             "optional": {
               "$ref": "#/definitions/WrittenType"

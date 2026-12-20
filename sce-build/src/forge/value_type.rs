@@ -873,7 +873,7 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                 serde_json::json!(["set"]),
             )
         };
-        serde_json::from_value(serde_json::json!({
+        let mut schema = serde_json::json!({
             "description": "A type of the one type grammar (docs/adr/0086, section 1): a \
                             scalar's bare name, or an object keyed by its constructor, its \
                             bound beside it.",
@@ -937,8 +937,26 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                     "properties": {"union": {"type": "string"}, "nodes": bound, "depth": bound}
                 }
             ]
-        }))
-        .expect("the schema of a type is a JSON schema")
+        });
+        // A type that leaves a bound out writes a text, a byte string and a
+        // regexp of no bound by the bare name (the serializer above). The first
+        // two are names of `SceType`, which the scalar arm admits; a regexp is no
+        // scalar, so its bare name is an arm of its own, beside its keyed one. A
+        // value type states every bound and never writes it.
+        if !B::REQUIRED {
+            let arms = schema["anyOf"]
+                .as_array_mut()
+                .expect("the arms of a type are an array");
+            let keyed_regexp = arms
+                .iter()
+                .position(|arm| arm["required"] == serde_json::json!(["regexp"]))
+                .expect("a regexp has a keyed arm");
+            arms.insert(
+                keyed_regexp + 1,
+                serde_json::json!({"type": "string", "const": "regexp"}),
+            );
+        }
+        serde_json::from_value(schema).expect("the schema of a type is a JSON schema")
     }
 }
 
