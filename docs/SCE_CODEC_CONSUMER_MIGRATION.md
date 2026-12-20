@@ -8817,3 +8817,35 @@ amendment made one for each such chain.
 - **`AdmitsReading::new(&ADMIT, NUMBERS)`** takes the chain's numbers, `NO_PLACE` for a rank no codec reads.
 - **`TableHook::read_body` takes the identity beside the site, `(site, id)`,** and so does a generated hook
   trait's `read_table_body`; `ChainHookOf::reading::<B>(numbers)` takes the chain's numbers.
+
+## A Rust chain over an entry admits by one type, its numbers in its admission (ADR 0225, D7, fourth amendment of 2026-12-20)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict does. The walker
+is one instance for each entry codec and hook again: the chains over an entry that read no body walk by the instance
+the chains that read one do.
+
+- **Every chain that states an admission admits by `AdmitsReading<B>`.** `&'static ChainAdmit` no longer
+  implements `Admits`. `B` is `super::{entry}::{Entry}Bodies` where the set reads a body of any chain over the
+  entry, those that read none among them, and `()` where it reads none. A hand-written rule moves from
+  `ChainSiteRule::new(&SITE, &SCAN, &ADMIT, ..)` to `ChainSiteRule::new(&SITE, &SCAN, AdmitsReading::new(&ADMIT), ..)`.
+- **The numbers are in the admission:** `ChainAdmit::new(..).reading(&[..])`, one number by rank, `NO_PLACE` for a
+  rank no codec reads, and `AdmitsReading::new(&ADMIT)` takes the admission alone. `{CODEC}_{FIELD}_BODIES` is
+  gone. Chains that read their bodies by the same codecs share one admission, numbers and all, in the entry codec's
+  module; a chain that reads by others prints its own.
+- **A codec's hook trait asks for `{Entry}BodiesHook<'f>` wherever a chain of it states an admission over an entry
+  whose set reads a body,** though none of its own chains reads one. A hook written for one codec adds an empty
+  `BodyHook` `impl` for each other view, as the third amendment says.
+- **`ChainBodies::read` and `read_chosen` take the number of the codec, `body: u8`;** `read_ranked` is gone, and
+  the walker reads the number of an entry's rank off its admission. `TableHook::read_body` and a generated hook
+  trait's `read_table_body` take the number in place of the rank, and `ChainHookOf::reading::<B>()` takes nothing.
+  `ChainBodies::READS` says whether a bodies type reads any body (`()` reads none).
+- **The read of a body is `read_entry_body`, out of line:** the walker calls it only for an entry whose admission
+  holds numbers, so an entry of a chain that reads no body takes one test and no call. `ChainAdmit::admit` stays out
+  of line and generic over nothing.
+- **An arm of `{Entry}Bodies` is compiled only where its codec is read.** Each arm, and the trait that asks a hook
+  for its view, is under the `cfg` of the features its identities are known under, and of the builds the set's
+  documents compile the codec's module in (an import a document names only in arms or for identities under features
+  is compiled in a build with one of them). The documents cannot see a consumer that gates a codec's module under a
+  feature no document states: the entry codec's module then names it in a build that leaves it out, and the build
+  fails to resolve the path. Such a consumer gates the entry codec's module under the same feature, or states the
+  feature in the documents (`feature=` on the arm or the `<sce:known>` the codec is read for).
