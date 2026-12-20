@@ -45,8 +45,10 @@ pub trait TableHook<'f> {
 
     /// Read the body of the entry of the identity `id`, whole, of the chain at
     /// `site` (`entry_of`), which occupies `entry`, which its admission showed,
-    /// whose rank's body the admission reads by the codec numbered `body`
-    /// ([`crate::codec::ChainAdmit::reading`]), as `set` judges it, and show its
+    /// whose rank's body is read by the codec of the number at `place` of the
+    /// table of the bodies of the chain's entry codec
+    /// ([`crate::codec::ChainAdmit::reading`],
+    /// [`crate::codec::ChainBodyNumbers`]), as `set` judges it, and show its
     /// view to the hook: [`ChainBodies::read_chosen`] of the bodies of the
     /// chain's entry codec. The walker asks it once of each such entry of a
     /// chain whose admission reads a body, before the entry is shown
@@ -62,7 +64,7 @@ pub trait TableHook<'f> {
         _reader: &mut SceReader<'f>,
         _entry_of: (&'static ChainSite, u64),
         _set: &AdmissionSet,
-        _body: u8,
+        _place: usize,
         _entry: &'f [u8],
     ) -> Result<(), Refusal> {
         Ok(())
@@ -153,7 +155,7 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// type and entry type, as a printed read asks one impl of a hook per entry
 /// type it shows. An entry of another type is admitted, as `()` admits it.
 /// The bodies of the known identities of the chains it is shown are read by
-/// `B` ([`ChainBodies`]) at the numbers each chain's admission holds, and
+/// `B` ([`ChainBodies`]) at the numbers its table holds for each chain, and
 /// their views shown to the typed hook: `()`, of [`Self::new`], reads none, as
 /// the chains over an entry none of which reads a body ask; [`Self::reading`]
 /// names the bodies of the entry codec of chains that read them.
@@ -174,7 +176,8 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
 
 impl<'h, H, E, B> ChainHookOf<'h, H, E, B> {
     /// This table hook, the bodies of the chains it is shown read by `C`, the
-    /// body of each rank at the number each chain's admission holds for it
+    /// body of each rank at the number `C`'s table holds for it from where
+    /// each chain's admission holds its numbers start
     /// ([`crate::codec::ChainAdmit::reading`]).
     pub fn reading<C>(self) -> ChainHookOf<'h, H, E, C> {
         ChainHookOf {
@@ -207,10 +210,10 @@ where
         reader: &mut SceReader<'f>,
         entry_of: (&'static ChainSite, u64),
         set: &AdmissionSet,
-        body: u8,
+        place: usize,
         entry: &'f [u8],
     ) -> Result<(), Refusal> {
-        B::read_chosen(reader, self.hook, set, entry_of, body, entry)
+        B::read_chosen(reader, self.hook, set, entry_of, place, entry)
     }
 }
 

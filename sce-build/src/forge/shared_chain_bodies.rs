@@ -15,11 +15,15 @@
 //! is data: the codecs every chain of the set over one entry reads a body by
 //! are numbered once, here, in the order of their documents' names, and the
 //! one type that reads them (`{Entry}Bodies`) is printed in the entry codec's
-//! module; each chain's admission holds, by rank, the number of the codec its
-//! document reads the body of that identity by. Every chain of the set over the
-//! entry that states an admission is walked at that one type, those that read
-//! no body among them, whose admission holds no numbers: the walker takes no
-//! body step of theirs, and the entry codec is walked by one instance.
+//! module. The numbers of the codec each chain's document reads the body of
+//! each identity by, by rank, are one table of that type, the run of each
+//! admission over the entry laid in it end to end, each distinct run once
+//! ([`NumberedBodies::table`]), and each chain's admission holds where its own
+//! run starts, a number and no pointer, which an image would relocate. Every
+//! chain of the set over the entry that states an admission is walked at that
+//! one type, those that read no body among them, whose admission holds no
+//! place: the walker takes no body step of theirs, and the entry codec is
+//! walked by one instance.
 //!
 //! The type names the module of each codec it reads by, which the entry
 //! codec's document need not import: each arm of it, and the bound that asks a
@@ -129,14 +133,19 @@ pub(crate) fn chain_body_reads(
     })
 }
 
-/// The number of no codec, which an admission holds for a rank whose body no
-/// codec reads: the runtime's `NO_PLACE`.
+/// The number of no codec, which the table of a chain's bodies holds for a
+/// rank whose body no codec reads: the runtime's `NO_PLACE`.
 pub(crate) const NO_BODY: u8 = u8::MAX;
 
-/// The numbers `ranks` as an admission's `ChainAdmit::reading` prints them
-/// (docs/adr/0225, D7, amendment of 2026-12-20): each a number, the runtime's
-/// `NO_PLACE` for a rank no codec reads.
-pub(crate) fn admission_bodies(ranks: &[u8]) -> Vec<String> {
+/// The place of the numbers of an admission that reads no body, past every
+/// place a table of them holds: the runtime's `NO_BODIES`.
+pub(crate) const NO_BODIES: u16 = u16::MAX;
+
+/// The numbers `ranks` as the table of the bodies of chains prints them
+/// (`ChainBodyNumbers::NUMBERS`, docs/adr/0225, D7, amendments of
+/// 2026-12-20): each a number, the runtime's `NO_PLACE` for a rank no codec
+/// reads.
+pub(crate) fn table_numbers(ranks: &[u8]) -> Vec<String> {
     ranks
         .iter()
         .map(|number| match *number {
@@ -315,10 +324,18 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
 /// runtime's `NO_PLACE` the rank no codec reads: a chain over an entry whose
 /// set reads more than 255 codecs' bodies, one of whose codecs is past them,
 /// reads by a type of its own.
+///
+/// It holds besides the numbers of each chain that reads a body by them, by
+/// rank, each distinct run once ([`Self::hold`]): laid end to end, they are
+/// the table the type that reads the bodies prints, and each chain's admission
+/// holds where its own run starts ([`Self::place_of`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NumberedBodies {
     /// Each codec, by its document's name.
     codecs: BTreeMap<String, BuildGate>,
+    /// The numbers of each chain that reads a body, by rank, each distinct run
+    /// once, in their order.
+    runs: BTreeSet<Vec<u8>>,
     /// Where an entry's body starts within the bytes it occupies: the bytes
     /// after its identifier carrier, the entry codec's first field, the one
     /// carrier a chain whose bodies a codec reads may name, so one for every
@@ -417,6 +434,38 @@ impl NumberedBodies {
             .collect()
     }
 
+    /// Hold `numbers`, the number of the codec each rank of a chain that reads
+    /// a body is read by: a run of the table, once however many chains hold
+    /// it. A chain that reads none holds no run.
+    pub(crate) fn hold(&mut self, numbers: Vec<u8>) {
+        if !numbers.is_empty() {
+            self.runs.insert(numbers);
+        }
+    }
+
+    /// The table of the numbers of the codecs the bodies of the chains are
+    /// read by (docs/adr/0225, D7, amendments of 2026-12-20): each run held
+    /// ([`Self::hold`]) once, end to end, in their order, as the type that
+    /// reads the bodies prints it (`ChainBodyNumbers::NUMBERS`).
+    pub(crate) fn table(&self) -> Vec<u8> {
+        self.runs.iter().flatten().copied().collect()
+    }
+
+    /// Where the run `numbers` starts in [`Self::table`], which the admission
+    /// of a chain that holds it holds (`ChainAdmit::reading`); `None` where no
+    /// chain holds it, or it starts past the places a `u16` holds beside the
+    /// runtime's `NO_BODIES`, which a chain reads by a type of its own.
+    pub(crate) fn place_of(&self, numbers: &[u8]) -> Option<u16> {
+        let mut at = 0usize;
+        for run in &self.runs {
+            if run.as_slice() == numbers {
+                return u16::try_from(at).ok().filter(|at| *at != NO_BODIES);
+            }
+            at += run.len();
+        }
+        None
+    }
+
     /// Each codec, in the order of its number, with the builds it is read in.
     pub(crate) fn codecs(&self) -> impl Iterator<Item = (&str, &BuildGate)> {
         self.codecs
@@ -465,6 +514,29 @@ impl SetChainBodies {
             }
         }
         by_entry.retain(|_, bodies| !bodies.codecs.is_empty());
+        // The numbers of each chain over each entry whose codecs are numbered,
+        // once they all are: the runs of the entry's table.
+        for parent in set.iter().filter(|member| member.views) {
+            for field in &parent.codec.fields {
+                let Some(entry) = crate::forge::codec_totality::child_alias(field)
+                    .and_then(|alias| parent.imports.get(alias))
+                    .and_then(|name| set.iter().find(|member| &member.codec.name == name))
+                else {
+                    continue;
+                };
+                let Some(bodies) = by_entry.get_mut(&entry.codec.name) else {
+                    continue;
+                };
+                let Some(reads) = chain_body_reads(parent.codec, field, &entry.codec.fields) else {
+                    continue;
+                };
+                if let Some(numbers) =
+                    bodies.numbers_of(&reads, |alias| parent.imports.get(alias).cloned())
+                {
+                    bodies.hold(numbers);
+                }
+            }
+        }
         if !by_entry.is_empty() {
             let gates = module_gates(set);
             for bodies in by_entry.values_mut() {
@@ -597,9 +669,48 @@ mod tests {
         assert_eq!(bodies.numbers_of(&elsewhere, document_of), None);
         assert_eq!(bodies.ranks_of(&elsewhere, document_of), vec![NO_BODY; 4]);
         assert_eq!(
-            admission_bodies(&[1, NO_BODY]),
+            table_numbers(&[1, NO_BODY]),
             ["1", "::sce_forge_runtime::codec::NO_PLACE"]
         );
+    }
+
+    /// The numbers of the chains over one entry are one table, each distinct
+    /// run once, end to end in their order, and each run's place is where it
+    /// starts there; a run no chain holds, and a chain that reads none, has
+    /// no place (docs/adr/0225, D7, amendment of 2026-12-20).
+    ///
+    /// Turns red where `NumberedBodies::hold` keeps a run twice or keeps an
+    /// empty one, `NumberedBodies::table` lays the runs otherwise, or
+    /// `NumberedBodies::place_of` answers another place than the run's start.
+    #[test]
+    fn the_numbers_of_the_chains_over_one_entry_are_one_table_each_run_once() {
+        let mut bodies = NumberedBodies::default();
+        bodies.hold(vec![1, NO_BODY]);
+        bodies.hold(vec![0, NO_BODY, 1]);
+        bodies.hold(vec![1, NO_BODY]);
+        bodies.hold(Vec::new());
+        assert_eq!(bodies.table(), [0, NO_BODY, 1, 1, NO_BODY]);
+        assert_eq!(bodies.place_of(&[0, NO_BODY, 1]), Some(0));
+        assert_eq!(bodies.place_of(&[1, NO_BODY]), Some(3));
+        assert_eq!(bodies.place_of(&[1]), None);
+        assert_eq!(bodies.place_of(&[]), None);
+    }
+
+    /// A table of numbers past the places a `u16` holds beside `NO_BODIES`
+    /// places none of the runs that start past them.
+    ///
+    /// Turns red where `NumberedBodies::place_of` places a run whose start no
+    /// `u16` below `NO_BODIES` holds.
+    #[test]
+    fn a_run_past_the_places_a_u16_holds_has_no_place() {
+        let mut bodies = NumberedBodies::default();
+        let long = vec![0u8; usize::from(NO_BODIES) - 1];
+        bodies.hold(long.clone());
+        bodies.hold(vec![1]);
+        bodies.hold(vec![2, 2]);
+        assert_eq!(bodies.place_of(&long), Some(0));
+        assert_eq!(bodies.place_of(&[1]), Some(NO_BODIES - 1));
+        assert_eq!(bodies.place_of(&[2, 2]), None);
     }
 
     /// Builds held as conjunctions of features: any and all of them print as

@@ -18716,12 +18716,11 @@ fn render_codec(
     let chain_shares = rust_table::SetShares {
         scan: &|chain: &str| ChainShares::path_of(&chain_scans, chain),
         admission: &|chain: &str| ChainShares::path_of(&chain_admissions, chain),
-        admission_bodies: &|chain: &str| {
+        admission_reading: &|chain: &str| {
             chain_bodies
                 .iter()
                 .find(|plan| plan.field == chain)
-                .map(rust_view::ChainBodiesPlan::admission_bodies)
-                .unwrap_or_default()
+                .and_then(rust_view::ChainBodiesPlan::admission_reading)
         },
     };
     // What a value presents and derives, which says which list is held to the
@@ -19634,14 +19633,16 @@ fn render_codec(
                                             admit.insert("name".into(), path.clone().into());
                                             admit.insert("shared".into(), true.into());
                                         }
-                                        // The numbers of the codecs the chain
-                                        // reads the bodies of its ranks by, which
+                                        // Where the numbers of the codecs the
+                                        // chain reads the bodies of its ranks by
+                                        // start in the table of its bodies, which
                                         // its admission holds.
                                         admit.insert(
-                                            "bodies".into(),
+                                            "bodies_at".into(),
                                             bodies
-                                                .map(rust_view::ChainBodiesPlan::admission_bodies)
-                                                .unwrap_or_default()
+                                                .and_then(
+                                                    rust_view::ChainBodiesPlan::admission_reading,
+                                                )
                                                 .into(),
                                         );
                                     }
@@ -23597,7 +23598,8 @@ fn chain_plan_of<'i>(
 /// chains' or more ([`crate::forge::body_reads::BodyReadSites::shared_admission`]),
 /// and is printed in its entry codec's module: it is what judges the entries,
 /// and the numbers of the codecs of the bodies of the entry codec its chain
-/// reads each rank's body by (D7, amendment of 2026-12-20), `bodies`. The
+/// reads each rank's body by, with where they start in the table of those
+/// bodies (D7, amendments of 2026-12-20), `bodies`. The
 /// chain's printed read and the table of its view both name what this answers,
 /// so neither prints an admission or rules of its own beside it. `imports` are
 /// the imports the codec's types hold, its entry codecs among them.
@@ -23617,13 +23619,14 @@ fn rust_chain_admissions(
         if read.is_some_and(rust_view::ChainBodiesPlan::reads_by_its_own) {
             continue;
         }
-        let numbers = read
-            .map(rust_view::ChainBodiesPlan::numbers)
-            .unwrap_or_default();
         let Some(admission) = plan
             .admission()
             .map(|spans| {
-                crate::forge::shared_admissions::SharedAdmission::of(spans).reading(numbers)
+                let stated = crate::forge::shared_admissions::SharedAdmission::of(spans);
+                match read.and_then(|read| read.bodies_at().map(|at| (read.numbers(), at))) {
+                    Some((numbers, at)) => stated.reading(numbers, at),
+                    None => stated,
+                }
             })
             .filter(|admission| {
                 options

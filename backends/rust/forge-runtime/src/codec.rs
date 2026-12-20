@@ -345,12 +345,14 @@ pub use crate::records::{
 // scan by its rule as data where the rule is (docs/adr/0173), which a hook
 // walks each chain by (`ChainHook::walk`, docs/adr/0225, D7), and the one
 // read of a known identity's body, whose view the hook is shown
-// (`ChainBodies`, `BodyHook`, docs/adr/0225, D7, amendment of 2026-12-20).
+// (`ChainBodies`, `BodyHook`, docs/adr/0225, D7, amendment of 2026-12-20),
+// by the numbers of a table of the bodies of an entry codec
+// (`ChainBodyNumbers`), each admission holding where its own start.
 pub use crate::chain::{
     read_chain_into, read_entry_body, read_known_body, walk_chain, walk_chain_with, Admits,
-    AdmitsEvery, AdmitsReading, ChainAdmit, ChainBodies, ChainEnd, ChainEnds, ChainRule,
-    ChainRules, ChainScanRule, ChainScanTable, ChainSiteRule, EntryAdmitted, EntryCarriers, Kept,
-    KeptEntry, KeptPlaces, Repeat, KNOWN_IDENTITIES, NO_PLACE,
+    AdmitsEvery, AdmitsReading, ChainAdmit, ChainBodies, ChainBodyNumbers, ChainEnd, ChainEnds,
+    ChainRule, ChainRules, ChainScanRule, ChainScanTable, ChainSiteRule, EntryAdmitted,
+    EntryCarriers, Kept, KeptEntry, KeptPlaces, Repeat, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

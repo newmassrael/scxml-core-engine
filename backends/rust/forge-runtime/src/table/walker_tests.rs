@@ -15,8 +15,8 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 use super::*;
 use crate::__private::Sealed;
 use crate::chain::{
-    read_known_body, ChainAdmit, ChainBodies, ChainEnd, ChainScanTable, KeptEntry, KeptPlaces,
-    Repeat, NO_PLACE,
+    read_known_body, ChainAdmit, ChainBodies, ChainBodyNumbers, ChainEnd, ChainScanTable,
+    KeptEntry, KeptPlaces, Repeat, NO_PLACE,
 };
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
@@ -2755,9 +2755,14 @@ impl crate::view::ListWalk<0> for HopValueWalk {
 
 /// The bodies of the chains over [`Hop`], past each entry's header, as the
 /// generated bodies of an entry codec read them: [`HopValueWalk`] at the
-/// number 0, which the chain of [`Hops`] reads identity 1, of rank 0, by
-/// ([`HOP_NUMBERS`]).
+/// number 0, which the chain of [`Hops`] reads identity 1, of rank 0, by,
+/// and identity 2 by none: its table holds those numbers from 0
+/// ([`EXTS_READING`]).
 enum HopBodies {}
+
+impl ChainBodyNumbers for HopBodies {
+    const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+}
 
 impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
     fn numbered(codec: &str) -> Option<u8> {
@@ -2779,13 +2784,9 @@ impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
     }
 }
 
-/// The number of the codec [`HopBodies`] reads the body of each rank of the
-/// chain of [`Hops`] by: identity 1's by [`HopValueWalk`], identity 2's by none.
-const HOP_NUMBERS: &[u8] = &[0, NO_PLACE];
-
 /// What the chain of [`Hops`] admits ([`EXTS_ADMIT`]), the body of each rank
-/// read at [`HOP_NUMBERS`].
-const EXTS_READING: ChainAdmit = EXTS_ADMIT.reading(HOP_NUMBERS);
+/// read at the number [`HopBodies`]'s table holds for it from 0.
+const EXTS_READING: ChainAdmit = EXTS_ADMIT.reading(0);
 
 /// A typed hook of a view's chain that keeps what it is shown, in order: each
 /// body's identity and view, and each entry's header.
