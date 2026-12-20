@@ -734,14 +734,12 @@ list(SORT _sce_digest_inputs)
 list(JOIN _sce_digest_inputs "\n" _sce_digest_listing)
 string(APPEND _sce_digest_listing "\n")
 # Written only when it changes, so a reconfigure that found the same files
-# does not re-run the digest.
-set(_sce_digest_previous "")
-if(EXISTS "${_SCE_DIGEST_LISTING}")
-    file(READ "${_SCE_DIGEST_LISTING}" _sce_digest_previous)
-endif()
-if(NOT _sce_digest_previous STREQUAL _sce_digest_listing)
-    file(WRITE "${_SCE_DIGEST_LISTING}" "${_sce_digest_listing}")
-endif()
+# does not re-run the digest: through the one writer of a configure-time input
+# (`sce_codegen_write_input`, cmake/SCECodegenPlan.cmake), which this file, as
+# one that declares a generation, writes every such file with. SCECodegen.cmake
+# is included before this directory is added, as the top-level CMakeLists.txt
+# does.
+sce_codegen_write_input("${_SCE_DIGEST_LISTING}" "${_sce_digest_listing}")
 list(TRANSFORM _sce_digest_inputs PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE _sce_digest_paths)
 add_custom_command(
     OUTPUT "${_SCE_DIGEST_HEADER}"
