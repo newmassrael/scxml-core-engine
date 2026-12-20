@@ -44,6 +44,16 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
+# The profile a consumer builds its x86_64 image at: fat LTO at opt-level 3,
+# the rest as above. The script builds this crate at it for the host's x86_64
+# target and reads the image's bytes, not its frames (docs/adr/0225, D7, fifth
+# amendment of 2026-12-20): what a chain's walk costs at one profile is not
+# what it costs at the other.
+[profile.consumer]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+
 # Detached from the parent workspace, as the sibling probes are: a staticlib
 # that defines a `#[panic_handler]` cannot be built for a host whose `std`
 # defines one.

@@ -92,9 +92,18 @@
 //! is shown each entry and lent the view of each body a codec reads. They are
 //! no root of a stack reading: the script reads the image's symbols for them,
 //! and holds that the chains over each entry codec are walked by one instance
-//! of the runtime's walker, two in all, beside one judgement of an admission
-//! and one read of a body out of the walk for each entry codec, and prints the
-//! bytes of the walks and the judgement.
+//! of the runtime's walker for each hook, beside one judgement of an
+//! admission and one read of a body out of the walk for the set's bodies, and
+//! prints the bytes of the walks and the judgement.
+//!
+//! Two more read the two chains that read a body handed [`Quiet`], a hook
+//! whose `BodyHook`s are empty, as a consumer's are (`bodies`, `quiet`,
+//! docs/adr/0225, D7, fifth amendment of 2026-12-20). The script holds that
+//! the image holds no read of a body generic over that hook, and one judgement
+//! of a body for the set's bodies, generic over no hook. It reads the image's
+//! bytes by section at the profile this crate states for a consumer's x86_64
+//! image, too (`consumer`), and holds the data of the chains' site rules to
+//! none at both.
 //!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
@@ -747,11 +756,50 @@ impl<'f> ChainHook<'f, CodecBodiesEntryTwoView> for Lender {
     }
 }
 
-/// What a read of the bodies set answers: what its hook was shown, or -1
-/// where the read refused the frame.
-fn lent<T, E>(read: Result<T, E>, lender: &Lender) -> i64 {
+/// The hook of a consumer whose `BodyHook`s are all empty: shown each entry
+/// of both entry codecs' chains, as [`Lender`] is, and no body, its
+/// `BodyHook` of every view stating `SHOWS` false and no method. The chains
+/// handed it judge each body by its codec alone, so the image holds no read
+/// of a body generic over it (docs/adr/0225, D7, fifth amendment).
+#[derive(Default)]
+pub struct Quiet {
+    /// What the hook was shown, folded into one number.
+    shown: u32,
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Quiet {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryOneView> for Quiet {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryOneView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryTwoView> for Quiet {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryTwoView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+/// What a read of the bodies set answers: what its hook was shown, `shown`,
+/// or -1 where the read refused the frame.
+fn lent<T, E>(read: Result<T, E>, shown: u32) -> i64 {
     match read {
-        Ok(_) => i64::from(lender.shown),
+        Ok(_) => i64::from(shown),
         Err(_) => -1,
     }
 }
@@ -774,7 +822,7 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_one_reading_decode(
     let mut view = CodecBodiesOneReadingView::new();
     let read =
         CodecBodiesOneReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
-    lent(read, &lender)
+    lent(read, lender.shown)
 }
 
 /// Read as a `codec_bodies_one_plain` view, as
@@ -794,7 +842,7 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_one_plain_decode(
     let mut view = CodecBodiesOnePlainView::new();
     let read =
         CodecBodiesOnePlainView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
-    lent(read, &lender)
+    lent(read, lender.shown)
 }
 
 /// Read as a `codec_bodies_two_reading` view, as
@@ -815,7 +863,7 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_two_reading_decode(
     let mut view = CodecBodiesTwoReadingView::new();
     let read =
         CodecBodiesTwoReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
-    lent(read, &lender)
+    lent(read, lender.shown)
 }
 
 /// Read as a `codec_bodies_two_plain` view, as
@@ -835,7 +883,49 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_two_plain_decode(
     let mut view = CodecBodiesTwoPlainView::new();
     let read =
         CodecBodiesTwoPlainView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
-    lent(read, &lender)
+    lent(read, lender.shown)
+}
+
+/// Read as a `codec_bodies_one_reading` view, as
+/// [`sce_codec_frame_bodies_one_reading_decode`] reads it, handed a [`Quiet`]:
+/// the body of the identity 0x1 is judged by `codec_bodies_byte` and shown to
+/// no hook.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_one_quiet_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut quiet = Quiet::default();
+    let mut view = CodecBodiesOneReadingView::new();
+    let read =
+        CodecBodiesOneReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut quiet);
+    lent(read, quiet.shown)
+}
+
+/// Read as a `codec_bodies_two_reading` view, as
+/// [`sce_codec_frame_bodies_two_reading_decode`] reads it, handed a [`Quiet`]:
+/// the body of the identity 0x2 is judged by `codec_bodies_word` and shown to
+/// no hook.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_two_quiet_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut quiet = Quiet::default();
+    let mut view = CodecBodiesTwoReadingView::new();
+    let read =
+        CodecBodiesTwoReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut quiet);
+    lent(read, quiet.shown)
 }
 
 /// The control of the projections' reading: an index into a slice whose

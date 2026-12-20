@@ -52,9 +52,15 @@
 # codecs, a chain that reads a body by a codec and one that reads none, all
 # handed one hook. They are read for the image's symbols, not their stacks:
 # the chains over each entry codec are walked by one instance of the runtime's
-# walker, two in all, beside one judgement of an admission and one read of a
-# body out of the walk for each entry codec, and the bytes of the walks and the
-# judgement are printed.
+# walker for the hook, two in all, beside one judgement of an admission and one
+# read of a body out of the walk for the set's bodies, and the bytes of the
+# walks and the judgement are printed. Two more read the chains that read a
+# body handed a hook whose body hooks are empty, as a consumer's are
+# (`sce_codec_frame_bodies_*_quiet_decode`, fifth amendment of 2026-12-20): the
+# image holds no read of a body generic over that hook. The crate is built a
+# second time at the profile a consumer builds its x86_64 image at (fat LTO,
+# opt-level 3), read for the same instances, and both images' bytes by section
+# are printed, the data of the chains' site rules held to none.
 #
 # No root may reach a panic at all (docs/adr/0219, D5). A stop of the runtime
 # for a fact no type states (a proven index read, a counted walk, a walked
@@ -106,6 +112,10 @@ cd "$REPO_ROOT"
 PROBE="backends/rust/probes/nostd-codec-frame"
 TARGET="thumbv7em-none-eabihf"
 LIB="$PROBE/target/$TARGET/release/libsce_nostd_codec_frame_probe.a"
+# The consumer's image: an x86_64 no_std staticlib at fat LTO and opt-level 3
+# (`[profile.consumer]` of the probe's manifest).
+CONSUMER_TARGET="x86_64-unknown-linux-gnu"
+CONSUMER_LIB="$PROBE/target/$CONSUMER_TARGET/consumer/libsce_nostd_codec_frame_probe.a"
 # The goldens the probe's own entry points name: the codecs it decodes and
 # encodes. Every module they reach is staged with them (below), so the bodies
 # the set shares (docs/adr/0225, D6) and the codecs those bodies read come with
@@ -282,12 +292,25 @@ done
 cargo build --release --manifest-path "$PROBE/Cargo.toml" --target "$TARGET" >&2 \
     || { echo "codec_frame_probe: the probe did not build" >&2; exit 1; }
 [[ -f "$LIB" ]] || { echo "codec_frame_probe: no staticlib at $LIB" >&2; exit 1; }
+# The same crate at the profile a consumer builds its x86_64 image at
+# (`consumer` in the probe's manifest: fat LTO at opt-level 3), for the host's
+# x86_64 target, whose standard library every Rust on an x86_64 machine
+# carries. Its bytes and its instances are read, not its frames
+# (docs/adr/0225, D7, fifth amendment of 2026-12-20).
+[[ -d "$(rustc --print target-libdir --target "$CONSUMER_TARGET" 2>/dev/null)" ]] \
+    || { echo "codec_frame_probe: $(rustc --version 2>/dev/null || echo 'the Rust on PATH') has no $CONSUMER_TARGET library: the consumer's profile is read on an x86_64 machine" >&2; exit 1; }
+cargo build --profile consumer --manifest-path "$PROBE/Cargo.toml" --target "$CONSUMER_TARGET" >&2 \
+    || { echo "codec_frame_probe: the probe did not build at the consumer's profile" >&2; exit 1; }
+[[ -f "$CONSUMER_LIB" ]] || { echo "codec_frame_probe: no staticlib at $CONSUMER_LIB" >&2; exit 1; }
 
-# A tool for ARM objects: binutils for ARM when present, else LLVM's from the
-# llvm-tools of the Rust on PATH, else (for the symbol reader only) the host's.
-arm_tool() {
+# A tool for the objects of a target: its binutils (`gnu`) when present,
+# else LLVM's from the llvm-tools of the Rust on PATH, else (`host`) the
+# host's. ARM objects are read by binutils for ARM where the machine has them;
+# the consumer's x86_64 image by LLVM's first, whose names are demangled as
+# the Rust release mangles them.
+object_tool() {
     local gnu="$1" llvm="$2" host="${3:-}"
-    if command -v "$gnu" >/dev/null 2>&1; then
+    if [[ -n "$gnu" ]] && command -v "$gnu" >/dev/null 2>&1; then
         command -v "$gnu"
         return
     fi
@@ -302,12 +325,17 @@ arm_tool() {
     fi
 }
 
-OBJDUMP="$(arm_tool arm-none-eabi-objdump llvm-objdump)"
-NM="$(arm_tool arm-none-eabi-nm llvm-nm nm)"
+OBJDUMP="$(object_tool arm-none-eabi-objdump llvm-objdump)"
+NM="$(object_tool arm-none-eabi-nm llvm-nm nm)"
 [[ -n "$OBJDUMP" ]] \
     || { echo "codec_frame_probe: no ARM disassembler: arm-none-eabi-objdump, or llvm-objdump from the llvm-tools the Rust release is declared with" >&2; exit 1; }
 [[ -n "$NM" ]] || { echo "codec_frame_probe: no symbol reader" >&2; exit 1; }
+CONSUMER_OBJDUMP="$(object_tool '' llvm-objdump objdump)"
+CONSUMER_NM="$(object_tool '' llvm-nm nm)"
+[[ -n "$CONSUMER_OBJDUMP" && -n "$CONSUMER_NM" ]] \
+    || { echo "codec_frame_probe: no reader of the $CONSUMER_TARGET image: llvm-objdump and llvm-nm from the llvm-tools the Rust release is declared with, or the host's objdump and nm" >&2; exit 1; }
 echo "codec_frame_probe: $(rustc --version); disassembler $OBJDUMP; symbols $NM"
+echo "codec_frame_probe: the $CONSUMER_TARGET image read by $CONSUMER_OBJDUMP and $CONSUMER_NM"
 if [[ -n "$AT" ]]; then
     echo "codec_frame_probe: goldens committed at $AT (recorded, not refused)"
 else
@@ -344,14 +372,20 @@ list_bytes() {
 # written, and the slices are written by one function for both, the table
 # encoder's byte strings among them. The cold write of a run is one function,
 # for its one sink.
-"$NM" --defined-only -C "$LIB" >"$WORK/demangled" 2>/dev/null \
-    || { echo "codec_frame_probe: $NM could not read the names of $LIB" >&2; exit 1; }
-# Each function's name, its address and type cut off: a demangled name holds
-# spaces.
-awk '$2 ~ /^[tTwW]$/ { sub(/^[0-9A-Fa-f]+ [A-Za-z] /, ""); print }' "$WORK/demangled" \
-    | sort >"$WORK/functions"
+# Each function's name of the image `$2` as `$1` reads it, its address and
+# type cut off (a demangled name holds spaces), into `$3`.
+functions_of() {
+    "$1" --defined-only -C "$2" >"$3.demangled" 2>/dev/null \
+        || { echo "codec_frame_probe: $1 could not read the names of $2" >&2; exit 1; }
+    awk '$2 ~ /^[tTwW]$/ { sub(/^[0-9A-Fa-f]+ [A-Za-z] /, ""); print }' "$3.demangled" \
+        | sort >"$3"
+}
+functions_of "$NM" "$LIB" "$WORK/functions"
+functions_of "$CONSUMER_NM" "$CONSUMER_LIB" "$WORK/consumer.functions"
+# The functions the holds below read: the MCU image's, but where they say.
+FUNCTIONS="$WORK/functions"
 functions_named() {
-    grep -cE "$1" "$WORK/functions" || true
+    grep -cE "$1" "$FUNCTIONS" || true
 }
 writes_refused=0
 held_writes=(
@@ -373,7 +407,7 @@ hold_count() {
     printf '  %-48s %d (held to %d)\n' "$what" "$found" "$want"
     if (( found != want )); then
         printf '  [%s] %d %s, not %d:\n' "$tag" "$found" "$what" "$want" >&2
-        grep -E "$pattern" "$WORK/functions" >&2 || true
+        grep -E "$pattern" "$FUNCTIONS" >&2 || true
         return 1
     fi
 }
@@ -381,50 +415,135 @@ for held in "${held_writes[@]}"; do
     hold_count sink-writes "$held" || writes_refused=1
 done
 # The walks of the chains of a set over one entry codec (docs/adr/0225, D7,
-# fourth amendment of 2026-12-20): every chain over the entry that states an
-# admission, one that reads a body and one that reads none, is walked by one
-# instance of the runtime's walker for each entry codec and hook, so the four
-# reads of the bodies set (`sce_codec_frame_bodies_*_decode`), each over one of
-# two entry codecs and all handed one hook, hold two. The admission's judgement
-# is one function, generic over nothing, and the read of a body out of the walk
-# one for each entry's bodies and the hook. The patterns are written from the
+# fourth and fifth amendments of 2026-12-20): every chain over the entry that
+# states an admission, one that reads a body and one that reads none, is
+# walked by one instance of the runtime's walker for each entry codec and
+# hook. The four reads of the bodies set handed `Lender`, which looks at the
+# bodies, hold two, and the two handed `Quiet`, whose `BodyHook`s are empty,
+# two more. The admission's judgement is one function, generic over nothing;
+# the read of a body out of the walk is one for the set's bodies and the hook
+# that looks at them, and the judgement of a body no hook looks at one for the
+# set's bodies, generic over no hook. An image whose hook looks at no body
+# holds no read of a body generic over it: no instance of the body's read, its
+# show or the set's `ChainBodiesShown` over `Quiet`, and no `BodyHook` method
+# of it. The one read over `Lender` is the control that the reading finds
+# such an instance where there is one. The patterns are written from the
 # runtime's source paths, in the v0 names the patterns above read.
-BODIES_WALKS='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Walk, '
-ADMISSION_JUDGE='^<sce_forge_runtime::chain::ChainAdmit>::admit$'
-BODY_READS='^sce_forge_runtime::chain::read_entry_body::<[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Bodies, '
+BODIES_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Walk, [^,<>]*::'
+SHOWN_WALKS="${BODIES_WALK}Lender, "
+QUIET_WALKS="${BODIES_WALK}Quiet, "
+ADMISSION_JUDGE='^<sce_forge_runtime::chain::ChainAdmit>::admit_judged$'
+BODY_READS='^sce_forge_runtime::chain::read_entry_body::<[^,<>]*::shared_bodies::SetBodies, [^,<>]*::Lender>$'
+BODY_JUDGES='^sce_forge_runtime::chain::judge_entry_body::<[^,<>]*::shared_bodies::SetBodies>$'
+QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::Quiet[,>]|::Quiet as [^ ]*BodyHook'
 held_walks=(
-    'walks of the chains over the two entry codecs:'"$BODIES_WALKS"':2'
+    'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
+    'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'
     'judgements of an admission:'"$ADMISSION_JUDGE"':1'
-    'reads of a body out of the walk:'"$BODY_READS"':2'
+    'reads of a body shown to a hook:'"$BODY_READS"':1'
+    'judgements of a body no hook looks at:'"$BODY_JUDGES"':1'
+    'reads of a body generic over an empty hook:'"$QUIET_READS"':0'
 )
 walks_refused=0
-for held in "${held_walks[@]}"; do
-    hold_count chain-walks "$held" || walks_refused=1
-done
-printf '  %-48s %d\n' "instances of the walker in the image" \
-    "$(functions_named '^sce_forge_runtime::chain::walk_chain_with::<')"
-# The bytes of those functions, from their sizes (`nm --print-size`), each
-# function's name demangled as the reading above reads it.
-"$NM" --print-size --defined-only -C "$LIB" >"$WORK/sized" 2>/dev/null \
-    || { echo "codec_frame_probe: $NM could not read the sizes of $LIB" >&2; exit 1; }
+# Hold the functions `$FUNCTIONS` names to `held_walks`.
+hold_walks() {
+    local held
+    for held in "${held_walks[@]}"; do
+        hold_count chain-walks "$held" || walks_refused=1
+    done
+    printf '  %-48s %d\n' "instances of the walker in the image" \
+        "$(functions_named '^sce_forge_runtime::chain::walk_chain_with::<')"
+}
+# The bytes of the symbols of `$1` (`nm --print-size`, each name demangled as
+# the reading above reads it) whose type matches `$2` and whose name matches
+# `$3`.
+CODE='^[tTwW]$'
+DATA='^[bBdDrRvV]$'
 sized_bytes() {
     local total=0 size
     while IFS= read -r size; do
         total=$((total + 16#$size))
-    done < <(awk -v pattern="$1" '$3 ~ /^[tTwW]$/ {
+    done < <(awk -v types="$2" -v pattern="$3" '$3 ~ types {
         name = $0
         sub(/^[0-9A-Fa-f]+ [0-9A-Fa-f]+ [A-Za-z] /, "", name)
         if (name ~ pattern) print $2
-    }' "$WORK/sized")
+    }' "$1")
     printf '%d\n' "$total"
 }
-walks_bytes="$(sized_bytes "$BODIES_WALKS")"
-judge_bytes="$(sized_bytes "$ADMISSION_JUDGE")"
-reads_bytes="$(sized_bytes "$BODY_READS")"
-printf '  %-48s %d B\n' "the two walks" "$walks_bytes"
-printf '  %-48s %d B\n' "the judgement of an admission" "$judge_bytes"
-printf '  %-48s %d B\n' "the walks and the judgement together" "$((walks_bytes + judge_bytes))"
-printf '  %-48s %d B\n' "the reads of a body out of the walk" "$reads_bytes"
+# The sections of the image `$2` as `$1` reads their headers, each as its kind
+# and its size in hex: code, read-only data, read-only data the loader
+# relocates (`.data.rel.ro`, where a position-independent build puts a
+# constant that holds a pointer), data and zeroed data. The compiler's
+# builtins are left out: an object of its own the build does not optimize
+# with the rest, the same in every image.
+section_sizes() {
+    "$1" -h "$2" 2>/dev/null | awk '
+        /file format/ { skip = ($0 ~ /compiler_builtins/); next }
+        skip || $1 !~ /^[0-9]+$/ || $2 !~ /^\./ { next }
+        $2 ~ /^\.text/ { print "text", $3; next }
+        $2 ~ /^\.rodata/ { print "rodata", $3; next }
+        $2 ~ /^\.data\.rel\.ro/ { print "data.rel.ro", $3; next }
+        $2 ~ /^\.data/ { print "data", $3; next }
+        $2 ~ /^\.bss/ { print "bss", $3; next }
+    '
+}
+# The data of a site rule of a chain, or of a scan or an admission of its own:
+# what a rule held when it was a static (the rule, its scan, its admission
+# and the set's shared scans and admissions, each by its name). A rule is a
+# constant of its site and three places in its set's tables now, so an image
+# holds none (docs/adr/0225, D7, fifth amendment of 2026-12-20).
+RULE_DATA='::[A-Z][A-Z0-9_]*_(SITE_RULE|SCAN|ADMIT|RULES)$|::CHAIN_(SCAN|ADMIT)_[0-9A-F]+$'
+rules_refused=0
+# Print the bytes of the image `$5` at the profile `$2`, read by the symbol
+# reader `$3` and the section reader `$4`, its sizes kept as `$1`: the walks,
+# the judgements and the read of a body, the image by section, and the data
+# of the site rules, which is held to none.
+read_bytes() {
+    local label="$2" nm="$3" objdump="$4" lib="$5"
+    local sized="$WORK/$1.sized" kind size rules
+    "$nm" --print-size --defined-only -C "$lib" >"$sized" 2>/dev/null \
+        || { echo "codec_frame_probe: $nm could not read the sizes of $lib" >&2; exit 1; }
+    printf '  %s:\n' "$label"
+    printf '    %-46s %d B\n' "the two walks handed a hook of bodies" \
+        "$(sized_bytes "$sized" "$CODE" "$SHOWN_WALKS")"
+    printf '    %-46s %d B\n' "the two walks handed an empty hook" \
+        "$(sized_bytes "$sized" "$CODE" "$QUIET_WALKS")"
+    printf '    %-46s %d B\n' "the judgement of an admission" \
+        "$(sized_bytes "$sized" "$CODE" "$ADMISSION_JUDGE")"
+    printf '    %-46s %d B\n' "the read of a body shown to a hook" \
+        "$(sized_bytes "$sized" "$CODE" "$BODY_READS")"
+    printf '    %-46s %d B\n' "the judgement of a body no hook looks at" \
+        "$(sized_bytes "$sized" "$CODE" "$BODY_JUDGES")"
+    local -A sections=([text]=0 [rodata]=0 [data.rel.ro]=0 [data]=0 [bss]=0)
+    while read -r kind size; do
+        sections[$kind]=$((${sections[$kind]} + 16#$size))
+    done < <(section_sizes "$objdump" "$lib")
+    (( ${sections[text]} > 0 )) \
+        || { echo "codec_frame_probe: $objdump read no code in the sections of $lib" >&2; exit 1; }
+    printf '    %-46s text %d B, rodata %d B, data.rel.ro %d B, data %d B, bss %d B\n' \
+        "the image by section" "${sections[text]}" "${sections[rodata]}" \
+        "${sections[data.rel.ro]}" "${sections[data]}" "${sections[bss]}"
+    rules="$(sized_bytes "$sized" "$DATA" "$RULE_DATA")"
+    printf '    %-46s %d B (held to 0)\n' "the data of the chains' site rules" "$rules"
+    if (( rules != 0 )); then
+        printf '  [rule-data] %s: the site rules of the chains hold %d B of data:\n' \
+            "$label" "$rules" >&2
+        awk -v types="$DATA" -v pattern="$RULE_DATA" '$3 ~ types {
+            name = $0
+            sub(/^[0-9A-Fa-f]+ [0-9A-Fa-f]+ [A-Za-z] /, "", name)
+            if (name ~ pattern) print "    " name
+        }' "$sized" >&2
+        rules_refused=1
+    fi
+}
+hold_walks
+read_bytes mcu "$TARGET, opt-level s, lto" "$NM" "$OBJDUMP" "$LIB"
+# The consumer's image: the same holds, and its bytes.
+printf '  %s:\n' "the instances at the consumer's profile"
+FUNCTIONS="$WORK/consumer.functions"
+hold_walks
+FUNCTIONS="$WORK/functions"
+read_bytes consumer "$CONSUMER_TARGET, opt-level 3, fat lto" "$CONSUMER_NM" "$CONSUMER_OBJDUMP" "$CONSUMER_LIB"
 unused_writes="$(grep -E 'write_quic_varint|write_u(16|32|64)_(le|be)' "$WORK/functions" || true)"
 if [[ -n "$unused_writes" ]]; then
     printf '  [sink-writes] a write no codec of the set makes is in the image:\n%s\n' "$unused_writes" >&2
@@ -588,13 +707,16 @@ case "$rc" in
         ;;
 esac
 
-if (( refused || panicking || reaching || stopping || writes_refused || walks_refused )); then
+if (( refused || panicking || reaching || stopping || writes_refused || walks_refused || rules_refused )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop, a sink's writes are made otherwise than once or the chains over an entry are walked otherwise than once (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop, a sink's writes are made otherwise than once, the chains over an entry are walked otherwise than once or a site rule holds data (recorded)"
         exit 0
     fi
     if (( walks_refused )); then
-        echo "codec_frame_probe: the chains over an entry codec are walked by more than one instance of the walker, or its judgement or the read of a body is held in it; every chain over the entry that states an admission admits by the entry's bodies, and the judgement and the read stay out of line (docs/adr/0225, D7, fourth amendment of 2026-12-20)" >&2
+        echo "codec_frame_probe: the chains over an entry codec are walked by more than one instance of the walker for a hook, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20)" >&2
+    fi
+    if (( rules_refused )); then
+        echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and three places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2
     fi
     if (( writes_refused )); then
         echo "codec_frame_probe: a sink's write is in the image where no codec makes it, or a run's write is made more than once; a cold write takes the sink itself and a walked run's slices are written through the one slot of its presentation (docs/adr/0228)" >&2
@@ -617,4 +739,5 @@ echo "codec_frame_probe: no frame of the four decodes, the two encodes and the w
 echo "codec_frame_probe: no owned projection reaches a bounds check"
 echo "codec_frame_probe: no root reaches a panic, and no proven read of the algorithm can stop"
 echo "codec_frame_probe: a walked run's slices are written by one function for every sink, and no sink's write of a QUIC or fixed-width integer is in the image"
-echo "codec_frame_probe: the chains over each entry codec are walked by one instance of the walker, beside one judgement of an admission"
+echo "codec_frame_probe: the chains over each entry codec are walked by one instance of the walker for each hook, beside one judgement of an admission"
+echo "codec_frame_probe: a hook that looks at no body has no read of a body generic over it, and no site rule holds data, at both profiles"

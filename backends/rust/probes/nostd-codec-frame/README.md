@@ -69,11 +69,33 @@ one `BodyHook` for every view:
 | `sce_codec_frame_bodies_two_plain_decode` | `codec_bodies_two_plain` | over `codec_bodies_entry_two`, no body read |
 
 They are read for the image's symbols. Every chain over an entry codec that states an admission admits by the
-entry's bodies, whether it reads a body or none, so the script holds the image to two instances of the runtime's
-walker over those entries (`chain::walk_chain_with`, one for each entry codec), one judgement of an admission
-(`ChainAdmit::admit`, generic over nothing) and two reads of a body out of the walk (`chain::read_entry_body`, one for
-each entry's bodies), and prints the bytes of the walks and the judgement, as `nm --print-size` reads them. The
-patterns are written from the runtime's source paths and read the v0 names the other symbol patterns read.
+set's bodies, whether it reads a body or none, so the script holds the image to two instances of the runtime's
+walker over those entries for the hook (`chain::walk_chain_with`, one for each entry codec), one judgement of an
+admission (`ChainAdmit::admit_judged`, generic over nothing) and one read of a body out of the walk
+(`chain::read_entry_body`, for the set's bodies and the hook), and prints the bytes of the walks and the judgements,
+as `nm --print-size` reads them. The patterns are written from the runtime's source paths and read the v0 names the
+other symbol patterns read.
+
+Two more read the chains that read a body handed `Quiet`, a hook whose `BodyHook`s are all empty, as a consumer's
+are (docs/adr/0225, D7, fifth amendment of 2026-12-20):
+
+| entry point | codec | chain |
+|---|---|---|
+| `sce_codec_frame_bodies_one_quiet_decode` | `codec_bodies_one_reading` | over `codec_bodies_entry_one`, the body of 0x1 judged by `codec_bodies_byte` |
+| `sce_codec_frame_bodies_two_quiet_decode` | `codec_bodies_two_reading` | over `codec_bodies_entry_two`, the body of 0x2 judged by `codec_bodies_word` |
+
+The script holds the image to two more walks, one for each entry codec over `Quiet`, one judgement of a body no
+hook looks at (`chain::judge_entry_body`, for the set's bodies, generic over no hook), and no read of a body generic
+over `Quiet`: no `read_entry_body`, `show_body` or `ChainBodiesShown` instance over it and no `BodyHook` method of
+it. The read over `Lender` is the control that the reading finds such an instance where there is one.
+
+The script builds the crate a second time at the profile a consumer builds its x86_64 image at (`[profile.consumer]`:
+fat LTO at opt-level 3) for `x86_64-unknown-linux-gnu`, reads it for the same instances, and prints at both profiles
+the bytes of the walks, of the judgements and of the read of a body, and the image's bytes by section (`text`,
+`rodata`, `data.rel.ro`, `data`, `bss`, from the section headers of the objects the build optimized, the
+compiler's builtins left out). It holds the data of the chains' site rules to none at both: a rule is a constant of
+its site and three places in its set's tables, and a static named as a rule, a scan or an admission of its own was,
+is refused by name.
 
 Two more entry points are read for the calls they reach, not for their frames:
 
