@@ -628,9 +628,9 @@ fn generate(shape: &Shape, index: usize, name: &str) -> Result<Outcome, String> 
 ///   arm's class.
 ///
 /// A template edit that adds a method, a class-body reference or an `f_` name
-/// makes this fail, and the failure says which list to extend. So does a CBOR
-/// map that reads a record by a `@staticmethod` of its class
-/// (`codec_cbor.py.jinja2`), a content-line list whose default names `list`
+/// makes this fail, and the failure says which list to extend. So does the
+/// `@staticmethod` on the `dispatch` of a codec whose variant is read by its
+/// peek (`codec.py.jinja2`), a content-line list whose default names `list`
 /// (`python_source::content_line::EMPTY_LIST`), and an enum entry or field,
 /// alone or in a group's arm, whose default names its module in the class body
 /// (`python_source::class_body_default`).

@@ -267,16 +267,17 @@ pub enum PythonNameClash {
     /// class whose members are the author's names (the value of a positional
     /// codec, of a CBOR map or of a content-line component, a line record, the
     /// `Protocol` a source satisfies): the `@classmethod` on `decode`, the
-    /// `field(…)` a default is made by, and the `@property` on each member of
-    /// the `Protocol`. A field of that name binds it in the class scope first,
+    /// `field(…)` a default is made by, the `@property` on each member of
+    /// the `Protocol`, and the `@staticmethod` on `dispatch`, which a codec
+    /// whose variant is read by its peek defines after its fields
+    /// (docs/adr/0202). A field of that name binds it in the class scope first,
     /// and the next decorator or default is a call on the field's default.
     /// What can be named where it is called is kept out of the class body
     /// instead: a list's and an arm's default, and an enum's of any encoding
     /// (a positional field alone or in a group's arm, a CBOR map's or a
     /// content-line component's entry), is made by a lambda, which reads the
     /// module's names when it runs, and a CBOR map reads a record by a function
-    /// of the module, so neither `list` nor `staticmethod` is a name an
-    /// author is refused.
+    /// of the module, so `list` is not a name an author is refused.
     ClassBody,
     /// A `__x__` name. Python reserves the form: `__debug__` cannot be
     /// assigned, and `__init__` or `__doc__` replaces what the class is made of.
@@ -323,7 +324,7 @@ pub const PYTHON_CODEC_METHODS: &[&str] = &[
 /// [`PythonNameClash::ClassBody`]; derived and compared in the same test, from
 /// the committed output and from the Python each CBOR and content-line
 /// document it names generates.
-pub const PYTHON_CLASS_BODY_NAMES: &[&str] = &["classmethod", "field", "property"];
+pub const PYTHON_CLASS_BODY_NAMES: &[&str] = &["classmethod", "field", "property", "staticmethod"];
 
 /// The parameters of the generated `decode` and `encode` calls: `cls` and
 /// `cursor`, `self` and `w`, and the `tag` and `parent_flags` a variant arm's

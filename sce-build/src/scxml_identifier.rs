@@ -1836,13 +1836,14 @@ mod tests {
                 "_decode_at",
                 "classmethod",
                 "property",
+                "staticmethod",
             ] {
                 assert!(
                     refuse(encoding, &entry(name)),
                     "an entry named `{name}` ({encoding})"
                 );
             }
-            for name in ["list", "staticmethod", "uid"] {
+            for name in ["list", "uid"] {
                 assert!(
                     !refuse(encoding, &entry(name)),
                     "an entry named `{name}` ({encoding}) is no name the class uses"
@@ -1876,13 +1877,14 @@ mod tests {
             "_decode_at",
             "field",
             "property",
+            "staticmethod",
         ] {
             assert!(
                 refuse(positional, &placed(name)),
                 "a positional field `<data id=\"{name}\">`"
             );
         }
-        for name in ["list", "staticmethod", "uid"] {
+        for name in ["list", "uid"] {
             assert!(
                 !refuse(positional, &placed(name)),
                 "a positional field `<data id=\"{name}\">` is no name the class uses"

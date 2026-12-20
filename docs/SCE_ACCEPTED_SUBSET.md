@@ -4679,10 +4679,11 @@ generated codec class defines), `_decode_at` (the read a CBOR map's and
 a content-line component's `decode` makes, a method of its class, which a
 field declared before it would take as its default) and `dispatch` (the
 static method of a codec whose variant is read by its peek, which hands the
-arm's body to a visitor, docs/adr/0202), `classmethod`, `field`
-and `property` (what
+arm's body to a visitor, docs/adr/0202), `classmethod`, `field`,
+`property` and `staticmethod` (what
 the class bodies of the value and of the `Protocol` its source satisfies
-evaluate while they are built), any `__x__` name, and for a
+evaluate while they are built, `staticmethod` on the `dispatch` a codec
+defines after its fields), any `__x__` name, and for a
 flag-input `cls`, `cursor`, `self`, `w`, `tag`, `parent_flags` or a name
 beginning `f_`. A positional codec's field is a field however it is written:
 a `<data>` that carries `sce:byte` is read as a `<sce:field>` is and is held
@@ -4699,7 +4700,7 @@ codec's field alone or in a group's arm, by a lambda as well, so a field
 spelled as the module alias the enum is imported under is not read in its
 place, and a CBOR map
 reads a record by a function of the module rather than a `@staticmethod`,
-so `list` and `staticmethod` are names an author may use. The lists are not
+so `list` is a name an author may use. The lists are not
 written by hand:
 `a_python_codec_keeps_an_authors_names_apart_from_its_own` derives each
 from the committed Python output and from the Python it generates of the

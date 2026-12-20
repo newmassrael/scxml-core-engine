@@ -8744,6 +8744,7 @@ or noted otherwise, and no generated code changes.
 - **The `seen` a judgement notes holds only the identities whose repeat the chain refuses.** A walker of its own
   that read its bits finds none set for an identity whose document keeps the last of its repeats.
 ## A Python codec field named `dispatch` is refused (ADR 0202)
+## A Python codec field named `dispatch` or `staticmethod` is refused (ADR 0202)
 
 Landing: the commit that adds this section. No byte any codec writes or reads changes.
 
@@ -8752,3 +8753,6 @@ Landing: the commit that adds this section. No byte any codec writes or reads ch
   A codec whose variant is read by its peek defines `dispatch` as a static method of its class, and a field of
   that name replaced it, or was replaced by it. The name is refused on every Python codec, as `_decode_at` is,
   whether or not the codec defines the method. A consumer renames the field.
+- **A codec field, flag, or a CBOR or content-line entry named `staticmethod` is refused on Python** as well, with
+  the reason that the generated class body evaluates it: the `@staticmethod` on `dispatch` comes after the
+  fields, and a field of that name with a default would be called in its place. Before, the name was accepted.
