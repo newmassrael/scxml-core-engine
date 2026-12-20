@@ -105,6 +105,17 @@
 //! image, too (`consumer`), and holds the data of the chains' site rules to
 //! none at both.
 //!
+//! Sixteen more read the chains of the walks set (`walks`, the same
+//! amendment), the shapes a consumer's chains take: twelve chains over one
+//! entry codec and four over another, which hands each entry one input, each
+//! ruled by its entries' mark and reserving an encoding, most reading no body,
+//! some keeping entries in slots, one noting a kind and one held to a law. All
+//! are handed [`Observer`], which reads each entry's header and body and
+//! stores them, and whose `BodyHook`s are empty. The script holds that the
+//! image holds no read of a body generic over it, and prints each instance of
+//! the walker, the judgements and the reads of a body, with their bytes, at
+//! both profiles, and their disassembly where it is asked for.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -146,6 +157,8 @@ use codec_repeat_unconditional_count::{
     CodecRepeatUnconditionalCount, CodecRepeatUnconditionalCountLinksField,
     CodecRepeatUnconditionalCountOwned,
 };
+use codec_walks_entry::{CodecWalksEntryView, CodecWalksEntryViewVariant};
+use codec_walks_handed_entry::{CodecWalksHandedEntryView, CodecWalksHandedEntryViewVariant};
 use codec_zenoh_err::CodecZenohErrExtensionsField;
 use codec_zenoh_ext_entry::{
     CodecZenohExtEntryEnvelopeParts, CodecZenohExtEntryIn, CodecZenohExtEntryWire,
@@ -927,6 +940,194 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_two_quiet_decode(
         CodecBodiesTwoReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut quiet);
     lent(read, quiet.shown)
 }
+
+/// The hook of a consumer that observes what its chains admit, as a
+/// consumer's admission observer does: shown each entry of both entry codecs
+/// of the walks set, it reads the entry's header and the number its body
+/// holds and stores them by the entry's identity, and its `BodyHook` of every
+/// view states `SHOWS` false and no method (docs/adr/0225, D7, fifth
+/// amendment of 2026-12-20). The chains handed it judge each body they read by
+/// its codec alone.
+#[derive(Default)]
+pub struct Observer {
+    /// The codec of the chain the last entry was shown at.
+    site: &'static str,
+    /// The identities seen, one bit each.
+    seen: u16,
+    /// The identities seen marked mandatory, one bit each.
+    mandatory: u16,
+    /// The encoding of the last entry of each identity.
+    encodings: [u8; 16],
+    /// The number the body of the last entry of each identity holds: its
+    /// count, or the length of its run; 0 for an empty body.
+    numbers: [u64; 16],
+    /// The entries shown.
+    entries: u32,
+    /// The bytes of the entries shown.
+    bytes: u32,
+}
+
+impl Observer {
+    /// Store what an entry of `site` with `header`, whose body holds
+    /// `number`, in `bytes` says: the identity (bits 0..4), its mark (bit 4)
+    /// and its encoding (bits 5..7), the header the two entry codecs share.
+    fn observe(&mut self, site: ChainSite, header: u8, number: u64, bytes: &[u8]) {
+        let identity = usize::from(header & 0x0f);
+        let bit = 1u16 << identity;
+        self.site = site.codec;
+        self.seen |= bit;
+        if header & 0x10 != 0 {
+            self.mandatory |= bit;
+        }
+        self.encodings[identity] = (header >> 5) & 0x03;
+        self.numbers[identity] = number;
+        self.entries = self.entries.wrapping_add(1);
+        self.bytes = self.bytes.wrapping_add(bytes.len() as u32);
+    }
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Observer {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, CodecWalksEntryView<'f>> for Observer {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &CodecWalksEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        let number = match &entry.body {
+            CodecWalksEntryViewVariant::CodecWalksCount(count) => count.value,
+            CodecWalksEntryViewVariant::CodecWalksRun(run) => run.value_len,
+            _ => 0,
+        };
+        self.observe(site, entry.header, number, bytes);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, CodecWalksHandedEntryView<'f>> for Observer {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &CodecWalksHandedEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        let number = match &entry.body {
+            CodecWalksHandedEntryViewVariant::CodecWalksCount(count) => count.value,
+            _ => 0,
+        };
+        self.observe(site, entry.header, number, bytes);
+        Ok(())
+    }
+}
+
+/// An entry point `$name` that reads the `len` bytes at `bytes` as the view
+/// `$view` of a chain of the walks set, through its `decode_with` handed an
+/// [`Observer`], and answers what [`lent`] answers of the entries the observer
+/// was shown.
+macro_rules! walks_decode {
+    ($name:ident, $view:ty, $doc:literal) => {
+        #[doc = $doc]
+        ///
+        /// Handed an [`Observer`], it answers what [`lent`] answers of the
+        /// entries the observer was shown.
+        ///
+        /// # Safety
+        ///
+        /// `bytes` points at `len` readable bytes.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(bytes: *const u8, len: usize) -> i64 {
+            let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+            let mut observer = Observer::default();
+            let mut view = <$view>::new();
+            let read = <$view>::decode_with(&mut SceCursor::new(frame), &mut view, &mut observer);
+            lent(read, observer.entries)
+        }
+    };
+}
+
+walks_decode!(
+    sce_codec_frame_walks_one_a_decode,
+    codec_walks_one_a::CodecWalksOneAView,
+    "Read as a `codec_walks_one_a` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_b_decode,
+    codec_walks_one_b::CodecWalksOneBView,
+    "Read as a `codec_walks_one_b` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_c_decode,
+    codec_walks_one_c::CodecWalksOneCView,
+    "Read as a `codec_walks_one_c` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_d_decode,
+    codec_walks_one_d::CodecWalksOneDView,
+    "Read as a `codec_walks_one_d` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_e_decode,
+    codec_walks_one_e::CodecWalksOneEView,
+    "Read as a `codec_walks_one_e` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_f_decode,
+    codec_walks_one_f::CodecWalksOneFView,
+    "Read as a `codec_walks_one_f` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_g_decode,
+    codec_walks_one_g::CodecWalksOneGView,
+    "Read as a `codec_walks_one_g` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_h_decode,
+    codec_walks_one_h::CodecWalksOneHView,
+    "Read as a `codec_walks_one_h` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_i_decode,
+    codec_walks_one_i::CodecWalksOneIView,
+    "Read as a `codec_walks_one_i` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_j_decode,
+    codec_walks_one_j::CodecWalksOneJView,
+    "Read as a `codec_walks_one_j` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_k_decode,
+    codec_walks_one_k::CodecWalksOneKView,
+    "Read as a `codec_walks_one_k` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_one_l_decode,
+    codec_walks_one_l::CodecWalksOneLView,
+    "Read as a `codec_walks_one_l` view, its chain over `codec_walks_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_two_a_decode,
+    codec_walks_two_a::CodecWalksTwoAView,
+    "Read as a `codec_walks_two_a` view, its chain over `codec_walks_handed_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_two_b_decode,
+    codec_walks_two_b::CodecWalksTwoBView,
+    "Read as a `codec_walks_two_b` view, its chain over `codec_walks_handed_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_two_c_decode,
+    codec_walks_two_c::CodecWalksTwoCView,
+    "Read as a `codec_walks_two_c` view, its chain over `codec_walks_handed_entry`."
+);
+walks_decode!(
+    sce_codec_frame_walks_two_d_decode,
+    codec_walks_two_d::CodecWalksTwoDView,
+    "Read as a `codec_walks_two_d` view, its chain over `codec_walks_handed_entry`."
+);
 
 /// The control of the projections' reading: an index into a slice whose
 /// length the caller gives, which nothing in the call bounds, so the bounds

@@ -62,6 +62,22 @@
 # opt-level 3), read for the same instances, and both images' bytes by section
 # are printed, the data of the chains' site rules held to none.
 #
+# Sixteen more read the chains of the walks set
+# (`sce_codec_frame_walks_*_decode`, fifth amendment of 2026-12-20), the
+# shapes a consumer's chains take: two entry codecs whose header holds an
+# identity, a mark and an encoding whose 0b11 is reserved; twelve chains over
+# the first and four over the second, which hands each entry one input; most
+# reading no body and some reading one, some keeping entries in slots, one
+# noting a kind and one held to a law. Each is handed a hook that reads each
+# entry's header and body and stores them, as a consumer's admission observer
+# does, and whose `BodyHook`s are empty. The script holds that the image holds
+# no read of a body generic over that hook either, and prints, at both
+# profiles, each instance of the walker, the admission's judgement, the
+# known entry's answer and the reads and judgements of a body, with its bytes.
+# With `SCE_PROBE_DUMP=1` it prints the disassembly of each of those
+# functions at both profiles too, each between a line `=== SCE_PROBE_DUMP
+# BEGIN <profile> <name> ===` and its `END` line, on stdout.
+#
 # No root may reach a panic at all (docs/adr/0219, D5). A stop of the runtime
 # for a fact no type states (a proven index read, a counted walk, a walked
 # run's write) panics only where debug assertions are on, and the probe is
@@ -100,6 +116,11 @@
 #                                           and print what it finds without
 #                                           refusing (the shape an earlier
 #                                           commit took)
+#   SCE_PROBE_DUMP=1 scripts/codec_frame_probe.sh
+#                                           as above, and print the
+#                                           disassembly of the walks, the
+#                                           judgements and the reads of a
+#                                           body at both profiles
 #
 # The runtime is the tree's in both, which builds an earlier commit's goldens:
 # what the runtime gained for the in-place decode only adds to it.
@@ -131,6 +152,22 @@ CODECS=(
     codec_chain_has_slice
     codec_repeat_elem
     codec_repeat_unconditional_count
+    codec_walks_one_a
+    codec_walks_one_b
+    codec_walks_one_c
+    codec_walks_one_d
+    codec_walks_one_e
+    codec_walks_one_f
+    codec_walks_one_g
+    codec_walks_one_h
+    codec_walks_one_i
+    codec_walks_one_j
+    codec_walks_one_k
+    codec_walks_one_l
+    codec_walks_two_a
+    codec_walks_two_b
+    codec_walks_two_c
+    codec_walks_two_d
     codec_zenoh_del
     codec_zenoh_encoding
     codec_zenoh_err
@@ -425,9 +462,10 @@ done
 # that looks at them, and the judgement of a body no hook looks at one for the
 # set's bodies, generic over no hook. An image whose hook looks at no body
 # holds no read of a body generic over it: no instance of the body's read, its
-# show or the set's `ChainBodiesShown` over `Quiet`, and no `BodyHook` method
-# of it. The one read over `Lender` is the control that the reading finds
-# such an instance where there is one. The patterns are written from the
+# show or the set's `ChainBodiesShown` over `Quiet`, or over `Observer`, the
+# hook the walks set's chains are handed, and no `BodyHook` method of either.
+# The one read over `Lender` is the control that the reading finds such an
+# instance where there is one. The patterns are written from the
 # runtime's source paths, in the v0 names the patterns above read.
 BODIES_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Walk, [^,<>]*::'
 SHOWN_WALKS="${BODIES_WALK}Lender, "
@@ -435,7 +473,14 @@ QUIET_WALKS="${BODIES_WALK}Quiet, "
 ADMISSION_JUDGE='^<sce_forge_runtime::chain::ChainAdmit>::admit_judged$'
 BODY_READS='^sce_forge_runtime::chain::read_entry_body::<[^,<>]*::shared_bodies::SetBodies, [^,<>]*::Lender>$'
 BODY_JUDGES='^sce_forge_runtime::chain::judge_entry_body::<[^,<>]*::shared_bodies::SetBodies>$'
-QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::Quiet[,>]|::Quiet as [^ ]*BodyHook'
+QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::(Quiet|Observer)[,>]|::(Quiet|Observer) as [^ ]*BodyHook'
+# The walks of the walks set's chains, all handed `Observer` (fifth amendment
+# of 2026-12-20), and what the reading prints of each instance at both
+# profiles: the walker, the admission's judgement, the answer of a known
+# entry, and the judgements and reads of a body. They are printed, not held:
+# the set is read for the shapes a consumer's image takes.
+WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_(handed_)?entry::CodecWalks(Handed)?EntryWalk, [^,<>]*::Observer, '
+READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$'
 held_walks=(
     'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
     'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'
@@ -453,6 +498,8 @@ hold_walks() {
     done
     printf '  %-48s %d\n' "instances of the walker in the image" \
         "$(functions_named '^sce_forge_runtime::chain::walk_chain_with::<')"
+    printf '  %-48s %d\n' "walks of the walks set handed an observer" \
+        "$(functions_named "$WALKS_WALK")"
 }
 # The bytes of the symbols of `$1` (`nm --print-size`, each name demangled as
 # the reading above reads it) whose type matches `$2` and whose name matches
@@ -514,6 +561,17 @@ read_bytes() {
         "$(sized_bytes "$sized" "$CODE" "$BODY_READS")"
     printf '    %-46s %d B\n' "the judgement of a body no hook looks at" \
         "$(sized_bytes "$sized" "$CODE" "$BODY_JUDGES")"
+    printf '    %-46s %d B\n' "the walks of the walks set handed an observer" \
+        "$(sized_bytes "$sized" "$CODE" "$WALKS_WALK")"
+    printf '    %s\n' "each walk, judgement and read of a body:"
+    local name
+    while IFS=$'\t' read -r size name; do
+        printf '      %6d B  %s\n' "$((16#$size))" "$name"
+    done < <(awk -v types="$CODE" -v pattern="$READ_FUNCTIONS" '$3 ~ types {
+        name = $0
+        sub(/^[0-9A-Fa-f]+ [0-9A-Fa-f]+ [A-Za-z] /, "", name)
+        if (name ~ pattern) printf "%s\t%s\n", $2, name
+    }' "$sized" | sort -t $'\t' -k2)
     local -A sections=([text]=0 [rodata]=0 [data.rel.ro]=0 [data]=0 [bss]=0)
     while read -r kind size; do
         sections[$kind]=$((${sections[$kind]} + 16#$size))
@@ -554,6 +612,44 @@ fi
 
 "$OBJDUMP" -d -r -C --no-show-raw-insn "$LIB" >"$WORK/disassembly" 2>/dev/null \
     || { echo "codec_frame_probe: $OBJDUMP could not disassemble $LIB" >&2; exit 1; }
+
+# With SCE_PROBE_DUMP=1, the disassembly of each function `READ_FUNCTIONS`
+# names in the image whose disassembly is `$2`, at the profile `$1`: each
+# function from its label to the blank line that ends it, between a BEGIN and
+# an END line that name the profile and the function, on stdout.
+dump_functions() {
+    awk -v profile="$1" -v pattern="$READ_FUNCTIONS" '
+        /^[0-9A-Fa-f]+ <.*>:$/ {
+            if (dumping) {
+                printf "=== SCE_PROBE_DUMP END %s %s ===\n", profile, dumped
+                dumping = 0
+            }
+            name = $0
+            sub(/^[0-9A-Fa-f]+ </, "", name)
+            sub(/>:$/, "", name)
+            if (name ~ pattern) {
+                dumping = 1
+                dumped = name
+                printf "=== SCE_PROBE_DUMP BEGIN %s %s ===\n", profile, dumped
+            }
+        }
+        dumping && /^$/ {
+            printf "=== SCE_PROBE_DUMP END %s %s ===\n", profile, dumped
+            dumping = 0
+            next
+        }
+        dumping { print }
+        END {
+            if (dumping) printf "=== SCE_PROBE_DUMP END %s %s ===\n", profile, dumped
+        }
+    ' "$2"
+}
+if [[ "${SCE_PROBE_DUMP:-}" == 1 ]]; then
+    "$CONSUMER_OBJDUMP" -d -r -C --no-show-raw-insn "$CONSUMER_LIB" >"$WORK/consumer.disassembly" 2>/dev/null \
+        || { echo "codec_frame_probe: $CONSUMER_OBJDUMP could not disassemble $CONSUMER_LIB" >&2; exit 1; }
+    dump_functions "$TARGET,opt-level=s,lto" "$WORK/disassembly"
+    dump_functions "$CONSUMER_TARGET,opt-level=3,fat-lto" "$WORK/consumer.disassembly"
+fi
 
 refused=0
 for entry in "${ENTRIES[@]}"; do
