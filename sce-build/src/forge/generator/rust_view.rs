@@ -509,13 +509,22 @@ fn table_answers(entries: &[String], bodies: &[OwnBodies], children: &[String]) 
              }}\n"
         ));
     }
-    for c in children {
-        reads.push_str(&format!(
-            "        if <Self as {c}>::read_table_body(self, {reader}, {admit}, {entry_of}, {rank}, {body}) {{\n            \
-                 return true;\n        \
-             }}\n"
-        ));
-    }
+    // The children answer as one expression, the last of the function: `false`
+    // where there is none, else their reads joined by `||`, so the first child
+    // that reaches the body ends the search and no `if` returns a literal.
+    let answered = if children.is_empty() {
+        "false".to_string()
+    } else {
+        children
+            .iter()
+            .map(|c| {
+                format!(
+                    "<Self as {c}>::read_table_body(self, {reader}, {admit}, {entry_of}, {rank}, {body})"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n            || ")
+    };
     format!(
         "    /// Show `entry`, an entry of the chain `site` the view's table read, to the\n    \
              /// `ChainHook` of its type; `None` for an entry of a type no chain the read\n    \
@@ -545,7 +554,7 @@ fn table_answers(entries: &[String], bodies: &[OwnBodies], children: &[String]) 
                  {rank}: Option<u32>,\n        \
                  {body}: &'f [u8],\n    \
              ) -> bool {{\n\
-         {reads}        false\n    \
+         {reads}        {answered}\n    \
              }}\n"
     )
 }

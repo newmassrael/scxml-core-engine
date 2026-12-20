@@ -5472,9 +5472,11 @@ mod tests {
                 panic!("a hook that shows no body has no body read for it")
             }
         }
-        assert!(!<JudgedBodies as ChainBodiesShown<'static, Below>>::SHOWN);
-        assert!(<JudgedBodies as ChainBodiesShown<'static, Bodied>>::SHOWN);
-        assert!(!<() as ChainBodiesShown<'static, Bodied>>::SHOWN);
+        const {
+            assert!(!<JudgedBodies as ChainBodiesShown<'static, Below>>::SHOWN);
+            assert!(<JudgedBodies as ChainBodiesShown<'static, Bodied>>::SHOWN);
+            assert!(!<() as ChainBodiesShown<'static, Bodied>>::SHOWN);
+        }
         let walk = |bytes: &'static [u8]| {
             JUDGED.store(0, Ordering::Relaxed);
             let mut hook = below_all();
