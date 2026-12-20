@@ -2152,13 +2152,15 @@ name = "the_featured_transition_table_derives_each_variant"
 path = "tests/the_featured_transition_table_derives_each_variant.rs"
 required-features = ["cli"]
 
-# Every Swift source the generator wrote and the tree commits reads with the
-# reader of the Swift output for every build (ADR 0057 §10), so a template that
-# writes what the reader cannot read fails here and not in a consumer's build.
+# Every Swift source the generator writes, committed or materialized from the
+# trees the Swift packages build, reads with the reader of the Swift output for
+# every build (ADR 0057 §10), so a template that writes what the reader cannot
+# read fails here and not in a consumer's build. `cli` builds the generator
+# that materializes the trees.
 [[test]]
 name = "every_generated_swift_source_reads_without_error"
 path = "tests/every_generated_swift_source_reads_without_error.rs"
-required-features = ["swift-reader"]
+required-features = ["cli", "swift-reader"]
 
 # `sce-codegen codec-roles` prints the table of which elements of a codec a
 # value presents and which the encoding derives (docs/adr/0058 §1). It runs
