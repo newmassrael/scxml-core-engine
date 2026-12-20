@@ -1,7 +1,8 @@
 # ADR 0172 — A statechart reads what its host holds as inputs, sampled once per turn, and the turn's instant as `_x.now_ms`
 
-- Status: Proposed (2026-11-30) under the owner's standing rule (the most long-term correct, textbook structure, cost
-  ignored; decided, not asked), by the session that holds ADR 0168. Written for ADR 0168's stage 2, at the request of a
+- Status: Accepted (2026-12-21), every step of "Order of work" landed as the lines below record. Proposed 2026-11-30
+  under the owner's standing rule (the most long-term correct, textbook structure, cost ignored; decided, not asked),
+  by the session that holds ADR 0168. Written for ADR 0168's stage 2, at the request of a
   downstream bare-metal consumer whose merged transport chart re-arms a lease and a keep-alive lazily: a receipt
   stores one word in the host's row and touches neither the machine nor a timer, and the timer event, when it comes
   due, reads that word and either re-arms for the time left or expires.
