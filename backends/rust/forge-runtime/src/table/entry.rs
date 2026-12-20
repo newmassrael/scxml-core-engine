@@ -18,10 +18,10 @@ use core::ptr::NonNull;
 use super::layout::{TableLayout, TableType};
 use super::rows::TableKey;
 use super::walker::{self, SetFlag};
-use crate::chain::ChainBodies;
+use crate::chain::{body_step, ChainAdmit, ChainBodiesShown};
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused};
 use crate::reader::SceReader;
-use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, Refusal};
+use crate::records::{ChainHook, ChainSite, EntryRefused};
 
 /// What a read shows each entry of a chain to, object safe so the one decoder
 /// takes any (docs/adr/0180, D3): the chain's site, the bytes the entry
@@ -43,31 +43,30 @@ pub trait TableHook<'f> {
         entry: ShownEntry<'_, 'f>,
     ) -> Result<(), EntryRefused>;
 
-    /// Read the body of the entry of the identity `id`, whole, of the chain at
-    /// `site` (`entry_of`), which occupies `entry`, which its admission showed,
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of the chain's entry codec
-    /// ([`crate::codec::ChainAdmit::reading`],
-    /// [`crate::codec::ChainBodyNumbers`]), as `set` judges it, and show its
-    /// view to the hook: [`ChainBodies::read_chosen`] of the bodies of the
-    /// chain's entry codec. The walker asks it once of each such entry of a
-    /// chain whose admission reads a body, before the entry is shown
-    /// ([`Self::entry`]); `Err` is the entry's refusal.
+    /// Read the body of the entry of the chain at `entry_of.0` whose
+    /// identifier carrier is `entry_of.1`, which occupies `entry`, which
+    /// `admit`, the chain's admission, showed with the rank `rank`, by the
+    /// bodies of the chain's set, as the set the reader carries judges it, and
+    /// show its view to the hook where it looks at it: [`body_step`] of those
+    /// bodies (docs/adr/0225, D7, fifth amendment). The walker asks it once of
+    /// each such entry of a chain whose admission reads a body
+    /// ([`ChainAdmit::reads_bodies`]), before the entry is shown
+    /// ([`Self::entry`]); a body refused is recorded in `reader` as the
+    /// entry's refusal.
     ///
     /// A hook of a table none of whose chains reads a body by a codec reads
     /// none, as the hook of an owned read and of the read of a list's entries
     /// again to write them, whose frame was judged when it was read
     /// ([`NoHook`]); the generated hook of a codec one of whose chains does
-    /// answers by that chain's bodies.
+    /// answers by the bodies of that chain's set.
     fn read_body(
         &mut self,
         _reader: &mut SceReader<'f>,
+        _admit: &ChainAdmit,
         _entry_of: (&'static ChainSite, u64),
-        _set: &AdmissionSet,
-        _place: usize,
+        _rank: Option<u32>,
         _entry: &'f [u8],
-    ) -> Result<(), Refusal> {
-        Ok(())
+    ) {
     }
 }
 
@@ -155,10 +154,11 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// type and entry type, as a printed read asks one impl of a hook per entry
 /// type it shows. An entry of another type is admitted, as `()` admits it.
 /// The bodies of the known identities of the chains it is shown are read by
-/// `B` ([`ChainBodies`]) at the numbers its table holds for each chain, and
-/// their views shown to the typed hook: `()`, of [`Self::new`], reads none, as
-/// the chains over an entry none of which reads a body ask; [`Self::reading`]
-/// names the bodies of the entry codec of chains that read them.
+/// `B` ([`crate::codec::ChainBodies`]) at the numbers its table holds for each
+/// chain, and their views shown to the typed hook where it looks at them
+/// ([`ChainBodiesShown`]): `()`, of [`Self::new`], reads none, as the chains
+/// of a set none of which reads a body ask; [`Self::reading`] names the
+/// bodies of the set of chains that read them.
 pub struct ChainHookOf<'h, H, E, B = ()> {
     hook: &'h mut H,
     entry: PhantomData<fn(&E) -> B>,
@@ -191,7 +191,7 @@ impl<'f, H, E, B> TableHook<'f> for ChainHookOf<'_, H, E, B>
 where
     H: ChainHook<'f, E>,
     E: TableLayout<'f>,
-    B: ChainBodies<'f, H>,
+    B: ChainBodiesShown<'f, H>,
 {
     fn entry(
         &mut self,
@@ -208,12 +208,12 @@ where
     fn read_body(
         &mut self,
         reader: &mut SceReader<'f>,
+        admit: &ChainAdmit,
         entry_of: (&'static ChainSite, u64),
-        set: &AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), Refusal> {
-        B::read_chosen(reader, self.hook, set, entry_of, place, entry)
+    ) {
+        body_step::<B, H>(admit, reader, self.hook, entry_of, rank, entry);
     }
 }
 

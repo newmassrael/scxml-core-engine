@@ -706,6 +706,8 @@ pub struct Lender {
 }
 
 impl<'f, B: ?Sized> BodyHook<'f, B> for Lender {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         _site: ChainSite,

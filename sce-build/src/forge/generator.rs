@@ -18694,20 +18694,25 @@ fn render_codec(
     // docs/adr/0225, D1: the admission each chain of the codec states that
     // its set shares, which the chain's printed read and the table of its view
     // both judge by.
-    // docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of each chain
-    // of the codec that states an admission are read, by the bodies of its
-    // entry codec its set prints for every such chain over that entry, so
-    // each entry codec is walked by one instance, and the numbers its
-    // admission holds, which the chain's printed read and the table of its
-    // view name alike.
+    // docs/adr/0225, D7, amendment of 2026-12-20 and fifth amendment: how
+    // the bodies of each chain of the codec that states an admission are read,
+    // by the bodies its set prints once in its module of shared bodies for
+    // every chain over an entry one of whose chains reads a body, so each
+    // entry codec is walked by one instance and each body read out of a walk
+    // by one function for the set and the hook, and the numbers its admission
+    // holds, which the chain's printed read and the table of its view name
+    // alike. A codec that names those bodies hands them up with its text.
     let chain_bodies: Vec<rust_view::ChainBodiesPlan> = if emit_views {
-        m.fields
-            .iter()
-            .filter_map(|f| rust_view::chain_bodies(m, f, every_import, &options.body_reads))
-            .collect()
+        rust_view::chain_bodies(m, every_import, (&options.body_reads, share))
     } else {
         Vec::new()
     };
+    if chain_bodies
+        .iter()
+        .any(rust_view::ChainBodiesPlan::reads_by_the_set_s)
+    {
+        shared_items.extend(rust_view::set_bodies_item(options));
+    }
     let chain_admissions = if emit_views {
         rust_chain_admissions(m, imports, (options, &chain_bodies))
     } else {
@@ -20961,13 +20966,6 @@ fn render_codec(
             .map(crate::forge::shared_admissions::SharedAdmission::context)
             .collect();
         ctx.insert("shared_admissions".into(), shared_admissions.into());
-        // docs/adr/0225, D7, amendment of 2026-12-20: the bodies of the chains
-        // of the set over this codec that read one, numbered once here, which
-        // every such chain's admission names, so one walk reads them all.
-        ctx.insert(
-            "entry_bodies".into(),
-            rust_view::entry_bodies_item(m, options).into(),
-        );
     }
     if let Some(expr) = at_build {
         ctx.insert("max_bytes".into(), expr.into());

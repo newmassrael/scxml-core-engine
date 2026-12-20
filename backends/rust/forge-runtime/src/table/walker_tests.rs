@@ -15,8 +15,8 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 use super::*;
 use crate::__private::Sealed;
 use crate::chain::{
-    read_known_body, ChainAdmit, ChainBodies, ChainBodyNumbers, ChainEnd, ChainScanTable,
-    KeptEntry, KeptPlaces, Repeat, NO_PLACE,
+    judge_known_body, read_known_body, show_body, ChainAdmit, ChainBodies, ChainBodiesShown,
+    ChainEnd, ChainScanTable, KeptEntry, KeptPlaces, Repeat, NO_PLACE,
 };
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
@@ -2760,33 +2760,41 @@ impl crate::view::ListWalk<0> for HopValueWalk {
 /// ([`EXTS_READING`]).
 enum HopBodies {}
 
-impl ChainBodyNumbers for HopBodies {
+impl ChainBodies for HopBodies {
+    const CODECS: &'static [&'static str] = &["hop_value"];
     const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+
+    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+        match number {
+            0 => judge_known_body::<HopValueWalk>(body, refuse_unread),
+            _ => Ok(()),
+        }
+    }
 }
 
-impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
-    fn numbered(codec: &str) -> Option<u8> {
-        (codec == "hop_value").then_some(0)
-    }
+impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for HopBodies {
+    const SHOWN: bool = H::SHOWS;
 
     fn read(
         reader: &mut SceReader<'f>,
         hook: &mut H,
-        set: &AdmissionSet,
         entry_of: (&'static ChainSite, u64),
-        body: u8,
-        entry: &'f [u8],
+        number: u8,
+        body: &'f [u8],
+        refuse_unread: bool,
     ) -> Result<(), Refusal> {
-        match body {
-            0 => read_known_body::<HopValueWalk, H>(reader, hook, set, entry_of, (entry, 1)),
+        match number {
+            0 => read_known_body::<HopValueWalk>(body, refuse_unread)
+                .map(|view| show_body(reader, hook, entry_of, &view, body)),
             _ => Ok(()),
         }
     }
 }
 
 /// What the chain of [`Hops`] admits ([`EXTS_ADMIT`]), the body of each rank
-/// read at the number [`HopBodies`]'s table holds for it from 0.
-const EXTS_READING: ChainAdmit = EXTS_ADMIT.reading(0);
+/// read at the number [`HopBodies`]'s table holds for it from 0, each body
+/// one byte past its entry's header.
+const EXTS_READING: ChainAdmit = EXTS_ADMIT.reading(0, 1);
 
 /// A typed hook of a view's chain that keeps what it is shown, in order: each
 /// body's identity and view, and each entry's header.
@@ -2808,6 +2816,8 @@ impl<'f> ChainHook<'f, Hop> for HopShows {
 }
 
 impl<'f> BodyHook<'f, u8> for HopShows {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         site: ChainSite,
@@ -2822,15 +2832,41 @@ impl<'f> BodyHook<'f, u8> for HopShows {
     }
 }
 
-/// The view [`Hops`] read by `reader`, its chain's bodies read by
-/// [`HopBodies`]: the verdict, the entry refused, what the hook was shown and
+/// A typed hook of a view's chain that keeps the header of each entry it is
+/// shown and looks at no body: its bodies are judged without it.
+#[derive(Default)]
+struct HopHeaders {
+    shown: heapless::Vec<u8, 8>,
+}
+
+impl<'f> ChainHook<'f, Hop> for HopHeaders {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        entry: &Hop,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        let _ = self.shown.push(entry.header);
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, u8> for HopHeaders {
+    const SHOWS: bool = false;
+}
+
+/// The view [`Hops`] read by `reader` with the typed hook `typed`, its chain's
+/// bodies read by [`HopBodies`]: the verdict, the entry refused, the hook and
 /// how many bodies were read.
-fn hops_with_bodies(
+fn hops_with_bodies_to<T>(
     reader: &mut SceReader<'_>,
-) -> (Result<(), CodecError>, Option<Refusal>, HopShows, u32) {
+    mut typed: T,
+) -> (Result<(), CodecError>, Option<Refusal>, T, u32)
+where
+    T: for<'f> ChainHook<'f, Hop> + for<'f> BodyHook<'f, u8>,
+{
     use core::sync::atomic::Ordering;
     HOP_BODY_READS.store(0, Ordering::Relaxed);
-    let mut typed = HopShows::default();
     let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>();
     let _view: Hops<'_> = read_hooked(reader, &mut hook);
     let refused = reader.refused().map(|(_, refused)| refused.why);
@@ -2840,6 +2876,13 @@ fn hops_with_bodies(
         typed,
         HOP_BODY_READS.load(Ordering::Relaxed),
     )
+}
+
+/// [`hops_with_bodies_to`] a [`HopShows`], which looks at each body.
+fn hops_with_bodies(
+    reader: &mut SceReader<'_>,
+) -> (Result<(), CodecError>, Option<Refusal>, HopShows, u32) {
+    hops_with_bodies_to(reader, HopShows::default())
 }
 
 // docs/adr/0225, D7, amendment of 2026-12-20: a view's table reads the body of
@@ -2875,6 +2918,26 @@ fn a_views_table_reads_each_known_body_once_and_shows_its_view_to_the_hook() {
         hops_with_bodies(&mut SceReader::new(&malformed).observing());
     assert_eq!((verdict, refused, reads), (Ok(()), None, 0));
     assert_eq!(typed.shown.as_slice(), &[(b'e', 0x81), (b'e', 0x02)][..]);
+
+    // docs/adr/0225, D7, fifth amendment: a hook that looks at no body has
+    // each body judged once all the same, and refused alike, without it.
+    // Turns red where the table's body step reads no body for such a hook, or
+    // drops the refusal of its judgement.
+    let (verdict, refused, headers, reads) =
+        hops_with_bodies_to(&mut SceReader::new(&frame), HopHeaders::default());
+    assert_eq!((verdict, refused, reads), (Ok(()), None, 1));
+    assert_eq!(headers.shown.as_slice(), &[0x81, 0x02][..]);
+    let (verdict, refused, headers, reads) =
+        hops_with_bodies_to(&mut SceReader::new(&malformed), HopHeaders::default());
+    assert_eq!(
+        (verdict, refused, reads),
+        (
+            Err(CodecError::ChainEntryRefused),
+            Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
+            1
+        )
+    );
+    assert!(headers.shown.is_empty());
 }
 
 /// A view of the chain of [`Hops`] that keeps the entry of each identity it

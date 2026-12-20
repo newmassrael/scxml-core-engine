@@ -31,7 +31,7 @@
 
 use core::marker::PhantomData;
 
-use crate::chain::{walk_chain_with, Admits, ChainBodies, ChainSiteRule, EntryCarriers, Kept};
+use crate::chain::{walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, Kept};
 use crate::codec::CodecError;
 use crate::reader::SceReader;
 use crate::view::{ListWalk, ListWalkWith};
@@ -128,7 +128,7 @@ impl AdmissionSet {
     /// The name of the document of the codec this set reads the body of an
     /// entry of the known identity `id` of the chain at `site` by, if it
     /// names one: what the read of the chain's bodies asks the number of the
-    /// codec it reads the body by for ([`crate::codec::ChainBodies::read_chosen`]).
+    /// codec it reads the body by for ([`crate::codec::ChainAdmit::known_body`]).
     /// A set that names no body, as the document's names none, is not
     /// searched.
     #[inline]
@@ -309,7 +309,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         E: Sized + Clone + EntryCarriers,
         W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = E>,
         A: Admits,
-        A::Bodies: ChainBodies<'f, Self>,
+        A::Bodies: ChainBodiesShown<'f, Self>,
     {
         walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
     }
@@ -345,12 +345,26 @@ impl<'f, E: ?Sized> ChainHook<'f, E> for () {
 /// one of whose chains reads a body asks for an impl of each view the bodies
 /// of the chain's entry codec are read as, which in a set are the views its
 /// chains over that entry read a body as, the codecs their documents and
-/// their sets name (docs/adr/0225, D7, amendment of 2026-12-20). The provided `body` shows
-/// nothing and refuses nothing, so a hook that does not look at a body
-/// states the impl and no method; `()` is a hook of every body.
+/// their sets name (docs/adr/0225, D7, amendment of 2026-12-20), and in the
+/// fifth amendment every view the chains of its set read a body as.
+///
+/// [`Self::SHOWS`] says whether the hook looks at a body of the view at all:
+/// a read none of whose hook's body hooks shows anything reads each body by
+/// its codec's walk alone and drops the view, so an empty hook costs the
+/// body's validation and nothing else, no read generic over the hook
+/// (docs/adr/0225, D7, fifth amendment). It is stated, not provided, so no
+/// hook that states `body` is shown nothing for want of it. The provided
+/// `body` shows nothing and refuses nothing, so a hook that does not look at
+/// a body states `const SHOWS: bool = false;` and no method; `()` is a hook of
+/// every body that shows none.
 pub trait BodyHook<'f, B: ?Sized> {
+    /// Whether [`Self::body`] looks at a body: `false` where it is the
+    /// provided one, so no read shows a view to it.
+    const SHOWS: bool;
+
     /// Look at the body `body` of an entry of the identity `id` of the
-    /// chain `site`, which occupies `bytes`.
+    /// chain `site`, which occupies `bytes`. Called only where
+    /// [`Self::SHOWS`] holds.
     #[inline(always)]
     fn body(
         &mut self,
@@ -364,7 +378,9 @@ pub trait BodyHook<'f, B: ?Sized> {
     }
 }
 
-impl<'f, B: ?Sized> BodyHook<'f, B> for () {}
+impl<'f, B: ?Sized> BodyHook<'f, B> for () {
+    const SHOWS: bool = false;
+}
 
 /// Show `hook` the entry `entry` of the chain `site`, which `reader` read
 /// since `at`, a [`SceReader::mark`] taken before the entry, with the bytes it

@@ -221,6 +221,8 @@ impl<'f> ChainHook<'f, CodecZenohExtEntryView<'f>> for Shown {
 }
 
 impl<'f> BodyHook<'f, CodecZenohTimestampExtView<'f>> for Shown {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         site: ChainSite,
@@ -235,6 +237,8 @@ impl<'f> BodyHook<'f, CodecZenohTimestampExtView<'f>> for Shown {
 }
 
 impl<'f> BodyHook<'f, CodecAdmissionSourceInfoView> for Shown {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         site: ChainSite,
@@ -253,6 +257,8 @@ impl<'f> BodyHook<'f, CodecAdmissionSourceInfoView> for Shown {
 }
 
 impl<'f> BodyHook<'f, CodecAdmissionSourceInfoZidView> for Shown {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         site: ChainSite,
@@ -271,6 +277,8 @@ impl<'f> BodyHook<'f, CodecAdmissionSourceInfoZidView> for Shown {
 }
 
 impl<'f> BodyHook<'f, CodecAdmissionTargetView> for Shown {
+    const SHOWS: bool = true;
+
     fn body(
         &mut self,
         site: ChainSite,

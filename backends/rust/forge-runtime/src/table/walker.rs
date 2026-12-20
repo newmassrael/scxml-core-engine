@@ -922,14 +922,7 @@ unsafe fn chain_entry<'f>(
         // test of the admission's place.
         if let Some(admit) = link.admit.filter(|admit| admit.reads_bodies()) {
             let bytes = reader.since(at);
-            admit.read_known(
-                reader,
-                (link.site, carrier),
-                admitted.rank,
-                |reader, set, (place, id)| {
-                    hook.read_body(reader, (link.site, id), set, place, bytes)
-                },
-            );
+            hook.read_body(reader, admit, (link.site, carrier), admitted.rank, bytes);
         }
         // SAFETY: the slot holds a value of the entry's type, read from the
         // frame of `'f`, live and not written while the hook is shown it.

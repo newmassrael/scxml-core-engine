@@ -24,18 +24,19 @@
 //! to it by that name in place of a `static` of its own.
 //!
 //! An admission is told from another by the number of the codec the body of
-//! each known identity is read by, by rank, of the bodies of its entry codec
-//! the set prints (docs/adr/0225, D7, amendments of 2026-12-20): data, which
-//! names no codec besides its entry codec, so the chains over an entry that
-//! read their bodies by the same codecs share it, and every chain over the
-//! entry is walked at one type. The numbers themselves are a table of those
-//! bodies, and the admission holds where its own start, a number and no
-//! pointer; the place is a function of the numbers within one entry's table,
-//! and an admission is shared only among the chains over one entry, printed in
-//! that entry's module, so one name never stands for two places. A chain that
-//! reads none holds no numbers, and one that reads by a type of its own module
-//! holds its own type's and shares nothing. A document generated alone is a
-//! set of one, which shares nothing.
+//! each known identity is read by, by rank, of the bodies of its set
+//! (docs/adr/0225, D7, amendments of 2026-12-20 and fifth amendment): data,
+//! which names no codec besides its entry codec, so the chains over an entry
+//! that read their bodies by the same codecs share it, and every chain over
+//! the entry is walked at one type. The numbers themselves are a table of
+//! those bodies, and the admission holds where its own start and where its
+//! entry's body starts, numbers and no pointer; the place is a function of the
+//! numbers within the set's table, the body's start a fact of the entry, and
+//! an admission is shared only among the chains over one entry, printed in
+//! that entry's module, so one name never stands for two values. A chain that
+//! reads none holds no numbers, and one that reads by a type of its own
+//! module holds its own type's and shares nothing. A document generated alone
+//! is a set of one, which shares nothing.
 
 use std::collections::BTreeMap;
 
@@ -70,12 +71,16 @@ pub(crate) struct SharedAdmission {
     /// no codec reads; none where the chain reads no body (docs/adr/0225, D7,
     /// amendment of 2026-12-20).
     bodies: Vec<u8>,
-    /// Where [`Self::bodies`] start in the table of the bodies of its entry
-    /// codec (`ChainAdmit::reading`), which the admission holds in their
-    /// stead; `None` where the chain reads no body. One entry's table holds
-    /// each run of numbers once, so within an entry it is the numbers' alone,
-    /// and no part of the name.
+    /// Where [`Self::bodies`] start in the table of the bodies of its set
+    /// (`ChainAdmit::reading`), which the admission holds in their stead;
+    /// `None` where the chain reads no body. The set's table holds each run of
+    /// numbers once, so it is the numbers' alone, and no part of the name.
     bodies_at: Option<u16>,
+    /// Where an entry's body starts within the bytes it occupies
+    /// (`ChainAdmit::reading`, docs/adr/0225, D7, fifth amendment): a fact of
+    /// the entry codec, and an admission is shared only among the chains over
+    /// one entry, so it is no part of the name either.
+    body_at: u32,
 }
 
 impl SharedAdmission {
@@ -95,16 +100,19 @@ impl SharedAdmission {
                 .map(|reserved| (reserved.bit, reserved.width, reserved.value)),
             bodies: Vec::new(),
             bodies_at: None,
+            body_at: 0,
         }
     }
 
     /// This admission, the body of each rank read by the codec of the number
     /// `numbers` holds for it, which start at `at` in the table of the bodies
-    /// of its entry codec, as `ChainAdmit::reading` prints it.
-    pub(crate) fn reading(self, numbers: &[u8], at: u16) -> Self {
+    /// of its set, each body `body_at` bytes into its entry, as
+    /// `ChainAdmit::reading` prints it.
+    pub(crate) fn reading(self, numbers: &[u8], (at, body_at): (u16, u32)) -> Self {
         Self {
             bodies: numbers.to_vec(),
             bodies_at: Some(at),
+            body_at,
             ..self
         }
     }
@@ -208,7 +216,7 @@ impl SharedAdmission {
             "id_mask": format!("{:#x}", self.id_mask),
             "mandatory": self.mandatory,
             "rules": rules,
-            "bodies_at": self.bodies_at.map(|at| at.to_string()),
+            "bodies_at": self.bodies_at.map(|at| format!("{at}, {}", self.body_at)),
         })
     }
 }
@@ -256,7 +264,7 @@ impl SetAdmissions {
                         let numbers = numbered
                             .numbers_of(&reads, |alias| parent.imports.get(alias).cloned())?;
                         let at = numbered.place_of(&numbers)?;
-                        Some(stated.reading(&numbers, at))
+                        Some(stated.reading(&numbers, (at, reads.body_at)))
                     }),
                 };
                 let Some(shared) = shared else {
@@ -370,6 +378,7 @@ mod tests {
             reserved: None,
             bodies: Vec::new(),
             bodies_at: None,
+            body_at: 0,
         }
     }
 
@@ -452,6 +461,7 @@ mod tests {
                 reserved: None,
                 bodies: Vec::new(),
                 bodies_at: None,
+                body_at: 0,
             }
         );
         assert_eq!(
@@ -478,10 +488,11 @@ mod tests {
     /// body of each rank by, which its name is the digest of: two chains that
     /// read their bodies by the same codecs share one admission, and its
     /// context prints the place those numbers start at in the table of its
-    /// bodies, which `ChainAdmit::reading` holds, and not the numbers; a chain
-    /// that reads by other codecs, or reads none, states another
-    /// (docs/adr/0225, D7, amendments of 2026-12-20). The place is no part of
-    /// the name: within one entry's table it is the numbers' alone.
+    /// bodies and where an entry's body starts, which `ChainAdmit::reading`
+    /// holds, and not the numbers; a chain that reads by other codecs, or
+    /// reads none, states another (docs/adr/0225, D7, amendments of 2026-12-20
+    /// and fifth amendment). The place is no part of the name: within the
+    /// set's table it is the numbers' alone.
     ///
     /// Turns red where `SharedAdmission::canonical` leaves the numbers out of
     /// the name or puts the place in it, or `SharedAdmission::context` prints
@@ -490,26 +501,26 @@ mod tests {
     fn an_admission_holds_the_numbers_of_the_codecs_its_bodies_are_read_by() {
         use crate::forge::shared_chain_bodies::NO_BODY;
         let plain = admission(&[0x1, 0x2]);
-        let reading = plain.clone().reading(&[0, NO_BODY], 2);
-        assert_eq!(reading, plain.clone().reading(&[0, NO_BODY], 2));
+        let reading = plain.clone().reading(&[0, NO_BODY], (2, 1));
+        assert_eq!(reading, plain.clone().reading(&[0, NO_BODY], (2, 1)));
         assert_eq!(
             reading.name(),
-            plain.clone().reading(&[0, NO_BODY], 2).name()
+            plain.clone().reading(&[0, NO_BODY], (2, 1)).name()
         );
         assert_eq!(
             reading.name(),
-            plain.clone().reading(&[0, NO_BODY], 4).name()
+            plain.clone().reading(&[0, NO_BODY], (4, 1)).name()
         );
         assert_ne!(reading.name(), plain.name());
         assert_ne!(
             reading.name(),
-            plain.clone().reading(&[1, NO_BODY], 2).name()
+            plain.clone().reading(&[1, NO_BODY], (2, 1)).name()
         );
         assert!(reading.canonical().ends_with(";reads=0,255"));
-        assert_eq!(reading.context()["bodies_at"], serde_json::json!("2"));
+        assert_eq!(reading.context()["bodies_at"], serde_json::json!("2, 1"));
         assert_eq!(
-            plain.clone().reading(&[0, NO_BODY], 0).context()["bodies_at"],
-            serde_json::json!("0")
+            plain.clone().reading(&[0, NO_BODY], (0, 1)).context()["bodies_at"],
+            serde_json::json!("0, 1")
         );
         assert_eq!(plain.context()["bodies_at"], serde_json::Value::Null);
         assert!(reading.context().get("bodies").is_none());
@@ -517,17 +528,18 @@ mod tests {
 
     /// An admission is shared only among the chains over one entry codec, and
     /// printed in that entry's module: two entry codecs whose chains state the
-    /// same admission reading by the same numbers, at another place of each
-    /// entry's table, each hold one of their own, so one name never stands for
-    /// two places (docs/adr/0225, D1 and D7, amendment of 2026-12-20).
+    /// same admission reading by the same numbers each hold one of their own,
+    /// so one name never stands for two values, as where their places or the
+    /// starts of their entries' bodies differ (docs/adr/0225, D1 and D7,
+    /// amendment of 2026-12-20 and fifth amendment).
     ///
     /// Turns red where `SetAdmissions::shared` finds an admission of one entry
     /// codec for a chain over another.
     #[test]
     fn an_admission_is_shared_over_one_entry_at_that_entry_s_place() {
         use crate::forge::shared_chain_bodies::NO_BODY;
-        let at_one = admission(&[0x1, 0x2]).reading(&[0, NO_BODY], 0);
-        let at_two = admission(&[0x1, 0x2]).reading(&[0, NO_BODY], 2);
+        let at_one = admission(&[0x1, 0x2]).reading(&[0, NO_BODY], (0, 1));
+        let at_two = admission(&[0x1, 0x2]).reading(&[0, NO_BODY], (2, 1));
         assert_eq!(at_one.name(), at_two.name());
         let set = SetAdmissions {
             by_entry: BTreeMap::from([

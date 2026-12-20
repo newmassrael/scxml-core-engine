@@ -36,9 +36,9 @@
 //! admission admits at the one type that reads the bodies of a set over that
 //! entry, each chain's bodies the numbers that type's table holds by rank from
 //! the place its admission holds, none where it reads none ([`AdmitsReading`],
-//! [`ChainBodies`], [`ChainBodyNumbers`]); and what the rule
-//! decides, and the read of a body, are made out of that loop, one copy for
-//! every instance (`RuleScan`, [`read_entry_body`]). Whether a
+//! [`ChainBodies`]); and what the rule decides, and the read of a body, are
+//! made out of that loop, one copy for every instance (`RuleScan`,
+//! [`judge_entry_body`], [`read_entry_body`]). Whether a
 //! chain states which entries it admits is the type of the admission its site
 //! rule holds ([`Admits`]), so a program none of whose chains states it links
 //! no judgement of it. What the walker hands each entry it counts beside the
@@ -334,9 +334,9 @@ pub const KNOWN_IDENTITIES: usize = 64;
 /// The place of a rank whose identity a view's table places nowhere
 /// ([`ChainAdmit::by_rank`]): past every slot and kind a view has, since a
 /// chain knows at most [`KNOWN_IDENTITIES`] identities. It is also the number
-/// of no codec, which the table of the bodies of an entry codec holds for a
-/// rank whose body no codec reads ([`ChainBodyNumbers`]): past every codec
-/// the bodies of an entry number.
+/// of no codec, which the table of the bodies of a set holds for a rank whose
+/// body no codec reads ([`ChainBodies::NUMBERS`]): past every codec the
+/// bodies of a set number.
 pub const NO_PLACE: u8 = u8::MAX;
 
 /// The identities an admission holds a bit each where every identity its chain
@@ -405,7 +405,7 @@ impl KeptPlaces {
 /// reserves (docs/adr/0199, D2). The bodies of its known identities are read
 /// by the code that knows their types, after this judgement
 /// ([`ChainBodies`]), each by the codec of the number the table of those
-/// bodies holds for its rank ([`ChainBodyNumbers`]), from the place the
+/// bodies holds for its rank ([`ChainBodies::NUMBERS`]), from the place the
 /// admission holds ([`Self::reading`]), so chains that state the same
 /// admission and read their bodies by the same numbers share one constant
 /// (docs/adr/0225, D1 and D7, amendments of 2026-12-20).
@@ -443,11 +443,17 @@ pub struct ChainAdmit {
     /// The width of that range, zero where the chain reserves no value.
     reserved_width: u8,
     /// Where the numbers of the codecs the body of each rank is read by start
-    /// in the table of the bodies of the chain's entry codec
-    /// ([`ChainBodyNumbers::NUMBERS`]), one for each rank, [`NO_BODIES`]
-    /// where the chain reads no body: a number, held beside the four bytes
-    /// above, so it neither grows the constant nor points anywhere.
+    /// in the table of the bodies of the chain's set
+    /// ([`ChainBodies::NUMBERS`]), one for each rank, [`NO_BODIES`] where
+    /// the chain reads no body: a number, held beside the four bytes above, so
+    /// it neither grows the constant nor points anywhere.
     bodies_at: u16,
+    /// Where an entry's body starts within the bytes it occupies, past its
+    /// identifier carrier: a fact of the chain's entry codec, held here since
+    /// the codecs a set's bodies number are read over entries of every codec
+    /// of the set (docs/adr/0225, D7, fifth amendment). It too lies in the
+    /// constant's padding.
+    body_at: u8,
 }
 
 /// The place of the numbers of an admission that reads no body
@@ -476,167 +482,194 @@ enum Known {
     },
 }
 
-/// The numbers of the codecs the bodies of the chains over one entry codec are
-/// read by (docs/adr/0225, D7, amendments of 2026-12-20): one table for the
-/// type that reads them ([`ChainBodies`]), the numbers of each admission over
-/// the entry that reads a body laid in it end to end, one for each rank, each
-/// distinct run of them once, and each admission holding where its own start
-/// ([`ChainAdmit::reading`]). A table and not a slice of each admission, so
-/// an admission that reads a body holds a number and no pointer, which an
-/// image would relocate. `()` holds none.
-pub trait ChainBodyNumbers {
-    /// The number of the codec the body of each rank of each admission over
-    /// the entry is read by, [`NO_PLACE`] where no codec reads it.
-    const NUMBERS: &'static [u8];
-
-    /// The number at `place` of [`Self::NUMBERS`], [`NO_PLACE`] past its end:
-    /// what the body of the rank at `place` is read by.
-    #[inline(always)]
-    fn number_at(place: usize) -> u8 {
-        Self::NUMBERS.get(place).copied().unwrap_or(NO_PLACE)
-    }
-}
-
-impl ChainBodyNumbers for () {
-    const NUMBERS: &'static [u8] = &[];
-}
-
-/// How the known bodies of the chains over one entry codec are read
-/// (docs/adr/0199, D4; docs/adr/0225, D7, amendments of 2026-12-20): the type
-/// the admission of each such chain's site names ([`AdmitsReading`]), which
-/// the generated codecs of a set declare once for each entry codec, in its
-/// module, and a document generated alone for each chain, in its own. It is
-/// the code that knows the type of each body's view: it numbers the codecs the
-/// chains read a body by and reads the body of each number by that codec, by
-/// [`read_known_body`], which judges the read and hands the view it read to the
-/// hook ([`BodyHook`]). A `match` on the number, one arm for each codec, each a
-/// call instantiated at the body's walk and the hook: no function pointer and
-/// no trait object, so every call has its callee. Which number reads the body
-/// of each rank of a chain is data: the type's table holds it
-/// ([`ChainBodyNumbers`]), at the place the chain's admission holds
-/// ([`ChainAdmit::reading`]), so the chains over one entry are walked by one
-/// instance of the walker, whatever bodies each reads, those that read none
-/// among them. `()` reads no body, the bodies of the chains over an entry none
-/// of which reads one.
+/// How the known bodies of the chains of a generated set are read
+/// (docs/adr/0199, D4; docs/adr/0225, D7, amendments of 2026-12-20 and fifth
+/// amendment): one type for the set, which the admission of the site of each
+/// of its chains that states one names ([`AdmitsReading`]), printed in the
+/// set's module of shared bodies, and a codec's own for a document generated
+/// alone. It numbers the codecs the set's chains read a body by once for the
+/// set, and holds the table of the number each admission reads the body of
+/// each rank by, the run of each admission laid in it end to end, each
+/// distinct run once, and each admission holding where its own starts
+/// ([`ChainAdmit::reading`]): a number and no pointer, which an image would
+/// relocate. `()` reads no body, the bodies of the chains of a set none of
+/// which reads one.
+///
+/// It judges a body without its hook ([`Self::judge`]): the body's read by
+/// the walk of its codec alone ([`read_known_body`], one function for each
+/// body codec, generic over nothing else), and the bytes it leaves unread, a
+/// `match` on the number, one arm for each codec, each a call by name, so
+/// every call has its callee. A hook that looks at a body is shown it by
+/// [`ChainBodiesShown`], which no walk instantiates for a hook none of whose
+/// body hooks shows anything ([`BodyHook::SHOWS`]): with every body hook
+/// empty, a body costs its validation alone.
 ///
 /// The walker asks it only of an entry its admission shows and judges by a
 /// set (an observer's read judges none, so it reads no body), after the
 /// admission's judgement, so a body is read once in a walk and never before
 /// the entry's repeat is judged (docs/adr/0199, D5); and only of a chain whose
 /// admission reads a body ([`ChainAdmit::reads_bodies`]), out of line
-/// ([`read_entry_body`]).
-pub trait ChainBodies<'f, H: ?Sized>: ChainBodyNumbers {
+/// ([`body_step`]).
+pub trait ChainBodies {
     /// Whether this type reads any body: `false` for `()` alone, so a walk at
     /// it holds no test and no call of a body's read.
     const READS: bool = true;
 
-    /// The number this type reads a body by the codec whose document is named
-    /// `codec` at, `None` for a codec it reads no body by: the read of a body
-    /// a set names that codec for ([`AdmissionSet::body_codec`]).
-    fn numbered(codec: &str) -> Option<u8>;
+    /// The name of the document of each codec this type reads a body by, by
+    /// its number: the read of a body a set names that codec for
+    /// ([`AdmissionSet::body_codec`]).
+    const CODECS: &'static [&'static str];
 
-    /// Read the body of the entry of the identity `id`, whole, of the chain at
-    /// `site` (`entry_of`), which occupies `entry`, by the codec numbered
-    /// `body`, as `set` judges it, and show it to `hook`: `Err` where the body
-    /// is refused, which the walker records as the entry's refusal; `Ok` where
-    /// it is read whole or no codec has the number. What the hook refuses is
+    /// The number of the codec the body of each rank of each admission of the
+    /// set is read by, [`NO_PLACE`] where no codec reads it, each admission's
+    /// run from where it holds ([`ChainAdmit::reading`]).
+    const NUMBERS: &'static [u8];
+
+    /// Judge the body `body` by the codec numbered `number`, the bytes it
+    /// leaves unread refused where `refuse_unread` holds: `Err` where the
+    /// body is refused, which the walker records as the entry's refusal;
+    /// `Ok` where it is read whole or no codec has the number. The view read
+    /// is dropped: no hook is shown it.
+    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal>;
+}
+
+impl ChainBodies for () {
+    const READS: bool = false;
+    const CODECS: &'static [&'static str] = &[];
+    const NUMBERS: &'static [u8] = &[];
+
+    #[inline(always)]
+    fn judge(_number: u8, _body: &[u8], _refuse_unread: bool) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// How the bodies of a set ([`ChainBodies`]) are read for a hook of the type
+/// `H` that looks at one of them (docs/adr/0225, D7, fifth amendment): each
+/// body read by the walk of its codec alone ([`read_known_body`]) and its
+/// view shown to the hook where the hook's [`BodyHook`] of that view shows
+/// anything ([`show_body`]), one `match` on the number for the set and the
+/// hook. A walk asks it only where [`Self::SHOWN`] holds, so a hook all of
+/// whose body hooks are empty instantiates none of it: its walk judges each
+/// body by [`ChainBodies::judge`], one function for the set.
+pub trait ChainBodiesShown<'f, H: ?Sized>: ChainBodies {
+    /// Whether `H` looks at a body of any view this type reads a body as: the
+    /// [`BodyHook::SHOWS`] of each, any of them.
+    const SHOWN: bool;
+
+    /// Read the body `body` of the entry of the identity `entry_of.1`, whole,
+    /// of the chain at `entry_of.0` by the codec numbered `number`, the
+    /// bytes it leaves unread refused where `refuse_unread` holds, and show
+    /// its view to `hook`: `Err` where the body is refused; `Ok` where it is
+    /// read whole or no codec has the number. What the hook refuses is
     /// recorded in `reader`, the frame's.
     fn read(
         reader: &mut SceReader<'f>,
         hook: &mut H,
-        set: &AdmissionSet,
         entry_of: (&'static ChainSite, u64),
-        body: u8,
-        entry: &'f [u8],
+        number: u8,
+        body: &'f [u8],
+        refuse_unread: bool,
     ) -> Result<(), Refusal>;
-
-    /// Read the body of the entry of the identity `id` of the chain at `site`
-    /// (`entry_of`), which occupies `entry`, as [`Self::read`] reads it: by the
-    /// codec `set` names for it where it names one this type numbers, and else
-    /// by the number at `place` of this type's table, the place of the entry's
-    /// rank among the numbers of the chain's admission
-    /// ([`ChainAdmit::reading`]), [`NO_PLACE`] where no codec reads it. The one
-    /// body step of both walkers of the runtime, the view's scan
-    /// ([`read_entry_body`]) and a table's.
-    #[inline(always)]
-    fn read_chosen(
-        reader: &mut SceReader<'f>,
-        hook: &mut H,
-        set: &AdmissionSet,
-        entry_of: (&'static ChainSite, u64),
-        place: usize,
-        entry: &'f [u8],
-    ) -> Result<(), Refusal> {
-        let (site, id) = entry_of;
-        let body = set
-            .body_codec(*site, id)
-            .and_then(Self::numbered)
-            .unwrap_or_else(|| Self::number_at(place));
-        Self::read(reader, hook, set, entry_of, body, entry)
-    }
 }
 
-impl<'f, H: ?Sized> ChainBodies<'f, H> for () {
-    const READS: bool = false;
-
-    #[inline(always)]
-    fn numbered(_codec: &str) -> Option<u8> {
-        None
-    }
+impl<'f, H: ?Sized> ChainBodiesShown<'f, H> for () {
+    const SHOWN: bool = false;
 
     #[inline(always)]
     fn read(
         _reader: &mut SceReader<'f>,
         _hook: &mut H,
-        _set: &AdmissionSet,
         _entry_of: (&'static ChainSite, u64),
-        _body: u8,
-        _entry: &'f [u8],
+        _number: u8,
+        _body: &'f [u8],
+        _refuse_unread: bool,
     ) -> Result<(), Refusal> {
         Ok(())
     }
 }
 
 /// The one read of a known identity's body (docs/adr/0199, D4; docs/adr/0225,
-/// D7, amendment of 2026-12-20): the body of the entry that occupies `entry`,
-/// its bytes from `body_at`, read as a frame of its own by the codec whose
-/// lists read their entries by the walk `W`, the view that codec's lists read;
-/// its refusal is the entry's, `Refusal::MalformedBody`, and so are the bytes it
-/// leaves unread where `set` refuses them, `Refusal::UnreadBody`. A body read
-/// whole is shown to `hook` as that view, the entry's identity `id` of the
-/// chain at `site` beside it, with the bytes it occupies, before the entry is
-/// shown ([`BodyHook`]); what the hook refuses is recorded in `reader`, the
-/// frame's, as the refusal of an entry it is shown is.
+/// D7, fifth amendment): `body` read as a frame of its own by the codec whose
+/// lists read their entries by the walk `W`, the view that codec's lists
+/// read, answered where the read is whole; its refusal is the entry's,
+/// `Refusal::MalformedBody`, and so are the bytes it leaves unread where
+/// `refuse_unread` holds, `Refusal::UnreadBody`.
 ///
-/// What the bodies of an entry codec call ([`ChainBodies`]), one instance for
-/// each body codec and hook, out of line: the body is read here and nowhere else, so the
-/// read that judges it is the read the hook is handed, and no hook reads it
-/// again.
+/// Generic over the walk alone, out of line: one function for each body
+/// codec, whatever the chains, the entries and the hooks that read a body by
+/// it, as the read of a body was before a hook was shown one. Its caller shows
+/// the view to a hook that looks at it ([`show_body`]) or drops it.
 #[inline(never)]
-pub fn read_known_body<'f, W, H>(
-    reader: &mut SceReader<'f>,
-    hook: &mut H,
-    set: &AdmissionSet,
-    (site, id): (&'static ChainSite, u64),
-    (entry, body_at): (&'f [u8], usize),
-) -> Result<(), Refusal>
+pub fn read_known_body<'f, W>(body: &'f [u8], refuse_unread: bool) -> Result<W::Entry<'f>, Refusal>
 where
     W: ListWalk<0>,
-    H: ?Sized + BodyHook<'f, W::Entry<'f>>,
 {
-    let body = entry.get(body_at..).unwrap_or(&[]);
     let mut part = SceReader::new(body);
     let view = W::read(&mut part, &[]);
+    body_verdict(&part, refuse_unread).map(|()| view)
+}
+
+/// The read of a body no hook is shown ([`ChainBodies::judge`]): the body read
+/// by the walk `W` and judged as [`read_known_body`] judges it, its view
+/// dropped. In place, so the one function of the read stays the one for each
+/// body codec.
+#[inline(always)]
+pub fn judge_known_body<W: ListWalk<0>>(body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+    read_known_body::<W>(body, refuse_unread).map(|_| ())
+}
+
+/// What a body read by `part` is judged by ([`read_known_body`]): its
+/// codec's refusal, and the bytes it leaves unread where `refuse_unread`
+/// holds. Generic over nothing, one copy for every body codec.
+fn body_verdict(part: &SceReader<'_>, refuse_unread: bool) -> Result<(), Refusal> {
     if let Err(refused) = part.verdict() {
         return Err(Refusal::MalformedBody(refused));
     }
-    if set.refuse_unread_body && part.remaining() != 0 {
+    if refuse_unread && part.remaining() != 0 {
         return Err(Refusal::UnreadBody);
     }
-    if let Err(refused) = hook.body(*site, id, &view, body) {
+    Ok(())
+}
+
+/// Show `view`, the body of the entry of the identity `entry_of.1`, whole, of
+/// the chain at `entry_of.0`, which occupies `bytes`, to `hook`, where its
+/// [`BodyHook`] of the view shows anything ([`BodyHook::SHOWS`]); what it
+/// refuses is recorded in `reader`, the frame's, as the refusal of an entry
+/// it is shown is. The arm of the read of a set's bodies for a hook
+/// ([`ChainBodiesShown::read`]) of each codec.
+#[inline(always)]
+pub fn show_body<'f, B, H>(
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    entry_of: (&'static ChainSite, u64),
+    view: &B,
+    bytes: &'f [u8],
+) where
+    B: ?Sized,
+    H: ?Sized + BodyHook<'f, B>,
+{
+    if !H::SHOWS {
+        return;
+    }
+    if let Err(refused) = hook.body(*entry_of.0, entry_of.1, view, bytes) {
         reader.fail(refused.into());
     }
-    Ok(())
+}
+
+/// The body of an entry of a known identity a codec reads, as its admission
+/// finds it ([`ChainAdmit::known_body`]): what the read of the body takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownBody<'e> {
+    /// The entry's identity, whole.
+    pub id: u64,
+    /// The number of the codec the body is read by ([`ChainBodies::CODECS`]).
+    pub number: u8,
+    /// The body: the entry's bytes from where its body starts.
+    pub body: &'e [u8],
+    /// Whether the set the read is judged by refuses the bytes a body leaves
+    /// unread.
+    pub refuse_unread: bool,
 }
 
 /// What a chain adds to the identities it knows (docs/adr/0199, D2): the value
@@ -780,25 +813,28 @@ impl ChainAdmit {
             reserved_shift: 0,
             reserved_width: 0,
             bodies_at: NO_BODIES,
+            body_at: 0,
         }
     }
 
     /// This admission, the body of the identity of each rank read by the codec
-    /// of the number the table of the bodies of the chain's entry codec holds
-    /// for it, its numbers starting at `at` in that table, one for each rank,
-    /// [`NO_PLACE`] for a rank whose body no codec reads (docs/adr/0225, D7,
-    /// amendments of 2026-12-20): the numbers those bodies read each body by
-    /// ([`ChainBodyNumbers`], [`ChainBodies::read`]). An admission made by
-    /// [`Self::new`] alone reads no body. Made in the constant that holds it;
-    /// the admission's rule checks its numbers lie in the table
-    /// ([`AdmitsReading::new`]).
-    pub const fn reading(self, at: u16) -> Self {
+    /// of the number the table of the bodies of the chain's set holds for it,
+    /// its numbers starting at `at` in that table, one for each rank,
+    /// [`NO_PLACE`] for a rank whose body no codec reads, and each body
+    /// starting `body_at` bytes into the entry, past its identifier carrier
+    /// (docs/adr/0225, D7, amendments of 2026-12-20 and fifth amendment): the
+    /// numbers those bodies read each body by ([`ChainBodies::NUMBERS`]). An
+    /// admission made by [`Self::new`] alone reads no body. Made in the
+    /// constant that holds it; the admission's rule checks its numbers lie in
+    /// the table ([`AdmitsReading::new`]).
+    pub const fn reading(self, at: u16, body_at: u8) -> Self {
         assert!(
             at != NO_BODIES,
             "an admission's numbers start at a place of the table of its bodies"
         );
         Self {
             bodies_at: at,
+            body_at,
             ..self
         }
     }
@@ -811,10 +847,10 @@ impl ChainAdmit {
         self.bodies_at != NO_BODIES
     }
 
-    /// The place in the table of the chain's bodies of the number of the codec
-    /// the body of the identity of the rank `rank` is read by
-    /// ([`ChainBodyNumbers::number_at`]); past every place where the chain
-    /// reads no body.
+    /// The place in the table of the bodies of the chain's set of the number of
+    /// the codec the body of the identity of the rank `rank` is read by
+    /// ([`ChainBodies::NUMBERS`]); past every place where the chain reads no
+    /// body.
     #[inline(always)]
     fn body_place(&self, rank: u32) -> usize {
         match usize::try_from(rank) {
@@ -1269,35 +1305,60 @@ impl ChainAdmit {
         }
     }
 
-    /// The body step of a walker (docs/adr/0225, D7, amendment of 2026-12-20):
-    /// where the entry of the chain at `site` whose identifier carrier is
-    /// `carrier` was shown by [`Self::admit`] with the rank `rank` and the
-    /// reader judges by a set, `read` reads its body as that set judges it, by
-    /// the code that knows its type, and a body it refuses is recorded in
-    /// `reader` as the entry's refusal, the identity whole and its mark with it
-    /// (docs/adr/0199, D5). An observer's reader carries no set, so it reads no
-    /// body. `read` is handed the place in the table of the chain's bodies of
-    /// the number of the entry's rank ([`Self::reading`],
-    /// [`ChainBodyNumbers`]) and its identity, whole, read once here. The one
-    /// body step of both walkers of the runtime, each of which calls it only
-    /// where [`Self::reads_bodies`]: the view's scan, out of line, hands it the
-    /// bodies of the chain's entry codec ([`read_entry_body`]), the walker of a
-    /// table's chain its hook, whose generated table hook reads them.
-    #[inline(always)]
-    pub(crate) fn read_known<'f>(
+    /// The body of the entry of the chain at `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which [`Self::admit`] showed with the rank
+    /// `rank` and which occupies `entry`, where the reader judges by a set and
+    /// a codec reads it (docs/adr/0225, D7, fifth amendment): its identity,
+    /// whole, read once here; the number of the codec it is read by, the one
+    /// the set names for it where `codecs`, the names of the codecs of the
+    /// chain's set by number ([`ChainBodies::CODECS`]), holds it, and else the
+    /// one `numbers` ([`ChainBodies::NUMBERS`]) holds for its rank at the
+    /// place this admission holds ([`Self::reading`]); and its bytes, from
+    /// where its body starts. `None` where the rank is none, the reader
+    /// observes and so judges by no set, or no codec reads the body: an
+    /// observer's read reads no body.
+    ///
+    /// What the body step of every walker of the runtime does before it reads
+    /// a body ([`body_step`]), out of line and generic over nothing: it
+    /// depends on no walk, no hook and no type of the set's bodies, so one copy
+    /// serves them all. `#[inline(never)]` is load-bearing: a consumer's
+    /// x86_64 image measured the read of a body out of the walk, which held
+    /// this choice in place, at 736 and 336 bytes for its two entry codecs and
+    /// one hook (docs/adr/0225, D7, fifth amendment).
+    #[inline(never)]
+    pub fn known_body<'e>(
         &self,
-        reader: &mut SceReader<'f>,
-        (site, carrier): (&'static ChainSite, u64),
+        reader: &SceReader<'_>,
+        entry_of: (&'static ChainSite, u64),
         rank: Option<u32>,
-        read: impl FnOnce(&mut SceReader<'f>, &AdmissionSet, (usize, u64)) -> Result<(), Refusal>,
-    ) {
+        entry: &'e [u8],
+        (codecs, numbers): (&[&str], &[u8]),
+    ) -> Option<KnownBody<'e>> {
         let (Some(rank), Some(set)) = (rank, reader.admission()) else {
-            return;
+            return None;
         };
+        let (site, carrier) = entry_of;
         let id = self.identity(carrier);
-        if let Err(why) = read(reader, set, (self.body_place(rank), id)) {
-            self.refuse_body(reader, site, id, why);
+        let chosen = set
+            .body_codec(*site, id)
+            .and_then(|codec| codecs.iter().position(|named| *named == codec))
+            .and_then(|number| u8::try_from(number).ok());
+        let number = match chosen {
+            Some(number) => number,
+            None => numbers
+                .get(self.body_place(rank))
+                .copied()
+                .unwrap_or(NO_PLACE),
+        };
+        if number == NO_PLACE {
+            return None;
         }
+        Some(KnownBody {
+            id,
+            number,
+            body: entry.get(usize::from(self.body_at)..).unwrap_or(&[]),
+            refuse_unread: set.refuse_unread_body,
+        })
     }
 
     /// Record in `reader` the refusal of the body of the entry of the chain at
@@ -1491,8 +1552,8 @@ pub trait Admits: sealed::Sealed + Copy {
 
     /// How the bodies of the chain's known identities are read
     /// ([`ChainBodies`]): `()`, which reads none, for [`AdmitsEvery`], and the
-    /// bodies of the chain's entry codec for [`AdmitsReading`] (docs/adr/0225,
-    /// D7, amendments of 2026-12-20).
+    /// bodies of the chain's set for [`AdmitsReading`] (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment).
     type Bodies;
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
@@ -1516,10 +1577,10 @@ pub trait Admits: sealed::Sealed + Copy {
     /// Read the body of the entry of the chain at `site` whose identifier
     /// carrier is `carrier`, `entry_of`, which [`Self::admit`] showed with the
     /// rank `rank` and which occupies `entry`, by [`Self::Bodies`], and show it
-    /// to `hook`, judged by the set `reader` carries; a body refused is
-    /// recorded in `reader` as the entry's refusal (docs/adr/0199, D4 and D5;
-    /// docs/adr/0225, D7, amendment of 2026-12-20). An admission whose bodies
-    /// are `()` reads none.
+    /// to `hook` where it looks at it, judged by the set `reader` carries; a
+    /// body refused is recorded in `reader` as the entry's refusal
+    /// (docs/adr/0199, D4 and D5; docs/adr/0225, D7, amendment of 2026-12-20,
+    /// [`body_step`]). An admission whose bodies are `()` reads none.
     fn read_body<'f, H>(
         self,
         reader: &mut SceReader<'f>,
@@ -1528,7 +1589,7 @@ pub trait Admits: sealed::Sealed + Copy {
         rank: Option<u32>,
         entry: &'f [u8],
     ) where
-        Self::Bodies: ChainBodies<'f, H>,
+        Self::Bodies: ChainBodiesShown<'f, H>,
         H: ?Sized;
 }
 
@@ -1587,30 +1648,31 @@ impl Admits for AdmitsEvery {
         _rank: Option<u32>,
         _entry: &'f [u8],
     ) where
-        Self::Bodies: ChainBodies<'f, H>,
+        Self::Bodies: ChainBodiesShown<'f, H>,
     {
     }
 }
 
 /// The admission of a chain whose document states one (docs/adr/0199, D4;
-/// docs/adr/0225, D7, amendments of 2026-12-20): the chain's [`ChainAdmit`],
-/// which judges each entry and holds, as data, where the numbers of the codecs
-/// the body of each rank is read by start in `B`'s table
-/// ([`ChainAdmit::reading`], [`ChainBodyNumbers`]), and the type `B`
-/// that reads each such body by the codec that knows its type once the entry
-/// is judged ([`ChainBodies`]): the bodies of the chain's entry codec, one type
-/// for every chain of a set over it, whether the chain reads a body or none,
-/// and `()` where no chain of the set over the entry reads one. A type and not
-/// a value besides the admission, so the walker's instance at it calls each
-/// body's read by name; numbers in the admission and not a type of the chain's
-/// own, so every chain over one entry is walked by one instance of the walker,
-/// whatever bodies it reads.
+/// docs/adr/0225, D7, amendments of 2026-12-20 and fifth amendment): the
+/// chain's [`ChainAdmit`], which judges each entry and holds, as data, where
+/// the numbers of the codecs the body of each rank is read by start in `B`'s
+/// table ([`ChainAdmit::reading`], [`ChainBodies::NUMBERS`]), and the type
+/// `B` that reads each such body by the codec that knows its type once the
+/// entry is judged ([`ChainBodies`]): the bodies of the chain's set, one type
+/// for every chain of the set that states an admission, whether the chain
+/// reads a body or none, and `()` where no chain of the set reads one. A type
+/// and not a value besides the admission, so the walker's instance at it
+/// calls each body's read by name; numbers in the admission and not a type of
+/// the chain's own, so every chain over one entry is walked by one instance of
+/// the walker, whatever bodies it reads.
 ///
-/// The walker's body step of an entry ([`Admits::read_body`]) is one test of
-/// the admission's place where the chain reads no body, and a call of one
-/// function out of line where it reads one ([`read_entry_body`]), one instance
-/// for each bodies type and hook, which chooses the codec and reads the body by
-/// it: no body's read is held in place in a walk.
+/// The walker's body step of an entry ([`body_step`]) is one test of the
+/// admission's place where the chain reads no body, and a call of one function
+/// out of line where it reads one: [`judge_entry_body`], one for the set,
+/// where the hook looks at no body, and [`read_entry_body`], one for the set
+/// and the hook, where it looks at one. No body's read is held in place in a
+/// walk.
 pub struct AdmitsReading<B> {
     /// What the chain admits, and where the numbers its bodies are read by
     /// start in `B`'s table.
@@ -1619,7 +1681,7 @@ pub struct AdmitsReading<B> {
     bodies: PhantomData<fn() -> B>,
 }
 
-impl<B: ChainBodyNumbers> AdmitsReading<B> {
+impl<B: ChainBodies> AdmitsReading<B> {
     /// The admission `admit`, the body of each rank of its known identities
     /// read by `B` at the number `B`'s table holds for the rank, from where
     /// `admit` holds its numbers start ([`ChainAdmit::reading`]). Made in the
@@ -1673,8 +1735,9 @@ impl<B> Admits for AdmitsReading<B> {
     }
 
     /// One test of the admission's place, held in place in the walk, and
-    /// where the chain reads a body, one call out of line: a chain that reads
-    /// none, or a walk at bodies that read none (`()`), calls nothing.
+    /// where the chain reads a body, one call out of line ([`body_step`]): a
+    /// chain that reads none, or a walk at bodies that read none (`()`), calls
+    /// nothing.
     #[inline(always)]
     fn read_body<'f, H: ?Sized>(
         self,
@@ -1684,44 +1747,112 @@ impl<B> Admits for AdmitsReading<B> {
         rank: Option<u32>,
         entry: &'f [u8],
     ) where
-        B: ChainBodies<'f, H>,
+        B: ChainBodiesShown<'f, H>,
     {
-        if <B as ChainBodies<'f, H>>::READS && self.admit.reads_bodies() {
-            read_entry_body::<B, H>(self.admit, reader, hook, entry_of, rank, entry);
-        }
+        body_step::<B, H>(self.admit, reader, hook, entry_of, rank, entry);
     }
 }
 
-/// The body step of an entry of a chain that reads a body (docs/adr/0225, D7,
-/// amendments of 2026-12-20): where the entry of the chain at `site` whose
-/// identifier carrier is `carrier` was shown by `admit` with the rank `rank`
-/// and the reader judges by a set, its body is read by `B`, by the codec the
-/// set names for its identity where `B` numbers it, and else by the number
-/// `B`'s table holds for its rank at the place `admit` holds
-/// ([`ChainBodies::read_chosen`]), and a body
-/// refused is recorded in `reader` as the entry's refusal
-/// ([`ChainAdmit::read_known`]).
+/// The body step of every walker of the runtime (docs/adr/0225, D7, fifth
+/// amendment): where the entry of the chain at `entry_of.0` whose identifier
+/// carrier is `entry_of.1` was shown by `admit` with the rank `rank` and
+/// occupies `entry`, its body is read by `B`, the bodies of the chain's set,
+/// and a body refused is recorded in `reader` as the entry's refusal
+/// (docs/adr/0199, D4 and D5). A chain whose admission reads no body, or a set
+/// whose bodies read none, takes one test here and calls nothing; one that
+/// reads a body calls one function out of line: [`read_entry_body`] where the
+/// hook looks at a body of the set ([`ChainBodiesShown::SHOWN`]), and else
+/// [`judge_entry_body`], which no hook instantiates.
 ///
-/// One function out of line for each bodies type and hook, which the walks of
-/// every chain over the entry call, so no walk holds the choice of the codec,
-/// the search of the set's bodies or the `match` on the number in place: a
-/// consumer's image measured each walk at about twice its size where they
-/// were (docs/adr/0225, D7, amendment of 2026-12-20).
+/// The view's scan ([`walk_chain_with`], [`Admits::read_body`]) and the
+/// walker of a table's chain (`TableHook::read_body`) take this one step.
+#[inline(always)]
+pub fn body_step<'f, B, H>(
+    admit: &ChainAdmit,
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    entry_of: (&'static ChainSite, u64),
+    rank: Option<u32>,
+    entry: &'f [u8],
+) where
+    B: ChainBodiesShown<'f, H>,
+    H: ?Sized,
+{
+    if !<B as ChainBodies>::READS || !admit.reads_bodies() {
+        return;
+    }
+    if <B as ChainBodiesShown<'f, H>>::SHOWN {
+        read_entry_body::<B, H>(admit, reader, hook, entry_of, rank, entry);
+    } else {
+        judge_entry_body::<B>(admit, reader, entry_of, rank, entry);
+    }
+}
+
+/// The body step of an entry whose hook looks at no body of its set
+/// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`])
+/// judged by the bodies of the set alone ([`ChainBodies::judge`]), and a body
+/// refused recorded in `reader` as the entry's refusal.
+///
+/// One function for each set's bodies, generic over no walk and no hook:
+/// with every body hook of a consumer's empty, a body costs what its
+/// validation costs, the read by its codec's walk (docs/adr/0225, D7, fifth
+/// amendment). `#[inline(never)]` is load-bearing: held in place, it is a
+/// copy in each walk of every chain over each entry codec.
+#[inline(never)]
+pub fn judge_entry_body<B: ChainBodies>(
+    admit: &ChainAdmit,
+    reader: &mut SceReader<'_>,
+    entry_of: (&'static ChainSite, u64),
+    rank: Option<u32>,
+    entry: &[u8],
+) {
+    let Some(known) = admit.known_body(reader, entry_of, rank, entry, (B::CODECS, B::NUMBERS))
+    else {
+        return;
+    };
+    if let Err(why) = B::judge(known.number, known.body, known.refuse_unread) {
+        admit.refuse_body(reader, entry_of.0, known.id, why);
+    }
+}
+
+/// The body step of an entry whose hook looks at a body of its set
+/// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`])
+/// read by the bodies of the set and its view shown to `hook`
+/// ([`ChainBodiesShown::read`]), and a body refused recorded in `reader` as
+/// the entry's refusal.
+///
+/// One function out of line for each set's bodies and each hook that looks at
+/// a body, which the walks of every chain of the set call, so no walk holds
+/// the `match` on the number in place: a consumer's image measured each walk
+/// at about twice its size where they were (docs/adr/0225, D7, amendment of
+/// 2026-12-20).
 #[inline(never)]
 pub fn read_entry_body<'f, B, H>(
     admit: &ChainAdmit,
     reader: &mut SceReader<'f>,
     hook: &mut H,
-    (site, carrier): (&'static ChainSite, u64),
+    entry_of: (&'static ChainSite, u64),
     rank: Option<u32>,
     entry: &'f [u8],
 ) where
-    B: ChainBodies<'f, H>,
+    B: ChainBodiesShown<'f, H>,
     H: ?Sized,
 {
-    admit.read_known(reader, (site, carrier), rank, |reader, set, (place, id)| {
-        B::read_chosen(reader, hook, set, (site, id), place, entry)
-    });
+    let Some(known) = admit.known_body(reader, entry_of, rank, entry, (B::CODECS, B::NUMBERS))
+    else {
+        return;
+    };
+    let read = B::read(
+        reader,
+        hook,
+        (entry_of.0, known.id),
+        known.number,
+        known.body,
+        known.refuse_unread,
+    );
+    if let Err(why) = read {
+        admit.refuse_body(reader, entry_of.0, known.id, why);
+    }
 }
 
 /// Scan the chain whose rule is the type `C` from `reader`, each entry read by
@@ -1948,7 +2079,7 @@ impl<A: Admits> ChainSiteRule<A> {
         rank: Option<u32>,
         entry: &'f [u8],
     ) where
-        A::Bodies: ChainBodies<'f, H>,
+        A::Bodies: ChainBodiesShown<'f, H>,
         H: ?Sized,
     {
         self.admit
@@ -1993,7 +2124,7 @@ impl<A: Admits> ChainSiteRule<A> {
 ///
 /// What the rule decides is `RuleScan`'s, one copy for every instance, the
 /// judgement [`ChainAdmit::admit`]'s and the read of a body
-/// [`read_entry_body`]'s, behind one test of the admission's place: an
+/// [`body_step`]'s, behind one test of the admission's place: an
 /// instance is the loop of the entry's read, its carrier, the hook's show and
 /// the count, so its size is the walk's and the hook's and no copy of the
 /// rule's branches, the judgement or a body's read. The answer is the count alone; where the first entry ends
@@ -2010,7 +2141,7 @@ where
     W::Entry<'f>: EntryCarriers + Clone,
     H: ChainHook<'f, W::Entry<'f>>,
     A: Admits,
-    A::Bodies: ChainBodies<'f, H>,
+    A::Bodies: ChainBodiesShown<'f, H>,
 {
     let scan = rule.scan;
     debug_assert_eq!(
@@ -2422,7 +2553,9 @@ mod tests {
     }
 
     /// Looks at no body and refuses none.
-    impl<'f, B: ?Sized> BodyHook<'f, B> for Below {}
+    impl<'f, B: ?Sized> BodyHook<'f, B> for Below {
+        const SHOWS: bool = false;
+    }
 
     /// A scan says where the first entry it counted ends, from where it began
     /// and not from the frame's start, so a list of one entry or more is made
@@ -2710,7 +2843,7 @@ mod tests {
     ) -> (u32, Result<(), CodecError>, usize)
     where
         A: Admits,
-        A::Bodies: for<'f> ChainBodies<'f, H>,
+        A::Bodies: for<'f> ChainBodiesShown<'f, H>,
         H: for<'f> ChainHook<'f, Entry>,
     {
         let mut r = SceReader::new(bytes);
@@ -2735,7 +2868,7 @@ mod tests {
     ) -> u32
     where
         A: Admits,
-        A::Bodies: for<'f> ChainBodies<'f, H>,
+        A::Bodies: for<'f> ChainBodiesShown<'f, H>,
         H: for<'f> ChainHook<'f, Entry>,
     {
         let rule = ChainSiteRule::new(&SITE, rule, admit, &[], &[]);
@@ -3046,15 +3179,15 @@ mod tests {
     }
 
     /// docs/adr/0225, D7, amendment of 2026-12-20, its numbers moved out of
-    /// the admission: an admission that reads a body differs from the one that
-    /// reads none by the place its numbers start at, a number and no pointer,
-    /// which an image holds with no relocation; and that number lies in the
-    /// padding beside the admission's four bytes, so the constant is the size
-    /// it is without it.
+    /// the admission, and its fifth amendment: an admission that reads a body
+    /// differs from the one that reads none by the place its numbers start at
+    /// and where an entry's body starts, numbers and no pointer, which an image
+    /// holds with no relocation; and they lie in the padding beside the
+    /// admission's four bytes, so the constant is the size it is without them.
     ///
     /// Turns red where `ChainAdmit` holds its numbers as a slice again, or a
     /// place that grows it, or where `ChainAdmit::reading` changes another
-    /// part of the admission than the place.
+    /// part of the admission than the place and the body's start.
     #[test]
     fn an_admission_that_reads_a_body_holds_a_number_and_no_pointer() {
         /// The parts of [`ChainAdmit`] but the place of its numbers.
@@ -3068,13 +3201,14 @@ mod tests {
             reserved_shift: u8,
             reserved_width: u8,
         }
-        static READS: ChainAdmit = RULED.reading(2);
+        static READS: ChainAdmit = RULED.reading(2, 3);
         assert!(READS.reads_bodies());
         assert!(!RULED.reads_bodies());
-        assert_eq!(READS.bodies_at, 2);
+        assert_eq!((READS.bodies_at, READS.body_at), (2, 3));
         assert_eq!(
             ChainAdmit {
                 bodies_at: NO_BODIES,
+                body_at: 0,
                 ..READS
             },
             RULED
@@ -3708,7 +3842,7 @@ mod tests {
             where
                 W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = Entry>,
                 A: Admits,
-                A::Bodies: ChainBodies<'f, Self>,
+                A::Bodies: ChainBodiesShown<'f, Self>,
             {
                 self.0 += 1;
                 assert_eq!(*rule.site(), SITE);
@@ -4019,33 +4153,38 @@ mod tests {
     /// reads it by that one instead.
     enum Bodies {}
 
-    impl ChainBodyNumbers for Bodies {
+    impl ChainBodies for Bodies {
+        const CODECS: &'static [&'static str] = &["target", "empty"];
         const NUMBERS: &'static [u8] = &[0, 1, 1, 0, NO_PLACE, 1];
+
+        fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+            match number {
+                0 => judge_known_body::<TargetWalk>(body, refuse_unread),
+                1 => judge_known_body::<EmptyWalk>(body, refuse_unread),
+                _ => Ok(()),
+            }
+        }
     }
 
-    impl<'f, H> ChainBodies<'f, H> for Bodies
+    impl<'f, H> ChainBodiesShown<'f, H> for Bodies
     where
         H: ?Sized + BodyHook<'f, u8> + BodyHook<'f, ()>,
     {
-        fn numbered(codec: &str) -> Option<u8> {
-            match codec {
-                "target" => Some(0),
-                "empty" => Some(1),
-                _ => None,
-            }
-        }
+        const SHOWN: bool = <H as BodyHook<'f, u8>>::SHOWS || <H as BodyHook<'f, ()>>::SHOWS;
 
         fn read(
             reader: &mut SceReader<'f>,
             hook: &mut H,
-            set: &AdmissionSet,
             entry_of: (&'static ChainSite, u64),
-            body: u8,
-            entry: &'f [u8],
+            number: u8,
+            body: &'f [u8],
+            refuse_unread: bool,
         ) -> Result<(), Refusal> {
-            match body {
-                0 => read_known_body::<TargetWalk, H>(reader, hook, set, entry_of, (entry, 1)),
-                1 => read_known_body::<EmptyWalk, H>(reader, hook, set, entry_of, (entry, 1)),
+            match number {
+                0 => read_known_body::<TargetWalk>(body, refuse_unread)
+                    .map(|view| show_body(reader, hook, entry_of, &view, body)),
+                1 => read_known_body::<EmptyWalk>(body, refuse_unread)
+                    .map(|view| show_body(reader, hook, entry_of, &view, body)),
                 _ => Ok(()),
             }
         }
@@ -4065,7 +4204,7 @@ mod tests {
 
     /// [`RULED`], the body of each rank read by [`Bodies`] at the numbers its
     /// table holds from 0.
-    static RULED_READING: ChainAdmit = RULED.reading(0);
+    static RULED_READING: ChainAdmit = RULED.reading(0, 1);
 
     /// The strict set: every rule refuses.
     static STRICT: AdmissionSet = AdmissionSet {
@@ -4409,25 +4548,32 @@ mod tests {
         /// codec numbered 0.
         enum OneBody {}
 
-        impl ChainBodyNumbers for OneBody {
+        impl ChainBodies for OneBody {
+            const CODECS: &'static [&'static str] = &["target"];
             const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+
+            fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+                match number {
+                    0 => judge_known_body::<TargetWalk>(body, refuse_unread),
+                    _ => Ok(()),
+                }
+            }
         }
 
-        impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for OneBody {
-            fn numbered(codec: &str) -> Option<u8> {
-                (codec == "target").then_some(0)
-            }
+        impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for OneBody {
+            const SHOWN: bool = H::SHOWS;
 
             fn read(
                 reader: &mut SceReader<'f>,
                 hook: &mut H,
-                set: &AdmissionSet,
                 entry_of: (&'static ChainSite, u64),
-                body: u8,
-                entry: &'f [u8],
+                number: u8,
+                body: &'f [u8],
+                refuse_unread: bool,
             ) -> Result<(), Refusal> {
-                match body {
-                    0 => read_known_body::<TargetWalk, H>(reader, hook, set, entry_of, (entry, 1)),
+                match number {
+                    0 => read_known_body::<TargetWalk>(body, refuse_unread)
+                        .map(|view| show_body(reader, hook, entry_of, &view, body)),
                     _ => Ok(()),
                 }
             }
@@ -4438,7 +4584,7 @@ mod tests {
             Span::range(2, 3),
             Span::range(4, 1),
         )
-        .reading(0);
+        .reading(0, 1);
         let walked = |bytes: &'static [u8]| {
             let mut r = SceReader::new(bytes).admitting(&STRICT);
             let count = scan_through(
@@ -4484,25 +4630,32 @@ mod tests {
     /// none.
     enum CountedBodies {}
 
-    impl ChainBodyNumbers for CountedBodies {
+    impl ChainBodies for CountedBodies {
+        const CODECS: &'static [&'static str] = &[];
         const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+
+        fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+            match number {
+                0 => judge_known_body::<CountedWalk>(body, refuse_unread),
+                _ => Ok(()),
+            }
+        }
     }
 
-    impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for CountedBodies {
-        fn numbered(_codec: &str) -> Option<u8> {
-            None
-        }
+    impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for CountedBodies {
+        const SHOWN: bool = H::SHOWS;
 
         fn read(
             reader: &mut SceReader<'f>,
             hook: &mut H,
-            set: &AdmissionSet,
             entry_of: (&'static ChainSite, u64),
-            body: u8,
-            entry: &'f [u8],
+            number: u8,
+            body: &'f [u8],
+            refuse_unread: bool,
         ) -> Result<(), Refusal> {
-            match body {
-                0 => read_known_body::<CountedWalk, H>(reader, hook, set, entry_of, (entry, 1)),
+            match number {
+                0 => read_known_body::<CountedWalk>(body, refuse_unread)
+                    .map(|view| show_body(reader, hook, entry_of, &view, body)),
                 _ => Ok(()),
             }
         }
@@ -4511,7 +4664,7 @@ mod tests {
     /// [`RULED`], the body of each rank read by [`CountedBodies`] at the
     /// numbers its table holds from 0: identity 1's by [`CountedWalk`],
     /// identity 2's by none.
-    static RULED_COUNTED: ChainAdmit = RULED.reading(0);
+    static RULED_COUNTED: ChainAdmit = RULED.reading(0, 1);
 
     /// What a hook is shown, in the order it is shown it: each body, its
     /// identity, its view and the bytes it occupies, and each entry's head.
@@ -4542,6 +4695,8 @@ mod tests {
     }
 
     impl<'f> BodyHook<'f, u8> for Bodied {
+        const SHOWS: bool = true;
+
         fn body(
             &mut self,
             site: ChainSite,
@@ -4632,6 +4787,107 @@ mod tests {
         let mut r = SceReader::new(&[0x05, 0x03]).observing();
         assert_eq!(walk(&mut r, &mut hook), (1, Ok(()), 0));
         assert_eq!(hook.shown.as_slice(), &[Shown::Entry(0x05)][..]);
+    }
+
+    /// docs/adr/0225, D7, fifth amendment: a hook none of whose body hooks
+    /// shows anything has each body judged by the bodies of the chain's set
+    /// alone ([`judge_entry_body`]), read once by its codec's walk and refused
+    /// as the read that shows a body refuses it, the view dropped; a hook that
+    /// shows a body has it read for it ([`read_entry_body`]). Whether a walk
+    /// takes the one or the other is a constant of the bodies and the hook.
+    ///
+    /// Turns red where `body_step` judges a body for a hook that shows one, or
+    /// reads one for a hook that shows none; where `ChainBodiesShown::SHOWN`
+    /// holds for a hook all of whose body hooks are empty; or where the
+    /// judgement reads a body twice, reads none, or drops its refusal.
+    #[test]
+    fn a_hook_that_shows_no_body_has_each_body_judged_once_without_it() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+        /// The reads of a body by [`JudgedWalk`], which this test alone reads
+        /// by.
+        static JUDGED: AtomicU32 = AtomicU32::new(0);
+        /// [`TargetWalk`], each read counted in [`JUDGED`].
+        struct JudgedWalk;
+        impl ListWalk<0> for JudgedWalk {
+            type Entry<'b> = u8;
+
+            fn read<'b>(r: &mut SceReader<'b>, args: &[u8; 0]) -> u8 {
+                JUDGED.fetch_add(1, Ordering::Relaxed);
+                <TargetWalk as ListWalk<0>>::read(r, args)
+            }
+
+            fn advance(_entry: &u8, _args: &mut [u8; 0]) {}
+        }
+        /// The bodies of a chain whose identity 1, of rank 0, is a target read
+        /// by [`JudgedWalk`], and whose identity 2 is read by none.
+        enum JudgedBodies {}
+        impl ChainBodies for JudgedBodies {
+            const CODECS: &'static [&'static str] = &[];
+            const NUMBERS: &'static [u8] = &[0, NO_PLACE];
+
+            fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+                match number {
+                    0 => judge_known_body::<JudgedWalk>(body, refuse_unread),
+                    _ => Ok(()),
+                }
+            }
+        }
+        impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodiesShown<'f, H> for JudgedBodies {
+            const SHOWN: bool = H::SHOWS;
+
+            fn read(
+                _reader: &mut SceReader<'f>,
+                _hook: &mut H,
+                _entry_of: (&'static ChainSite, u64),
+                _number: u8,
+                _body: &'f [u8],
+                _refuse_unread: bool,
+            ) -> Result<(), Refusal> {
+                panic!("a hook that shows no body has no body read for it")
+            }
+        }
+        assert!(!<JudgedBodies as ChainBodiesShown<'static, Below>>::SHOWN);
+        assert!(<JudgedBodies as ChainBodiesShown<'static, Bodied>>::SHOWN);
+        assert!(!<() as ChainBodiesShown<'static, Bodied>>::SHOWN);
+        let walk = |bytes: &'static [u8]| {
+            JUDGED.store(0, Ordering::Relaxed);
+            let mut hook = below_all();
+            let mut r = SceReader::new(bytes);
+            let count = scan_through(
+                &mut r,
+                &FRAME_ANY,
+                AdmitsReading::<JudgedBodies>::new(&RULED_COUNTED),
+                &mut hook,
+            );
+            (
+                count,
+                r.refused().map(|(_, refused)| refused.why),
+                JUDGED.load(Ordering::Relaxed),
+                hook.seen,
+            )
+        };
+        // Identity 1 with the targets 2 and 1, then identity 2: two bodies
+        // judged, each once, and every entry shown.
+        assert_eq!(
+            walk(&[0x05, 0x02, 0x05, 0x01, 0x08]),
+            (
+                3,
+                None,
+                2,
+                heapless::Vec::from_slice(&[0x05, 0x05, 0x08]).unwrap()
+            )
+        );
+        // A body its codec refuses is judged once and refuses its entry, which
+        // is not shown.
+        assert_eq!(
+            walk(&[0x05, 0x03]),
+            (
+                0,
+                Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
+                1,
+                heapless::Vec::new()
+            )
+        );
     }
 
     /// docs/adr/0199, amendment of 2026-12-10: an entry that bears another
@@ -4764,7 +5020,7 @@ mod tests {
     /// number for its rank; and an admission that holds no place reads no
     /// body, whatever the set names, since the walker takes no body step of it.
     ///
-    /// Turns red where `ChainBodies::read_chosen` reads a rank by another
+    /// Turns red where `ChainAdmit::known_body` reads a rank by another
     /// number than the chain's, reads one the chain numbers none for, or reads
     /// by the chain's number where the set names a codec; where
     /// `ChainAdmit::body_place` reads a rank's number from another place than
@@ -4774,12 +5030,12 @@ mod tests {
     fn the_chains_over_one_entry_read_their_bodies_by_one_type_at_their_own_numbers() {
         /// [`RULED`], identity 1 read as a target and 2 by the codec of no
         /// field.
-        static BY_TARGET: ChainAdmit = RULED.reading(0);
+        static BY_TARGET: ChainAdmit = RULED.reading(0, 1);
         /// [`RULED`], identity 1 read by the codec of no field and 2 as a
         /// target.
-        static SWAPPED: ChainAdmit = RULED.reading(2);
+        static SWAPPED: ChainAdmit = RULED.reading(2, 1);
         /// [`RULED`], identity 1 read by no codec.
-        static BY_NONE: ChainAdmit = RULED.reading(4);
+        static BY_NONE: ChainAdmit = RULED.reading(4, 1);
         /// The entry refused of the chain at [`SITE`] that admits by `admit`
         /// and reads the body of each rank at the number it holds for it,
         /// `bytes` read under `set`.
@@ -4834,8 +5090,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "an admission's numbers lie in the table of the bodies it reads by")]
     fn an_admission_whose_numbers_run_past_its_bodies_table_is_refused() {
-        static LAST: ChainAdmit = RULED.reading(4);
-        static PAST: ChainAdmit = RULED.reading(5);
+        static LAST: ChainAdmit = RULED.reading(4, 1);
+        static PAST: ChainAdmit = RULED.reading(5, 1);
         let _ = AdmitsReading::<Bodies>::new(&LAST);
         let _ = AdmitsReading::<Bodies>::new(&PAST);
     }

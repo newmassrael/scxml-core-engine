@@ -101,9 +101,10 @@ pub(crate) struct SetShares<'t> {
     /// which the table of a view judges it by.
     pub(crate) admission: &'t dyn Fn(&str) -> Option<String>,
     /// Where the numbers of the codecs the chain reads the body of each rank
-    /// by start in the table of its bodies, as the admission of a table of a
-    /// view that states its own prints it (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); none where it reads no body.
+    /// by start in the table of its bodies, and where an entry's body starts,
+    /// as the admission of a table of a view that states its own prints them
+    /// (docs/adr/0225, D7, amendments of 2026-12-20 and fifth amendment); none
+    /// where it reads no body.
     pub(crate) admission_reading: &'t dyn Fn(&str) -> Option<String>,
 }
 

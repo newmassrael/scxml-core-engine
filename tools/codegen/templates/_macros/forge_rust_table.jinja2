@@ -23,9 +23,10 @@
     out in a build without the feature (docs/adr/0199, D3; docs/adr/0229, D8,
     amendment of 2026-12-17). Where its chain reads the body of a known
     identity by a codec, it holds where its numbers start in the table of the
-    bodies of its entry codec, the number of the codec each body is read by
-    for each rank (`admit.bodies_at`, docs/adr/0225, D7, amendments of
-    2026-12-20): a number, so the admission points at nothing. The `static` a
+    bodies of its set, the number of the codec each body is read by for each
+    rank, and where an entry's body starts (`admit.bodies_at`, the two
+    numbers, docs/adr/0225, D7, amendments of 2026-12-20 and fifth
+    amendment): numbers, so the admission points at nothing. The `static` a
     printed view scans by and the constant a table names are this one
     expression. #}
 {%- macro chain_admit_new(admit) -%}

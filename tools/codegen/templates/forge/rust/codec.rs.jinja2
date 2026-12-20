@@ -121,16 +121,6 @@ const _: () = assert!(
    none, so an admission no chain of the build names is no error. #}
 {{ layout_table.shared_admission(a) }}
 {% endfor %}
-{% if entry_bodies is defined and entry_bodies %}
-
-{# docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of the known
-   identities of every chain of the set over this codec are read, each by the
-   codec of the number its chain's admission holds for its rank, one type for
-   every such chain that states an admission, those that read no body among
-   them, so the runtime's walker is one instance over this codec whichever
-   chain it walks. #}
-{{ entry_bodies }}
-{% endif %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -1055,9 +1045,10 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_rule_item is defined %}
 {{ field.view_chain_rule_item }}
 {% endif %}
-{# docs/adr/0225, D7, amendment of 2026-12-20: where the chain's set is its
-   document alone, the type that reads its bodies, by the numbers its
-   admission holds. #}
+{# docs/adr/0225, D7, amendment of 2026-12-20 and fifth amendment: where the
+   codec's set is its document alone, the type that reads the bodies of every
+   chain of the codec, by the numbers each chain's admission holds, printed
+   with the first chain that reads one. #}
 {% if field.view_chain_bodies is defined %}
 {{ field.view_chain_bodies }}
 {% endif %}

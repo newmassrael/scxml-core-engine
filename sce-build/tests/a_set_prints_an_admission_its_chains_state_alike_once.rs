@@ -20,15 +20,16 @@
 //! The set is then compiled with `rustc` and read, so the admission printed in
 //! one module judges the chains of the others.
 //!
-//! A chain that reads a body by a codec reads it by the bodies of the entry
-//! codec, one type the entry codec's module prints for every chain of the set
-//! over it that states an admission, which its site's rule names; its
-//! admission holds the number of the codec each rank's body is read by
-//! (docs/adr/0225, D7, amendment of 2026-12-20), so chains that read alike
-//! state one admission, printed once in the entry codec's module whatever
-//! alias each document imports the body's codec under, and every chain over
-//! the entry that states an admission, those that read no body among them, is
-//! walked by one instance of the runtime's walker.
+//! A chain that reads a body by a codec reads it by the bodies of the set,
+//! one type its module of shared bodies prints for every chain of the set over
+//! an entry one of whose chains reads a body, which its site's rule names; its
+//! admission holds where the numbers of the codecs each rank's body is read by
+//! start, and where an entry's body starts (docs/adr/0225, D7, amendment of
+//! 2026-12-20 and fifth amendment), so chains that read alike state one
+//! admission, printed once in the entry codec's module whatever alias each
+//! document imports the body's codec under, and every chain over the entry,
+//! those that read no body among them, is walked by one instance of the
+//! runtime's walker.
 
 mod common;
 
@@ -460,31 +461,41 @@ fn reading_documents() -> Vec<(String, String)> {
 /// The walk of [`BODY`], at which each chain's bodies read the body of 0x1.
 const BODY_WALK: &str = "super::codec_zenoh_ext_zint::CodecZenohExtZintWalk";
 
-/// The read of a body by [`BODY`], the one arm of the bodies of the chains
-/// that read it, the codec of the number 0 (docs/adr/0225, D7, amendment of
-/// 2026-12-20).
+/// The judgement of a body by [`BODY`] alone, the arm of the codec of the
+/// number 0 in the bodies of the chains that read it, which reads it at the
+/// walk of the codec and at nothing of a hook (docs/adr/0225, D7, amendment of
+/// 2026-12-20 and fifth amendment).
 fn body_arm() -> String {
     format!(
-        "0 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}, H>(reader, hook, set, \
-         entry_of, (entry, 1)),"
+        "0 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, refuse_unread),"
     )
 }
 
-/// The bodies of the chains of a set over [`ENTRY`], as a chain's module
-/// names them (docs/adr/0225, D7, amendment of 2026-12-20).
-const ENTRY_BODIES: &str = "super::codec_chain_admit_entry::CodecChainAdmitEntryBodies";
+/// The read of a body by [`BODY`] for a hook that looks at it, the codec of
+/// the number 0: the same read, its view shown to the hook.
+fn shown_arm() -> String {
+    format!(
+        "0 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}>(body, refuse_unread) \
+         .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),"
+    )
+}
+
+/// The bodies of the chains of a set, as a chain's module names them
+/// (docs/adr/0225, D7, fifth amendment).
+const SET_BODIES: &str = "super::shared_bodies::SetBodies";
 
 /// The end of an admission whose chain reads the body of each rank by the
 /// codec of the number the table of its bodies holds for it from the place
-/// `at` (`ChainAdmit::reading`, docs/adr/0225, D7, amendments of
-/// 2026-12-20), as its `static` prints it.
+/// `at`, each entry's body starting at its byte 1 (`ChainAdmit::reading`,
+/// docs/adr/0225, D7, amendments of 2026-12-20 and fifth amendment), as its
+/// `static` prints it.
 fn reading_at(at: u16) -> String {
-    format!(").reading({at});")
+    format!(").reading({at}, 1);")
 }
 
 /// The table of the numbers `numbers` of the bodies of chains
-/// (`ChainBodyNumbers::NUMBERS`, docs/adr/0225, D7, amendments of
-/// 2026-12-20), as the type that reads them prints it.
+/// (`ChainBodies::NUMBERS`, docs/adr/0225, D7, amendments of 2026-12-20),
+/// as the type that reads them prints it.
 fn table_of(numbers: &str) -> String {
     format!("const NUMBERS: &'static [u8] = &[{numbers}];")
 }
@@ -495,24 +506,25 @@ const NO_BODY: &str = "::sce_forge_runtime::codec::NO_PLACE";
 /// A set whose two chains state one admission and read a body by a codec
 /// prints the admission once, in the entry codec's module, though each
 /// document imports the codec under another alias; each chain judges and
-/// keeps by it there, reads its body by the bodies the entry codec's module
-/// prints for the set, which the rule of its site names, at the numbers their
-/// table holds from the place the admission holds, and prints no admission,
-/// rules, numbers or bodies of its own (docs/adr/0225, D1 and D7, amendments
-/// of 2026-12-20). Generated alone, each chain prints its own admission,
-/// holding the place 0, and bodies, whose table is its numbers.
-/// Shared or not, the body is read by the runtime's one read of a known body
-/// at the walk of its codec, which no function of a module wraps
+/// keeps by it there, reads its body by the bodies the set's module of shared
+/// bodies prints, which the rule of its site names, at the numbers their table
+/// holds from the place the admission holds, and prints no admission, rules,
+/// numbers or bodies of its own (docs/adr/0225, D1 and D7, amendments of
+/// 2026-12-20 and fifth amendment). Generated alone, each chain prints its own
+/// admission, holding the place 0, and its codec's bodies, whose table is its
+/// numbers. Shared or not, the body is judged by the runtime's one judgement
+/// of a known body at the walk of its codec, and read for a hook that looks at
+/// it by the runtime's one read there, which no function of a module wraps
 /// (docs/adr/0199, D4).
 ///
 /// Turns red where `SharedAdmission::of` of `shared_admissions.rs` holds the
 /// alias a document imports a body's codec under, where `SharedAdmission::path` names the
 /// admission outside the entry codec's module, where `SharedAdmission::context`
-/// or the macro `chain_admit_new` leaves the place out of the admission,
-/// where `numbered_bodies_item` prints no table of the numbers,
-/// where `chain_bodies` prints bodies of the chain's own in a set, or where
+/// or the macro `chain_admit_new` leaves the place or the body's start out of
+/// the admission, where `numbered_bodies_item` prints no table of the numbers,
+/// where `chain_bodies` prints bodies of the codec's own in a set, or where
 /// `numbered_bodies_item` reads the body by anything but the runtime's
-/// `read_known_body` at the body codec's walk.
+/// `judge_known_body` and `read_known_body` at the body codec's walk.
 #[test]
 fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
     let dir = tempfile::tempdir().expect("a scratch folder");
@@ -536,20 +548,26 @@ fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
     );
     let shared = format!("super::{ENTRY}::{}", names[0]);
     let entry = shared_set::flat(set.code(ENTRY));
-    assert_eq!(
-        entry.matches(&body_arm()).count(),
-        1,
-        "the entry codec's module reads the body once for the set:\n{entry}"
-    );
+    for arm in [body_arm(), shown_arm()] {
+        assert_eq!(
+            module.matches(&arm).count(),
+            1,
+            "the module of shared bodies does not read the body once for the set (`{arm}`):\n{module}"
+        );
+    }
     assert_eq!(
         entry.matches(&reading_at(0)).count(),
         1,
         "the shared admission does not hold the place of its numbers:\n{entry}"
     );
     assert_eq!(
-        entry.matches(&table_of(&format!("0, {NO_BODY}"))).count(),
+        module.matches(&table_of(&format!("0, {NO_BODY}"))).count(),
         1,
-        "the entry codec's bodies do not hold the number of the codec of 0x1:\n{entry}"
+        "the set's bodies do not hold the number of the codec of 0x1:\n{module}"
+    );
+    assert!(
+        !entry.contains("Bodies {}") && !entry.contains("const NUMBERS"),
+        "the entry codec's module prints bodies beside its set's:\n{entry}"
     );
     for (name, _) in READING {
         let code = shared_set::flat(set.code(name));
@@ -570,7 +588,7 @@ fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
                 && !code.contains("Bodies {}")
                 && !code.contains(&body_arm())
                 && !code.contains(".reading(")
-                && !code.contains("ChainBodyNumbers")
+                && !code.contains("const NUMBERS")
                 && !code.contains("_BODIES: &[u8]"),
             "{name} prints an admission, rules, bodies, numbers or a read of its own:\n{code}"
         );
@@ -585,7 +603,7 @@ fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
         let code = shared_set::flat(set.code(name));
         let own = name.to_ascii_uppercase();
         let bodies = format!(
-            "{}ExtensionsBodies",
+            "{}Bodies",
             sce_build::filters::to_pascal_case(name.to_string())
         );
         assert!(
@@ -594,6 +612,7 @@ fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
                 && code.contains(&table_of(&format!("0, {NO_BODY}")))
                 && code.contains(&format!("pub enum {bodies} {{}}"))
                 && code.contains(&body_arm())
+                && code.contains(&shown_arm())
                 && !code.contains("_extensions_body_0x1")
                 && !code.contains("CHAIN_ADMIT_"),
             "{name}, generated alone, does not print its own admission and bodies:\n{code}"
@@ -641,18 +660,19 @@ fn each_chain_that_shares_an_admission_reading_a_body_compiles_beside_it_alone()
 /// once, in the entry codec's module; a chain that states the same identities
 /// and reads the body of 0x1 by another codec reads by another number, so its
 /// admission is another, its own (docs/adr/0225, D1 and D7, amendments of
-/// 2026-12-20). The numbers are one table of the entry codec's bodies, each
-/// distinct run once, end to end in their order, printed once, in the entry
-/// codec's module: the unit's run first, then the ZInt's, which the two chains
-/// that read by it share; each admission holds where its run starts, a number,
-/// so no admission and no other module holds numbers, and the set compiles.
+/// 2026-12-20 and fifth amendment). The numbers are one table of the set's
+/// bodies, each distinct run once, end to end in their order, printed once, in
+/// the set's module of shared bodies: the unit's run first, then the ZInt's,
+/// which the two chains that read by it share; each admission holds where its
+/// run starts, a number, so no admission and no other module holds numbers,
+/// and the set compiles.
 ///
 /// Turns red where `SharedAdmission::canonical` of `shared_admissions.rs`
 /// leaves the numbers out of the digest, so the chain that reads by the other
 /// codec names the shared admission; where `SetChainBodies::count` leaves a
 /// chain's run out of the table or holds one twice; where an admission holds
 /// another place than its run's (`NumberedBodies::place_of`); or where a
-/// module other than the entry codec's prints numbers.
+/// module other than the set's module of shared bodies prints numbers.
 #[test]
 fn an_admission_and_the_numbers_it_holds_are_printed_once() {
     const UNIT: &str = "codec_zenoh_ext_unit";
@@ -704,10 +724,11 @@ fn an_admission_and_the_numbers_it_holds_are_printed_once() {
          in the entry codec's module"
     );
     assert_eq!(entry.matches(&by_zint).count(), 1, "{entry}");
+    let module = shared_set::flat(&set.shared);
     assert_eq!(
-        entry.matches(&table).count(),
+        module.matches(&table).count(),
         1,
-        "the entry codec's bodies do not hold each run once:\n{entry}"
+        "the set's bodies do not hold each run once:\n{module}"
     );
     let shared = format!("super::{ENTRY}::{}", names[0]);
     for (name, _) in READING {
@@ -735,8 +756,9 @@ fn an_admission_and_the_numbers_it_holds_are_printed_once() {
         assert!(
             !code.contains("_BODIES: &[u8]")
                 && !code.contains(".reading(&[")
-                && (name == ENTRY || !code.contains("const NUMBERS")),
-            "{name} prints numbers elsewhere than the entry codec's table:\n{code}"
+                && (name == sce_build::forge::shared_bodies::MODULE
+                    || !code.contains("const NUMBERS")),
+            "{name} prints numbers elsewhere than the set's table:\n{code}"
         );
     }
     if !shared_set::rustc_present() {
@@ -781,12 +803,13 @@ fn gated_body_documents() -> Vec<(String, String)> {
     set
 }
 
-/// The bodies of the chains of a set over [`ENTRY`] name the module of each
-/// codec they read a body by, which the entry codec's document does not
-/// import, only in the builds that read it: the arm of [`BODY`], read for an
-/// identity known only with [`BODY_FEATURE`], and the trait that asks a hook
-/// for its view, are under that feature's cfg, the unit's under none
-/// (docs/adr/0225, D7, amendment of 2026-12-20). So the set compiles with the
+/// The bodies of the chains of a set name the module of each codec they read
+/// a body by only in the builds that read it: the arms of [`BODY`], read for
+/// an identity known only with [`BODY_FEATURE`], and the trait that asks a
+/// hook for its view and says whether the hook looks at it, are under that
+/// feature's cfg, the unit's under none, and a build without the feature
+/// says the hook looks at no view of [`BODY`] (docs/adr/0225, D7, amendment
+/// of 2026-12-20 and fifth amendment). So the set compiles with the
 /// feature off and the module of [`BODY`] left out, as a consumer that
 /// gates that module under the feature compiles it, and with the feature on
 /// and the module in; and each build reads a frame of both identities, the
@@ -803,26 +826,37 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
     let dir = tempfile::tempdir().expect("a scratch folder");
     let set = shared_set::generated(dir.path(), &gated_body_documents(), true);
     let cfg = format!("#[cfg(feature = \"{BODY_FEATURE}\")]");
-    let entry = set.code(ENTRY);
+    let entry = set.shared.as_str();
     let flat_entry = shared_set::flat(entry);
     for said in [
         format!(
-            "{cfg} 1 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}, H>(reader, \
-             hook, set, entry_of, (entry, 1)),"
+            "{cfg} 1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, \
+             refuse_unread),"
         ),
-        "_ => None, } } #[allow(unused_variables)]".to_string(),
+        format!(
+            "{cfg} 1 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}>(body, \
+             refuse_unread) .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, \
+             entry_of, &view, body)),"
+        ),
+        "#[cfg(not(feature = \"bodies-gated\"))] #[allow(dead_code)] pub trait SetBodiesHook1<'f> { \
+         #[doc = \"Whether the hook looks at the view: no build without the feature reads it.\"] \
+         const SHOWS_VIEW: bool = false; }"
+            .to_string(),
+        "|| <H as SetBodiesHook1<'f>>::SHOWS_VIEW;".to_string(),
+        "_ => Ok(()), } } } impl<'f, H: ?Sized + SetBodiesHook<'f>>".to_string(),
+        "#[allow(unused_variables)] #[inline(always)] fn read(".to_string(),
     ] {
         assert!(
             flat_entry.contains(&said),
-            "the entry codec's module does not print `{said}`:\n{entry}"
+            "the module of shared bodies does not print `{said}`:\n{entry}"
         );
     }
     let unit_arm =
-        "0 => ::sce_forge_runtime::codec::read_known_body::<super::codec_zenoh_ext_unit::\
-                    CodecZenohExtUnitWalk, H>(reader, hook, set, entry_of, (entry, 1)),";
-    let at = flat_entry
-        .find(unit_arm)
-        .unwrap_or_else(|| panic!("the entry codec's module reads no body by the unit:\n{entry}"));
+        "0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_zenoh_ext_unit::\
+         CodecZenohExtUnitWalk>(body, refuse_unread),";
+    let at = flat_entry.find(unit_arm).unwrap_or_else(|| {
+        panic!("the module of shared bodies reads no body by the unit:\n{entry}")
+    });
     assert!(
         !flat_entry[..at].trim_end().ends_with(")]"),
         "the unit, read in every build, is read under a cfg:\n{entry}"
@@ -843,14 +877,14 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
             .unwrap_or_default();
         assert_eq!(
             attribute, cfg,
-            "a line of the entry codec's module names the module of {BODY} in a build that \
-             does not compile it:\n{line}"
+            "a line of the module of shared bodies names the module of {BODY} in a build \
+             that does not compile it:\n{line}"
         );
         gated += 1;
     }
-    // The arm, and the trait that asks for the view and its impl.
+    // The two arms, and the trait that asks for the view and its impl.
     assert!(
-        gated >= 3,
+        gated >= 4,
         "only {gated} line(s) name the module of {BODY}:\n{entry}"
     );
     if !shared_set::rustc_present() {
@@ -902,6 +936,8 @@ type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
 struct Bodies(Vec<u64>);
 
 impl<'f, B: ?Sized> BodyHook<'f, B> for Bodies {
+    const SHOWS: bool = true;
+
     fn body(&mut self, _site: ChainSite, id: u64, _body: &B, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
         self.0.push(id);
         Ok(())
@@ -976,24 +1012,24 @@ fn documents_by_two_codecs() -> Vec<(String, String)> {
     set
 }
 
-/// The chains of a set over one entry codec that state an admission, those
-/// that read bodies by other codecs and of other identities and one that reads
-/// none, are walked by one instance of the runtime's walker (docs/adr/0225,
-/// D7, amendment of 2026-12-20): the entry codec's module prints one type of
-/// the bodies of them all, numbering each codec once by its document's name,
-/// and each chain's site rule admits by that type, the number of the codec
-/// each rank's body is read by held in the type's table and where it starts
-/// in the chain's admission, and no place in the admission of the chain that
-/// reads none; no chain prints bodies or numbers of its own beside its
-/// admission. Compiled, the walk each chain's read hands
-/// its hook is instantiated at one walk and one admission type for all three,
-/// and each reads its frame.
+/// The chains of a set over one entry codec, those that read bodies by other
+/// codecs and of other identities and one that reads none, are walked by one
+/// instance of the runtime's walker (docs/adr/0225, D7, amendment of
+/// 2026-12-20 and fifth amendment): the set's module of shared bodies prints
+/// one type of the bodies of them all, numbering each codec once by its
+/// document's name, and each chain's site rule admits by that type, the
+/// number of the codec each rank's body is read by held in the type's table
+/// and where it starts in the chain's admission, and no place in the
+/// admission of the chain that reads none; no module prints bodies or numbers
+/// of its own beside it. Compiled, the walk each chain's read hands its hook
+/// is instantiated at one walk and one admission type for all three, and each
+/// reads its frame.
 ///
 /// Turns red where `chain_bodies` of `rust_view.rs` names a type of the
-/// chain's own module for a chain whose set prints the entry codec's bodies,
-/// or `()` for a chain that reads none, where `SetChainBodies::count` of
-/// `shared_chain_bodies.rs` leaves a chain's codec out of the bodies of its
-/// entry codec or counts them under another, where `NumberedBodies` numbers a
+/// codec's own module for a chain whose set prints its bodies, or `()` for a
+/// chain over an entry another chain reads a body of, where
+/// `SetChainBodies::count` of `shared_chain_bodies.rs` leaves a chain's codec
+/// out of the bodies of the set, where `NumberedBodies` numbers a
 /// codec by another order, where `NumberedBodies::table` lays a run of
 /// numbers that numbers a rank by another codec, or where
 /// `ChainBodiesPlan::admission_reading` holds another place than the run's.
@@ -1001,29 +1037,30 @@ fn documents_by_two_codecs() -> Vec<(String, String)> {
 fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
     let dir = tempfile::tempdir().expect("a scratch folder");
     let set = shared_set::generated(dir.path(), &documents_by_two_codecs(), true);
-    let entry = shared_set::flat(set.code(ENTRY));
+    let module = shared_set::flat(&set.shared);
     assert_eq!(
-        entry.matches("Bodies {}").count(),
+        module.matches("Bodies {}").count(),
         1,
-        "the entry codec's module prints one type of bodies:\n{entry}"
+        "the module of shared bodies prints one type of bodies:\n{module}"
     );
     for said in [
-        "pub enum CodecChainAdmitEntryBodies {}".to_string(),
+        "pub enum SetBodies {}".to_string(),
         // The zint chain's run, then the unit chain's, in their order.
         table_of(&format!("1, {NO_BODY}, {NO_BODY}, 0")),
-        "\"codec_zenoh_ext_unit\" => Some(0),".to_string(),
-        "\"codec_zenoh_ext_zint\" => Some(1),".to_string(),
+        "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_unit\", \
+         \"codec_zenoh_ext_zint\"];"
+            .to_string(),
         format!(
-            "1 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}, H>(reader, hook, \
-             set, entry_of, (entry, 1)),"
+            "1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, \
+             refuse_unread),"
         ),
-        "0 => ::sce_forge_runtime::codec::read_known_body::<super::codec_zenoh_ext_unit::\
-         CodecZenohExtUnitWalk, H>(reader, hook, set, entry_of, (entry, 1)),"
+        "0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_zenoh_ext_unit::\
+         CodecZenohExtUnitWalk>(body, refuse_unread),"
             .to_string(),
     ] {
         assert!(
-            entry.contains(&said),
-            "the entry codec's module does not print `{said}`:\n{entry}"
+            module.contains(&said),
+            "the module of shared bodies does not print `{said}`:\n{module}"
         );
     }
     for (name, at) in [
@@ -1036,11 +1073,11 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
         for said in [
             format!(
                 "static {own}_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<\
-                 ::sce_forge_runtime::codec::AdmitsReading<{ENTRY_BODIES}>> ="
+                 ::sce_forge_runtime::codec::AdmitsReading<{SET_BODIES}>> ="
             ),
             format!("::sce_forge_runtime::codec::AdmitsReading::new(&{own}_EXTENSIONS_ADMIT),"),
             format!("static {own}_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit ="),
-            format!("{ENTRY_BODIES}Hook<'f>"),
+            format!("{SET_BODIES}Hook<'f>"),
         ] {
             assert!(
                 code.contains(&said),
@@ -1076,8 +1113,8 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
         &modules,
         r#"
 use ::sce_forge_runtime::codec::{
-    walk_chain_with, Admits, ChainBodies, ChainHook, ChainSite, ChainSiteRule, EntryCarriers,
-    EntryRefused, Kept, ListWalk, ListWalkWith, SceReader,
+    walk_chain_with, Admits, ChainBodiesShown, ChainHook, ChainSite, ChainSiteRule,
+    EntryCarriers, EntryRefused, Kept, ListWalk, ListWalkWith, SceReader,
 };
 
 type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
@@ -1085,7 +1122,9 @@ type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
 /// The walk and the admission each chain's walk is instantiated at.
 struct Walks(Vec<&'static str>);
 
-impl<'f, B: ?Sized> ::sce_forge_runtime::codec::BodyHook<'f, B> for Walks {}
+impl<'f, B: ?Sized> ::sce_forge_runtime::codec::BodyHook<'f, B> for Walks {
+    const SHOWS: bool = false;
+}
 
 impl<'f> ChainHook<'f, EntryView> for Walks {
     fn entry(&mut self, _site: ChainSite, _entry: &EntryView, _bytes: &'f [u8]) -> Result<(), EntryRefused> {
@@ -1103,7 +1142,7 @@ impl<'f> ChainHook<'f, EntryView> for Walks {
         EntryView: Sized + Clone + EntryCarriers,
         W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = EntryView>,
         A: Admits,
-        A::Bodies: ChainBodies<'f, Self>,
+        A::Bodies: ChainBodiesShown<'f, Self>,
     {
         self.0.push(core::any::type_name::<(W, A)>());
         walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
@@ -1147,7 +1186,7 @@ fn main() {
         "{}",
         instances
             .iter()
-            .all(|instance| instance.contains("CodecChainAdmitEntryBodies"))
+            .all(|instance| instance.contains("shared_bodies::SetBodies"))
     );
 }
 "#,
@@ -1195,10 +1234,11 @@ fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
 /// whether the view is printed beside its layout or read by it: its row names
 /// the admission in the entry codec's module, and no table of the codec states
 /// a rule, an admission or rules of its own; the body is read by the bodies
-/// the entry codec's module prints for the set, which the hook trait the table
-/// is handed reads it by at the numbers their table holds from the place the
-/// shared admission holds (docs/adr/0225, D7, amendments of 2026-12-20). The set compiles, and each chain admits, keeps and refuses
-/// by it.
+/// the set's module of shared bodies prints, which the hook trait the table is
+/// handed reads it by at the numbers their table holds from the place the
+/// shared admission holds (docs/adr/0225, D7, amendments of 2026-12-20 and
+/// fifth amendment). The set compiles, and each chain admits, keeps and
+/// refuses by it.
 ///
 /// Turns red where `lower_view` of `rust_table.rs` names the table's own
 /// `LAYOUT_<CHAIN>_ADMIT` for a chain whose set shares its admission, where
@@ -1221,8 +1261,8 @@ fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
         let shared = format!("super::{ENTRY}::{}", names[0]);
         let entry = shared_set::flat(set.code(ENTRY));
         assert!(
-            entry.contains(&body_arm()),
-            "hot {hot}: the entry codec's module reads no body for the set"
+            module.contains(&body_arm()) && module.contains(&shown_arm()),
+            "hot {hot}: the module of shared bodies reads no body for the set"
         );
         assert_eq!(
             entry.matches(&reading_at(0)).count(),
@@ -1230,9 +1270,9 @@ fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
             "hot {hot}: the shared admission does not hold the place of its numbers:\n{entry}"
         );
         assert_eq!(
-            entry.matches(&table_of(&format!("0, {NO_BODY}"))).count(),
+            module.matches(&table_of(&format!("0, {NO_BODY}"))).count(),
             1,
-            "hot {hot}: the entry codec's bodies do not hold the number of the codec of 0x1:\n{entry}"
+            "hot {hot}: the set's bodies do not hold the number of the codec of 0x1:\n{module}"
         );
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));

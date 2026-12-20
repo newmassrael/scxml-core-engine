@@ -479,13 +479,23 @@ impl BodyReadSites {
         self.admissions.shared(entry, admission)
     }
 
-    /// The codecs the chains of the set over the entry codec `entry` read
-    /// their bodies by, numbered (docs/adr/0225, D7, amendment of 2026-12-20):
-    /// the bodies the module of `entry` prints, which each such chain that
-    /// reads a body reads by; `None` where none does, or the set is a set of
-    /// one, whose chains print their own.
+    /// The codecs the chains of the set read their bodies by, numbered once
+    /// for the set (docs/adr/0225, D7, amendment of 2026-12-20 and fifth
+    /// amendment), where a chain over the entry codec `entry` reads by them:
+    /// the bodies the set's module of shared bodies prints, which each chain
+    /// over `entry` that states an admission reads by; `None` where no chain
+    /// over `entry` reads a body, or the set is a set of one, whose codecs
+    /// print their own.
     pub(crate) fn chain_bodies(&self, entry: &str) -> Option<&NumberedBodies> {
         self.chain_bodies.of(entry)
+    }
+
+    /// The codecs the chains of the set read their bodies by, numbered once
+    /// for the set, which its module of shared bodies prints as one type
+    /// (docs/adr/0225, D7, fifth amendment); `None` where no chain of the set
+    /// reads a body.
+    pub(crate) fn set_bodies(&self) -> Option<&NumberedBodies> {
+        self.chain_bodies.set()
     }
 
     /// Whether the set prints the scan table `scan` once, in its module of

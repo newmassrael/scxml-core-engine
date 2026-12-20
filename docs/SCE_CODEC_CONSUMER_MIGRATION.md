@@ -8855,3 +8855,34 @@ the chains that read one do.
   feature no document states: the entry codec's module then names it in a build that leaves it out, and the build
   fails to resolve the path. Such a consumer gates the entry codec's module under the same feature, or states the
   feature in the documents (`feature=` on the arm or the `<sce:known>` the codec is read for).
+
+## A Rust chain judges a body no hook looks at without the hook: `BodyHook::SHOWS` (ADR 0225, D7, fifth amendment of 2026-12-20)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict does: a body its
+codec refuses, or that leaves bytes unread where the chain refuses that, still refuses its entry. What is generic over
+the hook changes: a hook none of whose `BodyHook` impls looks at a body instantiates no read of a body of its own.
+
+- **`BodyHook` states whether the hook looks at the view: `const SHOWS: bool`, required.** Every `impl BodyHook`
+  adds it: `const SHOWS: bool = true;` where `body` does something, `false` where the impl is empty. A hook whose
+  `SHOWS` is `false` has each body judged by its codec alone and is never called; `()` says `false`.
+- **The bodies are the set's: `super::shared_bodies::SetBodies`,** one type in the set's module of shared bodies,
+  numbered once for the set, in place of each entry codec's `{Entry}Bodies`. Every chain over an entry one of whose
+  chains reads a body admits by `AdmitsReading<super::shared_bodies::SetBodies>`, `()` elsewhere. A document
+  generated alone prints one type of its own, `{Codec}Bodies`, in place of `{Codec}{Field}Bodies`.
+- **A codec's hook trait asks for `SetBodiesHook<'f>`,** the `BodyHook` of each view any chain of the set reads a
+  body as, not only those over its own entry codec. A hook that answered the views of one entry adds an `impl`
+  for each other view, `const SHOWS: bool = false;` and nothing else where it does not look at it.
+- **`ChainBodies` is generic over no hook,** and `ChainBodyNumbers` is gone into it: `READS`, `CODECS` (the name
+  of each codec's document by its number, which replaces `numbered`), `NUMBERS` and `judge(number, body,
+  refuse_unread)`. What a hook is shown is `ChainBodiesShown<'f, H>`: `SHOWN` and `read(reader, hook, entry_of,
+  number, body, refuse_unread)`. The bound a hand-written walker states, `A::Bodies: ChainBodies<'f, Self>`, is
+  `A::Bodies: ChainBodiesShown<'f, Self>`.
+- **A body is read by `read_known_body::<W>(body, refuse_unread)`,** generic over the walk alone, which answers the
+  view; `judge_known_body::<W>` drops it, and `show_body(reader, hook, entry_of, &view, body)` shows it to a hook
+  whose `SHOWS` holds. The walker's one step is `body_step::<B, H>`, which calls `judge_entry_body::<B>` or
+  `read_entry_body::<B, H>` by `B::SHOWN`; `ChainAdmit::known_body` answers the body of an entry, its number and
+  identity, or nothing.
+- **An admission holds where an entry's body starts: `ChainAdmit::new(..).reading(at, body_at)`,** `body_at` a
+  `u8` beside the place of its numbers; the admission keeps its size.
+- **`TableHook::read_body(reader, admit, (site, id), rank, entry)` answers nothing** and records a refusal on the
+  reader; a generated hook trait's `read_table_body` takes the same and answers whether its codec read the body.

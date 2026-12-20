@@ -2,40 +2,42 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The codecs the chains of a generated set read the bodies of their known
-//! identities by, numbered once for each entry codec (docs/adr/0225, D7,
-//! amendment of 2026-12-20).
+//! identities by, numbered once for the set (docs/adr/0225, D7, amendment of
+//! 2026-12-20 and fifth amendment).
 //!
 //! A chain some of whose known identities' bodies a codec reads is walked by
 //! the runtime's walker at the type that reads its bodies, which the admission
 //! of its site names (`AdmitsReading`): the walker is one instance for each
-//! entry walk, hook and admission type. A type of each chain made one instance
-//! of each chain, so a set whose chains over one entry did the same work held
-//! as many copies of it as it had such chains. What differs from one such
-//! chain to another is which codec reads the body of which identity, and that
-//! is data: the codecs every chain of the set over one entry reads a body by
-//! are numbered once, here, in the order of their documents' names, and the
-//! one type that reads them (`{Entry}Bodies`) is printed in the entry codec's
-//! module. The numbers of the codec each chain's document reads the body of
-//! each identity by, by rank, are one table of that type, the run of each
-//! admission over the entry laid in it end to end, each distinct run once
-//! ([`NumberedBodies::table`]), and each chain's admission holds where its own
-//! run starts, a number and no pointer, which an image would relocate. Every
-//! chain of the set over the entry that states an admission is walked at that
-//! one type, those that read no body among them, whose admission holds no
-//! place: the walker takes no body step of theirs, and the entry codec is
-//! walked by one instance.
+//! entry walk, hook and admission type, and the read of a body out of the walk
+//! one for each type of bodies and hook. A type of each chain made one instance
+//! of each chain, and a type of each entry codec one read of a body for each
+//! entry codec and hook. What differs from one such chain to another is which
+//! codec reads the body of which identity, and that is data: the codecs every
+//! chain of the set reads a body by are numbered once, here, in the order of
+//! their documents' names, and the one type that reads them (`SetBodies`) is
+//! printed in the set's module of shared bodies. The numbers of the codec each
+//! chain's document reads the body of each identity by, by rank, are one table
+//! of that type, the run of each admission laid in it end to end, each
+//! distinct run once ([`NumberedBodies::table`]), and each chain's admission
+//! holds where its own run starts and where its entry's body starts, numbers
+//! and no pointer, which an image would relocate. Every chain of the set that
+//! states an admission over an entry one of whose chains reads a body is
+//! walked at that one type, those that read no body among them, whose
+//! admission holds no place: the walker takes no body step of theirs, and the
+//! entry codec is walked by one instance.
 //!
-//! The type names the module of each codec it reads by, which the entry
-//! codec's document need not import: each arm of it, and the bound that asks a
-//! hook for the codec's view, is compiled only in the builds the codec's module
-//! is, as the set's documents gate the imports of it ([`module_gates`]), and
-//! those its identities are known in.
+//! The type names the module of each codec it reads by: each arm of it, and
+//! the bound that asks a hook for the codec's view, is compiled only in the
+//! builds the codec's module is, as the set's documents gate the imports of it
+//! ([`module_gates`]), and those its identities are known in.
 //!
 //! Which codecs a set reads is a fact of the set, as which admissions its
 //! chains state alike is (D1): it is counted once, beside them
 //! ([`crate::forge::body_reads::BodyReadSites`]). A document generated alone is
-//! a set of one, whose chains each print their own type of the codecs they
-//! read, numbered by the same rule ([`NumberedBodies`]).
+//! a set of one, whose codec prints its own type of the codecs its chains
+//! read, numbered by the same rule ([`NumberedBodies`]), as does a set one of
+//! whose codecs bears the name of its module of shared bodies, which has no
+//! room for that module.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,9 +144,8 @@ pub(crate) const NO_BODY: u8 = u8::MAX;
 pub(crate) const NO_BODIES: u16 = u16::MAX;
 
 /// The numbers `ranks` as the table of the bodies of chains prints them
-/// (`ChainBodyNumbers::NUMBERS`, docs/adr/0225, D7, amendments of
-/// 2026-12-20): each a number, the runtime's `NO_PLACE` for a rank no codec
-/// reads.
+/// (`ChainBodies::NUMBERS`, docs/adr/0225, D7, amendments of 2026-12-20):
+/// each a number, the runtime's `NO_PLACE` for a rank no codec reads.
 pub(crate) fn table_numbers(ranks: &[u8]) -> Vec<String> {
     ranks
         .iter()
@@ -315,15 +316,15 @@ pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> 
     gates
 }
 
-/// The codecs the bodies of a set's chains over one entry codec are read by,
-/// or of one chain of a document generated alone, each numbered by its place
+/// The codecs the bodies of a set's chains are read by, or of the chains of a
+/// document generated alone, each numbered by its place
 /// in the order of the documents' names, with the builds it is read in
 /// ([`BuildGate`]): those of the identities whose bodies it reads, every build
 /// where one of them is known in every build, and of a set, those the codec's
 /// module is compiled in besides ([`module_gates`]). A number is a `u8`, the
-/// runtime's `NO_PLACE` the rank no codec reads: a chain over an entry whose
-/// set reads more than 255 codecs' bodies, one of whose codecs is past them,
-/// reads by a type of its own.
+/// runtime's `NO_PLACE` the rank no codec reads: a chain of a set that reads
+/// more than 255 codecs' bodies, one of whose codecs is past them, reads by a
+/// type of its own codec's.
 ///
 /// It holds besides the numbers of each chain that reads a body by them, by
 /// rank, each distinct run once ([`Self::hold`]): laid end to end, they are
@@ -336,11 +337,6 @@ pub(crate) struct NumberedBodies {
     /// The numbers of each chain that reads a body, by rank, each distinct run
     /// once, in their order.
     runs: BTreeSet<Vec<u8>>,
-    /// Where an entry's body starts within the bytes it occupies: the bytes
-    /// after its identifier carrier, the entry codec's first field, the one
-    /// carrier a chain whose bodies a codec reads may name, so one for every
-    /// chain over the entry.
-    body_at: u32,
 }
 
 impl NumberedBodies {
@@ -352,7 +348,6 @@ impl NumberedBodies {
         chain: &ChainBodyReads,
         document_of: impl Fn(&str) -> Option<String>,
     ) {
-        self.body_at = chain.body_at;
         for read in &chain.reads {
             let read_in = read
                 .feature
@@ -446,7 +441,7 @@ impl NumberedBodies {
     /// The table of the numbers of the codecs the bodies of the chains are
     /// read by (docs/adr/0225, D7, amendments of 2026-12-20): each run held
     /// ([`Self::hold`]) once, end to end, in their order, as the type that
-    /// reads the bodies prints it (`ChainBodyNumbers::NUMBERS`).
+    /// reads the bodies prints it (`ChainBodies::NUMBERS`).
     pub(crate) fn table(&self) -> Vec<u8> {
         self.runs.iter().flatten().copied().collect()
     }
@@ -472,30 +467,37 @@ impl NumberedBodies {
             .iter()
             .map(|(document, read_in)| (document.as_str(), read_in))
     }
-
-    /// Where an entry's body starts within the bytes it occupies.
-    pub(crate) fn body_at(&self) -> u32 {
-        self.body_at
-    }
 }
 
-/// The codecs each entry codec of a set has its chains' bodies read by, by the
-/// entry codec's name ([`NumberedBodies`]).
+/// The codecs the chains of a set read their bodies by, numbered once for the
+/// set ([`NumberedBodies`]), and the entry codecs one of whose chains reads a
+/// body, by name: every chain over one of them that states an admission reads
+/// by the set's type.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SetChainBodies {
-    by_entry: BTreeMap<String, NumberedBodies>,
+    /// The entry codecs one of whose chains reads a body, by name.
+    reading: BTreeSet<String>,
+    /// The codecs the set's chains read their bodies by, and the table of
+    /// their numbers.
+    bodies: NumberedBodies,
 }
 
 impl SetChainBodies {
-    /// The codecs the chains of `set` read their bodies by, over each entry
-    /// codec: each chain of a codec generated with its view, whose scan reads
-    /// the bodies, and whose entry codec is one of the set, whose module
-    /// prints the type that reads them, as it prints the admissions its
-    /// chains share (D1). Each codec is read only in the builds its module is
-    /// compiled in ([`module_gates`]), since the entry codec's module names it
-    /// where the entry codec does not import it.
+    /// The codecs the chains of `set` read their bodies by: each chain of a
+    /// codec generated with its view, whose scan reads the bodies, and whose
+    /// entry codec is one of the set, numbered once for the set, whose module
+    /// of shared bodies prints the type that reads them (docs/adr/0225, D6 and
+    /// D7, fifth amendment). Each codec is read only in the builds its module
+    /// is compiled in ([`module_gates`]), since the module of shared bodies
+    /// names it in every build. A set one of whose codecs bears the name of
+    /// that module has no room for it ([`crate::forge::shared_bodies::names_the_module`]),
+    /// and numbers none: each of its codecs reads by a type of its own.
     pub(crate) fn count(set: &[SetCodec<'_>]) -> Self {
-        let mut by_entry: BTreeMap<String, NumberedBodies> = BTreeMap::new();
+        if crate::forge::shared_bodies::names_the_module(set) {
+            return Self::default();
+        }
+        let mut reading: BTreeSet<String> = BTreeSet::new();
+        let mut bodies = NumberedBodies::default();
         for parent in set.iter().filter(|member| member.views) {
             for field in &parent.codec.fields {
                 let Some(entry) = crate::forge::codec_totality::child_alias(field)
@@ -507,15 +509,23 @@ impl SetChainBodies {
                 let Some(reads) = chain_body_reads(parent.codec, field, &entry.codec.fields) else {
                     continue;
                 };
-                by_entry
-                    .entry(entry.codec.name.clone())
-                    .or_default()
-                    .add(&reads, |alias| parent.imports.get(alias).cloned());
+                bodies.add(&reads, |alias| parent.imports.get(alias).cloned());
+                // A chain one of whose codecs is a codec of the document's
+                // imports reads by the set's codecs, and so does every chain
+                // over its entry that states an admission.
+                let numbers_a_codec = reads.reads.iter().any(|read| {
+                    read.document
+                        .iter()
+                        .chain(&read.sets)
+                        .any(|alias| parent.imports.contains_key(alias))
+                });
+                if numbers_a_codec {
+                    reading.insert(entry.codec.name.clone());
+                }
             }
         }
-        by_entry.retain(|_, bodies| !bodies.codecs.is_empty());
-        // The numbers of each chain over each entry whose codecs are numbered,
-        // once they all are: the runs of the entry's table.
+        // The numbers of each chain whose codecs are numbered, once they all
+        // are: the runs of the set's table.
         for parent in set.iter().filter(|member| member.views) {
             for field in &parent.codec.fields {
                 let Some(entry) = crate::forge::codec_totality::child_alias(field)
@@ -524,9 +534,9 @@ impl SetChainBodies {
                 else {
                     continue;
                 };
-                let Some(bodies) = by_entry.get_mut(&entry.codec.name) else {
+                if !reading.contains(&entry.codec.name) {
                     continue;
-                };
+                }
                 let Some(reads) = chain_body_reads(parent.codec, field, &entry.codec.fields) else {
                     continue;
                 };
@@ -537,20 +547,23 @@ impl SetChainBodies {
                 }
             }
         }
-        if !by_entry.is_empty() {
-            let gates = module_gates(set);
-            for bodies in by_entry.values_mut() {
-                bodies.compiled_in(&gates);
-            }
+        if !reading.is_empty() {
+            bodies.compiled_in(&module_gates(set));
         }
-        Self { by_entry }
+        Self { reading, bodies }
     }
 
-    /// The codecs the chains of the set over the entry codec `entry` read
-    /// their bodies by, `None` where none of them reads one, or the set is a
-    /// set of one.
+    /// The codecs the chains of the set read their bodies by, where a chain
+    /// over the entry codec `entry` reads by them: `None` where no chain of
+    /// the set over `entry` reads a body, or the set is a set of one.
     pub(crate) fn of(&self, entry: &str) -> Option<&NumberedBodies> {
-        self.by_entry.get(entry)
+        self.reading.contains(entry).then_some(&self.bodies)
+    }
+
+    /// The codecs the chains of the set read their bodies by, which the set's
+    /// module of shared bodies prints: `None` where none of them reads one.
+    pub(crate) fn set(&self) -> Option<&NumberedBodies> {
+        (!self.reading.is_empty()).then_some(&self.bodies)
     }
 }
 
@@ -608,7 +621,6 @@ mod tests {
         assert_eq!(bodies.number_of("codec_info"), Some(0u8));
         assert_eq!(bodies.number_of("codec_zid"), Some(1));
         assert_eq!(bodies.number_of("codec_unknown"), None);
-        assert_eq!(bodies.body_at(), 1);
     }
 
     /// A codec read only for identities known under build features is read
