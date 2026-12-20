@@ -8899,3 +8899,15 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
 - **A table's row names both by place:** `Form::Chain { scan: &<T as ChainTables>::SCANS[T::SCAN_.. as usize],
   admit: Some(&<T as ChainTables>::ADMITS[T::ADMIT_.. as usize]), .. }`, and a view's kept places are made by that
   admission, `<T as ChainTables>::ADMITS[..].kept_by_rank::<N>(..)`.
+- **A rule answers the places of one rank: `ChainSiteRule::placed(rank)`,** the slot and the kind as `usize`,
+  `usize::MAX` where it places none, and `places_by_rank()`, whether it places any, in place of `places()`, which
+  answered the two runs as slices. `Admits` answers the same two (ADR 0225, D7, sixth amendment).
+- **`Admits::admit` and `Admits::Seen` are gone.** A hand-written walk reads `rule.admission()` once and calls
+  `ChainAdmit::admit(reader, site, carrier, &mut seen)`, `seen` a `u64`, for each entry where it is `Some`; where it
+  is `None` every entry is shown with no rank. `rule.read_body(..)` is as it was.
+- **A set's body names its codec by number: `SetBody { site, id, number }`,** `number` the place of the codec's
+  document among the codecs of the chain's bodies. A `SetBody` written by hand replaces `codec: "<document>"` with
+  `number: codec_number(<B as ChainBodies>::CODECS, "<document>")`, `B` the bodies the chain admits by;
+  `codec_number` answers `NO_PLACE` for a name `B` reads by no codec, and such a body reads as a set that names
+  none. `AdmissionSet::body_codec(site, id)` is `AdmissionSet::body_number(&site, id)`, which answers the number,
+  and `ChainAdmit::known_body` takes `B::NUMBERS` in place of `(B::CODECS, B::NUMBERS)`.

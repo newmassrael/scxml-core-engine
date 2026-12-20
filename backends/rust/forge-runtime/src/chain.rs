@@ -1699,7 +1699,7 @@ pub trait Admits: sealed::Sealed + Copy {
     /// Read entry by entry where the walker keeps it, a load at the run's
     /// start and the rank: nothing of a run is read before the walk, so no
     /// count of the identities the admission states is taken in it
-    /// (docs/adr/0225, D7, fifth amendment).
+    /// (docs/adr/0225, D7, sixth amendment).
     fn placed(self, rank: Option<u32>) -> (usize, usize);
 
     /// Read the body of the entry of the chain at `site` whose identifier

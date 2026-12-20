@@ -676,6 +676,48 @@ entry.
 
 No verdict moves, and no byte a codec reads or writes.
 
+Sixth amendment of 2026-12-21, at the same consumer's request: its x86_64 disassembly of the walk over its extension
+entry, after the fifth amendment, held 446 instructions where the walk before the amendments of 2026-12-20 held about
+230. By source: a prologue of about 80, which sliced the view's runs of places out of the set's table by a count of
+the bits of the admission's words (`ChainAdmit::stated`) and tested the bounds of the table and `NO_PLACES`; about
+50 of the answer of a known identity held in place (`admitted_known`), a second count of bits, the test of `seen`,
+of the reserved value and of the table of admissions, after which every other entry still called `admit_judged`;
+the keep's copy of an entry by its `Clone` (a jump table over the entry's variants) and the call through the judge,
+where the walk before had moved the entry into its slot; and, out of the walk, `known_body`, which searched the
+set's bodies comparing the names of sites and of codecs for each body. Its criterion: with hooks that look at
+nothing, no walk larger than before the amendments (818 and 1,015 bytes, x86_64, opt-level 3), and nothing out of
+the walks larger than the judgement and the three reads of a body were (1,695 and 233 bytes).
+
+- **A walk reads no run of places before its first entry.** `Admits::placed(rank)` answers the slot and the kind of
+  one rank, a load from the set's table at the run's start and the rank, `usize::MAX` where the rule names no run
+  or the entry no rank; `Admits::places_by_rank` answers whether it names any, which the walk asks its keep once
+  (`Kept::keeps`). Each is read where an entry is kept, and no count of bits is taken in the walk.
+- **Each entry is admitted by one call out of line.** The walk reads the rule's admission once and calls
+  `ChainAdmit::admit`, which is `admit_judged`, for each entry where the chain states one; `admitted_known` and
+  `Admits::admit` are gone. The count of the bits below an identity that gives its rank stays, in `admit_judged`,
+  one copy for the program: a table from identity to rank for each admission of a set would hold 128 bytes for each,
+  more than the one count it saves.
+- **The keep moves an entry into its slot.** `Kept::counted` notes the kind and moves the entry into its slot in
+  place; where a judge is handed each entry, or the view holds the chain's first entry apart and this is it, it calls
+  `keep_judged`, one function out of line for each entry type, which judges, notes and copies. A walk whose view
+  does neither holds no copy by `Clone` and no call through the judge.
+- **A set's body is a number.** `SetBody { site, id, number }`: the generator prints the number as
+  `codec_number(<B as ChainBodies>::CODECS, "<document>")`, the place of the document's name among the codecs of the
+  chain's bodies, evaluated with the set's `static`, `NO_PLACE` where that list holds no codec of the name, which
+  reads as a set that names none, as before. `ChainAdmit::known_body` takes `NUMBERS` alone, compares no name, and
+  asks the set (`AdmissionSet::body_number`, `#[inline(never)]`) only where it names a body; the set compares the
+  identity, an integer, before the site. The site is compared by its names there, where the identity is the
+  entry's: a number of the site would be a field of `ChainSite`, a value a consumer's hook writes and matches.
+- **What the probe reads.** `scripts/codec_frame_probe.sh` reads, besides the bodies set, the walks set
+  (`codec_walks_*`): the shapes of the consumer's chains, read by a hook whose `ChainHook::entry` notes each entry
+  and whose `BodyHook`s look at nothing (`Observer`). `SCE_PROBE_DUMP=1` prints the disassembly of the walks, the
+  judgement, `known_body`, `judge_entry_body` and each `read_known_body` at both profiles.
+- **What it costs.** A hand-written walk calls `rule.admission()` and `ChainAdmit::admit` in place of
+  `Admits::admit`, and keeps by `rule.placed(rank)` in place of the runs `places()` answered. A `SetBody` written
+  by hand names its codec's number (`codec_number`).
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
