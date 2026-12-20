@@ -5986,6 +5986,16 @@ pub fn transpile_lvalue(
 
     let mut ast = parse_to_ast(trimmed)?;
     validate_lvalue_shape(&ast.kind, trimmed).map_err(|refusal| refusal.at(ast.span.clone()))?;
+    // A place written is a member of its record as a place read is: a member
+    // a closed record does not declare is refused here as a read of it is
+    // ([`reject_unknown_names`]), or the write names a field the generated
+    // value does not have and the build refuses what the generator emitted.
+    if ctx.reject_unknown_identifiers {
+        if let ExprKind::Member { object, property } = &ast.kind {
+            reject_undeclared_member(object, property, ctx)
+                .map_err(|refusal| refusal.at(ast.span.clone()))?;
+        }
+    }
 
     // Same ordering as `transpile_typed`: infer first so Ident/Member leaves
     // can still bind their type from the user-visible name before rename
@@ -24985,6 +24995,26 @@ mod tests {
             "frame.msg_idd is not a member of frame (declared: encode, msg_id). \
              Did you mean: msg_id?"
         );
+    }
+
+    /// A place written is judged as a place read: the location of an assign
+    /// that names a member the closed record does not declare is refused with
+    /// the record's members, and one it declares is written.
+    #[test]
+    fn an_assign_to_a_member_a_closed_record_does_not_declare_is_refused() {
+        let ctx = member_scope();
+        let refusal =
+            transpile_lvalue("frame.msg_idd", ExprTarget::Rust, &ctx, &HashMap::new()).unwrap_err();
+        assert!(
+            matches!(
+                &refusal.error,
+                ExprError::UnknownMember { record, member, declared }
+                    if record == "frame" && member == "msg_idd" && declared == &["encode", "msg_id"]
+            ),
+            "{:?}",
+            refusal.error
+        );
+        assert!(transpile_lvalue("frame.msg_id", ExprTarget::Rust, &ctx, &HashMap::new()).is_ok());
     }
 
     /// An open record's members belong to a pass that knows them.

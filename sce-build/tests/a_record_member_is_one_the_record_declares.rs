@@ -103,6 +103,52 @@ fn a_misspelled_field_of_an_import_is_refused_with_every_member() {
     assert_eq!(declared, ["encode", "length", "msgId", "payload"]);
 }
 
+/// A procedure importing `codec_simple_frame` as `frame` that assigns its
+/// input `msgId` to `location` on its one transition.
+fn procedure_assigning(location: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="procedure" initial="start" version="1.0">
+  <sce:import src="codec_simple_frame.scxml" kind="codec" as="frame"/>
+  <datamodel>
+    <data id="msgId" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+  <state id="start">
+    <transition target="done">
+      <assign location="{location}" expr="msgId"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>"#
+    )
+}
+
+#[test]
+fn an_assign_to_a_declared_field_of_an_import_generates() {
+    compile(
+        "member_write_ok",
+        &procedure_assigning("frame.msgId"),
+        &ForgeCompileOptions::default(),
+    )
+    .expect("an assign to a declared field generates");
+}
+
+/// A place written is a member of the import as a place read is: an assign
+/// to a field the codec does not declare wrote `self.v_frame.msgIdd`, a
+/// field the codec's struct does not have.
+#[test]
+fn an_assign_to_a_misspelled_field_of_an_import_is_refused_with_every_member() {
+    let (record, member, declared) = unknown_member(
+        "member_write_typo",
+        &procedure_assigning("frame.msgIdd"),
+        &ForgeCompileOptions::default(),
+    );
+    assert_eq!(record, "frame");
+    assert_eq!(member, "msgIdd");
+    assert_eq!(declared, ["encode", "length", "msgId", "payload"]);
+}
+
 /// An algorithm iterating `local_sub_table` (elements `subscription_entry`,
 /// field `callback_id`) and comparing `entry.<member>` with its parameter.
 fn collection_scan(member: &str) -> String {
