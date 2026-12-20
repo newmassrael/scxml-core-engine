@@ -303,9 +303,13 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties bounded_wait_properties.scxml bounded_wait_open_exploration.scxml 1 \
         "WAIT-1 (<sce:leads-to>): violated"
+    # docs/adr/0115, D15, the amendment of 2026-12-20: every fair behaviour of
+    # the counted wait ends at the most events, so the bound decides each, and
+    # the wait is said neither to hold nor to be vacuous: it is not judged
+    # within that bound.
     judge_properties settled_wait_counted_properties.scxml settled_wait_counted_exploration.scxml 1 \
         "every macrostep ends: holds within: the most events from outside (3) reached" \
-        "SW-1 (<sce:leads-to>): vacuous: it holds though \`In('waiting')\` is replaced by true, so it passes for nothing in that part"
+        "SW-1 (<sce:leads-to>): not judged within this bound: the bound decides every fair run: the most events from outside (3) reached; raise the bound, or, where an event is assumed to keep coming, judge it where the environment waits for the machine to settle (<sce:arrival when=\"settled\"/>), which counts no arrival"
     judge_properties settled_wait_properties.scxml settled_wait_exploration.scxml 0 \
         "every macrostep ends: holds of the whole space" \
         "the machine settles again: holds of the whole space" \

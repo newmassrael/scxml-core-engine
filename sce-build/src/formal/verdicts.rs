@@ -12,12 +12,16 @@
 //! | *holds within* | explored, and these bounds were reached |
 //! | *violated* | a run breaks it, under the assumptions |
 //! | *vacuous* | it holds though a part of it is made stronger: it passes for nothing |
+//! | *not judged within this bound* | a guarantee of progress whose every fair behaviour ends where a bound decides it |
 //! | *not judged* | the search did not answer, or a bound cut what it would decide |
 //!
 //! A bound is not an assumption: a behaviour that ends where a bound refuses
 //! its next step is neither proof nor violation of a progress property, so
 //! each progress guarantee is written so that such a behaviour cannot break it
 //! ([`super::properties`]), and one that holds so holds within the bound.
+//! Where every fair behaviour ends so, no behaviour is left to show what the
+//! guarantee or a part of it made stronger says, and it is judged neither
+//! held nor vacuous, but not within the bound ([`vacuous_by`]).
 //!
 //! Every machine is also held to one property no document states: every
 //! macrostep ends, so there is always a next observation. A machine whose
@@ -243,6 +247,11 @@ pub enum Verdict {
     },
     /// It holds though `part` is replaced by `by`, which makes it stronger.
     Vacuous { part: String, by: bool },
+    /// A temporal guarantee of a search in which every fair behaviour ends
+    /// where one of these bounds decides it: no behaviour shows what it says
+    /// beyond the bound, so it is neither held nor vacuous there
+    /// (docs/adr/0115, D15, the amendment of 2026-12-20).
+    DecidedByBound { bounds: Vec<String> },
     /// The search did not answer, or a bound cut what it would decide.
     NotJudged { why: String },
 }
@@ -270,6 +279,17 @@ impl std::fmt::Display for Verdict {
                 "vacuous: it holds though `{part}` is replaced by {by}, so it passes for \
                  nothing in that part"
             ),
+            Verdict::DecidedByBound { bounds } => {
+                f.write_str("not judged within this bound: the bound decides every fair run")?;
+                if !bounds.is_empty() {
+                    write!(f, ": {} reached", bounds.join("; "))?;
+                }
+                f.write_str(
+                    "; raise the bound, or, where an event is assumed to keep coming, judge it \
+                     where the environment waits for the machine to settle \
+                     (<sce:arrival when=\"settled\"/>), which counts no arrival",
+                )
+            }
             Verdict::NotJudged { why } => write!(f, "not judged: {why}"),
         }
     }
@@ -491,15 +511,18 @@ impl Judgement {
     }
 }
 
-/// Each guarantee among `verdicts` that is violated or not judged, as the
-/// line it is reported on: what makes a judgement `formal/verdict`.
+/// Each guarantee among `verdicts` that is violated or not judged, within
+/// its bound or at all, as the line it is reported on: what makes a
+/// judgement `formal/verdict`.
 fn unheld(verdicts: &[PropertyVerdict]) -> Vec<String> {
     verdicts
         .iter()
         .filter(|verdict| {
             matches!(
                 verdict.verdict,
-                Verdict::Violated { .. } | Verdict::NotJudged { .. }
+                Verdict::Violated { .. }
+                    | Verdict::DecidedByBound { .. }
+                    | Verdict::NotJudged { .. }
             )
         })
         .map(PropertyVerdict::to_string)
@@ -745,6 +768,8 @@ pub fn judge_written(
         .chain(&written.invariants)
         .collect();
     let mut said = Vec::with_capacity(properties.len());
+    // Whether the bound decides every fair behaviour, once it is asked.
+    let mut every_run: Option<Result<bool, String>> = None;
     for (at, property) in properties.iter().enumerate() {
         let _step = super::progress::step(match at.checked_sub(written.guarantees.len()) {
             None => format!(
@@ -765,6 +790,7 @@ pub fn judge_written(
         let verdict = vacuous_by(
             verdict,
             &property.strengthened,
+            property.escape,
             |part, stronger| -> Result<bool, FormalError> {
                 Ok(match property.judged {
                     Judged::Invariant | Judged::Possible => states[checks.stronger[part]].holds(),
@@ -781,6 +807,17 @@ pub fn judge_written(
                         .0
                         .holds(),
                 })
+            },
+            |escape| -> Result<Result<bool, String>, FormalError> {
+                // Every guarantee of the module is judged under one fairness
+                // and escapes by one operator, so the answer is the module's.
+                if let Some(known) = &every_run {
+                    return Ok(known.clone());
+                }
+                let (decided, _) = runner.alone(Judged::Temporal, escape, None, holding, false)?;
+                let known = every_run_decided(&decided);
+                every_run = Some(known.clone());
+                Ok(known)
             },
         )?;
         said.push((verdict, head));
@@ -944,23 +981,75 @@ fn show_violation(report_to: &mut Report<'_>, verdict: &Verdict, head: Option<&s
 /// it is otherwise. A part is asked about only while none before it held,
 /// so a stronger guarantee judged by a run of its own is run no more than
 /// before.
+///
+/// Vacuity is of the parts the author wrote, asked over the behaviours the
+/// guarantee is judged of (Kupferman and Vardi 1999; Beer et al. 1997). A
+/// guarantee with an `escape`, the operator that a behaviour ends where a
+/// bound decides it, is judged of the fair behaviours no bound decides, and
+/// so is each part of it made stronger: written `escape \/ stronger`, it
+/// holds of every fair behaviour exactly where the stronger guarantee holds
+/// of each one no bound decides. Where it holds, `decided` asks once whether
+/// the bound decides every fair behaviour: where it does, no behaviour was
+/// left to break a part made stronger, so the guarantee is neither held nor
+/// vacuous but decided by the bound, the bounds it holds within named
+/// (docs/adr/0115, D15, the amendment of 2026-12-20); where it does not, the
+/// part plays no role in what was judged, and the guarantee is vacuous; and
+/// where that was not answered, the guarantee is not judged. A part that is
+/// broken shows some fair behaviour no bound decides, so the question is
+/// asked of no guarantee that is not vacuous.
 fn vacuous_by<'s, E>(
     verdict: Verdict,
     strengthened: &'s [Strengthened],
+    escape: Option<&'s str>,
     mut holds: impl FnMut(usize, &'s Strengthened) -> Result<bool, E>,
+    decided: impl FnOnce(&'s str) -> Result<Result<bool, String>, E>,
 ) -> Result<Verdict, E> {
     if !verdict.holds() {
         return Ok(verdict);
     }
     for (part, stronger) in strengthened.iter().enumerate() {
-        if holds(part, stronger)? {
-            return Ok(Verdict::Vacuous {
-                part: stronger.part.clone(),
-                by: stronger.by,
-            });
+        if !holds(part, stronger)? {
+            continue;
         }
+        let vacuous = Verdict::Vacuous {
+            part: stronger.part.clone(),
+            by: stronger.by,
+        };
+        let Some(escape) = escape else {
+            return Ok(vacuous);
+        };
+        return Ok(match decided(escape)? {
+            Ok(false) => vacuous,
+            Ok(true) => Verdict::DecidedByBound {
+                bounds: match verdict {
+                    Verdict::HoldsWithin { bounds } => bounds,
+                    _ => Vec::new(),
+                },
+            },
+            Err(why) => Verdict::NotJudged {
+                why: format!(
+                    "it holds though `{}` is replaced by {}, and whether the bound decides \
+                     every fair run ({escape}) was not answered: {why}",
+                    stronger.part, stronger.by
+                ),
+            },
+        });
     }
     Ok(verdict)
+}
+
+/// Whether the bound decides every fair behaviour, as `verdict` says of the
+/// run of the operator that a behaviour ends where it decides it, run alone
+/// under the fairness the guarantees are judged with ([`vacuous_by`]): it
+/// does where that holds, and does not where a fair behaviour breaks it; an
+/// answer that is neither is the reason none was given.
+fn every_run_decided(verdict: &Verdict) -> Result<bool, String> {
+    match verdict {
+        Verdict::HoldsOfTheWholeSpace | Verdict::HoldsWithin { .. } => Ok(true),
+        Verdict::Violated { .. } => Ok(false),
+        Verdict::NotJudged { why } => Err(why.clone()),
+        Verdict::Vacuous { .. } | Verdict::DecidedByBound { .. } => Err(verdict.to_string()),
+    }
 }
 
 /// Where each check a judgement of one machine asks is in the checks it is
@@ -4300,12 +4389,16 @@ mod tests {
                     (None, None) => continue,
                 };
                 let verdict = match guarantee.judged {
-                    Judged::Invariant | Judged::Possible => {
-                        vacuous_by(verdict, &guarantee.strengthened, |part, _| {
+                    Judged::Invariant | Judged::Possible => vacuous_by(
+                        verdict,
+                        &guarantee.strengthened,
+                        guarantee.escape,
+                        |part, _| {
                             Ok::<_, std::convert::Infallible>(states[checks.stronger[part]].holds())
-                        })
-                        .expect("no part fails")
-                    }
+                        },
+                        |_| panic!("a guarantee decided over the states has no bound to escape by"),
+                    )
+                    .expect("no part fails"),
                     Judged::Temporal | Judged::Refinement | Judged::Noninterference => verdict,
                 };
                 decided.push(verdict.to_string());
@@ -4326,10 +4419,16 @@ mod tests {
         };
         let parts = [part("a"), part("b"), part("c")];
         let mut asked = Vec::new();
-        let verdict = vacuous_by(Verdict::HoldsOfTheWholeSpace, &parts, |at, stronger| {
-            asked.push(stronger.operator.clone());
-            Ok::<_, std::convert::Infallible>(at == 1)
-        })
+        let verdict = vacuous_by(
+            Verdict::HoldsOfTheWholeSpace,
+            &parts,
+            None,
+            |at, stronger| {
+                asked.push(stronger.operator.clone());
+                Ok::<_, std::convert::Infallible>(at == 1)
+            },
+            |_| panic!("a guarantee with no bound to escape by asked whether one decides"),
+        )
         .expect("no part fails");
         assert_eq!(asked, ["aStronger", "bStronger"]);
         assert!(
@@ -4340,11 +4439,181 @@ mod tests {
             run: String::new(),
             scenario: None,
         };
-        let verdict = vacuous_by(violated, &parts, |_, _| -> Result<bool, ()> {
-            panic!("a part was asked of a guarantee that does not hold")
-        })
+        let verdict = vacuous_by(
+            violated,
+            &parts,
+            Some(crate::formal::properties::BOUND_REACHED),
+            |_, _| -> Result<bool, ()> {
+                panic!("a part was asked of a guarantee that does not hold")
+            },
+            |_| panic!("the bound was asked of a guarantee that does not hold"),
+        )
         .expect("no part is asked");
         assert!(matches!(verdict, Verdict::Violated { .. }));
+    }
+
+    /// The parts of a progress guarantee as the module states them where a
+    /// bound may decide a behaviour: an `<sce:recurs>` judged under an
+    /// assumption that an event keeps coming, within at most one of them.
+    fn recurring_parts() -> [Strengthened; 1] {
+        [Strengthened {
+            part: "sent('#gate', 'gate.checked')".to_string(),
+            by: false,
+            operator: "Guarantee1Stronger1".to_string(),
+            from: None,
+        }]
+    }
+
+    /// What a progress guarantee that holds within the bound is said to show.
+    fn within_one() -> Verdict {
+        Verdict::HoldsWithin {
+            bounds: vec!["the most events from outside (1)".to_string()],
+        }
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-20: a guarantee of
+    /// progress whose part made stronger is broken by a fair behaviour no
+    /// bound decides holds as it was judged, and the bound is not asked,
+    /// since the broken part already shows such a behaviour. Turns red if a
+    /// guarantee whose part plays a role is said vacuous, or not judged
+    /// within its bound, or if the bound is asked of it.
+    #[test]
+    fn a_recurring_guarantee_whose_part_is_observed_is_not_vacuous() {
+        let parts = recurring_parts();
+        let verdict = vacuous_by(
+            within_one(),
+            &parts,
+            Some(crate::formal::properties::BOUND_REACHED),
+            |_, _| Ok::<_, std::convert::Infallible>(false),
+            |_| panic!("the bound was asked of a guarantee a part of which is broken"),
+        )
+        .expect("no part fails");
+        assert_eq!(verdict, within_one());
+        assert_eq!(
+            verdict.to_string(),
+            "holds within: the most events from outside (1) reached"
+        );
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-20: where every fair
+    /// behaviour ends where the bound decides it, a part made stronger holds
+    /// because no behaviour is left to break it, and the guarantee is said
+    /// neither vacuous nor holding but decided by the bound, the bound named
+    /// and how to judge it. Turns red if such a guarantee is said vacuous or
+    /// held, if its bound is dropped, if the bound is asked of another
+    /// operator than the escape the module writes, or if it is not counted
+    /// among what makes a judgement `formal/verdict`.
+    #[test]
+    fn a_guarantee_the_bound_decides_in_every_run_is_not_judged_within_it() {
+        let parts = recurring_parts();
+        let mut asked = Vec::new();
+        let verdict = vacuous_by(
+            within_one(),
+            &parts,
+            Some(crate::formal::properties::BOUND_REACHED),
+            |_, _| Ok::<_, std::convert::Infallible>(true),
+            |escape| {
+                asked.push(escape.to_string());
+                Ok(Ok(true))
+            },
+        )
+        .expect("no part fails");
+        assert_eq!(asked, ["BoundReached"]);
+        assert_eq!(
+            verdict,
+            Verdict::DecidedByBound {
+                bounds: vec!["the most events from outside (1)".to_string()],
+            }
+        );
+        assert!(!verdict.holds());
+        assert_eq!(
+            verdict.to_string(),
+            "not judged within this bound: the bound decides every fair run: the most events \
+             from outside (1) reached; raise the bound, or, where an event is assumed to keep \
+             coming, judge it where the environment waits for the machine to settle \
+             (<sce:arrival when=\"settled\"/>), which counts no arrival"
+        );
+        let judged = judgement(vec![("BELL-1", "recurs", verdict)]);
+        assert_eq!(schema_errors(&judged.to_text()), Vec::<String>::new());
+        match judged.failure("p.scxml") {
+            Some(FormalError::Verdict { failures, .. }) => assert_eq!(
+                failures,
+                [format!(
+                    "BELL-1 (<sce:recurs>): {}",
+                    judged.verdicts[0].verdict
+                )]
+            ),
+            other => panic!("formal/verdict, and not {other:?}"),
+        }
+
+        // Where it was not answered whether the bound decides every fair
+        // behaviour, nothing is said of the part.
+        let unanswered = vacuous_by(
+            within_one(),
+            &parts,
+            Some(crate::formal::properties::BOUND_REACHED),
+            |_, _| Ok::<_, std::convert::Infallible>(true),
+            |_| Ok(Err("TLC ran out of memory".to_string())),
+        )
+        .expect("no part fails");
+        assert_eq!(
+            unanswered,
+            Verdict::NotJudged {
+                why: "it holds though `sent('#gate', 'gate.checked')` is replaced by false, and \
+                      whether the bound decides every fair run (BoundReached) was not answered: \
+                      TLC ran out of memory"
+                    .to_string(),
+            }
+        );
+    }
+
+    /// docs/adr/0115, D15, the amendment of 2026-12-20: a guarantee whose
+    /// part made stronger holds of every fair behaviour no bound decides,
+    /// where some is not decided, is vacuous as before, as one of a search
+    /// with no bound is. Turns red if a vacuous guarantee is said to hold or
+    /// to be decided by its bound, or if the run of the escape is read the
+    /// wrong way.
+    #[test]
+    fn a_vacuous_guarantee_is_still_said_vacuous() {
+        let parts = recurring_parts();
+        let vacuous = Verdict::Vacuous {
+            part: "sent('#gate', 'gate.checked')".to_string(),
+            by: false,
+        };
+        let verdict = vacuous_by(
+            within_one(),
+            &parts,
+            Some(crate::formal::properties::BOUND_REACHED),
+            |_, _| Ok::<_, std::convert::Infallible>(true),
+            |_| Ok(Ok(false)),
+        )
+        .expect("no part fails");
+        assert_eq!(verdict, vacuous);
+        let unbounded = vacuous_by(
+            Verdict::HoldsOfTheWholeSpace,
+            &parts,
+            None,
+            |_, _| Ok::<_, std::convert::Infallible>(true),
+            |_| panic!("the bound was asked of a guarantee with none to escape by"),
+        )
+        .expect("no part fails");
+        assert_eq!(unbounded, vacuous);
+
+        // The run of the escape alone: holding, it decides every fair
+        // behaviour; broken, one is left; any other answer is none.
+        assert_eq!(every_run_decided(&within_one()), Ok(true));
+        assert_eq!(every_run_decided(&Verdict::HoldsOfTheWholeSpace), Ok(true));
+        let broken = Verdict::Violated {
+            run: String::new(),
+            scenario: None,
+        };
+        assert_eq!(every_run_decided(&broken), Ok(false));
+        assert_eq!(
+            every_run_decided(&Verdict::NotJudged {
+                why: "the search was stopped".to_string(),
+            }),
+            Err("the search was stopped".to_string())
+        );
     }
 
     /// Turns red if the account of a violation is not headed by the run that

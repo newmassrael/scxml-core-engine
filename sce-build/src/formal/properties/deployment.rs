@@ -2553,6 +2553,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             strengthened,
             witness: None,
             from,
+            escape: (bounded && judged == Judged::Temporal).then_some(BOUND_REACHED),
         });
     }
     if !refusals.is_empty() {

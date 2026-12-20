@@ -31,10 +31,11 @@ use std::path::Path;
 use super::states::{self, Found, StateCheck};
 use super::together::{self, Outcome};
 use super::{
-    beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_by, possible_verdict,
-    push, roots_over, search, show_violation, stage_module, stage_modules, state_verdict, unheld,
-    vacuous, vacuous_by, verdict_of, within_bound, within_integer_range, within_named,
-    GuaranteeChecks, PropertyVerdict, Searched, Searches, Verdict,
+    beyond_tlc, broken_head, classify, every_run_decided, guarantee_checks, overflowed,
+    possible_by, possible_verdict, push, roots_over, search, show_violation, stage_module,
+    stage_modules, state_verdict, unheld, vacuous, vacuous_by, verdict_of, within_bound,
+    within_integer_range, within_named, GuaranteeChecks, PropertyVerdict, Searched, Searches,
+    Verdict,
 };
 use crate::formal::models::{
     decided_over_graph, read_roots, semantics_extend_apalache, Carrying, Over, Parsed, Report,
@@ -135,6 +136,9 @@ pub fn judge(
         (report_to.out)(&format!("{PROGRESS_LINE}: {}", written.fair.join("; ")));
     }
     let mut verdicts = Vec::with_capacity(written.guarantees.len());
+    // Whether the bound decides every fair behaviour of the product, once it
+    // is asked (docs/adr/0115, D15, the amendment of 2026-12-20).
+    let mut every_run: Option<Result<bool, String>> = None;
     for (at, guarantee) in written.guarantees.iter().enumerate() {
         let _step = crate::formal::progress::step(format!(
             "guarantee {} of {}, {}",
@@ -180,6 +184,7 @@ pub fn judge(
         let mut verdict = vacuous_by(
             verdict,
             &guarantee.strengthened,
+            guarantee.escape,
             |part, stronger| -> Result<bool, FormalError> {
                 Ok(match guarantee.judged {
                     Judged::Invariant | Judged::Possible => {
@@ -195,6 +200,18 @@ pub fn judge(
                         .0
                         .holds(),
                 })
+            },
+            |escape| -> Result<Result<bool, String>, FormalError> {
+                // Every guarantee of the product is judged under one
+                // fairness and escapes by one operator, so the answer is the
+                // product's.
+                if let Some(known) = &every_run {
+                    return Ok(known.clone());
+                }
+                let (decided, _) = runner.alone(Judged::Temporal, escape, None, &holding)?;
+                let known = every_run_decided(&decided);
+                every_run = Some(known.clone());
+                Ok(known)
             },
         )?;
         if let Verdict::Violated { run, .. } = &mut verdict {

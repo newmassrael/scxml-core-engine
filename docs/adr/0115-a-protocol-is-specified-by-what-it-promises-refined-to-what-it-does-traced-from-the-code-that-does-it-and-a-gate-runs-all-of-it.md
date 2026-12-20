@@ -673,6 +673,7 @@ digests; a verdict of other digests is none.
 | *holds within* | explored, and these bounds were reached |
 | *violated* | a run breaks it, under the assumption; a run found within bounds is a run |
 | *vacuous* | below |
+| *not judged within this bound* | a guarantee of progress whose every fair behaviour ends where a bound decides it: below (amended 2026-12-20) |
 | *not judged* | the construct with no translation, or the limit the search came to |
 
 A behaviour that ends at a bound is neither proof nor violation of a progress property. A machine whose macrostep never
@@ -688,6 +689,41 @@ ends has no next observation, and is *violated* under every property document, w
   environment, which it does not control (Chockler, Kupferman and Vardi 2001). A property no alteration breaks is
   refused. An alteration no property notices is listed, and the document says why it may go unnoticed, or the set of
   properties is not complete.
+
+**Amended 2026-12-20: vacuity is asked of the behaviours no bound decides.** A gate judged the bell of
+`guard_rung_durable_properties.scxml` vacuous: its `<sce:recurs>` that it keeps telling the gate held with that send
+replaced by false, so the gate's assumption it discharges did not stand and neither guarantee of the yard was judged.
+Every fair behaviour of the bell's search, a ring assumed to keep coming and at most one counted, ends where the bound
+refuses the next ring. A guarantee of progress is written `BoundReached \/ P`, and so is each part of it made stronger,
+so each held of every fair behaviour, the part made stronger with it, because no behaviour was left that the bound did
+not decide. No commit changed that verdict: the fixture's expected verdicts, written with it (`7bb34d0e713`), were never
+observed, since every earlier run of the gate's first part ended at an earlier case, and the semantics that gives it is
+`885266e452a`'s (2026-11-29), whose `BoundReached` each part made stronger has carried since.
+- Vacuity is a question of the parts the author wrote (Beer et al. 1997; Kupferman and Vardi 1999): a part plays no
+  role where the property with it replaced still holds of the behaviours the property is judged of. A guarantee of
+  progress of a bounded search is judged of the fair behaviours no bound decides, and `BoundReached \/ P'` holds of
+  every fair behaviour exactly where `P'` holds of each of those. The bound is the search's and not the author's, and
+  is no part the check replaces.
+- Where some fair behaviour is decided by no bound, a part made stronger that holds is vacuity, as before. Where none
+  is, the part held because nothing was left to break it, and the guarantee is said *not judged within this bound*, the
+  bounds it reached named, with the repair: raise the bound, or, where an event is assumed to keep coming and so comes
+  in every fair behaviour until the count is reached, judge it where the environment waits for the machine to settle
+  (`<sce:arrival when="settled"/>`, the amendment of 2026-11-29), which counts no arrival. It is a verdict of its own
+  (`decided-by-bound` in the record), neither holding nor vacuous, and makes the judgement `formal/verdict`.
+- The question is asked only where a part made stronger holds, by one run of `BoundReached` alone (of a product,
+  `ProductBoundReached`) under the live specification, once for a judgement: it holds where the bound decides every
+  fair behaviour. A part that is broken shows a fair behaviour no bound decides, so a guarantee that is not vacuous
+  costs no run more. Where that run gives no answer, the guarantee is not judged, the reason named.
+- An assumption is discharged only by a guarantee that holds as its machine was judged (ADR 0214, D9), so one not
+  judged within its bound discharges nothing.
+- A refinement's part made stronger, `[][mapped' = mapped]_pvars`, is a property of every step, which TLC checks over
+  every reachable step whatever the fairness says, so no bound decides it, and it is asked as before.
+- The fixtures: `settled_wait_counted_properties.scxml`, every fair behaviour of which ends at the third event, is now
+  the gate's case of this verdict, where it was its case of vacuity. The rung's contracts of the bell and the gate
+  (`guard_bell_properties.scxml`, `guard_gate_rung_properties.scxml`) assume `<sce:arrival when="settled"/>` and are
+  searched with no count (`guard_bell_settled_exploration.scxml`, `guard_gate_settled_exploration.scxml`), so their
+  guarantees of progress are judged of every fair behaviour, the durable rung argues what its header says, and the two
+  machines' settling is listed among what the yard's guarantees rest on.
 
 **A violation is a scenario.** The run found (its external events with their data, the moments that pass, and the
 observation after each) is written in the form every lane replays. A machine is deterministic in its events, its moments

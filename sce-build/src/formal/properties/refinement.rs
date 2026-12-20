@@ -740,6 +740,11 @@ pub(super) fn write(
             }],
             witness: None,
             from: None,
+            // Its part made stronger is a property of every step, which TLC
+            // checks over every reachable step whatever the fairness says, so
+            // no bound decides it (docs/adr/0115, D15, the amendment of
+            // 2026-12-20).
+            escape: None,
         },
         refinement: Refinement {
             req: declared.req.clone(),
@@ -855,6 +860,7 @@ mod tests {
                 }],
                 witness: None,
                 from: None,
+                escape: None,
             })
         );
         let refinement = written.refinement.as_ref().expect("the refinement");

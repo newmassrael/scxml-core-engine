@@ -14,11 +14,11 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "verdict": {
-      "description": "What was said of a property: it holds of the whole space (every reachable state explored, no bound reached), holds within the bounds named, is violated by the run TLC gives, is vacuous (it holds though the part named is replaced by what makes it stronger), or was not judged, and why.",
+      "description": "What was said of a property: it holds of the whole space (every reachable state explored, no bound reached), holds within the bounds named, is violated by the run TLC gives, is vacuous (it holds though the part named is replaced by what makes it stronger, and some fair behaviour is decided by no bound), is decided by the bounds named (a guarantee of progress where every fair behaviour ends where a bound decides it, so that it is not judged within them: docs/adr/0115, D15, the amendment of 2026-12-20), or was not judged, and why.",
       "type": "object",
       "required": ["verdict"],
       "properties": {
-        "verdict": { "enum": ["holds-of-the-whole-space", "holds-within", "violated", "vacuous", "not-judged"] },
+        "verdict": { "enum": ["holds-of-the-whole-space", "holds-within", "violated", "vacuous", "decided-by-bound", "not-judged"] },
         "bounds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "run": { "type": "string" },
         "scenario": {

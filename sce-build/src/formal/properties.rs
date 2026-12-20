@@ -725,6 +725,14 @@ pub struct Guarantee {
     /// states the condition: it is judged `AG (from => EF cond)` (docs/adr/0115,
     /// D9, the amendment of 2026-12-11).
     pub from: Option<String>,
+    /// For a temporal guarantee of a search with a bound, the temporal
+    /// operator that a behaviour ends where the bound decides it, which the
+    /// guarantee and each part of it made stronger are written so that such
+    /// a behaviour cannot break (docs/adr/0115, D15). A part made stronger
+    /// that holds is vacuity only where some fair behaviour is not so
+    /// decided, which a run of this operator alone asks (the amendment of
+    /// 2026-12-20). None for every other guarantee.
+    pub escape: Option<&'static str>,
 }
 
 /// The specification a run checks.
@@ -1280,6 +1288,12 @@ pub const INTEGER_RANGE: &str = "integer-range";
 /// the session has ended. Without it the machine could keep every event from
 /// outside away, and a guarantee about answering one would hold for nothing.
 pub const SETTLES_AGAIN: &str = "SettlesAgain";
+
+/// The temporal operator of one machine's module that a behaviour ends
+/// where a bound of the search decides it: from some step on the bound
+/// refuses every arrival, a step is withheld at TLC's integers, or the
+/// model's time has ended (docs/adr/0115, D15).
+pub const BOUND_REACHED: &str = "BoundReached";
 
 /// What the assumptions not discharged name `<sce:arrival when="settled"/>`
 /// by: the element as it is written, since it states no `sce:req`.
@@ -2215,6 +2229,7 @@ fn write_as(
             strengthened: Vec::new(),
             witness: None,
             from: None,
+            escape: None,
         });
     }
 
@@ -4438,7 +4453,7 @@ impl Writer {
         let over = Over {
             made: &made,
             before: "before.observation.made",
-            bound: escape.then_some("BoundReached"),
+            bound: escape.then_some(BOUND_REACHED),
         };
         let written = |texts: &[String]| match &unheld {
             Some(unheld) => at_each_send(&texts[0], unheld),
@@ -4514,6 +4529,7 @@ impl Writer {
                 strengthened,
                 witness,
                 from,
+                escape: escape.then_some(BOUND_REACHED),
             },
             texts,
         ))
@@ -10397,8 +10413,10 @@ mod tests {
     /// ends where the most events have come, with an assumption that an event
     /// keeps coming or with none; if a safety guarantee is excused at the
     /// bound; if the bound excuses a behaviour in which it refuses no arrival
-    /// (the session has ended, or the assumptions let nothing come); or if an
-    /// exploration with nothing from outside excuses anything.
+    /// (the session has ended, or the assumptions let nothing come); if an
+    /// exploration with nothing from outside excuses anything; or if the
+    /// escape the judge asks whether the bound decides every fair behaviour
+    /// by is given another guarantee than one of progress of a bounded search.
     #[test]
     fn a_progress_behaviour_that_ends_at_a_bound_breaks_nothing() {
         let guarantees = r#"<sce:guarantee>
@@ -10426,6 +10444,16 @@ mod tests {
             }
             let fair = "    /\\ SF_pvars(\\E e \\in Outside : Recurring1(e) /\\ PArrive(e))\n";
             assert_eq!(text.contains(fair), assumed, "{text}");
+            // docs/adr/0115, D15, the amendment of 2026-12-20: the escape the
+            // judge asks of whether the bound decides every fair behaviour
+            // is the progress guarantee's alone.
+            let escapes: Vec<Option<&str>> = written
+                .guarantees
+                .iter()
+                .map(|guarantee| guarantee.escape)
+                .collect();
+            assert_eq!(escapes, [None, Some(BOUND_REACHED)]);
+            assert!(text.contains(&format!("{BOUND_REACHED} == ")), "{text}");
         }
         let quiet = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
                 xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="exploration"
@@ -10440,6 +10468,14 @@ mod tests {
                 "Guarantee2 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf))\n"
             ),
             "nothing comes from outside, so no bound cuts and nothing is excused:\n{text}"
+        );
+        assert!(
+            written
+                .guarantees
+                .iter()
+                .all(|guarantee| guarantee.escape.is_none()),
+            "{:?}",
+            written.guarantees
         );
     }
 

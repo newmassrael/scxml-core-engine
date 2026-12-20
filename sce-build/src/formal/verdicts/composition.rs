@@ -1486,9 +1486,11 @@ mod tests {
     /// docs/adr/0214, D9: a guarantee discharges an assumption only as its
     /// machine was judged of it, and only where every macrostep of that
     /// machine ends, since a send told in a macrostep that does not end
-    /// stands in no observation. Turns red if a guarantee that is violated
-    /// or was not judged, or one of a machine with a macrostep that does
-    /// not end, is taken to discharge.
+    /// stands in no observation. A guarantee its bound decides in every fair
+    /// run was judged of nothing beyond the bound (docs/adr/0115, D15, the
+    /// amendment of 2026-12-20). Turns red if a guarantee that is violated,
+    /// was not judged or was not judged within its bound, or one of a machine
+    /// with a macrostep that does not end, is taken to discharge.
     #[test]
     fn a_guarantee_discharges_only_as_its_machine_keeps_it() {
         let members = yard();
@@ -1502,6 +1504,17 @@ mod tests {
         assert_eq!(
             unkept(&broken[0], "POST-1"),
             Some("`post`: POST-1 (<sce:always>): violated".to_string())
+        );
+        let mut decided = yard();
+        decided[0].judgement.verdicts[0].verdict = Verdict::DecidedByBound {
+            bounds: vec!["the most events from outside (1)".to_string()],
+        };
+        assert_eq!(
+            unkept(&decided[0], "POST-1"),
+            Some(format!(
+                "`post`: POST-1 (<sce:always>): {}",
+                decided[0].judgement.verdicts[0].verdict
+            ))
         );
         let mut endless = yard();
         endless[0].judgement.macrosteps = violated();
