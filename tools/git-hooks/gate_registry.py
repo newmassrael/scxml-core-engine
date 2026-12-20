@@ -3772,6 +3772,9 @@ RUNNER_INPUTS = (
     # What the runner and the gate library source for every gate: the tag that
     # marks a kept directory as a cache.
     "scripts/lib/cachedir_tag.sh",
+    # What the runner says of how a red gate ended (its status, a signal, the
+    # build it was running).
+    "scripts/lib/gate_end.sh",
     # What the gate library runs around every suite a gate runs, and when one
     # fails, to name the smallest command that reproduces it
     # (`sce_gate_tested`), and the reading of a ctest tree it asks then.

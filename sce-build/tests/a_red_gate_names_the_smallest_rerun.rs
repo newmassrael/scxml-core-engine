@@ -18,7 +18,11 @@
 //     library a gate sources, with a stand-in cargo printing a recorded log;
 //   * the runner prints the heading on a red gate and writes the step summary
 //     where a hosted lane names one;
-//   * the mutation harness runs the one case it is asked for.
+//   * the mutation harness runs the one case it is asked for;
+//   * a gate that ends red with no verdict of its own is not silent: the gate
+//     library says the command it ended on, and the runner says the status,
+//     the signal and the build that was running (the five silent jobs of
+//     2026-12-20).
 
 mod common;
 
@@ -254,5 +258,224 @@ fn the_mutation_harness_runs_the_one_case_it_is_asked_for() {
         "--case inside a shard was not refused:\n{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Run `body` as the gate `probe`: a script `probe.sh` in `dir` that sources
+/// the gate library on its line 2, so the body starts on line 3, run from the
+/// repository root with no runner around it. Its status and its stderr.
+fn run_probe_gate(dir: &Path, body: &str) -> (Option<i32>, String) {
+    let root = repo_root();
+    let script = dir.join("probe.sh");
+    let text = format!(
+        "#!/usr/bin/env bash\nsource '{}/scripts/gates/lib.sh'\n{body}",
+        root.display()
+    );
+    std::fs::write(&script, text).expect("write the probe gate");
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(&root)
+        .env_remove("SCE_GATE_REPRO_FILE")
+        .env_remove("SCE_GATE_BUILD_NOTE")
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .output()
+        .expect("run the probe gate");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+const UNCHECKED_END: &str = "ERROR gate[probe]: ended with status 1 on a command no check of the gate reads, not on a verdict of its own";
+
+/// A gate that `set -e` ends on a command it does not check says the command,
+/// the function it was in and where that was called from, or the script when
+/// it was at the top level. Five jobs of `cpp-thread-safe` and
+/// `cpp-thread-safe-suites` on 2026-12-20 ended so with no word at all.
+#[test]
+fn a_gate_ended_on_a_command_it_does_not_check_names_the_command() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing");
+    let in_a_function = format!(
+        "probe_reads() {{\n\
+         \x20   local value\n\
+         \x20   value=\"$(cat '{}')\"\n\
+         \x20   printf 'read %s\\n' \"$value\"\n\
+         }}\n\
+         probe_reads\n\
+         printf 'the gate went on past the failed read\\n' >&2\n",
+        missing.display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &in_a_function);
+    assert_eq!(code, Some(1), "the probe did not end 1:\n{stderr}");
+    assert!(
+        !stderr.contains("the gate went on"),
+        "set -e did not end the probe at the failed read:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(UNCHECKED_END),
+        "the probe ended on a command it does not check and said nothing of it:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("value=\"$(cat"),
+        "the report does not name the command the probe ended on:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("in probe_reads (") && stderr.contains("probe.sh:8"),
+        "the report does not name the function and the line that called it:\n{stderr}"
+    );
+
+    let at_the_top = format!("cat '{}' >/dev/null\n", missing.display());
+    let (code, stderr) = run_probe_gate(dir.path(), &at_the_top);
+    assert_eq!(code, Some(1), "the probe did not end 1:\n{stderr}");
+    assert!(
+        stderr.contains(UNCHECKED_END)
+            && stderr.contains("at the top level of ")
+            && stderr.contains("probe.sh"),
+        "an end at the top level of the gate does not name the gate's script:\n{stderr}"
+    );
+}
+
+/// A gate that ends through its own verdict says that verdict, and the library
+/// does not call it an end with none.
+#[test]
+fn a_gate_that_gives_its_verdict_is_not_reported_as_ending_without_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, stderr) = run_probe_gate(dir.path(), "sce_gate_fail \"the probe's own verdict\"\n");
+    assert_eq!(code, Some(1), "the probe did not end 1:\n{stderr}");
+    assert!(
+        stderr.contains("ERROR gate[probe]: the probe's own verdict"),
+        "the probe's verdict is not in its output:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("not on a verdict of its own"),
+        "a gate that gave its verdict was reported as ending without one:\n{stderr}"
+    );
+}
+
+/// The build a gate runs is noted in the file the runner hands it, by the
+/// absolute path of the build's log, while it runs (a tree named from the root
+/// and one named from where the gate stands), and the note is empty once the
+/// build has ended.
+#[test]
+fn a_gate_notes_the_build_it_runs_for_the_runner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stubs = dir.path().join("stubs");
+    std::fs::create_dir(&stubs).expect("stub directory");
+    common::executable::install_executable(
+        &stubs.join("cmake"),
+        "#!/usr/bin/env bash\nprintf 'note during the build: [%s]\\n' \"$(cat \"$SCE_GATE_BUILD_NOTE\")\"\n",
+    )
+    .expect("install stub cmake");
+    let note = dir.path().join("note");
+    let body = format!(
+        "PATH='{stubs}':$PATH\n\
+         export SCE_GATE_BUILD_NOTE='{note}'\n\
+         mkdir -p '{dir}/absolute' '{dir}/relative'\n\
+         sce_gate_build '{dir}/absolute' || sce_gate_fail \"the absolute probe build\"\n\
+         cd '{dir}'\n\
+         sce_gate_build relative || sce_gate_fail \"the relative probe build\"\n\
+         printf 'note after the builds: [%s]\\n' \"$(cat '{note}')\" >&2\n",
+        stubs = stubs.display(),
+        note = note.display(),
+        dir = dir.path().display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &body);
+    assert_eq!(code, Some(0), "the probe builds failed:\n{stderr}");
+    for tree in ["absolute", "relative"] {
+        let log = dir.path().join(tree).join("sce_gate_build.probe.log");
+        let written = std::fs::read_to_string(&log)
+            .unwrap_or_else(|e| panic!("the {tree} build wrote no log at {}: {e}", log.display()));
+        assert!(
+            written.contains(&format!("note during the build: [{}]", log.display())),
+            "the {tree} build was not noted by its log's absolute path while it ran:\n{written}"
+        );
+    }
+    assert!(
+        stderr.contains("note after the builds: []"),
+        "the note still names a build after the builds ended:\n{stderr}"
+    );
+}
+
+/// The runner says how every red gate ended: its status, the signal a status
+/// above 128 names, and the last lines of the build the gate noted and had not
+/// ended, once; and it hands a gate in an image a note it reads back.
+#[test]
+fn the_runner_says_how_a_red_gate_ended() {
+    let root = repo_root();
+    let runner = std::fs::read_to_string(root.join("scripts/gate")).expect("read scripts/gate");
+    for (wanted, why) in [
+        (
+            "source \"$REPO_ROOT/scripts/lib/gate_end.sh\"",
+            "scripts/gate no longer sources what says how a gate ended",
+        ),
+        (
+            "gate_end_report \"$slug\" \"$rc\" \"$SCE_GATE_BUILD_NOTE\" >&2",
+            "scripts/gate no longer says how a red gate ended",
+        ),
+        (
+            "export SCE_GATE_BUILD_NOTE=",
+            "scripts/gate no longer hands each gate a note of the build it runs",
+        ),
+        (
+            "-e SCE_GATE_BUILD_NOTE_HANDOFF=/sce-cache/build-note",
+            "a gate in an image no longer hands its build note back out",
+        ),
+        (
+            "cat \"$cache/build-note\" >\"$SCE_GATE_BUILD_NOTE\"",
+            "the runner outside an image no longer reads the note back",
+        ),
+    ] {
+        assert!(runner.contains(wanted), "{why}: {wanted:?} is gone");
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join("build.log");
+    let lines: String = (1..=50).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(&log, lines).expect("write a build log");
+    let note = dir.path().join("note");
+    std::fs::write(&note, format!("{}\n", log.display())).expect("write a build note");
+    let report = |status: &str| {
+        Command::new("bash")
+            .arg("-c")
+            .arg("set -euo pipefail; source scripts/lib/gate_end.sh; gate_end_report probe \"$1\" \"$2\"")
+            .arg("bash")
+            .arg(status)
+            .arg(&note)
+            .current_dir(&root)
+            .output()
+            .expect("run the end report")
+    };
+
+    let out = report("137");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the end report failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains(
+            "gate: probe ended with status 137 (128 + 9: a process ended by signal 9, SIGKILL)"
+        ),
+        "a status of 128 + 9 is not said as SIGKILL:\n{stdout}"
+    );
+    let shown: Vec<&str> = stdout.lines().filter(|l| l.starts_with("line ")).collect();
+    let last: Vec<String> = (11..=50).map(|n| format!("line {n}")).collect();
+    assert_eq!(
+        shown, last,
+        "the report does not show the last 40 lines of the running build's log:\n{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&note).expect("the note is still there"),
+        "",
+        "the note was not emptied once its log was shown"
+    );
+
+    let out = report("1");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout, "gate: probe ended with status 1\n",
+        "a plain status with no build running is not said alone, or the log was shown twice"
     );
 }

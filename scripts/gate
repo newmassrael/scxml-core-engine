@@ -1137,15 +1137,21 @@ gate_in_container() {
     # The commands that reproduce a failure inside come back through the cache
     # directory, and are printed out here, where the step summary is.
     : >"$cache/repro.jsonl"
+    # The note of a build the gate runs comes back the same way, so a run
+    # inside that ended with the build running is reported out here
+    # (`gate_end_report`), where the runner inside could not report it.
+    : >"$cache/build-note"
     docker run --rm "${user[@]}" ${options[@]+"${options[@]}"} "${mounts[@]}" -w "$REPO_ROOT" \
         -e SCE_GATE_CONTAINER="$containerfile" \
         -e SCE_GATE_REPRO_HANDOFF=/sce-cache/repro.jsonl \
+        -e SCE_GATE_BUILD_NOTE_HANDOFF=/sce-cache/build-note \
         -e HOME=/sce-cache/home -e CARGO_HOME=/sce-cache/cargo \
         -e GRADLE_USER_HOME=/sce-cache/home/.gradle \
         "${handed[@]}" \
         ${wrapper_env[@]+"${wrapper_env[@]}"} \
         "$tag" "${inner[@]}" || rc=$?
     cat "$cache/repro.jsonl" >>"$SCE_GATE_REPRO_FILE" 2>/dev/null || true
+    cat "$cache/build-note" >"$SCE_GATE_BUILD_NOTE" 2>/dev/null || true
     case "$rc" in
         125|126|127)
             printf '\nERROR gate: docker could not start the image of %s (status %s)\n' "$slug" "$rc" >&2
@@ -1176,6 +1182,12 @@ gate_select_rust
 # shellcheck source=lib/go_toolchain.sh
 source "$REPO_ROOT/scripts/lib/go_toolchain.sh"
 sce_go_select gate || true
+
+# How a red gate ended, said for every red gate: its status, the signal a
+# status above 128 names, and the last lines of a build that had not ended
+# (scripts/lib/gate_end.sh says why).
+# shellcheck source=lib/gate_end.sh
+source "$REPO_ROOT/scripts/lib/gate_end.sh"
 
 printf '\ngate: running %d gate(s): %s\n' "${#ORDER[@]}" "${ORDER[*]}" >&2
 
@@ -1267,6 +1279,11 @@ for slug in "${ORDER[@]}"; do
     printf '\n==> gate[%s]\n' "$slug" >&2
     export SCE_GATE_REPRO_FILE="$GATE_REPRO_DIR/$slug.jsonl"
     : >"$SCE_GATE_REPRO_FILE"
+    # Where the gate notes the build it is running (`_sce_gate_build_note` in
+    # scripts/gates/lib.sh); inside an image, the file the runner outside
+    # reads back (`gate_in_container`).
+    export SCE_GATE_BUILD_NOTE="${SCE_GATE_BUILD_NOTE_HANDOFF:-$GATE_REPRO_DIR/$slug.build}"
+    : >"$SCE_GATE_BUILD_NOTE"
     start_ms=$(gate_now_ms)
     if [[ -n "${CONTAINER_OF[$slug]:-}" ]]; then
         gate_cmd=(gate_in_container "$slug" "${CONTAINER_OF[$slug]}")
@@ -1275,6 +1292,9 @@ for slug in "${ORDER[@]}"; do
     fi
     "${gate_cmd[@]}" || {
         rc=$?
+        # How it ended, first: a gate ended by a signal, or while a build ran,
+        # said nothing of its own above.
+        gate_end_report "$slug" "$rc" "$SCE_GATE_BUILD_NOTE" >&2 || true
         # Exit 3 is `sce_gate_cannot_run`: the gate judged nothing, for want of
         # a tool or an input of its own, or since a tool it ran ended before it
         # answered (out of memory, or by a clock). The gate has said which, and

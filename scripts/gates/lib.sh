@@ -458,12 +458,16 @@ sce_gate_build() {
 
     # The group is on the left of `||`, so `set -e` does not end the gate
     # when the pipeline fails; the build's own status is read from PIPESTATUS.
+    # The runner is told which log the build writes while it runs, and that it
+    # has ended once it has (`_sce_gate_build_note`).
+    _sce_gate_build_note "$log"
     {
         NINJA_STATUS="${NINJA_STATUS:-[%f/%t %es] }" \
             cmake --build "$dir" "$@" --parallel "$(sce_build_jobs)" 2>&1 \
             | tee "$log" | _sce_gate_build_progress
         statuses=("${PIPESTATUS[@]}")
     } || true
+    _sce_gate_build_note ""
     if [[ "${statuses[0]:-1}" == 0 ]]; then
         return 0
     fi
@@ -491,6 +495,25 @@ sce_gate_build() {
         tail -60 "$log" >&2
     fi
     return 1
+}
+
+# The note of the build that is running, in the file the runner hands each
+# gate (`SCE_GATE_BUILD_NOTE`, scripts/gate): the absolute path of the build's
+# log while it runs, and nothing once it has ended. A gate that ends while a
+# build runs, by a signal or with the machine that ran it, says nothing of its
+# own; the runner reads the note and shows the last lines of that log
+# (`gate_end_report`, scripts/lib/gate_end.sh). No note is kept where no
+# runner handed a file.
+_sce_gate_build_note() {
+    [[ -n "${SCE_GATE_BUILD_NOTE:-}" ]] || return 0
+    if [[ -z "$1" ]]; then
+        : >"$SCE_GATE_BUILD_NOTE" 2>/dev/null || true
+    elif [[ "$1" == /* ]]; then
+        printf '%s\n' "$1" >"$SCE_GATE_BUILD_NOTE" 2>/dev/null || true
+    else
+        printf '%s\n' "$PWD/$1" >"$SCE_GATE_BUILD_NOTE" 2>/dev/null || true
+    fi
+    return 0
 }
 
 # The build's progress lines from its output on stdin: the first, and then one
@@ -574,8 +597,55 @@ sce_gate_configure_tree() {
 # the hook composed its cleanups into one function.
 SCE_GATE_CLEANUPS=()
 sce_gate_on_exit() { SCE_GATE_CLEANUPS+=("$1"); }
+
+# ── A gate that ends red without a verdict says what it ended on ──
+#
+# Every verdict a gate gives ends it with an `exit` it asks for, after the
+# words that say why (`sce_gate_fail`, `sce_gate_cannot_run`, `sce_gate_skip`,
+# or the gate's own). A gate that ends red on any other command ended where
+# `set -e` or `set -u` (top of this file) met a command whose failure no check
+# of the gate reads, and said nothing: the runner printed its FAILED line under
+# the gate's last progress line, with no cause. Measured 2026-12-20: five jobs
+# of `cpp-thread-safe` and `cpp-thread-safe-suites` on three commits of main
+# (156151327837, 156158369845, 156197591000, 156274193121, 156306264732) ended
+# so right after their build, on the read of a file only root may read in
+# `sce_gate_tsan_start`. The EXIT trap sees the command the shell ended on
+# (`BASH_COMMAND`) and the functions it was in, but not the line inside the
+# innermost one, so the function and the place it was called from are said.
+#
+# Usage: _sce_gate_say_unchecked_end <status> <command>, from the EXIT trap
+# alone: the frames read below start at the trap's caller.
+_sce_gate_say_unchecked_end() {
+    local rc="$1" command="$2" i=2 where="" defined caller
+    case "$command" in
+        exit | "exit "*) return 0 ;;
+    esac
+    # FUNCNAME[0] is this function and FUNCNAME[1] the trap's; from 2 on each
+    # is a function the gate was in, defined in BASH_SOURCE[i] and called from
+    # BASH_SOURCE[i+1] at line BASH_LINENO[i], down to the script (`main`).
+    while (( i < ${#FUNCNAME[@]} )) && [[ "${FUNCNAME[i]}" != main ]]; do
+        defined="${BASH_SOURCE[i]:-?}"
+        caller="${BASH_SOURCE[i+1]:-?}"
+        where="$where
+    in ${FUNCNAME[i]} (${defined#"$SCE_REPO_ROOT"/}), called from ${caller#"$SCE_REPO_ROOT"/}:${BASH_LINENO[i]:-?}"
+        i=$(( i + 1 ))
+    done
+    if [[ -z "$where" ]]; then
+        defined="${BASH_SOURCE[i]:-$_SCE_GATE_SCRIPT}"
+        where="
+    at the top level of ${defined#"$SCE_REPO_ROOT"/}"
+    fi
+    printf '\nERROR gate[%s]: ended with status %s on a command no check of the gate reads, not on a verdict of its own (set -e ends a gate where such a command fails):\n    %s%s\n' \
+        "$SCE_GATE_SLUG" "$rc" "$command" "$where" >&2
+}
+
 _sce_gate_run_cleanups() {
     local rc=$? c
+    # The command the gate ended on, read before anything here runs another.
+    local ended_on="$BASH_COMMAND"
+    if (( rc != 0 )); then
+        _sce_gate_say_unchecked_end "$rc" "$ended_on" || true
+    fi
     # A script run by itself ends red with what reproduces its failure (3 is
     # "could not run", which claims nothing about the tree to reproduce).
     if (( _SCE_GATE_REPRO_OWN )); then
