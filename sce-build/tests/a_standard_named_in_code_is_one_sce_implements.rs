@@ -335,16 +335,33 @@ const IMPLEMENTED: &[Implemented] = &[
     },
     Implemented {
         token: "RFC 9485",
-        scope: &["sce-build/src/forge/error.rs"],
+        scope: &[
+            "sce-build/src/forge/error.rs",
+            "sce-build/src/forge/static_datamodel.rs",
+            "backends/c/runtime/include/sce/event_payload.h",
+            "backends/c/runtime/include/sce/saved_values.h",
+            "sce/include/common/IRegexp.h",
+            "backends/go/runtime/iregexp.go",
+            "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/IRegexp.kt",
+            "backends/python/runtime/sce_runtime/iregexp.py",
+            "backends/rust/runtime/src/event_payload.rs",
+            "backends/swift/runtime/Sources/SceRuntime/IRegexp.swift",
+        ],
         why: "SCE reads a regular expression a document writes as the \
               I-Regexp that document defines (docs/adr/0149, D2): \
               forge/regexp_literal.rs and the regexp runtime crate read it by \
               that grammar and build its automaton. The build refuses a text \
               the grammar stops on, and the refusal's message names the \
-              grammar it broke, which is why it is read as code. One file: \
-              the reader and the runtime name the document only in their own \
-              comments. The name appears because SCE consumes the grammar, \
-              not because anything branches on the document.",
+              grammar it broke, which is why it is read as code: error.rs \
+              for a pattern a document writes, static_datamodel.rs for a \
+              literal a machine holds where a regexp field is written. Each \
+              runtime reads a regexp that arrives at run time (an event's \
+              payload, a saved state restored, a value a host built) by the \
+              same grammar, and refuses one it stops on with the same \
+              sentence: the C runtime's payload and saved-value readers, the \
+              C++ IRegexp.h, and the Go, Kotlin, Python, Rust and Swift \
+              readers, one file each. The name appears because SCE consumes \
+              the grammar, not because anything branches on the document.",
     },
 ];
 
@@ -406,9 +423,22 @@ const NOT_PRODUCTION: &[&str] = &[
     "backends/rust/probes/",
 ];
 
+/// File-name suffixes that mark a test file beside the code it tests.
+///
+/// Go keeps its tests in the package's own directory, and the toolchain tells
+/// them apart by this suffix alone: a `_test.go` file is compiled for `go test`
+/// and never into the package. It is the file-level form of the convention
+/// [`TEST_TREE_SEGMENTS`] reads from a directory, as `#[cfg(test)]` is
+/// Rust's, so a test asserting the exact sentence a runtime writes is a test's
+/// position here too.
+const TEST_FILE_SUFFIXES: &[&str] = &["_test.go"];
+
 /// Whether the sweep reads this path.
 fn is_production(path: &str) -> bool {
     !NOT_PRODUCTION.iter().any(|x| path.starts_with(x))
+        && !TEST_FILE_SUFFIXES
+            .iter()
+            .any(|suffix| path.ends_with(suffix))
         && !path
             .split('/')
             .any(|segment| TEST_TREE_SEGMENTS.contains(&segment))
@@ -986,6 +1016,15 @@ fn every_entry_is_still_carrying_weight() {
          apply.",
         unused.join("\n"),
     );
+}
+
+/// A Go test file is a test's position, by its suffix, and its package's own
+/// files beside it are production.
+#[test]
+fn a_go_test_file_is_set_aside_by_its_suffix() {
+    assert!(!is_production("backends/go/runtime/saved_state_test.go"));
+    assert!(is_production("backends/go/runtime/saved_state.go"));
+    assert!(is_production("backends/go/runtime/test_vectors.go"));
 }
 
 /// The test trees are derived from the tree, not listed by hand.
