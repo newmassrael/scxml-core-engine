@@ -1568,13 +1568,13 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
 
 impl<E: Clone, const K: usize> Kept<'_, E, K> {
     /// Whether this keep does anything with an entry beside noting where the
-    /// first ends, by the site's tables `tables` of a slot and of a kind for
-    /// each rank: it judges entries, holds the first, or keeps or notes one by
-    /// its rank. Asked once for each walk, so a walk whose view keeps nothing
-    /// hands it no entry.
+    /// first ends, `by_rank` saying whether the site's rule places an entry by
+    /// its rank ([`ChainSiteRule::places_by_rank`]): it judges entries, holds
+    /// the first, or keeps or notes one by its rank. Asked once for each walk,
+    /// so a walk whose view keeps nothing hands it no entry.
     #[inline(always)]
-    fn keeps(&self, (slot_of, kind_of): (&[u8], &[u8])) -> bool {
-        self.judge.is_some() || self.head.is_some() || !slot_of.is_empty() || !kind_of.is_empty()
+    fn keeps(&self, by_rank: bool) -> bool {
+        self.judge.is_some() || self.head.is_some() || by_rank
     }
 
     /// Note that the `count`th entry the scan counted ends `end` bytes from
@@ -1586,30 +1586,20 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
         }
     }
 
-    /// Keep and note `entry`, the `count`th entry the scan counted, whose
-    /// identity has the rank `rank`, by the site's tables of a slot and of a
-    /// kind for each rank: judge it, note it as the first of its kind where a
-    /// gate asks for it and none was before it, and put it in the slot of its
-    /// rank, in place of the entry of that identity kept before it, and, the
+    /// Keep and note `entry`, the `count`th entry the scan counted, in the
+    /// slot `slot` and as the kind `kind` the site's rule places the rank of
+    /// its identity in ([`ChainSiteRule::placed`]), each past every slot and
+    /// kind where it places it in none: judge it, note it as the first of its
+    /// kind where a gate asks for it and none was before it, and put it in its
+    /// slot, in place of the entry of that identity kept before it, and, the
     /// first entry counted, where the view holds its chain's first entry.
     #[inline(always)]
-    fn counted(
-        &mut self,
-        entry: E,
-        count: u32,
-        rank: Option<u32>,
-        (slot_of, kind_of): (&[u8], &[u8]),
-    ) {
+    fn counted(&mut self, entry: E, count: u32, (slot, kind): (usize, usize)) {
         if let Some(judge) = self.judge.as_deref_mut() {
             judge.judge(&entry);
         }
         let first = count == 1;
-        let rank = rank.and_then(|rank| usize::try_from(rank).ok());
-        let place = |table: &[u8]| {
-            rank.and_then(|rank| table.get(rank))
-                .map_or(usize::MAX, |&place| usize::from(place))
-        };
-        if let Some(noted) = self.first.get_mut(place(kind_of)) {
+        if let Some(noted) = self.first.get_mut(kind) {
             if noted.is_none() {
                 // The entry stands last among those counted.
                 *noted = Some(usize::try_from(count - 1).unwrap_or(usize::MAX));
@@ -1620,7 +1610,7 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
         } else {
             None
         };
-        match (self.slots.get_mut(place(slot_of)), head) {
+        match (self.slots.get_mut(slot), head) {
             (Some(slot), Some(head)) => {
                 *head = Some(entry.clone());
                 slot.set(entry);
@@ -1663,11 +1653,21 @@ pub trait Admits: sealed::Sealed + Copy {
     /// hook names judges each entry by ([`ChainAdmit::admits`]).
     fn admission(self) -> Option<&'static ChainAdmit>;
 
-    /// The slot and the kind the chain's view keeps and notes the entry of
-    /// each rank this admits in, [`NO_PLACE`] where it has none, each empty
-    /// where the view keeps or notes nothing by rank: the runs of its set's
-    /// table of places this names ([`ChainTables::PLACES`]).
-    fn places(self) -> (&'static [u8], &'static [u8]);
+    /// Whether the chain's view keeps or notes an entry by the rank of its
+    /// identity at all: whether this names a run of its set's table of places
+    /// ([`ChainTables::PLACES`]). A walker asks it once for each walk.
+    fn places_by_rank(self) -> bool;
+
+    /// The slot and the kind the chain's view keeps and notes the entry of the
+    /// rank `rank` in: the place each run of its set's table of places this
+    /// names holds at the rank ([`ChainTables::PLACES`]), [`NO_PLACE`] where
+    /// the run places the rank nowhere, and `usize::MAX` where this names no
+    /// run or the entry has no rank, each past every slot and kind a view has.
+    /// Read entry by entry where the walker keeps it, a load at the run's
+    /// start and the rank: nothing of a run is read before the walk, so no
+    /// count of the identities the admission states is taken in it
+    /// (docs/adr/0225, D7, fifth amendment).
+    fn placed(self, rank: Option<u32>) -> (usize, usize);
 
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier` is shown to the hook of the read, judged by the set `reader`
@@ -1828,8 +1828,13 @@ impl<T: ChainTables> Admits for AdmitsEvery<T> {
 
     /// None: an entry admitted by none has no rank.
     #[inline(always)]
-    fn places(self) -> (&'static [u8], &'static [u8]) {
-        (&[], &[])
+    fn places_by_rank(self) -> bool {
+        false
+    }
+
+    #[inline(always)]
+    fn placed(self, _rank: Option<u32>) -> (usize, usize) {
+        (usize::MAX, usize::MAX)
     }
 
     #[inline(always)]
@@ -1980,23 +1985,31 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
         T::ADMITS.get(usize::from(self.at))
     }
 
-    /// The runs of `T`'s table of places this names, each as long as the
-    /// admission states identities: within the table by [`Self::placing`],
-    /// which made them.
+    /// Whether this names a run of `T`'s table of places for the slots or the
+    /// kinds of its view.
     #[inline(always)]
-    fn places(self) -> (&'static [u8], &'static [u8]) {
-        if self.slot_of == NO_PLACES && self.kind_of == NO_PLACES {
-            return (&[], &[]);
-        }
-        let stated = self.admission().map_or(0, ChainAdmit::stated);
-        let run = |from: u16| -> &'static [u8] {
-            if from == NO_PLACES {
-                return &[];
-            }
-            let from = usize::from(from);
-            T::PLACES.get(from..from + stated).unwrap_or(&[])
+    fn places_by_rank(self) -> bool {
+        self.slot_of != NO_PLACES || self.kind_of != NO_PLACES
+    }
+
+    /// The places each run this names holds at `rank`: within the table for
+    /// every rank the admission states, by [`Self::placing`], which made the
+    /// runs, so a rank the admission answered is read at its run's start and
+    /// the rank, and the table's bound is a test no such rank fails.
+    #[inline(always)]
+    fn placed(self, rank: Option<u32>) -> (usize, usize) {
+        let Some(rank) = rank.and_then(|rank| usize::try_from(rank).ok()) else {
+            return (usize::MAX, usize::MAX);
         };
-        (run(self.slot_of), run(self.kind_of))
+        let at = |from: u16| {
+            if from == NO_PLACES {
+                return usize::MAX;
+            }
+            T::PLACES
+                .get(usize::from(from).saturating_add(rank))
+                .map_or(usize::MAX, |&place| usize::from(place))
+        };
+        (at(self.slot_of), at(self.kind_of))
     }
 
     /// An admission past its table, which [`Self::new`] makes none of, admits
@@ -2203,7 +2216,7 @@ where
             more = C::follows(&entry);
         }
         keep.ended(count, reader.position() - start);
-        keep.counted(entry, count, None, (&[], &[]));
+        keep.counted(entry, count, (usize::MAX, usize::MAX));
         if !with_frame && !more {
             break;
         }
@@ -2291,7 +2304,7 @@ impl RuleScan {
 /// the place of its [`ChainAdmit`] in the table of the admissions of its set,
 /// or [`AdmitsEvery`] where its document states none), with where the runs
 /// of the slot and the kind the site's view keeps and notes the entry of each
-/// rank in start in the table of the places of its set ([`Admits::places`],
+/// rank in start in the table of the places of its set ([`Admits::placed`],
 /// [`AdmitsReading::placing`], [`ChainTables::PLACES`]).
 ///
 /// A value of a pointer and two numbers, which a generated codec names in a
@@ -2349,12 +2362,20 @@ impl<A: Admits> ChainSiteRule<A> {
         self.admit.admission()
     }
 
-    /// The slot and the kind the site's view keeps and notes the entry of
-    /// each rank in ([`Admits::places`]), by which a walker keeps and notes
+    /// Whether the site's view keeps or notes an entry by the rank of its
+    /// identity at all ([`Admits::places_by_rank`]): what a walker asks once
+    /// for each walk, before it hands its keep any entry ([`Kept`]).
+    #[inline(always)]
+    pub fn places_by_rank(&self) -> bool {
+        self.admit.places_by_rank()
+    }
+
+    /// The slot and the kind the site's view keeps and notes the entry of the
+    /// rank `rank` in ([`Admits::placed`]), by which a walker keeps and notes
     /// what it counts ([`Kept`]).
     #[inline(always)]
-    pub fn places(&self) -> (&'static [u8], &'static [u8]) {
-        self.admit.places()
+    pub fn placed(&self, rank: Option<u32>) -> (usize, usize) {
+        self.admit.placed(rank)
     }
 
     /// Read the body of the entry whose identifier carrier is `carrier`, which
@@ -2455,25 +2476,20 @@ where
         "a chain's rule hands its entries the inputs its walk reads them with"
     );
     // What is constant over the chain is read once, before its first entry:
-    // the site, the carrier's place, the tables of places and whether the
-    // view keeps anything at all.
+    // the site, the carrier's place and whether the view keeps anything at
+    // all. The places of a rank are read where an entry of it is kept.
     let (site, place) = (rule.site, scan.carrier);
-    let tables = rule.places();
     debug_assert!(
-        tables
-            .0
-            .iter()
-            .all(|&slot| slot == NO_PLACE || usize::from(slot) < keep.slots.len()),
-        "a kept identity's slot is one of the view's slots"
+        (0..rule.admission().map_or(0, ChainAdmit::stated)).all(|rank| {
+            let (slot, kind) = rule.placed(u32::try_from(rank).ok());
+            let within = |place: usize, places: usize| {
+                place == usize::MAX || place == usize::from(NO_PLACE) || place < places
+            };
+            within(slot, keep.slots.len()) && within(kind, keep.first.len())
+        }),
+        "a kept identity's slot is one of the view's slots, and a noted one's kind one of its kinds"
     );
-    debug_assert!(
-        tables
-            .1
-            .iter()
-            .all(|&kind| kind == NO_PLACE || usize::from(kind) < keep.first.len()),
-        "a noted identity's kind is one of the kinds the view notes"
-    );
-    let keeps = keep.keeps(tables);
+    let keeps = keep.keeps(rule.places_by_rank());
     let start = reader.position();
     let mut count = 0u32;
     let mut seen = A::Seen::default();
@@ -2499,7 +2515,7 @@ where
         W::advance(&entry, &mut keep.args);
         keep.ended(count, reader.position() - start);
         if keeps {
-            keep.counted(entry, count, admitted.rank, tables);
+            keep.counted(entry, count, rule.placed(admitted.rank));
         }
         another = chain.after(reader, carrier);
     }
@@ -5731,8 +5747,10 @@ mod tests {
     /// what the rule names is what its tables hold at those places.
     ///
     /// Turns red where `ChainSiteRule` holds a scan, an admission or a table
-    /// of places by pointer beside its site, or where `ChainSiteRule::scan` or
-    /// `AdmitsReading::admission` reads another place than the one named.
+    /// of places by pointer beside its site, where `ChainSiteRule::scan` or
+    /// `AdmitsReading::admission` reads another place than the one named, or
+    /// where `AdmitsReading::placed` reads a rank's place off another place
+    /// than its run's start and the rank.
     #[test]
     fn a_sites_rule_is_its_site_and_two_places_in_its_sets_tables() {
         const RULE: ChainSiteRule<AdmitsReading<Tables, ()>> =
@@ -5746,16 +5764,28 @@ mod tests {
         assert_eq!(RULE.admission(), Some(&RULED));
         assert_eq!(ALL.scan(), Some(&FRAME_BY_EXTRA));
         assert_eq!(ALL.admission(), None);
-        // The places of a view are two runs of the set's table, as long as
-        // the admission states identities; none where it names none.
+        // The places of a view are two runs of the set's table, read at the
+        // run's start and the rank; none where it names none, and none for an
+        // entry with no rank.
         const PLACED: ChainSiteRule<AdmitsReading<Tables, ()>> =
             ChainSiteRule::new(&SITE, 2, AdmitsReading::new(0).placing(0, 3));
-        assert_eq!(PLACED.places(), (&KEPT_ONE_TWO[..], &NOTED_FIVE_TWO[..]));
         const NOTING: ChainSiteRule<AdmitsReading<Tables, ()>> =
             ChainSiteRule::new(&SITE, 2, AdmitsReading::new(0).placing(NO_PLACES, 6));
-        assert_eq!(NOTING.places(), (&[][..], &KEPT_ONE[..]));
-        assert_eq!(RULE.places(), (&[][..], &[][..]));
-        assert_eq!(ALL.places(), (&[][..], &[][..]));
+        let none = usize::MAX;
+        for rank in 0..3u32 {
+            let at = rank as usize;
+            let (kept, noted) = (
+                usize::from(KEPT_ONE_TWO[at]),
+                usize::from(NOTED_FIVE_TWO[at]),
+            );
+            assert_eq!(PLACED.placed(Some(rank)), (kept, noted));
+            assert_eq!(NOTING.placed(Some(rank)), (none, usize::from(KEPT_ONE[at])));
+            assert_eq!(RULE.placed(Some(rank)), (none, none));
+            assert_eq!(ALL.placed(Some(rank)), (none, none));
+        }
+        assert_eq!(PLACED.placed(None), (none, none));
+        assert!(PLACED.places_by_rank() && NOTING.places_by_rank());
+        assert!(!RULE.places_by_rank() && !ALL.places_by_rank());
     }
 
     /// A set's table of places is its runs one after the other, and its
