@@ -4691,6 +4691,13 @@ fn read_codec_file_as<R>(
     else {
         return Ok(None);
     };
+    // The enrichment below reads each codec import through this function
+    // again, so a read follows the import graph down: the graph under the
+    // document is held acyclic before it, which bounds that descent by the
+    // graph's depth whichever caller starts it (a compile, a set, the
+    // conformance schedule), and refuses a cycle by name.
+    forge::cross_kind_check::check(&parsed, base_dir, label.diagnostic_label)
+        .map_err(|err| loaded.positions.authored(err))?;
     let forge::model::ForgeDocument::Codec(model) = parsed.document else {
         return Ok(None);
     };
@@ -6632,6 +6639,30 @@ pub fn compile_forge_from_parsed(
             label.diagnostic_label,
         )
     })?;
+
+    // A view is read into its plan, with every view it imports, before the
+    // import graph is walked: a cycle of views is refused as one
+    // (`view/cycle`, docs/adr/0151, D3), and every refusal of D12 the
+    // document's plan gives is given here, once, before any backend is asked,
+    // so the verdict does not depend on the language.
+    let view_plan = forge::view::typed_plan(parsed, base_dir, label.diagnostic_label)?;
+
+    // The import graph: a cycle below this document is refused, and the
+    // transitive `<sce:import>` closure this compile read is returned —
+    // reported below as `GeneratedOutput::deps`. Whether an import's
+    // members exist is the expression layer's question, asked where each
+    // expression is read.
+    //
+    // Walked before any import is enriched: the enrichment reads each codec
+    // import as it is generated, its own imports enriched in turn
+    // (`read_codec_file_as`), and that read follows the graph down. So the
+    // graph is held acyclic first, and a cycle is named from this document,
+    // as the one compiled. ⚠ Walked after the enrichment, a cycle of codecs
+    // compiled for Rust recursed through it until the stack ran out (from
+    // 2026-12-03, when the Rust enrichment began to read each codec import
+    // as it is generated, to 2026-12-21).
+    let import_sources = forge::cross_kind_check::check(parsed, base_dir, label.diagnostic_label)?;
+
     let mut import_ctx = forge::generator::resolve_imports(&parsed.imports, &language, options)
         .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
 
@@ -6709,20 +6740,6 @@ pub fn compile_forge_from_parsed(
             import_ctx.extend(kept_ctx);
         }
     }
-
-    // A view is read into its plan, with every view it imports, before the
-    // import graph is walked: a cycle of views is refused as one
-    // (`view/cycle`, docs/adr/0151, D3), and every refusal of D12 the
-    // document's plan gives is given here, once, before any backend is asked,
-    // so the verdict does not depend on the language.
-    let view_plan = forge::view::typed_plan(parsed, base_dir, label.diagnostic_label)?;
-
-    // The import graph: a cycle below this document is refused, and the
-    // transitive `<sce:import>` closure this compile read is returned —
-    // reported below as `GeneratedOutput::deps`. Whether an import's
-    // members exist is the expression layer's question, asked where each
-    // expression is read.
-    let import_sources = forge::cross_kind_check::check(parsed, base_dir, label.diagnostic_label)?;
 
     // Physical-quantity unit-mismatch
     // arithmetic verification. Walks expression sites whose typed

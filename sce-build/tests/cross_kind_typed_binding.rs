@@ -325,3 +325,55 @@ fn a_cycle_through_a_document_held_in_memory_runs_from_it() {
         other => panic!("expected Validation, got {other:?}"),
     }
 }
+
+/// A codec read as a tree reads it, its imports resolved and enriched
+/// (`sce_build::codec_construct_refusal_file`, which a set and the conformance
+/// schedule ask before anything is compiled), is refused for a cycle below it,
+/// named from the document read. The enrichment reads each codec import in
+/// the same way, so the read follows the import graph down: it recursed
+/// around `cycle_a -> cycle_b -> cycle_a` until the stack ran out while the
+/// graph was not held acyclic before it.
+#[test]
+fn a_cycle_below_a_codec_read_as_a_tree_reads_it_is_refused_from_it() {
+    let dir = tempdir().expect("tempdir");
+    write_fixture(
+        dir.path(),
+        "cycle_a.scxml",
+        &codec_importing("cycle_a", &[("cycle_b.scxml", "b")]),
+    );
+    write_fixture(
+        dir.path(),
+        "cycle_b.scxml",
+        &codec_importing("cycle_b", &[("cycle_a.scxml", "a")]),
+    );
+    for language in [Language::Rust, Language::Cpp, Language::Go] {
+        let refused = sce_build::codec_construct_refusal_file(
+            &dir.path().join("cycle_a.scxml"),
+            &[],
+            &ForgeCompileOptions::default(),
+            language,
+        );
+        let Err(err) = refused else {
+            panic!("{language:?}: cycle_a.scxml imports itself through cycle_b.scxml and was read");
+        };
+        assert_eq!(
+            err.location.file, "cycle_b.scxml",
+            "{language:?}: the import that closes the cycle"
+        );
+        match err.error {
+            sce_build::forge::error::ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::CrossKindCircularDependency { cycle } => {
+                    assert_eq!(
+                        cycle,
+                        vec!["cycle_a.scxml", "cycle_b.scxml", "cycle_a.scxml"],
+                        "{language:?}: the cycle runs from the document read"
+                    );
+                }
+                other => {
+                    panic!("{language:?}: expected CrossKindCircularDependency, got {other:?}")
+                }
+            },
+            other => panic!("{language:?}: expected Validation, got {other:?}"),
+        }
+    }
+}
