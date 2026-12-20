@@ -1128,6 +1128,12 @@ gate_in_container() {
         inner=(bash -c '"$@"; rc=$?; /opt/sce-sccache/sccache --show-stats >&2; exit "$rc"' \
             gate-in-container "${inner[@]}")
     fi
+    # Each tool's home is declared, not looked up. The container runs as the
+    # caller's uid, which the image's account database need not hold (a hosted
+    # runner's 1001 against ubuntu's one account, 1000), and a JVM takes
+    # `user.home` from that database, not from $HOME: Gradle then kept its
+    # cache outside /sce-cache, where neither the workflows' cache nor a test
+    # that asks the build for its classpath finds it.
     # The commands that reproduce a failure inside come back through the cache
     # directory, and are printed out here, where the step summary is.
     : >"$cache/repro.jsonl"
@@ -1135,6 +1141,7 @@ gate_in_container() {
         -e SCE_GATE_CONTAINER="$containerfile" \
         -e SCE_GATE_REPRO_HANDOFF=/sce-cache/repro.jsonl \
         -e HOME=/sce-cache/home -e CARGO_HOME=/sce-cache/cargo \
+        -e GRADLE_USER_HOME=/sce-cache/home/.gradle \
         "${handed[@]}" \
         ${wrapper_env[@]+"${wrapper_env[@]}"} \
         "$tag" "${inner[@]}" || rc=$?
