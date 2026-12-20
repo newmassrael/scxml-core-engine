@@ -21325,6 +21325,7 @@ fn render_codec(
                         "encode_refuses_inconsistent",
                         RefusalKind::InconsistentSource,
                     ),
+                    ("encode_refuses_varint", RefusalKind::VarintOutOfRange),
                 ] {
                     ctx.insert(key.into(), raises(kind).into());
                 }
@@ -21333,6 +21334,7 @@ fn render_codec(
             None => {
                 ctx.insert("encode_refuses_mismatch".into(), refuses_mismatch.into());
                 ctx.insert("encode_refuses_inconsistent".into(), false.into());
+                ctx.insert("encode_refuses_varint".into(), false.into());
                 for (key, failure) in [
                     ("encode_refuses_length", CodecFailure::LengthOutOfRange),
                     ("encode_refuses_count", CodecFailure::TooManyElements),

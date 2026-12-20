@@ -387,6 +387,44 @@ fn a_gate_the_encode_cannot_derive_is_held_to_the_field_it_gates() {
     );
 }
 
+/// The names `text` imports from the runtime's codec module.
+fn codec_imports(text: &str) -> Vec<&str> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("from sce_forge_runtime.codec import "))
+        .map(|names| names.split(", ").collect())
+        .unwrap_or_default()
+}
+
+/// A 64-bit `quic-varint` whose value the source says is held to the
+/// sixty-two bits its encoding carries, before the first byte, and the class
+/// the encode raises past them is one the module imports (docs/adr/0198 D5);
+/// a module whose encode refuses no such value imports none.
+///
+/// Turns red where `codec.py.jinja2` drops the `VleWidthOverflow` import of
+/// `encode_refuses_varint`, or where `render` stops setting that flag from the
+/// plan's totality: the module then raised a name it never bound, a
+/// `NameError` at the first value past the bound.
+#[test]
+fn a_varint_past_its_bits_is_refused_by_a_class_the_module_imports() {
+    let name = "codec_quic_varint_positions";
+    let text = resource_module(name);
+    holds(
+        name,
+        &text,
+        &["    if src.offset > 0x3FFFFFFFFFFFFFFF:\n        \
+           raise VleWidthOverflow(\"offset\")\n"],
+    );
+    assert!(
+        codec_imports(&text).contains(&"VleWidthOverflow"),
+        "{name}: the module imports the class its encode raises:\n{text}"
+    );
+    let other = resource_module("codec_length_shared");
+    assert!(
+        !codec_imports(&other).contains(&"VleWidthOverflow"),
+        "codec_length_shared: the module imports no class its encode never raises:\n{other}"
+    );
+}
+
 /// Two byte strings that share one length each measure it, and a value whose
 /// two differ is refused as an inconsistent source before the first byte.
 ///
