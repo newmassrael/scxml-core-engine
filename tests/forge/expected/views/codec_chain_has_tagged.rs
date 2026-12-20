@@ -780,25 +780,25 @@ pub trait CodecChainHasTaggedHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f,
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+    ) -> bool {
+        if <Self as super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        None
+        false
     }
 }
 
@@ -823,12 +823,12 @@ impl<'f, H: ?Sized + CodecChainHasTaggedHook<'f>> ::sce_forge_runtime::table::Ta
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecChainHasTaggedHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecChainHasTaggedHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 
@@ -886,25 +886,12 @@ pub const CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE: ::sce_forge_runtime::codec::Chain
 #[allow(dead_code)]
 pub type CodecChainHasTaggedEntriesWalk = super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk;
 
-/// How a view scans the chain `entries` (docs/adr/0173): where it ends,
-/// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, which the rule of the chain's site points at.
-static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainTable::new(
-        ::sce_forge_runtime::codec::ChainEnd::Flag,
-        Some(3),
-        ::sce_forge_runtime::codec::Span::range(0, 1),
-        &[],
-        0,
-    ),
-    1,
-);
 
 /// The rule of the site of the chain `entries` (docs/adr/0225, D7): the site
-/// its entries are shown to a hook at, its scan table, what it admits and
-/// the slot and the kind its view keeps and notes the entry of each rank
-/// by, which the view's read hands the walk of its hook.
-static CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+/// its entries are shown to a hook at, and the places of its scan, of what
+/// it admits and of the slot and the kind its view keeps and notes the
+/// entry of each rank by, which the view's read hands the walk of its hook.
+const CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery<super::shared_bodies::SetChains>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE, super::shared_bodies::SetChains::SCAN_9BB3DD5C0E8065DD, ::sce_forge_runtime::codec::AdmitsEvery::new());
 
 /// The group `CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide` as `CodecChainHasTaggedView` holds it.
 #[allow(dead_code)]
@@ -991,7 +978,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
             let mut _first = None;
             let mut _judge = ::sce_forge_runtime::codec::NoteKinds::<Asked, 2>::new(&mut _notes_entries);
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView, 0> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first).judging(&mut _judge);
-            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, 0>(_hook, cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE, &mut _keep);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, 0>(_hook, cursor, CODEC_CHAIN_HAS_TAGGED_ENTRIES_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }

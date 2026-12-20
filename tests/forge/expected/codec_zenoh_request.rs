@@ -1166,37 +1166,37 @@ pub trait CodecZenohRequestHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, s
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+    ) -> bool {
+        if <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        if let Some(read) = <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+        if <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        if let Some(read) = <Self as super::codec_zenoh_msg_put::CodecZenohMsgPutHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+        if <Self as super::codec_zenoh_msg_put::CodecZenohMsgPutHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        if let Some(read) = <Self as super::codec_zenoh_msg_del::CodecZenohMsgDelHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+        if <Self as super::codec_zenoh_msg_del::CodecZenohMsgDelHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        if let Some(read) = <Self as super::codec_zenoh_query::CodecZenohQueryHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+        if <Self as super::codec_zenoh_query::CodecZenohQueryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        None
+        false
     }
 }
 
@@ -1221,12 +1221,12 @@ impl<'f, H: ?Sized + CodecZenohRequestHook<'f>> ::sce_forge_runtime::table::Tabl
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecZenohRequestHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecZenohRequestHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 
@@ -1302,14 +1302,12 @@ pub const CODEC_ZENOH_REQUEST_EXTENSIONS_SITE: ::sce_forge_runtime::codec::Chain
 #[allow(dead_code)]
 pub type CodecZenohRequestExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
-// The chain `extensions` is scanned by the rule other chains of its set state
-// alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
 
 /// The rule of the site of the chain `extensions` (docs/adr/0225, D7): the site
-/// its entries are shown to a hook at, its scan table, what it admits and
-/// the slot and the kind its view keeps and notes the entry of each rank
-/// by, which the view's read hands the walk of its hook.
-static CODEC_ZENOH_REQUEST_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_REQUEST_EXTENSIONS_SITE, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+/// its entries are shown to a hook at, and the places of its scan, of what
+/// it admits and of the slot and the kind its view keeps and notes the
+/// entry of each rank by, which the view's read hands the walk of its hook.
+const CODEC_ZENOH_REQUEST_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery<super::shared_bodies::SetChains>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_REQUEST_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsEvery::new());
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -1419,7 +1417,7 @@ impl<'a> CodecZenohRequestView<'a> {
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'_>, 0> = ::sce_forge_runtime::codec::Kept::new([]);
-            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, &CODEC_ZENOH_REQUEST_EXTENSIONS_SITE_RULE, &mut _keep);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, CODEC_ZENOH_REQUEST_EXTENSIONS_SITE_RULE, &mut _keep);
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;

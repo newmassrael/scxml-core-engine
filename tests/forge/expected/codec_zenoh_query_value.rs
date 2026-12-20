@@ -495,25 +495,25 @@ pub trait CodecZenohQueryValueHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+    ) -> bool {
+        if <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        None
+        false
     }
 }
 
@@ -538,12 +538,12 @@ impl<'f, H: ?Sized + CodecZenohQueryValueHook<'f>> ::sce_forge_runtime::table::T
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecZenohQueryValueHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecZenohQueryValueHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 
@@ -614,25 +614,12 @@ impl<'f, H: super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>> ::sce_
     }
 }
 
-/// How a view scans the chain `exts` (docs/adr/0173): where it ends,
-/// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, which the rule of the chain's site points at.
-static CODEC_ZENOH_QUERY_VALUE_EXTS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainTable::new(
-        ::sce_forge_runtime::codec::ChainEnd::Flag,
-        None,
-        ::sce_forge_runtime::codec::Span::range(7, 1),
-        &[],
-        1,
-    ),
-    0,
-);
 
 /// The rule of the site of the chain `exts` (docs/adr/0225, D7): the site
-/// its entries are shown to a hook at, its scan table, what it admits and
-/// the slot and the kind its view keeps and notes the entry of each rank
-/// by, which the view's read hands the walk of its hook.
-static CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_QUERY_VALUE_EXTS_SITE, &CODEC_ZENOH_QUERY_VALUE_EXTS_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);
+/// its entries are shown to a hook at, and the places of its scan, of what
+/// it admits and of the slot and the kind its view keeps and notes the
+/// entry of each rank by, which the view's read hands the walk of its hook.
+const CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery<super::shared_bodies::SetChains>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_QUERY_VALUE_EXTS_SITE, super::shared_bodies::SetChains::SCAN_891402C943AB3983, ::sce_forge_runtime::codec::AdmitsEvery::new());
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -702,7 +689,7 @@ impl<'a> CodecZenohQueryValueView<'a> {
             let mut _law = ::sce_forge_runtime::codec::Judging::<CodecZenohQueryValueExtsLaw, _>::new(());
             let mut _first = None;
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_zenoh_value_entry::CodecZenohValueEntryView<'_>, 1> = ::sce_forge_runtime::codec::Kept::new([0]).heading(&mut _first).judging(&mut _law);
-            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecZenohQueryValueExtsWalk, _, 1>(_hook, cursor, &CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE, &mut _keep);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<CodecZenohQueryValueExtsWalk, _, 1>(_hook, cursor, CODEC_ZENOH_QUERY_VALUE_EXTS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             exts = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, [0]), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }

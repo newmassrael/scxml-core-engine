@@ -10,22 +10,141 @@ use sce_forge_runtime::codec::SceReader;
 use super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprView;
 use super::codec_zenoh_wireexpr::CodecZenohWireexprView;
 
-/// How the chains of the set that state this rule alike are scanned
-/// (docs/adr/0173, docs/adr/0225 D3): where they end, their depth, the bits of
-/// the entry's carrier that end them and the place of that carrier, as data the
-/// runtime's one scan reads, handed beside what each chain admits and the site
-/// its entries are shown to a hook at.
+/// The scans, the admissions and the places the rules of the chains of the set name
+/// by place (docs/adr/0225, D7, fifth amendment): each value once, named by the
+/// digest of its expression, so the rule of a chain's site holds the site and
+/// three numbers, and a read hands its walk the rule as a value.
+pub struct SetChains;
+
+impl ::sce_forge_runtime::codec::ChainTables for SetChains {
+    const SCANS: &'static [::sce_forge_runtime::codec::ChainScanTable] = &[
+        ::sce_forge_runtime::codec::ChainScanTable::new(
+            ::sce_forge_runtime::codec::ChainTable::new(
+                ::sce_forge_runtime::codec::ChainEnd::Frame,
+                None,
+                ::sce_forge_runtime::codec::Span::range(0, 0),
+                &[],
+                0,
+            ),
+            0,
+        ),
+        ::sce_forge_runtime::codec::ChainScanTable::new(
+            ::sce_forge_runtime::codec::ChainTable::new(
+                ::sce_forge_runtime::codec::ChainEnd::Flag,
+                None,
+                ::sce_forge_runtime::codec::Span::range(7, 1),
+                &[],
+                1,
+            ),
+            0,
+        ),
+        ::sce_forge_runtime::codec::ChainScanTable::new(
+            ::sce_forge_runtime::codec::ChainTable::new(
+                ::sce_forge_runtime::codec::ChainEnd::Flag,
+                None,
+                ::sce_forge_runtime::codec::Span::range(7, 1),
+                &[],
+                0,
+            ),
+            0,
+        ),
+    ];
+    const ADMITS: &'static [::sce_forge_runtime::codec::ChainAdmit] = &[
+        ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x3, ::sce_forge_runtime::codec::Repeat::Last)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x1, ::sce_forge_runtime::codec::Repeat::Refuse), (0x3, ::sce_forge_runtime::codec::Repeat::Last)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x2, ::sce_forge_runtime::codec::Repeat::Refuse)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ).reading(0, 1),
+        ::sce_forge_runtime::codec::ChainAdmit::new(
+            &[(0x1, ::sce_forge_runtime::codec::Repeat::Last), (0x2, ::sce_forge_runtime::codec::Repeat::Last)],
+            ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
+            ::sce_forge_runtime::codec::Span::range(4, 1),
+        ).reading(2, 1),
+    ];
+    const PLACES: &'static [u8] = &::sce_forge_runtime::codec::places_of::<0>(&[
+    ]);
+}
+
 #[allow(dead_code)]
-pub(super) static CHAIN_SCAN_CEDD7133C16BC925: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
-    ::sce_forge_runtime::codec::ChainTable::new(
-        ::sce_forge_runtime::codec::ChainEnd::Flag,
-        None,
-        ::sce_forge_runtime::codec::Span::range(7, 1),
-        &[],
-        0,
-    ),
-    0,
-);
+impl SetChains {
+    /// The place of a chain's scan in the table of scans.
+    pub const SCAN_3E5475184D6C1624: u16 = 0;
+    /// The place of a chain's scan in the table of scans.
+    pub const SCAN_891402C943AB3983: u16 = 1;
+    /// The place of a chain's scan in the table of scans.
+    pub const SCAN_E66935398A102169: u16 = 2;
+    /// The place of what a chain admits in the table of admissions.
+    pub const ADMIT_7A199FC7614ED338: u16 = 0;
+    /// The place of what a chain admits in the table of admissions.
+    pub const ADMIT_A0BED56329A06711: u16 = 1;
+    /// The place of what a chain admits in the table of admissions.
+    pub const ADMIT_BE9C0DB7E2EBE21D: u16 = 2;
+    /// The place of what a chain admits in the table of admissions.
+    pub const ADMIT_D128CEB8AEDD83DA: u16 = 3;
+}
+/// What a hook of the bodies of the chains of the set is asked to be (docs/adr/0225,
+/// D7, amendment of 2026-12-20): a `BodyHook` of each view a body is read as.
+#[allow(dead_code)]
+pub trait SetBodiesHook<'f>: ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_byte::CodecBodiesByteWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>> + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>> {}
+
+impl<'f, H: ?Sized + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_byte::CodecBodiesByteWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>> + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>> SetBodiesHook<'f> for H {}
+
+/// How the bodies of the known identities of the chains of the set are read
+/// (docs/adr/0199, D4; docs/adr/0225, D7, amendments of 2026-12-20 and fifth
+/// amendment): each by the codec of the number its table holds for its rank
+/// where its chain's admission holds, or the one the set the read is judged
+/// by names for it, once, its view shown to a hook that looks at it before
+/// the entry is. One type for every chain, so one walk for each entry and
+/// one read of a body for each hook.
+#[allow(dead_code)]
+pub enum SetBodies {}
+
+impl ::sce_forge_runtime::codec::ChainBodies for SetBodies {
+    const CODECS: &'static [&'static str] = &["codec_bodies_byte", "codec_bodies_word"];
+    const NUMBERS: &'static [u8] = &[0, ::sce_forge_runtime::codec::NO_PLACE, ::sce_forge_runtime::codec::NO_PLACE, 1];
+
+    #[inline(always)]
+    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        match number {
+            0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_bodies_byte::CodecBodiesByteWalk>(body, refuse_unread),
+            1 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_bodies_word::CodecBodiesWordWalk>(body, refuse_unread),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl<'f, H: ?Sized + SetBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodiesShown<'f, H> for SetBodies {
+    const SHOWN: bool = <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_byte::CodecBodiesByteWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS || <H as ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>>::SHOWS;
+
+    #[inline(always)]
+    fn read(
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        hook: &mut H,
+        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        number: u8,
+        body: &'f [u8],
+        refuse_unread: bool,
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        match number {
+            0 => ::sce_forge_runtime::codec::read_known_body::<super::codec_bodies_byte::CodecBodiesByteWalk>(body, refuse_unread)
+                .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
+            1 => ::sce_forge_runtime::codec::read_known_body::<super::codec_bodies_word::CodecBodiesWordWalk>(body, refuse_unread)
+                .map(|view| ::sce_forge_runtime::codec::show_body(reader, hook, entry_of, &view, body)),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// What the one read of the views of a set whose fields, imports and reads are
 /// alike reads (docs/adr/0225, D4 and D6): each field of the frame, and each
 /// entry kept of its chains, at the type each of those views holds it.

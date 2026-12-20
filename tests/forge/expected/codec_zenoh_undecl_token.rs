@@ -472,25 +472,25 @@ pub trait CodecZenohUndeclTokenHook<'f>: super::codec_zenoh_decl_ext_keyexpr::Co
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+    ) -> bool {
+        if <Self as super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        None
+        false
     }
 }
 
@@ -515,12 +515,12 @@ impl<'f, H: ?Sized + CodecZenohUndeclTokenHook<'f>> ::sce_forge_runtime::table::
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecZenohUndeclTokenHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecZenohUndeclTokenHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 

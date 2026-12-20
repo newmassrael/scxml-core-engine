@@ -487,7 +487,7 @@ impl CodecBodiesTwoPlainWire {
 /// `()` among them. The view's table shows each entry it reads to the `ChainHook` of
 /// the entry's type, which the trait answers (docs/adr/0180, D4).
 #[allow(dead_code)]
-pub trait CodecBodiesTwoPlainHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_bodies_entry_two::CodecBodiesEntryTwoView> + super::codec_bodies_entry_two::CodecBodiesEntryTwoBodiesHook<'f> + super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f> {
+pub trait CodecBodiesTwoPlainHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_bodies_entry_two::CodecBodiesEntryTwoView> + super::shared_bodies::SetBodiesHook<'f> + super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f> {
     /// Show `entry`, an entry of the chain `site` the view's table read, to the
     /// `ChainHook` of its type; `None` for an entry of a type no chain the read
     /// reaches holds.
@@ -504,29 +504,29 @@ pub trait CodecBodiesTwoPlainHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f,
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
-            return Some(read);
+    ) -> bool {
+        if <Self as super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
+            return true;
         }
-        None
+        false
     }
 }
 
-impl<'f, H: ?Sized> CodecBodiesTwoPlainHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_bodies_entry_two::CodecBodiesEntryTwoView> + super::codec_bodies_entry_two::CodecBodiesEntryTwoBodiesHook<'f> + super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f> {}
+impl<'f, H: ?Sized> CodecBodiesTwoPlainHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_bodies_entry_two::CodecBodiesEntryTwoView> + super::shared_bodies::SetBodiesHook<'f> + super::codec_bodies_entry_two::CodecBodiesEntryTwoHook<'f> {}
 
 /// A `CodecBodiesTwoPlainHook` as the hook the table of `CodecBodiesTwoPlainView` shows each chain entry to
 /// (docs/adr/0180, D4): each entry is shown to the `ChainHook` of its type, as the
@@ -547,12 +547,12 @@ impl<'f, H: ?Sized + CodecBodiesTwoPlainHook<'f>> ::sce_forge_runtime::table::Ta
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecBodiesTwoPlainHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecBodiesTwoPlainHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 
@@ -607,25 +607,12 @@ pub const CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE: ::sce_forge_runtime::codec::Ch
 #[allow(dead_code)]
 pub type CodecBodiesTwoPlainExtensionsWalk = super::codec_bodies_entry_two::CodecBodiesEntryTwoWalk;
 
-/// What the chain `extensions` admits of the entries it reads (docs/adr/0173):
-/// the identities it knows, ascending, each with what a second entry of it does;
-/// the bits of the entry's carrier an identity is; and the flag that marks an
-/// entry mandatory. A participant's read judges each entry by it before its
-/// hook is shown the entry.
-static CODEC_BODIES_TWO_PLAIN_EXTENSIONS_ADMIT: ::sce_forge_runtime::codec::ChainAdmit = ::sce_forge_runtime::codec::ChainAdmit::new(
-    &[(0x1, ::sce_forge_runtime::codec::Repeat::Refuse), (0x3, ::sce_forge_runtime::codec::Repeat::Last)],
-    ::sce_forge_runtime::codec::Span { shift: 0, mask: 0x7f },
-    ::sce_forge_runtime::codec::Span::range(4, 1),
-);
-
-// The chain `extensions` is scanned by the rule other chains of its set state
-// alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
 
 /// The rule of the site of the chain `extensions` (docs/adr/0225, D7): the site
-/// its entries are shown to a hook at, its scan table, what it admits and
-/// the slot and the kind its view keeps and notes the entry of each rank
-/// by, which the view's read hands the walk of its hook.
-static CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::codec_bodies_entry_two::CodecBodiesEntryTwoBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE, &super::shared_bodies::CHAIN_SCAN_CEDD7133C16BC925, ::sce_forge_runtime::codec::AdmitsReading::new(&CODEC_BODIES_TWO_PLAIN_EXTENSIONS_ADMIT), &[], &[]);
+/// its entries are shown to a hook at, and the places of its scan, of what
+/// it admits and of the slot and the kind its view keeps and notes the
+/// entry of each rank by, which the view's read hands the walk of its hook.
+const CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_A0BED56329A06711));
 
 #[allow(dead_code)]
 #[repr(C)]
@@ -700,7 +687,7 @@ impl<'a> CodecBodiesTwoPlainView<'a> {
             let _rest = cursor.rest();
             let mut _first = None;
             let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_bodies_entry_two::CodecBodiesEntryTwoView, 0> = ::sce_forge_runtime::codec::Kept::new([]).heading(&mut _first);
-            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_bodies_entry_two::CodecBodiesEntryTwoWalk, _, 0>(_hook, cursor, &CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE_RULE, &mut _keep);
+            let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_bodies_entry_two::CodecBodiesEntryTwoWalk, _, 0>(_hook, cursor, CODEC_BODIES_TWO_PLAIN_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }

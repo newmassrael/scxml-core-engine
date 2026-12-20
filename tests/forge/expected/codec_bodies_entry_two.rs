@@ -19,54 +19,6 @@ sce_forge_runtime::with_alloc! {
 }
 
 
-/// What a hook of the bodies of the chains of the set over `CodecBodiesEntryTwo` is asked to be (docs/adr/0225,
-/// D7, amendment of 2026-12-20): a `BodyHook` of each view a body is read as.
-#[allow(dead_code)]
-pub trait CodecBodiesEntryTwoBodiesHook<'f>: ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>> {}
-
-impl<'f, H: ?Sized + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>> CodecBodiesEntryTwoBodiesHook<'f> for H {}
-
-/// How the bodies of the known identities of the chains of the set over `CodecBodiesEntryTwo` are read
-/// (docs/adr/0199, D4; docs/adr/0225, D7, amendments of 2026-12-20): each by
-/// the codec of the number its table holds for its rank where its chain's
-/// admission holds, or the one the set the read is judged by names for it,
-/// once, its view shown to the hook before the entry is. One type for every
-/// chain, so one walk.
-#[allow(dead_code)]
-pub enum CodecBodiesEntryTwoBodies {}
-
-/// The number of the codec the body of each rank of the chains of the set over `CodecBodiesEntryTwo` is read by,
-/// the run of each admission once, end to end; each admission holds where
-/// its own starts (docs/adr/0225, D7, amendments of 2026-12-20).
-impl ::sce_forge_runtime::codec::ChainBodyNumbers for CodecBodiesEntryTwoBodies {
-    const NUMBERS: &'static [u8] = &[::sce_forge_runtime::codec::NO_PLACE, 0];
-}
-
-impl<'f, H: ?Sized + CodecBodiesEntryTwoBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodies<'f, H> for CodecBodiesEntryTwoBodies {
-    fn numbered(codec: &str) -> Option<u8> {
-        match codec {
-            "codec_bodies_word" => Some(0),
-            _ => None,
-        }
-    }
-
-    #[inline(always)]
-    fn read(
-        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
-        hook: &mut H,
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        body: u8,
-        entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        match body {
-            0 => ::sce_forge_runtime::codec::read_known_body::<super::codec_bodies_word::CodecBodiesWordWalk, H>(reader, hook, set, entry_of, (entry, 1)),
-            _ => Ok(()),
-        }
-    }
-}
-
-
 // pub API: codecs are intended for cross-crate consumption (SCE_FORGE.md
 // §6 codec). The kind-agnostic conformance harness only references a
 // subset of fixtures, so unused-but-pub fields/methods would otherwise
@@ -483,22 +435,22 @@ pub trait CodecBodiesEntryTwoHook<'f> {
         None
     }
 
-    /// Read the body of the entry of the identity `entry_of.1`, whole, of the
-    /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body is read by the codec of the number at `place` of the
-    /// table of the bodies of its entry codec, as `set` judges it, and show its
-    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
-    /// 2026-12-20); `None` where the read reaches no body of the chain.
+    /// Read the body of the entry of the chain `entry_of.0` whose identifier
+    /// carrier is `entry_of.1`, which the view's table admitted by `admit` with
+    /// the rank `rank` and which occupies `entry`, by the bodies of its set, and
+    /// show its view to the hook where it looks at it (docs/adr/0225, D7,
+    /// amendments of 2026-12-20 and fifth amendment); a body refused is
+    /// recorded in `reader`. `false` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         _reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        _admit: &::sce_forge_runtime::codec::ChainAdmit,
         _entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        _set: &::sce_forge_runtime::codec::AdmissionSet,
-        _place: usize,
+        _rank: Option<u32>,
         _entry: &'f [u8],
-    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        None
+    ) -> bool {
+        false
     }
 }
 
@@ -523,12 +475,12 @@ impl<'f, H: ?Sized + CodecBodiesEntryTwoHook<'f>> ::sce_forge_runtime::table::Ta
     fn read_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        admit: &::sce_forge_runtime::codec::ChainAdmit,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
-        set: &::sce_forge_runtime::codec::AdmissionSet,
-        place: usize,
+        rank: Option<u32>,
         entry: &'f [u8],
-    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecBodiesEntryTwoHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
+    ) {
+        <H as CodecBodiesEntryTwoHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);
     }
 }
 
