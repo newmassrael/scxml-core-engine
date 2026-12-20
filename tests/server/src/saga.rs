@@ -185,6 +185,16 @@ fn item_data(item: &str, order: &str) -> String {
     )
 }
 
+/// Whether the `error.communication` whose data is `data` tells of a send this machine made
+/// that went nowhere (SCE_MESH.md section 16.7): a row that names its `source` tells instead of
+/// what that peer sent this machine. So does `restored` (row 17), raised for each peer after a
+/// restore from a checkpoint that is not clean: an order restored waiting for its reserve's answer
+/// sent that reserve by the write that kept the checkpoint (docs/adr/0182, D2), and the answer
+/// still comes.
+fn tells_of_a_send(data: &Value) -> bool {
+    data.member("source").is_none()
+}
+
 /// What an order holds, as its saved state keeps it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Order {
@@ -398,9 +408,11 @@ impl<T: Transport, E: Environment> Placing<T, E> {
         }
     }
 
-    /// The reserve out was refused at admit: it was never sent, and the order compensates.
-    fn unsent(&mut self) {
-        if self.order.waiting {
+    /// The reserve out was refused at admit: it was never sent, and the order compensates. Told
+    /// of by an `error.communication` that [`tells_of_a_send`] reads in `data`; any other is
+    /// none of the reserve's.
+    fn unsent(&mut self, data: &Value) {
+        if self.order.waiting && tells_of_a_send(data) {
             self.order.waiting = false;
             self.compensate(Outcome::Unsent);
         }
@@ -446,8 +458,8 @@ where
                 ORDER => self.place(&event.metadata.invoke_id, &data),
                 RESERVED => self.answered(&item, true),
                 REFUSED => self.answered(&item, false),
-                COMMUNICATION => self.unsent(),
-                // A row the endpoint raised that the order has no transition for (`restored`).
+                COMMUNICATION => self.unsent(&data),
+                // An event the order has no transition for.
                 _ => {}
             }
         }
@@ -787,6 +799,7 @@ pub fn audit(
 mod tests {
     use super::*;
     use sce_rust_mesh::generated::pattern_kind::PatternKind;
+    use sce_rust_mesh::signal::Signal;
 
     fn texts(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
@@ -845,6 +858,25 @@ mod tests {
             assert_eq!(Outcome::parse(outcome.name()), Some(outcome));
         }
         assert_eq!(Outcome::parse("held"), None);
+    }
+
+    /// A reserve refused at admit is told as a row of the send, and a restore from a checkpoint
+    /// that is not clean as a row of each peer that sent the machine something: only the first
+    /// ends an order unsent. Red if `tells_of_a_send` reads `restored` as a send that failed,
+    /// which compensates an order whose reserve its item took in.
+    #[test]
+    fn only_a_row_of_the_orders_send_tells_it_the_reserve_was_unsent() {
+        let row =
+            |signal: Signal| json::parse(&signal.event_data(None)).expect("a row's data is JSON");
+        assert!(tells_of_a_send(&row(Signal::BackpressureDrop { depth: 4 })));
+        assert!(tells_of_a_send(&row(Signal::SendFailed {
+            transport_error: None,
+        })));
+        for peer in [CLIENT, STOCK] {
+            assert!(!tells_of_a_send(&row(Signal::Restored {
+                source: peer.to_string(),
+            })));
+        }
     }
 
     #[test]
