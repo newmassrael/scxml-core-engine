@@ -1216,10 +1216,18 @@ sce_gate_tsan_start() {
     SCE_GATE_RUN_UNDER=(setarch "$(uname -m)" -R)
     if ! "${SCE_GATE_RUN_UNDER[@]}" true 2>"$refused"; then
         SCE_GATE_RUN_UNDER=()
-        rnd_bits="$(cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null)"
-        if [[ ! "$rnd_bits" =~ ^[0-9]+$ ]] || (( rnd_bits > 28 )); then
+        # The file is root's alone (mode 0600): a gate that runs as a user, as
+        # it does in its image on a hosted runner, cannot read it, and its
+        # refusal is said beside setarch's. Read unguarded under `set -e`, that
+        # refusal ended the gate with no word on five jobs of 2026-12-20
+        # (`_sce_gate_say_unchecked_end` names them).
+        rnd_bits="$(cat /proc/sys/vm/mmap_rnd_bits 2>>"$refused")" || rnd_bits=""
+        if [[ ! "$rnd_bits" =~ ^[0-9]+$ ]]; then
             cat "$refused" >&2
-            sce_gate_cannot_run "this kernel randomises mmap with ${rnd_bits:-an unread number of} bits (vm.mmap_rnd_bits), more than ThreadSanitizer's runtime knows, so some of its programs would not start, and this machine will not turn address randomisation off for them (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
+            sce_gate_cannot_run "this machine will not turn address randomisation off for ThreadSanitizer's programs (setarch -R, above), and how many bits its kernel randomises mmap with cannot be read here (vm.mmap_rnd_bits, which only root may read; above), so whether each of them starts cannot be said. Nothing is claimed about the tree; run the gate where setarch -R is allowed, or where vm.mmap_rnd_bits reads at most 28."
+        elif (( rnd_bits > 28 )); then
+            cat "$refused" >&2
+            sce_gate_cannot_run "this kernel randomises mmap with $rnd_bits bits (vm.mmap_rnd_bits), more than ThreadSanitizer's runtime knows, so some of its programs would not start, and this machine will not turn address randomisation off for them (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
         fi
     fi
     ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]}"} "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {

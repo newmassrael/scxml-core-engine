@@ -20,9 +20,10 @@
 //     where a hosted lane names one;
 //   * the mutation harness runs the one case it is asked for;
 //   * a gate that ends red with no verdict of its own is not silent: the gate
-//     library says the command it ended on, and the runner says the status,
-//     the signal and the build that was running (the five silent jobs of
-//     2026-12-20).
+//     library says the command it ended on, the runner says the status, the
+//     signal and the build that was running, and the start of a
+//     ThreadSanitizer program says why it cannot run where it cannot read the
+//     kernel's randomisation (the five silent jobs of 2026-12-20).
 
 mod common;
 
@@ -478,4 +479,76 @@ fn the_runner_says_how_a_red_gate_ended() {
         stdout, "gate: probe ended with status 1\n",
         "a plain status with no build running is not said alone, or the log was shown twice"
     );
+}
+
+/// Where `setarch -R` is refused, the start of a ThreadSanitizer program reads
+/// how many bits the kernel randomises mmap with, and says why it cannot run
+/// when the answer is unread or too many. The file is root's alone, and the
+/// unguarded read of it ended five jobs of 2026-12-20 under `set -e` with no
+/// word. What is expected is decided from the same file, as this test reads it.
+#[test]
+fn a_thread_sanitizer_start_that_cannot_turn_randomisation_off_says_why() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stubs = dir.path().join("stubs");
+    std::fs::create_dir(&stubs).expect("stub directory");
+    for (name, body) in [
+        (
+            "nm",
+            "#!/usr/bin/env bash\nprintf '0000000000000000 T __tsan_init\\n'\n",
+        ),
+        (
+            "setarch",
+            "#!/usr/bin/env bash\nprintf 'setarch: failed to set personality: Operation not permitted\\n' >&2\nexit 1\n",
+        ),
+        (
+            "program",
+            "#!/usr/bin/env bash\nprintf 'Probe.\\n  Case\\n'\n",
+        ),
+    ] {
+        common::executable::install_executable(&stubs.join(name), body)
+            .unwrap_or_else(|e| panic!("install stub {name}: {e}"));
+    }
+    let body = format!(
+        "PATH='{stubs}':$PATH\n\
+         sce_gate_tsan_start '{stubs}/program' '{list}'\n\
+         printf 'the program listed its cases\\n' >&2\n",
+        stubs = stubs.display(),
+        list = dir.path().join("list.txt").display()
+    );
+    let (code, stderr) = run_probe_gate(dir.path(), &body);
+    assert!(
+        !stderr.contains("not on a verdict of its own"),
+        "the start ended on a command it does not check:\n{stderr}"
+    );
+    let bits = std::fs::read_to_string("/proc/sys/vm/mmap_rnd_bits")
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    match bits {
+        None => {
+            assert_eq!(
+                code,
+                Some(3),
+                "an unread randomisation did not end the gate 3:\n{stderr}"
+            );
+            assert!(
+                stderr.contains("cannot be read here (vm.mmap_rnd_bits")
+                    && stderr.contains("Operation not permitted"),
+                "the gate does not say it cannot read the randomisation, with setarch's refusal:\n{stderr}"
+            );
+        }
+        Some(n) if n > 28 => {
+            assert_eq!(code, Some(3), "{n} bits did not end the gate 3:\n{stderr}");
+            assert!(
+                stderr.contains(&format!("randomises mmap with {n} bits")),
+                "the gate does not say how many bits it read:\n{stderr}"
+            );
+        }
+        Some(n) => {
+            assert_eq!(code, Some(0), "{n} bits ended the gate:\n{stderr}");
+            assert!(
+                stderr.contains("the program listed its cases"),
+                "the start did not go on to list the program's cases at {n} bits:\n{stderr}"
+            );
+        }
+    }
 }
