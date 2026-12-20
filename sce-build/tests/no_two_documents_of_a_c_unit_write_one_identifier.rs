@@ -81,16 +81,17 @@ fn enum_named(name: &str) -> String {
     )
 }
 
-/// An algorithm named `name` that adds two numbers, which may fail where
-/// `may_fail` says so.
-fn algorithm_named(name: &str, may_fail: bool) -> String {
+/// An algorithm named `name` that adds two numbers. A sum of two `uint32` can
+/// leave its type, so the algorithm declares `may-fail`, or the integer
+/// contract refuses it before any identifier is judged (SCE_FORGE.md §3.4.1).
+fn algorithm_named(name: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">
   <sce:signature>
     <sce:param name="a" type="uint32"/>
     <sce:param name="b" type="uint32"/>
-    <sce:return type="uint32" may-fail="{may_fail}"/>
+    <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:return expr="a + b"/>
@@ -212,7 +213,7 @@ fn a_typed_invokes_record_and_an_algorithm_of_its_name_are_refused() {
         MACHINE_OF_A_TYPED_INVOKE,
         &[(
             "sm_invoke_kid_result_t.scxml",
-            algorithm_named("sm_invoke_kid_result_t", false),
+            algorithm_named("sm_invoke_kid_result_t"),
         )],
     );
     refused_naming_both(
@@ -230,10 +231,7 @@ fn documents_whose_names_begin_as_the_machines_and_never_meet_them_are_generated
         MACHINE_OF_STATES,
         &[
             ("sm_reading.scxml", enum_named("sm_reading")),
-            (
-                "sm_state_total.scxml",
-                algorithm_named("sm_state_total", false),
-            ),
+            ("sm_state_total.scxml", algorithm_named("sm_state_total")),
         ],
     );
     let outputs = outcome.unwrap_or_else(|located| {
