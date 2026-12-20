@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14, and docs/adr/0115, D15, the amendment of
+     2026-12-20: the gate of guard_deploy.yaml as
+     guard_gate_exploration.scxml searches it, its events counted by no
+     most, for the contract guard_gate_rung_properties.scxml, which assumes a
+     check keeps coming and that each event comes to a settled gate. Counted,
+     every fair run would end at the most events, which decides each run, and
+     the gate's guarantee that it keeps taking a check would be judged of
+     none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_gate_settled_exploration">
+  <sce:machine src="guard_gate.scxml"/>
+  <sce:outside>
+    <sce:event name="gate.checked"/>
+    <sce:event name="gate.complaint"/>
+  </sce:outside>
+</scxml>

@@ -6,12 +6,16 @@
      `gate.checked` to `#gate` keeps coming. In the deployment,
      guard_rung_properties.scxml names it to discharge the gate's assumption
      that a check keeps coming, which holds only where the wire between them
-     delivers what it holds. -->
+     delivers what it holds. It assumes too that each ring comes to a settled
+     bell, so no count of rings bounds its search: under a count every fair
+     run ends at the most rings, which decides it, and BELL-1 would be judged
+     of no run (docs/adr/0115, D15, the amendment of 2026-12-20). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="properties" name="guard_bell_properties">
   <sce:machine src="guard_bell.scxml"/>
   <sce:assume>
+    <sce:arrival when="settled"/>
     <sce:recurs req="BELL-ENV-1" cond="_event.name == 'bell.rung'"/>
   </sce:assume>
   <sce:guarantee>

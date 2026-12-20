@@ -643,29 +643,38 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # binding declares a durable receipt the wire delivers each check, and the
     # gate's assumption is discharged beside the circle of safety between the
     # post and the gate, which is no circle of progress; each guarantee of the
-    # deployment then rests on the bell too, within the bound it was judged
-    # alone within, and on its own assumption that a ring keeps coming, which
-    # nothing discharges. Where the binding declares none the wire may drop
-    # every check: the discharge does not stand, the key the binding lacks
-    # named, and neither guarantee of the deployment is judged.
+    # deployment then rests on the bell too, and on what the gate and the bell
+    # assume and nothing discharges: that each event comes to them settled,
+    # and that a ring keeps coming. Where the binding declares none the wire
+    # may drop every check: the discharge does not stand, the key the binding
+    # lacks named, and neither guarantee of the deployment is judged. The gate
+    # and the bell are searched with their events counted by no most: counted,
+    # every fair run of each would end at the most events, which decides it,
+    # and neither guarantee of progress would be judged of any run
+    # (docs/adr/0115, D15, the amendment of 2026-12-20).
+    SETTLED="<sce:arrival when=\"settled\"/>"
     RUNG_DISCHARGED="discharged: \`GATE-ENV-2\` of \`gate\` by \`BELL-1\` of \`bell\`"
-    RUNG_RESTS="$GUARD_RESTS; $RUNG_DISCHARGED; \`bell\` assumes and nothing discharges BELL-ENV-1"
-    RUNG_COMPOSED="holds within: \`post\`: the most events from outside (2); \`post\`: the data of the event \`post.revoke\` the exploration names (1); \`gate\`: the most events from outside (2); \`bell\`: the most events from outside (1) reached"
+    RUNG_RESTS="$GUARD_RESTS; $RUNG_DISCHARGED; \`gate\` assumes and nothing discharges $SETTLED; \`bell\` assumes and nothing discharges $SETTLED, BELL-ENV-1"
+    RUNG_COMPOSED="holds within: \`post\`: the most events from outside (2); \`post\`: the data of the event \`post.revoke\` the exploration names (1) reached"
     judge_properties guard_rung_durable_properties.scxml guard_rung_composed_exploration.scxml 0 \
-        "\`bell\`: BELL-1 (<sce:recurs>): holds within: the most events from outside (1) reached" \
-        "\`gate\`: GATE-2 (<sce:recurs>): holds within: $GUARD_GATE reached" \
+        "\`bell\`: every macrostep ends: holds of the whole space" \
+        "\`bell\`: BELL-1 (<sce:recurs>): holds of the whole space" \
+        "\`gate\`: every macrostep ends: holds of the whole space" \
+        "\`gate\`: GATE-2 (<sce:recurs>): holds of the whole space" \
         "$GUARD_POST_DISCHARGED" \
         "$GUARD_GATE_DISCHARGED" \
         "$GUARD_BELL_DISCHARGED" \
         "$RUNG_DISCHARGED" \
-        "\`bell\`: assumed and not discharged: BELL-ENV-1" \
+        "\`gate\`: assumed and not discharged: $SETTLED" \
+        "\`bell\`: assumed and not discharged: $SETTLED, BELL-ENV-1" \
         "GUARD-1 (<sce:always>): $RUNG_COMPOSED" \
         "GUARD-1: holds of the deployment at every size of it, by composition: \`post\` keeps it judged alone; $RUNG_RESTS" \
         "GUARD-2 (<sce:always>): $RUNG_COMPOSED" \
         "GUARD-2: holds of the deployment at every size of it, by composition: \`gate\` keeps it judged alone; $RUNG_RESTS" \
         "every property holds as judged"
     RUNG_LOSSY="not discharged: \`GATE-ENV-2\` of \`gate\` by \`BELL-1\` of \`bell\`: the binding of \`bell\` for \`#gate\` declares no \`receipt: durable\`: a wire that may drop what it holds is owed no delivery, so that \`bell\` keeps sending an event is not that it keeps coming (docs/adr/0214, D6 and D14)"
-    judge_properties guard_rung_properties.scxml guard_composed_exploration.scxml 1 \
+    judge_properties guard_rung_properties.scxml guard_settled_composed_exploration.scxml 1 \
+        "\`bell\`: BELL-1 (<sce:recurs>): holds of the whole space" \
         "$GUARD_POST_DISCHARGED" \
         "$GUARD_GATE_DISCHARGED" \
         "$RUNG_LOSSY" \

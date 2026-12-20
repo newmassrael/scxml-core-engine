@@ -3700,11 +3700,14 @@ mod tests {
          coming, which no other condition lets the machine stop";
 
     /// The yard of guard_deploy.yaml argued with the progress the gate
-    /// assumes, the bell's contract with the others, judged by composition.
+    /// assumes, the bell's contract with the others, judged by composition,
+    /// the gate and the bell searched with their events counted by no most,
+    /// as their contracts assume (docs/adr/0115, D15, the amendment of
+    /// 2026-12-20). A contract a test gives the gate assumes so too.
     fn rung() -> Documents {
         read(
             "guard_rung_properties.scxml",
-            "guard_composed_exploration.scxml",
+            "guard_settled_composed_exploration.scxml",
         )
     }
 
@@ -3925,7 +3928,7 @@ mod tests {
             </sce:assume>
             <sce:guarantee><sce:recurs req="POST-2" cond="sent('#gate', 'gate.complaint')"/>
             </sce:guarantee>"#,
-            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            r#"<sce:assume><sce:arrival when="settled"/><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
             </sce:assume>
             <sce:guarantee><sce:recurs req="GATE-3" cond="sent('#post', 'post.revoke')"/>
             </sce:guarantee>"#,
@@ -3956,7 +3959,7 @@ mod tests {
             "",
             r#"<sce:guarantee><sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
             </sce:guarantee>"#,
-            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            r#"<sce:assume><sce:arrival when="settled"/><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
             </sce:assume>
             <sce:guarantee><sce:recurs req="GATE-3" cond="sent('#post', 'post.revoke')"/>
             </sce:guarantee>"#,
@@ -3992,7 +3995,7 @@ mod tests {
             </sce:assume>
             <sce:guarantee><sce:recurs req="POST-2" cond="sent('#gate', 'gate.complaint')"/>
             </sce:guarantee>"#,
-            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            r#"<sce:assume><sce:arrival when="settled"/><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
             </sce:assume>
             <sce:guarantee><sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
             </sce:guarantee>"#,
