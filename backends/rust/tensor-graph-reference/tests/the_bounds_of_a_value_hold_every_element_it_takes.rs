@@ -519,7 +519,15 @@ fn every_element_a_matrix_product_computes_is_within_its_bounds() {
         )
         .unwrap_or_else(|refusal| panic!("case {case}: a few products fit: {refusal}"));
         let flat = [height * width];
-        let flat_found = bounds::reshape(&found, &flat).expect("as many elements");
+        // RESHAPE takes the i32_t product of i8_t inputs and refuses the i48_t
+        // one of i16_t inputs, which no in_out_t of it is: the bounds refuse
+        // it as the operator does.
+        let flat_found = bounds::reshape(&found, &flat);
+        assert_eq!(
+            flat_found.is_ok(),
+            a_t == DType::I8,
+            "case {case}: RESHAPE takes an i32_t product alone: {flat_found:?}"
+        );
         for _ in 0..16 {
             let a = draw.tensor(a_t, &a_shape);
             let b = if b_is_constant {
@@ -530,8 +538,18 @@ fn every_element_a_matrix_product_computes_is_within_its_bounds() {
             let output = matmul(&a, &b, &a_zp, &b_zp, &output_shape)
                 .unwrap_or_else(|refusal| panic!("case {case}: {refusal}"));
             assert_within(&found, &output, &format!("case {case}"));
-            let flat_output = reshape(&output, &flat).expect("as many elements");
-            assert_within(&flat_found, &flat_output, &format!("case {case}, reshaped"));
+            let flat_output = reshape(&output, &flat);
+            match &flat_found {
+                Ok(flat_found) => {
+                    let flat_output = flat_output.expect("as many elements");
+                    assert_within(flat_found, &flat_output, &format!("case {case}, reshaped"));
+                }
+                Err(refusal) => assert_eq!(
+                    flat_output.err(),
+                    Some(*refusal),
+                    "case {case}: the bounds refuse the reshape as the operator does"
+                ),
+            }
         }
     }
 }
