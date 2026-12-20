@@ -5,6 +5,8 @@
   결정해" (what is undecided, decide by the most long-term correct, ultimate structure, textbook in its academic
   foundations, cost ignored).
 - Date: 2026-12-07
+- Amended by: ADR 0241 (2026-12-21, accepted, not yet built), in order step 4: the history checker judges histories
+  against any sequential specification module, not only a seam's contract module (D7 there).
 - Amends ADR 0170, which gains the line "Amended by: ADR 0197":
   - D5 clause 5: a shared seam is no longer only refused and listed; it is declared (D1) and judged against its
     contract module by linearizability (D2 to D4). Clause 5 stays the rule for a body of a seam that declares no

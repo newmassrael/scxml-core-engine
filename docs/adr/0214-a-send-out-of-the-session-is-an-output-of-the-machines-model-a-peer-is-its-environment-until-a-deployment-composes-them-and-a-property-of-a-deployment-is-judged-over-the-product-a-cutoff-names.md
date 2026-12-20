@@ -6,6 +6,8 @@
 - Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
 - Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
   document refuses by name.
+- Amended by: ADR 0241 (2026-12-21, accepted, not yet built), in D6: a world a seam declares shareable, which the
+  deployment shares among its members, is one copy in the product (D9 there).
 - Amends ADR 0156 (it gains the line "Amended by: ADR 0214"): D8 (what a machine is checked alone against, and what
   the product a deployment is judged over is made of) and D17 (the parts of a `<send>` a `sce-static` document's
   model translates). Amends ADR 0190 (the same line): D4, whose "a send out of the session joins a step's calls" is

@@ -56,6 +56,9 @@
 - Amended by: ADR 0212 (2026-12-08): a sign-in through an identity provider is a standard seam,
   `sce:std/auth/identity.scxml`, the first standard seam that no host feature stood for and the first that states its
   promises over a world state.
+- Amended by: ADR 0241 (2026-12-21, accepted, not yet built), D3 and D4: a world-state field may be the environment's,
+  under a rely condition with the guarantee derived from the operations, and an operation may be called by the world,
+  its completion raising an event; each reaches the four readers this record names for the frame.
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
