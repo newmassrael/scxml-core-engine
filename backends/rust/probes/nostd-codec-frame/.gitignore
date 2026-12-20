@@ -6,4 +6,5 @@
 Cargo.lock
 /src/codec_*.rs
 /src/shared_bodies.rs
+/src/staged_modules.rs
 /src/algorithm_*.rs

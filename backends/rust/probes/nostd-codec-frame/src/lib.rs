@@ -102,50 +102,13 @@ use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
 };
 
-// The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
-// names the codecs it holds as siblings (`use super::<codec>`), so all of them
-// are modules of the crate root.
-#[path = "codec_chain_has_envelope.rs"]
-pub mod codec_chain_has_envelope;
-#[path = "codec_chain_has_marker.rs"]
-pub mod codec_chain_has_marker;
-#[path = "codec_chain_has_marker_slice.rs"]
-pub mod codec_chain_has_marker_slice;
-#[path = "codec_chain_has_slice.rs"]
-pub mod codec_chain_has_slice;
-#[path = "codec_repeat_elem.rs"]
-pub mod codec_repeat_elem;
-#[path = "codec_repeat_unconditional_count.rs"]
-pub mod codec_repeat_unconditional_count;
-#[path = "codec_zenoh_del.rs"]
-pub mod codec_zenoh_del;
-#[path = "codec_zenoh_encoding.rs"]
-pub mod codec_zenoh_encoding;
-#[path = "codec_zenoh_err.rs"]
-pub mod codec_zenoh_err;
-#[path = "codec_zenoh_ext_entry.rs"]
-pub mod codec_zenoh_ext_entry;
-#[path = "codec_zenoh_ext_unit.rs"]
-pub mod codec_zenoh_ext_unit;
-#[path = "codec_zenoh_ext_zbuf.rs"]
-pub mod codec_zenoh_ext_zbuf;
-#[path = "codec_zenoh_ext_zint.rs"]
-pub mod codec_zenoh_ext_zint;
-#[path = "codec_zenoh_push_body.rs"]
-pub mod codec_zenoh_push_body;
-#[path = "codec_zenoh_put.rs"]
-pub mod codec_zenoh_put;
-#[path = "codec_zenoh_reply.rs"]
-pub mod codec_zenoh_reply;
-#[path = "codec_zenoh_response.rs"]
-pub mod codec_zenoh_response;
-#[path = "shared_bodies.rs"]
-pub mod shared_bodies;
-
-// The algorithm golden, staged by the same script: a body that reads proven
-// indexes.
-#[path = "algorithm_bytes_equal.rs"]
-pub mod algorithm_bytes_equal;
+// The committed goldens, staged here by `scripts/codec_frame_probe.sh`: the
+// codecs and the algorithm the entry points below name, and every sibling they
+// reach. Each names the codecs it holds as siblings (`use super::<codec>`), and
+// the module of the set's shared bodies the codecs its bodies read
+// (docs/adr/0225, D6), so all of them are modules of the crate root, declared
+// by the script as it stages them.
+include!("staged_modules.rs");
 
 use codec_chain_has_envelope::{
     CodecChainHasEnvelope, CodecChainHasEnvelopeExtensionsField, CodecChainHasEnvelopeOwned,

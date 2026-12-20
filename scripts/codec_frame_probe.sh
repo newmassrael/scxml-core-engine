@@ -97,8 +97,10 @@ cd "$REPO_ROOT"
 PROBE="backends/rust/probes/nostd-codec-frame"
 TARGET="thumbv7em-none-eabihf"
 LIB="$PROBE/target/$TARGET/release/libsce_nostd_codec_frame_probe.a"
-# The goldens the probe's modules name: the four codecs it decodes, every codec
-# they hold, and the module of the bodies the goldens share (docs/adr/0225, D6).
+# The goldens the probe's own entry points name: the codecs it decodes and
+# encodes. Every module they reach is staged with them (below), so the bodies
+# the set shares (docs/adr/0225, D6) and the codecs those bodies read come with
+# whatever names them, and no list here has to know what the generator shares.
 CODECS=(
     codec_chain_has_envelope
     codec_chain_has_marker
@@ -117,7 +119,6 @@ CODECS=(
     codec_zenoh_put
     codec_zenoh_reply
     codec_zenoh_response
-    shared_bodies
 )
 # The algorithm goldens the probe's modules name: one whose body reads proven
 # indexes, for the reach of a panic and of a proven read's stop.
@@ -211,22 +212,53 @@ while (( $# > 0 )); do
     esac
 done
 
-# The goldens, from the tree or from the revision asked for.
-for codec in "${CODECS[@]}" "${ALGORITHMS[@]}"; do
+# The goldens, from the tree or from the revision asked for: the roots, and
+# every sibling a staged golden names (`super::<module>`), until none is new.
+# A golden names its siblings as modules of the crate root, and the module of
+# the set's shared bodies names the codecs its bodies read (docs/adr/0225, D6:
+# the codecs an item reads are compiled wherever the module is), so the closure
+# is what compiles. The crate declares exactly the staged modules
+# (`src/staged_modules.rs`, which its root includes).
+golden_exists() {
     if [[ -n "$AT" ]]; then
-        # A commit whose codecs shared no body holds no such golden, and none
-        # of them names the module, which the probe's crate still declares.
-        if [[ "$codec" == shared_bodies ]] \
-            && ! git cat-file -e "$AT:tests/forge/expected/$codec.rs" 2>/dev/null; then
-            : >"$PROBE/src/$codec.rs"
-            continue
-        fi
-        git show "$AT:tests/forge/expected/$codec.rs" >"$PROBE/src/$codec.rs" \
-            || { echo "codec_frame_probe: $codec.rs is not committed at $AT" >&2; exit 2; }
+        git cat-file -e "$AT:tests/forge/expected/$1.rs" 2>/dev/null
     else
-        cp "tests/forge/expected/$codec.rs" "$PROBE/src/$codec.rs"
+        [[ -f "tests/forge/expected/$1.rs" ]]
     fi
+}
+stage_golden() {
+    if [[ -n "$AT" ]]; then
+        git show "$AT:tests/forge/expected/$1.rs" >"$PROBE/src/$1.rs" \
+            || { echo "codec_frame_probe: $1.rs is not committed at $AT" >&2; exit 2; }
+    else
+        cp "tests/forge/expected/$1.rs" "$PROBE/src/$1.rs" \
+            || { echo "codec_frame_probe: $1.rs is not in tests/forge/expected" >&2; exit 2; }
+    fi
+}
+declare -A STAGED_SEEN=()
+STAGED=()
+pending=("${CODECS[@]}" "${ALGORITHMS[@]}")
+while ((${#pending[@]})); do
+    module="${pending[0]}"
+    pending=("${pending[@]:1}")
+    [[ -n "${STAGED_SEEN[$module]:-}" ]] && continue
+    STAGED_SEEN[$module]=1
+    stage_golden "$module"
+    STAGED+=("$module")
+    for sibling in $(grep -oE 'super::[a-z][a-z0-9_]*' "$PROBE/src/$module.rs" | sed 's/^super:://' | sort -u || true); do
+        [[ -n "${STAGED_SEEN[$sibling]:-}" ]] && continue
+        golden_exists "$sibling" && pending+=("$sibling")
+    done
 done
+{
+    echo "// The modules scripts/codec_frame_probe.sh staged into this directory: the"
+    echo "// goldens the probe names and every sibling they reach. Written by the script"
+    echo "// before each build; not committed."
+    for module in "${STAGED[@]}"; do
+        echo "#[path = \"$module.rs\"]"
+        echo "pub mod $module;"
+    done
+} >"$PROBE/src/staged_modules.rs"
 
 # The target and llvm-tools are part of the Rust release's declaration
 # (`[platform.linux.tools.rust]` in bx.toml), and `nostd-mcu`, which runs this,

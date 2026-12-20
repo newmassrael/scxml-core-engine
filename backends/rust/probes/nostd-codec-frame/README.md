@@ -3,8 +3,9 @@
 The stack frame of a codec's lent `decode_into`, and of a reply's encode from a value and from a byte string its
 sender walks, on `thumbv7em-none-eabihf`, read on a stable toolchain.
 
-`scripts/codec_frame_probe.sh` stages the committed goldens of four codecs and the codecs they hold from
-`tests/forge/expected/` into `src/`, builds this staticlib at a bare-metal client's profile (`opt-level = "s"`,
+`scripts/codec_frame_probe.sh` stages the committed goldens of four codecs and every module they reach (the codecs
+they hold, the set's shared bodies and the codecs those read) from `tests/forge/expected/` into `src/`, declares them
+in `src/staged_modules.rs`, builds this staticlib at a bare-metal client's profile (`opt-level = "s"`,
 `lto`), disassembles it, and reads each entry point's frame from its prologue with
 `tools/mcu_stack/worst_case_stack.py`. It prints, for each entry point, its own frame, the worst-case stack below
 it and each frame on that chain, and refuses a frame that is not shorter than one inline list of the codec. The
