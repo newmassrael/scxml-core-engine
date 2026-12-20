@@ -137,6 +137,7 @@ pub mod seam_call;
 pub mod sensitivity;
 pub(crate) mod shared_admissions;
 pub mod shared_bodies;
+pub(crate) mod shared_chain_bodies;
 pub(crate) mod shared_head_writes;
 pub(crate) mod shared_scans;
 pub(crate) mod shared_view_reads;

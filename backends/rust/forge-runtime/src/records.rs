@@ -127,8 +127,8 @@ impl AdmissionSet {
 
     /// The name of the document of the codec this set reads the body of an
     /// entry of the known identity `id` of the chain at `site` by, if it
-    /// names one: what the generated read of the chain's bodies matches to
-    /// choose the codec it reads the body by ([`crate::codec::ChainBodies`]).
+    /// names one: what the read of the chain's bodies asks the number of the
+    /// codec it reads the body by for ([`crate::codec::ChainBodies::read_ranked`]).
     /// A set that names no body, as the document's names none, is not
     /// searched.
     #[inline]
@@ -147,8 +147,8 @@ impl AdmissionSet {
 /// (`<sce:body>` of an `<sce:admission-set>`, docs/adr/0199, amendment of
 /// 2026-12-10): the chain, the identity, whole, as the chain's admission knows
 /// it, and the name of the codec's document. The body is the bytes the
-/// document's body starts at, and the generated read of the chain's bodies
-/// reads it by that codec where the set names it
+/// document's body starts at, and the generated bodies of the chain's entry
+/// codec read it by that codec where the set names it
 /// ([`AdmissionSet::body_codec`], docs/adr/0225, D7, amendment of
 /// 2026-12-20), judged as the document's codec's read would be: its refusal is
 /// the entry's, and the bytes it leaves unread are refused where the set
@@ -342,8 +342,10 @@ impl<'f, E: ?Sized> ChainHook<'f, E> for () {
 /// an observer's read judges none, and shows no body
 /// ([`crate::codec::SceCursor::observing`]). A hook is a hook of each body
 /// view a read it reads with shows: the generated `{Codec}Hook` of a codec
-/// one of whose chains reads a body asks for an impl of each, the codec its
-/// document names and the codecs its sets name. The provided `body` shows
+/// one of whose chains reads a body asks for an impl of each view the bodies
+/// of the chain's entry codec are read as, which in a set are the views its
+/// chains over that entry read a body as, the codecs their documents and
+/// their sets name (docs/adr/0225, D7, amendment of 2026-12-20). The provided `body` shows
 /// nothing and refuses nothing, so a hook that does not look at a body
 /// states the impl and no method; `()` is a hook of every body.
 pub trait BodyHook<'f, B: ?Sized> {

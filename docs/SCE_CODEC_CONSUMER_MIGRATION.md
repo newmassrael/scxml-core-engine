@@ -8791,3 +8791,29 @@ known body, and what a hook is shown of it, change.
   `super::shared_bodies::CHAIN_ADMIT_<digest>` of a chain that read a body is now `super::<entry>::CHAIN_ADMIT_<digest>`
   under another digest; an admission that read none keeps its name. A view whose chains read a body is read by its
   own body, not by one its set shares.
+
+## A Rust chain reads its bodies by the bodies of its entry codec, one walk for all (ADR 0225, D7, third amendment of 2026-12-20)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict does. The
+walker of the chains of a set over one entry codec that read a body is one instance again, where the second
+amendment made one for each such chain.
+
+- **The bodies are the entry codec's: `{Entry}Bodies`, in the entry codec's module,** for every chain of the set
+  over it that reads a body, in place of each chain's `{Codec}{Field}Bodies`. A chain's site rule admits by
+  `AdmitsReading<super::{entry}::{Entry}Bodies>`, and the number of the codec each rank's body is read by is a
+  constant of the chain's module, `{CODEC}_{FIELD}_BODIES`. A document generated alone keeps a type of each
+  chain's own, `{Codec}{Field}Bodies`, numbered alike.
+- **A codec's hook trait asks for `{Entry}BodiesHook<'f>`,** the `BodyHook` of each view any chain of the set over
+  the same entry reads a body as, not only the views its own chains read. A hook that answered its own codec's views
+  alone adds `impl<'f> BodyHook<'f, CodecXView> for MyHook {}` for each other view (`CodecXView<'f>` where the view
+  borrows the frame); a hook that implements `BodyHook` for every view, `()` among them, changes nothing. The hook
+  trait of a codec none of whose chains reads a body asks for nothing new.
+- **The entry codec's module names the walk of each codec a body over it is read by.** A consumer that compiles
+  the entry codec's module compiles those codecs' modules too; an arm read only for identities known under a
+  feature is under that feature's `cfg`.
+- **`ChainBodies` reads by a codec's number:** `read(reader, hook, set, (site, id), body, entry)`, with
+  `numbered(name)`, the number of the codec a set names, and the provided `read_ranked`, which reads a rank by the
+  set's codec for the identity, else the chain's number. A `ChainBodies` written by hand moves to the number.
+- **`AdmitsReading::new(&ADMIT, NUMBERS)`** takes the chain's numbers, `NO_PLACE` for a rank no codec reads.
+- **`TableHook::read_body` takes the identity beside the site, `(site, id)`,** and so does a generated hook
+  trait's `read_table_body`; `ChainHookOf::reading::<B>(numbers)` takes the chain's numbers.

@@ -2753,25 +2753,35 @@ impl crate::view::ListWalk<0> for HopValueWalk {
     fn advance(_entry: &u8, _args: &mut [u8; 0]) {}
 }
 
-/// The bodies of the chain of [`Hops`], past each entry's header: identity 1,
-/// of rank 0, read by [`HopValueWalk`], as a generated chain's bodies read it.
+/// The bodies of the chains over [`Hop`], past each entry's header, as the
+/// generated bodies of an entry codec read them: [`HopValueWalk`] at the
+/// number 0, which the chain of [`Hops`] reads identity 1, of rank 0, by
+/// ([`HOP_NUMBERS`]).
 enum HopBodies {}
 
 impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
+    fn numbered(codec: &str) -> Option<u8> {
+        (codec == "hop_value").then_some(0)
+    }
+
     fn read(
         reader: &mut SceReader<'f>,
         hook: &mut H,
         set: &AdmissionSet,
-        site: &'static ChainSite,
-        rank: u32,
+        entry_of: (&'static ChainSite, u64),
+        body: u8,
         entry: &'f [u8],
     ) -> Result<(), Refusal> {
-        match rank {
-            0 => read_known_body::<HopValueWalk, H>(reader, hook, set, (site, 1), (entry, 1)),
+        match body {
+            0 => read_known_body::<HopValueWalk, H>(reader, hook, set, entry_of, (entry, 1)),
             _ => Ok(()),
         }
     }
 }
+
+/// The number of the codec [`HopBodies`] reads the body of each rank of the
+/// chain of [`Hops`] by: identity 1's by [`HopValueWalk`].
+const HOP_NUMBERS: &[u8] = &[0];
 
 /// A typed hook of a view's chain that keeps what it is shown, in order: each
 /// body's identity and view, and each entry's header.
@@ -2816,7 +2826,7 @@ fn hops_with_bodies(
     use core::sync::atomic::Ordering;
     HOP_BODY_READS.store(0, Ordering::Relaxed);
     let mut typed = HopShows::default();
-    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>();
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>(HOP_NUMBERS);
     let _view: Hops<'_> = read_hooked(reader, &mut hook);
     let refused = reader.refused().map(|(_, refused)| refused.why);
     (

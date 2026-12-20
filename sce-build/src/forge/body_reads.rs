@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
 use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
+use crate::forge::shared_chain_bodies::{NumberedBodies, SetChainBodies};
 use crate::forge::shared_head_writes::SetHeadWrites;
 use crate::forge::shared_scans::{SetScans, SharedScan};
 use crate::forge::shared_view_reads::SetViewReads;
@@ -136,6 +137,9 @@ pub struct BodyReadSites {
     /// The admissions the chains of the set state, by their entry codec, each
     /// two chains or more state printed once (docs/adr/0225, D1).
     admissions: SetAdmissions,
+    /// The codecs the chains of the set read their bodies by, numbered once
+    /// for each entry codec (docs/adr/0225, D7, amendment of 2026-12-20).
+    chain_bodies: SetChainBodies,
     /// The scan tables the chains of the set state, each two chains or more
     /// state printed once (docs/adr/0225, D3).
     scans: SetScans,
@@ -435,6 +439,7 @@ impl BodyReadSites {
             view_reads: SetViewReads::count(set, &scans, &admissions),
             scans,
             admissions,
+            chain_bodies: SetChainBodies::count(set),
             writes,
             head_writes: SetHeadWrites::count(set),
         }
@@ -471,6 +476,15 @@ impl BodyReadSites {
         admission: &SharedAdmission,
     ) -> Option<String> {
         self.admissions.shared(entry, admission)
+    }
+
+    /// The codecs the chains of the set over the entry codec `entry` read
+    /// their bodies by, numbered (docs/adr/0225, D7, amendment of 2026-12-20):
+    /// the bodies the module of `entry` prints, which each such chain that
+    /// reads a body reads by; `None` where none does, or the set is a set of
+    /// one, whose chains print their own.
+    pub(crate) fn chain_bodies(&self, entry: &str) -> Option<&NumberedBodies> {
+        self.chain_bodies.of(entry)
     }
 
     /// Whether the set prints the scan table `scan` once, in its module of

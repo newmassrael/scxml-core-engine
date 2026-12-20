@@ -924,7 +924,7 @@ unsafe fn chain_entry<'f>(
                 reader,
                 (link.site, carrier),
                 admitted.rank,
-                |reader, set, rank| hook.read_body(reader, link.site, set, rank, bytes),
+                |reader, set, (rank, id)| hook.read_body(reader, (link.site, id), set, rank, bytes),
             );
         }
         // SAFETY: the slot holds a value of the entry's type, read from the

@@ -20,6 +20,7 @@
 
 use super::rust_table::RUNTIME_TABLE;
 use super::*;
+use crate::forge::shared_chain_bodies::{chain_body_reads, NumberedBodies};
 
 /// The Rust spelling of the view of the codec imported as `alias`, where it
 /// names a type: `{Type}View`, with the `<'a>` its view carries.
@@ -294,11 +295,11 @@ pub(super) fn hook_item(
         push_once(&mut entries, entry);
     }
     // The views the bodies of the codec's own chains are read as, which the
-    // read shows its hook (docs/adr/0225, D7, amendment of 2026-12-20).
+    // read shows its hook (docs/adr/0225, D7, amendment of 2026-12-20): the
+    // hook of the bodies of each chain's entry codec, every chain over one
+    // entry asking for the same.
     for plan in bodies {
-        for bound in plan.hook_bounds() {
-            push_once(&mut bounds, bound);
-        }
+        push_once(&mut bounds, plan.hook.clone());
     }
     // Every codec the read hands its hook to.
     let mut gated_aliases: Vec<&str> = Vec::new();
@@ -360,10 +361,14 @@ pub(super) fn hook_item(
     // its trait answers none of them, and names no table of the entries'; the
     // codecs it hands its hook to answer for theirs in every build.
     let own: &[String] = if tabled { &entries } else { &[] };
-    let own_bodies: Vec<(String, String)> = if tabled {
+    let own_bodies: Vec<OwnBodies> = if tabled {
         bodies
             .iter()
-            .map(|plan| (chain_site_name(&m.name, &plan.field), plan.name.clone()))
+            .map(|plan| OwnBodies {
+                site: chain_site_name(&m.name, &plan.field),
+                bodies: plan.bodies.clone(),
+                numbers: plan.numbers.clone(),
+            })
             .collect()
     } else {
         Vec::new()
@@ -402,12 +407,12 @@ pub(super) fn hook_item(
              fn read_body(\n        \
                  &mut self,\n        \
                  reader: &mut {RUNTIME_CODEC}::SceReader<'f>,\n        \
-                 site: &'static {RUNTIME_CODEC}::ChainSite,\n        \
+                 entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
                  set: &{RUNTIME_CODEC}::AdmissionSet,\n        \
                  rank: u32,\n        \
                  entry: &'f [u8],\n    \
              ) -> Result<(), {RUNTIME_CODEC}::Refusal> {{\n        \
-                 <H as {name}<'f>>::read_table_body(self.0, reader, site, set, rank, entry).unwrap_or(Ok(()))\n    \
+                 <H as {name}<'f>>::read_table_body(self.0, reader, entry_of, set, rank, entry).unwrap_or(Ok(()))\n    \
              }}\n\
          }}\n",
         answers = table_answers(own, &own_bodies, &children),
@@ -420,17 +425,28 @@ pub(super) fn table_hook_name(type_name: &str) -> String {
     format!("{type_name}TableHook")
 }
 
+/// How the bodies of one of a codec's own chains are read, as its hook
+/// trait's read of a table's bodies names it ([`table_answers`]).
+struct OwnBodies {
+    /// The constant of the chain's site ([`chain_site_name`]).
+    site: String,
+    /// The path of the type that reads its bodies ([`ChainBodiesPlan::bodies`]).
+    bodies: String,
+    /// The constant of its numbers ([`chain_bodies_numbers_name`]).
+    numbers: String,
+}
+
 /// The methods by which a hook trait answers a view's table for the entries it
 /// shows (docs/adr/0180, D4): the `ChainHook` of each of `entries`, the entry
 /// types of the codec's own chains, first, then each hook trait of
 /// `children`, the codecs the read hands its hook to; `None` for an entry of
 /// a type none of them holds. And the read of the body of a known identity of
 /// an entry the table admitted (docs/adr/0225, D7, amendment of 2026-12-20):
-/// by the bodies of each of `bodies`, the site and the bodies type of each
-/// of the codec's own chains a codec reads a body of ([`chain_bodies_item`]),
-/// then by each hook trait of `children`; `None` for a chain of a site none
-/// of them holds.
-fn table_answers(entries: &[String], bodies: &[(String, String)], children: &[String]) -> String {
+/// by the bodies of each of `bodies`, each of the codec's own chains a codec
+/// reads a body of ([`ChainBodiesPlan`]), at the chain's numbers, then by
+/// each hook trait of `children`; `None` for a chain of a site none of them
+/// holds.
+fn table_answers(entries: &[String], bodies: &[OwnBodies], children: &[String]) -> String {
     let used = !(entries.is_empty() && children.is_empty());
     let (entry, site, bytes) = if used {
         ("entry", "site", "bytes")
@@ -454,24 +470,29 @@ fn table_answers(entries: &[String], bodies: &[(String, String)], children: &[St
              }}\n"
         ));
     }
-    let [reader, body_site, set, rank, body] = if bodies.is_empty() && children.is_empty() {
-        ["_reader", "_site", "_set", "_rank", "_entry"]
+    let [reader, entry_of, set, rank, body] = if bodies.is_empty() && children.is_empty() {
+        ["_reader", "_entry_of", "_set", "_rank", "_entry"]
     } else {
-        ["reader", "site", "set", "rank", "entry"]
+        ["reader", "entry_of", "set", "rank", "entry"]
     };
     let mut reads = String::new();
-    for (chain_site, bodies) in bodies {
+    for OwnBodies {
+        site: chain_site,
+        bodies,
+        numbers,
+    } in bodies
+    {
         reads.push_str(&format!(
-            "        if *{body_site} == {chain_site} {{\n            \
-                 return Some(<{bodies} as {RUNTIME_CODEC}::ChainBodies<'f, Self>>::read(\n                \
-                     {reader}, self, {set}, {body_site}, {rank}, {body},\n            \
+            "        if *{entry_of}.0 == {chain_site} {{\n            \
+                 return Some(<{bodies} as {RUNTIME_CODEC}::ChainBodies<'f, Self>>::read_ranked(\n                \
+                     {reader}, self, {set}, {entry_of}, ({numbers}, {rank}), {body},\n            \
                  ));\n        \
              }}\n"
         ));
     }
     for c in children {
         reads.push_str(&format!(
-            "        if let Some(read) = <Self as {c}>::read_table_body(self, {reader}, {body_site}, {set}, {rank}, {body}) {{\n            \
+            "        if let Some(read) = <Self as {c}>::read_table_body(self, {reader}, {entry_of}, {set}, {rank}, {body}) {{\n            \
                  return Some(read);\n        \
              }}\n"
         ));
@@ -490,16 +511,17 @@ fn table_answers(entries: &[String], bodies: &[(String, String)], children: &[St
          {shows}        None\n    \
              }}\n\
          \n    \
-             /// Read the body of the entry of the chain `site` the view's table admitted\n    \
-             /// that occupies `entry`, whose identity has the rank `rank`, as `set` judges\n    \
-             /// it, and show its view to the hook, by the bodies of the chain\n    \
-             /// (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a chain of\n    \
-             /// which the read reaches no body a codec reads.\n    \
+             /// Read the body of the entry of the identity `entry_of.1`, whole, of the\n    \
+             /// chain `entry_of.0` the view's table admitted, which occupies `entry` and\n    \
+             /// whose identity has the rank `rank`, as `set` judges it, and show its\n    \
+             /// view to the hook, by the bodies of the chain's entry codec at the chain's\n    \
+             /// numbers (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a\n    \
+             /// chain of which the read reaches no body a codec reads.\n    \
              #[doc(hidden)]\n    \
              fn read_table_body(\n        \
                  &mut self,\n        \
                  {reader}: &mut {RUNTIME_CODEC}::SceReader<'f>,\n        \
-                 {body_site}: &'static {RUNTIME_CODEC}::ChainSite,\n        \
+                 {entry_of}: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
                  {set}: &{RUNTIME_CODEC}::AdmissionSet,\n        \
                  {rank}: u32,\n        \
                  {body}: &'f [u8],\n    \
@@ -2030,22 +2052,28 @@ pub(super) fn chain_site_rule_ty(states_admission: bool) -> String {
 /// (docs/adr/0225, D7), with what it says: the site its entries are shown to a
 /// hook at, its scan table at `scan`, what it admits, the admission whose
 /// `static` is at `admission` or every entry where the chain states none
-/// ([`scan_admission`]), the bodies of its known identities read by the type
-/// `bodies` names where a codec reads one (`AdmitsReading`,
-/// [`chain_bodies_item`]), and the tables the view keeps and notes its entries
-/// by ([`ChainNotes::rule_tables`]). The view's read hands it, and nothing
+/// ([`scan_admission`]), the bodies of its known identities read where a
+/// codec reads one (`AdmitsReading`, [`ChainBodiesPlan`]) by the type of the
+/// bodies of the chain's entry codec at the chain's numbers, and the tables the
+/// view keeps and notes its entries by ([`ChainNotes::rule_tables`]). The view's read hands it, and nothing
 /// else of the site, to the walk of its hook (`ChainHook::walk`).
 pub(super) fn chain_site_rule_item(
     (codec, field): (&str, &str),
     scan: &str,
-    (admission, bodies): (Option<&str>, Option<&str>),
+    (admission, bodies): (Option<&str>, Option<&ChainBodiesPlan>),
     notes: &ChainNotes,
 ) -> String {
     let (slots, kinds) = notes.rule_tables();
     let (admit, ty) = match (admission, bodies) {
         (Some(path), Some(bodies)) => (
-            format!("{RUNTIME_CODEC}::AdmitsReading::new(&{path})"),
-            format!("{RUNTIME_CODEC}::ChainSiteRule<{RUNTIME_CODEC}::AdmitsReading<{bodies}>>"),
+            format!(
+                "{RUNTIME_CODEC}::AdmitsReading::new(&{path}, {})",
+                bodies.numbers
+            ),
+            format!(
+                "{RUNTIME_CODEC}::ChainSiteRule<{RUNTIME_CODEC}::AdmitsReading<{}>>",
+                bodies.bodies
+            ),
         ),
         _ => {
             let ty = chain_site_rule_ty(admission.is_some());
@@ -2091,8 +2119,8 @@ pub(super) fn admission_set_name(set: &str) -> String {
 /// (docs/adr/0199, D1), in the order it names them: the set a reader names on
 /// the cursor of a read whose chains state their admission (docs/adr/0229,
 /// D2), each body it reads by a codec of
-/// its own (amendment of 2026-12-10) named by the codec's document, which the
-/// chain's bodies read it by ([`chain_bodies`]). `imports` are
+/// its own (amendment of 2026-12-10) named by the codec's document, by which
+/// the bodies of the chain's entry codec read it ([`chain_bodies`]). `imports` are
 /// the document's imports, those it names only as a body's codec among them.
 /// Empty where it names none.
 pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> String {
@@ -2117,7 +2145,7 @@ pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> 
                     "{RUNTIME_CODEC}::SetBody {{ site: {site}, id: {id:#x}, codec: \"{codec}\" }}",
                     site = chain_site_name(&m.name, &body.chain),
                     id = read.id,
-                    codec = read.codec.document,
+                    codec = read.document,
                 ));
             }
             let bodies = if bodies.is_empty() {
@@ -2158,8 +2186,8 @@ pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> 
 struct SetBodyRead {
     /// The identity, whole, as the chain's admission knows it.
     id: u64,
-    /// The codec the body is read by.
-    codec: BodyCodec,
+    /// The name of the document of the codec the body is read by.
+    document: String,
 }
 
 /// The read of the body `body` of an admission set of `m` (docs/adr/0199,
@@ -2192,7 +2220,7 @@ fn set_body_read(
         .find(|i| i.alias == body.codec && i.kind == "codec")?;
     Some(SetBodyRead {
         id: spans.whole(known.id, known.mandatory),
-        codec: BodyCodec::of(codec),
+        document: codec.document_name.clone(),
     })
 }
 
@@ -2204,15 +2232,12 @@ pub(super) fn codec_walk(codec: &ImportContext) -> String {
 
 /// A codec a known identity's body is read by (docs/adr/0199, D4): the path of
 /// the walk its lists read their entries by ([`codec_walk`]), whose read is
-/// the read of the body, the path of its view at the frame's lifetime `'f`,
-/// which the hook is shown, and the name of its document, by which a set
-/// names it.
+/// the read of the body and whose entry is the view the hook is shown, and the
+/// name of its document, by which a set names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BodyCodec {
     /// The path of the codec's walk.
     pub(super) walk: String,
-    /// The path of the codec's view, at `'f` where it carries a lifetime.
-    pub(super) view: String,
     /// The name of the codec's document.
     pub(super) document: String,
 }
@@ -2220,59 +2245,99 @@ pub(super) struct BodyCodec {
 impl BodyCodec {
     /// The codec the import `codec` names.
     fn of(codec: &ImportContext) -> Self {
-        let held = if codec.codec_view_is_borrowed {
-            "<'f>"
-        } else {
-            ""
-        };
         Self {
             walk: codec_walk(codec),
-            view: format!("{}::{}View{held}", codec.module, codec.type_name),
             document: codec.document_name.clone(),
+        }
+    }
+
+    /// The codec of the set whose document is named `document`, named from the
+    /// module of another codec of the set as an import of it would name it
+    /// ([`super::forge_import_identity`]).
+    fn of_set(document: &str, options: &crate::ForgeCompileOptions) -> Self {
+        let identity = super::forge_import_identity(
+            document,
+            &crate::generator::Language::Rust,
+            false,
+            options,
+        );
+        Self {
+            walk: format!(
+                "{}::{}",
+                identity.module,
+                entry_walk_name(&identity.type_name)
+            ),
+            document: document.to_string(),
+        }
+    }
+
+    /// The view a body read by the codec is shown to the hook as, at the
+    /// frame's lifetime `'f`: the entry its walk reads.
+    fn view(&self) -> String {
+        format!("<{} as {RUNTIME_CODEC}::ListWalk<0>>::Entry<'f>", self.walk)
+    }
+}
+
+/// The type that reads the bodies of the known identities of chains over one
+/// entry codec ([`numbered_bodies_item`]), each body by the codec of its
+/// number: the bodies of every chain of a set over the entry codec, printed in
+/// the entry codec's module ([`entry_bodies_item`]), or of one chain whose
+/// set is the document alone, printed in its codec's module
+/// ([`ChainBodiesPlan::item`]).
+struct NumberedBodiesItem {
+    /// The type's name.
+    name: String,
+    /// Which chains' bodies it reads, as its documentation says it.
+    of: String,
+    /// Each codec, in the order of its number, with the build features any
+    /// of which it is read under, `None` where it is read in every build.
+    codecs: Vec<(BodyCodec, Option<Vec<String>>)>,
+    /// Where an entry's body starts within the bytes it occupies.
+    body_at: u32,
+}
+
+impl NumberedBodiesItem {
+    /// The type `name` of the codecs `numbered`, each named as `codec_of`
+    /// names the codec of its document's name.
+    fn of(
+        name: String,
+        of: String,
+        numbered: &NumberedBodies,
+        codec_of: impl Fn(&str) -> BodyCodec,
+    ) -> Self {
+        Self {
+            name,
+            of,
+            codecs: numbered
+                .codecs()
+                .map(|(document, features)| {
+                    (
+                        codec_of(document),
+                        features.map(|features| features.iter().cloned().collect()),
+                    )
+                })
+                .collect(),
+            body_at: numbered.body_at(),
         }
     }
 }
 
-/// The read of the body of one known identity of a chain ([`ChainBodiesPlan`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct KnownBodyRead {
-    /// The rank of the identity among those the chain's document states,
-    /// ascending, the rank its admission reads off each entry.
-    pub(super) rank: usize,
-    /// The identity, whole.
-    pub(super) id: u64,
-    /// The build feature the identity is known under (docs/adr/0199, D3),
-    /// `None` where it is known in every build.
-    pub(super) feature: Option<String>,
-    /// The codec the document reads the body by, where it names one.
-    pub(super) document: Option<BodyCodec>,
-    /// Each other codec a set of the document reads it by
-    /// (docs/adr/0199, amendment of 2026-12-10), in the order the sets name
-    /// them.
-    pub(super) sets: Vec<BodyCodec>,
+/// The name of the type that reads the bodies of the chains of a set over the
+/// codec whose type name is `type_name` ([`entry_bodies_item`]):
+/// `{Codec}Bodies`.
+pub(super) fn entry_bodies_name(type_name: &str) -> String {
+    format!("{type_name}Bodies")
 }
 
-/// How the bodies of the known identities of one chain are read
-/// (docs/adr/0199, D4; docs/adr/0225, D7, amendment of 2026-12-20): the type
-/// the generated codec declares for the chain, which the rule of its site
-/// names and its hook trait's read of a table's bodies calls
-/// ([`chain_bodies_item`]), the byte an entry's body starts at, and the read
-/// of each identity whose body a codec reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ChainBodiesPlan {
-    /// The chain's field.
-    pub(super) field: String,
-    /// The type ([`chain_bodies_name`]).
-    pub(super) name: String,
-    /// Where an entry's body starts within the bytes it occupies.
-    pub(super) body_at: u32,
-    /// The read of each identity whose body a codec reads, by rank.
-    pub(super) reads: Vec<KnownBodyRead>,
+/// The name of the trait a hook of the bodies the type `bodies` reads is
+/// asked to be ([`numbered_bodies_item`]): `{Bodies}Hook`.
+pub(super) fn bodies_hook_name(bodies: &str) -> String {
+    format!("{bodies}Hook")
 }
 
 /// The name of the type that reads the bodies of the known identities of the
-/// chain field `field` of codec `codec` ([`chain_bodies_item`]):
-/// `{Codec}{Field}Bodies`, both in Pascal case.
+/// chain field `field` of codec `codec` where its set is its document alone
+/// ([`ChainBodiesPlan::item`]): `{Codec}{Field}Bodies`, both in Pascal case.
 pub(super) fn chain_bodies_name(codec: &str, field: &str) -> String {
     format!(
         "{}{}Bodies",
@@ -2281,33 +2346,67 @@ pub(super) fn chain_bodies_name(codec: &str, field: &str) -> String {
     )
 }
 
+/// The name of the constant of the number of the codec the body of each
+/// rank of the chain field `field` of codec `codec` is read by
+/// ([`ChainBodiesPlan::item`]): `{CODEC}_{FIELD}_BODIES`, beside its site
+/// ([`chain_site_name`]).
+pub(super) fn chain_bodies_numbers_name(codec: &str, field: &str) -> String {
+    format!(
+        "{}_{}_BODIES",
+        filters::to_upper_snake_case(codec.to_string()),
+        filters::to_upper_snake_case(field.to_string())
+    )
+}
+
+/// How the bodies of the known identities of one chain are read
+/// (docs/adr/0199, D4; docs/adr/0225, D7, amendment of 2026-12-20): the type
+/// that reads them, which the rule of its site names and its hook trait's
+/// read of a table's bodies calls, the trait it asks of a hook, and the
+/// number of the codec the body of each rank is read by, which the chain's
+/// admission holds as data. The type is the bodies of the chain's entry codec
+/// its set prints once in that codec's module, so every chain of the set over
+/// the entry codec is walked by one instance of the runtime's walker; where
+/// the set is the document alone, the chain prints its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ChainBodiesPlan {
+    /// The chain's field.
+    pub(super) field: String,
+    /// The path of the type that reads the chain's bodies.
+    pub(super) bodies: String,
+    /// The trait a hook of the bodies is asked to be, at `'f`.
+    pub(super) hook: String,
+    /// The name of the constant of the chain's numbers
+    /// ([`chain_bodies_numbers_name`]).
+    pub(super) numbers: String,
+    /// The number of the codec the body of each rank is read by, the runtime's
+    /// `NO_PLACE` for a rank no codec of the chain's document reads.
+    ranks: Vec<u8>,
+    /// The type the chain prints of its own, where its set prints none.
+    own: Option<String>,
+}
+
 /// How the bodies of the known identities of the chain `f` of `m` are read,
 /// `imports` being every import of `m`'s document, those it names only as a
-/// body's codec among them: the codec the document names for an identity, and
-/// each codec a set of the document names for it (docs/adr/0199, D4 and
-/// amendment of 2026-12-10). `None` where the chain states no admission, or no
-/// codec reads a body of it. The validator refuses a body of no codec import
-/// before anything is printed, so a body whose codec `imports` does not hold is
-/// a defect of the caller, which stops the print rather than leave the body
-/// unread.
+/// body's codec among them, and `set` the set's count: the codec the
+/// document names for an identity, and each codec a set of the document names
+/// for it (docs/adr/0199, D4 and amendment of 2026-12-10), by the numbers of
+/// the bodies of the chain's entry codec the set prints, where it prints them
+/// and numbers every codec the chain reads, and else by a type of the chain's
+/// own. `None` where the chain states no admission, or no codec reads a body
+/// of it. The validator refuses a body of no codec import before anything is
+/// printed, so a body whose codec `imports` does not hold is a defect of the
+/// caller, which stops the print rather than leave the body unread.
 pub(super) fn chain_bodies(
     m: &CodecModel,
     f: &CodecField,
     imports: &[ImportContext],
+    set: &crate::forge::body_reads::BodyReadSites,
 ) -> Option<ChainBodiesPlan> {
-    let BitSize::TlvChain {
-        admission: Some(admission),
-        entry_id: Some(identifier),
-        ..
-    } = &f.bit_size
-    else {
-        return None;
-    };
     let alias = crate::forge::codec_totality::child_alias(f)?;
     let entry = imports
         .iter()
         .find(|i| i.alias == alias && i.kind == "codec")?;
-    let spans = super::resolve_chain_admission(identifier, admission, &entry.codec_fields).ok()?;
+    let reads = chain_body_reads(m, f, &entry.codec_fields)?;
     let codec_of = |alias: &str| {
         imports
             .iter()
@@ -2321,124 +2420,177 @@ pub(super) fn chain_bodies(
                 )
             })
     };
-    let set_reads: Vec<SetBodyRead> = m
-        .admission_sets
-        .iter()
-        .flat_map(|set| &set.bodies)
-        .filter(|body| body.chain == f.id)
-        .filter_map(|body| set_body_read(m, imports, body))
-        .collect();
-    let reads: Vec<KnownBodyRead> = spans
-        .known
-        .iter()
-        .enumerate()
-        .filter_map(|(rank, known)| {
-            let document = known.body.as_deref().map(codec_of);
-            let mut sets: Vec<BodyCodec> = Vec::new();
-            for read in set_reads.iter().filter(|read| read.id == known.id) {
-                if document.as_ref() != Some(&read.codec) && !sets.contains(&read.codec) {
-                    sets.push(read.codec.clone());
-                }
-            }
-            (document.is_some() || !sets.is_empty()).then(|| KnownBodyRead {
-                rank,
-                id: known.id,
-                feature: known.feature.clone(),
-                document,
-                sets,
-            })
+    let aliases = || {
+        reads
+            .reads
+            .iter()
+            .flat_map(|read| read.document.iter().chain(&read.sets))
+    };
+    let shared = set.chain_bodies(&entry.document_name).filter(|numbered| {
+        aliases().all(|alias| numbered.number_of(&codec_of(alias).document).is_some())
+    });
+    let (numbered, bodies, hook, own) = match shared {
+        Some(numbered) => {
+            let name = entry_bodies_name(&entry.type_name);
+            (
+                numbered.clone(),
+                format!("{}::{name}", entry.module),
+                format!("{}::{}<'f>", entry.module, bodies_hook_name(&name)),
+                None,
+            )
+        }
+        None => {
+            let mut numbered = NumberedBodies::default();
+            numbered.add(&reads, |alias| Some(codec_of(alias).document));
+            let name = chain_bodies_name(&m.name, &f.id);
+            let documents: Vec<BodyCodec> = aliases().map(|alias| codec_of(alias)).collect();
+            let item = NumberedBodiesItem::of(
+                name.clone(),
+                format!("the chain `{}`", f.id),
+                &numbered,
+                |document| {
+                    documents
+                        .iter()
+                        .find(|codec| codec.document == document)
+                        .cloned()
+                        .expect("a codec the chain numbers is one it reads by")
+                },
+            );
+            let hook = format!("{}<'f>", bodies_hook_name(&name));
+            (numbered, name, hook, Some(numbered_bodies_item(&item)))
+        }
+    };
+    let ranks = (0..reads.ranks)
+        .map(|rank| {
+            reads
+                .reads
+                .iter()
+                .find(|read| read.rank == rank)
+                .and_then(|read| read.document.as_deref())
+                .and_then(|alias| numbered.number_of(&codec_of(alias).document))
+                .unwrap_or(NO_BODY)
         })
         .collect();
-    (!reads.is_empty()).then(|| ChainBodiesPlan {
+    Some(ChainBodiesPlan {
         field: f.id.clone(),
-        name: chain_bodies_name(&m.name, &f.id),
-        body_at: spans.body_at.unwrap_or(0),
-        reads,
+        bodies,
+        hook,
+        numbers: chain_bodies_numbers_name(&m.name, &f.id),
+        ranks,
+        own,
     })
 }
 
+/// The number of no codec, which the body of a rank no codec reads holds:
+/// the runtime's `NO_PLACE`.
+const NO_BODY: u8 = u8::MAX;
+
 impl ChainBodiesPlan {
-    /// Each codec the chain's bodies read by, with the build feature of the
-    /// identity it is read for, `None` where it is read in every build, once
-    /// for each: a codec read for an identity of every build is read in every
-    /// build, so it is not asked for again under a feature.
-    fn codecs(&self) -> Vec<(&BodyCodec, Option<&str>)> {
-        let mut codecs: Vec<(&BodyCodec, Option<&str>)> = Vec::new();
-        for read in &self.reads {
-            let feature = read.feature.as_deref();
-            for codec in read.document.iter().chain(&read.sets) {
-                if !codecs
-                    .iter()
-                    .any(|(held, by)| held.view == codec.view && *by == feature)
-                {
-                    codecs.push((codec, feature));
-                }
-            }
-        }
-        let everywhere: Vec<String> = codecs
+    /// What the chain's module prints of how its bodies are read: the type
+    /// that reads them, where it is its own, and the constant of its numbers,
+    /// which the rule of its site and the hook trait's read of a table's
+    /// bodies name.
+    pub(super) fn item(&self) -> String {
+        let numbers: Vec<String> = self
+            .ranks
             .iter()
-            .filter(|(_, by)| by.is_none())
-            .map(|(codec, _)| codec.view.clone())
-            .collect();
-        codecs.retain(|(codec, by)| by.is_none() || !everywhere.contains(&codec.view));
-        codecs
-    }
-
-    /// The name of the trait the hook of a body view read only in a build with
-    /// a feature is asked for by, the `index`th such view of the chain: a
-    /// bound cannot carry the feature's cfg, so the trait asks for the view's
-    /// `BodyHook` in a build with the feature and for nothing in one without,
-    /// as a codec's gated hook trait does ([`hook_item`]).
-    fn gated_hook_name(&self, index: usize) -> String {
-        format!("{}Hook{index}", self.name)
-    }
-
-    /// What a hook of the chain's bodies is asked for, at the lifetime `'f`:
-    /// the `BodyHook` of each view a body is read as, through the trait
-    /// [`Self::gated_hook_name`] names where the view is read only in a build
-    /// with a feature.
-    pub(super) fn hook_bounds(&self) -> Vec<String> {
-        let mut gated = 0;
-        self.codecs()
-            .into_iter()
-            .map(|(codec, feature)| match feature {
-                None => format!("{RUNTIME_CODEC}::BodyHook<'f, {}>", codec.view),
-                Some(_) => {
-                    gated += 1;
-                    format!("{}<'f>", self.gated_hook_name(gated - 1))
-                }
+            .map(|number| match *number {
+                NO_BODY => format!("{RUNTIME_CODEC}::NO_PLACE"),
+                number => number.to_string(),
             })
-            .collect()
+            .collect();
+        format!(
+            "{own}/// The number of the codec the body of each known identity of the chain\n\
+             /// `{field}` is read by, by its rank (docs/adr/0225, D7, amendment of\n\
+             /// 2026-12-20): what its admission holds, `NO_PLACE` where the document\n\
+             /// reads it by none.\n\
+             #[allow(dead_code)]\n\
+             const {name}: &[u8] = &[{numbers}];\n",
+            own = self
+                .own
+                .as_deref()
+                .map(|own| format!("{own}\n"))
+                .unwrap_or_default(),
+            field = self.field,
+            name = self.numbers,
+            numbers = numbers.join(", "),
+        )
     }
 }
 
-/// The type [`chain_bodies_name`] names and its read of the chain's bodies
+/// The bodies of the chains of a set over the codec `m` (docs/adr/0225, D7,
+/// amendment of 2026-12-20), printed in its module: the type each such chain
+/// that reads a body names, numbered as the set numbers them
+/// ([`NumberedBodies`]), each codec named from this module as an import of it
+/// would name it. Empty where no chain of the set over `m` reads a body.
+pub(super) fn entry_bodies_item(m: &CodecModel, options: &crate::ForgeCompileOptions) -> String {
+    let Some(numbered) = options.body_reads.chain_bodies(&m.name) else {
+        return String::new();
+    };
+    let type_name = filters::to_pascal_case(m.name.clone());
+    numbered_bodies_item(&NumberedBodiesItem::of(
+        entry_bodies_name(&type_name),
+        format!("the chains of the set over `{type_name}`"),
+        numbered,
+        |document| BodyCodec::of_set(document, options),
+    ))
+}
+
+/// The type `item` names and its read of bodies
 /// (`sce_forge_runtime::codec::ChainBodies`, docs/adr/0225, D7, amendment of
-/// 2026-12-20): a `match` on the rank of the entry's identity, one arm for
-/// each identity whose body a codec reads, under the cfg it is known under,
-/// each arm the runtime's one read of a known body (`read_known_body`)
-/// instantiated at the walk of the codec the set the read is judged by names
-/// for it, where it names one, and else at the document's. The read judges the
-/// body and shows its view to the hook, so the body is read once, by the code
-/// that knows its type, and no function pointer stands for a read. The trait
-/// each view read only in a build with a feature is asked for by
-/// ([`ChainBodiesPlan::hook_bounds`]) is printed before it.
-pub(super) fn chain_bodies_item(plan: &ChainBodiesPlan) -> String {
+/// 2026-12-20): a `match` on the number of the codec a body is read by, one
+/// arm for each codec, under the cfg of the features it is read under, each
+/// arm the runtime's one read of a known body (`read_known_body`)
+/// instantiated at the codec's walk, and the number of each codec by the name
+/// of its document, by which a set names the codec it reads an identity's
+/// body by. The read judges the body and shows its view to the hook, so the
+/// body is read once, by the code that knows its type, and no function
+/// pointer stands for a read. The trait a hook of the bodies is asked to be
+/// ([`bodies_hook_name`]), the `BodyHook` of each view a body is read as,
+/// is printed before it, and before that the trait each view read only in a
+/// build with a feature is asked for by: a bound cannot carry the feature's
+/// cfg, so that trait asks for the view's `BodyHook` in a build with the
+/// feature and for nothing in one without, as a codec's gated hook trait does
+/// ([`hook_item`]).
+fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
+    let name = &item.name;
+    let hook = bodies_hook_name(name);
     let mut out: Vec<String> = Vec::new();
-    let mut gated = 0;
-    for (codec, feature) in plan.codecs() {
-        let Some(feature) = feature else {
+    let mut bounds: Vec<String> = Vec::new();
+    let mut arms: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for (number, (codec, features)) in item.codecs.iter().enumerate() {
+        let body_hook = format!("{RUNTIME_CODEC}::BodyHook<'f, {}>", codec.view());
+        names.push(format!(
+            "            \"{}\" => Some({number}),",
+            codec.document
+        ));
+        let read = format!(
+            "            {number} => {RUNTIME_CODEC}::read_known_body::<{walk}, H>(reader, hook, set, entry_of, (entry, {at})),",
+            walk = codec.walk,
+            at = item.body_at,
+        );
+        let Some(features) = features else {
+            bounds.push(body_hook);
+            arms.push(read);
             continue;
         };
-        let helper = plan.gated_hook_name(gated);
-        gated += 1;
-        let cfg = super::rust_feature_cfg(feature);
-        let cfg_off = super::rust_feature_cfg_off(feature);
-        let body_hook = format!("{RUNTIME_CODEC}::BodyHook<'f, {}>", codec.view);
+        let any = features
+            .iter()
+            .map(|feature| format!("feature = \"{feature}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let any = if features.len() == 1 {
+            any
+        } else {
+            format!("any({any})")
+        };
+        let (cfg, cfg_off) = (format!("#[cfg({any})]"), format!("#[cfg(not({any}))]"));
+        let helper = format!("{hook}{}", bounds.len());
         out.extend([
             format!(
-                "/// The hook of the body view `{}` of the chain `{}`, read only in a",
-                codec.view, plan.field
+                "/// The hook of the body view of `{}` of {}, read only in a",
+                codec.document, item.of
             ),
             "/// build with a feature: asked for in that build, and nothing in another."
                 .to_string(),
@@ -2446,11 +2598,14 @@ pub(super) fn chain_bodies_item(plan: &ChainBodiesPlan) -> String {
             "#[allow(dead_code)]".to_string(),
             format!("pub trait {helper}<'f>: {body_hook} {{}}"),
             String::new(),
-            cfg,
+            cfg.clone(),
             format!("impl<'f, H: ?Sized + {body_hook}> {helper}<'f> for H {{}}"),
             String::new(),
-            "/// Nothing, in a build without the feature the body view of the chain".to_string(),
-            format!("/// `{}` is read in.", plan.field),
+            format!(
+                "/// Nothing, in a build without the feature the body view of `{}` of",
+                codec.document
+            ),
+            format!("/// {} is read in.", item.of),
             cfg_off.clone(),
             "#[allow(dead_code)]".to_string(),
             format!("pub trait {helper}<'f> {{}}"),
@@ -2459,65 +2614,50 @@ pub(super) fn chain_bodies_item(plan: &ChainBodiesPlan) -> String {
             format!("impl<'f, H: ?Sized> {helper}<'f> for H {{}}"),
             String::new(),
         ]);
+        bounds.push(format!("{helper}<'f>"));
+        arms.push(format!("            {cfg}"));
+        arms.push(read);
     }
-    let read = |codec: &BodyCodec, id: u64| {
-        format!(
-            "{RUNTIME_CODEC}::read_known_body::<{walk}, H>(reader, hook, set, (site, {id:#x}), (entry, {at}))",
-            walk = codec.walk,
-            at = plan.body_at,
-        )
-    };
-    let mut arms: Vec<String> = Vec::new();
-    for known in &plan.reads {
-        if let Some(feature) = known.feature.as_deref() {
-            arms.push(format!("            {}", super::rust_feature_cfg(feature)));
-        }
-        let fallback = known
-            .document
-            .as_ref()
-            .map_or_else(|| "Ok(())".to_string(), |codec| read(codec, known.id));
-        if known.sets.is_empty() {
-            arms.push(format!("            {} => {fallback},", known.rank));
-            continue;
-        }
-        arms.push(format!(
-            "            {} => match set.body_codec(*site, {:#x}) {{",
-            known.rank, known.id
-        ));
-        for codec in &known.sets {
-            arms.push(format!(
-                "                Some(\"{}\") => {},",
-                codec.document,
-                read(codec, known.id)
-            ));
-        }
-        arms.push(format!("                _ => {fallback},"));
-        arms.push("            },".to_string());
-    }
+    let bounds = bounds.join(" + ");
     out.extend([
         format!(
-            "/// How the bodies of the known identities of the chain `{}` are read",
-            plan.field
+            "/// What a hook of the bodies of {} is asked to be (docs/adr/0225,",
+            item.of
         ),
-        "/// (docs/adr/0199, D4; docs/adr/0225, D7, amendment of 2026-12-20): each by".to_string(),
-        "/// the codec the set the read is judged by names for it, or else by the".to_string(),
-        "/// document's, once, its view shown to the hook before the entry is. The".to_string(),
-        "/// admission of the chain's site names it, and so does the hook's read of the"
+        "/// D7, amendment of 2026-12-20): a `BodyHook` of each view a body is read as."
             .to_string(),
-        "/// bodies of a table's chains.".to_string(),
         "#[allow(dead_code)]".to_string(),
-        format!("pub enum {} {{}}", plan.name),
+        format!("pub trait {hook}<'f>: {bounds} {{}}"),
+        String::new(),
+        format!("impl<'f, H: ?Sized + {bounds}> {hook}<'f> for H {{}}"),
         String::new(),
         format!(
-            "impl<'f, H: ?Sized + {}> {RUNTIME_CODEC}::ChainBodies<'f, H> for {} {{",
-            plan.hook_bounds().join(" + "),
-            plan.name
+            "/// How the bodies of the known identities of {} are read",
+            item.of
         ),
+        "/// (docs/adr/0199, D4; docs/adr/0225, D7, amendment of 2026-12-20): each by".to_string(),
+        "/// the codec of the number its chain's admission holds for its rank, or the".to_string(),
+        "/// one the set the read is judged by names for it, once, its view shown to".to_string(),
+        "/// the hook before the entry is. One type for every chain, so one walk.".to_string(),
+        "#[allow(dead_code)]".to_string(),
+        format!("pub enum {name} {{}}"),
+        String::new(),
+        format!(
+            "impl<'f, H: ?Sized + {hook}<'f>> {RUNTIME_CODEC}::ChainBodies<'f, H> for {name} {{"
+        ),
+        "    fn numbered(codec: &str) -> Option<u8> {".to_string(),
+        "        match codec {".to_string(),
     ]);
-    // A build without the feature an identity is known under reads no body
-    // by the codec its arm names, so the parameters only that arm reads are
-    // unread there.
-    if plan.reads.iter().any(|known| known.feature.is_some()) {
+    out.extend(names);
+    out.extend([
+        "            _ => None,".to_string(),
+        "        }".to_string(),
+        "    }".to_string(),
+        String::new(),
+    ]);
+    // A build without the features a codec is read under reads no body by
+    // it, so the parameters only its arm reads are unread there.
+    if item.codecs.iter().any(|(_, features)| features.is_some()) {
         out.push("    #[allow(unused_variables)]".to_string());
     }
     out.extend([
@@ -2526,11 +2666,11 @@ pub(super) fn chain_bodies_item(plan: &ChainBodiesPlan) -> String {
         format!("        reader: &mut {RUNTIME_CODEC}::SceReader<'f>,"),
         "        hook: &mut H,".to_string(),
         format!("        set: &{RUNTIME_CODEC}::AdmissionSet,"),
-        format!("        site: &'static {RUNTIME_CODEC}::ChainSite,"),
-        "        rank: u32,".to_string(),
+        format!("        entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),"),
+        "        body: u8,".to_string(),
         "        entry: &'f [u8],".to_string(),
         format!("    ) -> Result<(), {RUNTIME_CODEC}::Refusal> {{"),
-        "        match rank {".to_string(),
+        "        match body {".to_string(),
     ]);
     out.extend(arms);
     out.extend([
@@ -3264,9 +3404,9 @@ mod tests {
             "<H as CodecChainAdmitHook<'f>>::show_table_entry(self.0, site, bytes, entry)"
                 .to_string(),
             format!(
-                "if let Some(read) = <Self as {child}>::read_table_body(self, reader, site, set, rank, entry) {{"
+                "if let Some(read) = <Self as {child}>::read_table_body(self, reader, entry_of, set, rank, entry) {{"
             ),
-            "<H as CodecChainAdmitHook<'f>>::read_table_body(self.0, reader, site, set, rank, entry)"
+            "<H as CodecChainAdmitHook<'f>>::read_table_body(self.0, reader, entry_of, set, rank, entry)"
                 .to_string(),
         ] {
             assert!(tabled.contains(&answer), "{answer}\n---\n{tabled}");

@@ -120,6 +120,15 @@ const _: () = assert!(
    none, so an admission no chain of the build names is no error. #}
 {{ layout_table.shared_admission(a) }}
 {% endfor %}
+{% if entry_bodies is defined and entry_bodies %}
+
+{# docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of the known
+   identities of every chain of the set over this codec are read, each by the
+   codec of the number its chain's admission holds for its rank, one type for
+   every such chain, so the runtime's walker is one instance over this codec
+   whichever chain it walks. #}
+{{ entry_bodies }}
+{% endif %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -1044,10 +1053,11 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_rule_item is defined %}
 {{ field.view_chain_rule_item }}
 {% endif %}
-{# docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of the chain's
-   known identities a codec reads are read, which the admission of its site's
-   rule names, and the hook trait's read of a table's bodies too, so it is
-   printed whichever way the view is read. #}
+{# docs/adr/0225, D7, amendment of 2026-12-20: the number of the codec the body
+   of each known identity of the chain is read by, which the admission of its
+   site's rule holds, and the hook trait's read of a table's bodies too, so it
+   is printed whichever way the view is read; and where the chain's set is its
+   document alone, the type that reads its bodies by those numbers. #}
 {% if field.view_chain_bodies is defined %}
 {{ field.view_chain_bodies }}
 {% endif %}
