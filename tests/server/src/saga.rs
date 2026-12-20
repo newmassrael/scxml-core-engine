@@ -670,9 +670,11 @@ pub fn audit(
     let mut reached: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut held: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut released: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut kept: BTreeMap<String, Order> = BTreeMap::new();
     for (key, items) in placed {
         let order = read(&orders, key, Order::from_state)?
             .ok_or_else(|| format!("the store keeps no order {key}"))?;
+        kept.insert(key.clone(), order.clone());
         if order.items != *items || order.placed != 1 {
             return Err(format!(
                 "the order {key}, placed once with {items:?}, holds {order:?}"
@@ -748,9 +750,16 @@ pub fn audit(
         ] {
             let taken = once(what, taken)?;
             if taken != wanted {
+                // What each order on one side and not the other holds, which says how it ended
+                // and how far it got.
+                let apart: Vec<String> = taken
+                    .symmetric_difference(&wanted)
+                    .map(|key| format!("{key} holds {:?}", kept.get(key)))
+                    .collect();
                 return Err(format!(
                     "the item {item} holds a {what} of {taken:?}, and the orders that make one \
-                     are {wanted:?}"
+                     are {wanted:?}: {}",
+                    apart.join("; ")
                 ));
             }
         }
