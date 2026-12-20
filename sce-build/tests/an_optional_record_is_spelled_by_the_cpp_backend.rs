@@ -134,8 +134,9 @@ fn the_scenario_machine_holds_an_optional_record_in_a_std_optional() {
             "(*v_pick).title = ",
             // A list's element taken whole.
             "SCE::Forge::Checked::at(sce_failure_, v_items, 1)",
-            // The saved form: null or the record, by the record's own functions.
-            "savedWriteOptional(this->policy_.v_pick, ",
+            // The saved form: null or the record, by the record's own functions,
+            // written by the policy's `savedVariables()` (docs/adr/0236, D3).
+            "savedWriteOptional((*this).v_pick, ",
             "ItemRecordToSaved)",
             "savedReadOptional(grown.variable(\"pick\"), \"pick\", ",
             "ItemRecordFromSaved)",
