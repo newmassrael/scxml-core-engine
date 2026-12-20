@@ -4675,9 +4675,11 @@ its accessor, a flag-input a parameter of `decode` and `encode`. Those are
 refused, as `validation/reserved-code-identifier` with the reason in the
 message, when the generated class or call already uses the name for
 something else: `decode`, `encode` and `encode_to_bytes` (methods every
-generated codec class defines) and `_decode_at` (the read a CBOR map's and
+generated codec class defines), `_decode_at` (the read a CBOR map's and
 a content-line component's `decode` makes, a method of its class, which a
-field declared before it would take as its default), `classmethod`, `field`
+field declared before it would take as its default) and `dispatch` (the
+static method of a codec whose variant is read by its peek, which hands the
+arm's body to a visitor, docs/adr/0202), `classmethod`, `field`
 and `property` (what
 the class bodies of the value and of the `Protocol` its source satisfies
 evaluate while they are built), any `__x__` name, and for a

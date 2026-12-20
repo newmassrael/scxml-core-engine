@@ -257,8 +257,9 @@ const PYTHON_KEYWORDS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PythonNameClash {
     /// A method a generated codec class defines: `decode`, `encode` and
-    /// `encode_to_bytes` on every one, and `_decode_at` on a CBOR map's and a
-    /// content-line component's. A field or flag of that name is a class
+    /// `encode_to_bytes` on every one, `_decode_at` on a CBOR map's and a
+    /// content-line component's, and `dispatch` on a codec whose variant is
+    /// read by its peek. A field or flag of that name is a class
     /// attribute bound before or after the method, and one of them wins: a
     /// field declared before the method takes the method as its default.
     ClassMethod,
@@ -296,9 +297,11 @@ pub enum PythonNameClash {
 }
 
 /// The methods a generated Python codec class defines, of any encoding:
-/// `decode`, `encode` and `encode_to_bytes` on every one, and `_decode_at`,
+/// `decode`, `encode` and `encode_to_bytes` on every one, `_decode_at`,
 /// the read past the cursor's mark a CBOR map's or a content-line component's
-/// `decode` makes and puts the cursor back from on a refusal.
+/// `decode` makes and puts the cursor back from on a refusal, and `dispatch`,
+/// the static method that hands the body of the arm a peeked variant's tag
+/// names to its visitor (docs/adr/0202).
 ///
 /// Read off the generated output, not invented: every method a codec class, or
 /// a dataclass of its module, defines in `tests/forge/expected/*.py` and in
@@ -308,7 +311,13 @@ pub enum PythonNameClash {
 /// declares (a flag's accessor and its `set_` twin). That test recomputes the
 /// list and compares it, so a method added to a template is on it by the same
 /// edit.
-pub const PYTHON_CODEC_METHODS: &[&str] = &["_decode_at", "decode", "encode", "encode_to_bytes"];
+pub const PYTHON_CODEC_METHODS: &[&str] = &[
+    "_decode_at",
+    "decode",
+    "dispatch",
+    "encode",
+    "encode_to_bytes",
+];
 
 /// The names a generated class body evaluates, of every codec encoding. See
 /// [`PythonNameClash::ClassBody`]; derived and compared in the same test, from

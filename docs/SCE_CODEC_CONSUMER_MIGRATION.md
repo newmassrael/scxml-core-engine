@@ -8743,3 +8743,12 @@ or noted otherwise, and no generated code changes.
   call it in place of `ChainAdmit::rank_of` and `ChainAdmit::admits`, which stay, as `ChainAdmit::judge` does.
 - **The `seen` a judgement notes holds only the identities whose repeat the chain refuses.** A walker of its own
   that read its bits finds none set for an identity whose document keeps the last of its repeats.
+## A Python codec field named `dispatch` is refused (ADR 0202)
+
+Landing: the commit that adds this section. No byte any codec writes or reads changes.
+
+- **A codec field, flag, or a CBOR or content-line entry named `dispatch` is refused on Python**, with
+  `validation/reserved-code-identifier` and the reason that it is a method a generated Python codec class defines.
+  A codec whose variant is read by its peek defines `dispatch` as a static method of its class, and a field of
+  that name replaced it, or was replaced by it. The name is refused on every Python codec, as `_decode_at` is,
+  whether or not the codec defines the method. A consumer renames the field.
