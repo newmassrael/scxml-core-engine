@@ -13,8 +13,10 @@
 //! and the checkout does not commit: a build output of the Swift packages
 //! (docs/adr/0097, the amendment of 2026-12-16), which is not in the checkout
 //! to be read, so each is materialized here from its actions, as a package's
-//! build writes it (`sce-codegen materialize`), with an action cache of the
-//! test's own.
+//! build writes it (`sce-codegen materialize`), through this machine's action
+//! cache. A result the cache holds is the one its action gives (docs/adr/0097,
+//! section 5; `a_declared_tree_reproduces_its_committed_tree` holds that), so
+//! the sources read are the generator's whether they ran here or were kept.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,16 +54,14 @@ fn swift_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `sce-codegen materialize <tree> --into <into>` with the action cache at
-/// `cache`.
-fn materialize(tree: &str, into: &Path, cache: &Path) {
+/// `sce-codegen materialize <tree> --into <into>`.
+fn materialize(tree: &str, into: &Path) {
     let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
         .arg("materialize")
         .arg(tree)
         .arg("--into")
         .arg(into)
         .current_dir(repo_root())
-        .env("SCE_ACTION_CACHE", cache)
         .output()
         .expect("sce-codegen runs");
     assert!(
@@ -78,7 +78,6 @@ fn every_generated_swift_source_reads_without_error() {
     swift_files(&root.join(SWIFT), &mut files);
 
     // The trees under `backends/swift` the checkout does not commit.
-    let cache = tempfile::tempdir().expect("a cache directory");
     let built = tempfile::tempdir().expect("a directory to materialize into");
     let mut materialized = Vec::new();
     for manifest in &trees(&root).expect("the tree manifests read") {
@@ -92,7 +91,7 @@ fn every_generated_swift_source_reads_without_error() {
             continue;
         }
         let into = built.path().join(&head.name);
-        materialize(&head.name, &into, cache.path());
+        materialize(&head.name, &into);
         swift_files(&into, &mut files);
         materialized.push(head.name.clone());
     }
