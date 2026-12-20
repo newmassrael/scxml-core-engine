@@ -91,9 +91,12 @@ WORKER_LINK=veth-sce-w
 
 # The worker's side: a network namespace of its own, held open by a process
 # that only sleeps, and the veth pair between it and this side, addressed and
-# routed. Sets WORKER_SIDE to the holder's pid; returns non-zero with the
-# reason on stderr when any step fails.
+# routed. Sets WORKER_SIDE to the holder's pid, WORKER_NET to its network
+# namespace, and ON_WORKER_SIDE to the command that runs a program there;
+# returns non-zero with the reason on stderr when any step fails.
 WORKER_SIDE=""
+WORKER_NET=""
+ON_WORKER_SIDE=()
 make_wire() {
     local ours i said
     ours="$(readlink /proc/self/ns/net)" || return 1
@@ -119,10 +122,14 @@ make_wire() {
         sleep 0.1
     done
     rm -f "$said"
-    if [[ "$(readlink "/proc/$WORKER_SIDE/ns/net" 2>/dev/null)" == "$ours" ]]; then
+    WORKER_NET="$(readlink "/proc/$WORKER_SIDE/ns/net" 2>/dev/null)"
+    if [[ -z "$WORKER_NET" || "$WORKER_NET" == "$ours" ]]; then
         echo "the worker side's holder did not enter a network namespace within 5 s" >&2
         return 1
     fi
+    # `nsenter` enters the holder's network namespace and executes the
+    # program in place, so the program keeps the pid it was started with.
+    ON_WORKER_SIDE=(nsenter --target "$WORKER_SIDE" --net --)
     ip link set lo up \
         && ip link add "$PARENT_LINK" type veth peer name "$WORKER_LINK" netns "$WORKER_SIDE" \
         && ip link set "$PARENT_LINK" up \
@@ -135,10 +142,24 @@ make_wire() {
 }
 
 on_worker_side() {
-    nsenter --target "$WORKER_SIDE" --net -- "$@"
+    "${ON_WORKER_SIDE[@]}" "$@"
 }
 
+# The worker's side ends with the run, and so does every process on it. The
+# worker is ended by its pid before this; one still on the side here is one
+# the run lost track of, named on stderr so the loss is seen, and ended, so it
+# cannot hold the test's output open past the parent's verdict.
 end_worker_side() {
+    local proc
+    if [[ -n "$WORKER_NET" ]]; then
+        for proc in /proc/[0-9]*; do
+            [[ "${proc#/proc/}" == "$WORKER_SIDE" ]] && continue
+            if [[ "$(readlink "$proc/ns/net" 2>/dev/null)" == "$WORKER_NET" ]]; then
+                echo "two_host_fixture: pid ${proc#/proc/} ($(cat "$proc/comm" 2>/dev/null)) was still on the worker's side at the end" >&2
+                kill -KILL "${proc#/proc/}" 2>/dev/null || true
+            fi
+        done
+    fi
     if [[ -n "$WORKER_SIDE" ]]; then
         kill -KILL "$WORKER_SIDE" 2>/dev/null || true
         wait "$WORKER_SIDE" 2>/dev/null || true
@@ -171,9 +192,14 @@ if [[ "${1:-}" == --inside ]]; then
     WORKER_STDERR="$SCRATCH/worker.stderr"
     PARENT_STDERR="$SCRATCH/parent.stderr"
 
-    # `nsenter` enters a network namespace and executes the worker in place,
-    # so $! is the worker's own pid and the SIGTERM below reaches it.
-    on_worker_side "$WORKER_BIN" 2> "$WORKER_STDERR" &
+    # Started as one simple command, so $! is the pid of `nsenter`, which
+    # executes the worker in place: $! is the worker's own pid and the SIGTERM
+    # below reaches it. Not through on_worker_side: a function run with `&`
+    # runs in a subshell whose pid is $!, the worker is that subshell's child,
+    # and the TERM and KILL below ended only the subshell. The worker then ran
+    # on holding the test's output open, and ctest waited out its timeout after
+    # the parent passed (all four crossdev fixtures, 2026-12-09 to 2026-12-20).
+    "${ON_WORKER_SIDE[@]}" "$WORKER_BIN" 2> "$WORKER_STDERR" &
     WORKER_PID=$!
 
     SAW_READY=false
