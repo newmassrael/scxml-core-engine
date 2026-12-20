@@ -628,7 +628,11 @@ fn every_series_is_rendered_as_it_was_told() {
         ),
         Some(1.0)
     );
-    assert_eq!(metrics.counter(Counter::Loads), counters.len() as u64 - 3);
+    let loads = counters
+        .iter()
+        .position(|counter| *counter == Counter::Loads)
+        .expect("every counter names the loads");
+    assert_eq!(metrics.counter(Counter::Loads), loads as u64 + 1);
     assert_eq!(metrics.gauge(Gauge::HeldExchanges), 2);
     assert_eq!(metrics.histogram(Histogram::CommitDuration).0, 4);
     assert_eq!(Kind::Info.name(), "info");
