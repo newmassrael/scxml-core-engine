@@ -57,6 +57,24 @@ table and a QUIC field still holds no sink's write of a QUIC variable-length int
 (`codec::encode_quic_varint`) once. The encoder is one body that holds the write of every form for every table, so
 a set whose tables hold no QUIC field holds the same.
 
+Four more read the views of the bodies set (docs/adr/0225, D7, fourth amendment of 2026-12-20), each through its
+`decode_with` handed one hook, `Lender`, which is shown each entry and lent the view of each body a codec reads by
+one `BodyHook` for every view:
+
+| entry point | codec | chain |
+|---|---|---|
+| `sce_codec_frame_bodies_one_reading_decode` | `codec_bodies_one_reading` | over `codec_bodies_entry_one`, the body of 0x1 read by `codec_bodies_byte` |
+| `sce_codec_frame_bodies_one_plain_decode` | `codec_bodies_one_plain` | over `codec_bodies_entry_one`, no body read |
+| `sce_codec_frame_bodies_two_reading_decode` | `codec_bodies_two_reading` | over `codec_bodies_entry_two`, the body of 0x2 read by `codec_bodies_word` |
+| `sce_codec_frame_bodies_two_plain_decode` | `codec_bodies_two_plain` | over `codec_bodies_entry_two`, no body read |
+
+They are read for the image's symbols. Every chain over an entry codec that states an admission admits by the
+entry's bodies, whether it reads a body or none, so the script holds the image to two instances of the runtime's
+walker over those entries (`chain::walk_chain_with`, one for each entry codec), one judgement of an admission
+(`ChainAdmit::admit`, generic over nothing) and two reads of a body out of the walk (`chain::read_entry_body`, one for
+each entry's bodies), and prints the bytes of the walks and the judgement, as `nm --print-size` reads them. The
+patterns are written from the runtime's source paths and read the v0 names the other symbol patterns read.
+
 Two more entry points are read for the calls they reach, not for their frames:
 
 | entry point | codec | profile |

@@ -47,6 +47,15 @@
 # index failure, once a control that indexes a slice
 # (`sce_codec_frame_control_index`) has shown the reading finds that call.
 #
+# Four more read the views of the bodies set (`sce_codec_frame_bodies_*_decode`,
+# docs/adr/0225, D7, fourth amendment of 2026-12-20): over each of two entry
+# codecs, a chain that reads a body by a codec and one that reads none, all
+# handed one hook. They are read for the image's symbols, not their stacks:
+# the chains over each entry codec are walked by one instance of the runtime's
+# walker, two in all, beside one judgement of an admission and one read of a
+# body out of the walk for each entry codec, and the bytes of the walks and the
+# judgement are printed.
+#
 # No root may reach a panic at all (docs/adr/0219, D5). A stop of the runtime
 # for a fact no type states (a proven index read, a counted walk, a walked
 # run's write) panics only where debug assertions are on, and the probe is
@@ -102,6 +111,10 @@ LIB="$PROBE/target/$TARGET/release/libsce_nostd_codec_frame_probe.a"
 # the set shares (docs/adr/0225, D6) and the codecs those bodies read come with
 # whatever names them, and no list here has to know what the generator shares.
 CODECS=(
+    codec_bodies_one_plain
+    codec_bodies_one_reading
+    codec_bodies_two_plain
+    codec_bodies_two_reading
     codec_chain_has_envelope
     codec_chain_has_marker
     codec_chain_has_marker_slice
@@ -347,7 +360,11 @@ held_writes=(
     'cold writes of a run:^sce_forge_runtime::cold::put_run(::<.*>)?$:1'
     'encodings of a QUIC variable-length integer:^sce_forge_runtime::codec::encode_quic_varint$:1'
 )
-for held in "${held_writes[@]}"; do
+# Hold the image to as many functions as an entry `what:pattern:want` says,
+# their names matching `pattern`: print the count, and where it is another,
+# each such function under `tag`, and answer non-zero.
+hold_count() {
+    local tag="$1" held="$2" what rest pattern want found
     what="${held%%:*}"
     rest="${held#*:}"
     pattern="${rest%:*}"
@@ -355,11 +372,59 @@ for held in "${held_writes[@]}"; do
     found="$(functions_named "$pattern")"
     printf '  %-48s %d (held to %d)\n' "$what" "$found" "$want"
     if (( found != want )); then
-        printf '  [sink-writes] %d %s, not %d:\n' "$found" "$what" "$want" >&2
+        printf '  [%s] %d %s, not %d:\n' "$tag" "$found" "$what" "$want" >&2
         grep -E "$pattern" "$WORK/functions" >&2 || true
-        writes_refused=1
+        return 1
     fi
+}
+for held in "${held_writes[@]}"; do
+    hold_count sink-writes "$held" || writes_refused=1
 done
+# The walks of the chains of a set over one entry codec (docs/adr/0225, D7,
+# fourth amendment of 2026-12-20): every chain over the entry that states an
+# admission, one that reads a body and one that reads none, is walked by one
+# instance of the runtime's walker for each entry codec and hook, so the four
+# reads of the bodies set (`sce_codec_frame_bodies_*_decode`), each over one of
+# two entry codecs and all handed one hook, hold two. The admission's judgement
+# is one function, generic over nothing, and the read of a body out of the walk
+# one for each entry's bodies and the hook. The patterns are written from the
+# runtime's source paths, in the v0 names the patterns above read.
+BODIES_WALKS='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Walk, '
+ADMISSION_JUDGE='^<sce_forge_runtime::chain::ChainAdmit>::admit$'
+BODY_READS='^sce_forge_runtime::chain::read_entry_body::<[^,<>]*::codec_bodies_entry_(one|two)::CodecBodiesEntry(One|Two)Bodies, '
+held_walks=(
+    'walks of the chains over the two entry codecs:'"$BODIES_WALKS"':2'
+    'judgements of an admission:'"$ADMISSION_JUDGE"':1'
+    'reads of a body out of the walk:'"$BODY_READS"':2'
+)
+walks_refused=0
+for held in "${held_walks[@]}"; do
+    hold_count chain-walks "$held" || walks_refused=1
+done
+printf '  %-48s %d\n' "instances of the walker in the image" \
+    "$(functions_named '^sce_forge_runtime::chain::walk_chain_with::<')"
+# The bytes of those functions, from their sizes (`nm --print-size`), each
+# function's name demangled as the reading above reads it.
+"$NM" --print-size --defined-only -C "$LIB" >"$WORK/sized" 2>/dev/null \
+    || { echo "codec_frame_probe: $NM could not read the sizes of $LIB" >&2; exit 1; }
+sized_bytes() {
+    local total=0 size
+    while IFS= read -r size; do
+        total=$((total + 16#$size))
+    done < <(awk -v pattern="$1" '$3 ~ /^[tTwW]$/ {
+        name = $0
+        sub(/^[0-9A-Fa-f]+ [0-9A-Fa-f]+ [A-Za-z] /, "", name)
+        if (name ~ pattern) print $2
+    }' "$WORK/sized")
+    printf '%d\n' "$total"
+}
+walks_bytes="$(sized_bytes "$BODIES_WALKS")"
+judge_bytes="$(sized_bytes "$ADMISSION_JUDGE")"
+reads_bytes="$(sized_bytes "$BODY_READS")"
+printf '  %-48s %d B\n' "the two walks" "$walks_bytes"
+printf '  %-48s %d B\n' "the judgement of an admission" "$judge_bytes"
+printf '  %-48s %d B\n' "the walks and the judgement together" "$((walks_bytes + judge_bytes))"
+printf '  %-48s %d B\n' "the reads of a body out of the walk" "$reads_bytes"
 unused_writes="$(grep -E 'write_quic_varint|write_u(16|32|64)_(le|be)' "$WORK/functions" || true)"
 if [[ -n "$unused_writes" ]]; then
     printf '  [sink-writes] a write no codec of the set makes is in the image:\n%s\n' "$unused_writes" >&2
@@ -523,10 +588,13 @@ case "$rc" in
         ;;
 esac
 
-if (( refused || panicking || reaching || stopping || writes_refused )); then
+if (( refused || panicking || reaching || stopping || writes_refused || walks_refused )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop or a sink's writes are made otherwise than once (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list, a projection reaches a bounds check, a root reaches a panic, a proven read can stop, a sink's writes are made otherwise than once or the chains over an entry are walked otherwise than once (recorded)"
         exit 0
+    fi
+    if (( walks_refused )); then
+        echo "codec_frame_probe: the chains over an entry codec are walked by more than one instance of the walker, or its judgement or the read of a body is held in it; every chain over the entry that states an admission admits by the entry's bodies, and the judgement and the read stay out of line (docs/adr/0225, D7, fourth amendment of 2026-12-20)" >&2
     fi
     if (( writes_refused )); then
         echo "codec_frame_probe: a sink's write is in the image where no codec makes it, or a run's write is made more than once; a cold write takes the sink itself and a walked run's slices are written through the one slot of its presentation (docs/adr/0228)" >&2
@@ -549,3 +617,4 @@ echo "codec_frame_probe: no frame of the four decodes, the two encodes and the w
 echo "codec_frame_probe: no owned projection reaches a bounds check"
 echo "codec_frame_probe: no root reaches a panic, and no proven read of the algorithm can stop"
 echo "codec_frame_probe: a walked run's slices are written by one function for every sink, and no sink's write of a QUIC or fixed-width integer is in the image"
+echo "codec_frame_probe: the chains over each entry codec are walked by one instance of the walker, beside one judgement of an admission"

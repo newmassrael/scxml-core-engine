@@ -85,6 +85,17 @@
 //! optimization level's to decide (D4 as amended). A control reads a slice by
 //! `proven::at` at an index nothing bounds and must reach the stop.
 //!
+//! Four more read the views of the bodies set (`bodies`, docs/adr/0225, D7,
+//! fourth amendment of 2026-12-20): over each of two entry codecs, a chain
+//! that reads the body of a known identity by a codec and one that reads
+//! none, each stating its admission, all handed one hook, [`Lender`], which
+//! is shown each entry and lent the view of each body a codec reads. They are
+//! no root of a stack reading: the script reads the image's symbols for them,
+//! and holds that the chains over each entry codec are walked by one instance
+//! of the runtime's walker, two in all, beside one judgement of an admission
+//! and one read of a body out of the walk for each entry codec, and prints the
+//! bytes of the walks and the judgement.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -95,8 +106,9 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use sce_forge_runtime::codec::{
-    Bounded, CodecError, Copying, CountSink, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk,
-    SceBytes, SceCursor, SliceSink, Unfilled,
+    BodyHook, Bounded, ChainHook, ChainSite, CodecError, Copying, CountSink, EntryRefused,
+    FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk, SceBytes, SceCursor, SliceSink,
+    Unfilled,
 };
 use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
@@ -110,6 +122,12 @@ use sce_forge_runtime::table::{
 // by the script as it stages them.
 include!("staged_modules.rs");
 
+use codec_bodies_entry_one::CodecBodiesEntryOneView;
+use codec_bodies_entry_two::CodecBodiesEntryTwoView;
+use codec_bodies_one_plain::CodecBodiesOnePlainView;
+use codec_bodies_one_reading::CodecBodiesOneReadingView;
+use codec_bodies_two_plain::CodecBodiesTwoPlainView;
+use codec_bodies_two_reading::CodecBodiesTwoReadingView;
 use codec_chain_has_envelope::{
     CodecChainHasEnvelope, CodecChainHasEnvelopeExtensionsField, CodecChainHasEnvelopeOwned,
 };
@@ -135,9 +153,8 @@ type Profile = Lent<'static>;
 type ChainList = <Profile as HoldsList<CodecChainHasEnvelopeExtensionsField>>::List<
     CodecZenohExtEntryIn<Profile>,
 >;
-type PlacedList = <Profile as HoldsList<CodecChainHasMarkerExtensionsField>>::List<
-    CodecZenohExtEntryIn<Profile>,
->;
+type PlacedList =
+    <Profile as HoldsList<CodecChainHasMarkerExtensionsField>>::List<CodecZenohExtEntryIn<Profile>>;
 /// The first of the two lists of one count, as the profile holds it.
 type PairedList =
     <Profile as HoldsList<CodecRepeatUnconditionalCountLinksField>>::List<CodecRepeatElem>;
@@ -290,7 +307,10 @@ pub unsafe extern "C" fn sce_codec_frame_chain_decode_into(
 ) -> i32 {
     let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
     let out = &mut *out.cast::<CodecChainHasEnvelope<'static>>();
-    outcome(CodecChainHasEnvelope::decode_into(&mut SceCursor::new(frame), out))
+    outcome(CodecChainHasEnvelope::decode_into(
+        &mut SceCursor::new(frame),
+        out,
+    ))
 }
 
 /// Decode into a `codec_chain_has_marker` value, as
@@ -308,7 +328,10 @@ pub unsafe extern "C" fn sce_codec_frame_placed_decode_into(
 ) -> i32 {
     let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
     let out = &mut *out.cast::<CodecChainHasMarker<'static>>();
-    outcome(CodecChainHasMarker::decode_into(&mut SceCursor::new(frame), out))
+    outcome(CodecChainHasMarker::decode_into(
+        &mut SceCursor::new(frame),
+        out,
+    ))
 }
 
 /// Decode into a `codec_repeat_unconditional_count` value, as
@@ -670,6 +693,147 @@ pub unsafe extern "C" fn sce_codec_frame_algorithm_bytes_equal(
     let a = core::slice::from_raw_parts(a, len_a);
     let b = core::slice::from_raw_parts(b, len_b);
     u8::from(algorithm_bytes_equal::bytes_equal(a, b))
+}
+
+/// The hook every read of the bodies set is handed: shown each entry of both
+/// entry codecs' chains and lent the view of each body a codec reads, by one
+/// `BodyHook` for every view. It counts what it is shown, so no read of it is
+/// one the build may leave out.
+#[derive(Default)]
+pub struct Lender {
+    /// What the hook was shown, folded into one number.
+    shown: u32,
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Lender {
+    fn body(
+        &mut self,
+        _site: ChainSite,
+        id: u64,
+        _body: &B,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self
+            .shown
+            .wrapping_add(id as u32)
+            .wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryOneView> for Lender {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryOneView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryTwoView> for Lender {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryTwoView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+/// What a read of the bodies set answers: what its hook was shown, or -1
+/// where the read refused the frame.
+fn lent<T, E>(read: Result<T, E>, lender: &Lender) -> i64 {
+    match read {
+        Ok(_) => i64::from(lender.shown),
+        Err(_) => -1,
+    }
+}
+
+/// Read the `len` bytes at `bytes` as a `codec_bodies_one_reading` view,
+/// through its `decode_with` handed a [`Lender`]: its chain over
+/// `codec_bodies_entry_one` reads the body of the identity 0x1 by
+/// `codec_bodies_byte`. Answers what [`lent`] answers.
+///
+/// # Safety
+///
+/// `bytes` points at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_one_reading_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut lender = Lender::default();
+    let mut view = CodecBodiesOneReadingView::new();
+    let read =
+        CodecBodiesOneReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
+    lent(read, &lender)
+}
+
+/// Read as a `codec_bodies_one_plain` view, as
+/// [`sce_codec_frame_bodies_one_reading_decode`] reads its codec: its chain
+/// over `codec_bodies_entry_one` reads the body of none of its identities.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_one_plain_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut lender = Lender::default();
+    let mut view = CodecBodiesOnePlainView::new();
+    let read =
+        CodecBodiesOnePlainView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
+    lent(read, &lender)
+}
+
+/// Read as a `codec_bodies_two_reading` view, as
+/// [`sce_codec_frame_bodies_one_reading_decode`] reads its codec: its chain
+/// over `codec_bodies_entry_two` reads the body of the identity 0x2 by
+/// `codec_bodies_word`.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_two_reading_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut lender = Lender::default();
+    let mut view = CodecBodiesTwoReadingView::new();
+    let read =
+        CodecBodiesTwoReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
+    lent(read, &lender)
+}
+
+/// Read as a `codec_bodies_two_plain` view, as
+/// [`sce_codec_frame_bodies_one_reading_decode`] reads its codec: its chain
+/// over `codec_bodies_entry_two` reads the body of none of its identities.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_two_plain_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut lender = Lender::default();
+    let mut view = CodecBodiesTwoPlainView::new();
+    let read =
+        CodecBodiesTwoPlainView::decode_with(&mut SceCursor::new(frame), &mut view, &mut lender);
+    lent(read, &lender)
 }
 
 /// The control of the projections' reading: an index into a slice whose
