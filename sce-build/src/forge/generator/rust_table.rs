@@ -89,16 +89,18 @@ pub(crate) enum TypeStated<'t> {
     Parts(&'t dyn Fn(&str) -> Option<String>),
 }
 
-/// What the set of a codec shares of the chains a table of it states, each by
-/// the path of its `static` in the module that prints it, by the chain's name;
-/// `None` where the chain's table states its own. The table and the printed read
-/// of a codec's view name what this answers alike.
+/// What the tables of the chains of a codec hold of the chains a table of it
+/// states, each by the expression of its place in them, by the chain's name
+/// (docs/adr/0225, D7, fifth amendment); `None` where the chain's table states
+/// its own. The table and the printed read of a codec's view name what this
+/// answers alike.
 #[derive(Clone, Copy)]
 pub(crate) struct SetShares<'t> {
-    /// The rule the chain is scanned by (docs/adr/0225, D3).
+    /// The rule the chain is scanned by (docs/adr/0225, D3), its entry of the
+    /// tables.
     pub(crate) scan: &'t dyn Fn(&str) -> Option<String>,
     /// The admission the chain states (docs/adr/0225, D1; docs/adr/0229, D9),
-    /// which the table of a view judges it by.
+    /// its entry of the tables, which the table of a view judges it by.
     pub(crate) admission: &'t dyn Fn(&str) -> Option<String>,
     /// Where the numbers of the codecs the chain reads the body of each rank
     /// by start in the table of its bodies, and where an entry's body starts,
@@ -109,7 +111,7 @@ pub(crate) struct SetShares<'t> {
 }
 
 impl SetShares<'static> {
-    /// What a codec generated alone shares: nothing.
+    /// What a codec whose tables hold none of its chains shares: nothing.
     pub(crate) const NOTHING: Self = Self {
         scan: &|_| None,
         admission: &|_| None,
@@ -2277,9 +2279,11 @@ mod tests {
         );
         assert_eq!(view.chains[0]["admit"]["name"], "LAYOUT_EXTENSIONS_ADMIT");
         assert!(view.chains[0]["admit"].get("shared").is_none());
-        // docs/adr/0229, D9: a chain whose set shares its admission is judged
-        // by that constant, and its table states no admission of its own.
-        let shared = "super::shared_bodies::CHAIN_ADMIT_0123456789ABCDEF";
+        // docs/adr/0229, D9; docs/adr/0225, D7, fifth amendment: a chain whose
+        // admission the tables of its set's chains hold is judged by that
+        // entry, and its table states no admission of its own.
+        let shared = "<super::shared_bodies::SetChains as ::sce_forge_runtime::codec::ChainTables>\
+                      ::ADMITS[super::shared_bodies::SetChains::ADMIT_0123456789ABCDEF as usize]";
         let sharing = |chain: &str| (chain == "extensions").then(|| shared.to_string());
         let view = lower_view(
             &model,
@@ -2300,20 +2304,21 @@ mod tests {
         assert_eq!(view.chains[0]["admit"]["shared"], true);
     }
 
-    /// A chain whose set shares its rule is scanned by that one `static` in the
-    /// table of the owned type and of the view alike, whatever it admits, and no
-    /// table states the rule again (docs/adr/0225, D3, amendment of
-    /// 2026-12-17).
+    /// A chain whose rule the tables of its set's chains hold is scanned by
+    /// that one entry in the table of the owned type and of the view alike,
+    /// whatever it admits, and no table states the rule again (docs/adr/0225,
+    /// D3, amendment of 2026-12-17, and D7, fifth amendment).
     ///
     /// Turns red where `read_of` names the table's own `LAYOUT_<CHAIN>_SCAN`
-    /// for a chain whose rule its set shares, or marks no rule the template
+    /// for a chain whose rule the tables hold, or marks no rule the template
     /// leaves out.
     #[test]
     fn a_chain_is_scanned_by_the_rule_its_set_shares_in_every_table() {
         let entry = codec_named("entry", "", ENTRY);
         let imports = [entry_import("entry", entry.fields)];
         let model = model_of(IMPORT, CHAIN);
-        let path = "super::shared_bodies::CHAIN_SCAN_0123456789ABCDEF";
+        let path = "<super::shared_bodies::SetChains as ::sce_forge_runtime::codec::ChainTables>\
+                    ::SCANS[super::shared_bodies::SetChains::SCAN_0123456789ABCDEF as usize]";
         let scan = |chain: &str| (chain == "extensions").then(|| path.to_string());
         let shares = SetShares {
             scan: &scan,

@@ -592,6 +592,11 @@ const ZINT_WALK: &str = "super::codec_zenoh_ext_zint::CodecZenohExtZintWalk";
 /// (docs/adr/0225, D7, amendment of 2026-12-20 and fifth amendment).
 const SET_BODIES: &str = "super::shared_bodies::SetBodies";
 
+/// The tables of the chains of a set, which its module of shared bodies
+/// prints and the rule and the table of each chain of the set name what the
+/// chain is scanned and judged by in (docs/adr/0225, D7, fifth amendment).
+const SET_CHAINS: &str = "super::shared_bodies::SetChains";
+
 /// The view a body read by `codec_zenoh_ext_zint` is shown to the hook as:
 /// the entry its walk reads, at the frame's lifetime.
 const ZINT_VIEW: &str = "<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk as \
@@ -667,16 +672,18 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         r#"<sce:known id="0x1" mandatory="false" body="zint_body"/><sce:known id="0x2" mandatory="false"/>"#,
     ));
     for said in [
+        // What the chain admits, an entry of the tables of its codec's chains,
+        // what it adds to the identities it knows made in its expression
+        // (docs/adr/0225, D7, fifth amendment).
         format!(
-            "const PUSH_MESSAGE_EXTS_RULES: &{RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
-             .reserving({RUNTIME}Span::range(0, 4), 0xf);"
-        ),
-        format!(
-            "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
+            "const ADMITS: &'static [{RUNTIME}ChainAdmit] = &[ {RUNTIME}ChainAdmit::new( \
              &[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )"
         ),
-        ".ruled(PUSH_MESSAGE_EXTS_RULES).reading(0, 1);".to_string(),
+        format!(
+            ".ruled(&{RUNTIME}ChainRules::new() \
+             .reserving({RUNTIME}Span::range(0, 4), 0xf)).reading(0, 1), ];"
+        ),
         format!(
             "impl {RUNTIME}ChainBodies for PushMessageBodies {{ \
              const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"]; \
@@ -700,12 +707,12 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
              .map(|view| {RUNTIME}show_body(reader, hook, entry_of, &view, body)), _ => Ok(()), }}"
         ),
         format!(
-            "static PUSH_MESSAGE_EXTS_SITE_RULE: \
-             {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageBodies>> = \
-             {RUNTIME}ChainSiteRule::new(&PUSH_MESSAGE_EXTS_SITE, &PUSH_MESSAGE_EXTS_SCAN, \
-             {RUNTIME}AdmitsReading::new(&PUSH_MESSAGE_EXTS_ADMIT),"
+            "const PUSH_MESSAGE_EXTS_SITE_RULE: \
+             {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageChains, PushMessageBodies>> = \
+             {RUNTIME}ChainSiteRule::new(&PUSH_MESSAGE_EXTS_SITE, PushMessageChains::SCAN_"
         ),
-        "(_hook, cursor, &PUSH_MESSAGE_EXTS_SITE_RULE, &mut _keep)".to_string(),
+        format!("{RUNTIME}AdmitsReading::new(PushMessageChains::ADMIT_"),
+        "(_hook, cursor, PUSH_MESSAGE_EXTS_SITE_RULE, &mut _keep)".to_string(),
     ] {
         assert!(
             code.contains(&said),
@@ -755,7 +762,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
 ///
 /// Turns red where `chain_admit_new` of `forge_rust_table.jinja2` or
 /// `rust_identities_left_out` of `generator.rs` drops what the build leaves
-/// out, or where `ChainNotes::rule_tables` in `rust_view.rs`
+/// out, or where `ChainNotes::rule_places` in `rust_view.rs`
 /// counts the identities otherwise than as the document knows them.
 #[test]
 fn rust_knows_a_featured_identity_only_under_its_feature() {
@@ -769,11 +776,10 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
         format!(
             "&[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
-             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
+             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]),"
         ),
-        "AdmitsReading::new(&PUSH_MESSAGE_EXTS_ADMIT), &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(\
-         &[(0x1, 0), (0x2, 1)]) },"
-            .to_string(),
+        "as usize].kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]), ]);".to_string(),
+        ".placing(PushMessageChains::PLACES_".to_string(),
         ".keeping(&mut _slots_exts)".to_string(),
         "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
         format!("pub shm_ext: {RUNTIME}Maybe<"),
@@ -806,13 +812,13 @@ fn rust_knows_each_identity_whole_its_mark_among_its_bits() {
     ));
     for said in [
         format!(
-            "static PUSH_MESSAGE_EXTS_ADMIT: {RUNTIME}ChainAdmit = {RUNTIME}ChainAdmit::new( \
+            "const ADMITS: &'static [{RUNTIME}ChainAdmit] = &[ {RUNTIME}ChainAdmit::new( \
              &[(0x2, {RUNTIME}Repeat::Last), \
              (0x3, {RUNTIME}Repeat::Last), (0x11, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
-             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
+             .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]), ];"
         ),
-        "kept_by_rank::<3>(&[(0x11, 0), (0x3, 1)]) },".to_string(),
+        "kept_by_rank::<3>(&[(0x11, 0), (0x3, 1)]), ]);".to_string(),
         ".keeping(&mut _slots_exts)".to_string(),
     ] {
         assert!(
@@ -944,9 +950,10 @@ fn push_message_dir(xml: &str) -> PathBuf {
     dir
 }
 
-/// docs/adr/0199 on a view read by its table (docs/adr/0180): the rules are a
-/// constant of the value's table its admission names through `Self`, the
-/// kept places are by the rank that admission makes, an identity known under a
+/// docs/adr/0199 on a view read by its table (docs/adr/0180): the rules are
+/// made in the admission's entry of the tables of its set's chains, which the
+/// chain's row names, as it names its scan's (docs/adr/0225, D7, fifth
+/// amendment), the kept places are by the rank that admission makes, an identity known under a
 /// feature among them in every build (docs/adr/0229, D8), the chain's row
 /// names the site's constant, and the hook the table is handed answers the
 /// entries it is shown and nothing of what the chain admits, which is judged
@@ -958,9 +965,10 @@ fn push_message_dir(xml: &str) -> PathBuf {
 /// table is handed asks the trait (docs/adr/0225, D7, amendment of 2026-12-20
 /// and fifth amendment).
 ///
-/// Turns red where `read_of` of `rust_table.rs` leaves the rules' `at`
-/// unqualified or the kept places' admission out, where `layout` of
-/// `forge_rust_table.jinja2` prints no rules or keeps by the identity, where
+/// Turns red where `read_of` of `rust_table.rs` names the admission or the
+/// scan anywhere but in the set's tables or leaves the kept places'
+/// admission out, where `chain_admit_new` of `forge_rust_table.jinja2`
+/// makes no rules or `layout` keeps by the identity, where
 /// `hook_item` or `table_answers` of `rust_view.rs` answers a refusal, or
 /// reads no body of the chain the table admitted or reads it by a type of the
 /// codec's own module, or where `set_bodies_item` prints no read of it.
@@ -974,15 +982,10 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     ));
     let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
     for said in [
-        format!(
-            "const LAYOUT_EXTS_RULES: &'static {RUNTIME}ChainRules = &{RUNTIME}ChainRules::new() \
-             .reserving({RUNTIME}Span::range(0, 4), 0xf);"
-        ),
-        ".ruled(Self::LAYOUT_EXTS_RULES)".to_string(),
-        ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]).ruled(Self::LAYOUT_EXTS_RULES)"
-            .to_string(),
-        "slot_of: &const { Self::LAYOUT_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) },"
-            .to_string(),
+        format!("scan: &<{SET_CHAINS} as {RUNTIME}ChainTables>::SCANS[{SET_CHAINS}::SCAN_"),
+        format!("admit: Some(&<{SET_CHAINS} as {RUNTIME}ChainTables>::ADMITS[{SET_CHAINS}::ADMIT_"),
+        format!("slot_of: &const {{ <{SET_CHAINS} as {RUNTIME}ChainTables>::ADMITS[{SET_CHAINS}::ADMIT_"),
+        "as usize].kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) },".to_string(),
         format!("{RUNTIME}KeptEntry {{ at: ::core::mem::offset_of!(Self, shm_ext),"),
         "kept: Some(Self::LAYOUT_EXTS_KEPT),".to_string(),
         "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
@@ -994,7 +997,6 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
         ),
         "<H as PushMessageHook<'f>>::read_table_body(self.0, reader, admit, entry_of, rank, entry);"
             .to_string(),
-        ".ruled(Self::LAYOUT_EXTS_RULES).reading(0, 1)".to_string(),
         format!("{SET_BODIES}Hook<'f>"),
     ] {
         assert!(
@@ -1006,6 +1008,13 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
         format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
         format!("const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE];"),
+        // What the chain admits, the entry of the set's tables, which makes
+        // its rules and holds where its bodies' numbers start.
+        format!(
+            ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2])\
+             .ruled(&{RUNTIME}ChainRules::new() \
+             .reserving({RUNTIME}Span::range(0, 4), 0xf)).reading(0, 1)"
+        ),
     ] {
         assert!(
             shared.contains(&said),
@@ -1013,8 +1022,10 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
         );
     }
     assert!(
-        !code.contains("pub enum PushMessageBodies") && !code.contains("const NUMBERS"),
-        "push_message prints bodies of its own beside its set's:\n{code}"
+        !code.contains("pub enum PushMessageBodies")
+            && !code.contains("const NUMBERS")
+            && !code.contains("ChainTables for"),
+        "push_message prints bodies or tables of its own beside its set's:\n{code}"
     );
     for unsaid in [
         "fn admission(",
@@ -1050,12 +1061,11 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
       <sce:known id="0x2" mandatory="false"/>"#,
     ));
     for said in [
-        "Self::LAYOUT_EXTS_ADMIT.kept_by_rank::<2>(&[(0x11, 0)])".to_string(),
+        "as usize].kept_by_rank::<2>(&[(0x11, 0)])".to_string(),
         format!(
             "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
              codec: \"codec_zenoh_ext_zint\" }}"
         ),
-        ".reading(0, 1)".to_string(),
         "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
     ] {
         assert!(
@@ -1067,12 +1077,17 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
         format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
         format!("const NUMBERS: &'static [u8] = &[{RUNTIME}NO_PLACE, {RUNTIME}NO_PLACE];"),
+        format!("{RUNTIME}Span::range(4, 1), ).reading(0, 1)"),
     ] {
         assert!(
             shared.contains(&said),
             "the set's shared bodies do not print `{said}`:\n{shared}"
         );
     }
+    assert!(
+        !shared.contains(".ruled("),
+        "the set's tables rule a chain only a set reads a body of:\n{shared}"
+    );
     for unsaid in ["LAYOUT_EXTS_RULES", ".ruled(", "_BODIES: &[u8]"] {
         assert!(
             !code.contains(unsaid),
@@ -1677,9 +1692,11 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
         ),
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
         format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
-        ").reading(0, 1);".to_string(),
+        ").reading(0, 1), ];".to_string(),
         format!("const NUMBERS: &'static [u8] = &[{RUNTIME}NO_PLACE];"),
-        format!("{RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageBodies>>"),
+        format!(
+            "{RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageChains, PushMessageBodies>>"
+        ),
     ] {
         assert!(
             code.contains(&said),

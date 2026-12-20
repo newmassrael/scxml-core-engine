@@ -301,7 +301,7 @@ pub trait ChainHook<'f, E: ?Sized> {
     fn walk<W, A, const K: usize>(
         &mut self,
         reader: &mut SceReader<'f>,
-        rule: &ChainSiteRule<A>,
+        rule: ChainSiteRule<A>,
         keep: &mut Kept<'_, E, K>,
     ) -> u32
     where

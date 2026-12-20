@@ -165,8 +165,9 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
 /// walk of the view's hook (`ChainHook::walk`), the runtime's `walk_chain_with`
 /// where the hook names none of its own (docs/adr/0173), handed the rule of the
 /// chain's site and the keep that holds the inputs; the site is a value the
-/// rule of the site holds beside the chain's rule as data, no part of it
-/// (docs/adr/0171, docs/adr/0225, D7). That it
+/// rule of the site holds beside the place of the chain's rule as data in the
+/// tables of its codec's chains, no part of it (docs/adr/0171, docs/adr/0225,
+/// D7 and its fifth amendment). That it
 /// shows each entry right after its read, before the next is read, as the walk
 /// decoded it and at the rule's site, is held by its unit tests
 /// (`chain::tests::a_scan_shows_each_entry_to_its_hook_as_it_is_read`,
@@ -178,21 +179,23 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let scanned = "::sce_forge_runtime::codec::Kept::new([]); \
                    let _count = ::sce_forge_runtime::codec::ChainHook::walk::<\
                    super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(_hook, cursor, \
-                   &CODEC_ZENOH_OAM_EXTENSIONS_SITE_RULE, &mut _keep);";
+                   CODEC_ZENOH_OAM_EXTENSIONS_SITE_RULE, &mut _keep);";
     assert!(
         flat.contains(scanned),
         "the OAM chain is not scanned with the view's hook and its inputs alone:\n{code}"
     );
-    let site_rule = "static CODEC_ZENOH_OAM_EXTENSIONS_SITE_RULE: \
-                     ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsEvery> = \
+    let site_rule = "const CODEC_ZENOH_OAM_EXTENSIONS_SITE_RULE: \
+                     ::sce_forge_runtime::codec::ChainSiteRule<\
+                     ::sce_forge_runtime::codec::AdmitsEvery<CodecZenohOamChains>> = \
                      ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_ZENOH_OAM_EXTENSIONS_SITE, \
-                     &CODEC_ZENOH_OAM_EXTENSIONS_SCAN, ::sce_forge_runtime::codec::AdmitsEvery, &[], &[]);";
+                     CodecZenohOamChains::SCAN_";
     assert!(
-        flat.contains(site_rule),
+        flat.contains(site_rule)
+            && flat.contains(", ::sce_forge_runtime::codec::AdmitsEvery::new());"),
         "the OAM chain's site states no rule of its own:\n{code}"
     );
-    let rule = "static CODEC_ZENOH_OAM_EXTENSIONS_SCAN: \
-                ::sce_forge_runtime::codec::ChainScanTable = \
+    let rule = "impl ::sce_forge_runtime::codec::ChainTables for CodecZenohOamChains { \
+                const SCANS: &'static [::sce_forge_runtime::codec::ChainScanTable] = &[ \
                 ::sce_forge_runtime::codec::ChainScanTable::new( \
                 ::sce_forge_runtime::codec::ChainTable::new(";
     assert!(

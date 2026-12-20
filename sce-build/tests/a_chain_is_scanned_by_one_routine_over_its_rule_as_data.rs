@@ -4,12 +4,13 @@
 //! A view scans each `<sce:tlv-chain>` whose rule is a bit range of a carrier its
 //! entry answers through the walk of its hook (`ChainHook::walk`), by one
 //! routine of the runtime, `walk_chain_with`, where the hook names no walker of
-//! its own, handed the rule of the chain's site (docs/adr/0225, D7): a `static`
-//! that points at the chain's scan table, which says how it ends, its depth, the
-//! bits of the entry's carrier that end it and the carrier's place among the
-//! entry's fields (docs/adr/0173 decision 4), and holds what the chain admits,
-//! the site its entries are shown at and the tables its view keeps and notes
-//! them by. The routine is generic over the walk, the hook and the admission
+//! its own, handed the rule of the chain's site (docs/adr/0225, D7): a constant
+//! that holds the site its entries are shown at and the places, in the tables
+//! of the chains of its codec or its set, of the chain's scan table, which says
+//! how it ends, its depth, the bits of the entry's carrier that end it and the
+//! carrier's place among the entry's fields (docs/adr/0173 decision 4), of what
+//! the chain admits and of the runs of places its view keeps and notes the
+//! entries by (D7, fifth amendment). The routine is generic over the walk, the hook and the admission
 //! alone, so every chain of one entry read with one hook is one instance of it,
 //! whatever its codec, and so is every chain that carries a value from one entry
 //! to the next. A chain whose rule is no such range keeps its rule as a type,
@@ -66,10 +67,12 @@ const EXTENSIONS: [&str; 5] = [
 ];
 
 /// Every chain of one entry is walked through the view's hook at the entry's
-/// one walk, each handed the rule of its own site and a keep of nothing, which
-/// holds the inputs its first entry is read with: no chain's scan is an
-/// instance at a rule of its own, and no rule is printed as a type for it
-/// (docs/adr/0225, D7).
+/// one walk, each handed the rule of its own site, by value, and a keep of
+/// nothing, which holds the inputs its first entry is read with: no chain's
+/// scan is an instance at a rule of its own, and no rule is printed as a type
+/// for it (docs/adr/0225, D7). The rule is a constant of the site and the place
+/// of the chain's scan in the tables of its codec's chains, a codec generated
+/// alone printing its own (D7, fifth amendment).
 ///
 /// Turns red where `tlv_chain_decode_stmt` of `rust_view.rs` hands the walk
 /// anything but the hook, the reader, the site's rule and the keep, or
@@ -80,22 +83,23 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
     for name in EXTENSIONS {
         let code = rust_of(name);
         let upper = name.to_uppercase();
+        let tables = format!("{}Chains", camel(name));
         let call = format!(
             "{RUNTIME}Kept::new([]); let _count = \
              {RUNTIME}ChainHook::walk::<{walk}, _, 0>(_hook, cursor, \
-             &{upper}_EXTENSIONS_SITE_RULE, &mut _keep);"
+             {upper}_EXTENSIONS_SITE_RULE, &mut _keep);"
         );
         assert!(
             code.contains(&call),
             "{name} does not walk its chain through its hook at the entry's walk:\n{code}"
         );
         let rule = format!(
-            "static {upper}_EXTENSIONS_SITE_RULE: {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery> = \
-             {RUNTIME}ChainSiteRule::new(&{upper}_EXTENSIONS_SITE, &{upper}_EXTENSIONS_SCAN, \
-             {RUNTIME}AdmitsEvery, &[], &[]);"
+            "const {upper}_EXTENSIONS_SITE_RULE: \
+             {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery<{tables}>> = \
+             {RUNTIME}ChainSiteRule::new(&{upper}_EXTENSIONS_SITE, {tables}::SCAN_"
         );
         assert!(
-            code.contains(&rule),
+            code.contains(&rule) && code.contains(&format!(", {RUNTIME}AdmitsEvery::new());")),
             "{name} does not state the rule of its chain's site:\n{code}"
         );
         for typed in [
@@ -118,7 +122,8 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
             "{name} does not name its chain's site as a public constant:\n{code}"
         );
         let table = format!(
-            "static {upper}_EXTENSIONS_SCAN: {RUNTIME}ChainScanTable = \
+            "impl {RUNTIME}ChainTables for {tables} {{ \
+             const SCANS: &'static [{RUNTIME}ChainScanTable] = &[ \
              {RUNTIME}ChainScanTable::new( \
              {RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Flag, "
         );
@@ -128,7 +133,7 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         );
         // The flag `Z` is bit 7 of the header, the entry's carrier at its first
         // place, and the chain carries nothing.
-        let ranges = format!("{RUNTIME}Span::range(7, 1), &[], 0, ), 0, );");
+        let ranges = format!("{RUNTIME}Span::range(7, 1), &[], 0, ), 0, ), ];");
         assert!(
             code.contains(&ranges),
             "{name}'s scan table does not read its flag off the entry's header:\n{code}"
@@ -144,15 +149,15 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
     for said in [
         format!(
             "{RUNTIME}ChainHook::walk::<super::codec_tlv_entry::CodecTlvEntryWalk, _, 0>(_hook, \
-             cursor, &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE_RULE, &mut _keep)"
+             cursor, CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE_RULE, &mut _keep)"
         ),
         format!(
             "{RUNTIME}ChainSiteRule::new(&CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SITE, \
-             &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, {RUNTIME}AdmitsEvery, &[], &[]);"
+             CodecTlvChainBasicChains::SCAN_"
         ),
         format!(
             "{RUNTIME}ChainTable::new( {RUNTIME}ChainEnd::Frame, Some(8), \
-             {RUNTIME}Span::range(0, 0), &[], 0, ), 0, );"
+             {RUNTIME}Span::range(0, 0), &[], 0, ), 0, ), ];"
         ),
     ] {
         assert!(
@@ -177,7 +182,7 @@ fn a_chain_that_carries_a_test_is_walked_through_its_hook_by_its_table() {
         assert!(
             code.contains(&format!(
                 "{RUNTIME}ChainHook::walk::<{}EntriesWalk, _, 2>(_hook, cursor, \
-                 &{upper}_ENTRIES_SITE_RULE, &mut _keep)",
+                 {upper}_ENTRIES_SITE_RULE, &mut _keep)",
                 camel(name)
             )) && !code.contains(&format!("{RUNTIME}walk_chain::<")),
             "{name}'s chain is not walked through its hook by its table:\n{code}"
@@ -192,7 +197,7 @@ fn a_chain_that_carries_a_test_is_walked_through_its_hook_by_its_table() {
     let code = rust_of("codec_chain_prev_carrier");
     for said in [
         format!("{RUNTIME}Kept::new([0, head & 0x1])"),
-        format!("{RUNTIME}Span::range(7, 1), &[], 2, ), 0, );"),
+        format!("{RUNTIME}Span::range(7, 1), &[], 2, ), 0, ), ];"),
     ] {
         assert!(
             code.contains(&said),
@@ -228,7 +233,9 @@ fn a_chain_that_carries_a_test_and_states_its_admission_is_scanned_by_its_table(
         "codec_admission_query's chain is not scanned by its table:\n{code}"
     );
     assert!(
-        code.contains("CODEC_ADMISSION_QUERY_EXTS_ADMIT"),
+        code.contains(&format!(
+            "{RUNTIME}AdmitsReading::new(CodecAdmissionQueryChains::ADMIT_"
+        )),
         "codec_admission_query's scan states no admission:\n{code}"
     );
     assert!(

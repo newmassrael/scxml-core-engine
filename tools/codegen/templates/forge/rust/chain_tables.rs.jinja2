@@ -1,0 +1,48 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#- docs/adr/0225, D7, fifth amendment: the tables the rules of chains name
+    what each chain is scanned and judged by in, from the context
+    `ChainTableSet::context` writes (`t`): the set's, in its module of shared
+    bodies, or a codec's own, in its module. Each value is printed once, in the
+    order of its name, the digest of its expression, and its place is a
+    constant of that name, which a rule names; a run of places is made by the
+    admission it ranks by, an entry of the same tables. #}
+/// The scans, the admissions and the places the rules of {{ t.scope }} name
+/// by place (docs/adr/0225, D7, fifth amendment): each value once, named by the
+/// digest of its expression, so the rule of a chain's site holds the site and
+/// three numbers, and a read hands its walk the rule as a value.
+pub struct {{ t.ty }};
+
+impl ::sce_forge_runtime::codec::ChainTables for {{ t.ty }} {
+    const SCANS: &'static [::sce_forge_runtime::codec::ChainScanTable] = &[
+{% for e in t.scans %}
+        {{ e.expr | indent(8) }},
+{% endfor %}
+    ];
+    const ADMITS: &'static [::sce_forge_runtime::codec::ChainAdmit] = &[
+{% for e in t.admits %}
+        {{ e.expr | indent(8) }},
+{% endfor %}
+    ];
+    const PLACES: &'static [u8] = &::sce_forge_runtime::codec::places_of::<{{ t.places_len }}>(&[
+{% for e in t.places %}
+        &{{ e.expr }},
+{% endfor %}
+    ]);
+}
+
+#[allow(dead_code)]
+impl {{ t.ty }} {
+{% for e in t.scans %}
+    /// The place of a chain's scan in the table of scans.
+    pub const {{ e.name }}: u16 = {{ e.at }};
+{% endfor %}
+{% for e in t.admits %}
+    /// The place of what a chain admits in the table of admissions.
+    pub const {{ e.name }}: u16 = {{ e.at }};
+{% endfor %}
+{% for e in t.places %}
+    /// Where a view's run of places starts in the table of places.
+    pub const {{ e.name }}: u16 = {{ e.at }};
+{% endfor %}
+}

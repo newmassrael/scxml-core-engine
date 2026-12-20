@@ -151,8 +151,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
     let module = flat(&set.shared);
     assert!(
         module.contains("ChainHook::walk::<")
-            && module
-                .contains("_rule_extensions: &'static ::sce_forge_runtime::codec::ChainSiteRule<"),
+            && module.contains("_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<"),
         "the module's read does not walk the chain by the rule it is handed:\n{module}"
     );
     assert!(
@@ -167,7 +166,7 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         let code = flat(set.code(name));
         assert!(
             code.contains(&format!(
-                "super::shared_bodies::{body}::read_with(cursor, &{site}_RULE, _hook)"
+                "super::shared_bodies::{body}::read_with(cursor, {site}_RULE, _hook)"
             )) && code.contains(&format!("::ChainSiteRule::new(&{site}, ")),
             "{name} does not read by the body of its shape with the rule of its own site:\n{code}"
         );
@@ -186,7 +185,8 @@ fn the_views_of_one_shape_are_read_by_one_body() {
         !narrow.contains("ShapedView")
             && narrow.contains("ChainHook::walk::<")
             && narrow.contains(
-                "ChainSiteRule::new(&CODEC_DECL_NARROW_EXTENSIONS_SITE, &super::shared_bodies::CHAIN_SCAN_",
+                "ChainSiteRule::new(&CODEC_DECL_NARROW_EXTENSIONS_SITE, \
+                 super::shared_bodies::SetChains::SCAN_",
             ),
         "codec_decl_narrow, of another shape, does not read by its own body:\n{narrow}"
     );

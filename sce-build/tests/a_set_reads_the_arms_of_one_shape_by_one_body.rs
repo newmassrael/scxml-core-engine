@@ -406,8 +406,7 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
         assert!(
             module.contains(
                 "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _,"
-            ) && module
-                .contains("_rule_extensions: &'static ::sce_forge_runtime::codec::ChainSiteRule<")
+            ) && module.contains("_rule_extensions: ::sce_forge_runtime::codec::ChainSiteRule<")
                 && module.contains("keyexpr")
                 && !module.contains("HeldWalk"),
             "the module's read does not walk the chain by the rule it is handed and keep its \
@@ -418,7 +417,7 @@ fn the_arms_of_one_shape_share_one_body_in_every_build() {
             let site = format!("{}_EXTENSIONS_SITE_RULE", name.to_ascii_uppercase());
             assert!(
                 code.contains(&format!(
-                    "super::shared_bodies::{body}::read_with(cursor, z, &{site}, _hook)"
+                    "super::shared_bodies::{body}::read_with(cursor, z, {site}, _hook)"
                 )) && !code.contains(
                     "ChainHook::walk::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk,"
                 ),

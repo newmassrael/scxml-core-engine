@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use sha2::{Digest as _, Sha256};
 
 use crate::forge::body_reads::SetCodec;
+use crate::forge::chain_tables::{ChainTableEntry, ChainTableKind, ChainTableSet};
 use crate::forge::generator::NamedUse;
 
 /// The name of the module of a set's shared bodies, beside the codec modules:
@@ -104,6 +105,10 @@ pub struct SharedItem {
     /// Whether the item is a type and the impl of it, inside which `Self` is
     /// that type; a function names no `Self`.
     holds_self: bool,
+    /// The table of the set's chains the item is an entry of, and how many
+    /// places it holds, where it is one ([`Self::chain_table`]): the module
+    /// prints it in the tables of the set's chains, and not as an item.
+    table: Option<(ChainTableKind, usize)>,
 }
 
 impl SharedItem {
@@ -115,15 +120,8 @@ impl SharedItem {
             text,
             uses: Vec::new(),
             holds_self: false,
+            table: None,
         }
-    }
-
-    /// A `static` of the module, `text` it and the constants it points at,
-    /// named `name`: an admission (docs/adr/0229, D9) or a chain's rule
-    /// (docs/adr/0225, D3). It names no `Self` and carries no `use` line: it
-    /// names the runtime by its path.
-    pub(crate) fn data(name: String, text: String) -> Self {
-        Self::function(name, text)
     }
 
     /// A type of the module and the impl of it, `text` the two items, named
@@ -134,6 +132,21 @@ impl SharedItem {
             text,
             uses: Vec::new(),
             holds_self: true,
+            table: None,
+        }
+    }
+
+    /// An entry of the tables of the set's chains (docs/adr/0225, D7, fifth
+    /// amendment): named by its table and the digest of its expression, its
+    /// text that expression, which names the tables as `Self` and the runtime
+    /// by its path, so it carries no `use` line.
+    pub(crate) fn chain_table(entry: &ChainTableEntry) -> Self {
+        Self {
+            name: entry.name(),
+            text: entry.expr.clone(),
+            uses: Vec::new(),
+            holds_self: true,
+            table: Some((entry.kind, entry.len)),
         }
     }
 
@@ -282,6 +295,10 @@ impl std::error::Error for SharedItemConflict {}
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharedItems {
     items: Vec<SharedItem>,
+    /// The entries of the tables of the set's chains the items hold
+    /// ([`SharedItem::chain_table`]), which the module prints as one type
+    /// ([`crate::forge::chain_tables::SET_TABLES`]).
+    tables: ChainTableSet,
 }
 
 impl SharedItems {
@@ -312,14 +329,32 @@ impl SharedItems {
                 }
             }
         }
-        Ok(Self {
-            items: by_name.into_values().collect(),
-        })
+        let mut items = Vec::new();
+        let mut tables = ChainTableSet::default();
+        for item in by_name.into_values() {
+            match item.table {
+                Some((kind, len)) => {
+                    tables.add(ChainTableEntry {
+                        kind,
+                        len,
+                        expr: item.text,
+                    });
+                }
+                None => items.push(item),
+            }
+        }
+        Ok(Self { items, tables })
     }
 
     /// Whether the set's codecs name no shared item.
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.tables.is_empty()
+    }
+
+    /// The entries of the tables of the set's chains, which the module prints
+    /// as one type ([`crate::forge::chain_tables::SET_TABLES`]).
+    pub(crate) fn tables(&self) -> &ChainTableSet {
+        &self.tables
     }
 
     /// The items, in the order of their names.

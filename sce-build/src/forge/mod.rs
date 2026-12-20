@@ -21,6 +21,7 @@ pub mod buffer_pool_fsm;
 pub mod c11_reasons;
 pub mod c11_scratch;
 pub mod cbor_codec;
+pub(crate) mod chain_tables;
 pub mod check_once;
 pub(crate) mod codec_call;
 pub mod codec_constraints;

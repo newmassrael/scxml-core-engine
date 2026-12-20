@@ -569,7 +569,7 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     // says it ended, so no entry is read again (docs/adr/0180, D6;
     // docs/adr/0225, D2 and D7).
     let said = format!(
-        "let mut _keep: {RUNTIME}Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2> = {RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law); let _count = {RUNTIME}ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, &CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);"
+        "let mut _keep: {RUNTIME}Kept<'_, super::codec_chain_prev_entry::CodecChainPrevEntryView, 2> = {RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law); let _count = {RUNTIME}ChainHook::walk::<CodecChainPrevCarrierEntriesWalk, _, 2>(_hook, cursor, CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE, &mut _keep);"
     );
     assert!(
         body.contains(&said),
@@ -597,12 +597,14 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     // The scan reads where the chain ends off its scan table, as every chain
     // whose rule is a range of a carrier its entry answers, though the chain
     // carries a value from one entry to the next, and the site its entries are
-    // shown at off the rule of its site, which points at that table
-    // (docs/adr/0225, D7): no rule of the chain is printed as a type for it.
+    // shown at off the rule of its site, which names the place of that table
+    // in the tables of its codec's chains (docs/adr/0225, D7, fifth
+    // amendment): no rule of the chain is printed as a type for it.
     let said = format!(
-        "static CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE: {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery> = \
+        "const CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE_RULE: \
+         {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsEvery<CodecChainPrevCarrierChains>> = \
          {RUNTIME}ChainSiteRule::new(&CODEC_CHAIN_PREV_CARRIER_ENTRIES_SITE, \
-         &CODEC_CHAIN_PREV_CARRIER_ENTRIES_SCAN, {RUNTIME}AdmitsEvery, &[], &[]);"
+         CodecChainPrevCarrierChains::SCAN_"
     );
     assert!(
         flat(&code).contains(&said) && !code.contains("ChainScanRule<"),
@@ -627,7 +629,7 @@ fn a_hooked_read_reads_each_chain_once_and_shows_every_entry_to_its_hook() {
         "{RUNTIME}Kept::new([]).keeping(&mut _slots_extensions).heading(&mut _first); \
          let _count = {RUNTIME}ChainHook::walk::<\
          super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, _, 0>(\
-         _hook, cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep);"
+         _hook, cursor, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep);"
     );
     let prev_first =
         format!("{RUNTIME}Kept::new([0, head & 0x1]).heading(&mut _first).judging(&mut _law);");

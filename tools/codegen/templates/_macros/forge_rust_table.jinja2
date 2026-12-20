@@ -26,8 +26,10 @@
     bodies of its set, the number of the codec each body is read by for each
     rank, and where an entry's body starts (`admit.bodies_at`, the two
     numbers, docs/adr/0225, D7, amendments of 2026-12-20 and fifth
-    amendment): numbers, so the admission points at nothing. The `static` a
-    printed view scans by and the constant a table names are this one
+    amendment): numbers, so the admission points at nothing. What it adds to
+    the identities it knows is the constant `admit.rules.at` names, where a
+    table names one, and is made in the expression otherwise. The entry of the
+    tables of a set's chains and the constant a table names are this one
     expression. #}
 {%- macro chain_admit_new(admit) -%}
 ::sce_forge_runtime::codec::ChainAdmit::new(
@@ -36,7 +38,7 @@
     ::sce_forge_runtime::codec::Span::range({{ admit.mandatory }}, 1),
 ){% if admit.lacking %}
 .lacking(&[{% for k in admit.lacking %}{{ k.cfg_off }} {{ k.id }}{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}{% if admit.rules %}
-.ruled({{ admit.rules.at }}){% endif %}{% if admit.bodies_at %}
+.ruled({% if admit.rules.at %}{{ admit.rules.at }}{% else %}&{{ chain_rules_new(admit.rules) }}{% endif %}){% endif %}{% if admit.bodies_at %}
 .reading({{ admit.bodies_at }}){% endif %}
 {%- endmacro %}
 
@@ -48,27 +50,6 @@
 {%- macro chain_rules_new(rules) -%}
 ::sce_forge_runtime::codec::ChainRules::new(){% if rules.reserved %}
     .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}
-{%- endmacro %}
-
-{#- An admission two chains or more of a set state alike (docs/adr/0225, D1),
-    printed once, named by the digest of its value, from the context
-    `SharedAdmission::context` writes: what it adds to the identities it knows,
-    where it adds anything, and the admission. It is printed in its entry
-    codec's module, which names it `pub(super)`, so a sibling module names it
-    by its path. #}
-{%- macro shared_admission(a) %}
-{% if a.rules %}
-/// What the chains of the set that share `{{ a.name }}` add to the identities
-/// they know (docs/adr/0199, D2), which it is ruled by.
-#[allow(dead_code)]
-const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ chain_rules_new(a.rules) }};
-{% endif %}
-/// What the chains of the set that state it alike admit of the entries they
-/// read (docs/adr/0173 decision 5, docs/adr/0225 D1): the identities they know,
-/// ascending, each with what a second entry of it does; the bits of the entry's
-/// carrier an identity is; and the flag that marks an entry mandatory.
-#[allow(dead_code)]
-pub(super) static {{ a.name }}: ::sce_forge_runtime::codec::ChainAdmit = {{ chain_admit_new(a) }};
 {%- endmacro %}
 
 {#- How a chain is scanned (docs/adr/0173), from the same context: where it

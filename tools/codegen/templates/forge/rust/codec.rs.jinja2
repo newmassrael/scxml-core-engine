@@ -110,17 +110,13 @@ const _: () = assert!(
 );
 {% endfor %}
 {% endif %}
-{% for a in shared_admissions %}
+{% if chain_tables_item is defined %}
 
-{# docs/adr/0225, D1: an admission two chains or more of the set state alike
-   over this codec as their entry, printed once, named by the digest of its
-   value; each such chain's scan and keep name it here. It holds the numbers
-   of the codecs of this codec's bodies each chain reads the body of each rank
-   by (D7, amendment of 2026-12-20). A chain whose view
-   the build states as a table judges by the table's own constants and names
-   none, so an admission no chain of the build names is no error. #}
-{{ layout_table.shared_admission(a) }}
-{% endfor %}
+{# docs/adr/0225, D7, fifth amendment: the tables the rules of this codec's
+   chains name what each chain is scanned and judged by in, where the codec is
+   generated alone and no module of shared bodies prints its set's. #}
+{{ chain_tables_item }}
+{% endif %}
 
 {% if has_variant %}
 {% if variant.unknown_tag %}
@@ -1052,39 +1048,14 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_bodies is defined %}
 {{ field.view_chain_bodies }}
 {% endif %}
-{# docs/adr/0180, D4: a view its table reads scans each chain by the table's own
-   constants, so no `static` of the chain is printed. #}
-{% if field.view_chain_scan is defined and not view_table_route %}
-{% set s = field.view_chain_scan %}
-{% if s.admit and s.admit.rules and not s.admit.shared %}
-/// What the chain `{{ s.field }}` adds to the identities it knows (docs/adr/0199):
-/// the value of its entries' carrier it reserves, which its admission is ruled
-/// by.
-const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_table.chain_rules_new(s.admit.rules) }};
-
-{% endif %}
-{% if s.admit and not s.admit.shared %}
-/// What the chain `{{ s.field }}` admits of the entries it reads (docs/adr/0173):
-/// the identities it knows, ascending, each with what a second entry of it does;
-/// the bits of the entry's carrier an identity is; and the flag that marks an
-/// entry mandatory. A participant's read judges each entry by it before its
-/// hook is shown the entry.
-static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ layout_table.chain_admit_new(s.admit) }};
-
-{% endif %}
-{% if s.shared %}
-// The chain `{{ s.field }}` is scanned by the rule other chains of its set state
-// alike, printed once in the set's module of shared bodies (docs/adr/0225, D3).
-{% else %}
-/// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
-/// its depth and the bits of its entry's carrier that end it, as data the
-/// runtime's one scan reads, which the rule of the chain's site points at.
-static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ layout_table.chain_scan_new(s) }};
-{% endif %}
-{% if field.view_chain_site_rule is defined %}
+{# docs/adr/0225, D7, fifth amendment: the rule of the site of a chain a view
+   scans by its table, a constant of the site and of the places of its scan,
+   its admission and its view's places in the tables of the codec's chains. A
+   view its table reads scans each chain by the table's own constants
+   (docs/adr/0180, D4), so no rule of the chain is printed. #}
+{% if field.view_chain_site_rule is defined and not view_table_route %}
 
 {{ field.view_chain_site_rule }}
-{% endif %}
 {% endif %}
 {% endfor %}
 {# The walk the form held in place of a hot body scans a chain with a walk of

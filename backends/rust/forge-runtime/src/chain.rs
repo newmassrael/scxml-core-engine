@@ -1653,6 +1653,22 @@ pub trait Admits: sealed::Sealed + Copy {
     /// amendments of 2026-12-20 and fifth amendment).
     type Bodies;
 
+    /// The scans and the admissions of the chain's set, which the rule of its
+    /// site and this name by place ([`ChainTables`], docs/adr/0225, D7, fifth
+    /// amendment).
+    type Tables: ChainTables;
+
+    /// What the chain admits, where its document states it: the admission of
+    /// its set's table this names ([`ChainTables::ADMITS`]). What a walker a
+    /// hook names judges each entry by ([`ChainAdmit::admits`]).
+    fn admission(self) -> Option<&'static ChainAdmit>;
+
+    /// The slot and the kind the chain's view keeps and notes the entry of
+    /// each rank this admits in, [`NO_PLACE`] where it has none, each empty
+    /// where the view keeps or notes nothing by rank: the runs of its set's
+    /// table of places this names ([`ChainTables::PLACES`]).
+    fn places(self) -> (&'static [u8], &'static [u8]);
+
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier` is shown to the hook of the read, judged by the set `reader`
     /// carries (docs/adr/0229, D2), `seen` holding what the scan noted of the
@@ -1709,18 +1725,112 @@ pub struct EntryAdmitted {
 mod sealed {
     /// The admissions a rule holds.
     pub trait Sealed {}
-    impl Sealed for super::AdmitsEvery {}
-    impl<B> Sealed for super::AdmitsReading<B> {}
+    impl<T> Sealed for super::AdmitsEvery<T> {}
+    impl<T, B> Sealed for super::AdmitsReading<T, B> {}
+}
+
+/// The scans and the admissions of the chains of a generated set
+/// (docs/adr/0225, D1, D3 and D7, fifth amendment): each distinct scan once in
+/// one table, and each distinct admission once in another, which the rule of
+/// each chain's site names by place ([`ChainSiteRule`], [`AdmitsReading`]),
+/// so no rule points at a scan or an admission, and a rule is a value a read
+/// hands its walk in registers. The set's module of shared bodies prints one
+/// type of them for the set, and a document generated alone one of its own;
+/// each is a type and not a value, so a walk at it reads them as constants.
+pub trait ChainTables {
+    /// The scans of the set's chains ([`ChainScanTable`]).
+    const SCANS: &'static [ChainScanTable];
+    /// The admissions of the set's chains that state one ([`ChainAdmit`]).
+    const ADMITS: &'static [ChainAdmit];
+    /// The places the views of the set's chains keep and note an entry in by
+    /// the rank of its identity, each view's run of a slot or a kind for each
+    /// rank its chain's admission states ([`ChainAdmit::kept_by_rank`],
+    /// [`ChainAdmit::by_rank`]), each run once, which an admission names by
+    /// where it starts ([`AdmitsReading::placing`], [`places_of`]).
+    const PLACES: &'static [u8];
+}
+
+/// Where an admission names the run of a view that keeps or notes nothing by
+/// rank in its set's table of places ([`ChainTables::PLACES`],
+/// [`AdmitsReading::placing`]).
+pub const NO_PLACES: u16 = u16::MAX;
+
+/// The table of places of a set ([`ChainTables::PLACES`]): `runs`, one after
+/// the other, `N` places in all, each run made by the admission it ranks by
+/// in a constant ([`ChainAdmit::kept_by_rank`], [`ChainAdmit::by_rank`]), so a
+/// run that breaks what those check, or a count of places that is not
+/// theirs, does not compile.
+pub const fn places_of<const N: usize>(runs: &[&[u8]]) -> [u8; N] {
+    let mut places = [NO_PLACE; N];
+    let mut at = 0;
+    let mut run = 0;
+    while run < runs.len() {
+        let mut place = 0;
+        while place < runs[run].len() {
+            assert!(at < N, "a set's table holds every place of its runs");
+            places[at] = runs[run][place];
+            at += 1;
+            place += 1;
+        }
+        run += 1;
+    }
+    assert!(at == N, "a set's table holds its runs' places and no other");
+    places
 }
 
 /// The admission of a chain whose document states none: every entry it reads
-/// is shown, none has a rank, and nothing is judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct AdmitsEvery;
+/// is shown, none has a rank, and nothing is judged. `T` holds the scan of the
+/// chain ([`ChainTables`]).
+pub struct AdmitsEvery<T> {
+    tables: PhantomData<fn() -> T>,
+}
 
-impl Admits for AdmitsEvery {
+impl<T> AdmitsEvery<T> {
+    /// The admission of every entry, of a chain of the set `T`.
+    pub const fn new() -> Self {
+        Self {
+            tables: PhantomData,
+        }
+    }
+}
+
+impl<T> Default for AdmitsEvery<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Clone for AdmitsEvery<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for AdmitsEvery<T> {}
+
+impl<T> core::fmt::Debug for AdmitsEvery<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AdmitsEvery")
+            .field("tables", &core::any::type_name::<T>())
+            .finish()
+    }
+}
+
+impl<T: ChainTables> Admits for AdmitsEvery<T> {
     type Seen = ();
     type Bodies = ();
+    type Tables = T;
+
+    #[inline(always)]
+    fn admission(self) -> Option<&'static ChainAdmit> {
+        None
+    }
+
+    /// None: an entry admitted by none has no rank.
+    #[inline(always)]
+    fn places(self) -> (&'static [u8], &'static [u8]) {
+        (&[], &[])
+    }
 
     #[inline(always)]
     fn admit(
@@ -1770,56 +1880,127 @@ impl Admits for AdmitsEvery {
 /// where the hook looks at no body, and [`read_entry_body`], one for the set
 /// and the hook, where it looks at one. No body's read is held in place in a
 /// walk.
-pub struct AdmitsReading<B> {
-    /// What the chain admits, and where the numbers its bodies are read by
-    /// start in `B`'s table.
-    admit: &'static ChainAdmit,
-    /// How the bodies of its known identities are read.
-    bodies: PhantomData<fn() -> B>,
+pub struct AdmitsReading<T, B> {
+    /// The place of what the chain admits in `T`'s table of admissions,
+    /// which holds where the numbers its bodies are read by start in `B`'s
+    /// table.
+    at: u16,
+    /// Where the run of the slot the view keeps the entry of each rank in
+    /// starts in `T`'s table of places, [`NO_PLACES`] where it keeps none.
+    slot_of: u16,
+    /// Where the run of the kind the view notes the entry of each rank as
+    /// starts in `T`'s table of places, [`NO_PLACES`] where it notes none.
+    kind_of: u16,
+    /// The tables of the chain's set and how the bodies of its known
+    /// identities are read.
+    tables: PhantomData<fn() -> (T, B)>,
 }
 
-impl<B: ChainBodies> AdmitsReading<B> {
-    /// The admission `admit`, the body of each rank of its known identities
-    /// read by `B` at the number `B`'s table holds for the rank, from where
-    /// `admit` holds its numbers start ([`ChainAdmit::reading`]). Made in the
-    /// `static` of the chain's rule, so an admission whose numbers run past the
-    /// table does not compile.
-    pub const fn new(admit: &'static ChainAdmit) -> Self {
+impl<T: ChainTables, B: ChainBodies> AdmitsReading<T, B> {
+    /// The admission at the place `at` of `T`'s table of admissions, the body
+    /// of each rank of its known identities read by `B` at the number `B`'s
+    /// table holds for the rank, from where the admission holds its numbers
+    /// start ([`ChainAdmit::reading`]). Made in the constant of the chain's
+    /// rule, so a place past the table, or an admission whose numbers run past
+    /// the table of its bodies, does not compile.
+    pub const fn new(at: u16) -> Self {
+        assert!(
+            (at as usize) < T::ADMITS.len(),
+            "an admission is one of its set's table"
+        );
+        let admit = &T::ADMITS[at as usize];
         assert!(
             !admit.reads_bodies() || admit.bodies_at as usize + admit.stated() <= B::NUMBERS.len(),
             "an admission's numbers lie in the table of the bodies it reads by"
         );
         Self {
-            admit,
-            bodies: PhantomData,
+            at,
+            slot_of: NO_PLACES,
+            kind_of: NO_PLACES,
+            tables: PhantomData,
+        }
+    }
+
+    /// This admission, its view keeping the entry of each rank in the slot
+    /// the run of `T`'s table of places from `slot_of` holds for the rank,
+    /// and noting it as the kind the run from `kind_of` holds, each
+    /// [`NO_PLACES`] where the view keeps or notes nothing by rank. Made in
+    /// the constant of the chain's rule, so a run past the table does not
+    /// compile.
+    pub const fn placing(self, slot_of: u16, kind_of: u16) -> Self {
+        let stated = T::ADMITS[self.at as usize].stated();
+        assert!(
+            slot_of == NO_PLACES || slot_of as usize + stated <= T::PLACES.len(),
+            "a view's slots by rank are a run of its set's table"
+        );
+        assert!(
+            kind_of == NO_PLACES || kind_of as usize + stated <= T::PLACES.len(),
+            "a view's kinds by rank are a run of its set's table"
+        );
+        Self {
+            slot_of,
+            kind_of,
+            ..self
         }
     }
 }
 
-impl<B> Clone for AdmitsReading<B> {
+impl<T, B> Clone for AdmitsReading<T, B> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B> Copy for AdmitsReading<B> {}
+impl<T, B> Copy for AdmitsReading<T, B> {}
 
-impl<B> core::fmt::Debug for AdmitsReading<B> {
+impl<T, B> core::fmt::Debug for AdmitsReading<T, B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("AdmitsReading")
-            .field("admit", self.admit)
+            .field("at", &self.at)
+            .field("slot_of", &self.slot_of)
+            .field("kind_of", &self.kind_of)
+            .field("tables", &core::any::type_name::<T>())
             .field("bodies", &core::any::type_name::<B>())
             .finish()
     }
 }
 
-impl<B> Admits for AdmitsReading<B> {
+impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     /// The identities the chain's document states, and whose second entry
     /// refuses the frame, that the scan has read, a bit each by its rank among
     /// those stated: none where the document refuses no repeat.
     type Seen = u64;
     type Bodies = B;
+    type Tables = T;
 
+    /// The admission at the place this holds: within the table by
+    /// [`Self::new`], which made it.
+    #[inline(always)]
+    fn admission(self) -> Option<&'static ChainAdmit> {
+        T::ADMITS.get(usize::from(self.at))
+    }
+
+    /// The runs of `T`'s table of places this names, each as long as the
+    /// admission states identities: within the table by [`Self::placing`],
+    /// which made them.
+    #[inline(always)]
+    fn places(self) -> (&'static [u8], &'static [u8]) {
+        if self.slot_of == NO_PLACES && self.kind_of == NO_PLACES {
+            return (&[], &[]);
+        }
+        let stated = self.admission().map_or(0, ChainAdmit::stated);
+        let run = |from: u16| -> &'static [u8] {
+            if from == NO_PLACES {
+                return &[];
+            }
+            let from = usize::from(from);
+            T::PLACES.get(from..from + stated).unwrap_or(&[])
+        };
+        (run(self.slot_of), run(self.kind_of))
+    }
+
+    /// An admission past its table, which [`Self::new`] makes none of, admits
+    /// every entry, as a chain that states none.
     #[inline(always)]
     fn admit(
         self,
@@ -1828,7 +2009,13 @@ impl<B> Admits for AdmitsReading<B> {
         carrier: u64,
         seen: &mut u64,
     ) -> EntryAdmitted {
-        ChainAdmit::admit(self.admit, reader, site, carrier, seen)
+        match self.admission() {
+            Some(admit) => admit.admit(reader, site, carrier, seen),
+            None => EntryAdmitted {
+                shown: true,
+                rank: None,
+            },
+        }
     }
 
     /// One test of the admission's place, held in place in the walk, and
@@ -1846,7 +2033,9 @@ impl<B> Admits for AdmitsReading<B> {
     ) where
         B: ChainBodiesShown<'f, H>,
     {
-        body_step::<B, H>(self.admit, reader, hook, entry_of, rank, entry);
+        if let Some(admit) = self.admission() {
+            body_step::<B, H>(admit, reader, hook, entry_of, rank, entry);
+        }
     }
 }
 
@@ -2094,68 +2283,78 @@ impl RuleScan {
 }
 
 /// What one site of a chain states apart from every other chain scanned by its
-/// rule (docs/adr/0225, D7): the site its entries are shown to a hook at
-/// (docs/adr/0171); the chain's rule as data, which every chain that states it
-/// shares ([`ChainScanTable`], docs/adr/0225, D3); what the chain admits of the
-/// entries it reads ([`Admits`]: [`AdmitsReading`] of its [`ChainAdmit`], or
-/// [`AdmitsEvery`] where its document states none); and, for each rank of an identity the
-/// admission states, its place among the slots the site's view keeps entries
-/// in ([`ChainAdmit::kept_by_rank`]) and among the kinds its later gates ask
-/// for ([`ChainAdmit::by_rank`]), [`NO_PLACE`] where it has none, each empty
-/// where the view keeps or notes nothing by rank.
+/// rule (docs/adr/0225, D7, fifth amendment): the site its entries are shown
+/// to a hook at (docs/adr/0171); the place of the chain's rule as data in the
+/// table of the scans of its set, which every chain that states it shares
+/// ([`ChainScanTable`], [`ChainTables::SCANS`], docs/adr/0225, D3); and what
+/// the chain admits of the entries it reads ([`Admits`]: [`AdmitsReading`] of
+/// the place of its [`ChainAdmit`] in the table of the admissions of its set,
+/// or [`AdmitsEvery`] where its document states none), with where the runs
+/// of the slot and the kind the site's view keeps and notes the entry of each
+/// rank in start in the table of the places of its set ([`Admits::places`],
+/// [`AdmitsReading::placing`], [`ChainTables::PLACES`]).
 ///
-/// A generated codec names one in a `static` for each chain its view scans by
-/// a table, made by [`ChainSiteRule::new`] in the `static` that holds it, and
-/// its read hands the walker that `static` and its keep ([`ChainHook::walk`]):
-/// a call is the hook, the reader, the site's rule and the keep, and nothing a
-/// site states apart is an argument of its own. The bodies of the chain's
-/// known identities are read by what it admits ([`Admits::Bodies`]): every
-/// chain over one entry that states an admission names [`AdmitsReading`] of
-/// the bodies of its entry codec, whether it reads a body or none, so the
-/// chains over one entry are walked by one instance (docs/adr/0225, D7,
-/// amendments of 2026-12-20).
+/// A value of a pointer and two numbers, which a generated codec names in a
+/// constant for each chain its view scans by a table, made by
+/// [`ChainSiteRule::new`], and its read hands the walker that value and its
+/// keep ([`ChainHook::walk`]): a call is the hook, the reader, the site's rule
+/// and the keep, and the rule is held in no `static`, so no image relocates a
+/// rule. The bodies of the chain's known identities are read by what it admits
+/// ([`Admits::Bodies`]): every chain over one entry that states an admission
+/// names [`AdmitsReading`] of the bodies of its set, whether it reads a body
+/// or none, so the chains over one entry are walked by one instance
+/// (docs/adr/0225, D7, amendments of 2026-12-20).
 #[derive(Debug, Clone, Copy)]
 pub struct ChainSiteRule<A> {
     /// The site the chain's entries are shown to a hook at.
     site: &'static ChainSite,
-    /// How the chain ends, its depth and its flag, and the carrier they are
-    /// bits of.
-    scan: &'static ChainScanTable,
+    /// The place of how the chain ends, its depth and its flag, and the
+    /// carrier they are bits of, in the table of the scans of its set.
+    scan: u16,
     /// What the chain admits of the entries it reads, and how the bodies of
     /// its known identities are read ([`Admits::Bodies`]).
     admit: A,
-    /// The slot of each rank, [`NO_PLACE`] where the view keeps its identity
-    /// in none.
-    slot_of: &'static [u8],
-    /// The kind of each rank, [`NO_PLACE`] where no gate asks for its
-    /// identity.
-    kind_of: &'static [u8],
 }
 
 impl<A: Admits> ChainSiteRule<A> {
-    /// The rule of the chain at `site`, scanned by `scan` and judged by
-    /// `admit`, whose view keeps the entry of each rank in the slot `slot_of`
-    /// names and notes it as the kind `kind_of` names.
-    pub const fn new(
-        site: &'static ChainSite,
-        scan: &'static ChainScanTable,
-        admit: A,
-        slot_of: &'static [u8],
-        kind_of: &'static [u8],
-    ) -> Self {
-        Self {
-            site,
-            scan,
-            admit,
-            slot_of,
-            kind_of,
-        }
+    /// The rule of the chain at `site`, scanned by the scan at the place
+    /// `scan` of its set's table and judged by `admit`. Made in a constant,
+    /// so a place past the table does not compile.
+    pub const fn new(site: &'static ChainSite, scan: u16, admit: A) -> Self {
+        assert!(
+            (scan as usize) < <A::Tables as ChainTables>::SCANS.len(),
+            "a chain's scan is one of its set's table"
+        );
+        Self { site, scan, admit }
     }
 
     /// The site the chain's entries are shown to a hook at, by which a hook
     /// that walks its chains by a walker of its own tells them apart.
     pub const fn site(&self) -> &'static ChainSite {
         self.site
+    }
+
+    /// How the chain is scanned: the scan at the place the rule holds, within
+    /// the table by [`Self::new`], which made it.
+    #[inline(always)]
+    pub fn scan(&self) -> Option<&'static ChainScanTable> {
+        <A::Tables as ChainTables>::SCANS.get(usize::from(self.scan))
+    }
+
+    /// What the chain admits ([`Admits::admission`]), where its document
+    /// states it: what a walker a hook names judges each entry by
+    /// ([`ChainAdmit::admits`]).
+    #[inline(always)]
+    pub fn admission(&self) -> Option<&'static ChainAdmit> {
+        self.admit.admission()
+    }
+
+    /// The slot and the kind the site's view keeps and notes the entry of
+    /// each rank in ([`Admits::places`]), by which a walker keeps and notes
+    /// what it counts ([`Kept`]).
+    #[inline(always)]
+    pub fn places(&self) -> (&'static [u8], &'static [u8]) {
+        self.admit.places()
     }
 
     /// Read the body of the entry whose identifier carrier is `carrier`, which
@@ -2235,7 +2434,7 @@ impl<A: Admits> ChainSiteRule<A> {
 pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
-    rule: &ChainSiteRule<A>,
+    rule: ChainSiteRule<A>,
     keep: &mut Kept<'_, W::Entry<'f>, K>,
 ) -> u32
 where
@@ -2245,29 +2444,35 @@ where
     A: Admits,
     A::Bodies: ChainBodiesShown<'f, H>,
 {
-    let scan = rule.scan;
+    // A rule's scan lies in its set's table by `ChainSiteRule::new`; a rule
+    // with none would read nothing of the chain.
+    let Some(scan) = rule.scan() else {
+        return 0;
+    };
     debug_assert_eq!(
         usize::from(scan.chain.args),
         K,
         "a chain's rule hands its entries the inputs its walk reads them with"
     );
+    // What is constant over the chain is read once, before its first entry:
+    // the site, the carrier's place, the tables of places and whether the
+    // view keeps anything at all.
+    let (site, place) = (rule.site, scan.carrier);
+    let tables = rule.places();
     debug_assert!(
-        rule.slot_of
+        tables
+            .0
             .iter()
             .all(|&slot| slot == NO_PLACE || usize::from(slot) < keep.slots.len()),
         "a kept identity's slot is one of the view's slots"
     );
     debug_assert!(
-        rule.kind_of
+        tables
+            .1
             .iter()
             .all(|&kind| kind == NO_PLACE || usize::from(kind) < keep.first.len()),
         "a noted identity's kind is one of the kinds the view notes"
     );
-    // What is constant over the chain is read once, before its first entry:
-    // the site, the carrier's place, the tables of places and whether the
-    // view keeps anything at all.
-    let (site, place) = (rule.site, scan.carrier);
-    let tables = (rule.slot_of, rule.kind_of);
     let keeps = keep.keeps(tables);
     let start = reader.position();
     let mut count = 0u32;
@@ -2909,15 +3114,15 @@ mod tests {
         )
     }
 
-    static FRAME_AT_4: ChainScanTable = scan_table(ChainEnd::Frame, Some(4));
-    static FRAME_AT_2: ChainScanTable = scan_table(ChainEnd::Frame, Some(2));
-    static FRAME_ANY: ChainScanTable = scan_table(ChainEnd::Frame, None);
-    static FLAG_AT_4: ChainScanTable = scan_table(ChainEnd::Flag, Some(4));
-    static FLAG_ANY: ChainScanTable = scan_table(ChainEnd::Flag, None);
+    const FRAME_AT_4: ChainScanTable = scan_table(ChainEnd::Frame, Some(4));
+    const FRAME_AT_2: ChainScanTable = scan_table(ChainEnd::Frame, Some(2));
+    const FRAME_ANY: ChainScanTable = scan_table(ChainEnd::Frame, None);
+    const FLAG_AT_4: ChainScanTable = scan_table(ChainEnd::Flag, Some(4));
+    const FLAG_ANY: ChainScanTable = scan_table(ChainEnd::Flag, None);
 
     /// A chain of [`Entry`] whose flag is the high bit of the byte after the
     /// head, the entry's carrier at its second place.
-    static FLAG_OF_EXTRA: ChainScanTable = ChainScanTable::new(
+    const FLAG_OF_EXTRA: ChainScanTable = ChainScanTable::new(
         ChainTable::new(
             ChainEnd::Flag,
             None,
@@ -2935,7 +3140,102 @@ mod tests {
         bytes: &'static [u8],
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
-        scan_admitting(rule, AdmitsEvery, bytes, hook)
+        scan_admitting(rule, EVERY, bytes, hook)
+    }
+
+    /// The chain whose admission knows identity 3 alone, which [`ADMIT`]
+    /// does not know, read as [`ADMIT`] reads it.
+    const ONLY_THREE: ChainAdmit =
+        ChainAdmit::new(&[(3, Repeat::Last)], Span::range(2, 3), Span::range(4, 1));
+
+    /// The chain whose admission knows identities 1 and 2, each body read at
+    /// the numbers of [`RULED_READING`]'s place.
+    const KNOWS_TWO: ChainAdmit = ChainAdmit::new(
+        &[(1, Repeat::Last), (2, Repeat::Last)],
+        Span::range(2, 3),
+        Span::range(4, 1),
+    )
+    .reading(0, 1);
+
+    /// The scans and the admissions of the chains these tests walk, as the
+    /// tables a generated set prints ([`ChainTables`]): a rule names its scan
+    /// and its admission by place in them.
+    struct Tables;
+
+    impl ChainTables for Tables {
+        const SCANS: &'static [ChainScanTable] = &[
+            FRAME_AT_4,
+            FRAME_AT_2,
+            FRAME_ANY,
+            FLAG_AT_4,
+            FLAG_ANY,
+            FLAG_OF_EXTRA,
+            FRAME_BY_EXTRA,
+        ];
+        const ADMITS: &'static [ChainAdmit] = &[
+            ADMIT,
+            FEATURE_OFF,
+            ONLY_THREE,
+            MANY_ADMIT,
+            RULED,
+            RULED_READING,
+            KNOWS_TWO,
+            // The places of [`RULED`]'s numbers the tests of bodies name.
+            RULED.reading(2, 1),
+            RULED.reading(4, 1),
+            RULED.reading(5, 1),
+        ];
+        const PLACES: &'static [u8] =
+            &places_of::<12>(&[&KEPT_ONE_TWO, &NOTED_FIVE_TWO, &KEPT_ONE, &KEPT_TWO_FIRST]);
+    }
+
+    /// The admission of every entry, of a chain of [`Tables`].
+    const EVERY: AdmitsEvery<Tables> = AdmitsEvery::new();
+
+    /// The place of `scan` in [`Tables`], by value: each scan the tests walk
+    /// by is one of the table's.
+    fn scan_at(scan: &ChainScanTable) -> u16 {
+        let at = Tables::SCANS
+            .iter()
+            .position(|held| held == scan)
+            .expect("a scan the tests walk by is one of their table's");
+        u16::try_from(at).expect("the table holds few scans")
+    }
+
+    /// The place of `admit` in [`Tables`], by value: each admission the tests
+    /// judge by is one of the table's.
+    fn admit_at(admit: &ChainAdmit) -> u16 {
+        let at = Tables::ADMITS
+            .iter()
+            .position(|held| held == admit)
+            .expect("an admission the tests judge by is one of their table's");
+        u16::try_from(at).expect("the table holds few admissions")
+    }
+
+    /// Where the run `run` of a slot or a kind for each rank of [`ADMIT`] or
+    /// [`FEATURE_OFF`] starts in [`Tables`], by value: each run the tests
+    /// keep or note by is one of the table's; [`NO_PLACES`] for none.
+    fn places_at(run: &[u8]) -> u16 {
+        if run.is_empty() {
+            return NO_PLACES;
+        }
+        let at = Tables::PLACES
+            .windows(run.len())
+            .position(|held| held == run)
+            .expect("a run the tests keep or note by is one of their table's");
+        u16::try_from(at).expect("the table holds few places")
+    }
+
+    /// The admission `admit` as the rule of a chain over an entry whose set
+    /// reads its bodies by `B`.
+    fn reading<B: ChainBodies>(admit: &ChainAdmit) -> AdmitsReading<Tables, B> {
+        AdmitsReading::new(admit_at(admit))
+    }
+
+    /// The rule of the chain at [`SITE`] scanned by `scan` and judged by
+    /// `admit`.
+    fn rule_of<A: Admits>(scan: &ChainScanTable, admit: A) -> ChainSiteRule<A> {
+        ChainSiteRule::new(&SITE, scan_at(scan), admit)
     }
 
     /// [`scan_by`], each entry judged by `admit`, handed beside the rule, and
@@ -2958,8 +3258,8 @@ mod tests {
 
     /// The admission `admit` as the rule of a chain over an entry no chain of
     /// whose set reads a body holds it: at the bodies that read none.
-    const fn plain(admit: &'static ChainAdmit) -> AdmitsReading<()> {
-        AdmitsReading::new(admit)
+    fn plain(admit: &ChainAdmit) -> AdmitsReading<Tables, ()> {
+        reading(admit)
     }
 
     /// Scan the chain `r` stands at by the rule `rule` with `hook`, at
@@ -2976,8 +3276,7 @@ mod tests {
         A::Bodies: for<'f> ChainBodiesShown<'f, H>,
         H: for<'f> ChainHook<'f, Entry>,
     {
-        let rule = ChainSiteRule::new(&SITE, rule, admit, &[], &[]);
-        hook.walk::<Walk, _, 1>(r, &rule, &mut scan())
+        hook.walk::<Walk, _, 1>(r, rule_of(rule, admit), &mut scan())
     }
 
     #[test]
@@ -3091,7 +3390,7 @@ mod tests {
     /// the flag that marks an entry mandatory: 1 and 2, not marked, the second
     /// refused when it repeats, and 5, the number 1 marked, which is another
     /// identity (docs/adr/0199, amendment of 2026-12-10).
-    static ADMIT: ChainAdmit = ChainAdmit::new(
+    const ADMIT: ChainAdmit = ChainAdmit::new(
         &[(1, Repeat::Last), (2, Repeat::Refuse), (5, Repeat::Last)],
         crate::table::Span::range(2, 3),
         crate::table::Span::range(4, 1),
@@ -3462,6 +3761,13 @@ mod tests {
     /// and 2, its second.
     const NOTED_FIVE_TWO: [u8; 3] = ADMIT.by_rank::<3>(&[(5, 0), (2, 1)]);
 
+    /// The table of a view that keeps identity 1 alone, in its first slot.
+    const KEPT_ONE: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(1, 0)]);
+
+    /// The table of a view that keeps identity 2 in its first slot and 1 in
+    /// its second.
+    const KEPT_TWO_FIRST: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(2, 0), (1, 1)]);
+
     /// The heads of the entries the slots `slots` hold, none where a slot
     /// holds none.
     fn kept_heads<const N: usize>(slots: &[Maybe<Entry>; N]) -> [Option<u8>; N] {
@@ -3500,10 +3806,12 @@ mod tests {
             first: None,
             kinds: [None; 2],
         };
-        let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(&ADMIT), slot_of, &NOTED_FIVE_TWO);
         let count = hook.walk::<Walk, _, 1>(
             &mut r,
-            &rule,
+            rule_of(
+                &FRAME_ANY,
+                plain(&ADMIT).placing(places_at(slot_of), places_at(&NOTED_FIVE_TWO)),
+            ),
             &mut scan()
                 .keeping(&mut keeps.slots)
                 .noting(&mut keeps.kinds)
@@ -3573,13 +3881,17 @@ mod tests {
     fn a_keep_that_only_notes_or_only_holds_the_first_entry_is_handed_each_entry() {
         // Identities 2, 5 and 1 of [`ADMIT`], to the end of the frame.
         const FRAME: &[u8] = &[0x08, 0x14, 0x04];
-        let walked =
-            |slot_of: &'static [u8], kind_of: &'static [u8], keep: &mut Kept<'_, Entry, 1>| {
-                let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(&ADMIT), slot_of, kind_of);
-                let mut r = SceReader::new(FRAME);
-                let count = walk_chain_with::<Walk, (), _, 1>(&mut r, &mut (), &rule, keep);
-                (count, r.verdict())
-            };
+        let walked = |slot_of: &[u8], kind_of: &[u8], keep: &mut Kept<'_, Entry, 1>| {
+            let admit = plain(&ADMIT).placing(places_at(slot_of), places_at(kind_of));
+            let mut r = SceReader::new(FRAME);
+            let count = walk_chain_with::<Walk, (), _, 1>(
+                &mut r,
+                &mut (),
+                rule_of(&FRAME_ANY, admit),
+                keep,
+            );
+            (count, r.verdict())
+        };
         let mut kinds = [None; 2];
         let mut noting = scan().noting(&mut kinds);
         assert_eq!(walked(&[], &NOTED_FIVE_TWO, &mut noting), (3, Ok(())));
@@ -3783,7 +4095,7 @@ mod tests {
 
     /// [`ADMIT`] as a build without the feature its identities 2 and 5 are
     /// stated under makes it (docs/adr/0199, D3): it knows 1 alone.
-    static FEATURE_OFF: ChainAdmit = ADMIT.lacking(&[2, 5]);
+    const FEATURE_OFF: ChainAdmit = ADMIT.lacking(&[2, 5]);
 
     /// docs/adr/0229, D8, amendment of 2026-12-17: an identity the document
     /// states under a feature the build leaves out has its rank in that build
@@ -3830,16 +4142,17 @@ mod tests {
             if observe {
                 r = r.observing();
             }
-            let (slot_of, kind_of): (&'static [u8], &'static [u8]) =
-                if core::ptr::eq(admit, &FEATURE_OFF) {
-                    (&OFF_KEPT, &OFF_NOTED)
-                } else {
-                    (&BUILT_KEPT, &BUILT_NOTED)
-                };
-            let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(admit), slot_of, kind_of);
+            let (slot_of, kind_of): (&'static [u8], &'static [u8]) = if *admit == FEATURE_OFF {
+                (&OFF_KEPT, &OFF_NOTED)
+            } else {
+                (&BUILT_KEPT, &BUILT_NOTED)
+            };
             let count = hook.walk::<Walk, _, 1>(
                 &mut r,
-                &rule,
+                rule_of(
+                    &FRAME_ANY,
+                    plain(admit).placing(places_at(slot_of), places_at(kind_of)),
+                ),
                 &mut scan().keeping(&mut slots).noting(&mut kinds),
             );
             (
@@ -3981,7 +4294,6 @@ mod tests {
     /// identity 5, which a view that keeps 1 does not keep in 1's slot.
     #[test]
     fn a_view_keeps_an_entry_by_its_whole_identity() {
-        const KEPT_ONE: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(1, 0)]);
         let (_, _, keeps) = scan_keeping(&[0x14], &mut below_all(), &KEPT_ONE);
         assert_eq!(kept_heads(&keeps.slots), [None, None]);
         assert_eq!(keeps.kinds, [Some(0), None]);
@@ -4017,9 +4329,9 @@ mod tests {
     fn a_view_that_keeps_only_its_chains_first_entry_keeps_it_once() {
         let mut first: Option<Entry> = None;
         let mut r = SceReader::new(&[0x14, 0x08, 0x04]);
-        let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(&ADMIT), &[], &[]);
+        let rule = rule_of(&FRAME_ANY, plain(&ADMIT));
         let mut keep = scan().heading(&mut first);
-        let count = below_all().walk::<Walk, _, 1>(&mut r, &rule, &mut keep);
+        let count = below_all().walk::<Walk, _, 1>(&mut r, rule, &mut keep);
         assert_eq!((count, r.verdict(), keep.first_end()), (3, Ok(()), 1));
         assert_eq!(first.map(|e| e.head), Some(0x14));
     }
@@ -4030,7 +4342,6 @@ mod tests {
     /// declares a judge.
     #[test]
     fn two_views_keep_their_entries_by_one_function_and_two_tables() {
-        const KEPT_TWO_FIRST: [u8; 3] = ADMIT.kept_by_rank::<3>(&[(2, 0), (1, 1)]);
         let (_, _, one) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_ONE_TWO);
         let (_, _, two) = scan_keeping(&[0x04, 0x08], &mut below_all(), &KEPT_TWO_FIRST);
         assert_eq!(kept_heads(&one.slots), [Some(0x04), Some(0x08)]);
@@ -4075,8 +4386,6 @@ mod tests {
     /// admission it is handed.
     #[test]
     fn one_table_of_a_rule_scans_chains_that_admit_differently() {
-        static ONLY_THREE: ChainAdmit =
-            ChainAdmit::new(&[(3, Repeat::Last)], Span::range(2, 3), Span::range(4, 1));
         // Identities 1 and 3, neither marked mandatory.
         let frame: &'static [u8] = &[0x04, 0x0C];
         let mut first = below_all();
@@ -4162,7 +4471,7 @@ mod tests {
             fn walk<W, A, const K: usize>(
                 &mut self,
                 reader: &mut SceReader<'f>,
-                rule: &ChainSiteRule<A>,
+                rule: ChainSiteRule<A>,
                 keep: &mut Kept<'_, Entry, K>,
             ) -> u32
             where
@@ -4176,17 +4485,14 @@ mod tests {
             }
         }
 
-        let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(&ADMIT), &[], &[]);
+        let rule = rule_of(&FRAME_ANY, plain(&ADMIT));
         let mut walks = Walks(0);
         let mut r = SceReader::new(&[0x04, 0x0C, 0x08]);
-        assert_eq!(walks.walk::<Walk, _, 1>(&mut r, &rule, &mut scan()), 3);
+        assert_eq!(walks.walk::<Walk, _, 1>(&mut r, rule, &mut scan()), 3);
         assert_eq!(walks.0, 1);
         // The runtime's own walker answers alike for a hook that names none.
         let mut r = SceReader::new(&[0x04, 0x0C, 0x08]);
-        assert_eq!(
-            below_all().walk::<Walk, _, 1>(&mut r, &rule, &mut scan()),
-            3
-        );
+        assert_eq!(below_all().walk::<Walk, _, 1>(&mut r, rule, &mut scan()), 3);
     }
 
     #[test]
@@ -4207,7 +4513,7 @@ mod tests {
     /// the head, bit 6 of which marks an entry mandatory, none of them marked;
     /// the last is refused when it repeats. The last lies past the first 32
     /// bits of what the scan notes.
-    static MANY: [(u64, Repeat); 40] = {
+    const MANY: [(u64, Repeat); 40] = {
         let mut known = [(0, Repeat::Last); 40];
         let mut at = 0;
         while at < 40 {
@@ -4218,11 +4524,11 @@ mod tests {
         known
     };
 
-    static MANY_ADMIT: ChainAdmit = ChainAdmit::new(&MANY, Span::range(0, 7), Span::range(6, 1));
+    const MANY_ADMIT: ChainAdmit = ChainAdmit::new(&MANY, Span::range(0, 7), Span::range(6, 1));
 
     /// A chain of [`Entry`] to the end of its frame, its carrier the entry's at its
     /// second place.
-    static FRAME_BY_EXTRA: ChainScanTable = ChainScanTable::new(
+    const FRAME_BY_EXTRA: ChainScanTable = ChainScanTable::new(
         ChainTable::new(ChainEnd::Frame, None, Span::range(0, 0), &[], 1),
         1,
     );
@@ -4351,11 +4657,11 @@ mod tests {
         assert_eq!((count, judge.judged.as_slice()), (1, &[2][..]));
         // By a rule as data: an entry read past unshown is counted and judged,
         // as the walk of the list yields it; a refused one is neither.
-        let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, plain(&ADMIT), &[], &[]);
+        let rule = rule_of(&FRAME_ANY, plain(&ADMIT));
         let mut judge = tally();
         let mut hook = below_all();
         let mut r = SceReader::new(&[0x04, 0x0C, 0x08]);
-        let count = hook.walk::<Walk, _, 1>(&mut r, &rule, &mut scan().judging(&mut judge));
+        let count = hook.walk::<Walk, _, 1>(&mut r, rule, &mut scan().judging(&mut judge));
         assert_eq!(
             (count, judge.judged.as_slice()),
             (3, &[0x04, 0x0C, 0x08][..])
@@ -4363,7 +4669,7 @@ mod tests {
         assert_eq!(hook.seen, [0x04, 0x08]);
         let mut judge = tally();
         let mut r = SceReader::new(&[0x04, 0x1C, 0x08]);
-        let count = below_all().walk::<Walk, _, 1>(&mut r, &rule, &mut scan().judging(&mut judge));
+        let count = below_all().walk::<Walk, _, 1>(&mut r, rule, &mut scan().judging(&mut judge));
         assert_eq!((count, judge.judged.as_slice()), (1, &[0x04][..]));
     }
 
@@ -4381,7 +4687,7 @@ mod tests {
     type ScanByData = fn(
         &mut SceReader<'static>,
         &mut (),
-        &ChainSiteRule<AdmitsEvery>,
+        ChainSiteRule<AdmitsEvery<Tables>>,
         &mut Kept<'_, Entry, 1>,
     ) -> u32;
 
@@ -4396,23 +4702,23 @@ mod tests {
     #[test]
     fn one_function_of_a_scan_judges_by_each_judge_it_is_handed() {
         let frame: &'static [u8] = &[2, 3, 9, 4];
-        let by_data: ScanByData = walk_chain_with::<Walk, (), AdmitsEvery, 1>;
+        let by_data: ScanByData = walk_chain_with::<Walk, (), AdmitsEvery<Tables>, 1>;
         let by_type: ScanByType = walk_chain::<Walk, FrameAny, (), 1>;
-        let rule = ChainSiteRule::new(&SITE, &FRAME_ANY, AdmitsEvery, &[], &[]);
+        let rule = rule_of(&FRAME_ANY, EVERY);
         let mut tallied = tally();
         let mut counted = Counts(0);
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &mut (), &rule, &mut scan().judging(&mut tallied)),
+            by_data(&mut r, &mut (), rule, &mut scan().judging(&mut tallied)),
             3
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &mut (), &rule, &mut scan().judging(&mut counted)),
+            by_data(&mut r, &mut (), rule, &mut scan().judging(&mut counted)),
             3
         );
         let mut r = SceReader::new(frame);
-        assert_eq!(by_data(&mut r, &mut (), &rule, &mut scan()), 3);
+        assert_eq!(by_data(&mut r, &mut (), rule, &mut scan()), 3);
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
         assert_eq!(counted.0, 3);
         let mut tallied = tally();
@@ -4521,7 +4827,7 @@ mod tests {
 
     /// The identities 1 and 2 of [`ADMIT`], not marked mandatory, judged by
     /// [`RULES`] besides, whose bodies [`Bodies`] reads.
-    static RULED: ChainAdmit = ChainAdmit::new(
+    const RULED: ChainAdmit = ChainAdmit::new(
         &[(1, Repeat::Last), (2, Repeat::Refuse)],
         Span::range(2, 3),
         Span::range(4, 1),
@@ -4530,7 +4836,7 @@ mod tests {
 
     /// [`RULED`], the body of each rank read by [`Bodies`] at the numbers its
     /// table holds from 0.
-    static RULED_READING: ChainAdmit = RULED.reading(0, 1);
+    const RULED_READING: ChainAdmit = RULED.reading(0, 1);
 
     /// The strict set: every rule refuses.
     static STRICT: AdmissionSet = AdmissionSet {
@@ -4565,7 +4871,7 @@ mod tests {
         let count = scan_through(
             &mut r,
             &FRAME_ANY,
-            AdmitsReading::<Bodies>::new(&RULED_READING),
+            reading::<Bodies>(&RULED_READING),
             &mut hook,
         );
         let refusal = r.refused().map(|(site, refused)| {
@@ -4905,18 +5211,12 @@ mod tests {
             }
         }
 
-        static KNOWS_TWO: ChainAdmit = ChainAdmit::new(
-            &[(1, Repeat::Last), (2, Repeat::Last)],
-            Span::range(2, 3),
-            Span::range(4, 1),
-        )
-        .reading(0, 1);
         let walked = |bytes: &'static [u8]| {
             let mut r = SceReader::new(bytes).admitting(&STRICT);
             let count = scan_through(
                 &mut r,
                 &FRAME_ANY,
-                AdmitsReading::<OneBody>::new(&KNOWS_TWO),
+                reading::<OneBody>(&KNOWS_TWO),
                 &mut below_all(),
             );
             (count, r.refused().map(|(_, refused)| refused.why))
@@ -4990,7 +5290,7 @@ mod tests {
     /// [`RULED`], the body of each rank read by [`CountedBodies`] at the
     /// numbers its table holds from 0: identity 1's by [`CountedWalk`],
     /// identity 2's by none.
-    static RULED_COUNTED: ChainAdmit = RULED.reading(0, 1);
+    const RULED_COUNTED: ChainAdmit = RULED.reading(0, 1);
 
     /// What a hook is shown, in the order it is shown it: each body, its
     /// identity, its view and the bytes it occupies, and each entry's head.
@@ -5059,7 +5359,7 @@ mod tests {
             let count = scan_through(
                 r,
                 &FRAME_ANY,
-                AdmitsReading::<CountedBodies>::new(&RULED_COUNTED),
+                reading::<CountedBodies>(&RULED_COUNTED),
                 hook,
             );
             (count, r.verdict(), BODY_READS.load(Ordering::Relaxed))
@@ -5182,7 +5482,7 @@ mod tests {
             let count = scan_through(
                 &mut r,
                 &FRAME_ANY,
-                AdmitsReading::<JudgedBodies>::new(&RULED_COUNTED),
+                reading::<JudgedBodies>(&RULED_COUNTED),
                 &mut hook,
             );
             (
@@ -5374,7 +5674,7 @@ mod tests {
             scan_through(
                 &mut r,
                 &FRAME_ANY,
-                AdmitsReading::<Bodies>::new(admit),
+                reading::<Bodies>(admit),
                 &mut below_all(),
             );
             r.refused().map(|(_, refused)| refused.why)
@@ -5418,8 +5718,97 @@ mod tests {
     fn an_admission_whose_numbers_run_past_its_bodies_table_is_refused() {
         static LAST: ChainAdmit = RULED.reading(4, 1);
         static PAST: ChainAdmit = RULED.reading(5, 1);
-        let _ = AdmitsReading::<Bodies>::new(&LAST);
-        let _ = AdmitsReading::<Bodies>::new(&PAST);
+        let _ = reading::<Bodies>(&LAST);
+        let _ = reading::<Bodies>(&PAST);
+    }
+
+    /// A site's rule is a value of the site's pointer and two places, the
+    /// scan's and the admission's in the tables of its set, so a generated
+    /// codec holds it in a constant a read hands its walk, and no rule is held
+    /// in a `static` the image relocates (docs/adr/0225, D7, fifth amendment);
+    /// what the rule names is what its tables hold at those places.
+    ///
+    /// Turns red where `ChainSiteRule` holds a scan, an admission or a table
+    /// of places by pointer beside its site, or where `ChainSiteRule::scan` or
+    /// `AdmitsReading::admission` reads another place than the one named.
+    #[test]
+    fn a_sites_rule_is_its_site_and_two_places_in_its_sets_tables() {
+        const RULE: ChainSiteRule<AdmitsReading<Tables, ()>> =
+            ChainSiteRule::new(&SITE, 2, AdmitsReading::new(4));
+        const ALL: ChainSiteRule<AdmitsEvery<Tables>> = ChainSiteRule::new(&SITE, 6, EVERY);
+        let width = 2 * core::mem::size_of::<usize>();
+        assert!(core::mem::size_of::<ChainSiteRule<AdmitsReading<Tables, ()>>>() <= width);
+        assert!(core::mem::size_of::<ChainSiteRule<AdmitsEvery<Tables>>>() <= width);
+        assert_eq!(*RULE.site(), SITE);
+        assert_eq!(RULE.scan(), Some(&FRAME_ANY));
+        assert_eq!(RULE.admission(), Some(&RULED));
+        assert_eq!(ALL.scan(), Some(&FRAME_BY_EXTRA));
+        assert_eq!(ALL.admission(), None);
+        // The places of a view are two runs of the set's table, as long as
+        // the admission states identities; none where it names none.
+        const PLACED: ChainSiteRule<AdmitsReading<Tables, ()>> =
+            ChainSiteRule::new(&SITE, 2, AdmitsReading::new(0).placing(0, 3));
+        assert_eq!(PLACED.places(), (&KEPT_ONE_TWO[..], &NOTED_FIVE_TWO[..]));
+        const NOTING: ChainSiteRule<AdmitsReading<Tables, ()>> =
+            ChainSiteRule::new(&SITE, 2, AdmitsReading::new(0).placing(NO_PLACES, 6));
+        assert_eq!(NOTING.places(), (&[][..], &KEPT_ONE[..]));
+        assert_eq!(RULE.places(), (&[][..], &[][..]));
+        assert_eq!(ALL.places(), (&[][..], &[][..]));
+    }
+
+    /// A set's table of places is its runs one after the other, and its
+    /// length is theirs: a count of places that is not theirs is refused as
+    /// the table is made.
+    ///
+    /// Turns red where `places_of` leaves a run out, puts one in another
+    /// order, or takes a count other than the runs' places.
+    #[test]
+    fn a_sets_places_are_its_runs_one_after_the_other() {
+        assert_eq!(
+            Tables::PLACES,
+            [0, 1, NO_PLACE, NO_PLACE, 1, 0, 0, NO_PLACE, NO_PLACE, 1, 0, NO_PLACE]
+        );
+        assert_eq!(places_of::<0>(&[]), [0u8; 0]);
+        let short = std::panic::catch_unwind(|| places_of::<2>(&[&[1, 2, 3]]));
+        let long = std::panic::catch_unwind(|| places_of::<4>(&[&[1, 2, 3]]));
+        assert!(short.is_err() && long.is_err());
+    }
+
+    /// A view's run of places past its set's table is no rule's: it is
+    /// refused where the rule is made, as a scan past the table is.
+    ///
+    /// Turns red where `AdmitsReading::placing` takes a run that ends past
+    /// the table.
+    #[test]
+    #[should_panic(expected = "a view's slots by rank are a run of its set's table")]
+    fn a_view_whose_places_run_past_its_sets_table_is_refused() {
+        // [`ADMIT`] states three identities, so a run from the last place
+        // ends two past the table.
+        let last = u16::try_from(Tables::PLACES.len() - 1).expect("the table holds few places");
+        let _ = AdmitsReading::<Tables, ()>::new(0).placing(last, NO_PLACES);
+    }
+
+    /// A rule whose scan lies past its set's table of scans is no rule: it is
+    /// refused where it is made, in the constant of a generated rule as it
+    /// compiles.
+    ///
+    /// Turns red where `ChainSiteRule::new` takes a place past the table.
+    #[test]
+    #[should_panic(expected = "a chain's scan is one of its set's table")]
+    fn a_rule_whose_scan_lies_past_its_sets_table_is_refused() {
+        let past = u16::try_from(Tables::SCANS.len()).expect("the table holds few scans");
+        let _ = ChainSiteRule::new(&SITE, past, EVERY);
+    }
+
+    /// An admission that lies past its set's table of admissions is no rule's:
+    /// it is refused where it is made, as a rule's scan is.
+    ///
+    /// Turns red where `AdmitsReading::new` takes a place past the table.
+    #[test]
+    #[should_panic(expected = "an admission is one of its set's table")]
+    fn an_admission_past_its_sets_table_is_refused() {
+        let past = u16::try_from(Tables::ADMITS.len()).expect("the table holds few admissions");
+        let _ = AdmitsReading::<Tables, ()>::new(past);
     }
 
     /// Two sets are one where they hold the same rules and read the same
@@ -5471,7 +5860,7 @@ mod tests {
         let count = scan_through(
             &mut r,
             &FRAME_ANY,
-            AdmitsReading::<Bodies>::new(&RULED_READING),
+            reading::<Bodies>(&RULED_READING),
             &mut hook,
         );
         assert_eq!((count, r.verdict(), r.remaining()), (3, Ok(()), 0));
@@ -5493,7 +5882,7 @@ mod tests {
                 scan_through(
                     part,
                     &FRAME_ANY,
-                    AdmitsReading::<Bodies>::new(&RULED_READING),
+                    reading::<Bodies>(&RULED_READING),
                     &mut below_all(),
                 )
             })
@@ -5543,7 +5932,7 @@ mod tests {
                     scan_through(
                         entry,
                         &FRAME_ANY,
-                        AdmitsReading::<Bodies>::new(&RULED_READING),
+                        reading::<Bodies>(&RULED_READING),
                         &mut below_all(),
                     )
                 })

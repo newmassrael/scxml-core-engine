@@ -255,29 +255,32 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
     let code = rust_of_admitted_chain();
     let runtime = "::sce_forge_runtime::codec::";
     for said in [
+        // What the chain admits, an entry of the tables of its codec's chains
+        // (docs/adr/0225, D7, fifth amendment).
         format!(
-            "static CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT: {runtime}ChainAdmit = \
+            "const ADMITS: &'static [{runtime}ChainAdmit] = &[ \
              {runtime}ChainAdmit::new( &[(0x1, {runtime}Repeat::Last), \
              (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x7f }}, \
-             {runtime}Span::range(4, 1), );"
+             {runtime}Span::range(4, 1), ), ];"
         ),
-        // The rule states nothing of what the chain admits, which the rule of
+        // The scan states nothing of what the chain admits, which the rule of
         // the chain's site holds beside it (docs/adr/0225, D3, amendment of
         // 2026-12-17, and D7).
         format!(
-            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN: {runtime}ChainScanTable = \
+            "impl {runtime}ChainTables for CodecChainAdmitChains {{ \
+             const SCANS: &'static [{runtime}ChainScanTable] = &[ \
              {runtime}ChainScanTable::new("
         ),
         format!(
-            "static CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE: \
-             {runtime}ChainSiteRule<{runtime}AdmitsReading<()>> = \
+            "const CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE: \
+             {runtime}ChainSiteRule<{runtime}AdmitsReading<CodecChainAdmitChains, ()>> = \
              {runtime}ChainSiteRule::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, \
-             &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, \
-             {runtime}AdmitsReading::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT),"
+             CodecChainAdmitChains::SCAN_"
         ),
+        format!("{runtime}AdmitsReading::new(CodecChainAdmitChains::ADMIT_"),
         format!(
             "{runtime}ChainHook::walk::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
-             _, 0>(_hook, cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep)"
+             _, 0>(_hook, cursor, CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE, &mut _keep)"
         ),
     ] {
         assert!(
@@ -386,7 +389,7 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
 /// identity and its slot, and the slots, each taken into its field after the
 /// scan; the chain's first entry is kept by the runtime's keep of it.
 ///
-/// Turns red where `ChainNotes::rule_tables` of `rust_view.rs` writes a slot
+/// Turns red where `ChainNotes::rule_places` of `rust_view.rs` writes a slot
 /// other than the kept field's place, an identity other than the whole one, or
 /// a count other than the identities the document knows, where
 /// `ChainNotes::keep` hands the walk other slots, or where
@@ -404,12 +407,14 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
              [{runtime}Maybe::none(), {runtime}Maybe::none()];"
         ),
         // The scan keeps each entry by the rank its admission reads, in the
-        // slot of the field it is kept in, which the rule of the chain's site
-        // names for each rank; the chain ends at the entry whose flag is clear,
-        // so it holds one entry or more, and the keep holds its first.
-        "AdmitsReading::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT), &const { \
-         CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }, &[]);"
-            .to_string(),
+        // slot of the field it is kept in, a run of the tables of the codec's
+        // chains the admission makes, which the rule of the chain's site
+        // places for each rank, and notes no kind; the chain ends at the entry
+        // whose flag is clear, so it holds one entry or more, and the keep
+        // holds its first.
+        "as usize].kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]), ]);".to_string(),
+        ".placing(CodecChainAdmitChains::PLACES_".to_string(),
+        format!(", {runtime}NO_PLACES));"),
         format!(
             "let mut _keep: {runtime}Kept<'_, {entry}, 0> = {runtime}Kept::new([])\
              .keeping(&mut _slots_extensions).heading(&mut _first);"
@@ -575,9 +580,10 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
     let code = rust_with_views("push_message", &gated_by("0x2"));
     for said in [
         "let mut _noted_kinds = [None::<usize>; 1];".to_string(),
-        "PUSH_MESSAGE_EXTS_ADMIT), &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }, \
-         &const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) });"
-            .to_string(),
+        "as usize].kept_by_rank::<2>(&[(0x1, 0)]),".to_string(),
+        "as usize].by_rank::<2>(&[(0x2, 0)]),".to_string(),
+        "::sce_forge_runtime::codec::AdmitsReading::new(PushMessageChains::ADMIT_".to_string(),
+        ".placing(PushMessageChains::PLACES_".to_string(),
         ".keeping(&mut _slots_exts).noting(&mut _noted_kinds)".to_string(),
         format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
         "let _has_exts_2 = _notes_exts.has(0);".to_string(),
@@ -587,7 +593,8 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
             "push_message does not print `{said}`:\n{code}"
         );
     }
-    for unsaid in ["struct Noted", "NoteKinds", "Judge<"] {
+    // Both runs are placed: the slots it keeps and the kinds it notes.
+    for unsaid in ["struct Noted", "NoteKinds", "Judge<", "NO_PLACES"] {
         assert!(
             !code.contains(unsaid),
             "push_message notes a kind its scan notes by rank (`{unsaid}`):\n{code}"
@@ -636,7 +643,7 @@ fn a_gate_on_an_identity_known_under_a_feature_is_noted_by_its_rank_in_every_bui
     for said in [
         format!("&[(0x1, {runtime}Repeat::Last), (0x2, {runtime}Repeat::Refuse)],"),
         ".lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2])".to_string(),
-        "&const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) });".to_string(),
+        "as usize].by_rank::<2>(&[(0x2, 0)]),".to_string(),
         ".noting(&mut _noted_kinds)".to_string(),
         format!("_notes_exts = {runtime}ChainNotes::scanned(_count, _noted_kinds);"),
     ] {

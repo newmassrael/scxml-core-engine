@@ -20,6 +20,7 @@
 
 use super::rust_table::RUNTIME_TABLE;
 use super::*;
+use crate::forge::chain_tables::ChainTableEntry;
 use crate::forge::shared_chain_bodies::{
     chain_body_reads, table_numbers, ChainBodyReads, NumberedBodies,
 };
@@ -1377,10 +1378,11 @@ pub(super) struct ChainNotes<'a> {
     /// The local the slots of the kept entries are held in, `_slots_{chain}`,
     /// where the view keeps an entry of the chain ([`chain_slots_local`]).
     pub slots: String,
-    /// The chain's admission, by the path of the `static` the view's scan reads
-    /// it by, its own or the one its set shares (docs/adr/0225, D1), and the
-    /// count of the identities its document knows, where the view keeps an
-    /// entry of the chain or a later gate reads what the scan read.
+    /// The chain's admission, by the name of its entry in the tables of the
+    /// chains its rule names it in ([`crate::forge::chain_tables`],
+    /// docs/adr/0225, D7, fifth amendment), and the count of the identities
+    /// its document knows, where the view keeps an entry of the chain or a
+    /// later gate reads what the scan read.
     pub admit: Option<(String, usize)>,
     /// The entry's view, as the scan's function names it.
     pub entry: &'a str,
@@ -1577,27 +1579,30 @@ impl ChainNotes<'_> {
         (declared, local, judging)
     }
 
-    /// The tables of the site's rule the view keeps and notes the entries of
-    /// the chain by (docs/adr/0225, D2, amendment of 2026-12-17, and D7): where
-    /// the view keeps an entry of the chain, the slot of each rank, a constant
-    /// the chain's admission makes of each kept identity and its slot, in the
-    /// order the admission states them; and where the scan notes the kinds by
-    /// rank ([`Self::ranked`]), the kind of each rank, made alike; each empty
-    /// otherwise. An identity this build does not know is kept in no slot by
-    /// the admission itself (docs/adr/0199, D3), and noted as in every build.
-    fn rule_tables(&self) -> (String, String) {
+    /// The runs of places of the site's rule the view keeps and notes the
+    /// entries of the chain by (docs/adr/0225, D2, amendment of 2026-12-17,
+    /// and D7, fifth amendment), entries of the tables of the chains: where
+    /// the view keeps an entry of the chain, the slot of each rank, made by
+    /// the chain's admission, the entry of those tables named `Self::{admit}`,
+    /// of each kept identity and its slot, in the order the admission states
+    /// them; and where the scan notes the kinds by rank ([`Self::ranked`]),
+    /// the kind of each rank, made alike; each none otherwise. An identity
+    /// this build does not know is kept in no slot by the admission itself
+    /// (docs/adr/0199, D3), and noted as in every build.
+    pub(super) fn rule_places(&self) -> (Option<ChainTableEntry>, Option<ChainTableEntry>) {
         let Some((admit, known)) = &self.admit else {
-            return ("&[]".to_string(), "&[]".to_string());
+            return (None, None);
         };
         let table = |by: &str, placed: Vec<String>| {
-            if placed.is_empty() {
-                "&[]".to_string()
-            } else {
-                format!(
-                    "&const {{ {admit}.{by}::<{known}>(&[{}]) }}",
-                    placed.join(", ")
+            (!placed.is_empty()).then(|| {
+                ChainTableEntry::places(
+                    *known,
+                    format!(
+                        "Self::ADMITS[Self::{admit} as usize].{by}::<{known}>(&[{}])",
+                        placed.join(", ")
+                    ),
                 )
-            }
+            })
         };
         let slots = self
             .kept
@@ -1619,7 +1624,7 @@ impl ChainNotes<'_> {
     /// the slots of the kept entries ([`Self::around`]), where the view keeps
     /// an entry of the chain, and where the scan notes the kinds by rank, where
     /// it notes the first entry of each ([`NOTED_KINDS`]), each filled by the
-    /// tables of the site's rule ([`Self::rule_tables`]).
+    /// runs of places of the site's rule ([`Self::rule_places`]).
     fn keep(&self) -> String {
         let mut keep = String::new();
         if !self.kept.is_empty() {
@@ -1682,16 +1687,16 @@ impl ChainNotes<'_> {
 /// How a view's scan of a chain reads the chain's rule (docs/adr/0173 decision 4).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ScanBy<'a> {
-    /// As data: the rule of the chain's site ([`chain_site_rule_item`]), which
-    /// points at its scan table ([`ChainScanPlan`]) and holds what the chain
-    /// admits, the site its entries are shown to a hook at and the tables its
-    /// view keeps and notes them by, handed to the hook's walk
-    /// (`ChainHook::walk`), whose walker, the runtime's `walk_chain_with` where
-    /// the hook names none of its own, is one function for every chain of one
-    /// entry walk, hook and admission (docs/adr/0225, D7). The expression of a
-    /// `&'static ChainSiteRule`: of the codec's `static`, or of the parameter
-    /// the one body of the views a set reads alike is handed it by
-    /// ([`chain_site_rule_param`]).
+    /// As data: the rule of the chain's site ([`chain_site_rule_item`]), the
+    /// site its entries are shown to a hook at and the places of its scan
+    /// table ([`ChainScanPlan`]), of what the chain admits and of the runs its
+    /// view keeps and notes them by in the tables of its set's chains, handed
+    /// to the hook's walk (`ChainHook::walk`), whose walker, the runtime's
+    /// `walk_chain_with` where the hook names none of its own, is one function
+    /// for every chain of one entry walk, hook and admission (docs/adr/0225,
+    /// D7, fifth amendment). The expression of a `ChainSiteRule` value: the
+    /// codec's constant, or the parameter the one body of the views a set
+    /// reads alike is handed it by ([`chain_site_rule_param`]).
     Table(&'a str),
     /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its
     /// depth and the flag that ends it read off the entry the walk reads
@@ -1700,16 +1705,32 @@ pub(super) enum ScanBy<'a> {
     Rule(&'a str),
 }
 
-/// The expression of what a chain scanned by its table admits, which its site's
-/// rule holds ([`chain_site_rule_item`]): the admission whose `static` is at
-/// `path`, its bodies read by the type the rule's type names
-/// ([`chain_site_rule_ty`]), or the runtime's admission of every entry where
-/// the chain states none (docs/adr/0173 decision 5).
-pub(super) fn scan_admission(path: Option<&str>) -> String {
-    match path {
-        Some(path) => format!("{RUNTIME_CODEC}::AdmitsReading::new(&{path})"),
-        None => format!("{RUNTIME_CODEC}::AdmitsEvery"),
-    }
+/// The expression of what a chain scanned by its table admits, which its
+/// site's rule holds ([`chain_site_rule_item`]), in the tables at the path
+/// `tables`: the admission of the entry named `admission`, its bodies read by
+/// the type the rule's type names ([`chain_site_rule_ty`]), placing the runs
+/// of the view's slots and kinds by rank of the entries named `places`, each
+/// the runtime's `NO_PLACES` where it has none; or the runtime's admission of
+/// every entry where the chain states none (docs/adr/0173 decision 5).
+fn scan_admission(
+    tables: &str,
+    admission: Option<&str>,
+    places: (Option<&str>, Option<&str>),
+) -> String {
+    let Some(admission) = admission else {
+        return format!("{RUNTIME_CODEC}::AdmitsEvery::new()");
+    };
+    let place = |run: Option<&str>| {
+        run.map_or_else(
+            || format!("{RUNTIME_CODEC}::NO_PLACES"),
+            |run| format!("{tables}::{run}"),
+        )
+    };
+    let placing = match places {
+        (None, None) => String::new(),
+        (slots, kinds) => format!(".placing({}, {})", place(slots), place(kinds)),
+    };
+    format!("{RUNTIME_CODEC}::AdmitsReading::new({tables}::{admission}){placing}")
 }
 
 /// Why the scan of a view's chain reads its rule as a type and not as data
@@ -2016,21 +2037,11 @@ impl ChainScanPlan {
     }
 }
 
-/// The name of the `static` scan table of the chain field `field` of codec
-/// `codec` ([`ChainScanPlan`]): `{CODEC}_{FIELD}_SCAN`.
-pub(super) fn chain_scan_name(codec: &str, field: &str) -> String {
-    format!(
-        "{}_{}_SCAN",
-        filters::to_upper_snake_case(codec.to_string()),
-        filters::to_upper_snake_case(field.to_string())
-    )
-}
-
 /// The name of the public constant that is the site the entries of the chain
 /// field `field` of codec `codec` are shown to a hook at (docs/adr/0130):
-/// `{CODEC}_{FIELD}_SITE`, beside its scan table ([`chain_scan_name`]). The
-/// scan table, the typed rule and a view's table name it, and so does a hook
-/// that tells its chains apart (docs/adr/0199, D6).
+/// `{CODEC}_{FIELD}_SITE`. The rule of the site, the typed rule and a view's
+/// table name it, and so does a hook that tells its chains apart
+/// (docs/adr/0199, D6).
 pub(super) fn chain_site_name(codec: &str, field: &str) -> String {
     format!(
         "{}_{}_SITE",
@@ -2039,9 +2050,9 @@ pub(super) fn chain_site_name(codec: &str, field: &str) -> String {
     )
 }
 
-/// The name of the `static` rule of the site of the chain field `field` of
+/// The name of the constant rule of the site of the chain field `field` of
 /// codec `codec` (docs/adr/0225, D7): `{CODEC}_{FIELD}_SITE_RULE`, beside its
-/// site ([`chain_site_name`]) and its scan table ([`chain_scan_name`]).
+/// site ([`chain_site_name`]).
 pub(super) fn chain_site_rule_name(codec: &str, field: &str) -> String {
     format!("{}_RULE", chain_site_name(codec, field))
 }
@@ -2054,55 +2065,57 @@ pub(super) fn chain_site_rule_param(field: &str) -> String {
     format!("_rule_{}", filters::to_snake_case(field.to_string()))
 }
 
-/// The type of the rule of the site of a chain (docs/adr/0225, D7), a
-/// `'static` reference to it: what it admits is the chain's `ChainAdmit`, its
-/// bodies read as `bodies` reads them ([`ChainBodiesPlan::bodies`]), by none
-/// where it is `None`, where its document states which entries it admits
-/// (`states_admission`), and the runtime's admission of every entry otherwise
-/// ([`scan_admission`]).
+/// The type of the rule of the site of a chain (docs/adr/0225, D7, fifth
+/// amendment), a value: what it admits is the chain's `ChainAdmit` in the
+/// tables at the path `tables`, its bodies read as `bodies` reads them
+/// ([`ChainBodiesPlan::bodies`]), by none where it is `None`, where its
+/// document states which entries it admits (`states_admission`), and the
+/// runtime's admission of every entry otherwise ([`scan_admission`]).
 pub(super) fn chain_site_rule_ty(
     states_admission: bool,
     bodies: Option<&ChainBodiesPlan>,
+    tables: &str,
 ) -> String {
     let admit = if states_admission {
         format!(
-            "{RUNTIME_CODEC}::AdmitsReading<{}>",
+            "{RUNTIME_CODEC}::AdmitsReading<{tables}, {}>",
             bodies.map_or(NO_BODIES, |plan| plan.bodies.as_str())
         )
     } else {
-        format!("{RUNTIME_CODEC}::AdmitsEvery")
+        format!("{RUNTIME_CODEC}::AdmitsEvery<{tables}>")
     };
-    format!("&'static {RUNTIME_CODEC}::ChainSiteRule<{admit}>")
+    format!("{RUNTIME_CODEC}::ChainSiteRule<{admit}>")
 }
 
-/// The `static` rule of the site of the chain field `field` of codec `codec`
-/// (docs/adr/0225, D7), with what it says: the site its entries are shown to a
-/// hook at, its scan table at `scan`, what it admits, the admission whose
-/// `static` is at `admission` or every entry where the chain states none
-/// ([`scan_admission`]), the bodies of its known identities read by the type
-/// of the bodies of the chain's entry codec, every chain over that entry that
-/// states an admission alike, at the numbers its admission holds
-/// (`AdmitsReading`, [`ChainBodiesPlan`]), and the tables the view keeps and
-/// notes its entries by ([`ChainNotes::rule_tables`]). The view's read hands
-/// it, and nothing else of the site, to the walk of its hook
-/// (`ChainHook::walk`).
+/// The constant rule of the site of the chain field `field` of codec `codec`
+/// (docs/adr/0225, D7, fifth amendment), with what it says, each by its name
+/// in the tables of the codec's chains at the path `tables`
+/// ([`crate::forge::chain_tables`]): the site its entries are shown to a hook
+/// at, its scan, the entry named `at.0`, what it admits, the admission named
+/// `at.1` or every entry where the chain states none ([`scan_admission`]),
+/// the bodies of its known identities read by the type of the bodies of the
+/// chain's entry codec, every chain over that entry that states an admission
+/// alike, at the numbers its admission holds (`AdmitsReading`,
+/// [`ChainBodiesPlan`]), and the runs of places the view keeps and notes its
+/// entries by, those named `at.2` ([`ChainNotes::rule_places`]). A value of
+/// the site and of places, which the view's read hands, and nothing else of
+/// the site, to the walk of its hook (`ChainHook::walk`): no `static` holds
+/// it, so no image relocates it.
 pub(super) fn chain_site_rule_item(
     (codec, field): (&str, &str),
-    scan: &str,
-    (admission, bodies): (Option<&str>, Option<&ChainBodiesPlan>),
-    notes: &ChainNotes,
+    tables: &str,
+    at: (&str, Option<&str>, (Option<&str>, Option<&str>)),
+    bodies: Option<&ChainBodiesPlan>,
 ) -> String {
-    let (slots, kinds) = notes.rule_tables();
-    let admit = scan_admission(admission);
-    let ty = chain_site_rule_ty(admission.is_some(), bodies)
-        .trim_start_matches("&'static ")
-        .to_string();
+    let (scan, admission, places) = at;
+    let admit = scan_admission(tables, admission, places);
+    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables);
     format!(
         "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
-         /// its entries are shown to a hook at, its scan table, what it admits and\n\
-         /// the slot and the kind its view keeps and notes the entry of each rank\n\
-         /// by, which the view's read hands the walk of its hook.\n\
-         static {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, &{scan}, {admit}, {slots}, {kinds});\n",
+         /// its entries are shown to a hook at, and the places of its scan, of what\n\
+         /// it admits and of the slot and the kind its view keeps and notes the\n\
+         /// entry of each rank by, which the view's read hands the walk of its hook.\n\
+         const {name}: {ty} = {RUNTIME_CODEC}::ChainSiteRule::new(&{site}, {tables}::{scan}, {admit});\n",
         name = chain_site_rule_name(codec, field),
         site = chain_site_name(codec, field),
     )
@@ -2380,13 +2393,10 @@ pub(super) struct ChainBodiesPlan {
     /// The path of the trait a hook of the bodies is asked to be, which takes
     /// a lifetime ([`Self::hook_at`]); `None` where the bodies read none.
     hook: Option<String>,
-    /// The number of the codec the body of each rank is read by, the runtime's
-    /// `NO_PLACE` for a rank no codec of the chain's document reads; none
-    /// where the chain reads no body.
-    ranks: Vec<u8>,
-    /// Where [`Self::ranks`] start in the table of the type that reads the
-    /// bodies, which the chain's admission holds (`ChainAdmit::reading`);
-    /// `None` where the chain reads no body.
+    /// Where the numbers of the codecs the body of each rank is read by start
+    /// in the table of the type that reads the bodies, which the chain's
+    /// admission holds (`ChainAdmit::reading`); `None` where the chain reads
+    /// no body.
     at: Option<u16>,
     /// Where an entry's body starts within the bytes it occupies, which the
     /// chain's admission holds beside [`Self::at`].
@@ -2452,10 +2462,10 @@ pub(super) fn chain_bodies(
             Some((f, entry, chain_body_reads(m, f, &entry.codec_fields)))
         })
         .collect();
-    // The numbers of each chain's ranks and where they start in the table of
-    // the bodies of its set, which holds every such chain's run
+    // Where the numbers of each chain's ranks start in the table of the bodies
+    // of its set, which holds every such chain's run
     // (`NumberedBodies::place_of`), where the set prints them for the chain.
-    let shared: Vec<Option<(Vec<u8>, Option<u16>)>> = chains
+    let shared: Vec<Option<Option<u16>>> = chains
         .iter()
         .map(|(f, entry, reads)| {
             let numbered = set.chain_bodies(&entry.document_name).filter(|_| share)?;
@@ -2463,10 +2473,9 @@ pub(super) fn chain_bodies(
                 Some(reads) => {
                     let ranks = numbered
                         .numbers_of(reads, |alias| Some(codec_of(&f.id, alias).document))?;
-                    let at = numbered.place_of(&ranks)?;
-                    Some((ranks, Some(at)))
+                    Some(Some(numbered.place_of(&ranks)?))
                 }
-                None => Some((Vec::new(), None)),
+                None => Some(None),
             }
         })
         .collect();
@@ -2527,24 +2536,20 @@ pub(super) fn chain_bodies(
         .zip(own_ranks)
         .map(|(((f, _, reads), shared), own)| {
             let body_at = reads.as_ref().map_or(0, |reads| reads.body_at);
-            let plan =
-                |bodies: String, hook: Option<String>, (ranks, at): (Vec<u8>, Option<u16>)| {
-                    ChainBodiesPlan {
-                        field: f.id.clone(),
-                        bodies,
-                        hook,
-                        ranks,
-                        at,
-                        body_at,
-                        own: false,
-                        item: None,
-                    }
-                };
+            let plan = |bodies: String, hook: Option<String>, at: Option<u16>| ChainBodiesPlan {
+                field: f.id.clone(),
+                bodies,
+                hook,
+                at,
+                body_at,
+                own: false,
+                item: None,
+            };
             if let Some(read) = shared {
                 return plan(set_path.clone(), Some(set_hook.clone()), read);
             }
             let Some(ranks) = own else {
-                return plan(NO_BODIES.to_string(), None, (Vec::new(), None));
+                return plan(NO_BODIES.to_string(), None, None);
             };
             // The codec's chains hold at most as many runs as they are, each
             // of at most `KNOWN_IDENTITIES` numbers, well within a `u16`.
@@ -2557,7 +2562,7 @@ pub(super) fn chain_bodies(
                 ..plan(
                     own_name.clone(),
                     Some(bodies_hook_name(&own_name)),
-                    (ranks, Some(at)),
+                    Some(at),
                 )
             }
         })
@@ -2575,12 +2580,6 @@ impl ChainBodiesPlan {
     /// admission holds a place of its bodies' table.
     pub(super) fn reads(&self) -> bool {
         self.at.is_some()
-    }
-
-    /// The number of the codec the body of each rank is read by, none where
-    /// the chain reads no body.
-    pub(super) fn numbers(&self) -> &[u8] {
-        &self.ranks
     }
 
     /// Whether the chain reads its bodies by a type of its own codec's module,

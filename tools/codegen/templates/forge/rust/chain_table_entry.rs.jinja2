@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{%- import '_macros/forge_rust_table.jinja2' as layout_table %}
+{#- docs/adr/0225, D7, fifth amendment: the value of an entry of the tables of
+    the chains of a set (`chain_tables.rs.jinja2`), the expression the impl of
+    the tables prints: a chain's scan, from the context
+    `ChainScanPlan::context` writes (`s`), or what it admits, from that
+    context's `admit` (`admit`), what it adds to the identities it knows made
+    in the expression, so the value names nothing but the runtime by its path. #}
+{% if s is defined %}{{ layout_table.chain_scan_new(s) }}{% else %}{{ layout_table.chain_admit_new(admit) }}{% endif %}

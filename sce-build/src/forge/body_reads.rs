@@ -48,10 +48,10 @@ use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{CodecModel, ForgeDocument, ForgeKind};
-use crate::forge::shared_admissions::{SetAdmissions, SharedAdmission};
+use crate::forge::shared_admissions::SetAdmissions;
 use crate::forge::shared_chain_bodies::{NumberedBodies, SetChainBodies};
 use crate::forge::shared_head_writes::SetHeadWrites;
-use crate::forge::shared_scans::{SetScans, SharedScan};
+use crate::forge::shared_scans::SetScans;
 use crate::forge::shared_view_reads::SetViewReads;
 use crate::forge::size_model::{self, CodecShape, CodecSize, SetShapes, SizeModel};
 use crate::forge::stdlib;
@@ -134,17 +134,17 @@ pub struct BodyReadSites {
     /// What the size model reads of each codec of the set, by its name
     /// (docs/adr/0203).
     shapes: BTreeMap<String, CodecShape>,
-    /// The admissions the chains of the set state, by their entry codec, each
-    /// two chains or more state printed once (docs/adr/0225, D1).
-    admissions: SetAdmissions,
     /// The codecs the chains of the set read their bodies by, numbered once
     /// for each entry codec (docs/adr/0225, D7, amendment of 2026-12-20).
     chain_bodies: SetChainBodies,
-    /// The scan tables the chains of the set state, each two chains or more
-    /// state printed once (docs/adr/0225, D3).
-    scans: SetScans,
+    /// Whether the module of shared bodies prints the tables of the chains of
+    /// the set's codecs (docs/adr/0225, D7, fifth amendment): a set of two
+    /// codecs or more, none of which bears the name of that module.
+    chain_tables: bool,
     /// The codecs of the set whose views are read alike, each shape read by
-    /// one body (docs/adr/0225, D4).
+    /// one body (docs/adr/0225, D4), each of whose chains is scanned by a
+    /// table two chains of the set state and judged by an admission two
+    /// chains state or by none (D1 and D3).
     view_reads: SetViewReads,
     /// The sites of the set that write each codec, by its name: each arm and
     /// default arm of a variant, each embedded body and each list that holds
@@ -438,8 +438,7 @@ impl BodyReadSites {
             aliases,
             shapes,
             view_reads: SetViewReads::count(set, &scans, &admissions),
-            scans,
-            admissions,
+            chain_tables: set.len() >= 2 && !crate::forge::shared_bodies::names_the_module(set),
             chain_bodies,
             writes,
             head_writes: SetHeadWrites::count(set),
@@ -458,25 +457,6 @@ impl BodyReadSites {
     /// `None` where no other codec of the set's is.
     pub(crate) fn head_shape_group(&self, codec: &str) -> Option<&BTreeSet<String>> {
         self.head_writes.group(codec)
-    }
-
-    /// The admissions the module of the entry codec `entry` prints for the
-    /// chains of the set over it, each two chains or more state alike
-    /// (docs/adr/0225, D1): none in a set of one.
-    pub(crate) fn shared_admissions(&self, entry: &str) -> Vec<&SharedAdmission> {
-        self.admissions.shared_of(entry)
-    }
-
-    /// The name of the admission a chain over the entry codec `entry` that
-    /// states `admission` is judged by where its set shares it
-    /// (docs/adr/0225, D1), printed where [`SharedAdmission::path`] says;
-    /// `None` where the chain prints its own.
-    pub(crate) fn shared_admission(
-        &self,
-        entry: &str,
-        admission: &SharedAdmission,
-    ) -> Option<String> {
-        self.admissions.shared(entry, admission)
     }
 
     /// The codecs the chains of the set read their bodies by, numbered once
@@ -498,11 +478,14 @@ impl BodyReadSites {
         self.chain_bodies.set()
     }
 
-    /// Whether the set prints the scan table `scan` once, in its module of
-    /// shared bodies, for the chains that state it (docs/adr/0225, D3); where
-    /// not, the chain prints its own.
-    pub(crate) fn shares_scan(&self, scan: &SharedScan) -> bool {
-        self.scans.shares(scan)
+    /// Whether the tables the rules of the chains of `codec` name what each is
+    /// scanned and judged by in are the set's, which its module of shared
+    /// bodies prints for every codec of it, so every chain over one entry is
+    /// walked by one instance (docs/adr/0225, D7, fifth amendment): `codec`
+    /// is of a set of two codecs or more with room for that module. A
+    /// document generated alone is a set of one, whose codec prints its own.
+    pub(crate) fn holds_chain_tables(&self, codec: &str) -> bool {
+        self.chain_tables && self.holds(codec)
     }
 
     /// The codecs of the set whose views are read alike with `codec`, itself

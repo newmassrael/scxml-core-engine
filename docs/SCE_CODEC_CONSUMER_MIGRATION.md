@@ -8867,7 +8867,8 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   `SHOWS` is `false` has each body judged by its codec alone and is never called; `()` says `false`.
 - **The bodies are the set's: `super::shared_bodies::SetBodies`,** one type in the set's module of shared bodies,
   numbered once for the set, in place of each entry codec's `{Entry}Bodies`. Every chain over an entry one of whose
-  chains reads a body admits by `AdmitsReading<super::shared_bodies::SetBodies>`, `()` elsewhere. A document
+  chains reads a body admits by `AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>`,
+  `()` in place of the bodies elsewhere. A document
   generated alone prints one type of its own, `{Codec}Bodies`, in place of `{Codec}{Field}Bodies`.
 - **A codec's hook trait asks for `SetBodiesHook<'f>`,** the `BodyHook` of each view any chain of the set reads a
   body as, not only those over its own entry codec. A hook that answered the views of one entry adds an `impl`
@@ -8886,3 +8887,15 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   `u8` beside the place of its numbers; the admission keeps its size.
 - **`TableHook::read_body(reader, admit, (site, id), rank, entry)` answers nothing** and records a refusal on the
   reader; a generated hook trait's `read_table_body` takes the same and answers whether its codec read the body.
+- **The rule of a chain's site is a constant of places, not a `static`:**
+  `ChainSiteRule::new(&SITE, T::SCAN_.., admit)`, `admit` an `AdmitsEvery::<T>::new()` or `AdmitsReading::<T, B>::new(T::ADMIT_..).placing(slots, kinds)`, each a
+  `u16` place. `T: ChainTables` holds `SCANS`, `ADMITS` and `PLACES`, each value once, named `SCAN_`, `ADMIT_`
+  or `PLACES_` and the digest of its expression: the set's `super::shared_bodies::SetChains`, or `{Codec}Chains`
+  in the module of a codec generated alone. The statics `{CODEC}_{FIELD}_SCAN`, `_ADMIT` and `_RULES`, and the
+  shared `CHAIN_SCAN_*` and `CHAIN_ADMIT_*`, are gone; what a chain reserves is made in its admission's entry. A
+  place no run has is `NO_PLACES`; a type of tables written by hand makes its places with `places_of::<N>(runs)`.
+- **`ChainHook::walk` and `walk_chain_with` take the rule by value: `rule: ChainSiteRule<A>`.** A hand-written
+  walk drops the `&`; the rule is two words, the site's pointer and three places.
+- **A table's row names both by place:** `Form::Chain { scan: &<T as ChainTables>::SCANS[T::SCAN_.. as usize],
+  admit: Some(&<T as ChainTables>::ADMITS[T::ADMIT_.. as usize]), .. }`, and a view's kept places are made by that
+  admission, `<T as ChainTables>::ADMITS[..].kept_by_rank::<N>(..)`.

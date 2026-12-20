@@ -18691,9 +18691,6 @@ fn render_codec(
     // The bodies of the set's module of shared bodies this codec names
     // (docs/adr/0225, D6), each handed up with the text.
     let mut shared_items: Vec<crate::forge::shared_bodies::SharedItem> = Vec::new();
-    // docs/adr/0225, D1: the admission each chain of the codec states that
-    // its set shares, which the chain's printed read and the table of its view
-    // both judge by.
     // docs/adr/0225, D7, amendment of 2026-12-20 and fifth amendment: how
     // the bodies of each chain of the codec that states an admission are read,
     // by the bodies its set prints once in its module of shared bodies for
@@ -18713,23 +18710,47 @@ fn render_codec(
     {
         shared_items.extend(rust_view::set_bodies_item(options));
     }
-    let chain_admissions = if emit_views {
-        rust_chain_admissions(m, imports, (options, &chain_bodies))
+    // docs/adr/0225, D1, D3 and D7, fifth amendment: the tables of the chains
+    // the rules of the codec's chains name what each is scanned and judged by
+    // in, the set's, which the codec hands its entries up to where its set
+    // prints a module of shared bodies, so every chain over one entry is walked
+    // by one instance, or the codec's own; and the names of each chain's scan
+    // and admission in them, which the chain's printed read and every table
+    // of the codec name.
+    let set_tables = share && options.body_reads.holds_chain_tables(&m.name);
+    let tables_path = if set_tables {
+        crate::forge::shared_bodies::path_of(crate::forge::chain_tables::SET_TABLES)
+    } else {
+        crate::forge::chain_tables::own_tables_name(&m.name)
+    };
+    let mut chain_tables = crate::forge::chain_tables::ChainTableSet::default();
+    let chain_named = if emit_views {
+        rust_chain_tables(env, &l, (m, imports), &chain_bodies, &mut chain_tables)?
     } else {
         Vec::new()
     };
-    // docs/adr/0225, D3: the rule each chain of the codec is scanned by that
-    // its set shares, which the chain's printed read and every table of the
-    // codec name, and the items of the set's module of shared bodies that print
-    // them, each once.
-    let (chain_scans, scan_items) = if emit_views && share {
-        rust_chain_scans(env, &l, m, imports, options)?
-    } else {
-        (Vec::new(), Vec::new())
+    let chain_tables = std::cell::RefCell::new(chain_tables);
+    // The runs of places the rules of the view's chains name, which a view its
+    // table reads names none of (`view_table_route`).
+    let view_places = std::cell::RefCell::new(crate::forge::chain_tables::ChainTableSet::default());
+    let table_place = |table: &str, name: Option<&String>| {
+        name.map(|name| {
+            format!("<{tables_path} as {RUNTIME_CODEC}::ChainTables>::{table}[{tables_path}::{name} as usize]")
+        })
     };
     let chain_shares = rust_table::SetShares {
-        scan: &|chain: &str| ChainShares::path_of(&chain_scans, chain),
-        admission: &|chain: &str| ChainShares::path_of(&chain_admissions, chain),
+        scan: &|chain: &str| {
+            table_place(
+                "SCANS",
+                ChainNamed::of(&chain_named, chain).map(|named| &named.scan),
+            )
+        },
+        admission: &|chain: &str| {
+            table_place(
+                "ADMITS",
+                ChainNamed::of(&chain_named, chain).and_then(|named| named.admit.as_ref()),
+            )
+        },
         admission_reading: &|chain: &str| {
             chain_bodies
                 .iter()
@@ -19588,19 +19609,13 @@ fn render_codec(
                                 &entry_import.codec_fields,
                                 entry_thread.inputs.len(),
                             );
-                            let scan_table = rust_view::chain_scan_name(&m.name, &f.id);
                             // docs/adr/0199, D6: the site the chain's entries are
                             // shown to a hook at, a public constant of the module
-                            // that the scan table, the typed rule and a view's
-                            // table name.
+                            // that the rule of the site and a view's table name.
                             obj.insert(
                                 "view_chain_site".into(),
                                 rust_view::chain_site_item(&m.name, &f.id).into(),
                             );
-                            // docs/adr/0225, D1, and docs/adr/0229, D9: the
-                            // chain's scan and keep name the admission its set
-                            // shares where it shares one (`rust_chain_admissions`).
-                            let shared_admit = (chain_shares.admission)(&f.id);
                             // docs/adr/0199, D4; docs/adr/0225, D7, amendment of
                             // 2026-12-20: the bodies of the chain's known
                             // identities a codec reads, by the codec the document
@@ -19628,45 +19643,19 @@ fn render_codec(
                                     m.source_location.clone(),
                                 )));
                             }
-                            // docs/adr/0225, D3: a scan table two chains or more of
-                            // the set state alike is printed once, in the set's
-                            // module of shared bodies, and the chain's scan names
-                            // it there beside its own site and admission.
-                            let shared_scan = (chain_shares.scan)(&f.id);
-                            match &scan_plan {
-                                Ok(plan) => {
-                                    let mut context = plan.context(
-                                        &scan_table,
-                                        (m.name.as_str(), f.id.as_str()),
-                                    );
-                                    let admit = context
-                                        .get_mut("admit")
-                                        .and_then(serde_json::Value::as_object_mut);
-                                    if let Some(admit) = admit {
-                                        if let Some(path) = &shared_admit {
-                                            admit.insert("name".into(), path.clone().into());
-                                            admit.insert("shared".into(), true.into());
-                                        }
-                                        // Where the numbers of the codecs the
-                                        // chain reads the bodies of its ranks by
-                                        // start in the table of its bodies, which
-                                        // its admission holds.
-                                        admit.insert(
-                                            "bodies_at".into(),
-                                            bodies
-                                                .and_then(
-                                                    rust_view::ChainBodiesPlan::admission_reading,
-                                                )
-                                                .into(),
-                                        );
-                                    }
-                                    if let (Some(path), Some(context)) =
-                                        (&shared_scan, context.as_object_mut())
-                                    {
-                                        context.insert("shared".into(), path.clone().into());
-                                    }
-                                    obj.insert("view_chain_scan".into(), context);
-                                }
+                            // docs/adr/0225, D1, D3 and D7, fifth amendment: a
+                            // chain scanned by its table names its scan and what
+                            // it admits in the tables of the codec's chains, each
+                            // value once there, whatever chain states it alike.
+                            let named = match &scan_plan {
+                                Ok(plan) => Some(rust_chain_named(
+                                    env,
+                                    &l,
+                                    (m, f),
+                                    plan,
+                                    bodies,
+                                    &mut chain_tables.borrow_mut(),
+                                )?),
                                 Err(why) => {
                                     obj.insert(
                                         "view_chain_rule_item".into(),
@@ -19683,8 +19672,9 @@ fn render_codec(
                                         )
                                         .into(),
                                     );
+                                    None
                                 }
-                            }
+                            };
                             obj.insert(
                                 "view_rs_type".into(),
                                 rust_view::list_type(
@@ -19718,24 +19708,19 @@ fn render_codec(
                                     .unwrap_or_default(),
                                 Err(_) => Vec::new(),
                             };
-                            // What the chain admits, by the path of its
-                            // `static` and how many identities it knows.
-                            let admission = scan_plan
+                            // What the chain admits, by the name of its entry in
+                            // the tables and how many identities it knows.
+                            let admission = named
                                 .as_ref()
-                                .ok()
-                                .and_then(rust_view::ChainScanPlan::admission)
-                                .map(|spans| {
-                                    (
-                                        shared_admit.clone().unwrap_or_else(|| {
-                                            format!("{}_ADMIT", scan_table.trim_end_matches("_SCAN"))
-                                        }),
-                                        spans.known.len(),
-                                    )
-                                });
-                            // The path of the admission the site's rule holds
-                            // (docs/adr/0225, D3, amendment of 2026-12-17, and D7).
-                            let admitted = admission.as_ref().map(|(path, _)| path.clone());
-                            let names_its_own = admission.is_some() && shared_admit.is_none();
+                                .and_then(|named| named.admit.clone())
+                                .zip(
+                                    scan_plan
+                                        .as_ref()
+                                        .ok()
+                                        .and_then(rust_view::ChainScanPlan::admission),
+                                )
+                                .map(|(name, spans)| (name, spans.known.len()));
+                            let admitted = admission.as_ref().map(|(name, _)| name.clone());
                             let admit = admission
                                 .filter(|_| !kept.is_empty() || !ranked.is_empty());
                             let entry_view = format!(
@@ -19755,21 +19740,28 @@ fn render_codec(
                                 admit,
                                 entry: &entry_view,
                             };
-                            // docs/adr/0225, D7: the rule of the chain's site, a
-                            // `static` of the module the read hands the walk of
-                            // its hook, of a chain scanned by its table.
-                            let site_rule = format!(
-                                "&{}",
-                                rust_view::chain_site_rule_name(&m.name, &f.id)
-                            );
-                            if scan_plan.is_ok() {
+                            // docs/adr/0225, D7, fifth amendment: the rule of the
+                            // chain's site, a constant of the module the read
+                            // hands the walk of its hook, of a chain scanned by
+                            // its table, which names the runs of places its view
+                            // keeps and notes the entries by in the tables.
+                            let site_rule = rust_view::chain_site_rule_name(&m.name, &f.id);
+                            if let Some(named) = &named {
+                                let (slots, kinds) = notes.rule_places();
+                                let mut places = view_places.borrow_mut();
+                                let slots = slots.map(|run| places.add(run));
+                                let kinds = kinds.map(|run| places.add(run));
                                 obj.insert(
                                     "view_chain_site_rule".into(),
                                     rust_view::chain_site_rule_item(
                                         (m.name.as_str(), f.id.as_str()),
-                                        shared_scan.as_deref().unwrap_or(&scan_table),
-                                        (admitted.as_deref(), bodies),
-                                        &notes,
+                                        &tables_path,
+                                        (
+                                            &named.scan,
+                                            admitted.as_deref(),
+                                            (slots.as_deref(), kinds.as_deref()),
+                                        ),
+                                        bodies,
                                     )
                                     .into(),
                                 );
@@ -19791,15 +19783,14 @@ fn render_codec(
                             // body of the views the set reads alike with this
                             // one, handed the rule of the site as the body's
                             // parameter.
-                            // Only a chain the set's shared table scans and no
-                            // admission of its own module judges has one, which
-                            // every view of the shape names alike.
+                            // Only a chain scanned by its table has one, which
+                            // every view of the shape names alike, its rule's
+                            // places in the set's tables.
                             // A chain whose bodies a type of its own module reads
                             // holds its site's rule at that type, which no body of
                             // the set names alike.
                             if view_shared
-                                && shared_scan.is_some()
-                                && !names_its_own
+                                && named.is_some()
                                 && !bodies.is_some_and(rust_view::ChainBodiesPlan::reads_by_its_own)
                             {
                                 let param = rust_view::chain_site_rule_param(&f.id);
@@ -20682,8 +20673,6 @@ fn render_codec(
     } else {
         None
     };
-    shared_items.extend(scan_items);
-
     let encode_exprs = if field_encode_blocks {
         generate_encode_exprs(&m.fields, m.default_endian, &l)
     } else {
@@ -20957,15 +20946,6 @@ fn render_codec(
         let (limits, checks) = rust_build_limits(m);
         ctx.insert("build_limits".into(), limits.into());
         ctx.insert("build_limit_checks".into(), checks.into());
-        // docs/adr/0225, D1: the admissions two chains or more of the set state
-        // alike over this codec as their entry, printed once here.
-        let shared_admissions: Vec<serde_json::Value> = options
-            .body_reads
-            .shared_admissions(&m.name)
-            .into_iter()
-            .map(crate::forge::shared_admissions::SharedAdmission::context)
-            .collect();
-        ctx.insert("shared_admissions".into(), shared_admissions.into());
     }
     if let Some(expr) = at_build {
         ctx.insert("max_bytes".into(), expr.into());
@@ -23024,6 +23004,36 @@ fn render_codec(
         };
         let view_table_route = view_layout.is_some() && body_read.table;
         ctx.insert("view_table_route".into(), view_table_route.into());
+        // docs/adr/0225, D7, fifth amendment: the tables of the codec's chains,
+        // the runs of places the rules of its view's chains name among them,
+        // which a view its table reads prints no rule of: handed up to the
+        // set's, one entry at a time, or printed as the codec's own.
+        let mut tables = chain_tables.take();
+        if !view_table_route {
+            for run in view_places.take().entries() {
+                tables.add(run.clone());
+            }
+        }
+        if set_tables {
+            shared_items.extend(
+                tables
+                    .entries()
+                    .map(crate::forge::shared_bodies::SharedItem::chain_table),
+            );
+        } else if !tables.is_empty() {
+            let mut tables_ctx = serde_json::Map::new();
+            tables_ctx.insert(
+                "t".into(),
+                tables.context(
+                    &tables_path,
+                    &format!("the chains of the codec `{}`", m.name),
+                ),
+            );
+            ctx.insert(
+                "chain_tables_item".into(),
+                l.render(env, "chain_tables", tables_ctx)?.into(),
+            );
+        }
         // docs/adr/0195: a printed view no read of which reaches a chain shows
         // its hook nothing, so its body is read by `read`, one function, and
         // `read_with` is that read under the hooked name, whatever the hook.
@@ -23088,8 +23098,9 @@ fn render_codec(
                                     BitSize::TlvChain { admission: Some(_), .. }
                                 ),
                                 chain_bodies.iter().find(|plan| plan.field == f.id),
+                                &tables_path,
                             ),
-                            "value": format!("&{}", rust_view::chain_site_rule_name(&m.name, &f.id)),
+                            "value": rust_view::chain_site_rule_name(&m.name, &f.id),
                         })
                     })
                     .collect();
@@ -23500,75 +23511,108 @@ fn render_codec(
     })
 }
 
-/// A `static` a chain of a codec names that its set shares: the admission it
-/// states (docs/adr/0225, D1; docs/adr/0229, D9) or the rule it is scanned by
-/// (docs/adr/0225, D3).
-struct ChainShares {
+/// The names a chain of a codec's rule names in the tables of the codec's
+/// chains (docs/adr/0225, D7, fifth amendment): its scan's and, where it
+/// states one, its admission's ([`crate::forge::chain_tables`]).
+struct ChainNamed {
     /// The chain's name.
     chain: String,
-    /// The path the codec's module names the `static` by
-    /// ([`crate::forge::shared_admissions::SharedAdmission::path`],
-    /// [`crate::forge::shared_bodies::path_of`]).
-    path: String,
+    /// The name of the chain's scan in the tables.
+    scan: String,
+    /// The name of what the chain admits in the tables, where it states it.
+    admit: Option<String>,
 }
 
-impl ChainShares {
-    /// The path of what the chain `chain` names of `shared`, or `None` where
-    /// it names none of it.
-    fn path_of(shared: &[Self], chain: &str) -> Option<String> {
-        shared
-            .iter()
-            .find(|one| one.chain == chain)
-            .map(|one| one.path.clone())
+impl ChainNamed {
+    /// What the chain `chain` names of `named`, or `None` where it names
+    /// nothing, its scan reading its rule as a type.
+    fn of<'n>(named: &'n [Self], chain: &str) -> Option<&'n Self> {
+        named.iter().find(|one| one.chain == chain)
     }
 }
 
-/// The rule each chain of the codec `m`, whose imports are `imports`, is
-/// scanned by that its set shares, and the items of the set's module of shared
-/// bodies that print them, each once (docs/adr/0225, D3, amendment of
-/// 2026-12-17). A rule is shared where the set counts it two chains' or more
-/// ([`crate::forge::body_reads::BodyReadSites::shares_scan`]), whatever codec
-/// their entries are of and whatever each chain admits. The chain's printed read
-/// and every table of the codec name what this answers, so none of them states
-/// the rule again.
-fn rust_chain_scans(
+/// The names each chain of the codec `m`, whose imports are `imports`, names
+/// in the tables of the codec's chains, `tables`, which this fills with its
+/// scan and what it admits ([`rust_chain_named`]), each chain whose view's
+/// scan reads its rule as data (docs/adr/0225, D7, fifth amendment). The
+/// chain's printed read and every table of the codec name what this answers,
+/// so none of them states the scan or the admission again.
+fn rust_chain_tables(
     env: &minijinja::Environment,
     l: &LangCtx,
-    m: &CodecModel,
-    imports: &[ImportContext],
-    options: &crate::ForgeCompileOptions,
-) -> Result<
-    (
-        Vec<ChainShares>,
-        Vec<crate::forge::shared_bodies::SharedItem>,
-    ),
-    ForgeError,
-> {
-    let mut chains = Vec::new();
-    let mut items: Vec<crate::forge::shared_bodies::SharedItem> = Vec::new();
+    (m, imports): (&CodecModel, &[ImportContext]),
+    bodies: &[rust_view::ChainBodiesPlan],
+    tables: &mut crate::forge::chain_tables::ChainTableSet,
+) -> Result<Vec<ChainNamed>, ForgeError> {
+    let mut named = Vec::new();
     for f in &m.fields {
-        let Some(scan) = chain_plan_of(m, imports, f).map(|(_, plan)| plan.shared()) else {
+        let Some((_, plan)) = chain_plan_of(m, imports, f) else {
             continue;
         };
-        if !options.body_reads.shares_scan(&scan) {
-            continue;
-        }
-        let name = scan.name();
-        if !items.iter().any(|named| named.name() == name) {
-            let mut ctx = serde_json::Map::new();
-            ctx.insert("s".into(), scan.context());
-            let text = l.render(env, "shared_scan", ctx)?;
-            items.push(crate::forge::shared_bodies::SharedItem::data(
-                name.clone(),
-                text,
-            ));
-        }
-        chains.push(ChainShares {
-            chain: f.id.clone(),
-            path: crate::forge::shared_bodies::path_of(&name),
-        });
+        let read = bodies.iter().find(|read| read.field == f.id);
+        named.push(rust_chain_named(env, l, (m, f), &plan, read, tables)?);
     }
-    Ok((chains, items))
+    Ok(named)
+}
+
+/// The names the chain `f` of the codec `m`, which a view scans by `plan`,
+/// names in the tables of the codec's chains, `tables`, which this fills
+/// with them (docs/adr/0225, D7, fifth amendment): its scan, and what it
+/// admits, where it states it, holding where the numbers of the codecs it
+/// reads the body of each rank by start in the table of its bodies, those of
+/// `bodies` ([`rust_view::ChainBodiesPlan::admission_reading`]), and what it
+/// adds to the identities it knows made in it. Each is the expression the
+/// tables print, rendered from the context of the plan
+/// (`chain_table_entry.rs.jinja2`), so a scan or an admission two chains
+/// state alike is one entry.
+fn rust_chain_named(
+    env: &minijinja::Environment,
+    l: &LangCtx,
+    (m, f): (&CodecModel, &CodecField),
+    plan: &rust_view::ChainScanPlan,
+    bodies: Option<&rust_view::ChainBodiesPlan>,
+    tables: &mut crate::forge::chain_tables::ChainTableSet,
+) -> Result<ChainNamed, ForgeError> {
+    use crate::forge::chain_tables::ChainTableEntry;
+    let mut context = plan.context(
+        &rust_view::chain_site_rule_name(&m.name, &f.id),
+        (m.name.as_str(), f.id.as_str()),
+    );
+    let render = |key: &str, value: serde_json::Value| -> Result<String, ForgeError> {
+        let mut ctx = serde_json::Map::new();
+        ctx.insert(key.into(), value);
+        Ok(l.render(env, "chain_table_entry", ctx)?.trim().to_string())
+    };
+    let admit = match context
+        .get_mut("admit")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        Some(admit) => {
+            admit.insert(
+                "bodies_at".into(),
+                bodies
+                    .and_then(rust_view::ChainBodiesPlan::admission_reading)
+                    .into(),
+            );
+            // What the chain adds to the identities it knows is made in the
+            // expression, which names no constant of a module.
+            if let Some(rules) = admit
+                .get_mut("rules")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                rules.remove("at");
+            }
+            let expr = render("admit", serde_json::Value::Object(admit.clone()))?;
+            Some(tables.add(ChainTableEntry::admit(expr)))
+        }
+        None => None,
+    };
+    let scan = tables.add(ChainTableEntry::scan(render("s", context)?));
+    Ok(ChainNamed {
+        chain: f.id.clone(),
+        scan,
+        admit,
+    })
 }
 
 /// The import of the entry codec of the chain `field` of `m`, whose imports are
@@ -23598,58 +23642,6 @@ fn chain_plan_of<'i>(
     rust_view::chain_scan_plan(field, &entry_import.codec_fields, inputs)
         .ok()
         .map(|plan| (entry_import, plan))
-}
-
-/// The admission each chain of the codec `m` states that its set shares
-/// (docs/adr/0225, D1). An admission is shared where the set counts it two
-/// chains' or more ([`crate::forge::body_reads::BodyReadSites::shared_admission`]),
-/// and is printed in its entry codec's module: it is what judges the entries,
-/// and the numbers of the codecs of the bodies of the entry codec its chain
-/// reads each rank's body by, with where they start in the table of those
-/// bodies (D7, amendments of 2026-12-20), `bodies`. The
-/// chain's printed read and the table of its view both name what this answers,
-/// so neither prints an admission or rules of its own beside it. `imports` are
-/// the imports the codec's types hold, its entry codecs among them.
-fn rust_chain_admissions(
-    m: &CodecModel,
-    imports: &[ImportContext],
-    (options, bodies): (&crate::ForgeCompileOptions, &[rust_view::ChainBodiesPlan]),
-) -> Vec<ChainShares> {
-    let mut admissions = Vec::new();
-    for f in &m.fields {
-        let Some((entry_import, plan)) = chain_plan_of(m, imports, f) else {
-            continue;
-        };
-        // A chain that reads its bodies by a type of its own module shares no
-        // admission: the numbers it holds are its own type's.
-        let read = bodies.iter().find(|read| read.field == f.id);
-        if read.is_some_and(rust_view::ChainBodiesPlan::reads_by_its_own) {
-            continue;
-        }
-        let Some(admission) = plan
-            .admission()
-            .map(|spans| {
-                let stated = crate::forge::shared_admissions::SharedAdmission::of(spans);
-                match read.and_then(|read| read.bodies_at().map(|at| (read.numbers(), at))) {
-                    Some((numbers, at)) => stated.reading(numbers, at),
-                    None => stated,
-                }
-            })
-            .filter(|admission| {
-                options
-                    .body_reads
-                    .shared_admission(&entry_import.document_name, admission)
-                    .is_some()
-            })
-        else {
-            continue;
-        };
-        admissions.push(ChainShares {
-            chain: f.id.clone(),
-            path: admission.path(&entry_import.module),
-        });
-    }
-    admissions
 }
 
 /// The one read of the views of a set read alike with the view `ctx` renders
@@ -38360,18 +38352,25 @@ pub(crate) fn render_rust_shared_bodies(
         "uses".into(),
         serde_json::Value::Array(uses.iter().map(|u| u.stmt().into()).collect()),
     );
-    ctx.insert(
-        "items".into(),
-        serde_json::Value::Array(
-            items
-                .items()
-                .iter()
-                .map(|item| item.text().into())
-                .collect(),
-        ),
-    );
-    let text =
-        LangCtx::new(crate::generator::Language::Rust, &[]).render(&env, "shared_bodies", ctx)?;
+    let l = LangCtx::new(crate::generator::Language::Rust, &[]);
+    // docs/adr/0225, D7, fifth amendment: the tables of the set's chains, each
+    // entry a codec handed up once, which the rules of every codec of the set
+    // name, printed before the items.
+    let mut texts: Vec<serde_json::Value> = Vec::new();
+    if !items.tables().is_empty() {
+        let mut tables_ctx = serde_json::Map::new();
+        tables_ctx.insert(
+            "t".into(),
+            items.tables().context(
+                crate::forge::chain_tables::SET_TABLES,
+                "the chains of the set",
+            ),
+        );
+        texts.push(l.render(&env, "chain_tables", tables_ctx)?.into());
+    }
+    texts.extend(items.items().iter().map(|item| item.text().into()));
+    ctx.insert("items".into(), serde_json::Value::Array(texts));
+    let text = l.render(&env, "shared_bodies", ctx)?;
     Ok(rust_view::keep_named_uses(text, &uses))
 }
 
