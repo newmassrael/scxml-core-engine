@@ -563,21 +563,31 @@ reads.
   ChainAdmit` is no admission type any more. Every chain of a set over one entry codec that states an admission,
   those that read no body among them, names the entry's bodies (`{Entry}Bodies`) where the set prints them, so the
   walker is one instance for each entry walk and hook: a chain is told from another by data alone.
-- **The numbers are the admission's.** `ChainAdmit::reading(&[..])` gives an admission the number of the codec the
-  body of each rank is read by, `NO_PLACE` for a rank no codec reads, and `AdmitsReading::new(&ADMIT)` takes the
-  admission alone. An admission that holds no numbers reads no body. The walker's body step is then one test, that
-  the bodies read (`ChainBodies::READS`, false for `()`, a constant of the instance) and that the admission holds
-  numbers (`ChainAdmit::reads_bodies`, a slice's length): an entry of a chain that reads none takes that test and
-  no call. Where it holds numbers the step is `read_entry_body`, out of line, one instance for each bodies type and
-  hook: the read of a body stays out of the walker, as the judgement does.
+- **The numbers are a table of the entry's bodies, and the admission holds their place.** The number of the codec
+  the body of each rank is read by, `NO_PLACE` for a rank no codec reads, is a table of the type that reads the
+  bodies (`ChainBodyNumbers::NUMBERS`): the run of each admission over the entry laid in it end to end, by rank,
+  each distinct run once. `ChainAdmit::reading(at)` gives an admission the place its run starts, a `u16` held in
+  the padding beside its four bytes, `NO_BODIES` where the chain reads no body, so the constant keeps its size and
+  points at nothing. A first form of this amendment held the numbers as a slice of the admission: two words on the
+  host, a pointer and a length on the target, and every admission that read a body a relocation in `.data.rel.ro`,
+  the cost docs/adr/0229 (amendment of 2026-12-15) removed, which the consumer measured growing again (824 bytes).
+  `AdmitsReading::new(&ADMIT)` takes the admission alone and refuses, as the rule's `static` compiles, an
+  admission whose run passes the end of its bodies' table. The walker's body step is one test, that the bodies read
+  (`ChainBodies::READS`, false for `()`, a constant of the instance) and that the admission holds a place
+  (`ChainAdmit::reads_bodies`, one comparison of a number): an entry of a chain that reads none takes that test
+  and no call. Where it holds one the step is `read_entry_body`, out of line, one instance for each bodies type and
+  hook, which reads the number at the place plus the entry's rank: the read of a body stays out of the walker, as
+  the judgement does.
 - **The judgement stays out of line and generic over nothing.** `ChainAdmit::admit` is `#[inline(never)]`: held in
   place it would be a copy in every instance of the walker, 786 bytes each in the consumer's image, where out of line
   it is one copy for the program.
 - **What chains state alike is printed once.** The numbers are part of an admission's value and of the digest it is
-  named by, so the chains of a set that state one admission and read their bodies by the same codecs share it,
-  numbers and all, in the entry codec's module (D1), and no chain prints its numbers apart. The rule of a chain's
-  site is the chain's own, since it holds the site a hook tells its chains apart by, and it no longer holds the
-  numbers' slice.
+  named by, so the chains of a set that state one admission and read their bodies by the same codecs share it in
+  the entry codec's module (D1), and the run of numbers they read by is in the entry's table once, however many
+  admissions read by it. The place is no part of the digest: within one entry's table it is the numbers' alone, and
+  an admission is shared only among the chains over one entry, printed in that entry's module, so one name never
+  stands for two places. No chain prints numbers of its own. The rule of a chain's site is the chain's own, since
+  it holds the site a hook tells its chains apart by, and holds no numbers.
 - **A codec's module is named only where it is compiled.** The entry's bodies name the module of each codec a body
   over the entry is read by, which the entry codec's document does not import. Each arm, and the trait that asks a
   hook for the codec's view, is under the `cfg` of the builds the codec is read in: those of the features its
@@ -643,6 +653,12 @@ No verdict moves, and no byte a codec reads or writes.
 - **Hold the read of a body, or the judgement, in place in the walker (D7, fourth amendment of 2026-12-20).**
   Rejected: each would be a copy in every instance of the walker; out of line it is one copy, and an entry whose
   body no codec reads takes one test and no call.
+- **Hold each admission's numbers as a slice of the admission (D7, fourth amendment of 2026-12-20).** Rejected: a
+  slice is a pointer and a length, so every admission that reads a body is a relocation and the constant grows past
+  the seven words docs/adr/0229 holds it to. A place in the entry's table is a number in the admission's padding.
+- **Put the place of an admission's numbers in its digest (D7, fourth amendment of 2026-12-20).** Rejected: an
+  admission is shared only over one entry, whose table places each run once, so the place adds nothing to tell two
+  admissions apart, and it would rename an admission whenever another chain's run joins the table before its own.
 - **Make the shared body generic over the codecs it reads (D6).** Rejected: the module then names no codec, but
   each call names the codecs again, the instructions are one copy per codec after monomorphisation, and the cost the
   sharing removes comes back.
@@ -740,20 +756,28 @@ No verdict moves, and no byte a codec reads or writes.
   each with its own numbers, and print no bodies of their own; compiled, the walk each chain's read hands its hook is
   one instance for both (`the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type`).
 - `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, fourth amendment of 2026-12-20):
-  a chain over the entry that reads no body admits by the entry's bodies, its admission holding no numbers, and is
+  a chain over the entry that reads no body admits by the entry's bodies, its admission holding no place, and is
   walked by the one instance the chains that read do
   (`the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type`); chains that read alike share one
-  admission holding their numbers, printed once, and one that reads by another codec prints its own, and no module
-  prints numbers apart from an admission (`an_admission_and_the_numbers_it_holds_are_printed_once`); the arm of a
+  admission, printed once, and one that reads by another codec prints its own, each holding the place of its run in
+  the entry's one table, which holds each run once and is the only module that prints numbers
+  (`an_admission_and_the_numbers_it_holds_are_printed_once`); the arm of a
   codec read for an identity known under a feature, and every line that names its module, is under the feature, and
   the set compiles with the feature off and the module left out and with it on
   (`a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it`).
 - `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, fourth amendment of 2026-12-20): an admission that
-  holds no numbers reads no body, whatever bodies type its chain names
-  (`the_chains_over_one_entry_read_their_bodies_by_one_type_at_their_own_numbers`).
+  holds no place reads no body, whatever bodies type its chain names, and each admission reads at its own place of
+  one table (`the_chains_over_one_entry_read_their_bodies_by_one_type_at_their_own_numbers`); an admission that
+  reads a body differs from one that reads none by a number, the size of an admission without it
+  (`an_admission_that_reads_a_body_holds_a_number_and_no_pointer`), and the constant stays within seven words
+  (`an_admission_of_identities_below_128_points_at_nothing`); an admission whose run passes its bodies' table is
+  refused where its rule is made (`an_admission_whose_numbers_run_past_its_bodies_table_is_refused`).
 - `sce-build/src/forge/shared_admissions.rs` and `shared_chain_bodies.rs`, `tests` (D7, fourth amendment of
-  2026-12-20): an admission holds the numbers of the codecs its bodies are read by, and a build gate prints as the
-  `cfg` of the builds it holds.
+  2026-12-20): an admission is told by the numbers of the codecs its bodies are read by and holds their place, which
+  is no part of its name; an admission is shared over one entry at that entry's place
+  (`an_admission_is_shared_over_one_entry_at_that_entry_s_place`); the numbers of the chains over one entry are
+  one table, each run once (`the_numbers_of_the_chains_over_one_entry_are_one_table_each_run_once`); and a build
+  gate prints as the `cfg` of the builds it holds.
 - `sce-build/src/forge/generator/rust_view.rs`, `tests` (D7): a chain that carries a value is scanned by its
   table, with and without an admission.
 - `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed
@@ -790,10 +814,11 @@ No verdict moves, and no byte a codec reads or writes.
   a codec, so the goldens move by the signature alone.
 - Every generated Rust codec with a chain that states an admission moves (D7, fourth amendment of 2026-12-20): its
   site's rule admits by `AdmitsReading<B>`, `AdmitsReading::new(&ADMIT)`, `B` the entry's bodies where its set
-  reads a body over the entry and `()` where not; an admission of a chain that reads a body ends
-  `.reading(&[..])`, and no `{CODEC}_{FIELD}_BODIES` is printed. `read_table_body` and the adapter's
-  `read_body` take the number of the codec, `body: u8`, in place of the rank, and the hook trait of a codec whose
-  chain states an admission over an entry its set reads a body of asks for `{Entry}BodiesHook`.
+  reads a body over the entry and `()` where not; an admission of a chain that reads a body ends `.reading(at)`,
+  the type that reads the bodies prints the table of their numbers (`impl ChainBodyNumbers`), and no
+  `{CODEC}_{FIELD}_BODIES` is printed. `read_table_body` and the adapter's `read_body` take the place of the
+  rank's number in that table, `place: usize`, in place of the rank, and the hook trait of a codec whose chain
+  states an admission over an entry its set reads a body of asks for `{Entry}BodiesHook`.
 - A generated Rust tree whose set shares a body (D6) gains one file, `shared_bodies.rs`, beside its codec
   modules, and its consumer declares `mod shared_bodies` under no codec's feature; the first codec of each group
   no longer prints the body, and each call names `super::shared_bodies`. A consumer that generates its set one
