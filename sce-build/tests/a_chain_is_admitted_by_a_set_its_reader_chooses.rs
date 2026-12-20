@@ -1064,7 +1064,8 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
         "as usize].kept_by_rank::<2>(&[(0x11, 0)])".to_string(),
         format!(
             "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             codec: \"codec_zenoh_ext_zint\" }}"
+             number: {RUNTIME}codec_number(<{SET_BODIES} as {RUNTIME}ChainBodies>::CODECS, \
+             \"codec_zenoh_ext_zint\") }}"
         ),
         "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
     ] {
@@ -1661,8 +1662,10 @@ fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
 }
 
 /// docs/adr/0199, amendment of 2026-12-10: a set's body is a `SetBody` of the
-/// set's `static`, at the chain's site and the identity whole, naming the
-/// codec by its document; the chain's bodies read it by that codec's walk
+/// set's `static`, at the chain's site and the identity whole, numbering the
+/// codec by its document among the chain's bodies' codecs where the `static`
+/// is evaluated (docs/adr/0225, D7, sixth amendment), so a read
+/// compares no name; the chain's bodies read it by that codec's walk
 /// where the reader carries the set, and nothing reads it where the document
 /// names no codec for it and the reader carries another set (docs/adr/0225,
 /// D7, amendment of 2026-12-20). The chain is ruled by nothing: the rules hold
@@ -1670,7 +1673,8 @@ fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
 ///
 /// Turns red where `admission_set_items` of `rust_view.rs` prints no body,
 /// prints a read in it, names the identity with its mark clear or another
-/// site, where `numbered_bodies_item` numbers the set's codec by another name
+/// site, numbers the codec among another type's codecs or by its name at the
+/// read, where `numbered_bodies_item` numbers the set's codec by another name
 /// or reads it by another walk, where `chain_bodies` numbers a rank the
 /// document reads by no codec, or where `ChainScanPlan::context` rules the
 /// chain.
@@ -1687,7 +1691,8 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
              refuse_unknown_mandatory: true, refuse_unknown: false, refuse_reserved: false, \
              refuse_unread_body: true, \
              bodies: &[ {RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
-             codec: \"codec_zenoh_ext_zint\" }}, \
+             number: {RUNTIME}codec_number(<PushMessageBodies as {RUNTIME}ChainBodies>::CODECS, \
+             \"codec_zenoh_ext_zint\") }}, \
              ], }};"
         ),
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),

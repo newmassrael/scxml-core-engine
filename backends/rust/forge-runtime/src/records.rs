@@ -125,33 +125,33 @@ impl AdmissionSet {
         }
     }
 
-    /// The name of the document of the codec this set reads the body of an
-    /// entry of the known identity `id` of the chain at `site` by, if it
-    /// names one: what the read of the chain's bodies asks the number of the
-    /// codec it reads the body by for ([`crate::codec::ChainAdmit::known_body`]).
-    /// A set that names no body, as the document's names none, is not
-    /// searched.
-    #[inline]
-    pub fn body_codec(&self, site: ChainSite, id: u64) -> Option<&'static str> {
-        if self.bodies.is_empty() {
-            return None;
-        }
+    /// The number of the codec this set reads the body of an entry of the
+    /// known identity `id` of the chain at `site` by, among the codecs of the
+    /// bodies of the chain's entry codec ([`crate::codec::ChainBodies::CODECS`]),
+    /// if it names one: a number its `static` holds ([`SetBody::number`]),
+    /// which the read of the chain's bodies reads the body by
+    /// ([`crate::codec::ChainAdmit::known_body`]), so no name of a codec is
+    /// compared. Out of line, and asked only of a set that names a body; the
+    /// identity, an integer, is compared before the site, whose names are
+    /// compared only where the identity is the entry's.
+    #[inline(never)]
+    pub fn body_number(&self, site: &ChainSite, id: u64) -> Option<u8> {
         self.bodies
             .iter()
-            .find(|body| body.id == id && body.site == site)
-            .map(|body| body.codec)
+            .find(|body| body.id == id && body.site == *site)
+            .map(|body| body.number)
     }
 }
 
 /// A known identity whose body a set reads by a codec of its own
 /// (`<sce:body>` of an `<sce:admission-set>`, docs/adr/0199, amendment of
 /// 2026-12-10): the chain, the identity, whole, as the chain's admission knows
-/// it, and the name of the codec's document. The body is the bytes the
-/// document's body starts at, and the generated bodies of the chain's entry
-/// codec read it by that codec where the set names it
-/// ([`AdmissionSet::body_codec`], docs/adr/0225, D7, amendment of
-/// 2026-12-20), judged as the document's codec's read would be: its refusal is
-/// the entry's, and the bytes it leaves unread are refused where the set
+/// it, and the number of the codec among those the bodies of the chain's entry
+/// codec read by. The body is the bytes the document's body starts at, and the
+/// generated bodies of the chain's entry codec read it by that codec where the
+/// set names it ([`AdmissionSet::body_number`], docs/adr/0225, D7, amendment
+/// of 2026-12-20), judged as the document's codec's read would be: its refusal
+/// is the entry's, and the bytes it leaves unread are refused where the set
 /// refuses them. Data alone: no read is a value of it, so a set is numbers and
 /// names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,8 +160,13 @@ pub struct SetBody {
     pub site: ChainSite,
     /// The identity, one the chain knows.
     pub id: u64,
-    /// The name of the document of the codec the body is read by.
-    pub codec: &'static str,
+    /// The number of the codec the body is read by among the codecs of the
+    /// bodies of the chain's entry codec ([`crate::codec::ChainBodies::CODECS`]),
+    /// which the generated set holds as the number of its document's name
+    /// there ([`crate::codec::codec_number`]), resolved where its `static` is
+    /// evaluated; [`crate::codec::NO_PLACE`] where they number none, which
+    /// reads the body as a set that names none.
+    pub number: u8,
 }
 
 impl Default for AdmissionSet {

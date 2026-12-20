@@ -22852,7 +22852,7 @@ fn render_codec(
         if emit_views && !m.admission_sets.is_empty() {
             ctx.insert(
                 "admission_set_items".into(),
-                rust_view::admission_set_items(m, every_import).into(),
+                rust_view::admission_set_items(m, every_import, &chain_bodies).into(),
             );
         }
         if emit_views {

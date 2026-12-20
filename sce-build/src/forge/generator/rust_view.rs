@@ -2155,11 +2155,18 @@ pub(super) fn admission_set_name(set: &str) -> String {
 /// (docs/adr/0199, D1), in the order it names them: the set a reader names on
 /// the cursor of a read whose chains state their admission (docs/adr/0229,
 /// D2), each body it reads by a codec of
-/// its own (amendment of 2026-12-10) named by the codec's document, by which
-/// the bodies of the chain's entry codec read it ([`chain_bodies`]). `imports` are
+/// its own (amendment of 2026-12-10) numbered by the codec's document among
+/// the codecs of the bodies the chain's plan in `chain_bodies` reads by
+/// ([`chain_bodies`], `ChainBodies::CODECS`), the runtime's `codec_number`
+/// of that name, evaluated where the `static` is: the read of a body compares
+/// no name (docs/adr/0225, D7, sixth amendment). `imports` are
 /// the document's imports, those it names only as a body's codec among them.
 /// Empty where it names none.
-pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> String {
+pub(super) fn admission_set_items(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    chain_bodies: &[ChainBodiesPlan],
+) -> String {
     m.admission_sets
         .iter()
         .map(|set| {
@@ -2177,8 +2184,16 @@ pub(super) fn admission_set_items(m: &CodecModel, imports: &[ImportContext]) -> 
                 let Some(read) = set_body_read(m, imports, body) else {
                     continue;
                 };
+                // The bodies the chain reads by, `()` where it reads none, whose
+                // table numbers no codec: the set's body then reads as none.
+                let reads = chain_bodies
+                    .iter()
+                    .find(|plan| plan.field == body.chain)
+                    .map_or(NO_BODIES, |plan| plan.bodies.as_str());
                 bodies.push(format!(
-                    "{RUNTIME_CODEC}::SetBody {{ site: {site}, id: {id:#x}, codec: \"{codec}\" }}",
+                    "{RUNTIME_CODEC}::SetBody {{ site: {site}, id: {id:#x}, number: \
+                     {RUNTIME_CODEC}::codec_number(<{reads} as {RUNTIME_CODEC}::ChainBodies>::CODECS, \
+                     \"{codec}\") }}",
                     site = chain_site_name(&m.name, &body.chain),
                     id = read.id,
                     codec = read.document,

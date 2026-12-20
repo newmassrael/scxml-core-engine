@@ -86,7 +86,7 @@ use codecs::codec_zenoh_ext_entry::CodecZenohExtEntryView;
 use codecs::codec_zenoh_timestamp_ext::CodecZenohTimestampExtView;
 use sce_forge_runtime::codec::{
     AdmissionSet, BodyHook, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry,
-    SceCursor,
+    SceCursor, NO_PLACE,
 };
 
 /// The flag of an entry's header that says another entry follows it.
@@ -824,16 +824,17 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
 ///
 /// Turns red where `chain_bodies_item` of `rust_view.rs` reads by the
 /// document's codec before the set's, or where `admission_set_items` prints
-/// the set without its bodies or names another site or identity.
+/// the set without its bodies, names another site or identity, or numbers
+/// its codec among codecs that hold none of its name.
 #[test]
 fn a_set_reads_a_known_identitys_body_by_the_codec_it_names() {
     assert_eq!(
         push::ADMISSION_AUDIT
             .bodies
             .iter()
-            .map(|body| (body.site, body.id, body.codec))
+            .map(|body| (body.site, body.id, body.number != NO_PLACE))
             .collect::<Vec<_>>(),
-        vec![(PUSH, 0x43, "codec_admission_source_info_zid")]
+        vec![(PUSH, 0x43, true)]
     );
     let read = |headers: &[u8]| Verdict::Read(headers.to_vec());
     let cases: [(&[&[u8]], Verdict, Verdict); 4] = [

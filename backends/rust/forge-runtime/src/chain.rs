@@ -519,8 +519,8 @@ pub trait ChainBodies {
     const READS: bool = true;
 
     /// The name of the document of each codec this type reads a body by, by
-    /// its number: the read of a body a set names that codec for
-    /// ([`AdmissionSet::body_codec`]).
+    /// its number: what a set's body is numbered by where its set is printed
+    /// ([`codec_number`], [`AdmissionSet::body_number`]).
     const CODECS: &'static [&'static str];
 
     /// The number of the codec the body of each rank of each admission of the
@@ -545,6 +545,48 @@ impl ChainBodies for () {
     fn judge(_number: u8, _body: &[u8], _refuse_unread: bool) -> Result<(), Refusal> {
         Ok(())
     }
+}
+
+/// The number of the codec whose document is named `codec` among `codecs`,
+/// the names of the codecs a type of bodies reads by ([`ChainBodies::CODECS`]),
+/// [`NO_PLACE`] where they name none: what a set's body is printed with
+/// ([`crate::records::SetBody::number`]), evaluated where the set's `static` is, so the read
+/// of a body compares no name (docs/adr/0225, D7, sixth amendment).
+/// A set's codec the type numbers none of reads as the chain's own number for
+/// the rank, as a set that names none.
+///
+/// ```
+/// use sce_forge_runtime::codec::{codec_number, NO_PLACE};
+///
+/// const CODECS: &[&str] = &["codec_byte", "codec_word"];
+/// assert_eq!(codec_number(CODECS, "codec_word"), 1);
+/// assert_eq!(codec_number(CODECS, "codec_wor"), NO_PLACE);
+/// ```
+pub const fn codec_number(codecs: &[&str], codec: &str) -> u8 {
+    let mut number = 0;
+    while number < codecs.len() && number < NO_PLACE as usize {
+        if same_name(codecs[number].as_bytes(), codec.as_bytes()) {
+            return number as u8;
+        }
+        number += 1;
+    }
+    NO_PLACE
+}
+
+/// Whether two names are one, byte by byte: the comparison [`codec_number`]
+/// makes where a constant is evaluated.
+const fn same_name(one: &[u8], other: &[u8]) -> bool {
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < one.len() {
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
 }
 
 /// How the bodies of a set ([`ChainBodies`]) are read for a hook of the type
@@ -1334,10 +1376,10 @@ impl ChainAdmit {
     /// `rank` and which occupies `entry`, where the reader judges by a set and
     /// a codec reads it (docs/adr/0225, D7, fifth amendment): its identity,
     /// whole, read once here; the number of the codec it is read by, the one
-    /// the set names for it where `codecs`, the names of the codecs of the
-    /// chain's set by number ([`ChainBodies::CODECS`]), holds it, and else the
-    /// one `numbers` ([`ChainBodies::NUMBERS`]) holds for its rank at the
-    /// place this admission holds ([`Self::reading`]); and its bytes, from
+    /// the set names for it ([`AdmissionSet::body_number`]), a number its
+    /// `static` holds, and else the one `numbers` ([`ChainBodies::NUMBERS`])
+    /// holds for its rank at the place this admission holds
+    /// ([`Self::reading`]); and its bytes, from
     /// where its body starts. `None` where the rank is none, the reader
     /// observes and so judges by no set, or no codec reads the body: an
     /// observer's read reads no body.
@@ -1356,17 +1398,21 @@ impl ChainAdmit {
         entry_of: (&'static ChainSite, u64),
         rank: Option<u32>,
         entry: &'e [u8],
-        (codecs, numbers): (&[&str], &[u8]),
+        numbers: &[u8],
     ) -> Option<KnownBody<'e>> {
         let (Some(rank), Some(set)) = (rank, reader.admission()) else {
             return None;
         };
         let (site, carrier) = entry_of;
         let id = self.identity(carrier);
-        let chosen = set
-            .body_codec(*site, id)
-            .and_then(|codec| codecs.iter().position(|named| *named == codec))
-            .and_then(|number| u8::try_from(number).ok());
+        // A set that names no body, as nearly every set, is asked nothing; one
+        // that names one is asked out of line, and compares no name of a codec.
+        let chosen = if set.bodies.is_empty() {
+            None
+        } else {
+            set.body_number(site, id)
+                .filter(|&number| number != NO_PLACE)
+        };
         let number = match chosen {
             Some(number) => number,
             None => numbers
@@ -1543,7 +1589,7 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
     /// `Clone` a view that holds it twice takes. A consumer's x86_64 image
     /// measured a walk that held both, once its chains' views were walked by
     /// one instance with a view that keeps its first entry apart
-    /// (docs/adr/0225, D7, fifth amendment as amended).
+    /// (docs/adr/0225, D7, sixth amendment).
     #[inline(always)]
     fn counted(&mut self, entry: E, count: u32, (slot, kind): (usize, usize)) {
         let first = count == 1;
@@ -2036,8 +2082,7 @@ pub fn judge_entry_body<B: ChainBodies>(
     rank: Option<u32>,
     entry: &[u8],
 ) {
-    let Some(known) = admit.known_body(reader, entry_of, rank, entry, (B::CODECS, B::NUMBERS))
-    else {
+    let Some(known) = admit.known_body(reader, entry_of, rank, entry, B::NUMBERS) else {
         return;
     };
     if let Err(why) = B::judge(known.number, known.body, known.refuse_unread) {
@@ -2068,8 +2113,7 @@ pub fn read_entry_body<'f, B, H>(
     B: ChainBodiesShown<'f, H>,
     H: ?Sized,
 {
-    let Some(known) = admit.known_body(reader, entry_of, rank, entry, (B::CODECS, B::NUMBERS))
-    else {
+    let Some(known) = admit.known_body(reader, entry_of, rank, entry, B::NUMBERS) else {
         return;
     };
     let read = B::read(
@@ -3964,7 +4008,7 @@ mod tests {
         (admitted, seen, reader.verdict(), reader.refused())
     }
 
-    /// docs/adr/0225, D7, fifth amendment as amended: the walker admits every
+    /// docs/adr/0225, D7, sixth amendment: the walker admits every
     /// entry by the whole judgement, one call out of line, and answers no entry
     /// in place, so what it answers is what the judgement says of it, for
     /// every identity of a dense admission and of a listed one, marked or not,
@@ -5502,7 +5546,7 @@ mod tests {
         bodies: &[SetBody {
             site: SITE,
             id: 1,
-            codec: "empty",
+            number: codec_number(Bodies::CODECS, "empty"),
         }],
     };
 
@@ -5516,7 +5560,7 @@ mod tests {
         bodies: &[SetBody {
             site: SITE,
             id: 2,
-            codec: "target",
+            number: codec_number(Bodies::CODECS, "target"),
         }],
     };
 
@@ -5529,7 +5573,7 @@ mod tests {
         bodies: &[SetBody {
             site: OTHER_SITE,
             id: 1,
-            codec: "empty",
+            number: codec_number(Bodies::CODECS, "empty"),
         }],
     };
 
@@ -5570,9 +5614,19 @@ mod tests {
         assert_eq!(scan_under(&TARGET_BODY, &[0x09, 0x02]).1, Ok(()));
         // A set's body of another chain is not this chain's.
         assert_eq!(scan_under(&ELSEWHERE, &[0x05, 0x02]).1, Ok(()));
-        assert_eq!(EMPTY_BODY.body_codec(OTHER_SITE, 1), None);
-        assert_eq!(ELSEWHERE.body_codec(OTHER_SITE, 1), Some("empty"));
-        assert_eq!(STRICT.body_codec(SITE, 1), None);
+        assert_eq!(EMPTY_BODY.body_number(&OTHER_SITE, 1), None);
+        assert_eq!(ELSEWHERE.body_number(&OTHER_SITE, 1), Some(1));
+        assert_eq!(STRICT.body_number(&SITE, 1), None);
+        // A set's body is numbered by the name of its codec among those of
+        // the chain's bodies, where its `static` is: [`Bodies`] numbers
+        // "target" 0 and "empty" 1, and a name it holds no codec of none.
+        assert_eq!(
+            (EMPTY_BODY.bodies[0].number, TARGET_BODY.bodies[0].number),
+            (1, 0)
+        );
+        assert_eq!(codec_number(Bodies::CODECS, "empt"), NO_PLACE);
+        assert_eq!(codec_number(Bodies::CODECS, "emptyy"), NO_PLACE);
+        assert_eq!(codec_number(&[], "empty"), NO_PLACE);
     }
 
     /// docs/adr/0225, D7, amendment of 2026-12-20 at a downstream consumer's
@@ -5776,7 +5830,7 @@ mod tests {
             bodies: &[SetBody {
                 site: SITE,
                 id: 1,
-                codec: "empty",
+                number: codec_number(Bodies::CODECS, "empty"),
             }],
         };
         assert_eq!(EMPTY_BODY, AGAIN);
