@@ -21,8 +21,11 @@
     mandatory. An identity known only under a build feature is stated in every
     build, so that its rank is one number in all of them, and said to be left
     out in a build without the feature (docs/adr/0199, D3; docs/adr/0229, D8,
-    amendment of 2026-12-17). The `static` a printed view scans by and the
-    constant a table names are this one expression. #}
+    amendment of 2026-12-17). Where its chain reads the body of a known
+    identity by a codec, it holds, by rank, the number of the codec of the
+    bodies of its entry codec each body is read by (`admit.bodies`,
+    docs/adr/0225, D7, amendment of 2026-12-20). The `static` a printed view
+    scans by and the constant a table names are this one expression. #}
 {%- macro chain_admit_new(admit) -%}
 ::sce_forge_runtime::codec::ChainAdmit::new(
     &[{% for k in admit.known %}({{ k.id }}, ::sce_forge_runtime::codec::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
@@ -30,14 +33,15 @@
     ::sce_forge_runtime::codec::Span::range({{ admit.mandatory }}, 1),
 ){% if admit.lacking %}
 .lacking(&[{% for k in admit.lacking %}{{ k.cfg_off }} {{ k.id }}{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}{% if admit.rules %}
-.ruled({{ admit.rules.at }}){% endif %}
+.ruled({{ admit.rules.at }}){% endif %}{% if admit.bodies %}
+.reading(&[{{ admit.bodies | join(", ") }}]){% endif %}
 {%- endmacro %}
 
 {#- What a chain adds to the identities it knows (docs/adr/0199, D2), from
     the `rules` of the same context: the value of its entries' carrier it
-    reserves. The bodies of its known identities are no part of it: a type of
-    the codec's module reads them (docs/adr/0225, D7, amendment of
-    2026-12-20). #}
+    reserves. The bodies of its known identities are no part of it: the
+    admission holds the numbers of the codecs they are read by (docs/adr/0225,
+    D7, amendment of 2026-12-20). #}
 {%- macro chain_rules_new(rules) -%}
 ::sce_forge_runtime::codec::ChainRules::new(){% if rules.reserved %}
     .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}

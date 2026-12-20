@@ -100,6 +100,11 @@ pub(crate) struct SetShares<'t> {
     /// The admission the chain states (docs/adr/0225, D1; docs/adr/0229, D9),
     /// which the table of a view judges it by.
     pub(crate) admission: &'t dyn Fn(&str) -> Option<String>,
+    /// The numbers of the codecs the chain reads the body of each rank by, as
+    /// the admission of a table of a view that states its own prints them
+    /// (docs/adr/0225, D7, amendment of 2026-12-20); none where it reads no
+    /// body.
+    pub(crate) admission_bodies: &'t dyn Fn(&str) -> Vec<String>,
 }
 
 impl SetShares<'static> {
@@ -107,6 +112,7 @@ impl SetShares<'static> {
     pub(crate) const NOTHING: Self = Self {
         scan: &|_| None,
         admission: &|_| None,
+        admission_bodies: &|_| Vec::new(),
     };
 }
 
@@ -1181,13 +1187,22 @@ fn read_of(
                 ),
             });
             let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
-            if let (Some(path), Some(admitted)) = (
-                &shared,
-                rule.get_mut("admit")
-                    .and_then(serde_json::Value::as_object_mut),
-            ) {
-                admitted.insert("name".into(), path.clone().into());
-                admitted.insert("shared".into(), true.into());
+            if let Some(admitted) = rule
+                .get_mut("admit")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                if let Some(path) = &shared {
+                    admitted.insert("name".into(), path.clone().into());
+                    admitted.insert("shared".into(), true.into());
+                }
+                // The numbers the admission holds of the codecs a view reads
+                // the bodies of the chain's ranks by; the owned and the parts'
+                // tables read no body.
+                let bodies = match stated {
+                    TypeStated::View(_) => (shares.admission_bodies)(&f.id),
+                    TypeStated::Owned | TypeStated::Parts(_) => Vec::new(),
+                };
+                admitted.insert("bodies".into(), bodies.into());
             }
             if let Some(path) = &shared_scan {
                 rule["shared"] = path.clone().into();

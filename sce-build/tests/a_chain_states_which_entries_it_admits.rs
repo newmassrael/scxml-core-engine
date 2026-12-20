@@ -270,9 +270,10 @@ fn the_rust_scan_of_a_chain_is_handed_its_admission_beside_its_rule() {
         ),
         format!(
             "static CODEC_CHAIN_ADMIT_EXTENSIONS_SITE_RULE: \
-             {runtime}ChainSiteRule<&'static {runtime}ChainAdmit> = \
+             {runtime}ChainSiteRule<{runtime}AdmitsReading<()>> = \
              {runtime}ChainSiteRule::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_SITE, \
-             &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, &CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT,"
+             &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, \
+             {runtime}AdmitsReading::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT),"
         ),
         format!(
             "{runtime}ChainHook::walk::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
@@ -406,7 +407,7 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
         // slot of the field it is kept in, which the rule of the chain's site
         // names for each rank; the chain ends at the entry whose flag is clear,
         // so it holds one entry or more, and the keep holds its first.
-        "&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT, &const { \
+        "AdmitsReading::new(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT), &const { \
          CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT.kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) }, &[]);"
             .to_string(),
         format!(
@@ -574,7 +575,7 @@ fn a_gate_on_an_identity_the_admission_knows_reads_the_notes_the_scan_takes_by_r
     let code = rust_with_views("push_message", &gated_by("0x2"));
     for said in [
         "let mut _noted_kinds = [None::<usize>; 1];".to_string(),
-        "PUSH_MESSAGE_EXTS_ADMIT, &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }, \
+        "PUSH_MESSAGE_EXTS_ADMIT), &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(&[(0x1, 0)]) }, \
          &const { PUSH_MESSAGE_EXTS_ADMIT.by_rank::<2>(&[(0x2, 0)]) });"
             .to_string(),
         ".keeping(&mut _slots_exts).noting(&mut _noted_kinds)".to_string(),

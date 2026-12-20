@@ -641,20 +641,19 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
 /// the module where its set is its document alone, the chain's bodies, a
 /// `match` on the number of a codec whose arm is the runtime's one read of a
 /// known body at the walk of the codec, which shows the hook the view it read
-/// (docs/adr/0225, D7, amendment of 2026-12-20), each rank's number a
-/// constant of the module: the rule of the chain's site, which the walk is
-/// handed, admits by the admission that reads by those bodies at those
-/// numbers and names the site by the public constant of the module, and the
-/// hook trait asks for the hook of the bodies, which asks for the view's
-/// `BodyHook`.
+/// (docs/adr/0225, D7, amendment of 2026-12-20), each rank's number held by
+/// the chain's admission: the rule of the chain's site, which the walk is
+/// handed, admits by that admission, reading by those bodies, and names the
+/// site by the public constant of the module, and the hook trait asks for the
+/// hook of the bodies, which asks for the view's `BodyHook`.
 ///
 /// Turns red where `chain_rules_new` of `forge_rust_table.jinja2` or the
 /// `rules` of `ChainScanPlan::context` name a body, where `chain_admit_new`
 /// leaves out `.ruled`, where `numbered_bodies_item` of `rust_view.rs` reads
 /// the body by another number, walk or byte, where `chain_bodies` numbers a
-/// rank by another codec, where `chain_site_rule_item` admits by the bare
-/// admission or without the numbers, or where `hook_item` leaves the hook of
-/// the bodies out of the trait.
+/// rank by another codec, where `chain_admit_new` leaves the numbers out of
+/// the admission, where `chain_site_rule_item` admits by the bare admission,
+/// or where `hook_item` leaves the hook of the bodies out of the trait.
 #[test]
 fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
@@ -672,7 +671,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
              &[(0x1, {RUNTIME}Repeat::Last), (0x2, {RUNTIME}Repeat::Last)], \
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )"
         ),
-        ".ruled(PUSH_MESSAGE_EXTS_RULES);".to_string(),
+        format!(".ruled(PUSH_MESSAGE_EXTS_RULES).reading(&[0, {RUNTIME}NO_PLACE]);"),
         format!(
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
              {RUNTIME}ChainSite {{ codec: \"push_message\", field: \"exts\" }};"
@@ -690,12 +689,11 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
             "match body {{ 0 => {RUNTIME}read_known_body::<{ZINT_WALK}, H>(reader, hook, set, \
              entry_of, (entry, 1)), _ => Ok(()), }}"
         ),
-        format!("const PUSH_MESSAGE_EXTS_BODIES: &[u8] = &[0, {RUNTIME}NO_PLACE];"),
         format!(
             "static PUSH_MESSAGE_EXTS_SITE_RULE: \
              {RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageExtsBodies>> = \
              {RUNTIME}ChainSiteRule::new(&PUSH_MESSAGE_EXTS_SITE, &PUSH_MESSAGE_EXTS_SCAN, \
-             {RUNTIME}AdmitsReading::new(&PUSH_MESSAGE_EXTS_ADMIT, PUSH_MESSAGE_EXTS_BODIES),"
+             {RUNTIME}AdmitsReading::new(&PUSH_MESSAGE_EXTS_ADMIT),"
         ),
         "(_hook, cursor, &PUSH_MESSAGE_EXTS_SITE_RULE, &mut _keep)".to_string(),
     ] {
@@ -717,7 +715,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         "fn read_push_message_exts_body_",
         "KnownBody",
         "read_body::<",
-        ".reading(",
+        "_BODIES: &[u8]",
     ] {
         assert!(
             !code.contains(unsaid),
@@ -763,7 +761,7 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
              {RUNTIME}Span {{ shift: 0, mask: 0x7f }}, {RUNTIME}Span::range(4, 1), )\
              .lacking(&[#[cfg(not(feature = \"transport-shm\"))] 0x2]);"
         ),
-        "&PUSH_MESSAGE_EXTS_ADMIT, &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(\
+        "AdmitsReading::new(&PUSH_MESSAGE_EXTS_ADMIT), &const { PUSH_MESSAGE_EXTS_ADMIT.kept_by_rank::<2>(\
          &[(0x1, 0), (0x2, 1)]) },"
             .to_string(),
         ".keeping(&mut _slots_exts)".to_string(),
@@ -981,12 +979,12 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
         "<H as PushMessageHook<'f>>::show_table_entry(self.0, site, bytes, entry)".to_string(),
         format!(
             "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {{ return Some(<{ENTRY_BODIES} as \
-             {RUNTIME}ChainBodies<'f, Self>>::read_ranked( reader, self, set, entry_of, \
-             (PUSH_MESSAGE_EXTS_BODIES, rank), entry, )); }}"
+             {RUNTIME}ChainBodies<'f, Self>>::read_chosen( reader, self, set, entry_of, body, \
+             entry, )); }}"
         ),
-        "<H as PushMessageHook<'f>>::read_table_body(self.0, reader, entry_of, set, rank, entry)"
+        "<H as PushMessageHook<'f>>::read_table_body(self.0, reader, entry_of, set, body, entry)"
             .to_string(),
-        format!("const PUSH_MESSAGE_EXTS_BODIES: &[u8] = &[0, {RUNTIME}NO_PLACE];"),
+        format!(".ruled(Self::LAYOUT_EXTS_RULES).reading(&[0, {RUNTIME}NO_PLACE])"),
         format!("{ENTRY_BODIES}Hook<'f>"),
     ] {
         assert!(
@@ -1049,7 +1047,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
             "{RUNTIME}SetBody {{ site: PUSH_MESSAGE_EXTS_SITE, id: 0x11, \
              codec: \"codec_zenoh_ext_zint\" }}"
         ),
-        format!("const PUSH_MESSAGE_EXTS_BODIES: &[u8] = &[{RUNTIME}NO_PLACE, {RUNTIME}NO_PLACE];"),
+        format!(".reading(&[{RUNTIME}NO_PLACE, {RUNTIME}NO_PLACE])"),
         "if *entry_of.0 == PUSH_MESSAGE_EXTS_SITE {".to_string(),
     ] {
         assert!(
@@ -1069,7 +1067,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
             "the entry codec does not print `{said}`:\n{entry_code}"
         );
     }
-    for unsaid in ["LAYOUT_EXTS_RULES", ".ruled(", ".reading("] {
+    for unsaid in ["LAYOUT_EXTS_RULES", ".ruled(", "_BODIES: &[u8]"] {
         assert!(
             !code.contains(unsaid),
             "push_message's table prints `{unsaid}`:\n{code}"
@@ -1683,7 +1681,7 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
             "0 => {RUNTIME}read_known_body::<{ZINT_WALK}, H>(reader, hook, set, entry_of, \
              (entry, 1)),"
         ),
-        format!("const PUSH_MESSAGE_EXTS_BODIES: &[u8] = &[{RUNTIME}NO_PLACE];"),
+        format!(".reading(&[{RUNTIME}NO_PLACE]);"),
         format!("{RUNTIME}ChainSiteRule<{RUNTIME}AdmitsReading<PushMessageExtsBodies>>"),
     ] {
         assert!(

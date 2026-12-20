@@ -169,6 +169,17 @@ pub fn rustc_present() -> bool {
 /// it does not enable compiles it. Answers the compiler's refusal where it
 /// refuses the crate. `dir` is a scratch folder of the caller's own.
 pub fn compile_alone(dir: &Path, set: &GeneratedSet, modules: &[&str]) -> Result<(), String> {
+    compile_alone_with(dir, set, modules, &[])
+}
+
+/// [`compile_alone`], the crate built with the features `features` on, as
+/// Cargo hands `rustc` a package's features (`--cfg feature="..."`).
+pub fn compile_alone_with(
+    dir: &Path,
+    set: &GeneratedSet,
+    modules: &[&str],
+    features: &[&str],
+) -> Result<(), String> {
     let mut crate_text = String::new();
     for (name, code) in set.modules() {
         if name == shared_bodies::MODULE || modules.contains(&name) {
@@ -190,6 +201,11 @@ pub fn compile_alone(dir: &Path, set: &GeneratedSet, modules: &[&str]) -> Result
             "lib.rs",
         ])
         .args(super::rust_runtime::rustc_flags(&dir.join("runtime")))
+        .args(
+            features
+                .iter()
+                .flat_map(|feature| ["--cfg".to_string(), format!("feature=\"{feature}\"")]),
+        )
         .current_dir(dir)
         .output()
         .expect("run rustc");

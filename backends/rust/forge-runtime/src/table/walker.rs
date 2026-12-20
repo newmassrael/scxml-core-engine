@@ -918,13 +918,15 @@ unsafe fn chain_entry<'f>(
         // The body of a known identity a codec reads, read once by the hook's
         // read of the chain's bodies, which knows their types, and shown to it
         // before the entry (docs/adr/0225, D7, amendment of 2026-12-20).
-        if let Some(admit) = link.admit {
+        // A chain whose admission reads no body asks its hook nothing, one
+        // test of the admission's numbers.
+        if let Some(admit) = link.admit.filter(|admit| admit.reads_bodies()) {
             let bytes = reader.since(at);
             admit.read_known(
                 reader,
                 (link.site, carrier),
                 admitted.rank,
-                |reader, set, (rank, id)| hook.read_body(reader, (link.site, id), set, rank, bytes),
+                |reader, set, (body, id)| hook.read_body(reader, (link.site, id), set, body, bytes),
             );
         }
         // SAFETY: the slot holds a value of the entry's type, read from the

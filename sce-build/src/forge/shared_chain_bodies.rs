@@ -16,7 +16,16 @@
 //! are numbered once, here, in the order of their documents' names, and the
 //! one type that reads them (`{Entry}Bodies`) is printed in the entry codec's
 //! module; each chain's admission holds, by rank, the number of the codec its
-//! document reads the body of that identity by.
+//! document reads the body of that identity by. Every chain of the set over the
+//! entry that states an admission is walked at that one type, those that read
+//! no body among them, whose admission holds no numbers: the walker takes no
+//! body step of theirs, and the entry codec is walked by one instance.
+//!
+//! The type names the module of each codec it reads by, which the entry
+//! codec's document need not import: each arm of it, and the bound that asks a
+//! hook for the codec's view, is compiled only in the builds the codec's module
+//! is, as the set's documents gate the imports of it ([`module_gates`]), and
+//! those its identities are known in.
 //!
 //! Which codecs a set reads is a fact of the set, as which admissions its
 //! chains state alike is (D1): it is counted once, beside them
@@ -120,18 +129,196 @@ pub(crate) fn chain_body_reads(
     })
 }
 
+/// The number of no codec, which an admission holds for a rank whose body no
+/// codec reads: the runtime's `NO_PLACE`.
+pub(crate) const NO_BODY: u8 = u8::MAX;
+
+/// The numbers `ranks` as an admission's `ChainAdmit::reading` prints them
+/// (docs/adr/0225, D7, amendment of 2026-12-20): each a number, the runtime's
+/// `NO_PLACE` for a rank no codec reads.
+pub(crate) fn admission_bodies(ranks: &[u8]) -> Vec<String> {
+    ranks
+        .iter()
+        .map(|number| match *number {
+            NO_BODY => "::sce_forge_runtime::codec::NO_PLACE".to_string(),
+            number => number.to_string(),
+        })
+        .collect()
+}
+
+/// The builds of a set in which a codec is compiled, or a body read by it, as
+/// the build features of the set's documents state them (docs/adr/0072;
+/// docs/adr/0225, D7, amendment of 2026-12-20): any of its conjunctions holds,
+/// each the features all of which a build has; one conjunction of no feature
+/// is every build. Held absorbed, so no conjunction holds another.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct BuildGate(BTreeSet<BTreeSet<String>>);
+
+impl BuildGate {
+    /// Every build.
+    pub(crate) fn every() -> Self {
+        Self(BTreeSet::from([BTreeSet::new()]))
+    }
+
+    /// The builds with any of `features`.
+    pub(crate) fn any_of<'a>(features: impl IntoIterator<Item = &'a String>) -> Self {
+        Self(
+            features
+                .into_iter()
+                .map(|feature| BTreeSet::from([feature.clone()]))
+                .collect(),
+        )
+    }
+
+    /// Whether it is every build.
+    pub(crate) fn is_every(&self) -> bool {
+        self.0.contains(&BTreeSet::new())
+    }
+
+    /// The builds of `self` or `other`; whether that adds a build to `self`.
+    fn or(&mut self, other: &Self) -> bool {
+        let before = self.clone();
+        self.0.extend(other.0.iter().cloned());
+        self.absorb();
+        *self != before
+    }
+
+    /// The builds of both `self` and `other`.
+    pub(crate) fn and(&self, other: &Self) -> Self {
+        let mut both = Self(
+            self.0
+                .iter()
+                .flat_map(|one| {
+                    other
+                        .0
+                        .iter()
+                        .map(move |two| one.union(two).cloned().collect())
+                })
+                .collect(),
+        );
+        both.absorb();
+        both
+    }
+
+    /// Drop each conjunction another of it holds: the builds stay the same.
+    fn absorb(&mut self) {
+        let all = self.0.clone();
+        self.0
+            .retain(|one| !all.iter().any(|other| other != one && other.is_subset(one)));
+    }
+
+    /// The predicate of a Rust `cfg` the builds are, `None` for every build.
+    pub(crate) fn predicate(&self) -> Option<String> {
+        if self.is_every() {
+            return None;
+        }
+        let terms: Vec<String> = self
+            .0
+            .iter()
+            .map(|all| {
+                let features: Vec<String> = all
+                    .iter()
+                    .map(|feature| format!("feature = \"{feature}\""))
+                    .collect();
+                match features.as_slice() {
+                    [only] => only.clone(),
+                    _ => format!("all({})", features.join(", ")),
+                }
+            })
+            .collect();
+        Some(match terms.as_slice() {
+            [only] => only.clone(),
+            _ => format!("any({})", terms.join(", ")),
+        })
+    }
+}
+
+/// The builds each codec of `set` is compiled in, by its name, as its
+/// documents' build features state them (docs/adr/0072; docs/adr/0225, D7,
+/// amendment of 2026-12-20): a codec no codec of the set imports, a root, in
+/// every build; another in each build in which a codec that imports it is
+/// compiled and names it, an import a codec names only in arms or for bodies
+/// of identities compiled under build features in a build with one of them
+/// (`generator::import_features_by_alias`), as the importer's `use` of it is
+/// gated. The least such builds, reached from the roots through the imports
+/// until no codec gains a build; a codec no root reaches, which only a cycle
+/// imports, in every build.
+///
+/// It is the gate under which a module of the set may name a codec's module
+/// where the codec is no import of its own, the codecs the bodies of an entry
+/// codec are read by among them: a consumer that compiles a codec's module
+/// under a feature compiles it at least where the set's documents name it, so
+/// an item gated by this compiles in every build the consumer makes.
+pub(crate) fn module_gates(set: &[SetCodec<'_>]) -> BTreeMap<String, BuildGate> {
+    let names: BTreeSet<&str> = set
+        .iter()
+        .map(|member| member.codec.name.as_str())
+        .collect();
+    let mut edges: Vec<(&str, &str, BuildGate)> = Vec::new();
+    for member in set {
+        let features = crate::forge::generator::import_features_by_alias(
+            member.codec,
+            member.imports.keys().map(String::as_str),
+        );
+        for (alias, name) in member.imports {
+            if name == &member.codec.name || !names.contains(name.as_str()) {
+                continue;
+            }
+            let gate = features
+                .get(alias)
+                .map_or_else(BuildGate::every, BuildGate::any_of);
+            edges.push((member.codec.name.as_str(), name.as_str(), gate));
+        }
+    }
+    let imported: BTreeSet<&str> = edges.iter().map(|(_, to, _)| *to).collect();
+    let mut gates: BTreeMap<String, BuildGate> = names
+        .iter()
+        .map(|name| {
+            let gate = if imported.contains(name) {
+                BuildGate::default()
+            } else {
+                BuildGate::every()
+            };
+            (name.to_string(), gate)
+        })
+        .collect();
+    loop {
+        let mut grew = false;
+        for (from, to, gate) in &edges {
+            let reached = gates.get(*from).cloned().unwrap_or_default();
+            if reached.0.is_empty() {
+                continue;
+            }
+            let through = reached.and(gate);
+            if let Some(held) = gates.get_mut(*to) {
+                grew |= held.or(&through);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for gate in gates.values_mut() {
+        if gate.0.is_empty() {
+            *gate = BuildGate::every();
+        }
+    }
+    gates
+}
+
 /// The codecs the bodies of a set's chains over one entry codec are read by,
 /// or of one chain of a document generated alone, each numbered by its place
-/// in the order of the documents' names, with the build features it is read
-/// under: `None` where some identity whose body it reads is known in every
-/// build, and else the features of those identities, any of which reads it.
-/// A number is a `u8`, the runtime's `NO_PLACE` the rank no codec reads: a
-/// chain over an entry whose set reads more than 255 codecs' bodies, one of
-/// whose codecs is past them, reads by a type of its own.
+/// in the order of the documents' names, with the builds it is read in
+/// ([`BuildGate`]): those of the identities whose bodies it reads, every build
+/// where one of them is known in every build, and of a set, those the codec's
+/// module is compiled in besides ([`module_gates`]). A number is a `u8`, the
+/// runtime's `NO_PLACE` the rank no codec reads: a chain over an entry whose
+/// set reads more than 255 codecs' bodies, one of whose codecs is past them,
+/// reads by a type of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NumberedBodies {
     /// Each codec, by its document's name.
-    codecs: BTreeMap<String, Option<BTreeSet<String>>>,
+    codecs: BTreeMap<String, BuildGate>,
     /// Where an entry's body starts within the bytes it occupies: the bytes
     /// after its identifier carrier, the entry codec's first field, the one
     /// carrier a chain whose bodies a codec reads may name, so one for every
@@ -150,20 +337,27 @@ impl NumberedBodies {
     ) {
         self.body_at = chain.body_at;
         for read in &chain.reads {
+            let read_in = read
+                .feature
+                .as_ref()
+                .map_or_else(BuildGate::every, |feature| {
+                    BuildGate::any_of(std::iter::once(feature))
+                });
             for alias in read.document.iter().chain(&read.sets) {
                 let Some(document) = document_of(alias) else {
                     continue;
                 };
-                let features = self
-                    .codecs
-                    .entry(document)
-                    .or_insert_with(|| Some(BTreeSet::new()));
-                match (features.as_mut(), read.feature.as_deref()) {
-                    (Some(features), Some(feature)) => {
-                        features.insert(feature.to_string());
-                    }
-                    _ => *features = None,
-                }
+                self.codecs.entry(document).or_default().or(&read_in);
+            }
+        }
+    }
+
+    /// Each codec read only in the builds its module is compiled in, by the
+    /// name of its document (`module_gates`).
+    fn compiled_in(&mut self, gates: &BTreeMap<String, BuildGate>) {
+        for (document, read_in) in &mut self.codecs {
+            if let Some(compiled) = gates.get(document) {
+                *read_in = read_in.and(compiled);
             }
         }
     }
@@ -177,15 +371,57 @@ impl NumberedBodies {
             .keys()
             .position(|held| held == document)
             .and_then(|number| u8::try_from(number).ok())
-            .filter(|number| *number != u8::MAX)
+            .filter(|number| *number != NO_BODY)
     }
 
-    /// Each codec, in the order of its number, with the build features it is
-    /// read under, `None` where it is read in every build.
-    pub(crate) fn codecs(&self) -> impl Iterator<Item = (&str, Option<&BTreeSet<String>>)> {
+    /// The number of the codec the body of each rank of `chain` is read by,
+    /// by rank, as its document reads it, [`NO_BODY`] where the document reads
+    /// it by none: what the chain's admission holds (docs/adr/0225, D7,
+    /// amendment of 2026-12-20). Each import alias is named by `document_of`
+    /// as the name of the codec's document. `None` where a codec the chain or
+    /// a set of its document reads a body by has no number here, so the chain
+    /// reads by a type of its own.
+    pub(crate) fn numbers_of(
+        &self,
+        chain: &ChainBodyReads,
+        document_of: impl Fn(&str) -> Option<String>,
+    ) -> Option<Vec<u8>> {
+        for read in &chain.reads {
+            for alias in read.document.iter().chain(&read.sets) {
+                self.number_of(&document_of(alias)?)?;
+            }
+        }
+        Some(self.ranks_of(chain, document_of))
+    }
+
+    /// The number of the codec the body of each rank of `chain` is read by, by
+    /// rank, [`NO_BODY`] where its document reads it by none or by a codec
+    /// with no number here; each import alias named by `document_of` as the
+    /// name of the codec's document.
+    pub(crate) fn ranks_of(
+        &self,
+        chain: &ChainBodyReads,
+        document_of: impl Fn(&str) -> Option<String>,
+    ) -> Vec<u8> {
+        (0..chain.ranks)
+            .map(|rank| {
+                chain
+                    .reads
+                    .iter()
+                    .find(|read| read.rank == rank)
+                    .and_then(|read| read.document.as_deref())
+                    .and_then(&document_of)
+                    .and_then(|document| self.number_of(&document))
+                    .unwrap_or(NO_BODY)
+            })
+            .collect()
+    }
+
+    /// Each codec, in the order of its number, with the builds it is read in.
+    pub(crate) fn codecs(&self) -> impl Iterator<Item = (&str, &BuildGate)> {
         self.codecs
             .iter()
-            .map(|(document, features)| (document.as_str(), features.as_ref()))
+            .map(|(document, read_in)| (document.as_str(), read_in))
     }
 
     /// Where an entry's body starts within the bytes it occupies.
@@ -206,7 +442,9 @@ impl SetChainBodies {
     /// codec: each chain of a codec generated with its view, whose scan reads
     /// the bodies, and whose entry codec is one of the set, whose module
     /// prints the type that reads them, as it prints the admissions its
-    /// chains share (D1).
+    /// chains share (D1). Each codec is read only in the builds its module is
+    /// compiled in ([`module_gates`]), since the entry codec's module names it
+    /// where the entry codec does not import it.
     pub(crate) fn count(set: &[SetCodec<'_>]) -> Self {
         let mut by_entry: BTreeMap<String, NumberedBodies> = BTreeMap::new();
         for parent in set.iter().filter(|member| member.views) {
@@ -227,6 +465,12 @@ impl SetChainBodies {
             }
         }
         by_entry.retain(|_, bodies| !bodies.codecs.is_empty());
+        if !by_entry.is_empty() {
+            let gates = module_gates(set);
+            for bodies in by_entry.values_mut() {
+                bodies.compiled_in(&gates);
+            }
+        }
         Self { by_entry }
     }
 
@@ -313,21 +557,81 @@ mod tests {
             ]),
             document_of,
         );
-        let features: Vec<(&str, Option<Vec<&str>>)> = bodies
+        let read_in: Vec<(&str, Option<String>)> = bodies
             .codecs()
-            .map(|(document, features)| {
-                (
-                    document,
-                    features.map(|features| features.iter().map(String::as_str).collect()),
-                )
-            })
+            .map(|(document, read_in)| (document, read_in.predicate()))
             .collect();
         assert_eq!(
-            features,
+            read_in,
             [
-                ("codec_gated", Some(vec!["one", "two"])),
+                (
+                    "codec_gated",
+                    Some(r#"any(feature = "one", feature = "two")"#.to_string())
+                ),
                 ("codec_open", None),
             ]
         );
+    }
+
+    /// The number of each rank of a chain is the number of the codec its
+    /// document reads that rank's body by, `NO_BODY` where it reads by none;
+    /// a chain one of whose codecs, a set's among them, has no number reads by
+    /// a type of its own.
+    ///
+    /// Turns red where `NumberedBodies::numbers_of` numbers a rank by a codec
+    /// a set names rather than the document, gives a rank no codec reads a
+    /// number, or numbers a chain one of whose codecs it does not hold.
+    #[test]
+    fn a_chain_s_admission_holds_the_number_of_the_codec_of_each_rank() {
+        let mut bodies = NumberedBodies::default();
+        let reading = chain(&[
+            (1, None, Some("zid"), &["info"]),
+            (3, None, None, &["info"]),
+        ]);
+        bodies.add(&reading, document_of);
+        assert_eq!(
+            bodies.numbers_of(&reading, document_of),
+            Some(vec![NO_BODY, 1, NO_BODY, NO_BODY])
+        );
+        let elsewhere = chain(&[(0, None, Some("other"), &[])]);
+        assert_eq!(bodies.numbers_of(&elsewhere, document_of), None);
+        assert_eq!(bodies.ranks_of(&elsewhere, document_of), vec![NO_BODY; 4]);
+        assert_eq!(
+            admission_bodies(&[1, NO_BODY]),
+            ["1", "::sce_forge_runtime::codec::NO_PLACE"]
+        );
+    }
+
+    /// Builds held as conjunctions of features: any and all of them print as
+    /// a Rust `cfg` predicate, every build as none, and a conjunction another
+    /// holds is dropped, so a gate prints the same whichever way it was made.
+    ///
+    /// Turns red where `BuildGate::and` or `BuildGate::or` loses a build or
+    /// keeps a conjunction another holds, or `BuildGate::predicate` prints a
+    /// gate as another.
+    #[test]
+    fn a_build_gate_prints_as_the_cfg_of_the_builds_it_holds() {
+        let one = || BuildGate::any_of(&["one".to_string()]);
+        let two = || BuildGate::any_of(&["two".to_string()]);
+        assert_eq!(BuildGate::every().predicate(), None);
+        assert_eq!(one().predicate().as_deref(), Some(r#"feature = "one""#));
+        assert_eq!(
+            one().and(&two()).predicate().as_deref(),
+            Some(r#"all(feature = "one", feature = "two")"#)
+        );
+        let mut either = one();
+        assert!(either.or(&two()));
+        assert_eq!(
+            either.predicate().as_deref(),
+            Some(r#"any(feature = "one", feature = "two")"#)
+        );
+        // One alone holds one and two: the gate is one.
+        let mut absorbed = one();
+        assert!(!absorbed.or(&one().and(&two())));
+        assert_eq!(absorbed, one());
+        assert_eq!(BuildGate::every().and(&one()), one());
+        let mut every = one();
+        assert!(every.or(&BuildGate::every()));
+        assert!(every.is_every());
     }
 }

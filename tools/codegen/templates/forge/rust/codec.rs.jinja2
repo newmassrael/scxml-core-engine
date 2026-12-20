@@ -114,8 +114,9 @@ const _: () = assert!(
 
 {# docs/adr/0225, D1: an admission two chains or more of the set state alike
    over this codec as their entry, printed once, named by the digest of its
-   value; each such chain's scan and keep name it here. How a chain's bodies
-   are read is no part of it (D7, amendment of 2026-12-20). A chain whose view
+   value; each such chain's scan and keep name it here. It holds the numbers
+   of the codecs of this codec's bodies each chain reads the body of each rank
+   by (D7, amendment of 2026-12-20). A chain whose view
    the build states as a table judges by the table's own constants and names
    none, so an admission no chain of the build names is no error. #}
 {{ layout_table.shared_admission(a) }}
@@ -125,8 +126,9 @@ const _: () = assert!(
 {# docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of the known
    identities of every chain of the set over this codec are read, each by the
    codec of the number its chain's admission holds for its rank, one type for
-   every such chain, so the runtime's walker is one instance over this codec
-   whichever chain it walks. #}
+   every such chain that states an admission, those that read no body among
+   them, so the runtime's walker is one instance over this codec whichever
+   chain it walks. #}
 {{ entry_bodies }}
 {% endif %}
 
@@ -1053,11 +1055,9 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_rule_item is defined %}
 {{ field.view_chain_rule_item }}
 {% endif %}
-{# docs/adr/0225, D7, amendment of 2026-12-20: the number of the codec the body
-   of each known identity of the chain is read by, which the admission of its
-   site's rule holds, and the hook trait's read of a table's bodies too, so it
-   is printed whichever way the view is read; and where the chain's set is its
-   document alone, the type that reads its bodies by those numbers. #}
+{# docs/adr/0225, D7, amendment of 2026-12-20: where the chain's set is its
+   document alone, the type that reads its bodies, by the numbers its
+   admission holds. #}
 {% if field.view_chain_bodies is defined %}
 {{ field.view_chain_bodies }}
 {% endif %}

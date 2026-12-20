@@ -128,7 +128,7 @@ impl AdmissionSet {
     /// The name of the document of the codec this set reads the body of an
     /// entry of the known identity `id` of the chain at `site` by, if it
     /// names one: what the read of the chain's bodies asks the number of the
-    /// codec it reads the body by for ([`crate::codec::ChainBodies::read_ranked`]).
+    /// codec it reads the body by for ([`crate::codec::ChainBodies::read_chosen`]).
     /// A set that names no body, as the document's names none, is not
     /// searched.
     #[inline]

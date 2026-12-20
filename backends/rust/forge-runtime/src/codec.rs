@@ -347,10 +347,10 @@ pub use crate::records::{
 // read of a known identity's body, whose view the hook is shown
 // (`ChainBodies`, `BodyHook`, docs/adr/0225, D7, amendment of 2026-12-20).
 pub use crate::chain::{
-    read_chain_into, read_known_body, walk_chain, walk_chain_with, Admits, AdmitsEvery,
-    AdmitsReading, ChainAdmit, ChainBodies, ChainEnd, ChainEnds, ChainRule, ChainRules,
-    ChainScanRule, ChainScanTable, ChainSiteRule, EntryAdmitted, EntryCarriers, Kept, KeptEntry,
-    KeptPlaces, Repeat, KNOWN_IDENTITIES, NO_PLACE,
+    read_chain_into, read_entry_body, read_known_body, walk_chain, walk_chain_with, Admits,
+    AdmitsEvery, AdmitsReading, ChainAdmit, ChainBodies, ChainEnd, ChainEnds, ChainRule,
+    ChainRules, ChainScanRule, ChainScanTable, ChainSiteRule, EntryAdmitted, EntryCarriers, Kept,
+    KeptEntry, KeptPlaces, Repeat, KNOWN_IDENTITIES, NO_PLACE,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

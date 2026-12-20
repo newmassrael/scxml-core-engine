@@ -428,7 +428,8 @@ impl BodyReadSites {
                 *held = held.and(read_at(body_view_sites));
             }
         }
-        let admissions = SetAdmissions::count(set);
+        let chain_bodies = SetChainBodies::count(set);
+        let admissions = SetAdmissions::count(set, &chain_bodies);
         let scans = SetScans::count(set);
         Self {
             reads: sites,
@@ -439,7 +440,7 @@ impl BodyReadSites {
             view_reads: SetViewReads::count(set, &scans, &admissions),
             scans,
             admissions,
-            chain_bodies: SetChainBodies::count(set),
+            chain_bodies,
             writes,
             head_writes: SetHeadWrites::count(set),
         }

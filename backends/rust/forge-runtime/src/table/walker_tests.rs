@@ -16,7 +16,7 @@ use super::*;
 use crate::__private::Sealed;
 use crate::chain::{
     read_known_body, ChainAdmit, ChainBodies, ChainEnd, ChainScanTable, KeptEntry, KeptPlaces,
-    Repeat,
+    Repeat, NO_PLACE,
 };
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
@@ -2583,7 +2583,7 @@ const HOPS_ROWS: [CodecRow; 2] = [
         Form::Chain {
             scan: &EXTS_SCAN,
             site: &EXTS_SITE,
-            admit: Some(&EXTS_ADMIT),
+            admit: Some(&EXTS_READING),
             kept: None,
             entry: &HOP,
             held: <HopChain<'static> as StatedContainer>::HELD,
@@ -2780,8 +2780,12 @@ impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
 }
 
 /// The number of the codec [`HopBodies`] reads the body of each rank of the
-/// chain of [`Hops`] by: identity 1's by [`HopValueWalk`].
-const HOP_NUMBERS: &[u8] = &[0];
+/// chain of [`Hops`] by: identity 1's by [`HopValueWalk`], identity 2's by none.
+const HOP_NUMBERS: &[u8] = &[0, NO_PLACE];
+
+/// What the chain of [`Hops`] admits ([`EXTS_ADMIT`]), the body of each rank
+/// read at [`HOP_NUMBERS`].
+const EXTS_READING: ChainAdmit = EXTS_ADMIT.reading(HOP_NUMBERS);
 
 /// A typed hook of a view's chain that keeps what it is shown, in order: each
 /// body's identity and view, and each entry's header.
@@ -2826,7 +2830,7 @@ fn hops_with_bodies(
     use core::sync::atomic::Ordering;
     HOP_BODY_READS.store(0, Ordering::Relaxed);
     let mut typed = HopShows::default();
-    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>(HOP_NUMBERS);
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>();
     let _view: Hops<'_> = read_hooked(reader, &mut hook);
     let refused = reader.refused().map(|(_, refused)| refused.why);
     (

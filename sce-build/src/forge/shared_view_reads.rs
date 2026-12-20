@@ -162,7 +162,7 @@ impl SetViewReads {
                     entry.codec.flag_inputs.len(),
                 )
                 .is_some_and(|scan| scans.shares(&scan))
-                    && admissions.shares_the_chain_s(field, entry.codec)
+                    && admissions.shares_the_chain_s(&member.codec.name, field, entry.codec)
                     && !member.codec.reads_a_body_of(&field.id)
             });
             if !chains_shared {

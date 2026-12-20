@@ -44,12 +44,13 @@ pub trait TableHook<'f> {
     ) -> Result<(), EntryRefused>;
 
     /// Read the body of the entry of the identity `id`, whole, of the chain at
-    /// `site` (`entry_of`), which occupies `entry`, whose identity has the rank
-    /// `rank` among those the chain's document states and which its admission
-    /// showed, as `set` judges it, and show its view to the hook:
-    /// [`ChainBodies::read_ranked`] of the bodies of the chain's entry codec, at
-    /// the chain's numbers. The walker asks it once of each such entry, before
-    /// the entry is shown ([`Self::entry`]); `Err` is the entry's refusal.
+    /// `site` (`entry_of`), which occupies `entry`, which its admission showed,
+    /// whose rank's body the admission reads by the codec numbered `body`
+    /// ([`crate::codec::ChainAdmit::reading`]), as `set` judges it, and show its
+    /// view to the hook: [`ChainBodies::read_chosen`] of the bodies of the
+    /// chain's entry codec. The walker asks it once of each such entry of a
+    /// chain whose admission reads a body, before the entry is shown
+    /// ([`Self::entry`]); `Err` is the entry's refusal.
     ///
     /// A hook of a table none of whose chains reads a body by a codec reads
     /// none, as the hook of an owned read and of the read of a list's entries
@@ -61,7 +62,7 @@ pub trait TableHook<'f> {
         _reader: &mut SceReader<'f>,
         _entry_of: (&'static ChainSite, u64),
         _set: &AdmissionSet,
-        _rank: u32,
+        _body: u8,
         _entry: &'f [u8],
     ) -> Result<(), Refusal> {
         Ok(())
@@ -152,14 +153,12 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// type and entry type, as a printed read asks one impl of a hook per entry
 /// type it shows. An entry of another type is admitted, as `()` admits it.
 /// The bodies of the known identities of the chains it is shown are read by
-/// `B` ([`ChainBodies`]) at the numbers it holds by rank, and their views shown
-/// to the typed hook: `()`, of [`Self::new`], reads none, as a chain none of
-/// whose bodies a codec reads asks; [`Self::reading`] names the bodies of the
-/// entry codec of a chain that reads them, and the chain's numbers.
+/// `B` ([`ChainBodies`]) at the numbers each chain's admission holds, and
+/// their views shown to the typed hook: `()`, of [`Self::new`], reads none, as
+/// the chains over an entry none of which reads a body ask; [`Self::reading`]
+/// names the bodies of the entry codec of chains that read them.
 pub struct ChainHookOf<'h, H, E, B = ()> {
     hook: &'h mut H,
-    /// The number of the codec `B` reads the body of each rank by.
-    numbers: &'static [u8],
     entry: PhantomData<fn(&E) -> B>,
 }
 
@@ -168,7 +167,6 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
     pub fn new(hook: &'h mut H) -> Self {
         Self {
             hook,
-            numbers: &[],
             entry: PhantomData,
         }
     }
@@ -176,12 +174,11 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
 
 impl<'h, H, E, B> ChainHookOf<'h, H, E, B> {
     /// This table hook, the bodies of the chains it is shown read by `C`, the
-    /// body of each rank at the number `numbers` holds for it
-    /// ([`crate::codec::AdmitsReading::new`]).
-    pub fn reading<C>(self, numbers: &'static [u8]) -> ChainHookOf<'h, H, E, C> {
+    /// body of each rank at the number each chain's admission holds for it
+    /// ([`crate::codec::ChainAdmit::reading`]).
+    pub fn reading<C>(self) -> ChainHookOf<'h, H, E, C> {
         ChainHookOf {
             hook: self.hook,
-            numbers,
             entry: PhantomData,
         }
     }
@@ -210,17 +207,10 @@ where
         reader: &mut SceReader<'f>,
         entry_of: (&'static ChainSite, u64),
         set: &AdmissionSet,
-        rank: u32,
+        body: u8,
         entry: &'f [u8],
     ) -> Result<(), Refusal> {
-        B::read_ranked(
-            reader,
-            self.hook,
-            set,
-            entry_of,
-            (self.numbers, rank),
-            entry,
-        )
+        B::read_chosen(reader, self.hook, set, entry_of, body, entry)
     }
 }
 
