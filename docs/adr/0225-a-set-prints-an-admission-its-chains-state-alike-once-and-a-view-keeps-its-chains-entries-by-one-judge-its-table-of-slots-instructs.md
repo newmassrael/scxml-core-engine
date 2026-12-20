@@ -412,6 +412,44 @@ of its own.
 
 No verdict moves, and no entry is shown, kept or noted otherwise; no generated code changes.
 
+Second amendment of 2026-12-20, at the same consumer's request: a known entry's body, the source info for one, was
+read by the judgement and read again by the consumer's hook, so the read the image spends on each such entry was two
+where one decides the frame. The body is read once, by the code that knows its type, and its view handed to the hook.
+
+- The judgement of an entry decides what is no body's: an unknown identity, mandatory or not, the reserved value and a
+  refused repeat, as it did. Whether a body is whole is decided by the one read of it, after the judgement and before
+  the entry is shown, and a body its codec refuses, or whose bytes left unread the set refuses, refuses the frame with
+  the refusal it did (`Refusal::MalformedBody`, `Refusal::UnreadBody`). An observer's read judges no entry, so it reads
+  no body.
+- The generated codec declares, for each chain a codec reads a known body of, a type of its own module, its bodies
+  (`{Codec}{Field}Bodies`, `ChainBodies`): a `match` on the rank of the entry's identity, one arm for each identity
+  whose body a codec reads, under the `cfg` it is known under, each the runtime's one read of a known body
+  (`read_known_body::<W, H>`) at the walk of the codec the set the reader carries names for it, where it names one,
+  and else at the document's. That read reads the body as a frame of its own and hands the view it read to the hook
+  (`BodyHook<'f, V>::body`, whose default does nothing), so the hook is shown the view the judgement of the body made.
+  The admission and its rules hold no read of a body: `ChainRules` is the reserved value alone, `SetBody` names its
+  codec and no read, and `KnownBody`, `BodyRead` and `read_body` are gone.
+- The bodies are named by the type of the admission the rule of the chain's site holds, `AdmitsReading<B>`, beside the
+  admission itself, so the walker of a chain whose bodies a codec reads is an instance of its own, monomorphised at
+  them and at the hook; no function pointer and no trait object stands for a read, and a chain none of whose bodies a
+  codec reads walks by the instance it did (`Admits::Bodies` is `()`). The rule's type and `ChainHook::walk` keep
+  their parameters, so a generated read and a hook's own walker name them as they did.
+- A table's walker reads a known body through its hook: the generated hook trait answers `read_table_body` by the
+  bodies of each chain of its codec, and the hook trait of each codec it hands its hook to, as it answers
+  `show_table_entry`, and the adapter a table is handed calls it (`TableHook::read_body`, whose default reads none).
+- The hook trait of a codec asks for the `BodyHook` of each view a body of its chains is read as, through a trait of
+  its module where the view is read only in a build with a feature, as it asks for a gated codec's hook trait. Every
+  type is one of none, `()` among them.
+- An admission is then what judges the entries and names no codec besides its entry codec, so an admission the chains
+  of a set state alike is printed once in its entry codec's module, whatever bodies each chain reads (D1); the item
+  of the set's module of shared bodies that held an admission that reads a body (docs/adr/0229, D9) is gone, and an
+  admission that read none keeps its name. A view whose chains read a body is read by no body of a shape it shares
+  (D4), since the rule of its site names a type of its own module.
+
+No verdict moves: each entry is judged, its body read, shown, kept and noted as it was, and an observer reads every
+frame whole. A consumer's hook that implements a codec's hook trait implements `BodyHook` for each body view it
+asks for, an empty `impl` where it reads nothing of the body.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -506,6 +544,16 @@ No verdict moves, and no entry is shown, kept or noted otherwise; no generated c
   (`an_admission_notes_only_the_identities_whose_repeat_it_refuses`); an identity whose body no codec reads is shown
   unread beside one whose body is read
   (`an_identity_whose_body_no_codec_reads_is_shown_unread_beside_one_whose_body_is_read`).
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, second amendment of 2026-12-20): a known body is
+  read once in a walk and its view is the hook's, shown before its entry; a body the hook refuses refuses the frame;
+  an observer reads none (`a_known_body_is_read_once_in_a_walk_and_its_view_is_the_hooks`); and
+  `table/walker_tests.rs`: a table's walker reads each known body once through its hook
+  (`a_views_table_reads_each_known_body_once_and_shows_its_view_to_the_hook`).
+- `sce-build/src/forge/shared_admissions.rs`, `tests` (D7, second amendment of 2026-12-20): an admission holds no
+  part of a chain's bodies, and the text it is named by keeps the name of one that read none.
+- `backends/rust/forge-conformance`'s `forge_chain_admission_sets` (D7, second amendment of 2026-12-20): the hook
+  is shown each known body as the view its codec read, by the set's codec where the set names one, before the entry
+  (`the_hook_is_shown_each_known_body_as_the_view_its_codec_read`).
 - `sce-build/src/forge/generator/rust_view.rs`, `tests` (D7): a chain that carries a value is scanned by its
   table, with and without an admission.
 - `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed
@@ -528,6 +576,10 @@ No verdict moves, and no entry is shown, kept or noted otherwise; no generated c
   request has a flag a parent sets, and its response another field list.
 - A reader of a generated module finds a shared admission by its name in the entry codec's module; the chain's
   doc comment says where it is.
+- Every generated Rust codec a chain of which reads a known body by a codec moves (D7, second amendment of
+  2026-12-20): it prints the chain's bodies, its site's rule admits by `AdmitsReading`, its rules and sets name no
+  read, and its hook trait asks for each body view's `BodyHook`. Every hook trait gains `read_table_body` and its
+  adapter `read_body`. No golden of the tree reads a body by a codec.
 - A generated Rust tree whose set shares a body (D6) gains one file, `shared_bodies.rs`, beside its codec
   modules, and its consumer declares `mod shared_bodies` under no codec's feature; the first codec of each group
   no longer prints the body, and each call names `super::shared_bodies`. A consumer that generates its set one

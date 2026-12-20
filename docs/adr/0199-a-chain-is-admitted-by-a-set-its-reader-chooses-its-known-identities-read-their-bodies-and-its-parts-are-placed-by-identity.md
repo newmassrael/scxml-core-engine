@@ -403,6 +403,18 @@ body to `read_body` at the body codec's walk and refuses a printed read function
 to the same read; `shared_admissions.rs` holds the context of a shared admission to the read its codec answers;
 the runtime's `chain` tests read every known body by `read_body`.
 
+
+## Amendment (2026-12-20): a known body is read once in a walk, and its view handed to the hook
+
+Requested by a downstream consumer, 2026-12-20: a known entry's body was read by the judgement and read again by the
+hook that needed its value. The body is now read once, after the entry's judgement and before the entry is shown, by
+a type the generated codec declares for the chain, which reads it by the codec the set names or the document's, at
+the runtime's one read of a known body (`read_known_body` at the codec's walk), and hands the view it read to the
+hook (`BodyHook`). The chain's rules, a shared admission and a set's bodies hold no read, and `read_body`,
+`KnownBody` and `BodyRead` are gone (docs/adr/0225, D7, second amendment of 2026-12-20). What a body is, which
+bytes it occupies, the order of the judgement (D5), what a refusal records and the bytes a body leaves unread are
+unchanged.
+
 ## Amendment (2026-12-17): a reader's set may refuse every entry its chain does not know (SR26)
 
 Requested by a downstream consumer, 2026-12-17, whose reader of one kind of frame admits nothing it has no name for

@@ -298,6 +298,11 @@ codec's module. The item is then the rules and the admission alone; what makes i
 names each body's codec, is unchanged. One read of each body codec, and one rules constant and one admission per
 distinct admission, are what a set holds.
 
+Amendment of 2026-12-20 (docs/adr/0225, D7, second amendment of 2026-12-20): an admission holds no read of a body,
+which a type of the chain's own module reads, so it names no codec besides its entry codec and is printed once in
+its entry codec's module as D1 prints one, whatever bodies its chains read. The item of the module of shared bodies
+this decision added is gone.
+
 ## Consequences
 
 - A C11 node reads a frame as a participant through `<codec>_decode_admitting` and as an observer through

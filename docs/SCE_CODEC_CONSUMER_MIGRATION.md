@@ -8756,3 +8756,38 @@ Landing: the commit that adds this section. No byte any codec writes or reads ch
 - **A codec field, flag, or a CBOR or content-line entry named `staticmethod` is refused on Python** as well, with
   the reason that the generated class body evaluates it: the `@staticmethod` on `dispatch` comes after the
   fields, and a field of that name with a default would be called in its place. Before, the name was accepted.
+
+## A Rust chain reads a known body once and hands its view to the hook: `BodyHook` (ADR 0225, D7, second amendment of 2026-12-20)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict does: each entry
+is judged, its body read, shown, kept and noted as it was, and an observer reads every frame whole. What reads a
+known body, and what a hook is shown of it, change.
+
+- **A hook is shown each known body as the view its codec read, before the entry: `BodyHook<'f, V>`.** Its one
+  method, `body(&mut self, site, id, body: &V, bytes: &'f [u8])`, does nothing unless the hook says otherwise, and an
+  `Err` it answers refuses the frame as one `ChainHook::entry` answers does. A codec's hook trait asks for the
+  `BodyHook` of each view a body of its chains is read as, so a consumer's hook of a codec whose chain reads a body
+  by a codec adds `impl<'f> BodyHook<'f, CodecXView> for MyHook {}` for each such view (`CodecXView<'f>` where the
+  view borrows the frame), and moves into `body` what its `entry` read again of the body. `()` is every
+  `BodyHook`.
+- **The read of a body is the generated codec's: `{Codec}{Field}Bodies`**, a type that implements `ChainBodies` and
+  reads each identity's body by the codec the reader's set names for it, else the document's, through the runtime's
+  `read_known_body::<W, H>`. The rule of such a chain's site admits by `AdmitsReading<{Codec}{Field}Bodies>`
+  (`AdmitsReading::new(&ADMIT)`) in place of `&'static ChainAdmit`; `Admits` names the bodies it reads
+  (`Admits::Bodies`, `()` but for `AdmitsReading`). A hook's own walker (`ChainHook::walk`) adds the bound
+  `A::Bodies: ChainBodies<'f, Self>` and calls `walk_chain_with::<W, Self, A, K>` as it did, or calls
+  `rule.read_body(reader, hook, carrier, rank, bytes)` after `admit` where it walks by hand.
+- **`ChainRules` is the reserved value alone.** `ChainRules::reading`, `KnownBody`, `BodyRead` and `read_body` are
+  gone, and so is `AdmissionSet::body_of`: `SetBody` is `{ site, id, codec }`, and `AdmissionSet::body_codec(site,
+  id)` answers the name of the codec a set reads an identity's body by. A `SetBody` written by hand drops its
+  `read`.
+- **`Admits::admit` and `ChainAdmit::admit` take no entry bytes, nor do `ChainAdmit::admits` and
+  `ChainAdmit::judge`**, which take no site either: the judgement reads no body. `ChainAdmit::admit(reader, site,
+  carrier, &mut seen)` answers the same `EntryAdmitted`.
+- **A table's hook reads the bodies of the chains a table admits: `TableHook::read_body`**, whose default reads none.
+  Each generated hook trait answers it by `read_table_body`, hidden, and `{Codec}TableHook` calls it; a
+  `ChainHookOf` reads by the bodies `.reading::<B>()` names.
+- **An admission shared by a set's chains is printed in its entry codec's module whatever bodies they read.** The
+  `super::shared_bodies::CHAIN_ADMIT_<digest>` of a chain that read a body is now `super::<entry>::CHAIN_ADMIT_<digest>`
+  under another digest; an admission that read none keeps its name. A view whose chains read a body is read by its
+  own body, not by one its set shares.
