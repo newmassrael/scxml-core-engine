@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the codec a chain over codec_bodies_entry_one reads the body of a
+     known identity by (docs/adr/0199, D4; docs/adr/0225, D7, fourth amendment
+     of 2026-12-20): the bytes of the entry after its header, read as a frame
+     of their own, whose decode takes no input.
+
+       byte 0.. : value (uint8) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_bodies_byte">
+  <datamodel>
+    <sce:field id="value" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

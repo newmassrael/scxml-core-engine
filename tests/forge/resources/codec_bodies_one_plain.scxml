@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a chain over codec_bodies_entry_one that states which entries it
+     admits and reads the body of none of its identities (docs/adr/0225, D7, fourth amendment of 2026-12-20).
+     Every chain of the set over one entry codec that states an admission is
+     walked at one type, the bodies of the entry codec, whether it reads a
+     body or none: its admission holds the number of the codec each rank's body
+     is read by, none where it reads none, so the set's chains over the entry
+     are one instance of the runtime's walker. The chain states no depth, so
+     its view is read as a deployment bounds it (docs/adr/0077 §7).
+
+       byte 0  : kind    (uint8)
+       byte 1..: extensions, each laid out as codec_bodies_entry_one says, Z set on every
+                 entry but the last
+       last    : trailer (uint8) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_bodies_one_plain">
+  <sce:import src="codec_bodies_entry_one.scxml" kind="codec" as="codec_bodies_entry_one"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="codec_bodies_entry_one" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M">
+      <sce:known id="0x1" mandatory="false"/>
+      <sce:known id="0x3" mandatory="false"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: an entry of the chains of the set over which one
+     walk is printed for each entry codec (docs/adr/0225, D7, fourth amendment
+     of 2026-12-20); codec_bodies_entry_one is the other entry codec of the set, of another
+     value, so the two are walked by two instances of the runtime's walker.
+
+     One header holds the entry's kind, the mark of an entry its reader must
+     understand, and the flag that says another entry follows; the bytes after
+     it are the entry's body, which a chain may read by a codec of its own:
+
+       byte 0  : header (ext_id:4 at bit 0, M at bit 4, Z at bit 7)
+       byte 1..: value  (uint16) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_bodies_entry_two">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M"      bit="4"/>
+      <sce:flag name="Z"      bit="7"/>
+    </sce:flags>
+    <sce:field id="value" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+  </datamodel>
+</scxml>

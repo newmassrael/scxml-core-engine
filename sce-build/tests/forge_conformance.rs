@@ -2883,6 +2883,53 @@ fn forge_codec_zenoh_ext_entry_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_entry", "codec_zenoh_ext_entry.rs");
 }
 
+// docs/adr/0225, D7, fourth amendment of 2026-12-20: two entry codecs, and
+// over each a chain that reads the body of a known identity by a codec and one
+// that reads none, every one stating its admission. The goldens are one set,
+// so each entry codec's golden prints the bodies of the chains over it, and
+// each chain admits by them, its admission holding its numbers or none;
+// `scripts/codec_frame_probe.sh` holds the image of the four chains' reads to
+// one walker for each entry codec.
+#[test]
+fn forge_codec_bodies_entry_one_rust() {
+    assert_standalone_forge_rust("codec_bodies_entry_one", "codec_bodies_entry_one.rs");
+}
+
+#[test]
+fn forge_codec_bodies_entry_two_rust() {
+    assert_standalone_forge_rust("codec_bodies_entry_two", "codec_bodies_entry_two.rs");
+}
+
+#[test]
+fn forge_codec_bodies_byte_rust() {
+    assert_standalone_forge_rust("codec_bodies_byte", "codec_bodies_byte.rs");
+}
+
+#[test]
+fn forge_codec_bodies_word_rust() {
+    assert_standalone_forge_rust("codec_bodies_word", "codec_bodies_word.rs");
+}
+
+#[test]
+fn forge_codec_bodies_one_reading_rust() {
+    assert_standalone_forge_rust("codec_bodies_one_reading", "codec_bodies_one_reading.rs");
+}
+
+#[test]
+fn forge_codec_bodies_one_plain_rust() {
+    assert_standalone_forge_rust("codec_bodies_one_plain", "codec_bodies_one_plain.rs");
+}
+
+#[test]
+fn forge_codec_bodies_two_reading_rust() {
+    assert_standalone_forge_rust("codec_bodies_two_reading", "codec_bodies_two_reading.rs");
+}
+
+#[test]
+fn forge_codec_bodies_two_plain_rust() {
+    assert_standalone_forge_rust("codec_bodies_two_plain", "codec_bodies_two_plain.rs");
+}
+
 // ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
 // import's dispatch at an arm and at the default arm.
 #[test]
