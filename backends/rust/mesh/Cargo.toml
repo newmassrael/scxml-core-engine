@@ -196,9 +196,12 @@ serde_json = { version = "1", optional = true }
 # The generator, with its commands (`cli`): the build script writes the standard
 # Mesh documents, the tree `mesh-rust`, into OUT_DIR as their generator
 # (docs/adr/0097). It runs on the host, so a browser or a device build takes it
-# as any other.
+# as any other. Without sce-build's default features: the standard documents are
+# validated against the schema by this repository's own lanes, and the build
+# script needs neither the schema validator (`xsd`, libxml2) nor the Swift
+# reader. A consumer's workspace that builds this crate does not link libxml2.
 [build-dependencies]
-sce-build = { path = "../../../sce-build", features = ["cli"] }
+sce-build = { path = "../../../sce-build", default-features = false, features = ["cli"] }
 
 [dev-dependencies]
 # The default provider, which the tests pass to every configuration they make.
