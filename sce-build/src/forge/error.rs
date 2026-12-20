@@ -8087,11 +8087,13 @@ pub enum ExprError {
     /// Separate from [`ExprError::PropertyNotCallable`] because the
     /// repair that variant offers is false here. That one says the name
     /// holds a value and dropping the call is the whole repair; a
-    /// namespace holds no value this datamodel hands out. `Math` is not
-    /// even a table on the engines — [`crate::ecmascript::lua`] rewrites
-    /// `Math.<member>` to Lua's own `math`, so the identifier never
-    /// reaches one — and answering `Math()` with *"write Math without
-    /// the call"* would repair a refusal into a silent `nil`.
+    /// namespace holds no value this datamodel hands out. On the engines
+    /// that lower to Lua, `Math` read whole is the table the shared library
+    /// installs for a reference the frontend cannot prove is the namespace
+    /// ([`crate::ecmascript::lua`] writes a proved `Math.<member>` in Lua's
+    /// own `math`), and that table gives each function back as text: so
+    /// answering `Math()` with *"write Math without the call"* would repair
+    /// a refusal into a copy whose functions are not functions.
     ///
     /// So there is no single replacement, and none is offered. The
     /// members that may stand in that position are the whole of what the
@@ -8116,12 +8118,12 @@ pub enum ExprError {
     /// The read half of [`ExprError::NamespaceNotCallable`]. Written as
     /// the call it is a TypeError on every engine; read as a value it is
     /// worse than that, because the engines disagree. The four backends
-    /// that lower to Lua answer `Math` with a `ReferenceError` — the
-    /// emitter rewrites `Math.<member>` to Lua's own `math`, so the
-    /// capitalised name is bound nowhere — while the two that hand the
-    /// author's ECMAScript to an ECMAScript engine answer with the
-    /// object the language defines. One document, two meanings, and
-    /// nothing said at build time.
+    /// that lower to Lua answer `Math` with the table the shared library
+    /// installs for a reference the frontend cannot prove, whose functions
+    /// read back as text, while the two that hand the author's ECMAScript
+    /// to an ECMAScript engine answer with the object the language
+    /// defines. One document, two meanings, and nothing said at build
+    /// time.
     ///
     /// So the name is legal in one position: as the receiver of a
     /// member. `members` documents that position and no `fix` rides,

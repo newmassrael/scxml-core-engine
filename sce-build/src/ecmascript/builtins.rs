@@ -729,9 +729,10 @@ pub fn uncallable_namespace(name: &str) -> Option<crate::forge::error::ExprError
 /// The third face of the same fact, after [`unsupported_member`] and
 /// [`uncallable_namespace`]: `Math`, `JSON` and `Object` are reached
 /// through a member and nowhere else. A read is the position where the
-/// backends stopped agreeing — Lua answers `Math` with a
-/// `ReferenceError` and an ECMAScript engine answers with an object — so
-/// this is the arm that keeps one document from having two meanings.
+/// backends stopped agreeing — Lua answers `Math` with the table its
+/// shared library installs, whose functions read back as text, and an
+/// ECMAScript engine with the language's object — so this is the arm that
+/// keeps one document from having two meanings.
 ///
 /// Both halves of the vocabulary ride, unlike the call refusal: a read
 /// may legally name `Math.PI`.

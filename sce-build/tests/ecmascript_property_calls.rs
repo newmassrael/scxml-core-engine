@@ -267,9 +267,11 @@ fn namespace_refused(source: &str) -> (String, Vec<String>) {
 /// where it is the call rather than the receiver of one.
 ///
 /// Driven from `Namespace::ALL` rather than a written-out list: the
-/// three differ in what they are at runtime — `Math` is not bound on the
-/// engines at all, `JSON` and `Object` are tables — and a rule written
-/// against one of those facts would leave the other two silent.
+/// three differ in what they are at runtime — `Math` is a table the shared
+/// library installs only for a reference the frontend cannot prove is the
+/// namespace, `JSON` and `Object` are tables every lowering reads — and a
+/// rule written against one of those facts would leave the other two
+/// silent.
 #[test]
 fn every_namespace_is_refused_when_it_is_the_call_itself() {
     for namespace in Namespace::ALL {
@@ -321,11 +323,14 @@ fn the_namespace_refusal_offers_the_callable_members_qualified() {
 ///
 /// Two claims, and the second is what makes the first matter. The
 /// frontend refuses the bare name as well, so the edit would trade one
-/// refusal for another; and the engine a generated machine runs does not
-/// bind the name at all, so a consumer that applied the edit anyway
-/// would trade a reported refusal for a failure at evaluation. A record
-/// carrying that as its `fix` would be telling an author to make the
-/// document worse.
+/// refusal for another; and what the engine a generated machine runs
+/// answers for the name is no value of the language's object. The shared
+/// library binds `Math` to the table a reference the frontend cannot
+/// prove reads its members through, and that table read whole gives each
+/// function back as text, so a consumer that applied the edit anyway would
+/// hand the document a copy whose `abs` is no function. A record carrying
+/// that as its `fix` would be telling an author to make the document
+/// worse.
 #[test]
 fn dropping_the_call_would_not_repair_the_namespace() {
     assert!(
@@ -333,12 +338,19 @@ fn dropping_the_call_would_not_repair_the_namespace() {
         "the bare namespace is accepted, so dropping the call would be a repair"
     );
     let (engine, session) = engine_with(&[]);
-    let evaluated = engine.evaluate_expression(&session, "Math");
-    assert!(
-        evaluated.is_err(),
-        "Math evaluated to {evaluated:?} — if the engine binds it after all, \
-         the refusal could offer dropping the call as its repair"
-    );
+    match engine.evaluate_expression(&session, "Math") {
+        Ok(ScriptValue::Object(members)) => assert_eq!(
+            members.get("abs"),
+            Some(&ScriptValue::String("[function]".to_string())),
+            "Math read whole kept abs as {:?} — if a function survives the \
+             read, the refusal could offer dropping the call as its repair",
+            members.get("abs")
+        ),
+        other => panic!(
+            "Math evaluated to {other:?}, not the table the shared library \
+             installs for a reference the frontend cannot prove"
+        ),
+    }
 }
 
 /// A namespace read as a value is refused wherever the read stands.
@@ -347,7 +359,7 @@ fn dropping_the_call_would_not_repair_the_namespace() {
 /// every read reaches: on its own, as an operand, under a computed key,
 /// inside a guard. A rule written only for the assignment would let the
 /// others through, and each of them is a place `Math` reaches the engine
-/// as a name it does not bind.
+/// as the table no read of the language's object would give.
 #[test]
 fn every_namespace_is_refused_where_it_stands_as_a_value() {
     // A lower bound on the sweep, not on the language: these are read
