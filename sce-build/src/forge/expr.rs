@@ -5230,13 +5230,7 @@ fn typed_integer_literal(target: ExprTarget, node: &TypedExpr) -> Option<String>
         ExprTarget::Swift => format!("{}({written})", swift::int_type(signed, bits)),
         ExprTarget::C | ExprTarget::Cpp | ExprTarget::Kotlin if wide => return None,
         ExprTarget::C => format!("{}INT{bits}_C({written})", if signed { "" } else { "U" }),
-        // A cast of the literal written with its suffix, not `std::uint8_t{1}`,
-        // which is a functional cast (docs/adr/0236, D1, "c-style cast").
-        ExprTarget::Cpp => format!(
-            "static_cast<{}>({written}{})",
-            cpp_int_type(signed, bits),
-            if signed { "" } else { "U" }
-        ),
+        ExprTarget::Cpp => cpp_literal_of_type(&written, signed, bits),
         ExprTarget::Kotlin => return kotlin_typed_literal(node).map(|literal| literal.to_string()),
         ExprTarget::Python | ExprTarget::Js => return None,
     })
@@ -14241,11 +14235,28 @@ fn cpp_integer_operation(
 /// `operand` in the type `work` an operation is done in: a literal written as a
 /// literal of that type, its suffix saying whether it is unsigned, and any other
 /// value converted to it where its own type is another ([`cpp_coerce`]).
+///
+/// A literal whose type its context set ([`land_integers`]: it met no declared
+/// operand, as in `1 << 40` or `~0` stored in a `uint64`) is the operand that
+/// gives the operation its width, so in a type wider than 32 bits it is written
+/// as a value of that type ([`cpp_literal_of_type`]): `1U` is 32 bits wide, and
+/// `1U << 40U` shifts past it. A literal that meets a declared operand is
+/// widened to the operand's type by the operator itself and keeps its suffix.
 fn cpp_operand_in(operand: &TypedExpr, work: InferredType) -> Result<CppExpr, ExprError> {
-    if let InferredType::Int { signed, .. } = work {
+    if let InferredType::Int { signed, bits } = work {
         if wide_literal(operand).is_none() {
             if let Some((text, negated)) = integer_literal_parts(operand) {
                 let digits = portable_number_literal(&text);
+                let typed_by_context =
+                    matches!(operand.ty.strip_quantity(), InferredType::Int { .. });
+                if bits > 32 && typed_by_context && (signed || !negated) {
+                    let written = if negated {
+                        format!("-{digits}")
+                    } else {
+                        digits
+                    };
+                    return Ok(CppExpr::atom(cpp_literal_of_type(&written, signed, bits)));
+                }
                 if !signed && !negated {
                     return Ok(CppExpr::atom(format!("{digits}U")));
                 }
@@ -14260,6 +14271,19 @@ fn cpp_operand_in(operand: &TypedExpr, work: InferredType) -> Result<CppExpr, Ex
         }
     }
     emit_cpp(operand, work)
+}
+
+/// The integer literal `written` (its digits, under the `-` the author wrote) as
+/// a value of the C++ integer type of `signed` and `bits`: a cast of the literal
+/// written with its suffix, `static_cast<std::uint64_t>(1U)`, not
+/// `std::uint64_t{1}`, which is a functional cast (docs/adr/0236, D1, "c-style
+/// cast").
+fn cpp_literal_of_type(written: &str, signed: bool, bits: u8) -> String {
+    format!(
+        "static_cast<{}>({written}{})",
+        cpp_int_type(signed, bits),
+        if signed { "" } else { "U" }
+    )
 }
 
 /// `operand` written as an unsigned literal, `7U`, when it is an integer
@@ -22612,6 +22636,31 @@ mod tests {
         assert_eq!(landed("0xAA", ExprTarget::Cpp, int(false, 8)), "0xAAU");
         assert_eq!(landed("7", ExprTarget::Cpp, int(false, 32)), "7U");
         assert_eq!(landed("7", ExprTarget::Cpp, int(true, 32)), "7");
+    }
+
+    /// SCE_FORGE.md §3.4.1, "The width of a shift": a literal that meets no
+    /// declared operand takes the type of the place it lands in, and C++ writes
+    /// it as a value of that type where the type is wider than the 32 bits a
+    /// suffixed literal holds: `1U << 40U` shifts past the width of `1U`, and
+    /// `~0U` stored in a `uint64` is 2^32 - 1. A literal beside a declared
+    /// operand keeps its suffix, which the operand widens, and one in a type of
+    /// 32 bits is the suffixed literal of that type.
+    ///
+    /// Turns red where `cpp_operand_in` writes a literal its context typed
+    /// `uint64` as `1U`.
+    #[test]
+    fn a_cpp_literal_alone_in_a_wide_operation_is_written_in_its_type() {
+        let cpp = ExprTarget::Cpp;
+        let u64t = int(false, 64);
+        let shifted = landed("prev | (1 << 40)", cpp, u64t);
+        assert!(
+            shifted.contains("static_cast<std::uint64_t>(1U) << 40U"),
+            "{shifted}"
+        );
+        assert!(!shifted.contains("(1U <<"), "{shifted}");
+        assert_eq!(landed("~0", cpp, u64t), "~static_cast<std::uint64_t>(0U)");
+        assert_eq!(landed("prev | 1", cpp, u64t), "prev | 1U");
+        assert_eq!(landed("~0", cpp, int(false, 32)), "~0U");
     }
 
     #[test]
