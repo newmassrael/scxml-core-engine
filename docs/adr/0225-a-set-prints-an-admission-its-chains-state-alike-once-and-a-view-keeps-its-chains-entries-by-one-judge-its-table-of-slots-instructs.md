@@ -28,6 +28,9 @@
 - Amended: 2026-12-20 (D7: the runtime's walkers judge each entry by one call to its admission, which notes only
   the identities whose repeat it refuses, at a downstream consumer's request to spend fewer instructions on the
   judgement of an entry).
+- Amended: 2026-12-20 (D4: the arms of a dispatching codec that are one shape are read by one body whatever their
+  build makes of them: a view that reaches no chain, the entry points of a hot body, and a codec its build lists as a
+  table whose forms no table states, at a downstream consumer's request for one read of its declarations alike).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -219,6 +222,57 @@ reading it as data would make the body read a flag a codec does not have.
 
 Where the body is printed, what its signature names and how it is named are D6's (amendment of 2026-12-14), which
 replaces the first codec's printing of it and its `read_shaped_<digest>` name.
+
+Amendment of 2026-12-20, at a downstream consumer's request: the read of its Declare message held 4,108 bytes, where
+the same work in another implementation holds 1,592; about 900 of them were each kind of declaration's own read, and
+885 the walk of each chain and the judgement of its entries, both held once per kind. The undeclarations of a
+subscriber, a queryable and a token read one identifier and one chain of extensions alike, and the other
+implementation reads them by one body. The consumer asked (a) whether the arms of a dispatching codec that read one
+shape can be read by one body, and (b) whether the walk of a chain can be held once, what differs between the arms
+handed as values, so long as a read of a declaration executes no more instructions than it does.
+
+What kept arms of one shape apart was found by test
+(`sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs`), and it is three conditions, none of them the
+count of the set's shapes, which groups such arms already:
+
+- A view whose read reaches no chain was given no shape at its generation, though the set counted it in a group: the
+  one body was printed only for a view whose read walks a chain. The tree's declaration set reads its undeclarations
+  of a subscriber, a queryable and a token so, an identifier and an extension body their caller's `Z` gates, and
+  its declarations of a subscriber and a token, an identifier and a wire expression; each arm printed its own read.
+- A body on the build's hot path shared nothing (`none hot` above), so a build whose hot roots reach a dispatcher
+  read each of its arms by a body of its own.
+- A codec the build lists as a table was refused as one its table reads, though a codec whose forms no table states
+  is printed in every build (docs/adr/0180, D1). An arm its caller hands a flag is such a codec, so a build that makes
+  its cold codecs tables read each such arm by a body of its own.
+
+Being an arm of a dispatching codec, and keeping an entry of a chain, kept no arm apart: arms of one shape that a
+build reads by no table and holds in no hot body read by one body already. The declaration of a queryable and the two
+of a key expression are each of a shape of their own by their documents: the first holds two fields more and a flag
+the others are not handed, and the other two an identifier of sixteen bits where the others hold thirty-two.
+
+- Every view of its own (one that holds a list, an embedded body or a variant) whose read names its codec only by its
+  chains' sites is read by the one body of its shape. Where no read of the view reaches a chain, the body is a read
+  handed no site and no hook (docs/adr/0195), `read` of the shape's type, and the view's `read` calls it; its
+  `read_into` stores the value whole, as for any view this decision reads.
+- A codec is read by its table where its build makes it a table and a table states its forms
+  (`rust_table::why_not_a_table`). The codecs of one shape answer the second part alike, so where one is printed
+  every one is.
+- The entry points of a hot body are read by the one body of its shape, as any printed body's are. Its forms held in
+  place (docs/adr/0140) stay its own and are held where a hot body reads it: no form held in place calls the one
+  body, so no site a hot body holds gains a call. A dispatcher's entry points read each arm by its entry point, one
+  call for the arm a frame holds; that call is now into the one body, out of line, where it was into the arm's own
+  read.
+- (b) is the structure D7 holds already. A chain is walked by `walk_chain_with`, one function out of line for each
+  entry walk, hook and admission type, handed the rule of its site, which holds the site, the scan table, the
+  admission and the slots its view keeps entries in, as a value (D7, amendment of 2026-12-18), and each entry is
+  judged by one call to `ChainAdmit::admit`, out of line and generic over nothing (D7, amendment of 2026-12-20). The
+  arms of one shape name the same entry walk, hook and admission type, so they walk by one instance, and the one body
+  holds the per-entry judgement where it was. Nothing is taken out of line per entry.
+
+What a read answers does not move: each field is read as it was, each refusal is the one it was, and each entry is
+shown to the hook at its own arm's site and kept in its own arm's view. A read of an arm executes the instructions it
+did and the call it made, unless the compiler held the arm's own read in place in its one caller: such a read gains
+one call and its return, which a body two arms or more read holds out of line (docs/adr/0137).
 
 ### D5. The heads of a set written alike are written by one body
 
@@ -452,6 +506,10 @@ asks for, an empty `impl` where it reads nothing of the body.
 
 ## Alternatives
 
+- **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
+  2026-12-20).** Rejected: held in each it is a copy per arm, which saves nothing, and called it adds a call where a
+  hot body holds its arm in place today.
+
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
   `static` has an address of its own and is never merged by the toolchain, and a text pass would decide a fact of
   the set after the generation that owns it.
@@ -483,6 +541,16 @@ asks for, an empty `impl` where it reads nothing of the body.
   sharing removes comes back.
 
 ## Tests
+
+- `sce-build/tests/a_set_reads_the_arms_of_one_shape_by_one_body.rs` (D4, amendment of 2026-12-20): the tree's
+  declaration set reads its undeclarations of a subscriber, a queryable and a token by one body and its declarations
+  of a subscriber and a token by another, each handed no site and no hook, and compiles, every warning denied; a
+  dispatcher's three undeclarations of one shape, each a chain that keeps an entry, read by one body in a build that
+  names no hot root, one whose hot root is the dispatcher (each arm holding its own form held in place) and the three
+  builds of its cold codecs, and a frame of each, read through the dispatcher, keeps the entry and shows it at that
+  arm's own site.
+- `sce-build/src/forge/shared_view_reads.rs`, `tests` (D4, amendment of 2026-12-20): the arms of the tree's
+  declaration dispatcher are grouped by what they read.
 
 - `backends/rust/forge-runtime/src/chain.rs`, `tests`: the keep keeps the last entry of each named identity in
   its slot and nothing of another; it keeps by the identity whole, its mandatory mark among its bits; two keeps with
@@ -561,6 +629,10 @@ asks for, an empty `impl` where it reads nothing of the body.
   site, the table and the admission, and a chain that carries a value prints no typed rule.
 
 ## Consequences
+
+- A generated Rust tree whose set holds two views or more of one shape that reach no chain, two hot bodies or more of
+  one shape, or two codecs or more of one shape that its build lists as tables and no table states, moves (D4,
+  amendment of 2026-12-20): the module of shared bodies gains the one body and each such view reads by it.
 
 - A generated tree whose set holds two chains or more of one admission over one entry codec moves: the entry's
   module gains the shared admission and each such chain loses its own. No golden of the tree holds such a set.
