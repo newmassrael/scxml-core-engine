@@ -304,20 +304,22 @@ fn checked_on_rust(document: &str) -> (bool, String) {
     )
 }
 
-/// The Rust machine holds a union's cases as its own records, so it reads a
-/// payload that holds one where it imports the records the cases hold, as it
-/// imports a record another record holds (docs/adr/0092, section 7), and
-/// refuses it by name, naming the record, where it does not.
+/// The Rust machine holds a union's cases as its own records (docs/adr/0092,
+/// section 7), each resolved in the scope of the document that declares it
+/// (docs/adr/0086, section 1.8, amended 2026-12-03): a record a case holds is
+/// held through the schema the statechart imports, under a name made for it
+/// where the statechart does not import the record's document, and under the
+/// statechart's own alias where it does. So the machine reads a payload that
+/// holds the union either way; a record the statechart's own text names is
+/// still refused without its import
+/// (`a_record_the_statechart_names_without_importing_it_is_refused`).
 #[test]
-fn a_rust_machine_reads_a_union_whose_case_records_it_imports() {
+fn a_rust_machine_reads_a_union_whether_or_not_it_imports_its_case_records() {
     let (ok, text) = checked_on_rust(&reader(""));
-    assert!(!ok, "the machine imports no record of a case:\n{text}");
-    for part in [
-        "generate/unsupported-feature",
-        "`record:Radius` names a record whose document the statechart does not import",
-    ] {
-        assert!(text.contains(part), "expected `{part}` in:\n{text}");
-    }
+    assert!(
+        ok,
+        "the machine reads the union through the schema it imports:\n{text}"
+    );
     let (ok, text) = checked_on_rust(&reader(
         "  <sce:import kind=\"event-schema\" src=\"shape_radius_minimal.scxml\" as=\"Radius\"/>\n  \
          <sce:import kind=\"event-schema\" src=\"shape_rect_minimal.scxml\" as=\"Rect\"/>\n",
