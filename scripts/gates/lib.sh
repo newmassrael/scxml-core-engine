@@ -1088,9 +1088,9 @@ _sce_gate_cache_value() {
 }
 
 # The command a gate's tests are started under, read by the runs of this file
-# that start a tree's programs (`sce_gate_w3c_cpp_suite`). Empty, but where
-# `sce_gate_tsan_start` found that ThreadSanitizer starts on this machine only
-# with address randomisation off.
+# that start a tree's programs (`sce_gate_w3c_cpp_suite`). Empty, but for
+# ThreadSanitizer's programs where the machine lets `sce_gate_tsan_start` turn
+# address randomisation off.
 SCE_GATE_RUN_UNDER=()
 
 # Usage: sce_gate_tsan_start <program> <list file> [<argument>...]
@@ -1122,39 +1122,43 @@ sce_gate_tsan_start() {
     # ThreadSanitizer, and their accesses are not the engine's.
     export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1"
 
-    # WHETHER ThreadSanitizer CAN START HERE. Its runtime keeps its shadow memory
-    # at fixed addresses and refuses to start when the kernel has placed a
-    # mapping where it does not expect one ("unexpected memory mapping"; a newer
-    # runtime says its "memory layout is incompatible" and tries to turn the
-    # randomisation off itself), which a kernel randomising mmap with more bits
-    # than the runtime knows does: measured 2026-09-25 on the build machine
-    # (scripts/build_tsan.sh), every program died so before its first test and
-    # ran to completion under `setarch -R`. So the program is asked for its list
-    # of cases first, and when the runtime refuses, asked again with address
-    # randomisation off. A sandbox that refuses that too (Docker's default
-    # seccomp profile refuses the personality it asks for) is a fact about the
-    # machine, not about the tree.
-    SCE_GATE_RUN_UNDER=()
-    if "$program" --gtest_list_tests "$@" >"$list" 2>&1; then
-        return 0
-    fi
-    grep -qE 'unexpected memory mapping|memory layout is incompatible' "$list" || {
-        cat "$list" >&2
-        sce_gate_fail "$program did not list its cases"
-    }
-    local refused
+    # WHERE ThreadSanitizer CAN START. Its runtime keeps its shadow memory at
+    # fixed addresses and refuses to start when the kernel has placed a mapping
+    # where it does not expect one ("unexpected memory mapping"; a newer runtime
+    # says its "memory layout is incompatible"), which a kernel randomising mmap
+    # with more bits than the runtime knows (vm.mmap_rnd_bits above 28) does to
+    # SOME starts and not others: each start is its own draw of the layout.
+    # Measured 2026-09-25 on the build machine (scripts/build_tsan.sh), every
+    # program died so before its first test and ran to completion under
+    # `setarch -R`; and in CI, where one start was asked and started, one
+    # program of 205 then died so and wrote no report (w3c_cpp_185 on
+    # 2026-12-19, w3c_cpp_554 on 2026-12-20). So one start that succeeds says
+    # nothing of the next, and the gate does not ask one: every program starts
+    # with address randomisation off wherever the machine allows it, and so
+    # starts the same way each time. Where it does not (Docker's default
+    # seccomp profile refuses the personality `setarch -R` asks for), the
+    # programs start as they are only where the kernel randomises no more bits
+    # than the runtime knows; elsewhere that is a fact about the machine, not
+    # about the tree.
+    local refused rnd_bits
     refused="$(mktemp)"
     sce_gate_on_exit "rm -f '$refused'"
     SCE_GATE_RUN_UNDER=(setarch "$(uname -m)" -R)
     if ! "${SCE_GATE_RUN_UNDER[@]}" true 2>"$refused"; then
-        cat "$list" "$refused" >&2
-        sce_gate_cannot_run "ThreadSanitizer's runtime refused this kernel's address layout, and this machine will not turn address randomisation off for it (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
+        SCE_GATE_RUN_UNDER=()
+        rnd_bits="$(cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null)"
+        if [[ ! "$rnd_bits" =~ ^[0-9]+$ ]] || (( rnd_bits > 28 )); then
+            cat "$refused" >&2
+            sce_gate_cannot_run "this kernel randomises mmap with ${rnd_bits:-an unread number of} bits (vm.mmap_rnd_bits), more than ThreadSanitizer's runtime knows, so some of its programs would not start, and this machine will not turn address randomisation off for them (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
+        fi
     fi
-    "${SCE_GATE_RUN_UNDER[@]}" "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {
+    ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]}"} "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {
         cat "$list" >&2
-        sce_gate_fail "$program did not list its cases with address randomisation off either"
+        sce_gate_fail "$program did not list its cases"
     }
-    sce_gate_step "ThreadSanitizer starts here only with address randomisation off; the cases run under setarch -R"
+    if (( ${#SCE_GATE_RUN_UNDER[@]} )); then
+        sce_gate_step "ThreadSanitizer's programs start with address randomisation off; the cases run under setarch -R"
+    fi
 }
 
 # ── The C++ W3C programs of one tree ──────────────────────────────────

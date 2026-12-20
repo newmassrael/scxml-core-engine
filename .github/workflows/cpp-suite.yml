@@ -543,10 +543,11 @@ jobs:
   # thread-safety cases, and the one program built and run
   # (scripts/gates/cpp-thread-safe.sh says why each). A job of its own for the
   # reason the WebAssembly half has its own: the trees share no build, and
-  # either one red must not stop the other from reporting. Where
-  # ThreadSanitizer's runtime cannot map around the kernel's address
-  # randomisation, the gate turns the randomisation off (setarch -R), or says it
-  # cannot and claims nothing (exit 3).
+  # either one red must not stop the other from reporting. The gate starts
+  # ThreadSanitizer's programs with address randomisation off (setarch -R)
+  # wherever the machine allows it; where it does not and the kernel
+  # randomises more than the runtime can map around, it says it cannot and
+  # claims nothing (exit 3).
   cpp-thread-safe:
     name: C++ event queue (SCE_THREAD_SAFE, under ThreadSanitizer)
     runs-on: ubuntu-24.04

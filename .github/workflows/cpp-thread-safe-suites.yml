@@ -318,9 +318,10 @@ jobs:
     # ThreadSanitizer's, and holds the runs to every case they list and every
     # fixture of the registry, so a tree that quietly configured the queue
     # without its lock, or a case that quietly skipped, fails with the cause
-    # named. Where ThreadSanitizer's runtime cannot map around the kernel's
-    # address randomisation, the gate turns the randomisation off (setarch -R),
-    # or says it cannot and claims nothing (exit 3).
+    # named. The gate starts ThreadSanitizer's programs with address
+    # randomisation off (setarch -R) wherever the machine allows it; where it
+    # does not and the kernel randomises more than the runtime can map around,
+    # it says it cannot and claims nothing (exit 3).
     - name: Run the C++ suites under ThreadSanitizer
       run: scripts/gate cpp-thread-safe-suites
 
