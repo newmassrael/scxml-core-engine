@@ -1205,11 +1205,15 @@ sce_gate_tsan_start() {
     # 2026-12-19, w3c_cpp_554 on 2026-12-20). So one start that succeeds says
     # nothing of the next, and the gate does not ask one: every program starts
     # with address randomisation off wherever the machine allows it, and so
-    # starts the same way each time. Where it does not (Docker's default
-    # seccomp profile refuses the personality `setarch -R` asks for), the
-    # programs start as they are only where the kernel randomises no more bits
-    # than the runtime knows; elsewhere that is a fact about the machine, not
-    # about the tree.
+    # starts the same way each time. A gate that starts them in an image asks
+    # for the seccomp profile that allows the personality `setarch -R` sets
+    # (`container_fixed_address_layout` in its entry), since Docker's default
+    # refuses it; there, as on a build machine, the bits the kernel would
+    # randomise (vm.mmap_rnd_bits) are never read, for with the persona set it
+    # randomises nothing. Where the machine still refuses, the programs start
+    # as they are only where the kernel randomises no more bits than the
+    # runtime knows; elsewhere that is a fact about the machine, not about the
+    # tree.
     local refused rnd_bits
     refused="$(mktemp)"
     sce_gate_on_exit "rm -f '$refused'"

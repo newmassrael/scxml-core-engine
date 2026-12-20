@@ -860,12 +860,13 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # asks for the user's name refuses to start without one (Bazel: "$USER is not
 # set, and unable to look up name of current user", embed-vendor, 2026-12-02).
 #
-# A gate whose entry asks for more of its image than every gate gets
-# (`container_user_namespaces`, a seccomp profile that is Docker's default and
-# the two rules that let its cases make their own user and network namespaces)
-# has the image started with
-# the arguments `gate_table.py container-options <slug>` names, and no other
-# gate's image is.
+# A gate whose entry asks for more of its image than every gate gets (a key of
+# `SECCOMP_PROFILES` in gate_table.py: `container_user_namespaces`, Docker's
+# default seccomp profile and the two rules that let its cases make their own
+# user and network namespaces; `container_fixed_address_layout`, the default
+# and the one rule that lets `setarch -R` start a ThreadSanitizer program with
+# address randomisation off) has the image started with the arguments
+# `gate_table.py container-options <slug>` names, and no other gate's image is.
 #
 # Docker missing, or an image that cannot be checked or pulled, is 3, could not
 # run: the machine cannot measure the gate, and a landing unit asks bx for

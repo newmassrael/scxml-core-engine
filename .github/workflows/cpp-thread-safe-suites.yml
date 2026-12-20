@@ -138,9 +138,11 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - '.github/actions/compile-cache/**'
-      # The image the gate runs in, and the step that signs in to the registry
-      # it is pulled from (ADR 0145).
+      # The image the gate runs in, the seccomp profile it is started with
+      # (`container_fixed_address_layout`), and the step that signs in to the
+      # registry it is pulled from (ADR 0145).
       - 'tools/ci-images/host/**'
+      - 'tools/ci-images/seccomp/fixed-address-layout.json'
       - '.github/actions/gate-image/**'
   pull_request:
     branches: [ main ]
@@ -258,9 +260,11 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - '.github/actions/compile-cache/**'
-      # The image the gate runs in, and the step that signs in to the registry
-      # it is pulled from (ADR 0145).
+      # The image the gate runs in, the seccomp profile it is started with
+      # (`container_fixed_address_layout`), and the step that signs in to the
+      # registry it is pulled from (ADR 0145).
       - 'tools/ci-images/host/**'
+      - 'tools/ci-images/seccomp/fixed-address-layout.json'
       - '.github/actions/gate-image/**'
   # 19:23 UTC daily (04:23 in Korea), off the hour GitHub schedules cluster on.
   schedule:

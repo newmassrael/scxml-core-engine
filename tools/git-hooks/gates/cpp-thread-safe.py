@@ -46,6 +46,13 @@
     # unit only where docker runs (`needs`).
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
+    # Its ThreadSanitizer programs start with address randomisation off
+    # (`sce_gate_tsan_start` in scripts/gates/lib.sh, `setarch -R`), which
+    # Docker's default seccomp profile refuses: the image starts with that
+    # profile and `personality` allowed for PER_LINUX | ADDR_NO_RANDOMIZE
+    # alone (`container_options` in gate_table.py). Under the default no
+    # hosted run could turn it off (five red jobs of 2026-12-20).
+    "container_fixed_address_layout": True,
     "cache": False,
     "no_cache_reason": "samples thread interleavings: the cases race the "
                        "queue and ThreadSanitizer reports only the races the "

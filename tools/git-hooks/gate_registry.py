@@ -1251,28 +1251,30 @@ CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
 CONTAINER_OPTIONS_MARKS = ('container-options "$slug"',
                            '${options[@]+"${options[@]}"}')
 
-# The default seccomp profile a gate's image starts from when its entry sets
-# `container_user_namespaces` (`container_options` in gate_table.py): the
-# default.json of github.com/moby/profiles/seccomp v0.3.0, the release Docker
-# Engine docker-v29.10.1 vendors (vendor/modules.txt of moby/moby at that
-# tag), kept verbatim at this path and pinned by its SHA-256. Copyright The
-# Moby Authors, Apache License 2.0. Fetched from
+# The default seccomp profile a gate's image starts from when its entry asks
+# for a profile of its own (`SECCOMP_PROFILES` and `container_options` in
+# gate_table.py): the default.json of github.com/moby/profiles/seccomp v0.3.0,
+# the release Docker Engine docker-v29.10.1 vendors (vendor/modules.txt of
+# moby/moby at that tag), kept verbatim at this path and pinned by its
+# SHA-256. Copyright The Moby Authors, Apache License 2.0. Fetched from
 # https://raw.githubusercontent.com/moby/moby/docker-v29.10.1/vendor/github.com/moby/profiles/seccomp/default.json
 # A later release is taken by replacing the file, its name and this digest,
-# and the profile gate_table.py names is written again from it.
-USER_NAMESPACE_SECCOMP_BASE = "tools/ci-images/seccomp/moby-profiles-seccomp-v0.3.0.json"
-USER_NAMESPACE_SECCOMP_BASE_SHA256 = (
+# and each profile gate_table.py names is written again from it: that default
+# with the rules `SECCOMP_ADDITIONS` names for its entry key, after its last,
+# and nothing else (`seccomp_profile_failures`).
+SECCOMP_BASE = "tools/ci-images/seccomp/moby-profiles-seccomp-v0.3.0.json"
+SECCOMP_BASE_SHA256 = (
     "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6")
-# The rules that profile adds to the default, after its last, and nothing
-# else. `unshare` is allowed when its flags name no namespace but a user and
-# a network one: the mask is CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS |
-# CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWTIME, and the masked flags must be 0
-# (Docker reads `value` as the mask of SCMP_CMP_MASKED_EQ, as the default's
-# own `clone` rule does). `setns` is allowed into a network namespace only
-# (nstype CLONE_NEWNET). Nothing is added for `clone` or `clone3`: the
-# cases run `unshare` and `nsenter` without --fork, so neither clones into a
-# namespace, and the default's ENOSYS for `clone3` is what makes the C
-# library fall back to `clone`.
+# The rules `container_user_namespaces` adds. `unshare` is allowed when its
+# flags name no namespace but a user and a network one: the mask is
+# CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID |
+# CLONE_NEWTIME, and the masked flags must be 0 (Docker reads `value` as the
+# mask of SCMP_CMP_MASKED_EQ, as the default's own `clone` rule does).
+# `setns` is allowed into a network namespace only (nstype CLONE_NEWNET).
+# Nothing is added for `clone` or `clone3`: the cases run `unshare` and
+# `nsenter` without --fork, so neither clones into a namespace, and the
+# default's ENOSYS for `clone3` is what makes the C library fall back to
+# `clone`.
 USER_NAMESPACE_SECCOMP_ADDITIONS = (
     {"names": ["unshare"], "action": "SCMP_ACT_ALLOW",
      "args": [{"index": 0,
@@ -1284,72 +1286,102 @@ USER_NAMESPACE_SECCOMP_ADDITIONS = (
      "args": [{"index": 1, "value": 0x40000000, "op": "SCMP_CMP_EQ"}],
      "comment": "Added for gates whose cases make their own user and network namespaces: setns(2) into a network namespace only (nstype CLONE_NEWNET)"},
 )
+# The rule `container_fixed_address_layout` adds: `personality` with the one
+# persona `setarch "$(uname -m)" -R` sets, PER_LINUX (0) with
+# ADDR_NO_RANDOMIZE (0x0040000). The default allows `personality` for PER_LINUX,
+# PER_LINUX32, UNAME26, the last two together and the query (0xffffffff), and
+# no persona with ADDR_NO_RANDOMIZE, so `setarch -R` is refused with EPERM in
+# every image started under it, and a ThreadSanitizer program there starts with
+# whatever layout the kernel draws (`sce_gate_tsan_start` in
+# scripts/gates/lib.sh). With the bit set the kernel randomises no mapping of
+# the program, so how many bits it would have randomised (vm.mmap_rnd_bits) no
+# longer matters. The runtime itself asks only the query when the bit is
+# already set. PER_LINUX32 with the bit (0x0040008) is what `setarch i386 -R`
+# asks, which no gate runs, so it is not allowed.
+ADDRESS_LAYOUT_SECCOMP_ADDITIONS = (
+    {"names": ["personality"], "action": "SCMP_ACT_ALLOW",
+     "args": [{"index": 0, "value": 0x0040000, "op": "SCMP_CMP_EQ"}],
+     "comment": "Added for gates whose ThreadSanitizer programs start with address randomisation off: personality(2) with PER_LINUX | ADDR_NO_RANDOMIZE (0x0040000), the persona setarch -R sets on the machine's own architecture"},
+)
+# The rules each entry key of `gate_table.SECCOMP_PROFILES` adds to the default.
+SECCOMP_ADDITIONS = {
+    "container_user_namespaces": USER_NAMESPACE_SECCOMP_ADDITIONS,
+    "container_fixed_address_layout": ADDRESS_LAYOUT_SECCOMP_ADDITIONS,
+}
 
 
-def user_namespace_profile_failures(base: bytes, profile: bytes) -> list[str]:
-    """What `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks`
+def seccomp_profile_failures(key: str, base: bytes, profile: bytes) -> list[str]:
+    """What `a-gate-image-starts-with-the-seccomp-profile-its-entry-asks`
     refuses of the default profile kept in the tree (`base`, its bytes) and
-    of the profile a gate's image starts with (`profile`): a default that is
-    not the pinned release's, and a profile that is anything but that default
-    with USER_NAMESPACE_SECCOMP_ADDITIONS after its last rule."""
+    of the profile an image whose entry sets `key` starts with (`profile`):
+    a default that is not the pinned release's, and a profile that is
+    anything but that default with `SECCOMP_ADDITIONS[key]` after its last
+    rule."""
     import hashlib
 
     failures: list[str] = []
-    if hashlib.sha256(base).hexdigest() != USER_NAMESPACE_SECCOMP_BASE_SHA256:
+    if hashlib.sha256(base).hexdigest() != SECCOMP_BASE_SHA256:
         failures.append(
-            f"container_user_namespaces: {USER_NAMESPACE_SECCOMP_BASE} is not "
-            f"the pinned release's default profile (SHA-256 "
-            f"{hashlib.sha256(base).hexdigest()}, pinned "
-            f"{USER_NAMESPACE_SECCOMP_BASE_SHA256})")
+            f"{key}: {SECCOMP_BASE} is not the pinned release's default profile "
+            f"(SHA-256 {hashlib.sha256(base).hexdigest()}, pinned "
+            f"{SECCOMP_BASE_SHA256})")
     try:
         default = json.loads(base)
         made = json.loads(profile)
     except ValueError as exc:
-        return failures + [f"container_user_namespaces: a profile is not JSON: {exc}"]
+        return failures + [f"{key}: a profile is not JSON: {exc}"]
     expected = dict(default)
     expected["syscalls"] = (list(default.get("syscalls", []))
-                            + [dict(rule) for rule in USER_NAMESPACE_SECCOMP_ADDITIONS])
+                            + [dict(rule) for rule in SECCOMP_ADDITIONS[key]])
     if made != expected:
         rules = made.get("syscalls", []) if isinstance(made, dict) else []
         more = [rule for rule in rules if rule not in expected["syscalls"]]
         fewer = [rule for rule in expected["syscalls"] if rule not in rules]
         failures.append(
-            f"container_user_namespaces: {gate_table.USER_NAMESPACE_PROFILE} is "
-            f"not {USER_NAMESPACE_SECCOMP_BASE} with USER_NAMESPACE_SECCOMP_ADDITIONS "
-            f"after its last rule: it adds {more!r}, lacks {fewer!r}, or differs "
-            f"in its order or outside its rules")
+            f"{key}: {gate_table.SECCOMP_PROFILES[key]} is not {SECCOMP_BASE} "
+            f"with SECCOMP_ADDITIONS[{key!r}] after its last rule: it adds "
+            f"{more!r}, lacks {fewer!r}, or differs in its order or outside "
+            f"its rules")
     return failures
 
 
-def container_user_namespace_failures(table, runner_body):
-    """What `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks`
+def container_seccomp_failures(table, runner_body):
+    """What `a-gate-image-starts-with-the-seccomp-profile-its-entry-asks`
     refuses of `table`'s entries and, unless `runner_body` is None, of the
-    body of `gate_in_container`."""
+    body of `gate_in_container`: a key of `gate_table.SECCOMP_PROFILES`
+    that is not True, set on a gate that runs in no image or for which
+    gate_table.py names no option, and two of them on one entry, since an
+    image starts with one profile."""
     failures: list[str] = []
     for slug, spec in sorted(table.items()):
-        if "container_user_namespaces" not in spec:
-            continue
-        if spec["container_user_namespaces"] is not True:
+        asked = [key for key in gate_table.SECCOMP_PROFILES if key in spec]
+        for key in asked:
+            if spec[key] is not True:
+                failures.append(
+                    f"{key}: {slug} declares {spec[key]!r}; it is True, or "
+                    f"absent when the gate needs no more than the default")
+            elif not spec.get("container"):
+                failures.append(
+                    f"{key}: {slug} asks its image for a seccomp profile and "
+                    f"runs in no image")
+            elif f"seccomp={gate_table.HERE.parent.parent / gate_table.SECCOMP_PROFILES[key]}" \
+                    not in gate_table.container_options(spec):
+                failures.append(
+                    f"{key}: gate_table.py names no option of `docker run` "
+                    f"for {slug} that starts its image with "
+                    f"{gate_table.SECCOMP_PROFILES[key]}")
+        if len(asked) > 1:
             failures.append(
-                f"container_user_namespaces: {slug} declares "
-                f"{spec['container_user_namespaces']!r}; it is True, or absent "
-                f"when the gate's cases make no namespaces")
-        elif not spec.get("container"):
-            failures.append(
-                f"container_user_namespaces: {slug} asks its image to let its "
-                f"cases make namespaces and runs in no image")
-        elif not gate_table.container_options(spec):
-            failures.append(
-                f"container_user_namespaces: gate_table.py names no option of "
-                f"`docker run` for {slug}, which asks for one")
+                f"seccomp: {slug} asks for {asked}, and an image starts with "
+                f"one profile; a profile that holds the rules of both is "
+                f"written as one key of its own")
     if runner_body is not None:
         for mark in CONTAINER_OPTIONS_MARKS:
             if mark not in runner_body:
                 failures.append(
-                    f"container_user_namespaces: `gate_in_container` in "
-                    f"scripts/gate no longer holds {mark!r}: an image whose "
-                    f"gate asks for more than every gate's would start "
-                    f"without it")
+                    f"seccomp: `gate_in_container` in scripts/gate no longer "
+                    f"holds {mark!r}: an image whose gate asks for more than "
+                    f"every gate's would start without it")
     return failures
 
 # The action a lane's job runs before `scripts/gate` runs a gate in an image,
@@ -7936,60 +7968,103 @@ def self_test(repo_root: Path) -> int:
                     f"container_env: {slug} hands {name} into its image and "
                     f"no workflow it mirrors ({spec.get('workflows')}) sets it")
 
-    # a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks.
-    # `container_user_namespaces` is True or absent, on a gate that runs in an
-    # image, and the runner starts that image with what
+    # a-gate-image-starts-with-the-seccomp-profile-its-entry-asks. Each key of
+    # `gate_table.SECCOMP_PROFILES` is True or absent, on a gate that runs in
+    # an image, one key an entry, and the runner starts that image with what
     # `gate_table.py container-options` names for it. Any other value would
     # read as asked and change nothing, and a runner that stopped reading the
-    # options would start the image under Docker's default seccomp profile,
-    # which its cases cannot make their namespaces under, so they would be
-    # skipped wherever it runs.
-    # The fixture holds the reader to each refusal and to a well-formed entry.
+    # options would start the image under Docker's default profile, under
+    # which the namespaces of cpp-suite's cases are refused and
+    # ThreadSanitizer's programs cannot start with randomisation off.
+    # The fixture holds the reader to each refusal and to well-formed entries.
     cases += 1
-    failures.extend(container_user_namespace_failures(
+    failures.extend(container_seccomp_failures(
         GATES, in_container.group(1) if in_container is not None else None))
-    fixture_refusals = container_user_namespace_failures(
+    fixture_refusals = container_seccomp_failures(
         {"in-an-image": {"container": "tools/ci-images/host/Containerfile",
                          "container_user_namespaces": True},
+         "fixed-layout": {"container": "tools/ci-images/host/Containerfile",
+                          "container_fixed_address_layout": True},
          "says-yes": {"container": "tools/ci-images/host/Containerfile",
-                      "container_user_namespaces": "yes"},
-         "on-the-host": {"container_user_namespaces": True}},
+                      "container_fixed_address_layout": "yes"},
+         "on-the-host": {"container_user_namespaces": True},
+         "asks-for-both": {"container": "tools/ci-images/host/Containerfile",
+                           "container_user_namespaces": True,
+                           "container_fixed_address_layout": True}},
         "")
-    if any("in-an-image" in f for f in fixture_refusals) \
+    if any("in-an-image" in f or "fixed-layout" in f for f in fixture_refusals) \
             or not any("says-yes" in f for f in fixture_refusals) \
             or not any("on-the-host" in f for f in fixture_refusals) \
+            or not any("asks-for-both" in f for f in fixture_refusals) \
             or sum("no longer holds" in f for f in fixture_refusals) \
             != len(CONTAINER_OPTIONS_MARKS):
         failures.append(
-            "container_user_namespaces: the reader no longer refuses exactly "
-            "the fixture's malformed entries and the runner that holds none "
-            f"of the marks: {fixture_refusals!r}")
-    # The profile those images start with is Docker's default and the two
-    # rules USER_NAMESPACE_SECCOMP_ADDITIONS names, and nothing more: a rule
-    # added beside them would widen what every such image lets its cases do
-    # without this file saying so. The fixture holds the reader to a profile
-    # with one rule more and to a default that is not the pinned release's.
-    base_path = repo_root / USER_NAMESPACE_SECCOMP_BASE
-    profile_path = repo_root / gate_table.USER_NAMESPACE_PROFILE
-    if not base_path.is_file() or not profile_path.is_file():
-        failures.append(
-            f"container_user_namespaces: {USER_NAMESPACE_SECCOMP_BASE} or "
-            f"{gate_table.USER_NAMESPACE_PROFILE} is missing, so no image can "
-            f"start with the profile its gate asks for")
-    else:
+            "seccomp: the reader no longer refuses exactly the fixture's "
+            "malformed entries and the runner that holds none of the marks: "
+            f"{fixture_refusals!r}")
+    # A gate that names a key gets that key's profile, and no other; a gate
+    # that names none gets no option at all, so every other image starts
+    # under Docker's own default.
+    for spec, wanted in (
+            ({}, []),
+            ({"container_user_namespaces": True},
+             [gate_table.USER_NAMESPACE_PROFILE]),
+            ({"container_fixed_address_layout": True},
+             [gate_table.ADDRESS_LAYOUT_PROFILE])):
+        got = gate_table.container_options(spec)
+        want = [option for path in wanted for option in
+                ("--security-opt",
+                 f"seccomp={gate_table.HERE.parent.parent / path}")]
+        if got != want:
+            failures.append(
+                f"seccomp: gate_table.py starts the image of an entry {spec!r} "
+                f"with {got!r}, not {want!r}")
+    # A ThreadSanitizer program starts with randomisation off only where its
+    # image lets `setarch -R` set the persona: every gate in an image whose
+    # script starts one (`sce_gate_tsan_start` in scripts/gates/lib.sh)
+    # names `container_fixed_address_layout`, and no other gate does, so
+    # no image is given the rule for a program it never starts.
+    for slug, spec in sorted(GATES.items()):
+        script = repo_root / "scripts" / "gates" / f"{slug}.sh"
+        starts = script.is_file() and bool(re.search(
+            r"^\s*sce_gate_tsan_start\b", script_code(script), re.M))
+        asks = spec.get("container_fixed_address_layout") is True
+        if starts and spec.get("container") and not asks:
+            failures.append(
+                f"container_fixed_address_layout: {slug} starts ThreadSanitizer "
+                f"programs in its image (sce_gate_tsan_start) and does not ask "
+                f"for the profile that lets setarch -R turn randomisation off")
+        elif asks and not starts:
+            failures.append(
+                f"container_fixed_address_layout: {slug} asks for the profile "
+                f"that lets setarch -R turn randomisation off and starts no "
+                f"ThreadSanitizer program (sce_gate_tsan_start)")
+    # Each profile those images start with is Docker's default and the rules
+    # SECCOMP_ADDITIONS names for its key, and nothing more: a rule added
+    # beside them would widen what every such image lets its cases do without
+    # this file saying so. The fixture holds the reader to a profile with one
+    # rule more and to a default that is not the pinned release's.
+    base_path = repo_root / SECCOMP_BASE
+    for key, profile_name in gate_table.SECCOMP_PROFILES.items():
+        profile_path = repo_root / profile_name
+        if not base_path.is_file() or not profile_path.is_file():
+            failures.append(
+                f"{key}: {SECCOMP_BASE} or {profile_name} is missing, so no "
+                f"image can start with the profile its gate asks for")
+            continue
         base_bytes = base_path.read_bytes()
-        failures.extend(user_namespace_profile_failures(
-            base_bytes, profile_path.read_bytes()))
+        failures.extend(seccomp_profile_failures(
+            key, base_bytes, profile_path.read_bytes()))
         widened = json.loads(profile_path.read_bytes())
         widened["syscalls"].append({"names": ["mount"], "action": "SCMP_ACT_ALLOW"})
-        if not user_namespace_profile_failures(
-                base_bytes, json.dumps(widened).encode()) \
-                or not user_namespace_profile_failures(
-                    base_bytes + b" ", profile_path.read_bytes()):
+        if not seccomp_profile_failures(
+                key, base_bytes, json.dumps(widened).encode()) \
+                or not seccomp_profile_failures(
+                    key, base_bytes + b" ", profile_path.read_bytes()):
             failures.append(
-                "container_user_namespaces: the reader accepts a profile with "
-                "a rule more than the default and its additions, or a default "
-                "that is not the pinned release's")
+                f"{key}: the reader accepts a profile with a rule more than "
+                f"the default and its additions, or a default that is not the "
+                f"pinned release's")
 
     # a-gate-image-is-pinned. Every image a gate runs in names its base by
     # digest and reads its package indexes from dated snapshots alone, its

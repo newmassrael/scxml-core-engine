@@ -444,24 +444,44 @@ def runs_slug(body, slug):
 # unprivileged uid inside never holds, so a gate whose cases make their own
 # user and network namespaces (tests/mesh/run_two_host_fixture.sh) could not
 # run under it. The profile below is that default, as the pinned release of
-# moby/profiles writes it (USER_NAMESPACE_SECCOMP_BASE in gate_registry.py,
-# kept beside it verbatim), with `unshare` allowed for flags that name no
-# namespace but a user and a network one, and `setns` for a network
-# namespace only. Nothing clones into a namespace: `unshare` and `nsenter`
-# are run without --fork, and `clone3` keeps the default's ENOSYS, on which
-# the C library falls back to `clone`. The container's user, its
-# capabilities and its AppArmor profile stay what they are for every gate;
-# `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks` holds
-# the profile to the default and those two rules.
+# moby/profiles writes it (SECCOMP_BASE in gate_registry.py, kept beside it
+# verbatim), with `unshare` allowed for flags that name no namespace but a
+# user and a network one, and `setns` for a network namespace only. Nothing
+# clones into a namespace: `unshare` and `nsenter` are run without --fork,
+# and `clone3` keeps the default's ENOSYS, on which the C library falls back
+# to `clone`.
 USER_NAMESPACE_PROFILE = "tools/ci-images/seccomp/user-namespaces.json"
+
+# What a gate's image is started with when its entry sets
+# `container_fixed_address_layout`: the same default and one rule more,
+# `personality` with PER_LINUX | ADDR_NO_RANDOMIZE, the persona
+# `setarch "$(uname -m)" -R` sets. The default refuses it, so a gate in an
+# image could not start ThreadSanitizer's programs with address randomisation
+# off (`sce_gate_tsan_start` in scripts/gates/lib.sh), and on a kernel that
+# randomises mmap with more bits than the runtime knows some of them would not
+# start at all (ADDRESS_LAYOUT_SECCOMP_ADDITIONS in gate_registry.py says why
+# this one persona and no other).
+ADDRESS_LAYOUT_PROFILE = "tools/ci-images/seccomp/fixed-address-layout.json"
+
+# The entry keys that start a gate's image with a seccomp profile of its own,
+# each with that profile. The container's user, its capabilities and its
+# AppArmor profile stay what they are for every gate, and an entry names one
+# key at most, since an image starts with one profile;
+# `a-gate-image-starts-with-the-seccomp-profile-its-entry-asks` holds each
+# profile to the default and its key's rules.
+SECCOMP_PROFILES = {
+    "container_user_namespaces": USER_NAMESPACE_PROFILE,
+    "container_fixed_address_layout": ADDRESS_LAYOUT_PROFILE,
+}
 
 
 def container_options(spec: Mapping) -> list[str]:
     """The arguments of `docker run` a gate's entry adds to every image's."""
     options: list[str] = []
-    if spec.get("container_user_namespaces") is True:
-        profile = HERE.parent.parent / USER_NAMESPACE_PROFILE
-        options.extend(("--security-opt", f"seccomp={profile}"))
+    for key, profile in SECCOMP_PROFILES.items():
+        if spec.get(key) is True:
+            options.extend(("--security-opt",
+                            f"seccomp={HERE.parent.parent / profile}"))
     return options
 
 
