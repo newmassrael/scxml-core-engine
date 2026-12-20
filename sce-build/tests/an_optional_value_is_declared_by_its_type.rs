@@ -795,7 +795,10 @@ fn every_backend_refuses_a_statechart_that_imports_a_schema_with_an_optional_fie
 /// `sce/c/forge/optional.h` declares over the present value's type (docs/adr/0055,
 /// section 5) — the runtime's own for a number, declared beside the buffer for a
 /// text and under the enum for an enum — and lifts the payload's field through
-/// the reader that tells a value, `null` and a missing key apart.
+/// the reader that tells a value, `null` and a missing key apart. A start value
+/// is written where its place stands, part by part (docs/adr/0175, D11): the
+/// absent one is its bytes zeroed and the present one its value and its flag,
+/// with no constructor of the struct beside the place.
 #[test]
 fn a_c11_machine_holds_each_optional_value_in_the_runtime_struct() {
     let text = statechart_due(
@@ -854,14 +857,23 @@ fn a_c11_machine_holds_each_optional_value_in_the_runtime_struct() {
         );
     }
     for spelled in [
-        "sce_optional_int64_none()",
-        "sce_optional_string_16_some(",
+        // `null`, the absent value, where the place stands.
+        "{ memset(&(sm->policy.v_due), 0, sizeof(sm->policy.v_due)); }",
+        // `'soon'`, the present value in the buffer of its bound, and its flag.
+        "memcpy(((sm->policy.v_title).value).data, \"soon\"",
+        "(sm->policy.v_title).present = true;",
         "sce_payload_read_presence(&_fields, \"due\"",
         "SCE_OPTIONAL_VALUE_OR(",
     ] {
         assert!(
             source.contains(spelled),
             "the source holds `{spelled}`:\n{source}"
+        );
+    }
+    for absent in ["sce_optional_int64_none()", "sce_optional_string_16_some("] {
+        assert!(
+            !source.contains(absent),
+            "a start value is written where its place stands, not by `{absent}`:\n{source}"
         );
     }
 }
