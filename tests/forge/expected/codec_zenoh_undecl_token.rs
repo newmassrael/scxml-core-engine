@@ -471,6 +471,26 @@ pub trait CodecZenohUndeclTokenHook<'f>: super::codec_zenoh_decl_ext_keyexpr::Co
         }
         None
     }
+
+    /// Read the body of the entry of the chain `site` the view's table admitted
+    /// that occupies `entry`, whose identity has the rank `rank`, as `set` judges
+    /// it, and show its view to the hook, by the bodies of the chain
+    /// (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a chain of
+    /// which the read reaches no body a codec reads.
+    #[doc(hidden)]
+    fn read_table_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
+        if let Some(read) = <Self as super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        None
+    }
 }
 
 impl<'f, H: ?Sized> CodecZenohUndeclTokenHook<'f> for H where H: super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f> {}
@@ -489,6 +509,17 @@ impl<'f, H: ?Sized + CodecZenohUndeclTokenHook<'f>> ::sce_forge_runtime::table::
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecZenohUndeclTokenHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn read_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        <H as CodecZenohUndeclTokenHook<'f>>::read_table_body(self.0, reader, site, set, rank, entry).unwrap_or(Ok(()))
     }
 }
 
@@ -557,24 +588,30 @@ impl<'a> CodecZenohUndeclTokenView<'a> {
         cursor.read_frame(|cursor| Self::read(cursor, z))
     }
 
-    /// [`Self::decode`] into a destination the caller owns, read where it
-    /// stands ([`Self::read_into`]): no view is built elsewhere and copied in
-    /// (docs/adr/0227). On `Err`, `_out` holds what the reads made of the
-    /// frame and is not to be read.
+    /// [`Self::decode`] into a destination the caller owns: the view its one
+    /// read builds, stored there ([`Self::read_into`], docs/adr/0227). On
+    /// `Err`, `_out` holds what the reads made of the frame and is not to be
+    /// read.
     pub fn decode_into(cursor: &mut SceCursor<'a>, _out: &mut Self, z: u8) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| Self::read_into(cursor, _out, z))
     }
 
-    /// Read the frame through `cursor`, the frame's reader, as a view: the
-    /// view's default read into by [`Self::read_into`], the one body of a view
-    /// that holds a body, an arm of its variant or an embedded body, read where
-    /// it stands (docs/adr/0227, amendment of 2026-12-13). Every read is total,
-    /// each refusal is recorded in the reader and the first of them is the
-    /// frame's verdict.
+    /// Read the frame through `cursor`, the frame's reader, as a view built
+    /// once from what its reads return (docs/adr/0128): a view is a value of a
+    /// few words, so no field of it is written first with a default and then
+    /// with what the frame says, and no arm's body is installed before it is
+    /// read. Every read is total, each refusal is recorded in the reader and the
+    /// first of them is the frame's verdict.
+    ///
+    /// No read of this view reaches a chain, so no hook is shown an entry
+    /// (docs/adr/0195). The read is the one body of the views of its set read
+    /// alike with it, in the set's module of shared bodies (docs/adr/0225, D4
+    /// and D6); it answers the fields it read, which this view holds.
+    #[inline(always)]
     pub fn read(cursor: &mut SceReader<'a>, z: u8) -> Self {
-        let mut _out = Self::default();
-        Self::read_into(cursor, &mut _out, z);
-        _out
+        let super::shared_bodies::ShapedView4CA2D97AAC73E266 { id, ext_keyexpr, } =
+            super::shared_bodies::ShapedView4CA2D97AAC73E266::read(cursor, z);
+        Self { id, ext_keyexpr, }
     }
 
     /// [`Self::read`], under the name every view reads with a chain hook
@@ -587,50 +624,14 @@ impl<'a> CodecZenohUndeclTokenView<'a> {
     }
 
     /// [`Self::read`] into `_out`, the place the caller names
-    /// (docs/adr/0227): each field is written there once and each body the
-    /// view holds, an arm of its variant or an embedded body, is read where it
-    /// stands in `_out`. A body whose view is read by its value read is
-    /// stored there by that read, an arm made of it once whatever `_out` held
-    /// and a gated body made present holding it, with no default of it made
-    /// first (docs/adr/0227, amendment of 2026-12-18). Any other is read in
-    /// place where `_out` holds that arm or a present body already, as a
-    /// destination read into frame after frame does, and is otherwise first
-    /// made holding its body's default. So each body is read by one call, and
-    /// this is the one body of the view (docs/adr/0227, amendment of
-    /// 2026-12-13).
-    /// On a refusal `_out` holds what the reads made of the frame and is not
-    /// to be read.
-    ///
-    /// No read of this view reaches a chain, so no hook is shown an entry: the
-    /// body is read here, one function whatever hook
-    /// [`Self::read_into_with`] is handed (docs/adr/0195).
+    /// (docs/adr/0227): the view is read by the one body of the views of its
+    /// set read alike with it, in the set's module of shared bodies
+    /// (docs/adr/0225, D4 and D6), which builds it as a value, stored whole
+    /// here. On a refusal `_out` holds what the reads made of the frame and is
+    /// not to be read.
+    #[inline(always)]
     pub fn read_into(cursor: &mut SceReader<'a>, _out: &mut Self, z: u8) {
-        let _hook = &mut ();
-        // Declared-but-unconsumed flag inputs: defensive suppress per declared
-        // `<sce:flag-input>` so codecs that haven't (yet) consumed an
-        // input via `present-if` compile cleanly. The validator enforces
-        // declaration; consumption is a per-codec design choice.
-        let _ = z;
-        // Streaming decode (SSOT selection: `needs_streaming`).
-        // The positional `raw[byte_off]` path is valid only when every
-        // field's absolute offset is fixed at codegen time; this branch
-        // handles every codec where it is not — present-if-gated fields
-        // (runtime presence), VLE / repeat / TLV-chain / embed fields
-        // (runtime width), string fields (UTF-8 decode), and a fixed field
-        // after a variable-length payload (offset depends on the payload
-        // length). Each field reads its own bytes from the reader and
-        // consumes exactly what it read. Per-field `is_repeat` /
-        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
-        // every other field flows through `present_if_decode_stmt`, whose
-        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
-        let id = cursor.read_vle_u32();
-        if (z & 0x01u8) != 0 {
-            CodecZenohDeclExtKeyexprView::read_into_with(cursor, _out.ext_keyexpr.get_or_insert_with(CodecZenohDeclExtKeyexprView::default), _hook);
-        } else {
-            _out.ext_keyexpr = Default::default();
-        }
-        _out.id = id;
-
+        *_out = Self::read(cursor, z);
     }
 
     /// [`Self::read_into`], under the name every view reads into its place

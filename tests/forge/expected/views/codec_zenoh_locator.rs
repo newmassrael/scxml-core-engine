@@ -462,6 +462,23 @@ pub trait CodecZenohLocatorHook<'f> {
     ) -> Option<Result<(), ::sce_forge_runtime::codec::EntryRefused>> {
         None
     }
+
+    /// Read the body of the entry of the chain `site` the view's table admitted
+    /// that occupies `entry`, whose identity has the rank `rank`, as `set` judges
+    /// it, and show its view to the hook, by the bodies of the chain
+    /// (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a chain of
+    /// which the read reaches no body a codec reads.
+    #[doc(hidden)]
+    fn read_table_body(
+        &mut self,
+        _reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        _site: &'static ::sce_forge_runtime::codec::ChainSite,
+        _set: &::sce_forge_runtime::codec::AdmissionSet,
+        _rank: u32,
+        _entry: &'f [u8],
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
+        None
+    }
 }
 
 impl<'f, H: ?Sized> CodecZenohLocatorHook<'f> for H {}
@@ -480,6 +497,17 @@ impl<'f, H: ?Sized + CodecZenohLocatorHook<'f>> ::sce_forge_runtime::table::Tabl
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecZenohLocatorHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn read_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        <H as CodecZenohLocatorHook<'f>>::read_table_body(self.0, reader, site, set, rank, entry).unwrap_or(Ok(()))
     }
 }
 
