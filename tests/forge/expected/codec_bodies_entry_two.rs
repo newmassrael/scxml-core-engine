@@ -27,12 +27,20 @@ pub trait CodecBodiesEntryTwoBodiesHook<'f>: ::sce_forge_runtime::codec::BodyHoo
 impl<'f, H: ?Sized + ::sce_forge_runtime::codec::BodyHook<'f, <super::codec_bodies_word::CodecBodiesWordWalk as ::sce_forge_runtime::codec::ListWalk<0>>::Entry<'f>>> CodecBodiesEntryTwoBodiesHook<'f> for H {}
 
 /// How the bodies of the known identities of the chains of the set over `CodecBodiesEntryTwo` are read
-/// (docs/adr/0199, D4; docs/adr/0225, D7, amendment of 2026-12-20): each by
-/// the codec of the number its chain's admission holds for its rank, or the
-/// one the set the read is judged by names for it, once, its view shown to
-/// the hook before the entry is. One type for every chain, so one walk.
+/// (docs/adr/0199, D4; docs/adr/0225, D7, amendments of 2026-12-20): each by
+/// the codec of the number its table holds for its rank where its chain's
+/// admission holds, or the one the set the read is judged by names for it,
+/// once, its view shown to the hook before the entry is. One type for every
+/// chain, so one walk.
 #[allow(dead_code)]
 pub enum CodecBodiesEntryTwoBodies {}
+
+/// The number of the codec the body of each rank of the chains of the set over `CodecBodiesEntryTwo` is read by,
+/// the run of each admission once, end to end; each admission holds where
+/// its own starts (docs/adr/0225, D7, amendments of 2026-12-20).
+impl ::sce_forge_runtime::codec::ChainBodyNumbers for CodecBodiesEntryTwoBodies {
+    const NUMBERS: &'static [u8] = &[::sce_forge_runtime::codec::NO_PLACE, 0];
+}
 
 impl<'f, H: ?Sized + CodecBodiesEntryTwoBodiesHook<'f>> ::sce_forge_runtime::codec::ChainBodies<'f, H> for CodecBodiesEntryTwoBodies {
     fn numbered(codec: &str) -> Option<u8> {
@@ -477,17 +485,17 @@ pub trait CodecBodiesEntryTwoHook<'f> {
 
     /// Read the body of the entry of the identity `entry_of.1`, whole, of the
     /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body its admission reads by the codec numbered `body`, as
-    /// `set` judges it, and show its view to the hook, by the bodies of the
-    /// chain's entry codec (docs/adr/0225, D7, amendment of 2026-12-20); `None`
-    /// for a chain of which the read reaches no body a codec reads.
+    /// whose rank's body is read by the codec of the number at `place` of the
+    /// table of the bodies of its entry codec, as `set` judges it, and show its
+    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
+    /// 2026-12-20); `None` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         _reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         _entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         _set: &::sce_forge_runtime::codec::AdmissionSet,
-        _body: u8,
+        _place: usize,
         _entry: &'f [u8],
     ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
         None
@@ -517,10 +525,10 @@ impl<'f, H: ?Sized + CodecBodiesEntryTwoHook<'f>> ::sce_forge_runtime::table::Ta
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         set: &::sce_forge_runtime::codec::AdmissionSet,
-        body: u8,
+        place: usize,
         entry: &'f [u8],
     ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecBodiesEntryTwoHook<'f>>::read_table_body(self.0, reader, entry_of, set, body, entry).unwrap_or(Ok(()))
+        <H as CodecBodiesEntryTwoHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
     }
 }
 

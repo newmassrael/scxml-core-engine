@@ -683,26 +683,26 @@ pub trait CodecZenohMsgPutHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, su
 
     /// Read the body of the entry of the identity `entry_of.1`, whole, of the
     /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose rank's body its admission reads by the codec numbered `body`, as
-    /// `set` judges it, and show its view to the hook, by the bodies of the
-    /// chain's entry codec (docs/adr/0225, D7, amendment of 2026-12-20); `None`
-    /// for a chain of which the read reaches no body a codec reads.
+    /// whose rank's body is read by the codec of the number at `place` of the
+    /// table of the bodies of its entry codec, as `set` judges it, and show its
+    /// view to the hook, by those bodies (docs/adr/0225, D7, amendments of
+    /// 2026-12-20); `None` where the read reaches no body of the chain.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         set: &::sce_forge_runtime::codec::AdmissionSet,
-        body: u8,
+        place: usize,
         entry: &'f [u8],
     ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
-        if let Some(read) = <Self as super::codec_zenoh_timestamp::CodecZenohTimestampHook<'f>>::read_table_body(self, reader, entry_of, set, body, entry) {
+        if let Some(read) = <Self as super::codec_zenoh_timestamp::CodecZenohTimestampHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
             return Some(read);
         }
-        if let Some(read) = <Self as super::codec_zenoh_encoding::CodecZenohEncodingHook<'f>>::read_table_body(self, reader, entry_of, set, body, entry) {
+        if let Some(read) = <Self as super::codec_zenoh_encoding::CodecZenohEncodingHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
             return Some(read);
         }
-        if let Some(read) = <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, entry_of, set, body, entry) {
+        if let Some(read) = <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, entry_of, set, place, entry) {
             return Some(read);
         }
         None
@@ -732,10 +732,10 @@ impl<'f, H: ?Sized + CodecZenohMsgPutHook<'f>> ::sce_forge_runtime::table::Table
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         set: &::sce_forge_runtime::codec::AdmissionSet,
-        body: u8,
+        place: usize,
         entry: &'f [u8],
     ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecZenohMsgPutHook<'f>>::read_table_body(self.0, reader, entry_of, set, body, entry).unwrap_or(Ok(()))
+        <H as CodecZenohMsgPutHook<'f>>::read_table_body(self.0, reader, entry_of, set, place, entry).unwrap_or(Ok(()))
     }
 }
 
