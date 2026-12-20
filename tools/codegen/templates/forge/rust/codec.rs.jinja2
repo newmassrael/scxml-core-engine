@@ -114,11 +114,10 @@ const _: () = assert!(
 
 {# docs/adr/0225, D1: an admission two chains or more of the set state alike
    over this codec as their entry, printed once, named by the digest of its
-   value; each such chain's scan and keep name it here. One that reads a body
-   by a codec is printed in the set's module of shared bodies instead
-   (docs/adr/0229, D9). A chain whose view the build states as a table judges
-   by the table's own constants and names none, so an admission no chain of
-   the build names is no error. #}
+   value; each such chain's scan and keep name it here. How a chain's bodies
+   are read is no part of it (D7, amendment of 2026-12-20). A chain whose view
+   the build states as a table judges by the table's own constants and names
+   none, so an admission no chain of the build names is no error. #}
 {{ layout_table.shared_admission(a) }}
 {% endfor %}
 
@@ -1045,14 +1044,21 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% if field.view_chain_rule_item is defined %}
 {{ field.view_chain_rule_item }}
 {% endif %}
+{# docs/adr/0225, D7, amendment of 2026-12-20: how the bodies of the chain's
+   known identities a codec reads are read, which the admission of its site's
+   rule names, and the hook trait's read of a table's bodies too, so it is
+   printed whichever way the view is read. #}
+{% if field.view_chain_bodies is defined %}
+{{ field.view_chain_bodies }}
+{% endif %}
 {# docs/adr/0180, D4: a view its table reads scans each chain by the table's own
    constants, so no `static` of the chain is printed. #}
 {% if field.view_chain_scan is defined and not view_table_route %}
 {% set s = field.view_chain_scan %}
 {% if s.admit and s.admit.rules and not s.admit.shared %}
 /// What the chain `{{ s.field }}` adds to the identities it knows (docs/adr/0199):
-/// the value of its entries' carrier it reserves and the read of each body a
-/// codec of its own reads, which its admission is ruled by.
+/// the value of its entries' carrier it reserves, which its admission is ruled
+/// by.
 const {{ s.admit.rules.name }}: &{{ runtime_codec }}::ChainRules = &{{ layout_table.chain_rules_new(s.admit.rules) }};
 
 {% endif %}

@@ -31,7 +31,7 @@
 
 use core::marker::PhantomData;
 
-use crate::chain::{walk_chain_with, Admits, BodyRead, ChainSiteRule, EntryCarriers, Kept};
+use crate::chain::{walk_chain_with, Admits, ChainBodies, ChainSiteRule, EntryCarriers, Kept};
 use crate::codec::CodecError;
 use crate::reader::SceReader;
 use crate::view::{ListWalk, ListWalkWith};
@@ -125,25 +125,36 @@ impl AdmissionSet {
         }
     }
 
-    /// The read of the body of an entry of the known identity `id` of the
-    /// chain at `site` this set names, if it names one.
+    /// The name of the document of the codec this set reads the body of an
+    /// entry of the known identity `id` of the chain at `site` by, if it
+    /// names one: what the generated read of the chain's bodies matches to
+    /// choose the codec it reads the body by ([`crate::codec::ChainBodies`]).
+    /// A set that names no body, as the document's names none, is not
+    /// searched.
     #[inline]
-    pub fn body_of(&self, site: ChainSite, id: u64) -> Option<BodyRead> {
+    pub fn body_codec(&self, site: ChainSite, id: u64) -> Option<&'static str> {
+        if self.bodies.is_empty() {
+            return None;
+        }
         self.bodies
             .iter()
             .find(|body| body.id == id && body.site == site)
-            .map(|body| body.read)
+            .map(|body| body.codec)
     }
 }
 
 /// A known identity whose body a set reads by a codec of its own
 /// (`<sce:body>` of an `<sce:admission-set>`, docs/adr/0199, amendment of
 /// 2026-12-10): the chain, the identity, whole, as the chain's admission knows
-/// it, the name of the codec's document and the read. The body is the bytes
-/// the chain's rules say it is, and the read is judged as the document's
-/// codec's would be: its refusal is the entry's, and the bytes it leaves
-/// unread are refused where the set refuses them.
-#[derive(Clone, Copy)]
+/// it, and the name of the codec's document. The body is the bytes the
+/// document's body starts at, and the generated read of the chain's bodies
+/// reads it by that codec where the set names it
+/// ([`AdmissionSet::body_codec`], docs/adr/0225, D7, amendment of
+/// 2026-12-20), judged as the document's codec's read would be: its refusal is
+/// the entry's, and the bytes it leaves unread are refused where the set
+/// refuses them. Data alone: no read is a value of it, so a set is numbers and
+/// names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetBody {
     /// The chain whose identity it is.
     pub site: ChainSite,
@@ -151,29 +162,6 @@ pub struct SetBody {
     pub id: u64,
     /// The name of the document of the codec the body is read by.
     pub codec: &'static str,
-    /// The read of the body.
-    pub read: BodyRead,
-}
-
-impl PartialEq for SetBody {
-    /// Two are one where they read the same identity of the same chain by the
-    /// same codec: a read is a function, compared by the codec it reads and not
-    /// by its address, which a build may merge or split.
-    fn eq(&self, other: &Self) -> bool {
-        self.site == other.site && self.id == other.id && self.codec == other.codec
-    }
-}
-
-impl Eq for SetBody {}
-
-impl core::fmt::Debug for SetBody {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SetBody")
-            .field("site", &self.site)
-            .field("id", &self.id)
-            .field("codec", &self.codec)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Default for AdmissionSet {
@@ -303,6 +291,12 @@ pub trait ChainHook<'f, E: ?Sized> {
     /// It walks by the runtime's one walker, [`walk_chain_with`]; a hook that
     /// names a walker of its own answers what that one answers of each frame,
     /// shows each entry as it does and keeps and notes each in `keep` alike.
+    ///
+    /// What the rule admits names how the bodies of the chain's known
+    /// identities are read (`Admits::Bodies`, [`ChainSiteRule::read_body`]):
+    /// each is read once, after the entry's judgement and before the entry is
+    /// shown, and its view shown to this hook ([`BodyHook`]); a walker of the
+    /// hook's own takes that step alike.
     #[inline(always)]
     fn walk<W, A, const K: usize>(
         &mut self,
@@ -315,6 +309,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         E: Sized + Clone + EntryCarriers,
         W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = E>,
         A: Admits,
+        A::Bodies: ChainBodies<'f, Self>,
     {
         walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
     }
@@ -331,6 +326,43 @@ impl<'f, E: ?Sized> ChainHook<'f, E> for () {
         Ok(())
     }
 }
+
+/// What a generated read shows the body of each entry of a known identity
+/// whose body a codec reads to (docs/adr/0199, D4; docs/adr/0225, D7,
+/// amendment of 2026-12-20): `body` is the body as that codec's view, `B`,
+/// read whole, and `bytes` the bytes it occupies, of the frame's lifetime
+/// `'f`, beside the chain's site and the entry's identity, whole. It is shown
+/// once for each such entry, after the chain's admission judged the entry and
+/// the body read whole, and before the entry is shown ([`ChainHook::entry`]),
+/// in the one read of the frame: the read that judges the body is the read
+/// whose view the hook is shown, so no hook reads a body again. An `Err`
+/// refuses the frame there, as a refusal of [`ChainHook::entry`] does.
+///
+/// A read judged by a set reads the bodies ([`crate::codec::AdmissionSet`]);
+/// an observer's read judges none, and shows no body
+/// ([`crate::codec::SceCursor::observing`]). A hook is a hook of each body
+/// view a read it reads with shows: the generated `{Codec}Hook` of a codec
+/// one of whose chains reads a body asks for an impl of each, the codec its
+/// document names and the codecs its sets name. The provided `body` shows
+/// nothing and refuses nothing, so a hook that does not look at a body
+/// states the impl and no method; `()` is a hook of every body.
+pub trait BodyHook<'f, B: ?Sized> {
+    /// Look at the body `body` of an entry of the identity `id` of the
+    /// chain `site`, which occupies `bytes`.
+    #[inline(always)]
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        body: &B,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        let _ = (site, id, body, bytes);
+        Ok(())
+    }
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for () {}
 
 /// Show `hook` the entry `entry` of the chain `site`, which `reader` read
 /// since `at`, a [`SceReader::mark`] taken before the entry, with the bytes it
@@ -664,10 +696,8 @@ mod tests {
 
         fn read(r: &mut SceReader<'_>) -> u8 {
             r.take_array::<1>();
-            let at = r.mark();
             let entry = r.take_array::<1>()[0];
-            let bytes = r.since(at);
-            KNOWS_ONE.admit(r, &SITE, u64::from(entry), bytes, &mut 0);
+            KNOWS_ONE.admit(r, &SITE, u64::from(entry), &mut 0);
             entry
         }
     }

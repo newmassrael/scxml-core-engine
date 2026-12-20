@@ -456,15 +456,9 @@ impl BodyReadSites {
 
     /// The admissions the module of the entry codec `entry` prints for the
     /// chains of the set over it, each two chains or more state alike
-    /// (docs/adr/0225, D1): none in a set of one. One that reads a body by a
-    /// codec is printed in the set's module of shared bodies, by the chains
-    /// that state it (docs/adr/0229, D9), and is none of these.
+    /// (docs/adr/0225, D1): none in a set of one.
     pub(crate) fn shared_admissions(&self, entry: &str) -> Vec<&SharedAdmission> {
-        self.admissions
-            .shared_of(entry)
-            .into_iter()
-            .filter(|admission| !admission.reads_by_codec())
-            .collect()
+        self.admissions.shared_of(entry)
     }
 
     /// The name of the admission a chain over the entry codec `entry` that

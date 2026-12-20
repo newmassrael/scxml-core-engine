@@ -337,18 +337,20 @@ pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListVi
 pub use crate::reader::SceReader;
 use crate::records::HeldRefusal;
 pub use crate::records::{
-    show_entry, AdmissionSet, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
+    show_entry, AdmissionSet, BodyHook, ChainHook, ChainSite, EntryRefused, Record, RecordRead,
     RecordReadWith, Records, Refusal, RefusedEntry, SetBody,
 };
 // The one read of a chain into its list and the one scan of a chain a view
 // keeps as its bytes, which every generated chain calls (docs/adr/0136), the
 // scan by its rule as data where the rule is (docs/adr/0173), which a hook
-// walks each chain by (`ChainHook::walk`, docs/adr/0225, D7).
+// walks each chain by (`ChainHook::walk`, docs/adr/0225, D7), and the one
+// read of a known identity's body, whose view the hook is shown
+// (`ChainBodies`, `BodyHook`, docs/adr/0225, D7, amendment of 2026-12-20).
 pub use crate::chain::{
-    read_body, read_chain_into, walk_chain, walk_chain_with, Admits, AdmitsEvery, BodyRead,
-    ChainAdmit, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScanRule, ChainScanTable,
-    ChainSiteRule, EntryAdmitted, EntryCarriers, Kept, KeptEntry, KeptPlaces, KnownBody, Repeat,
-    KNOWN_IDENTITIES, NO_PLACE,
+    read_chain_into, read_known_body, walk_chain, walk_chain_with, Admits, AdmitsEvery,
+    AdmitsReading, ChainAdmit, ChainBodies, ChainEnd, ChainEnds, ChainRule, ChainRules,
+    ChainScanRule, ChainScanTable, ChainSiteRule, EntryAdmitted, EntryCarriers, Kept, KeptEntry,
+    KeptPlaces, Repeat, KNOWN_IDENTITIES, NO_PLACE,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

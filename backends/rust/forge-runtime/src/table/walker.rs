@@ -878,7 +878,9 @@ unsafe fn decode_chain<'f>(
 /// where the chain's admission, if its document states one, admits it by the
 /// set `reader` carries (docs/adr/0173 decision 5, docs/adr/0229, D2): an
 /// entry the admission refuses has its refusal recorded in the reader, and one
-/// it reads past is not shown. An entry read whole of an identity the view keeps,
+/// it reads past is not shown, and the body of one it shows of a known
+/// identity a codec reads is read by `hook` (`TableHook::read_body`) before
+/// it is shown, its refusal the entry's. An entry read whole of an identity the view keeps,
 /// told by the rank the admission answered as it judged it (docs/adr/0229,
 /// D8), is copied into its field of `value`, the view the chain is a field of,
 /// over the one kept before it (docs/adr/0180, D6). Answers the entry's
@@ -906,16 +908,25 @@ unsafe fn chain_entry<'f>(
     // Judged by the set the reader carries, an observer's carrying none
     // (docs/adr/0229, D2), before the hook is shown it.
     let admitted = match link.admit {
-        Some(admit) => {
-            let bytes = reader.since(at);
-            admit.admit(reader, link.site, carrier, bytes, seen)
-        }
+        Some(admit) => admit.admit(reader, link.site, carrier, seen),
         None => EntryAdmitted {
             shown: true,
             rank: None,
         },
     };
     if admitted.shown {
+        // The body of a known identity a codec reads, read once by the hook's
+        // read of the chain's bodies, which knows their types, and shown to it
+        // before the entry (docs/adr/0225, D7, amendment of 2026-12-20).
+        if let Some(admit) = link.admit {
+            let bytes = reader.since(at);
+            admit.read_known(
+                reader,
+                (link.site, carrier),
+                admitted.rank,
+                |reader, set, rank| hook.read_body(reader, link.site, set, rank, bytes),
+            );
+        }
         // SAFETY: the slot holds a value of the entry's type, read from the
         // frame of `'f`, live and not written while the hook is shown it.
         let entry = unsafe { ShownEntry::at(link.entry.key(), slot) };

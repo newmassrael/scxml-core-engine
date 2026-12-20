@@ -33,32 +33,26 @@
 .ruled({{ admit.rules.at }}){% endif %}
 {%- endmacro %}
 
-{#- What a chain adds to the identities it knows (docs/adr/0199, D2 and D4),
-    from the `rules` of the same context: the value of its entries' carrier it
-    reserves, and, where a body of it is read, by a codec its document names or
-    by one a set names (amendment of 2026-12-10), where an entry's body starts
-    and the read of each body a codec its document names reads. An identity
-    known only under a build feature is read under its cfg, as its admission
-    knows it. #}
+{#- What a chain adds to the identities it knows (docs/adr/0199, D2), from
+    the `rules` of the same context: the value of its entries' carrier it
+    reserves. The bodies of its known identities are no part of it: a type of
+    the codec's module reads them (docs/adr/0225, D7, amendment of
+    2026-12-20). #}
 {%- macro chain_rules_new(rules) -%}
 ::sce_forge_runtime::codec::ChainRules::new(){% if rules.reserved %}
-    .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}{% if rules.reads %}
-    .reading({{ rules.body_at }}, &[{% for b in rules.bodies %}{% if b.cfg %}{{ b.cfg }} {% endif %}::sce_forge_runtime::codec::KnownBody { id: {{ b.id }}, read: {{ b.read }} }{% if not loop.last %}, {% endif %}{% endfor %}]){% endif %}
+    .reserving(::sce_forge_runtime::codec::Span::range({{ rules.reserved.bit }}, {{ rules.reserved.width }}), {{ rules.reserved.value }}){% endif %}
 {%- endmacro %}
 
 {#- An admission two chains or more of a set state alike (docs/adr/0225, D1),
     printed once, named by the digest of its value, from the context
     `SharedAdmission::context` writes: what it adds to the identities it knows,
     where it adds anything, and the admission. It is printed in its entry
-    codec's module, or in the set's module of shared bodies where it reads a
-    body by a codec (docs/adr/0229, D9), each body read by the runtime's read
-    of a body at the walk of its codec (docs/adr/0199, D4, amendment of
-    2026-12-17); either names it
-    `pub(super)`, so a sibling module names it by its path. #}
+    codec's module, which names it `pub(super)`, so a sibling module names it
+    by its path. #}
 {%- macro shared_admission(a) %}
 {% if a.rules %}
 /// What the chains of the set that share `{{ a.name }}` add to the identities
-/// they know (docs/adr/0199, D2 and D4), which it is ruled by.
+/// they know (docs/adr/0199, D2), which it is ruled by.
 #[allow(dead_code)]
 const {{ a.rules.name }}: &::sce_forge_runtime::codec::ChainRules = &{{ chain_rules_new(a.rules) }};
 {% endif %}

@@ -5639,6 +5639,28 @@ impl CodecModel {
         self.fields.iter().any(|f| f.present_if.is_some())
     }
 
+    /// Whether a body of a known identity of the chain field `chain` is read by
+    /// a codec: one the chain's document names (docs/adr/0199, D4), or one an
+    /// admission set of the document names (amendment of 2026-12-10). Such a
+    /// chain's bodies are read by a type of the codec's own module
+    /// (docs/adr/0225, D7, amendment of 2026-12-20).
+    pub fn reads_a_body_of(&self, chain: &str) -> bool {
+        let by_document = self.fields.iter().any(|f| {
+            f.id == chain
+                && matches!(
+                    &f.bit_size,
+                    BitSize::TlvChain { admission: Some(admission), .. }
+                        if admission.known.iter().any(|known| known.body.is_some())
+                )
+        });
+        by_document
+            || self
+                .admission_sets
+                .iter()
+                .flat_map(|set| &set.bodies)
+                .any(|body| body.chain == chain)
+    }
+
     /// Whether the codec has any TLV chain field (RFC §synth-5-B B3). Forces
     /// the streaming decode/encode path (same machinery as repeat) and
     /// classifies the codec as MCU-class.

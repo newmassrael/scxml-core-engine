@@ -117,10 +117,6 @@ pub(crate) struct ViewStated<'t> {
     /// The type of each field as the view's declaration names it, by the
     /// field's name, an `Option` where it is gated.
     pub(crate) declared: &'t dyn Fn(&str) -> Option<String>,
-    /// The path of the walk of the codec an import alias names, which the
-    /// rules of a chain the table states read each body its document names by
-    /// (docs/adr/0199, D4, amendment of 2026-12-17).
-    pub(crate) body_walk: &'t dyn Fn(&str) -> Option<String>,
 }
 
 /// What a row of a field reads, before the field's gate, keep and derivations.
@@ -194,26 +190,23 @@ pub(crate) fn lower(
 /// The table of the view of the positional codec `m`, whose imports are
 /// `imports`, each field of the type `declared` names it by in the view
 /// (`None` for a field the view does not hold), each chain scanned by the rule
-/// and judged by the admission `shares` names for it where its set shares one, each
-/// body a chain's document names read at the walk `body_walk` names for the
-/// body's import alias, or why no table states it: where [`lower`] states the
-/// owned type, the same rows state the view. A body the view holds is read by
-/// the table of its own view.
+/// and judged by the admission `shares` names for it where its set shares one,
+/// or why no table states it: where [`lower`] states the owned type, the same
+/// rows state the view. A body the view holds is read by the table of its own
+/// view. The bodies of a chain's known identities are read by the hook the
+/// view's read is handed (`TableHook::read_body`, docs/adr/0225, D7,
+/// amendment of 2026-12-20), so no row names their reads.
 pub(crate) fn lower_view(
     m: &CodecModel,
     imports: &[ImportContext],
     declared: &dyn Fn(&str) -> Option<String>,
     shares: &SetShares<'_>,
-    body_walk: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Layout, NotATable> {
     lower_with(
         m,
         imports,
         &laid_out_in(imports),
-        &TypeStated::View(ViewStated {
-            declared,
-            body_walk,
-        }),
+        &TypeStated::View(ViewStated { declared }),
         shares,
     )
 }
@@ -1175,7 +1168,7 @@ fn read_of(
             // docs/adr/0225, D1, and docs/adr/0229, D9: a chain whose set
             // shares its admission is judged by that one constant, which its
             // view's printed read names too, and the table states no
-            // admission, rules or read of a body of its own.
+            // admission or rules of its own.
             let shared = match stated {
                 TypeStated::View(_) if scan.admits() => (shares.admission)(&f.id),
                 _ => None,
@@ -1187,21 +1180,7 @@ fn read_of(
                     filters::to_upper_snake_case(f.id.clone())
                 ),
             });
-            // docs/adr/0199, D4, amendment of 2026-12-17: the rules of a view's
-            // chain read each body by the runtime's read of a body at its
-            // codec's walk; an owned value and the parts judge no entry, so they
-            // read no body.
-            let no_walk = |_: &str| -> Option<String> { None };
-            let body_walk: &dyn Fn(&str) -> Option<String> = match stated {
-                TypeStated::View(view) => view.body_walk,
-                TypeStated::Owned | TypeStated::Parts(_) => &no_walk,
-            };
-            let mut rule = scan.context(
-                &name,
-                (m.name.as_str(), f.id.as_str()),
-                &m.admission_sets,
-                body_walk,
-            );
+            let mut rule = scan.context(&name, (m.name.as_str(), f.id.as_str()));
             if let (Some(path), Some(admitted)) = (
                 &shared,
                 rule.get_mut("admit")
@@ -1213,9 +1192,9 @@ fn read_of(
             if let Some(path) = &shared_scan {
                 rule["shared"] = path.clone().into();
             }
-            // docs/adr/0199, D2 and D4: the rules the chain's admission is
-            // ruled by are a constant of the value's table, as its admission
-            // is, which the admission names through `Self`.
+            // docs/adr/0199, D2: the rules the chain's admission is ruled by
+            // are a constant of the value's table, as its admission is, which
+            // the admission names through `Self`.
             if let Some(rules) = rule
                 .get_mut("admit")
                 .and_then(|admit| admit.get_mut("rules"))
@@ -2080,7 +2059,7 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(&model, &[], &declared, &SetShares::NOTHING, &|_: &str| None)
+        let view = lower_view(&model, &[], &declared, &SetShares::NOTHING)
             .expect("a table states the view");
         let owned = lower(&model, &[], &SetShares::NOTHING).expect("a table states the codec");
         let types: Vec<&str> = view.places.iter().map(|p| p.ty.as_str()).collect();
@@ -2151,8 +2130,7 @@ mod tests {
                 &model_of("", FORMS),
                 &[],
                 &|_: &str| None,
-                &SetShares::NOTHING,
-                &|_: &str| None
+                &SetShares::NOTHING
             ),
             Err(NotATable("the view holds no field `header`".into()))
         );
@@ -2270,14 +2248,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(
-            &model,
-            &imports,
-            &declared,
-            &SetShares::NOTHING,
-            &|_: &str| None,
-        )
-        .expect("a table states the view");
+        let view = lower_view(&model, &imports, &declared, &SetShares::NOTHING)
+            .expect("a table states the view");
         assert_eq!(view.rows[0], owned.rows[0]);
         assert!(
             view.rows[1].contains(&format!(
@@ -2300,7 +2272,6 @@ mod tests {
                 admission: &sharing,
                 ..SetShares::NOTHING
             },
-            &|_: &str| None,
         )
         .expect("a table states the view");
         assert!(
@@ -2340,8 +2311,8 @@ mod tests {
             })
         };
         let owned = lower(&model, &imports, &shares).expect("a table states the chain's codec");
-        let view = lower_view(&model, &imports, &declared, &shares, &|_: &str| None)
-            .expect("a table states the view");
+        let view =
+            lower_view(&model, &imports, &declared, &shares).expect("a table states the view");
         for layout in [&owned, &view] {
             assert!(
                 layout.rows[1].contains(&format!("Chain {{ scan: &{path}, site: ")),
@@ -2542,14 +2513,8 @@ mod tests {
             owned.consts[4]
         );
         let declared = |id: &str| (id == "kind").then(|| "u8".to_string());
-        let view = lower_view(
-            &model,
-            &imports,
-            &declared,
-            &SetShares::NOTHING,
-            &|_: &str| None,
-        )
-        .expect("a table states the view");
+        let view = lower_view(&model, &imports, &declared, &SetShares::NOTHING)
+            .expect("a table states the view");
         assert_eq!(view.rows, owned.rows);
         assert_eq!(view.places[1].ty, "CodecLaidViewVariant");
         assert!(
@@ -2756,14 +2721,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let view = lower_view(
-            &held,
-            &imports,
-            &declared,
-            &SetShares::NOTHING,
-            &|_: &str| None,
-        )
-        .expect("a table states the view");
+        let view = lower_view(&held, &imports, &declared, &SetShares::NOTHING)
+            .expect("a table states the view");
         let entry = codec_named("entry", "", ENTRY);
         let chained = model_of(IMPORT, CHAIN);
         let chain_imports = [entry_import("entry", entry.fields)];
@@ -2781,7 +2740,6 @@ mod tests {
             &chain_imports,
             &chain_declared,
             &SetShares::NOTHING,
-            &|_: &str| None,
         )
         .expect("a table states the chain's view");
         for (layout, expected) in [
@@ -2840,7 +2798,6 @@ mod tests {
             &[],
             &|_: &str| -> Option<String> { None },
             &SetShares::NOTHING,
-            &|_: &str| None,
         )
         .expect("and its view");
         assert!(view.rows.is_empty(), "{:?}", view.rows);

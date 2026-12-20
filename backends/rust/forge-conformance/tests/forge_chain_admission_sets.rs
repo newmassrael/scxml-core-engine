@@ -79,9 +79,14 @@ use codecs::codec_admission_push::{self as push, CodecAdmissionPush, CodecAdmiss
 use codecs::codec_admission_request::{
     self as request, CodecAdmissionRequest, CodecAdmissionRequestView,
 };
+use codecs::codec_admission_source_info::CodecAdmissionSourceInfoView;
+use codecs::codec_admission_source_info_zid::CodecAdmissionSourceInfoZidView;
+use codecs::codec_admission_target::CodecAdmissionTargetView;
 use codecs::codec_zenoh_ext_entry::CodecZenohExtEntryView;
+use codecs::codec_zenoh_timestamp_ext::CodecZenohTimestampExtView;
 use sce_forge_runtime::codec::{
-    AdmissionSet, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry, SceCursor,
+    AdmissionSet, BodyHook, ChainHook, ChainSite, CodecError, EntryRefused, Refusal, RefusedEntry,
+    SceCursor,
 };
 
 /// The flag of an entry's header that says another entry follows it.
@@ -180,10 +185,25 @@ const PUSH: ChainSite = push::CODEC_ADMISSION_PUSH_EXTENSIONS_SITE;
 /// The chain of the request, by its generated name.
 const REQUEST: ChainSite = request::CODEC_ADMISSION_REQUEST_EXTENSIONS_SITE;
 
-/// The header of each entry it is shown, by the chain it is shown at.
+/// The header of each entry it is shown, by the chain it is shown at, and
+/// each known body it is shown, in the order it is shown them: the entry's
+/// identity at its chain, the codec the body was read by, and the source
+/// info's `zid` where the body is one.
 #[derive(Default)]
 struct Shown {
     headers: Vec<(ChainSite, u8)>,
+    shown: Vec<ShownItem>,
+}
+
+/// One thing a hook is shown, in the order a read shows it
+/// ([`Shown::shown`]).
+#[derive(Debug, Clone, PartialEq)]
+enum ShownItem {
+    /// The body of the identity at the chain, read by the codec named, with
+    /// the source info's `zid` where the body is one.
+    Body(ChainSite, u64, &'static str, Option<u8>),
+    /// The entry whose header, the flag that another follows clear, is this.
+    Entry(ChainSite, u8),
 }
 
 impl<'f> ChainHook<'f, CodecZenohExtEntryView<'f>> for Shown {
@@ -194,6 +214,72 @@ impl<'f> ChainHook<'f, CodecZenohExtEntryView<'f>> for Shown {
         _bytes: &'f [u8],
     ) -> Result<(), EntryRefused> {
         self.headers.push((site, entry.header));
+        self.shown
+            .push(ShownItem::Entry(site, entry.header & !MORE));
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, CodecZenohTimestampExtView<'f>> for Shown {
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        _body: &CodecZenohTimestampExtView<'f>,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown
+            .push(ShownItem::Body(site, id, "codec_zenoh_timestamp_ext", None));
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, CodecAdmissionSourceInfoView> for Shown {
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        body: &CodecAdmissionSourceInfoView,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown.push(ShownItem::Body(
+            site,
+            id,
+            "codec_admission_source_info",
+            Some(body.zid),
+        ));
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, CodecAdmissionSourceInfoZidView> for Shown {
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        body: &CodecAdmissionSourceInfoZidView,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown.push(ShownItem::Body(
+            site,
+            id,
+            "codec_admission_source_info_zid",
+            Some(body.zid),
+        ));
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, CodecAdmissionTargetView> for Shown {
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        _body: &CodecAdmissionTargetView,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown
+            .push(ShownItem::Body(site, id, "codec_admission_target", None));
         Ok(())
     }
 }
@@ -728,11 +814,9 @@ fn a_known_identity_is_whole_and_known_only_where_its_entry_bears_its_mark() {
 /// `codec_admission_source_info`, which reads it whole; it reads every other
 /// body by the document's codec, and judges every other entry by its rules.
 ///
-/// Turns red where `ChainRules::read_body` of the runtime's `chain.rs` reads
-/// by the document's codec before the set's, where `admission_set_items` of
-/// `rust_view.rs` prints the set without its bodies or names another site or
-/// identity, or where `ChainScanPlan::context` does not rule a chain a set
-/// reads a body of.
+/// Turns red where `chain_bodies_item` of `rust_view.rs` reads by the
+/// document's codec before the set's, or where `admission_set_items` prints
+/// the set without its bodies or names another site or identity.
 #[test]
 fn a_set_reads_a_known_identitys_body_by_the_codec_it_names() {
     assert_eq!(
@@ -775,4 +859,78 @@ fn a_set_reads_a_known_identitys_body_by_the_codec_it_names() {
             "{entries:02x?}: the audit set"
         );
     }
+}
+
+/// The read of a frame of `codec_admission_push` by `set` and what its hook
+/// is shown, in order.
+fn shown_by(frame: &[u8], set: &'static AdmissionSet) -> (Verdict, Vec<ShownItem>) {
+    let mut hook = Shown::default();
+    let mut view = CodecAdmissionPushView::default();
+    let mut cursor = SceCursor::new(frame).admitting(set);
+    let read = CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut hook);
+    (verdict(read, &hook, &cursor, PUSH), hook.shown)
+}
+
+/// docs/adr/0225, D7, amendment of 2026-12-20: each known body is read once in
+/// a walk, by the codec the set the reader carries names for it or else by the
+/// document's, and the hook is shown the view that read made before the entry
+/// whose body it is; a body the set refuses is shown to no hook, nor is its
+/// entry; an observer reads no body, and is shown every entry.
+///
+/// Turns red where the generated bodies of `rust_view.rs` (`chain_bodies_item`)
+/// read a body by another codec, show the hook another view, or are not asked
+/// by the walk before the entry is shown; or where the runtime's
+/// `read_known_body` shows the hook a body it refused, or reads one for an
+/// observer.
+#[test]
+fn the_hook_is_shown_each_known_body_as_the_view_its_codec_read() {
+    let frame = push_frame(&[TIMESTAMP, SOURCE_INFO]);
+    let document = vec![
+        ShownItem::Body(PUSH, 0x41, "codec_zenoh_timestamp_ext", None),
+        ShownItem::Entry(PUSH, 0x41),
+        ShownItem::Body(PUSH, 0x43, "codec_admission_source_info", Some(0xab)),
+        ShownItem::Entry(PUSH, 0x43),
+    ];
+    for set in [
+        &AdmissionSet::DOCUMENT,
+        &push::ADMISSION_LENIENT,
+        &push::ADMISSION_STRICT,
+    ] {
+        assert_eq!(
+            shown_by(&frame, set),
+            (Verdict::Read(vec![0x41, 0x43]), document.clone()),
+            "{set:?}"
+        );
+    }
+    // The set `audit` reads the source info by a codec of its own, which leaves
+    // a byte unread that the set refuses: the hook is shown the timestamp and
+    // its entry, and nothing of the source info.
+    assert_eq!(
+        shown_by(&frame, &push::ADMISSION_AUDIT),
+        (
+            refused(0x43, false, Refusal::UnreadBody),
+            document[..2].to_vec()
+        )
+    );
+    // A body its codec reads leaving a byte unread is read where the set reads
+    // past such bytes, and the view the codec read is the one shown.
+    let frame = push_frame(&[SOURCE_INFO_UNREAD]);
+    assert_eq!(
+        shown_by(&frame, &push::ADMISSION_LENIENT),
+        (
+            Verdict::Read(vec![0x43]),
+            vec![
+                ShownItem::Body(PUSH, 0x43, "codec_admission_source_info", Some(0xab)),
+                ShownItem::Entry(PUSH, 0x43),
+            ]
+        )
+    );
+    let mut hook = Shown::default();
+    let mut view = CodecAdmissionPushView::default();
+    let mut cursor = SceCursor::new(&frame).observing();
+    assert_eq!(
+        CodecAdmissionPushView::decode_with(&mut cursor, &mut view, &mut hook),
+        Ok(())
+    );
+    assert_eq!(hook.shown, vec![ShownItem::Entry(PUSH, 0x43)]);
 }

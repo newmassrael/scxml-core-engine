@@ -129,8 +129,10 @@ impl SetViewReads {
     /// The groups of `set`: each codec generated with its view whose shape has
     /// a key ([`shape_key`]) and each of whose chains is scanned by a table
     /// its set shares (`scans`, docs/adr/0225 D3) and judged by an admission
-    /// its set shares (`admissions`, D1) or by none, so its read names no table
-    /// and no admission of its own; a key two codecs or more have is a group. A set a codec of
+    /// its set shares (`admissions`, D1) or by none, and none of whose known
+    /// identities' bodies a codec reads (D7, amendment of 2026-12-20), so its
+    /// read names no table, no admission and no bodies of its own; a key two
+    /// codecs or more have is a group. A set a codec of
     /// which bears the name of the module of shared bodies
     /// ([`crate::forge::shared_bodies::MODULE`]) has no room for that module
     /// beside its codecs, and shares no read.
@@ -160,7 +162,8 @@ impl SetViewReads {
                     entry.codec.flag_inputs.len(),
                 )
                 .is_some_and(|scan| scans.shares(&scan))
-                    && admissions.shares_the_chain_s(member, field, entry.codec)
+                    && admissions.shares_the_chain_s(field, entry.codec)
+                    && !member.codec.reads_a_body_of(&field.id)
             });
             if !chains_shared {
                 continue;

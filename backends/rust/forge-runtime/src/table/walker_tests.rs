@@ -14,10 +14,15 @@ use core::mem::{align_of, offset_of, size_of, ManuallyDrop};
 
 use super::*;
 use crate::__private::Sealed;
-use crate::chain::{ChainAdmit, ChainEnd, ChainScanTable, KeptEntry, KeptPlaces, Repeat};
+use crate::chain::{
+    read_known_body, ChainAdmit, ChainBodies, ChainEnd, ChainScanTable, KeptEntry, KeptPlaces,
+    Repeat,
+};
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused, SliceSink};
 use crate::reader::SceReader;
-use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry};
+use crate::records::{
+    AdmissionSet, BodyHook, ChainHook, ChainSite, EntryRefused, Refusal, RefusedEntry,
+};
 use sce_portable_bytes::{BoundedList, Inline, SceBytes, SceString};
 
 /// The digest the test tables' keys carry.
@@ -2724,6 +2729,137 @@ fn a_views_table_judges_by_the_set_its_reader_carries_and_records_the_refusal_th
     );
     assert_eq!(shown, 1, "and not shown");
     assert_eq!(reader.refused(), None);
+}
+
+/// The reads of a body by [`HopValueWalk`], which one test alone reads by.
+static HOP_BODY_READS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The walk of the body of a [`Hop`] of identity 1, its value byte, each read
+/// counted in [`HOP_BODY_READS`]: a value of 0x7F is refused.
+struct HopValueWalk;
+
+impl crate::view::ListWalk<0> for HopValueWalk {
+    type Entry<'b> = u8;
+
+    fn read<'b>(reader: &mut SceReader<'b>, _args: &[u8; 0]) -> u8 {
+        HOP_BODY_READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let value = reader.take_slice(1).first().copied().unwrap_or(0);
+        if value == 0x7F {
+            reader.fail(CodecError::UndeclaredEnumValue);
+        }
+        value
+    }
+
+    fn advance(_entry: &u8, _args: &mut [u8; 0]) {}
+}
+
+/// The bodies of the chain of [`Hops`], past each entry's header: identity 1,
+/// of rank 0, read by [`HopValueWalk`], as a generated chain's bodies read it.
+enum HopBodies {}
+
+impl<'f, H: ?Sized + BodyHook<'f, u8>> ChainBodies<'f, H> for HopBodies {
+    fn read(
+        reader: &mut SceReader<'f>,
+        hook: &mut H,
+        set: &AdmissionSet,
+        site: &'static ChainSite,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), Refusal> {
+        match rank {
+            0 => read_known_body::<HopValueWalk, H>(reader, hook, set, (site, 1), (entry, 1)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A typed hook of a view's chain that keeps what it is shown, in order: each
+/// body's identity and view, and each entry's header.
+#[derive(Default)]
+struct HopShows {
+    shown: heapless::Vec<(u8, u8), 8>,
+}
+
+impl<'f> ChainHook<'f, Hop> for HopShows {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        entry: &Hop,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        let _ = self.shown.push((b'e', entry.header));
+        Ok(())
+    }
+}
+
+impl<'f> BodyHook<'f, u8> for HopShows {
+    fn body(
+        &mut self,
+        site: ChainSite,
+        id: u64,
+        body: &u8,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        assert_eq!((site, bytes), (EXTS_SITE, core::slice::from_ref(body)));
+        let _ = self.shown.push((b'b', u8::try_from(id).unwrap_or(u8::MAX)));
+        let _ = self.shown.push((b'v', *body));
+        Ok(())
+    }
+}
+
+/// The view [`Hops`] read by `reader`, its chain's bodies read by
+/// [`HopBodies`]: the verdict, the entry refused, what the hook was shown and
+/// how many bodies were read.
+fn hops_with_bodies(
+    reader: &mut SceReader<'_>,
+) -> (Result<(), CodecError>, Option<Refusal>, HopShows, u32) {
+    use core::sync::atomic::Ordering;
+    HOP_BODY_READS.store(0, Ordering::Relaxed);
+    let mut typed = HopShows::default();
+    let mut hook = ChainHookOf::<_, Hop>::new(&mut typed).reading::<HopBodies>();
+    let _view: Hops<'_> = read_hooked(reader, &mut hook);
+    let refused = reader.refused().map(|(_, refused)| refused.why);
+    (
+        reader.verdict(),
+        refused,
+        typed,
+        HOP_BODY_READS.load(Ordering::Relaxed),
+    )
+}
+
+// docs/adr/0225, D7, amendment of 2026-12-20: a view's table reads the body of
+// each entry of a known identity a codec reads once, by its hook's read of the
+// chain's bodies, which judges it, and shows that read's view to the hook
+// before the entry; a body its codec refuses is the entry's refusal; an
+// observer's read reads none. Turns red where the walker of a table's chain
+// leaves the body unread, reads it twice, or shows the hook another view than
+// the one it judged.
+#[test]
+fn a_views_table_reads_each_known_body_once_and_shows_its_view_to_the_hook() {
+    let frame = [0x81, 0x10, 0x02, 0x30, 0xAA];
+    let (verdict, refused, typed, reads) = hops_with_bodies(&mut SceReader::new(&frame));
+    assert_eq!((verdict, refused, reads), (Ok(()), None, 1));
+    assert_eq!(
+        typed.shown.as_slice(),
+        &[(b'b', 1), (b'v', 0x10), (b'e', 0x81), (b'e', 0x02)][..]
+    );
+
+    let malformed = [0x81, 0x7F, 0x02, 0x30, 0xAA];
+    let (verdict, refused, typed, reads) = hops_with_bodies(&mut SceReader::new(&malformed));
+    assert_eq!(
+        (verdict, refused, reads),
+        (
+            Err(CodecError::ChainEntryRefused),
+            Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
+            1
+        )
+    );
+    assert!(typed.shown.is_empty());
+
+    let (verdict, refused, typed, reads) =
+        hops_with_bodies(&mut SceReader::new(&malformed).observing());
+    assert_eq!((verdict, refused, reads), (Ok(()), None, 0));
+    assert_eq!(typed.shown.as_slice(), &[(b'e', 0x81), (b'e', 0x02)][..]);
 }
 
 /// A view of the chain of [`Hops`] that keeps the entry of each identity it

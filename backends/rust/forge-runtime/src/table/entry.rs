@@ -18,15 +18,22 @@ use core::ptr::NonNull;
 use super::layout::{TableLayout, TableType};
 use super::rows::TableKey;
 use super::walker::{self, SetFlag};
+use crate::chain::ChainBodies;
 use crate::codec::{ByteSink, CodecError, SceSink, SinkRefused};
 use crate::reader::SceReader;
-use crate::records::{ChainHook, ChainSite, EntryRefused};
+use crate::records::{AdmissionSet, ChainHook, ChainSite, EntryRefused, Refusal};
 
 /// What a read shows each entry of a chain to, object safe so the one decoder
 /// takes any (docs/adr/0180, D3): the chain's site, the bytes the entry
 /// occupies in the frame and the entry as the read decoded it, whose typed
 /// reading [`ShownEntry::as_view`] checks. An `Err` refuses the frame there,
 /// its verdict `ChainEntryRefused`.
+///
+/// It reads besides the bodies of the known identities of the chains the read
+/// judges ([`Self::read_body`]): the code that knows each body's type is the
+/// hook's, the generated `{Codec}TableHook` of a view whose chains read one,
+/// so the walker, generic over nothing, reads none itself (docs/adr/0225, D7,
+/// amendment of 2026-12-20).
 pub trait TableHook<'f> {
     /// Admit or refuse one entry of the chain `site`.
     fn entry(
@@ -35,9 +42,35 @@ pub trait TableHook<'f> {
         bytes: &'f [u8],
         entry: ShownEntry<'_, 'f>,
     ) -> Result<(), EntryRefused>;
+
+    /// Read the body of the entry of the chain at `site` that occupies
+    /// `entry`, whose identity has the rank `rank` among those the chain's
+    /// document states and which its admission showed, as `set` judges it,
+    /// and show its view to the hook: [`ChainBodies::read`] of the chain's
+    /// bodies. The walker asks it once of each such entry, before the entry is
+    /// shown ([`Self::entry`]); `Err` is the entry's refusal.
+    ///
+    /// A hook of a table none of whose chains reads a body by a codec reads
+    /// none, as the hook of an owned read and of the read of a list's entries
+    /// again to write them, whose frame was judged when it was read
+    /// ([`NoHook`]); the generated hook of a codec one of whose chains does
+    /// answers by that chain's bodies.
+    fn read_body(
+        &mut self,
+        _reader: &mut SceReader<'f>,
+        _site: &'static ChainSite,
+        _set: &AdmissionSet,
+        _rank: u32,
+        _entry: &'f [u8],
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
 }
 
-/// The hook of a read with none: every entry admitted.
+/// The hook of a read with none: every entry admitted. It reads no body: it
+/// is the hook of an owned read, whose chains no admission judges, and of the
+/// read of a list's entries again to write them, whose frame was judged when
+/// it was read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NoHook;
 
@@ -117,13 +150,17 @@ impl<'e, 'f> ShownEntry<'e, 'f> {
 /// the hook a read takes from a consumer's typed one, one instance per hook
 /// type and entry type, as a printed read asks one impl of a hook per entry
 /// type it shows. An entry of another type is admitted, as `()` admits it.
-pub struct ChainHookOf<'h, H, E> {
+/// The bodies of the known identities of the chains it is shown are read by
+/// `B` ([`ChainBodies`]) and their views shown to the typed hook: `()`, of
+/// [`Self::new`], reads none, as a chain none of whose bodies a codec reads
+/// asks; [`Self::reading`] names the bodies of a chain that reads them.
+pub struct ChainHookOf<'h, H, E, B = ()> {
     hook: &'h mut H,
-    entry: PhantomData<fn(&E)>,
+    entry: PhantomData<fn(&E) -> B>,
 }
 
 impl<'h, H, E> ChainHookOf<'h, H, E> {
-    /// The table hook of `hook`.
+    /// The table hook of `hook`, which reads no body.
     pub fn new(hook: &'h mut H) -> Self {
         Self {
             hook,
@@ -132,7 +169,22 @@ impl<'h, H, E> ChainHookOf<'h, H, E> {
     }
 }
 
-impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<'_, H, E> {
+impl<'h, H, E, B> ChainHookOf<'h, H, E, B> {
+    /// This table hook, the bodies of the chains it is shown read by `C`.
+    pub fn reading<C>(self) -> ChainHookOf<'h, H, E, C> {
+        ChainHookOf {
+            hook: self.hook,
+            entry: PhantomData,
+        }
+    }
+}
+
+impl<'f, H, E, B> TableHook<'f> for ChainHookOf<'_, H, E, B>
+where
+    H: ChainHook<'f, E>,
+    E: TableLayout<'f>,
+    B: ChainBodies<'f, H>,
+{
     fn entry(
         &mut self,
         site: ChainSite,
@@ -143,6 +195,17 @@ impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<
             Some(typed) => self.hook.entry(site, typed, bytes),
             None => Ok(()),
         }
+    }
+
+    fn read_body(
+        &mut self,
+        reader: &mut SceReader<'f>,
+        site: &'static ChainSite,
+        set: &AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), Refusal> {
+        B::read(reader, self.hook, set, site, rank, entry)
     }
 }
 

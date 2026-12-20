@@ -20,9 +20,12 @@
 //! The set is then compiled with `rustc` and read, so the admission printed in
 //! one module judges the chains of the others.
 //!
-//! An admission that reads a body by a codec is printed once as well, in the
-//! set's module of shared bodies beside the read of each body (docs/adr/0229,
-//! D9), whatever alias each document imports the codec under.
+//! A chain that reads a body by a codec states the admission a chain that
+//! reads none does: the body is read by a type of the chain's own module, its
+//! bodies, which its site's rule names beside the admission (docs/adr/0225,
+//! D7, amendment of 2026-12-20), so the admission is printed once in the entry
+//! codec's module as well, whatever alias each document imports the body's
+//! codec under.
 
 mod common;
 
@@ -403,7 +406,7 @@ fn main() {
 /// whose decode takes no input.
 const BODY: &str = "codec_zenoh_ext_zint";
 
-/// The chains of a set whose two chains state one admission that reads the body
+/// The chains of a set whose two chains state one admission and read the body
 /// of 0x1 by [`BODY`], each document importing it under an alias of its own,
 /// and each view keeping the entry of 0x1.
 const READING: [(&str, &str); 2] = [
@@ -432,33 +435,42 @@ fn reading_documents() -> Vec<(String, String)> {
     set
 }
 
-/// A set whose two chains state one admission that reads a body by a codec
-/// prints it once, in the set's module of shared bodies, though each document
-/// imports the codec under another alias; each chain judges and keeps by it
-/// there and prints no admission or rules of its own; the entry codec's module
-/// prints none of it (docs/adr/0229, D9). Generated alone, each chain prints
-/// its own. Shared or not, the body is read by the runtime's read of a body at
-/// the walk of its codec, which no function of a module wraps (docs/adr/0199,
-/// D4, amendment of 2026-12-17).
+/// The walk of [`BODY`], at which each chain's bodies read the body of 0x1.
+const BODY_WALK: &str = "super::codec_zenoh_ext_zint::CodecZenohExtZintWalk";
+
+/// The read of the body of 0x1 by [`BODY`], the one arm of each chain's
+/// bodies (docs/adr/0225, D7, amendment of 2026-12-20).
+fn body_arm() -> String {
+    format!(
+        "0 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}, H>(reader, hook, set, \
+         (site, 0x1), (entry, 1)),"
+    )
+}
+
+/// A set whose two chains state one admission and read a body by a codec
+/// prints the admission once, in the entry codec's module, though each
+/// document imports the codec under another alias; each chain judges and
+/// keeps by it there, reads its body by bodies of its own module that the rule
+/// of its site names beside the admission, and prints no admission or rules of
+/// its own (docs/adr/0225, D1 and D7, amendment of 2026-12-20). Generated
+/// alone, each chain prints its own admission. Shared or not, the body is read
+/// by the runtime's one read of a known body at the walk of its codec, which no
+/// function of a module wraps (docs/adr/0199, D4).
 ///
-/// Turns red where `SharedAdmission::of` of `shared_admissions.rs` refuses an
-/// admission that reads a body or holds the alias in place of the codec's name,
-/// where the generator does not hand the admission up as an item of the module
-/// (`rust_shared_admission`), where `SharedAdmission::path` names it in the
-/// entry codec's module, where `BodyReadSites::shared_admissions` prints it
-/// there, or where `SharedAdmission::context` or `ChainScanPlan::context`
-/// reads a body by anything but the runtime's `read_body` at the body codec's
-/// walk.
+/// Turns red where `SharedAdmission::of` of `shared_admissions.rs` holds a
+/// part of the chain's bodies, where `SharedAdmission::path` names the
+/// admission outside the entry codec's module, where `chain_site_rule_item`
+/// of `rust_view.rs` admits by the bare admission, or where
+/// `chain_bodies_item` reads the body by anything but the runtime's
+/// `read_known_body` at the body codec's walk.
 #[test]
-fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies() {
+fn a_set_prints_one_admission_for_the_chains_that_read_a_body_alike() {
     let dir = tempfile::tempdir().expect("a scratch folder");
     let set = shared_set::generated(dir.path(), &reading_documents(), true);
     let module = shared_set::flat(&set.shared);
-    let names = shared_of(&module, "CHAIN_ADMIT_");
-    assert_eq!(
-        names.len(),
-        1,
-        "the module of shared bodies prints one admission for the set:\n{module}"
+    assert!(
+        shared_of(&module, "CHAIN_ADMIT_").is_empty(),
+        "the module of shared bodies prints an admission:\n{module}"
     );
     let rules = shared_of(&module, "CHAIN_SCAN_");
     assert_eq!(
@@ -466,40 +478,34 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         1,
         "the module of shared bodies prints the one rule of the two chains:\n{module}"
     );
-    let shared = &names[0];
-    let read = "::sce_forge_runtime::codec::read_body::<super::codec_zenoh_ext_zint::CodecZenohExtZintWalk>";
-    assert!(
-        !module.contains("fn read_chain_admit_"),
-        "the module of shared bodies prints a function that reads a body:\n{module}"
-    );
-    for said in [
-        format!(
-            "const CHAIN_RULES_{}: ",
-            shared.trim_start_matches("CHAIN_ADMIT_")
-        ),
-        format!("::sce_forge_runtime::codec::KnownBody {{ id: 0x1, read: {read} }}"),
-    ] {
-        assert!(
-            module.contains(&said),
-            "the module of shared bodies does not print `{said}`:\n{module}"
-        );
-    }
+    let names = shared_names(&shared_set::flat(set.code(ENTRY)));
     assert_eq!(
-        shared_names(&shared_set::flat(set.code(ENTRY))),
-        Vec::<String>::new(),
-        "the entry codec's module prints an admission that reads a body"
+        names.len(),
+        1,
+        "the entry codec's module prints one admission for the set"
     );
+    let shared = format!("super::{ENTRY}::{}", names[0]);
     for (name, _) in READING {
         let code = shared_set::flat(set.code(name));
         let own = name.to_ascii_uppercase();
-        assert!(
-            code.contains(&format!(
-                "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, &super::shared_bodies::{}, \
-                 &super::shared_bodies::{shared},",
-                rules[0]
-            )),
-            "{name} does not judge by the admission its set shares:\n{code}"
+        let bodies = format!(
+            "{}ExtensionsBodies",
+            sce_build::filters::to_pascal_case(name.to_string())
         );
+        for said in [
+            format!(
+                "ChainSiteRule::new(&{own}_EXTENSIONS_SITE, &super::shared_bodies::{}, \
+                 ::sce_forge_runtime::codec::AdmitsReading::new(&{shared}),",
+                rules[0]
+            ),
+            format!("pub enum {bodies} {{}}"),
+            body_arm(),
+        ] {
+            assert!(
+                code.contains(&said),
+                "{name} does not print `{said}`:\n{code}"
+            );
+        }
         assert!(
             !code.contains(&format!("static {own}_EXTENSIONS_ADMIT"))
                 && !code.contains(&format!("const {own}_EXTENSIONS_RULES"))
@@ -518,9 +524,7 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
         let own = name.to_ascii_uppercase();
         assert!(
             code.contains(&format!("static {own}_EXTENSIONS_ADMIT: "))
-                && code.contains(&format!(
-                    "::sce_forge_runtime::codec::KnownBody {{ id: 0x1, read: {read} }}"
-                ))
+                && code.contains(&body_arm())
                 && !code.contains("_extensions_body_0x1")
                 && !code.contains("CHAIN_ADMIT_"),
             "{name}, generated alone, does not print its own admission:\n{code}"
@@ -528,15 +532,16 @@ fn a_set_prints_one_admission_that_reads_a_body_in_its_module_of_shared_bodies()
     }
 }
 
-/// Each chain that shares an admission reading a body compiles, every warning
-/// denied, beside the module of shared bodies, the entry codec and the body's
-/// codec alone, and the module compiles where no chain of the set does: a
-/// build that gates the other codecs under features it does not enable
-/// compiles the admission it names (docs/adr/0225, D6; docs/adr/0229, D9).
+/// Each chain that shares an admission and reads a body compiles, every
+/// warning denied, beside the module of shared bodies, the entry codec and the
+/// body's codec alone, and the module compiles where no chain of the set does
+/// (docs/adr/0225, D6 and D7, amendment of 2026-12-20).
 ///
-/// Turns red where `shared_admission.rs.jinja2` or the macro
-/// `shared_admission` prints the admission where a sibling module cannot name
-/// it, or where an item of it a build may not call is not allowed to be unused.
+/// Turns red where the macro `shared_admission` prints the admission where a
+/// sibling module cannot name it, where `chain_bodies_item` of
+/// `rust_view.rs` prints bodies that do not compile beside the hook trait
+/// `hook_item` prints, or where an item a build may not call is not allowed
+/// to be unused.
 #[test]
 fn each_chain_that_shares_an_admission_reading_a_body_compiles_beside_it_alone() {
     if !shared_set::rustc_present() {
@@ -545,9 +550,9 @@ fn each_chain_that_shares_an_admission_reading_a_body_compiles_beside_it_alone()
     let dir = tempfile::tempdir().expect("a scratch folder");
     let set = shared_set::generated(dir.path(), &reading_documents(), true);
     assert!(
-        set.shared.contains("CHAIN_ADMIT_"),
+        set.code(ENTRY).contains("CHAIN_ADMIT_"),
         "the set shares no admission:\n{}",
-        set.shared
+        set.code(ENTRY)
     );
     for (name, _) in READING {
         if let Err(refusal) =
@@ -587,42 +592,46 @@ fn reading_by_tables(dir: &Path, hot: bool) -> shared_set::GeneratedSet {
     })
 }
 
-/// The layout of a view whose chain shares its rule and an admission that reads
-/// a body scans by that one rule and is judged by that one admission, whether the view is printed beside its
-/// layout or read by it: its row names the admission in the set's module of
-/// shared bodies, and no table of the codec states a rule, an admission, rules or read of
-/// a body of its own, so it names no read its module does not print
-/// (docs/adr/0229, D9). The set compiles, and each chain admits, keeps and
-/// refuses by it.
+/// The layout of a view whose chain shares its rule and an admission, and
+/// reads a body, scans by that one rule and is judged by that one admission,
+/// whether the view is printed beside its layout or read by it: its row names
+/// the admission in the entry codec's module, and no table of the codec states
+/// a rule, an admission or rules of its own; the body is read by the chain's
+/// bodies, which the hook trait the table is handed reads it by
+/// (docs/adr/0225, D7, amendment of 2026-12-20). The set compiles, and each
+/// chain admits, keeps and refuses by it.
 ///
 /// Turns red where `lower_view` of `rust_table.rs` names the table's own
 /// `LAYOUT_<CHAIN>_ADMIT` for a chain whose set shares its admission, where
 /// `lower`, `lower_parts` or `lower_view` names a `LAYOUT_<CHAIN>_SCAN` for one
-/// whose set shares its rule, where
-/// `forge_rust_table.jinja2` prints that admission's rules, which name the
-/// chain's own reads, or where the generator hands the table no admission the
-/// view names.
+/// whose set shares its rule, where `forge_rust_table.jinja2` prints rules of
+/// its own, or where the generator hands the table no admission the view
+/// names.
 #[test]
 fn a_view_s_layout_judges_by_the_admission_its_set_shares() {
     for hot in [true, false] {
         let dir = tempfile::tempdir().expect("a scratch folder");
         let set = reading_by_tables(dir.path(), hot);
         let module = shared_set::flat(&set.shared);
-        let names = shared_of(&module, "CHAIN_ADMIT_");
+        let names = shared_names(&shared_set::flat(set.code(ENTRY)));
         assert_eq!(
             names.len(),
             1,
-            "hot {hot}: the module of shared bodies prints one admission:\n{module}"
+            "hot {hot}: the entry codec's module prints one admission"
         );
-        let shared = &names[0];
+        let shared = format!("super::{ENTRY}::{}", names[0]);
         for (name, _) in READING {
             let code = shared_set::flat(set.code(name));
             let rules = shared_of(&module, "CHAIN_SCAN_");
             assert_eq!(rules.len(), 1, "hot {hot}: one rule of the set:\n{module}");
             for said in [
                 "::sce_forge_runtime::table::TableType for ".to_string(),
-                format!("Form::Chain {{ scan: &super::shared_bodies::{}, site: ", rules[0]),
-                format!("admit: Some(&super::shared_bodies::{shared}), kept: Some(Self::LAYOUT_EXTENSIONS_KEPT),"),
+                format!(
+                    "Form::Chain {{ scan: &super::shared_bodies::{}, site: ",
+                    rules[0]
+                ),
+                format!("admit: Some(&{shared}), kept: Some(Self::LAYOUT_EXTENSIONS_KEPT),"),
+                body_arm(),
             ] {
                 assert!(
                     code.contains(&said),
