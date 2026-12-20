@@ -1006,28 +1006,13 @@ pub trait CodecZenohNetworkEnvelopeHook<'f>: super::codec_zenoh_interest::CodecZ
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_zenoh_interest::CodecZenohInterestHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_response::CodecZenohResponseHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_request::CodecZenohRequestHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_push::CodecZenohPushHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_declare::CodecZenohDeclareHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_oam::CodecZenohOamHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_interest::CodecZenohInterestHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_response::CodecZenohResponseHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_request::CodecZenohRequestHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_push::CodecZenohPushHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_declare::CodecZenohDeclareHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_oam::CodecZenohOamHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

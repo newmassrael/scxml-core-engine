@@ -1181,22 +1181,11 @@ pub trait CodecZenohRequestHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, s
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_msg_put::CodecZenohMsgPutHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_msg_del::CodecZenohMsgDelHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_query::CodecZenohQueryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_msg_put::CodecZenohMsgPutHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_msg_del::CodecZenohMsgDelHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_query::CodecZenohQueryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

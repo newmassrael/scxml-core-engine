@@ -536,10 +536,7 @@ pub trait CodecTlvChainPresentIfBasicHook<'f>: ::sce_forge_runtime::codec::Chain
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_tlv_entry::CodecTlvEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_tlv_entry::CodecTlvEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

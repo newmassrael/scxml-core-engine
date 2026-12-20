@@ -1042,16 +1042,9 @@ pub trait CodecZenohValueEntryHook<'f>: super::codec_zenoh_ext_unit::CodecZenohE
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_zenoh_ext_unit::CodecZenohExtUnitHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_ext_zint::CodecZenohExtZintHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_value_zbuf::CodecZenohValueZbufHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_ext_unit::CodecZenohExtUnitHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_ext_zint::CodecZenohExtZintHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_value_zbuf::CodecZenohValueZbufHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

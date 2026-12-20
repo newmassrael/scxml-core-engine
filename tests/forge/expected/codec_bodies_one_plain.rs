@@ -519,10 +519,7 @@ pub trait CodecBodiesOnePlainHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f,
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_bodies_entry_one::CodecBodiesEntryOneHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_bodies_entry_one::CodecBodiesEntryOneHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

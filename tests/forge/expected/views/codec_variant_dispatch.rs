@@ -652,13 +652,8 @@ pub trait CodecVariantDispatchHook<'f>: super::codec_variant_session_open::Codec
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_variant_session_open::CodecVariantSessionOpenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_variant_session_close::CodecVariantSessionCloseHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_variant_session_open::CodecVariantSessionOpenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_variant_session_close::CodecVariantSessionCloseHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

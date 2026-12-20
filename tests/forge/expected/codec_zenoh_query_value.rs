@@ -510,10 +510,7 @@ pub trait CodecZenohQueryValueHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

@@ -574,10 +574,7 @@ pub trait CodecChainPrevCarrierHook<'f>: ::sce_forge_runtime::codec::ChainHook<'
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 

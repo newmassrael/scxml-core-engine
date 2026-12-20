@@ -1489,34 +1489,15 @@ pub trait CodecZenohDeclarationHook<'f>: super::codec_zenoh_decl_kexpr::CodecZen
         rank: Option<u32>,
         entry: &'f [u8],
     ) -> bool {
-        if <Self as super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
+            || <Self as super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f>>::read_table_body(self, reader, admit, entry_of, rank, entry)
     }
 }
 
