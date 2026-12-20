@@ -476,11 +476,13 @@ BODY_JUDGES='^sce_forge_runtime::chain::judge_entry_body::<[^,<>]*::shared_bodie
 QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::(Quiet|Observer)[,>]|::(Quiet|Observer) as [^ ]*BodyHook'
 # The walks of the walks set's chains, all handed `Observer` (fifth amendment
 # of 2026-12-20), and what the reading prints of each instance at both
-# profiles: the walker, the admission's judgement, the answer of a known
-# entry, and the judgements and reads of a body. They are printed, not held:
-# the set is read for the shapes a consumer's image takes.
+# profiles: the walker, the admission's judgement, the keep of an entry a
+# judge is handed or held apart, the finding of a known body and a set's
+# number for it, and the judgements and reads of a body (sixth amendment of
+# 2026-12-21). They are printed, not held: the set is read for the shapes a
+# consumer's image takes.
 WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_(handed_)?entry::CodecWalks(Handed)?EntryWalk, [^,<>]*::Observer, '
-READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$'
+READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body|keep_judged)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$'
 held_walks=(
     'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
     'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'
