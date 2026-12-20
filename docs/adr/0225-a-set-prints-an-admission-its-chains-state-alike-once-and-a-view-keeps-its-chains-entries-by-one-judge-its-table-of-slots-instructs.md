@@ -504,6 +504,52 @@ No verdict moves: each entry is judged, its body read, shown, kept and noted as 
 frame whole. A consumer's hook that implements a codec's hook trait implements `BodyHook` for each body view it
 asks for, an empty `impl` where it reads nothing of the body.
 
+Third amendment of 2026-12-20, at a downstream consumer's request: the second amendment named the bodies of each
+chain by a type of the chain's own module, and its site's admission by `AdmitsReading<{Codec}{Field}Bodies>`. The
+walker is generic over that admission, so each chain that read a body was a walker of its own: in the consumer's
+image the instances of `walk_chain_with` went from 2 (1,833 bytes) to 15 (16,696 bytes), three chains of
+undeclarations at 1,216 bytes each and five envelopes at 768 bytes each, every one the same instructions over
+another type. What tells one such chain from another is which codec reads the body of which identity, and that is
+data.
+
+- The codecs the chains of a set over one entry codec read a body by are counted once, beside the admissions those
+  chains state (D1), and numbered in the order of their documents' names. The entry codec's module prints one type
+  that reads them, its bodies (`{Entry}Bodies`, `ChainBodies`): a `match` on a codec's number whose arm is the
+  runtime's one read of a known body at that codec's walk, under the `cfg` of the features any identity it is read
+  for is known under, and the number of each codec by its document's name, by which a set names it. Its trait
+  (`{Entry}BodiesHook`) asks of a hook the `BodyHook` of each view a body is read as.
+- Each chain that reads a body admits by `AdmitsReading<super::{entry}::{Entry}Bodies>`, and the admission holds as
+  data the number of the codec the body of each rank is read by (`AdmitsReading::new(&ADMIT, NUMBERS)`), a constant
+  of the chain's module (`{CODEC}_{FIELD}_BODIES`), `NO_PLACE` for a rank the document reads by no codec. A set that
+  names a codec for an identity reads its body by that codec's number, whatever the chain's
+  (`ChainBodies::numbered`, `ChainBodies::read_ranked`). The walker is then one instance for each entry walk and hook
+  over the chains that read a body, beside the one over those that read none, which keep `&'static ChainAdmit`:
+  two for the chains of a set over one entry, as before the second amendment.
+- A table's walker hands its hook the identity it judged beside the site (`TableHook::read_body(reader, (site, id),
+  set, rank, entry)`), so the bodies read by the set's codec for the identity and by the chain's number for the
+  rank; the generated hook trait's `read_table_body` takes the same, and a `ChainHookOf` reads by
+  `.reading::<B>(numbers)`.
+- The judgement reads no body; each body is read once, after the judgement and before the entry is shown, and its
+  view shown to `BodyHook`; a set's codec is read where the reader carries the set; an identity known under a
+  feature has its body read only under it. No function pointer and no trait object stands for a read: the number
+  chooses an arm of one `match`.
+- What it costs. One instance asks of its hook every view the bodies over its entry are read as, so the hook trait
+  of a codec one of whose chains reads a body asks for the `BodyHook` of each view any chain of the set over the
+  same entry reads a body as, not only its own chains' views. Bounds of each codec's own and one instance cannot
+  both hold: an instance is monomorphic in its bounds, so a hook that answers only its own codec's views needs an
+  instance of its own, which is what this amendment removes. A hook that answers the whole set, as the consumer's
+  does, and one that implements `BodyHook` for every view, `()` among them, see no change; a hook written for one
+  codec alone adds an empty `impl` for each other view. The trait of a codec none of whose chains reads a body asks
+  for nothing new. And the entry codec's module names the walk of each codec a body over it is read by, so a consumer
+  compiles those codecs' modules wherever it compiles the entry codec's, an arm read only under a feature under that
+  feature's `cfg`.
+- A document generated alone is a set of one: each chain that reads a body prints its own bodies
+  (`{Codec}{Field}Bodies` and `{Codec}{Field}BodiesHook`) in its codec's module, numbered alike. A chain one of
+  whose codecs is past the 255 numbers a `u8` holds beside `NO_PLACE` reads by its own as well. A view whose
+  chains read a body is still read by no body of a shape it shares (D4): its site's rule names its own numbers.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
@@ -536,6 +582,15 @@ asks for, an empty `impl` where it reads nothing of the body.
 - **Keep the site, the table and the admission as arguments and the inputs beside the keep (D7).** Rejected: each
   is a fact of the site and not of the read, and a walker a hook names would take eight arguments that a generated
   read could hand it otherwise than in one order.
+- **Keep a type of bodies for each chain (D7, third amendment of 2026-12-20).** Rejected: the walker is generic over
+  the admission that names the bodies, so each such chain is an instance of its own, the cost measured.
+- **Name each rank's read by a function pointer, or the bodies by a trait object (D7, third amendment of
+  2026-12-20).** Rejected: a pointer is a call the stack bound of a bare-metal image does not follow
+  (docs/adr/0136), and a trait object is a pointer and a table; a number chooses an arm of a `match` the compiler
+  sees whole.
+- **Read the bodies of every chain over an entry, those that read none among them, by the entry's bodies (D7, third
+  amendment of 2026-12-20).** Rejected: the walker would be one instance and not two, but the hook trait of every
+  codec over the entry would ask for each body view of the set, though none of its chains reads one.
 - **Make the shared body generic over the codecs it reads (D6).** Rejected: the module then names no codec, but
   each call names the codecs again, the instructions are one copy per codec after monomorphisation, and the cost the
   sharing removes comes back.
@@ -622,6 +677,16 @@ asks for, an empty `impl` where it reads nothing of the body.
 - `backends/rust/forge-conformance`'s `forge_chain_admission_sets` (D7, second amendment of 2026-12-20): the hook
   is shown each known body as the view its codec read, by the set's codec where the set names one, before the entry
   (`the_hook_is_shown_each_known_body_as_the_view_its_codec_read`).
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, third amendment of 2026-12-20): the chains over one
+  entry read their bodies by one type at their own numbers, a set's codec by its number whatever the chain's
+  (`the_chains_over_one_entry_read_their_bodies_by_one_type_at_their_own_numbers`).
+- `sce-build/src/forge/shared_chain_bodies.rs`, `tests` (D7, third amendment of 2026-12-20): the codecs of the
+  chains over one entry are numbered once by their documents' names, each read under the features of the
+  identities it is read for.
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs` (D7, third amendment of 2026-12-20):
+  two chains over one entry that read bodies by two codecs admit by the one bodies type the entry's module prints,
+  each with its own numbers, and print no bodies of their own; compiled, the walk each chain's read hands its hook is
+  one instance for both (`the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type`).
 - `sce-build/src/forge/generator/rust_view.rs`, `tests` (D7): a chain that carries a value is scanned by its
   table, with and without an admission.
 - `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed
@@ -652,6 +717,10 @@ asks for, an empty `impl` where it reads nothing of the body.
   2026-12-20): it prints the chain's bodies, its site's rule admits by `AdmitsReading`, its rules and sets name no
   read, and its hook trait asks for each body view's `BodyHook`. Every hook trait gains `read_table_body` and its
   adapter `read_body`. No golden of the tree reads a body by a codec.
+- Every generated Rust hook trait moves (D7, third amendment of 2026-12-20): `read_table_body` and the adapter's
+  `read_body` take the identity beside the site. A generated tree whose set holds a chain that reads a body moves:
+  its entry codec's module prints the bodies, the chain's module its numbers. No golden of the tree reads a body by
+  a codec, so the goldens move by the signature alone.
 - A generated Rust tree whose set shares a body (D6) gains one file, `shared_bodies.rs`, beside its codec
   modules, and its consumer declares `mod shared_bodies` under no codec's feature; the first codec of each group
   no longer prints the body, and each call names `super::shared_bodies`. A consumer that generates its set one
