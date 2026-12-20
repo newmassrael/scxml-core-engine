@@ -1274,17 +1274,13 @@ impl ChainAdmit {
     /// amendment of 2026-12-20). The body of a known identity is read after it
     /// ([`ChainSiteRule::read_body`]).
     ///
-    /// Two parts (docs/adr/0225, D7, fifth amendment): the entry of an identity
-    /// the chain knows and the build reads, whose repeat is allowed or its
-    /// first, which holds no reserved value the set refuses, is answered in
-    /// place in the walk, by a test of one bit and one count of bits over the
-    /// identities a dense admission holds ([`Self::admitted_known`]); every
-    /// other entry, an unknown one, one refused, one of a listed admission or
-    /// one of a frame that has failed, is judged by the whole judgement, one
-    /// function out of line, generic over nothing, for every chain
-    /// ([`Self::admit_judged`]). Both answer every entry alike, so the walker
-    /// of the entries of known identities with no body, the most a frame
-    /// holds, calls nothing to judge them.
+    /// The whole judgement, one function out of line, generic over nothing,
+    /// for every chain ([`Self::admit_judged`]): no part of it is held in
+    /// place in a walk. A consumer's x86_64 image measured a walk that answered
+    /// the entry of a known identity in place, a count of the bits below its
+    /// identity among others, at about fifty instructions more than the call
+    /// it saved, in every walk of every chain (docs/adr/0225, D7, fifth
+    /// amendment as amended).
     #[inline(always)]
     pub fn admit(
         &self,
@@ -1293,62 +1289,7 @@ impl ChainAdmit {
         carrier: u64,
         seen: &mut u64,
     ) -> EntryAdmitted {
-        match self.admitted_known(reader, carrier, seen) {
-            Some(rank) => EntryAdmitted {
-                shown: true,
-                rank: Some(rank),
-            },
-            None => self.admit_judged(reader, site, carrier, seen),
-        }
-    }
-
-    /// The rank of the identity of the entry whose identifier carrier is
-    /// `carrier`, which [`Self::admit_judged`] would show with it, where the
-    /// admission is dense, the identity is one the chain knows and the build
-    /// reads, the frame has not failed, `seen` holds no earlier entry of it,
-    /// and the set `reader` judges by, where it carries one, refuses no
-    /// reserved value the carrier holds; `seen` notes it where the set refuses
-    /// its repeat, as the judgement does. `None` for every other entry, which
-    /// the judgement answers: so it says nothing the judgement would not.
-    ///
-    /// Held in place in each walk: a load of the form, a shift and a mask, a
-    /// test of one bit, one count of bits and two tests, a few instructions
-    /// beside the call it saves.
-    #[inline(always)]
-    fn admitted_known(&self, reader: &SceReader<'_>, carrier: u64, seen: &mut u64) -> Option<u32> {
-        let Known::Dense {
-            mask,
-            below,
-            known,
-            refused,
-        } = self.known
-        else {
-            return None;
-        };
-        let id = carrier.checked_shr(u32::from(self.id_shift)).unwrap_or(0) & u64::from(mask);
-        // The mask lies within the low seven bits, so the identity is below
-        // 128 and its word is the eighth bit.
-        let high = (id >> 6) & 1;
-        let word = known[high as usize];
-        let bit = id & 63;
-        if (word >> bit) & 1 == 0 || reader.failed() {
-            return None;
-        }
-        let before = if high == 0 { 0 } else { u32::from(below) };
-        // A chain knows at most KNOWN_IDENTITIES identities, so a rank is
-        // below the width of `seen`.
-        let rank = before + (word & ((1u64 << bit) - 1)).count_ones();
-        let at = 1u64 << rank;
-        if (self.unbuilt | *seen) & at != 0 {
-            return None;
-        }
-        if let Some(set) = reader.admission() {
-            if set.refuse_reserved && self.reserved(carrier) {
-                return None;
-            }
-            *seen |= refused & at;
-        }
-        Some(rank)
+        self.admit_judged(reader, site, carrier, seen)
     }
 
     /// [`Self::admit`] of every entry, by the whole judgement: [`Self::rank_of`]
@@ -1627,16 +1568,12 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
 /// docs/adr/0225, D3 and D7): a chain whose document states none admits every
 /// entry ([`AdmitsEvery`]), and its scan calls no judgement, so a program none
 /// of whose chains states one links none; a chain that states it judges each
-/// entry by its [`ChainAdmit`], the entry of a known identity answered in
-/// place and every other judged by the one function out of line that every
-/// such chain shares ([`ChainAdmit::admit`]), and reads the bodies of its
+/// entry by its [`ChainAdmit`], each entry judged by the one function out of
+/// line that every such chain shares ([`ChainAdmit::admit`]), and reads the
+/// bodies of its
 /// known identities by the bodies of its entry codec ([`AdmitsReading`]).
 /// Sealed: these two are the admissions a rule holds.
 pub trait Admits: sealed::Sealed + Copy {
-    /// What the scan notes of the entries it has read, by which a repeat is
-    /// told from the first entry of its identity.
-    type Seen: Default;
-
     /// How the bodies of the chain's known identities are read
     /// ([`ChainBodies`]): `()`, which reads none, for [`AdmitsEvery`], and the
     /// bodies of the chain's set for [`AdmitsReading`] (docs/adr/0225, D7,
@@ -1669,24 +1606,6 @@ pub trait Admits: sealed::Sealed + Copy {
     /// (docs/adr/0225, D7, fifth amendment).
     fn placed(self, rank: Option<u32>) -> (usize, usize);
 
-    /// Whether the entry of the chain at `site` whose identifier carrier is
-    /// `carrier` is shown to the hook of the read, judged by the set `reader`
-    /// carries (docs/adr/0229, D2), `seen` holding what the scan noted of the
-    /// entries before it, and the rank of its identity among those the chain's
-    /// document states, by which the walker keeps and notes it ([`Kept`]),
-    /// `None` for an identity it does not state ([`EntryAdmitted`]); an entry
-    /// refused is recorded in `reader` as the frame's refusal (docs/adr/0128,
-    /// docs/adr/0199), not shown and of no rank ([`ChainAdmit::admit`]). One
-    /// call for each entry the walker reads (docs/adr/0225, D7, amendment of
-    /// 2026-12-20).
-    fn admit(
-        self,
-        reader: &mut SceReader<'_>,
-        site: &'static ChainSite,
-        carrier: u64,
-        seen: &mut Self::Seen,
-    ) -> EntryAdmitted;
-
     /// Read the body of the entry of the chain at `site` whose identifier
     /// carrier is `carrier`, `entry_of`, which [`Self::admit`] showed with the
     /// rank `rank` and which occupies `entry`, by [`Self::Bodies`], and show it
@@ -1707,7 +1626,7 @@ pub trait Admits: sealed::Sealed + Copy {
 }
 
 /// What the admission of a chain answers of an entry a walker of the runtime
-/// has read ([`Admits::admit`], [`ChainAdmit::admit`]): whether the entry is
+/// has read ([`ChainAdmit::admit`]): whether the entry is
 /// shown to the hook, and the rank of its identity among those the chain's
 /// document states ([`ChainAdmit::rank_of`]), by which the walker keeps and
 /// notes it ([`Kept`], [`KeptPlaces`]), `None` for an identity it does not
@@ -1817,7 +1736,6 @@ impl<T> core::fmt::Debug for AdmitsEvery<T> {
 }
 
 impl<T: ChainTables> Admits for AdmitsEvery<T> {
-    type Seen = ();
     type Bodies = ();
     type Tables = T;
 
@@ -1835,20 +1753,6 @@ impl<T: ChainTables> Admits for AdmitsEvery<T> {
     #[inline(always)]
     fn placed(self, _rank: Option<u32>) -> (usize, usize) {
         (usize::MAX, usize::MAX)
-    }
-
-    #[inline(always)]
-    fn admit(
-        self,
-        _reader: &mut SceReader<'_>,
-        _site: &'static ChainSite,
-        _carrier: u64,
-        _seen: &mut (),
-    ) -> EntryAdmitted {
-        EntryAdmitted {
-            shown: true,
-            rank: None,
-        }
     }
 
     #[inline(always)]
@@ -1971,10 +1875,6 @@ impl<T, B> core::fmt::Debug for AdmitsReading<T, B> {
 }
 
 impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
-    /// The identities the chain's document states, and whose second entry
-    /// refuses the frame, that the scan has read, a bit each by its rank among
-    /// those stated: none where the document refuses no repeat.
-    type Seen = u64;
     type Bodies = B;
     type Tables = T;
 
@@ -2010,25 +1910,6 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
                 .map_or(usize::MAX, |&place| usize::from(place))
         };
         (at(self.slot_of), at(self.kind_of))
-    }
-
-    /// An admission past its table, which [`Self::new`] makes none of, admits
-    /// every entry, as a chain that states none.
-    #[inline(always)]
-    fn admit(
-        self,
-        reader: &mut SceReader<'_>,
-        site: &'static ChainSite,
-        carrier: u64,
-        seen: &mut u64,
-    ) -> EntryAdmitted {
-        match self.admission() {
-            Some(admit) => admit.admit(reader, site, carrier, seen),
-            None => EntryAdmitted {
-                shown: true,
-                rank: None,
-            },
-        }
     }
 
     /// One test of the admission's place, held in place in the walk, and
@@ -2442,14 +2323,14 @@ impl<A: Admits> ChainSiteRule<A> {
 /// and the chain ends on the entry's flag or the chain's depth.
 ///
 /// What the rule decides is `RuleScan`'s, one copy for every instance, the
-/// judgement [`ChainAdmit::admit`]'s, but for the few instructions that
-/// answer the entry of a known identity in place, and the read of a body
-/// [`body_step`]'s, behind one test of the admission's place: an instance is
-/// the loop of the entry's read, its carrier, the hook's show and the count,
-/// so its size is the walk's and the hook's and no copy of the rule's
-/// branches, the whole judgement or a body's read. What is constant over the
-/// chain, its site, its carrier's place, its tables and whether the keep keeps
-/// anything, is read once. The answer is the count alone; where the first
+/// judgement [`ChainAdmit::admit`]'s, one call out of line for each entry,
+/// and the read of a body [`body_step`]'s, behind one test of the
+/// admission's place: an instance is the loop of the entry's read, its
+/// carrier, the hook's show and the count, so its size is the walk's and the
+/// hook's and no copy of the rule's branches, any part of the judgement or a
+/// body's read. What is constant over the chain, its site, its carrier's
+/// place, its admission and whether the keep keeps anything, is read once;
+/// the places of a rank where an entry of it is kept ([`ChainSiteRule::placed`]). The answer is the count alone; where the first
 /// entry ends is noted by the keep ([`Kept::first_end`]).
 #[inline(never)]
 pub fn walk_chain_with<'f, W, H, A, const K: usize>(
@@ -2490,9 +2371,15 @@ where
         "a kept identity's slot is one of the view's slots, and a noted one's kind one of its kinds"
     );
     let keeps = keep.keeps(rule.places_by_rank());
+    // What the chain admits, read off its set's table once: each entry is
+    // judged by one call out of line where the chain states it, and shown
+    // where it states none.
+    let admission = rule.admission();
     let start = reader.position();
     let mut count = 0u32;
-    let mut seen = A::Seen::default();
+    // The identities whose repeat the document refuses that the walk has
+    // read, a bit each by rank.
+    let mut seen = 0u64;
     let mut chain = RuleScan::new(&scan.chain);
     let mut another = chain.next(reader);
     while another {
@@ -2502,10 +2389,25 @@ where
             break;
         }
         let carrier = entry.carrier(place);
-        let admitted = rule.admit.admit(reader, site, carrier, &mut seen);
+        let admitted = match admission {
+            Some(admit) => admit.admit(reader, site, carrier, &mut seen),
+            None => EntryAdmitted {
+                shown: true,
+                rank: None,
+            },
+        };
         if admitted.shown {
-            let bytes = reader.since(at);
-            rule.read_body(reader, hook, carrier, admitted.rank, bytes);
+            if let Some(admit) = admission {
+                let bytes = reader.since(at);
+                body_step::<A::Bodies, H>(
+                    admit,
+                    reader,
+                    hook,
+                    (site, carrier),
+                    admitted.rank,
+                    bytes,
+                );
+            }
             show_entry(reader, hook, *site, &entry, at);
         }
         if reader.failed() {
@@ -4012,24 +3914,21 @@ mod tests {
         (admitted, seen, reader.verdict(), reader.refused())
     }
 
-    /// docs/adr/0225, D7, fifth amendment: the entry of a known identity a walk
-    /// answers in place says what the whole judgement says of it, for every
-    /// identity of a dense admission, marked or not, known, unknown or left out
-    /// by the build, every value of its carrier's other bits, the reserved
-    /// value among them, every earlier entry `seen` holds, every set a reader
-    /// judges by and an observer's none, and a frame failed or not; and a
-    /// listed admission is never answered in place. The fast path answers the
-    /// entries of the known identities it should, so the comparison is not
-    /// empty.
+    /// docs/adr/0225, D7, fifth amendment as amended: the walker admits every
+    /// entry by the whole judgement, one call out of line, and answers no entry
+    /// in place, so what it answers is what the judgement says of it, for
+    /// every identity of a dense admission and of a listed one, marked or not,
+    /// known, unknown or left out by the build, every value of its carrier's
+    /// other bits, the reserved value among them, every earlier entry `seen`
+    /// holds, every set a reader judges by and an observer's none, and a frame
+    /// failed or not.
     ///
-    /// Turns red where `ChainAdmit::admitted_known` answers an entry the
-    /// judgement refuses, reads past or answers at another rank: where it
-    /// leaves out the test of the build's identities, of `seen`, of the
-    /// reserved value or of a failed frame, notes a repeat an observer's read
-    /// does not note, or counts the rank in the second word without
-    /// `Known::Dense::below`.
+    /// Turns red where `ChainAdmit::admit` answers an entry otherwise than
+    /// `ChainAdmit::admit_judged` does: where a part of the judgement is held
+    /// in place in the walk again and leaves out the test of the build's
+    /// identities, of `seen`, of the reserved value or of a failed frame.
     #[test]
-    fn an_entry_answered_in_place_is_judged_as_the_whole_judgement_judges_it() {
+    fn an_entry_a_walk_admits_is_judged_as_the_whole_judgement_judges_it() {
         static LOW_REFUSING: ChainAdmit =
             ChainAdmit::new(&LOW_ALTERNATE, Span::range(0, 7), Span::range(6, 1))
                 .ruled(RESERVING_BIT_7)
@@ -4060,7 +3959,6 @@ mod tests {
         ];
         for (admission, dense) in cases {
             assert_eq!(matches!(admission.known, Known::Dense { .. }), dense);
-            let mut answered = 0u32;
             for carrier in 0..=255u64 {
                 let own = admission.rank_of(carrier).map_or(0, |rank| 1u64 << rank);
                 for seen in
@@ -4075,37 +3973,10 @@ mod tests {
                                 expected,
                                 "{carrier:#x} seen {seen:#x} set {which} failed {failed}"
                             );
-                            let mut reader = judging(which, failed);
-                            let mut fast = seen;
-                            if let Some(rank) =
-                                admission.admitted_known(&reader, carrier, &mut fast)
-                            {
-                                answered += 1;
-                                let mut judged_seen = seen;
-                                assert_eq!(
-                                    admission.admit_judged(
-                                        &mut reader,
-                                        &SITE,
-                                        carrier,
-                                        &mut judged_seen
-                                    ),
-                                    EntryAdmitted {
-                                        shown: true,
-                                        rank: Some(rank),
-                                    },
-                                    "{carrier:#x} seen {seen:#x} set {which}"
-                                );
-                                assert_eq!(
-                                    (fast, reader.verdict()),
-                                    (judged_seen, Ok(())),
-                                    "{carrier:#x} seen {seen:#x} set {which}"
-                                );
-                            }
                         }
                     }
                 }
             }
-            assert_eq!(answered > 0, dense, "{admission:?}");
         }
     }
 
