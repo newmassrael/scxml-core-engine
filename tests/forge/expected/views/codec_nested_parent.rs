@@ -566,6 +566,26 @@ pub trait CodecNestedParentHook<'f>: super::codec_nested_body::CodecNestedBodyHo
         }
         None
     }
+
+    /// Read the body of the entry of the chain `site` the view's table admitted
+    /// that occupies `entry`, whose identity has the rank `rank`, as `set` judges
+    /// it, and show its view to the hook, by the bodies of the chain
+    /// (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a chain of
+    /// which the read reaches no body a codec reads.
+    #[doc(hidden)]
+    fn read_table_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
+        if let Some(read) = <Self as super::codec_nested_body::CodecNestedBodyHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        None
+    }
 }
 
 impl<'f, H: ?Sized> CodecNestedParentHook<'f> for H where H: super::codec_nested_body::CodecNestedBodyHook<'f> {}
@@ -584,6 +604,17 @@ impl<'f, H: ?Sized + CodecNestedParentHook<'f>> ::sce_forge_runtime::table::Tabl
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecNestedParentHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn read_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        <H as CodecNestedParentHook<'f>>::read_table_body(self.0, reader, site, set, rank, entry).unwrap_or(Ok(()))
     }
 }
 

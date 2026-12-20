@@ -1473,6 +1473,50 @@ pub trait CodecZenohDeclarationHook<'f>: super::codec_zenoh_decl_kexpr::CodecZen
         }
         None
     }
+
+    /// Read the body of the entry of the chain `site` the view's table admitted
+    /// that occupies `entry`, whose identity has the rank `rank`, as `set` judges
+    /// it, and show its view to the hook, by the bodies of the chain
+    /// (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a chain of
+    /// which the read reaches no body a codec reads.
+    #[doc(hidden)]
+    fn read_table_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
+        if let Some(read) = <Self as super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        if let Some(read) = <Self as super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f>>::read_table_body(self, reader, site, set, rank, entry) {
+            return Some(read);
+        }
+        None
+    }
 }
 
 impl<'f, H: ?Sized> CodecZenohDeclarationHook<'f> for H where H: super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f> + super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f> + super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f> {}
@@ -1491,6 +1535,17 @@ impl<'f, H: ?Sized + CodecZenohDeclarationHook<'f>> ::sce_forge_runtime::table::
         entry: ::sce_forge_runtime::table::ShownEntry<'_, 'f>,
     ) -> Result<(), ::sce_forge_runtime::codec::EntryRefused> {
         <H as CodecZenohDeclarationHook<'f>>::show_table_entry(self.0, site, bytes, entry).unwrap_or(Ok(()))
+    }
+
+    fn read_body(
+        &mut self,
+        reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
+        site: &'static ::sce_forge_runtime::codec::ChainSite,
+        set: &::sce_forge_runtime::codec::AdmissionSet,
+        rank: u32,
+        entry: &'f [u8],
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        <H as CodecZenohDeclarationHook<'f>>::read_table_body(self.0, reader, site, set, rank, entry).unwrap_or(Ok(()))
     }
 }
 
