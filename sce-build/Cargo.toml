@@ -2837,5 +2837,28 @@ name = "param_bounds_prints_what_each_call_hands"
 path = "tests/param_bounds_prints_what_each_call_hands.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen generate -l cpp --extern` and reads the includes and the digest
+# assertions of the machine it writes (docs/adr/0174, D1 and D2), so it carries the
+# `cli` gate.
+[[test]]
+name = "a_cpp_statechart_names_an_imported_unit_by_its_path"
+path = "tests/a_cpp_statechart_names_an_imported_unit_by_its_path.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen generate -l rust` and reads what the machine publishes to a
+# generic host (docs/adr/0117, D11), so it carries the `cli` gate.
+[[test]]
+name = "a_machine_tells_a_generic_host_what_it_publishes"
+path = "tests/a_machine_tells_a_generic_host_what_it_publishes.rs"
+required-features = ["cli"]
+
+# Spawns `sce-codegen generate -l rust` and reads the slots and the `In()` answers of
+# the transition body it prints (docs/adr/0168, the amendment of 2026-12-17), so it
+# carries the `cli` gate.
+[[test]]
+name = "a_compiled_machine_is_printed_with_its_slots_and_its_in_answers"
+path = "tests/a_compiled_machine_is_printed_with_its_slots_and_its_in_answers.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
