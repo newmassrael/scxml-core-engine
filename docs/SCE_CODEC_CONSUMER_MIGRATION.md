@@ -8729,3 +8729,17 @@ kept or noted otherwise; what a chain's read hands its walk changes.
   chain whose end flag is of no carrier its entry answers keeps its typed rule and `walk_chain`.
 - **The one body of the views a set reads alike takes `_rule_<field>`**, the rule of each chain's site, in place of
   `_site_<field>`.
+
+## A Rust walker asks a chain's admission once for each entry: `Admits::admit` (ADR 0225, D7, amendment of 2026-12-20)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, no entry is judged, shown, kept
+or noted otherwise, and no generated code changes.
+
+- **`Admits::rank` and `Admits::admits` are one method, `Admits::admit`,** which answers an `EntryAdmitted`: whether
+  the entry is shown, and the rank of its identity, `None` where it is refused. `Admits` is sealed and its methods
+  are the runtime walker's, so only code that called them on an admission of its own changes: it calls
+  `admit.admit(reader, site, carrier, bytes, &mut seen)` in place of `rank` and then `admits`.
+- **`ChainAdmit::admit` is public,** the one call the runtime's walkers make for each entry. A hook's own walker may
+  call it in place of `ChainAdmit::rank_of` and `ChainAdmit::admits`, which stay, as `ChainAdmit::judge` does.
+- **The `seen` a judgement notes holds only the identities whose repeat the chain refuses.** A walker of its own
+  that read its bits finds none set for an identity whose document keeps the last of its repeats.

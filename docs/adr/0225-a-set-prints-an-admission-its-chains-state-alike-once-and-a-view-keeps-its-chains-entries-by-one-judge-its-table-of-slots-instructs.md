@@ -25,6 +25,9 @@
 - Amended: 2026-12-18 (D7: a chain's read walks it through its hook, handed the rule of its site and a keep that
   holds what the read keeps and notes; a chain that carries a value is scanned by its table, at a downstream
   consumer's request for one chain walker per image).
+- Amended: 2026-12-20 (D7: the runtime's walkers judge each entry by one call to its admission, which notes only
+  the identities whose repeat it refuses, at a downstream consumer's request to spend fewer instructions on the
+  judgement of an entry).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -373,6 +376,42 @@ No answer of a read moves: each entry is read, judged, shown, counted, kept and 
 carried a value is read by its table as by its typed rule. A site prints one `static` more, five words, and its call
 takes four arguments, not eight.
 
+Amendment of 2026-12-20, at a downstream consumer's request: the consumer counted the instructions a get takes, whose
+chain holds two known entries, and asked that the judgement of an entry spend fewer on the common path. The walker
+above took three calls out of line for each entry (`ChainAdmit::rank_of`, then `ChainAdmit::admits` and under it
+`ChainAdmit::judge`), each read the entry's identity off its carrier again, and the last was handed a copy of the
+site.
+
+- The runtime's walkers judge an entry by one call, `Admits::admit`, which answers `EntryAdmitted`, whether the
+  entry is shown and the rank of its identity, as the walker of a table's chain did already. For an admission the
+  document states it is `ChainAdmit::admit`, public, out of line and generic over nothing, which reads the identity
+  once and holds the reading of its rank and the judgement in place (docs/adr/0219, amendment of 2026-12-12: a shell
+  no larger than a call, a core out of line). `Admits::rank` and `Admits::admits` are gone. `ChainAdmit::rank_of`,
+  `ChainAdmit::judge` and `ChainAdmit::admits` stay the steps a walker a hook names may take, each holding the one
+  body of the judgement in place.
+- The judgement is not held in place in the walker. The walker is one instance for each entry walk, hook and
+  admission, and each would hold a copy of it, where this decision keeps one for each program.
+- The judgement notes in the scan's `seen` only an identity whose second entry refuses the frame, which the
+  admission's constant says of each rank where the program is compiled (`ChainAdmit::new`), so a chain whose
+  document refuses no repeat notes nothing. The fact is read off that constant by the one judgement and is not a
+  type of the rule: a type that held it would be a second admission type, or a parameter of `ChainAdmit`, which the
+  row of a table's chain, of one type for every chain, could not name.
+- The read of a known identity's body asks the set for a codec only where the set names a body, and the document for
+  one in one pass over the bodies its rules name. The read itself is one function out of line, called only for an
+  identity whose body a codec reads. A body found by its rank with no pass at all would take a word of bits by rank
+  in every admission, past the eight words an admission is held to (docs/adr/0229, amendment of 2026-12-15).
+- The rule's decision after each entry (`RuleScan::after`) holds the body of `RuleScan::next` in place, so it is
+  one call and not two.
+
+The consumer asked too that the body of a known identity, which the judgement reads, be handed to the hook, so that
+the code after the read need not read it again. It is not done here. The judgement reads a body by a function its
+rules name and drops the view it read; to hand that view on, the hook's `entry` would take a view of each body codec,
+a type no judgement generic over nothing can name, or a keep would hold the body's view in place of the entry, which
+changes what a view keeps and what every backend's kept accessor answers (docs/adr/0229, D4). Either is a decision
+of its own.
+
+No verdict moves, and no entry is shown, kept or noted otherwise; no generated code changes.
+
 ## Alternatives
 
 - **Merge equal `static`s after generation, by the linker or a pass over the generated text.** Rejected: a Rust
@@ -461,6 +500,12 @@ takes four arguments, not eight.
   refuses (`a_judgement_by_an_entrys_rank_answers_the_entry_it_refuses`); a chain's first entry is kept both as
   its first and in its slot; the walker stops at a failed read; one function of a scan judges by each judge its
   keep holds.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, amendment of 2026-12-20): the steps of a judgement answer
+  what its one call answers of every verdict (`the_steps_of_a_judgement_answer_what_its_one_call_answers`); an
+  admission notes only the identities whose repeat it refuses
+  (`an_admission_notes_only_the_identities_whose_repeat_it_refuses`); an identity whose body no codec reads is shown
+  unread beside one whose body is read
+  (`an_identity_whose_body_no_codec_reads_is_shown_unread_beside_one_whose_body_is_read`).
 - `sce-build/src/forge/generator/rust_view.rs`, `tests` (D7): a chain that carries a value is scanned by its
   table, with and without an admission.
 - `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed

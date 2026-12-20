@@ -830,6 +830,15 @@ impl ChainAdmit {
     /// feature has it in a build without the feature too, where
     /// [`Self::knows`] says the build does not know it (docs/adr/0199, D3).
     pub const fn rank(&self, id: u64) -> Option<u32> {
+        self.rank_of_identity(id)
+    }
+
+    /// The body of [`Self::rank`], held in place in each function of the
+    /// judgement that reads a rank ([`Self::rank_of`], [`Self::admit`]), so
+    /// that none of them calls another to read it (docs/adr/0219, amendment of
+    /// 2026-12-12).
+    #[inline(always)]
+    const fn rank_of_identity(&self, id: u64) -> Option<u32> {
         match self.known {
             Known::Dense { known, .. } => {
                 if id >= DENSE_IDENTITIES {
@@ -924,7 +933,7 @@ impl ChainAdmit {
     /// words each on a 32-bit core.
     #[inline(never)]
     pub fn rank_of(&self, carrier: u64) -> Option<u32> {
-        self.rank(self.identity(carrier))
+        self.rank_of_identity(self.identity(carrier))
     }
 
     /// Whether a second entry of the identity of the rank `rank` refuses the
@@ -956,30 +965,34 @@ impl ChainAdmit {
                 == self.reserved_bits
     }
 
-    /// Read the body of the entry of the known identity `id` of the chain at
-    /// `site` that occupies `bytes`, where a codec reads it, as `set` judges
-    /// it: by the codec `set` names for it where it names one
-    /// (docs/adr/0199, amendment of 2026-12-10), else by the document's; the
-    /// body codec's refusal, then the bytes it left unread where `set` refuses
-    /// them.
-    fn read_body(
-        &self,
-        set: &AdmissionSet,
-        site: ChainSite,
-        id: u64,
-        bytes: &[u8],
-    ) -> Result<(), Refusal> {
-        let bodies: &[KnownBody] = match self.rules {
-            Some(rules) => rules.bodies,
-            None => &[],
-        };
-        let read = match set.body_of(site, id) {
-            Some(read) => read,
-            None => match bodies.iter().find(|body| body.id == id) {
-                Some(body) => body.read,
-                None => return Ok(()),
-            },
-        };
+    /// The read of the body of an entry of the known identity `id` of the chain
+    /// at `site`, where a codec reads it, as `set` judges it: the codec `set`
+    /// names for it where it names one (docs/adr/0199, amendment of
+    /// 2026-12-10), else the document's. A set that names no body, as the
+    /// document's names none, is not searched, and an admission whose document
+    /// reads no body by a codec points at no rules, so an entry of an identity
+    /// whose body no codec reads, the common one, is told so by one pass over
+    /// the bodies the document reads at most.
+    #[inline(always)]
+    fn body_read(&self, set: &AdmissionSet, site: &ChainSite, id: u64) -> Option<BodyRead> {
+        if !set.bodies.is_empty() {
+            if let Some(read) = set.body_of(*site, id) {
+                return Some(read);
+            }
+        }
+        self.rules?
+            .bodies
+            .iter()
+            .find(|body| body.id == id)
+            .map(|body| body.read)
+    }
+
+    /// Read the body of an entry that occupies `bytes` by `read`, as `set`
+    /// judges it: the body codec's refusal, then the bytes it left unread where
+    /// `set` refuses them. Out of line: one copy for every function of the
+    /// judgement, called only for an identity whose body a codec reads.
+    #[inline(never)]
+    fn read_body(&self, set: &AdmissionSet, read: BodyRead, bytes: &[u8]) -> Result<(), Refusal> {
         let from = usize::from(self.body_at);
         let mut reader = SceReader::new(bytes.get(from..).unwrap_or(&[]));
         read(&mut reader);
@@ -995,15 +1008,16 @@ impl ChainAdmit {
     /// Judge the entry of the chain at `site` whose identifier carrier is
     /// `carrier`, whose identity has the rank `rank` among those the chain's
     /// document states ([`Self::rank_of`] of `carrier`), and which occupies
-    /// `bytes`, by `set`, `seen` holding the identities the document states
-    /// the chain has read before it, a bit each by its rank, which this notes:
-    /// whether it is shown (`true`) or read past (`false`), or the entry
-    /// refused, its identity, whether it bears the mark of a mandatory one, and
-    /// why. One function out of line, generic over nothing, for every chain
-    /// that states its admission; the body of a known identity is read by a
-    /// reader of its own over `bytes`, so no reader of the frame is read here
-    /// and recording the refusal is its caller's ([`Self::admits`],
-    /// docs/adr/0225, D7).
+    /// `bytes`, by `set`, `seen` holding the identities whose repeat the
+    /// document refuses that the chain has read before it, a bit each by its
+    /// rank, which this notes: whether it is shown (`true`) or read past
+    /// (`false`), or the entry refused, its identity, whether it bears the mark
+    /// of a mandatory one, and why. A step of the judgement for a walker a hook
+    /// names ([`crate::codec::ChainHook::walk`]); the runtime's walkers judge an
+    /// entry by [`Self::admit`], one call that reads its rank and judges it.
+    /// The body of a known identity is read by a reader of its own over
+    /// `bytes`, so no reader of the frame is read here and recording the
+    /// refusal is its caller's (docs/adr/0225, D7).
     ///
     /// The order is fixed (docs/adr/0199, D5): the reserved value, where `set`
     /// refuses it, whatever the entry's mandatory flag says; then the identity,
@@ -1013,9 +1027,8 @@ impl ChainAdmit {
     /// whole, its mandatory flag among its bits, so an entry that bears another
     /// mark than a known identity's is an unknown one: its repeat is not
     /// noted and its body not read. One the document states under a feature the
-    /// build leaves out is unknown too (docs/adr/0199, D3): it is noted, for
-    /// its identity is stated, its repeat refuses nothing and its body is not
-    /// read.
+    /// build leaves out is unknown too (docs/adr/0199, D3): its repeat refuses
+    /// nothing and its body is not read.
     #[inline(never)]
     pub fn judge(
         &self,
@@ -1026,46 +1039,53 @@ impl ChainAdmit {
         bytes: &[u8],
         seen: &mut u64,
     ) -> Result<bool, RefusedEntry> {
-        debug_assert_eq!(
-            rank,
-            self.rank_of(carrier),
-            "an entry is judged by the rank of its own identity"
-        );
-        self.verdict(set, site, carrier, rank, bytes, seen)
-            .map_err(|why| {
-                let identity = self.identity(carrier);
-                RefusedEntry {
-                    identity,
-                    mandatory: self.marked(identity),
-                    why,
-                }
-            })
+        let id = self.identity(carrier);
+        self.verdict(set, &site, carrier, (id, rank), bytes, seen)
+            .map_err(|why| self.refused(id, why))
     }
 
-    /// What [`Self::judge`] says of the entry, and why where it is refused.
+    /// What [`Self::judge`] says of the entry whose identifier carrier is
+    /// `carrier`, whose identity is `id` ([`Self::identity`] of `carrier`) of
+    /// the rank `rank` ([`Self::rank`] of `id`), and why where it is refused:
+    /// the one body of the judgement, held in place in each function of it, so
+    /// that each reads the entry's identity once.
+    ///
+    /// `seen` notes an identity only where a second entry of it refuses the
+    /// frame, which the admission's constant says of each rank, made where the
+    /// program is compiled ([`Self::new`]): no other is asked whether it was
+    /// read before, so a chain whose document refuses no repeat notes nothing.
+    #[inline(always)]
     fn verdict(
         &self,
         set: &AdmissionSet,
-        site: ChainSite,
+        site: &ChainSite,
         carrier: u64,
-        rank: Option<u32>,
+        (id, rank): (u64, Option<u32>),
         bytes: &[u8],
         seen: &mut u64,
     ) -> Result<bool, Refusal> {
+        debug_assert_eq!(
+            rank,
+            self.rank_of_identity(id),
+            "an entry is judged by the rank of its own identity"
+        );
         if set.refuse_reserved && self.reserved(carrier) {
             return Err(Refusal::Reserved);
         }
-        let id = self.identity(carrier);
         if let Some(rank) = rank {
             // `rank` is below KNOWN_IDENTITIES, the width of `seen`.
             let bit = 1u64 << rank;
-            let again = *seen & bit != 0;
-            *seen |= bit;
             if self.unbuilt & bit == 0 {
-                if again && self.refuses(rank) {
-                    return Err(Refusal::Repeated);
+                if self.refuses(rank) {
+                    if *seen & bit != 0 {
+                        return Err(Refusal::Repeated);
+                    }
+                    *seen |= bit;
                 }
-                return self.read_body(set, site, id, bytes).map(|()| true);
+                return match self.body_read(set, site, id) {
+                    Some(read) => self.read_body(set, read, bytes).map(|()| true),
+                    None => Ok(true),
+                };
             }
         }
         if self.marked(id) && (set.refuse_unknown_mandatory || set.refuse_unknown) {
@@ -1077,17 +1097,53 @@ impl ChainAdmit {
         Ok(false)
     }
 
+    /// The entry of the identity `id` refused for `why`: its identity, whole,
+    /// and whether it bears the mark of a mandatory one.
+    #[inline(always)]
+    fn refused(&self, id: u64, why: Refusal) -> RefusedEntry {
+        RefusedEntry {
+            identity: id,
+            mandatory: self.marked(id),
+            why,
+        }
+    }
+
+    /// Whether the entry of the chain at `site` whose identifier carrier is
+    /// `carrier`, whose identity is `id` of the rank `rank`, and which
+    /// occupies `bytes` is shown to the hook of the read, judged by the set
+    /// `reader` carries: the body of [`Self::admits`] and [`Self::admit`],
+    /// held in place in each.
+    #[inline(always)]
+    fn admitted(
+        &self,
+        reader: &mut SceReader<'_>,
+        site: &'static ChainSite,
+        carrier: u64,
+        (id, rank): (u64, Option<u32>),
+        bytes: &[u8],
+        seen: &mut u64,
+    ) -> bool {
+        let Some(set) = reader.admission() else {
+            return true;
+        };
+        match self.verdict(set, site, carrier, (id, rank), bytes, seen) {
+            Ok(shown) => shown,
+            Err(why) => {
+                reader.refuse_entry(site, self.refused(id, why));
+                false
+            }
+        }
+    }
+
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier`, whose identity has the rank `rank` ([`Self::rank_of`]) and
     /// which occupies `bytes` is shown to the hook of the read, judged by the
     /// set `reader` carries (docs/adr/0229, D2): [`Self::judge`]'s answer for a
     /// participant's, an entry it refuses recorded in `reader` as the frame's
     /// refusal (docs/adr/0199, D5) and not shown; an observer's reader carries
-    /// none, so the entry is judged by nothing and shown. The composition of
-    /// [`Self::rank_of`], read once by the walker, which keeps and notes the
-    /// entry by the same rank, and [`Self::judge`]; one function out of line,
-    /// generic over nothing, for every chain that states its admission, and
-    /// linked by no program none of whose chains states one.
+    /// none, so the entry is judged by nothing and shown. A step of the
+    /// judgement for a walker a hook names, which reads the rank itself; out of
+    /// line, generic over nothing.
     #[inline(never)]
     pub fn admits(
         &self,
@@ -1098,25 +1154,26 @@ impl ChainAdmit {
         bytes: &[u8],
         seen: &mut u64,
     ) -> bool {
-        let Some(set) = reader.admission() else {
-            return true;
-        };
-        match self.judge(set, *site, carrier, rank, bytes, seen) {
-            Ok(shown) => shown,
-            Err(refused) => {
-                reader.refuse_entry(site, refused);
-                false
-            }
-        }
+        let id = self.identity(carrier);
+        self.admitted(reader, site, carrier, (id, rank), bytes, seen)
     }
 
     /// [`Self::admits`] of the entry whose identifier carrier is `carrier`, and
-    /// the rank of its identity ([`EntryAdmitted`]): what the walker of a
-    /// table's chain judges, keeps and notes an entry by (docs/adr/0180, D4).
+    /// the rank of its identity ([`EntryAdmitted`]), its identity read once:
+    /// what every walker of the runtime judges, keeps and notes an entry by,
+    /// the view's scan ([`walk_chain_with`]) and the walker of a table's chain
+    /// (docs/adr/0180, D4), one call for each entry (docs/adr/0225, D7,
+    /// amendment of 2026-12-20). One function out of line, generic over
+    /// nothing, for every chain that states its admission, and linked by no
+    /// program none of whose chains states one; [`Self::rank_of`] and the
+    /// judgement are held in place in it, so it calls nothing but the read of
+    /// a body a codec reads.
+    ///
     /// Every entry of a frame that has failed, which a show shows nothing of
     /// and no walker keeps, is shown with no rank; an entry refused is not
     /// shown and has none.
-    pub(crate) fn admit(
+    #[inline(never)]
+    pub fn admit(
         &self,
         reader: &mut SceReader<'_>,
         site: &'static ChainSite,
@@ -1130,8 +1187,9 @@ impl ChainAdmit {
                 rank: None,
             };
         }
-        let rank = self.rank_of(carrier);
-        let shown = self.admits(reader, site, carrier, rank, bytes, seen);
+        let id = self.identity(carrier);
+        let rank = self.rank_of_identity(id);
+        let shown = self.admitted(reader, site, carrier, (id, rank), bytes, seen);
         EntryAdmitted {
             shown,
             rank: if reader.failed() { None } else { rank },
@@ -1303,43 +1361,40 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
 /// docs/adr/0225, D3 and D7): a chain whose document states none admits every
 /// entry ([`AdmitsEvery`]), and its scan calls no judgement, so a program none
 /// of whose chains states one links none; a chain that states it judges each
-/// entry by its [`ChainAdmit`], through the functions out of line that every
-/// such chain shares. Sealed: these two are the admissions a rule holds.
+/// entry by its [`ChainAdmit`], through the one function out of line that
+/// every such chain shares ([`ChainAdmit::admit`]). Sealed: these two are the
+/// admissions a rule holds.
 pub trait Admits: sealed::Sealed + Copy {
     /// What the scan notes of the entries it has read, by which a repeat is
     /// told from the first entry of its identity.
     type Seen: Default;
 
-    /// The rank of the identity of the entry whose identifier carrier is
-    /// `carrier` among those the chain's document states, by which the walker
-    /// keeps and notes it ([`Kept`]) and [`Self::admits`] judges it, `None` for
-    /// an identity it does not state ([`ChainAdmit::rank_of`]).
-    fn rank(self, carrier: u64) -> Option<u32>;
-
     /// Whether the entry of the chain at `site` whose identifier carrier is
-    /// `carrier`, whose identity has the rank `rank` ([`Self::rank`]) and which
-    /// occupies `bytes` is shown to the hook of the read, judged by the set
-    /// `reader` carries (docs/adr/0229, D2), `seen` holding what the scan noted
-    /// of the entries before it; an entry refused is recorded in `reader` as
-    /// the frame's refusal (docs/adr/0128, docs/adr/0199) and not shown
-    /// ([`ChainAdmit::admits`]).
-    fn admits(
+    /// `carrier` and which occupies `bytes` is shown to the hook of the read,
+    /// judged by the set `reader` carries (docs/adr/0229, D2), `seen` holding
+    /// what the scan noted of the entries before it, and the rank of its
+    /// identity among those the chain's document states, by which the walker
+    /// keeps and notes it ([`Kept`]), `None` for an identity it does not
+    /// state ([`EntryAdmitted`]); an entry refused is recorded in `reader` as
+    /// the frame's refusal (docs/adr/0128, docs/adr/0199), not shown and of no
+    /// rank ([`ChainAdmit::admit`]). One call for each entry the walker reads
+    /// (docs/adr/0225, D7, amendment of 2026-12-20).
+    fn admit(
         self,
         reader: &mut SceReader<'_>,
         site: &'static ChainSite,
         carrier: u64,
-        rank: Option<u32>,
         bytes: &[u8],
         seen: &mut Self::Seen,
-    ) -> bool;
+    ) -> EntryAdmitted;
 }
 
-/// What the admission of a chain answers of an entry the walker of a table's
-/// chain has read ([`ChainAdmit::admit`]): whether the entry is shown to the
-/// hook, and the rank of its identity among those the chain's document states
-/// ([`ChainAdmit::rank_of`]), by which the walker keeps it ([`KeptPlaces`]),
-/// `None` for an identity it does not state (docs/adr/0225, D2, amendment of
-/// 2026-12-17).
+/// What the admission of a chain answers of an entry a walker of the runtime
+/// has read ([`Admits::admit`], [`ChainAdmit::admit`]): whether the entry is
+/// shown to the hook, and the rank of its identity among those the chain's
+/// document states ([`ChainAdmit::rank_of`]), by which the walker keeps and
+/// notes it ([`Kept`], [`KeptPlaces`]), `None` for an identity it does not
+/// state (docs/adr/0225, D2, amendment of 2026-12-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryAdmitted {
     /// Whether the entry is shown to the hook.
@@ -1366,45 +1421,37 @@ impl Admits for AdmitsEvery {
     type Seen = ();
 
     #[inline(always)]
-    fn rank(self, _carrier: u64) -> Option<u32> {
-        None
-    }
-
-    #[inline(always)]
-    fn admits(
+    fn admit(
         self,
         _reader: &mut SceReader<'_>,
         _site: &'static ChainSite,
         _carrier: u64,
-        _rank: Option<u32>,
         _bytes: &[u8],
         _seen: &mut (),
-    ) -> bool {
-        true
+    ) -> EntryAdmitted {
+        EntryAdmitted {
+            shown: true,
+            rank: None,
+        }
     }
 }
 
 impl Admits for &'static ChainAdmit {
-    /// The identities the chain's document states the scan has read, a bit each
-    /// by its rank among them, in a build that leaves some of them out too.
+    /// The identities the chain's document states, and whose second entry
+    /// refuses the frame, that the scan has read, a bit each by its rank among
+    /// those stated: none where the document refuses no repeat.
     type Seen = u64;
 
     #[inline(always)]
-    fn rank(self, carrier: u64) -> Option<u32> {
-        ChainAdmit::rank_of(self, carrier)
-    }
-
-    #[inline(always)]
-    fn admits(
+    fn admit(
         self,
         reader: &mut SceReader<'_>,
         site: &'static ChainSite,
         carrier: u64,
-        rank: Option<u32>,
         bytes: &[u8],
         seen: &mut u64,
-    ) -> bool {
-        ChainAdmit::admits(self, reader, site, carrier, rank, bytes, seen)
+    ) -> EntryAdmitted {
+        ChainAdmit::admit(self, reader, site, carrier, bytes, seen)
     }
 }
 
@@ -1514,6 +1561,13 @@ impl RuleScan {
     /// has a byte left.
     #[inline(never)]
     pub(crate) fn next(&mut self, reader: &SceReader<'_>) -> bool {
+        self.another(reader)
+    }
+
+    /// The body of [`Self::next`], held in place in it and in [`Self::after`],
+    /// so that the decision taken after each entry is one call and not two.
+    #[inline(always)]
+    fn another(&mut self, reader: &SceReader<'_>) -> bool {
         take_one(&mut self.left)
             && !reader.failed()
             && !(self.chain.end.with_frame() && reader.remaining() == 0)
@@ -1531,7 +1585,7 @@ impl RuleScan {
                 return false;
             }
         }
-        self.next(reader)
+        self.another(reader)
     }
 
     /// Judge how the chain ended, as [`read_chain_into`] does.
@@ -1684,12 +1738,11 @@ where
             break;
         }
         let carrier = entry.carrier(scan.carrier);
-        let rank = rule.admit.rank(carrier);
         let bytes = reader.since(at);
-        if rule
+        let admitted = rule
             .admit
-            .admits(reader, rule.site, carrier, rank, bytes, &mut seen)
-        {
+            .admit(reader, rule.site, carrier, bytes, &mut seen);
+        if admitted.shown {
             show_entry(reader, hook, *rule.site, &entry, at);
         }
         if reader.failed() {
@@ -1701,7 +1754,7 @@ where
             entry,
             count,
             reader.position() - start,
-            rank,
+            admitted.rank,
             (rule.slot_of, rule.kind_of),
         );
         another = chain.after(reader, carrier);
@@ -2674,8 +2727,9 @@ mod tests {
     /// the carrier, marked by its bit `mark` and reserving the bits `reserved`
     /// set, where it reserves any, says of the entry whose carrier is
     /// `carrier` by `set`, `seen` holding the places among `known` of the
-    /// identities read before it: the stated rules read off the list itself,
-    /// which every form of an admission is held to.
+    /// identities read before it whose repeat the list refuses, the only ones
+    /// noted: the stated rules read off the list itself, which every form of an
+    /// admission is held to.
     fn stated_verdict(
         (known, id, mark, reserved): (&[(u64, Repeat)], Span, u32, u64),
         set: &AdmissionSet,
@@ -2688,17 +2742,17 @@ mod tests {
         let identity = (carrier >> id.shift) & id.mask;
         match known.iter().position(|&(stated, _)| stated == identity) {
             Some(at) => {
-                let bit = 1u64 << at;
-                let again = *seen & bit != 0;
-                *seen |= bit;
-                if again && known[at].1 == Repeat::Refuse {
-                    Err(Refusal::Repeated)
-                } else {
-                    Ok(EntryAdmitted {
-                        shown: true,
-                        rank: Some(u32::try_from(at).expect("a chain knows at most 64 identities")),
-                    })
+                if known[at].1 == Repeat::Refuse {
+                    let bit = 1u64 << at;
+                    if *seen & bit != 0 {
+                        return Err(Refusal::Repeated);
+                    }
+                    *seen |= bit;
                 }
+                Ok(EntryAdmitted {
+                    shown: true,
+                    rank: Some(u32::try_from(at).expect("a chain knows at most 64 identities")),
+                })
             }
             None if (carrier >> mark) & 1 == 1
                 && (set.refuse_unknown_mandatory || set.refuse_unknown) =>
@@ -2771,7 +2825,14 @@ mod tests {
                             let rank = admit.rank_of(carrier);
                             assert_eq!(
                                 admit
-                                    .verdict(set, SITE, carrier, rank, &[], &mut held)
+                                    .verdict(
+                                        set,
+                                        &SITE,
+                                        carrier,
+                                        (admit.identity(carrier), rank),
+                                        &[],
+                                        &mut held
+                                    )
                                     .map(|shown| (shown, rank)),
                                 stated_verdict(
                                     (known, id, 6, reserved),
@@ -3250,7 +3311,8 @@ mod tests {
                 why: Refusal::Repeated,
             })
         );
-        assert_eq!(seen, 0b011);
+        // Only identity 2, of rank 1, refuses its repeat, so only it is noted.
+        assert_eq!(seen, 0b010);
     }
 
     /// A hook that names a walker of its own walks every chain a generated
@@ -3811,6 +3873,175 @@ mod tests {
         assert_eq!(
             scan_under(&STRICT, &[0x08, 0x09, 0x07]).3,
             refused(2, false, Refusal::Repeated)
+        );
+    }
+
+    /// docs/adr/0225, D7, amendment of 2026-12-20: the runtime's walkers judge
+    /// an entry by one call, `ChainAdmit::admit`, and a walker a hook names
+    /// takes the steps `ChainAdmit::rank_of` and then `ChainAdmit::admits` or
+    /// `ChainAdmit::judge`. Each answers the same of every entry: the rank, the
+    /// verdict, the entry refused and what is noted of the entries before it,
+    /// for every verdict the order of ADR 0199 D5 fixes (a body read, a body
+    /// its codec refuses, a body short, a body left unread, a repeat, an
+    /// unknown entry marked mandatory or not, the reserved value) under every
+    /// set that tells them apart.
+    ///
+    /// Turns red where the one call and the steps judge an entry otherwise:
+    /// where `ChainAdmit::admit` reads another rank or identity than
+    /// `ChainAdmit::rank_of` and `ChainAdmit::identity`, or where a step
+    /// leaves out a part of the judgement the call holds.
+    #[test]
+    fn the_steps_of_a_judgement_answer_what_its_one_call_answers() {
+        static CLOSED: AdmissionSet = AdmissionSet::DOCUMENT.refusing_unknown();
+        /// Each entry of identity 1 with a target of 2, 3 and none, of 2 with a
+        /// byte its body leaves unread, of 2 again, of 3, of 7 marked
+        /// mandatory, of 2 in the reserved encoding, and of 1 with a target of
+        /// 1: its carrier and the bytes it occupies.
+        const ENTRIES: [(u64, &[u8]); 9] = [
+            (0x05, &[0x05, 0x02]),
+            (0x05, &[0x05, 0x03]),
+            (0x04, &[0x04]),
+            (0x09, &[0x09, 0x07]),
+            (0x08, &[0x08]),
+            (0x0C, &[0x0C]),
+            (0x1C, &[0x1C]),
+            (0x68, &[0x68]),
+            (0x05, &[0x05, 0x01]),
+        ];
+        for set in [&AdmissionSet::DOCUMENT, &STRICT, &READ_PAST, &CLOSED] {
+            let (mut by_call, mut by_admits, mut by_judge) = (0u64, 0u64, 0u64);
+            for (carrier, bytes) in ENTRIES {
+                let mut called = SceReader::new(&[]).admitting(set);
+                let admitted = RULED.admit(&mut called, &SITE, carrier, bytes, &mut by_call);
+                let rank = RULED.rank_of(carrier);
+                let mut stepped = SceReader::new(&[]).admitting(set);
+                let shown = RULED.admits(&mut stepped, &SITE, carrier, rank, bytes, &mut by_admits);
+                let judged = RULED.judge(set, SITE, carrier, rank, bytes, &mut by_judge);
+                let refused = called.refused().map(|(_, refused)| refused);
+                assert_eq!(
+                    (admitted, refused),
+                    (
+                        EntryAdmitted {
+                            shown,
+                            rank: if stepped.failed() { None } else { rank },
+                        },
+                        stepped.refused().map(|(_, refused)| refused)
+                    ),
+                    "{set:?}: {carrier:#x} {bytes:x?}"
+                );
+                assert_eq!(
+                    judged,
+                    refused.map_or(Ok(admitted.shown), Err),
+                    "{set:?}: {carrier:#x} {bytes:x?}"
+                );
+                assert_eq!(
+                    (by_admits, by_judge),
+                    (by_call, by_call),
+                    "{set:?}: {carrier:#x} {bytes:x?}"
+                );
+            }
+        }
+    }
+
+    /// The identities whose repeat the chain refuses are the only ones its
+    /// admission notes it has read, as its constant says of each rank where the
+    /// program is compiled (`ChainAdmit::new`): a chain whose document keeps
+    /// the last of every repeat notes nothing however often each identity
+    /// repeats, whether its admission holds its identities a bit each or
+    /// listed, and shows every entry; one that refuses the repeat of some notes
+    /// those alone.
+    ///
+    /// Turns red where the judgement notes an identity whose repeat the
+    /// document keeps the last of, or stops noting one whose repeat it refuses.
+    #[test]
+    fn an_admission_notes_only_the_identities_whose_repeat_it_refuses() {
+        static DENSE_LAST: ChainAdmit = ChainAdmit::new(
+            &[(1, Repeat::Last), (2, Repeat::Last), (5, Repeat::Last)],
+            Span::range(2, 3),
+            Span::range(4, 1),
+        );
+        static LISTED_LAST: ChainAdmit =
+            ChainAdmit::new(&HIGH_LAST, Span::range(0, 8), Span::range(6, 1));
+        static LISTED_ALTERNATE: ChainAdmit =
+            ChainAdmit::new(&HIGH_ALTERNATE, Span::range(0, 8), Span::range(6, 1));
+        assert!(matches!(DENSE_LAST.known, Known::Dense { .. }));
+        assert!(matches!(LISTED_LAST.known, Known::Listed { .. }));
+        // Identities 1, 2 and 5 of the first, each read twice.
+        let dense: &[u64] = &[0x04, 0x08, 0x14, 0x04, 0x08, 0x14];
+        for (admit, carriers) in [(&DENSE_LAST, dense), (&LISTED_LAST, &HIGH[..])] {
+            let mut reader = SceReader::new(&[]);
+            let mut seen = 0;
+            for _ in 0..2 {
+                for &carrier in carriers {
+                    let admitted = admit.admit(&mut reader, &SITE, carrier, &[], &mut seen);
+                    assert!(admitted.shown && admitted.rank.is_some(), "{carrier:#x}");
+                }
+            }
+            assert_eq!((seen, reader.verdict()), (0, Ok(())));
+        }
+        // [`ADMIT`] refuses the repeat of 2 alone, of rank 1; the alternate
+        // list refuses that of its second and fourth identities.
+        let mut seen = 0;
+        for carrier in [0x04, 0x08, 0x14, 0x04] {
+            let mut reader = SceReader::new(&[]);
+            assert!(
+                ADMIT
+                    .admit(&mut reader, &SITE, carrier, &[], &mut seen)
+                    .shown
+            );
+        }
+        assert_eq!(seen, 0b010);
+        let mut seen = 0;
+        for carrier in HIGH {
+            let mut reader = SceReader::new(&[]);
+            assert!(
+                LISTED_ALTERNATE
+                    .admit(&mut reader, &SITE, carrier, &[], &mut seen)
+                    .shown
+            );
+        }
+        assert_eq!(seen, 0b01010);
+    }
+
+    /// An entry of a known identity whose body no codec reads is shown without
+    /// a body read, where the chain reads the body of another identity: the
+    /// bytes after its carrier are no body, so a set that refuses a body's
+    /// unread bytes refuses none of them, while the body of the identity its
+    /// rules name is read and judged as before.
+    ///
+    /// Turns red where the judgement reads, for an identity its rules name no
+    /// body of, the body of another, or none for the identity they name.
+    #[test]
+    fn an_identity_whose_body_no_codec_reads_is_shown_unread_beside_one_whose_body_is_read() {
+        const ONE_BODY: &[KnownBody] = &[KnownBody {
+            id: 1,
+            read: TARGET_READ,
+        }];
+        const READS_ONE: &ChainRules = &ChainRules::new().reading(1, ONE_BODY);
+        static RULED_ONE: ChainAdmit = ChainAdmit::new(
+            &[(1, Repeat::Last), (2, Repeat::Last)],
+            Span::range(2, 3),
+            Span::range(4, 1),
+        )
+        .ruled(READS_ONE);
+        let admit = |carrier: u64, bytes: &[u8]| {
+            let mut reader = SceReader::new(&[]).admitting(&STRICT);
+            let admitted = RULED_ONE.admit(&mut reader, &SITE, carrier, bytes, &mut 0);
+            (
+                admitted.shown,
+                reader.refused().map(|(_, refused)| refused.why),
+            )
+        };
+        // Identity 2 with a byte after its carrier: no body, nothing unread.
+        assert_eq!(admit(0x09, &[0x09, 0x07]), (true, None));
+        // Identity 1: its body is a target, read and refused as its codec says.
+        assert_eq!(admit(0x05, &[0x05, 0x02]), (true, None));
+        assert_eq!(
+            admit(0x05, &[0x05, 0x03]),
+            (
+                false,
+                Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue))
+            )
         );
     }
 
