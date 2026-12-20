@@ -605,6 +605,77 @@ reads.
 
 No verdict moves, and no byte a codec reads or writes.
 
+Fifth amendment of 2026-12-20, at the same consumer's request: after the fourth amendment the consumer measured its
+x86_64 image (a `no_std` staticlib at opt-level 3 and fat LTO) 2,332 bytes larger than before the amendments of the
+day: code 1,208 bytes, read-only data 460 and `.data.rel.ro` 664, of which each of its 23 site rules was 56 bytes, a
+`static` of seven words (the pointers to its site, its scan and its admission, and two slices of places), each word
+relocated. Its four `BodyHook` impls are empty. Its criterion: no growth, and no instruction more on the path of an
+entry.
+
+- **A body no hook looks at is judged by its codec alone.** `BodyHook` states whether it looks at the view (`const
+  SHOWS: bool`, required; `()` says `false`). What reads the bodies of a set is split by what depends on the hook:
+  `ChainBodies` is generic over no hook (`READS`, `CODECS`, `NUMBERS`, `judge`), and `ChainBodiesShown<'f, H>`
+  answers whether `H` looks at any of them (`SHOWN`) and reads a body to show it (`read`). The walker's body step
+  (`body_step::<B, H>`) calls `judge_entry_body::<B>`, one function for the set's bodies, generic over no walk and
+  no hook, where `B::SHOWN` is false, and `read_entry_body::<B, H>` where it holds; each finds the body by its
+  admission in one function generic over nothing (`ChainAdmit::known_body`). So an image whose body hooks are all
+  empty, as the consumer's are, holds no read of a body generic over its hook, and a body costs what its
+  validation costs, the read by its codec's walk. The bodies are one type for the set (`SetBodies` in its module of
+  shared bodies), numbered once, and an admission holds where an entry's body starts beside the place of its numbers
+  (`ChainAdmit::reading(at, body_at)`), in the padding it had.
+- **A known identity's entry is answered in its walk, every other by the whole judgement.** `ChainAdmit::admit` is
+  held in place and answers the entry of an identity a dense admission knows and the build reads, not yet seen where
+  its repeat is refused and holding no reserved value the reader's set refuses, by a test of one bit and one count of
+  bits (`admitted_known`); every other entry, of an unknown identity, refused, of a listed admission or of a frame
+  that has failed, is judged by `admit_judged`, `#[inline(never)]` and generic over nothing, one copy for the
+  program. Both answer every entry alike. The walk asks its keep once, before the first entry, whether it keeps
+  anything with an entry (`Kept::keeps`); a keep that keeps nothing is told where the first entry ends
+  (`Kept::ended`) and handed no entry.
+- **The rule of a site is a constant of places.** `ChainSiteRule<A>` is the site's pointer, the place of its scan
+  (`u16`) and what it admits: `AdmitsReading<T, B>`, the places of its admission and of the runs of the slot and
+  the kind its view keeps each rank in (three `u16`, `NO_PLACES` for none), or `AdmitsEvery<T>`, nothing. The
+  places are in the set's tables, `T: ChainTables` (`SCANS`, `ADMITS`, `PLACES`): `SetChains` in the set's
+  module of shared bodies, or `{Codec}Chains` in the module of a codec generated alone. Each scan, admission and
+  run of places is printed once in them, named by the digest of its expression (`SCAN_`, `ADMIT_`, `PLACES_`),
+  whatever chains state it; the rules an admission states are folded into the expression of its value
+  (`ChainAdmit::ruled`). A codec names its rule in a `const`, and the read hands the walker the rule by value: 16
+  bytes on x86_64 and 12 on thumbv7em. No rule is a `static`, so no image holds or relocates one; the
+  shared `CHAIN_SCAN_*` and `CHAIN_ADMIT_*` statics and each codec's `_SCAN`, `_ADMIT`, `_RULES` and
+  `_SITE_RULE` are gone. A place past its table is refused where the rule or the view's places are made.
+- **Why each walk grew.** `walk_chain_with` changed by a few lines across the commits of the day (2fe5f7b28cc,
+  5c8620a10cc, 2d51d058a44, bf10191f335, ab442e4c6ad, f2b6da5350b); what grew is what it holds in place. At
+  2fe5f7b28cc the walk ranked each entry in place (`ChainAdmit::rank`, no attribute, held in place by the
+  optimizer) and called the judgement (`admits`) with the rank and the entry's bytes. 5c8620a10cc made the two one
+  call that reads the identity once and answers the rank beside whether the entry is shown (`EntryAdmitted`), so the
+  rank's read left the walk and an answer of three fields took the place of a `bool`. 2d51d058a44 put the read of a
+  known body in the walk: `read_body`, then `read_known` with a closure, then the generated bodies' read, a `match`
+  on the number of the body's codec that reads each body by its codec's walk and shows it to the hook, each held in
+  place, so every instance of the walker held a copy of every body read of its entry. bf10191f335 handed that read
+  the admission's numbers as well, still in place. ab442e4c6ad moved the read out of line (`read_entry_body::<B, H>`)
+  behind a test of `READS` and of the admission's place, which left in the walk the test and a call of six
+  arguments, most of them on the stack on thumbv7em; f2b6da5350b changed no line of the walk. The source shows no
+  other change to what a walk holds between those commits, so the growth the consumer measured (517 and 766 bytes
+  on its two walks) is the answer of the judgement and the call of the body's read with its arguments. What of them
+  depends on neither the walk nor the hook is out of line now: the whole judgement (`admit_judged`), the finding of
+  a known body (`known_body`) and the judgement of a body no hook looks at (`judge_entry_body::<B>`). Held in place
+  are the loop, the entry's read (the walk), the show (the hook), the answer of a known identity, which saves the
+  call, and the keep.
+- **What the probe reads.** `scripts/codec_frame_probe.sh` reads the bodies set handed a hook whose `BodyHook`s are
+  empty (`Quiet`) beside the one that looks (`Lender`). It holds the image to one instance of the walker for each
+  entry codec and hook, one judgement of an admission, one read of a body shown to a hook, one judgement of a body
+  no hook looks at and no read of a body generic over `Quiet`, at thumbv7em (opt-level `s`, LTO) and at the
+  consumer's profile (`[profile.consumer]`: x86_64, opt-level 3, fat LTO), and prints at both the bytes of the
+  walks and judgements and the image by section (`text`, `rodata`, `.data.rel.ro`, `data`, `bss`), holding the
+  data of the chains' site rules to none. Those bytes are this amendment's measurement; the consumer's criterion is
+  judged on its own image.
+- **What it costs.** Every `impl BodyHook` states `SHOWS`. A codec's hook trait asks for the `BodyHook` of each
+  view any chain of the set reads a body as (`SetBodiesHook<'f>`), not only those over its own entry. A hand-written
+  walk takes the rule by value and states `A::Bodies: ChainBodiesShown<'f, Self>`. The set's tables are named by
+  the digests of what they hold, so a chain that states a new scan, admission or run of places adds an entry to
+  `SetChains`, and the places a rule holds are numbers into it: a rule is read with its set's tables, never alone.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
@@ -783,9 +854,38 @@ No verdict moves, and no byte a codec reads or writes.
 - `sce-build/tests/a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` and the tests of the printed
   read (D7): every chain is walked through its hook with the rule of its site and its keep, the rule names the
   site, the table and the admission, and a chain that carries a value prints no typed rule.
+- `backends/rust/forge-runtime/src/chain.rs`, `tests` (D7, fifth amendment of 2026-12-20): a hook whose
+  `BodyHook`s show nothing has each body judged once by its codec, its refusal kept, and a hook that shows a body has
+  it read for it (`a_hook_that_shows_no_body_has_each_body_judged_once_without_it`); an entry answered in the walk
+  is answered as the whole judgement answers it, for every carrier below 256 of dense and listed admissions
+  (`an_entry_answered_in_place_is_judged_as_the_whole_judgement_judges_it`); a keep that only notes or only holds
+  the first entry is handed each entry (`a_keep_that_only_notes_or_only_holds_the_first_entry_is_handed_each_entry`);
+  a site's rule is its site and its places in its set's tables, and a set's places are its runs one after the other
+  (`a_sites_rule_is_its_site_and_two_places_in_its_sets_tables`, `a_sets_places_are_its_runs_one_after_the_other`);
+  a scan, an admission or a run of places past its set's table is refused where the rule is made
+  (`a_rule_whose_scan_lies_past_its_sets_table_is_refused`, `an_admission_past_its_sets_table_is_refused`,
+  `a_view_whose_places_run_past_its_sets_table_is_refused`).
+- `sce-build/src/forge/chain_tables.rs` and `shared_scans.rs`, `tests` (D7, fifth amendment of 2026-12-20): an
+  entry of a set's tables is named by its table and the digest of its value, each table numbers its entries in the
+  order of their names and the runs of places follow one another (`an_entry_is_named_by_its_table_and_its_value`,
+  `each_table_numbers_its_entries_and_runs_follow_one_another`); a scan is told by the digest of its value
+  (`a_scan_is_told_by_the_digest_of_its_value`).
+- `sce-build/tests/a_set_prints_an_admission_its_chains_state_alike_once.rs`,
+  `a_chain_is_admitted_by_a_set_its_reader_chooses.rs` and the tests of the printed read (D7, fifth amendment of
+  2026-12-20): a set prints each scan, admission and run of places once in `SetChains`, each rule is a `const` that
+  names its places there, and the set compiles and walks its chains over one entry by one instance; a document
+  generated alone prints its own `{Codec}Chains`.
+- `scripts/codec_frame_probe.sh` (the `nostd-mcu` gate; D7, fifth amendment of 2026-12-20): the image holds no read
+  of a body generic over a hook whose `BodyHook`s are empty, one judgement of a body for the set's bodies, one walk
+  for each entry codec and hook and no data of a site rule, at thumbv7em and at the consumer's x86_64 profile.
 
 ## Consequences
 
+- Every generated Rust codec with a chain its view scans moves (D7, fifth amendment of 2026-12-20): its site's rule is
+  a `const` of places, its statics of a scan, an admission and a rule are gone, and its set's module of shared bodies
+  holds the set's tables (`SetChains`) and bodies (`SetBodies`); a document generated alone prints `{Codec}Chains`
+  and `{Codec}Bodies` in its module. The `nostd-mcu` gate builds the codec frame probe a second time, at the
+  consumer's x86_64 profile.
 - A generated Rust tree whose set holds two views or more of one shape that reach no chain, two hot bodies or more of
   one shape, or two codecs or more of one shape that its build lists as tables and no table states, moves (D4,
   amendment of 2026-12-20): the module of shared bodies gains the one body and each such view reads by it.

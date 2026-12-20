@@ -490,7 +490,7 @@ section_sizes() {
 # The data of a site rule of a chain, or of a scan or an admission of its own:
 # what a rule held when it was a static (the rule, its scan, its admission
 # and the set's shared scans and admissions, each by its name). A rule is a
-# constant of its site and three places in its set's tables now, so an image
+# constant of its site and its places in its set's tables now, so an image
 # holds none (docs/adr/0225, D7, fifth amendment of 2026-12-20).
 RULE_DATA='::[A-Z][A-Z0-9_]*_(SITE_RULE|SCAN|ADMIT|RULES)$|::CHAIN_(SCAN|ADMIT)_[0-9A-F]+$'
 rules_refused=0
@@ -716,7 +716,7 @@ if (( refused || panicking || reaching || stopping || writes_refused || walks_re
         echo "codec_frame_probe: the chains over an entry codec are walked by more than one instance of the walker for a hook, its judgement or the read of a body is held in it, or a hook that looks at no body has a read of a body generic over it; every chain over the entry that states an admission admits by the set's bodies, the judgement and the read stay out of line, and a body no hook looks at is judged by its codec alone (docs/adr/0225, D7, fourth and fifth amendments of 2026-12-20)" >&2
     fi
     if (( rules_refused )); then
-        echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and three places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2
+        echo "codec_frame_probe: a site rule of a chain holds data of its own; a rule is a constant of its site and its places in its set's tables (docs/adr/0225, D7, fifth amendment of 2026-12-20)" >&2
     fi
     if (( writes_refused )); then
         echo "codec_frame_probe: a sink's write is in the image where no codec makes it, or a run's write is made more than once; a cold write takes the sink itself and a walked run's slices are written through the one slot of its presentation (docs/adr/0228)" >&2

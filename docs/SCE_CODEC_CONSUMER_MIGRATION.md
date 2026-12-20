@@ -8895,7 +8895,7 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   shared `CHAIN_SCAN_*` and `CHAIN_ADMIT_*`, are gone; what a chain reserves is made in its admission's entry. A
   place no run has is `NO_PLACES`; a type of tables written by hand makes its places with `places_of::<N>(runs)`.
 - **`ChainHook::walk` and `walk_chain_with` take the rule by value: `rule: ChainSiteRule<A>`.** A hand-written
-  walk drops the `&`; the rule is two words, the site's pointer and three places.
+  walk drops the `&`; the rule is the site's pointer and its places, 16 bytes on x86_64 and 12 on thumbv7em.
 - **A table's row names both by place:** `Form::Chain { scan: &<T as ChainTables>::SCANS[T::SCAN_.. as usize],
   admit: Some(&<T as ChainTables>::ADMITS[T::ADMIT_.. as usize]), .. }`, and a view's kept places are made by that
   admission, `<T as ChainTables>::ADMITS[..].kept_by_rank::<N>(..)`.

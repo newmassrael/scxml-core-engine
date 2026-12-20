@@ -94,7 +94,7 @@ fat LTO at opt-level 3) for `x86_64-unknown-linux-gnu`, reads it for the same in
 the bytes of the walks, of the judgements and of the read of a body, and the image's bytes by section (`text`,
 `rodata`, `data.rel.ro`, `data`, `bss`, from the section headers of the objects the build optimized, the
 compiler's builtins left out). It holds the data of the chains' site rules to none at both: a rule is a constant of
-its site and three places in its set's tables, and a static named as a rule, a scan or an admission of its own was,
+its site and its places in its set's tables, and a static named as a rule, a scan or an admission of its own was,
 is refused by name.
 
 Two more entry points are read for the calls they reach, not for their frames:
