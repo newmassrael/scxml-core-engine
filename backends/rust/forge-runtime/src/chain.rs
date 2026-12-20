@@ -1534,32 +1534,82 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
     /// kind where a gate asks for it and none was before it, and put it in its
     /// slot, in place of the entry of that identity kept before it, and, the
     /// first entry counted, where the view holds its chain's first entry.
+    ///
+    /// Held in place in the walk is what every view does, a note of a kind and
+    /// a move of the entry into its slot, a copy of its bytes; an entry a judge
+    /// is handed, or the first one where the view holds it apart, is kept by
+    /// one function out of line for each entry type ([`keep_judged`]), so no
+    /// walk holds the call through the judge or the copy of an entry by its
+    /// `Clone` a view that holds it twice takes. A consumer's x86_64 image
+    /// measured a walk that held both, once its chains' views were walked by
+    /// one instance with a view that keeps its first entry apart
+    /// (docs/adr/0225, D7, fifth amendment as amended).
     #[inline(always)]
     fn counted(&mut self, entry: E, count: u32, (slot, kind): (usize, usize)) {
-        if let Some(judge) = self.judge.as_deref_mut() {
-            judge.judge(&entry);
-        }
         let first = count == 1;
-        if let Some(noted) = self.first.get_mut(kind) {
-            if noted.is_none() {
-                // The entry stands last among those counted.
-                *noted = Some(usize::try_from(count - 1).unwrap_or(usize::MAX));
-            }
+        if self.judge.is_some() || (first && self.head.is_some()) {
+            let head = if first {
+                self.head.as_deref_mut()
+            } else {
+                None
+            };
+            keep_judged(
+                (self.judge.as_deref_mut(), head),
+                (&mut *self.slots, &mut *self.first),
+                entry,
+                count,
+                (slot, kind),
+            );
+            return;
         }
-        let head = if first {
-            self.head.as_deref_mut()
-        } else {
-            None
-        };
-        match (self.slots.get_mut(slot), head) {
-            (Some(slot), Some(head)) => {
-                *head = Some(entry.clone());
-                slot.set(entry);
-            }
-            (Some(slot), None) => slot.set(entry),
-            (None, Some(head)) => *head = Some(entry),
-            (None, None) => {}
+        note_kind(self.first, count, kind);
+        if let Some(slot) = self.slots.get_mut(slot) {
+            slot.set(entry);
         }
+    }
+}
+
+/// Note in `first` that the `count`th entry a scan counted is the first of
+/// the kind `kind`, where a gate asks for that kind ([`Kept::noting`]) and
+/// none was noted before it: the note every keep takes of an entry.
+#[inline(always)]
+fn note_kind(first: &mut [Option<usize>], count: u32, kind: usize) {
+    if let Some(noted) = first.get_mut(kind) {
+        if noted.is_none() {
+            // The entry stands last among those counted.
+            *noted = Some(usize::try_from(count - 1).unwrap_or(usize::MAX));
+        }
+    }
+}
+
+/// What a keep ([`Kept::counted`]) does with `entry`, the `count`th entry a
+/// scan counted, where a judge is handed each entry or the view holds the
+/// chain's first entry apart and this is it: hand it to `judge`, note it as
+/// the first of the kind `kind` ([`note_kind`]), and put it in the slot
+/// `slot` of `slots` and in `head`, a copy by its `Clone` where it is put
+/// in both. One function out of line for each entry type, generic over no
+/// walk and no hook: the walk of a view that does neither calls it never and
+/// holds neither the call through the judge nor the copy.
+#[inline(never)]
+fn keep_judged<'j, E: Clone>(
+    (judge, head): (Option<&mut (dyn Judge<E> + 'j)>, Option<&mut Option<E>>),
+    (slots, first): (&mut [Maybe<E>], &mut [Option<usize>]),
+    entry: E,
+    count: u32,
+    (slot, kind): (usize, usize),
+) {
+    if let Some(judge) = judge {
+        judge.judge(&entry);
+    }
+    note_kind(first, count, kind);
+    match (slots.get_mut(slot), head) {
+        (Some(slot), Some(head)) => {
+            *head = Some(entry.clone());
+            slot.set(entry);
+        }
+        (Some(slot), None) => slot.set(entry),
+        (None, Some(head)) => *head = Some(entry),
+        (None, None) => {}
     }
 }
 
