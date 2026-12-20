@@ -7,3 +7,9 @@ base = "5eb3f1433316cc4602d4ac8737fe438382b82e91"
 machine = "mf977c53d872e"
 at = 1797750987
 after = [950]
+
+[return]
+reason = "violated"
+detail = "no prefix of the queue that holds it passed (1 judged)"
+report = "mb2af4e1c456c:0000000951-064adec8a27f/attempt-2.log"
+at = 1797753868
