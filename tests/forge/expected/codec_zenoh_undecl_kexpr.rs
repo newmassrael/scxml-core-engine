@@ -338,17 +338,17 @@ pub trait CodecZenohUndeclKexprHook<'f> {
 
     /// Read the body of the entry of the identity `entry_of.1`, whole, of the
     /// chain `entry_of.0` the view's table admitted, which occupies `entry` and
-    /// whose identity has the rank `rank`, as `set` judges it, and show its
-    /// view to the hook, by the bodies of the chain's entry codec at the chain's
-    /// numbers (docs/adr/0225, D7, amendment of 2026-12-20); `None` for a
-    /// chain of which the read reaches no body a codec reads.
+    /// whose rank's body its admission reads by the codec numbered `body`, as
+    /// `set` judges it, and show its view to the hook, by the bodies of the
+    /// chain's entry codec (docs/adr/0225, D7, amendment of 2026-12-20); `None`
+    /// for a chain of which the read reaches no body a codec reads.
     #[doc(hidden)]
     fn read_table_body(
         &mut self,
         _reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         _entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         _set: &::sce_forge_runtime::codec::AdmissionSet,
-        _rank: u32,
+        _body: u8,
         _entry: &'f [u8],
     ) -> Option<Result<(), ::sce_forge_runtime::codec::Refusal>> {
         None
@@ -378,10 +378,10 @@ impl<'f, H: ?Sized + CodecZenohUndeclKexprHook<'f>> ::sce_forge_runtime::table::
         reader: &mut ::sce_forge_runtime::codec::SceReader<'f>,
         entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
         set: &::sce_forge_runtime::codec::AdmissionSet,
-        rank: u32,
+        body: u8,
         entry: &'f [u8],
     ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
-        <H as CodecZenohUndeclKexprHook<'f>>::read_table_body(self.0, reader, entry_of, set, rank, entry).unwrap_or(Ok(()))
+        <H as CodecZenohUndeclKexprHook<'f>>::read_table_body(self.0, reader, entry_of, set, body, entry).unwrap_or(Ok(()))
     }
 }
 
