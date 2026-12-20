@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from sce_forge_runtime.codec import BytearraySink, CodecError, LengthOutOfRange, NeedMoreBytes, SceCursor, SceSink, TooManyElements
+from sce_forge_runtime.codec import BytearraySink, CodecError, LengthOutOfRange, NeedMoreBytes, SceCursor, SceSink, TooManyElements, VleWidthOverflow
 from sce_forge_runtime.bounded import BoundedBytes, BoundedInt, BoundedTuple, UnknownTag
 from .codec_repeat_elem import CodecRepeatElem
 from .codec_variant_session_open import CodecVariantSessionOpen
