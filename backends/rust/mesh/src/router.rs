@@ -587,6 +587,34 @@ impl Router {
         self.open_of(peer).is_some_and(|open| open.durable)
     }
 
+    /// Whether nothing `source` sends this machine can be lost across a restore of it, so that
+    /// the restore tells it no `restored` (SCE_MESH.md section 16.7, row 17): what this machine
+    /// took in from it after the checkpoint, and lost with the process, reaches it again. Each
+    /// of these routes keeps it:
+    ///
+    /// * a binding that receives durably (SCE_MESH.md section 10.11): its sender holds every
+    ///   envelope until this machine acknowledges it from a durable checkpoint, and sends it
+    ///   again;
+    /// * an instance of an open machine judged by its completion records (docs/adr/0113, D5),
+    ///   which holds what it sent until it has its answer;
+    /// * a causal route (docs/adr/0085, section 3.4), which repairs what this copy lacks from any
+    ///   member;
+    /// * a machine bound over the store (docs/adr/0182, D2 and D3): what it sends is a row of the
+    ///   queue of the two, appended by the write that keeps the state that sent it, and deleted
+    ///   only once the reader's mark passes it, which it passes only below what a durable
+    ///   checkpoint of the receiving session took in, its position written with its effect; so
+    ///   the reader hands the restored session again every row the lost run took in.
+    ///
+    /// Any other route (`receipt: transport`) meets its receipt up to this process, and what
+    /// this process took in after the checkpoint is lost with it, its sender not told.
+    fn loses_nothing_across_a_restore(&self, source: &str) -> bool {
+        self.peers
+            .get(source)
+            .is_some_and(|bound| bound.durable_in.is_some() || bound.config.causal.is_some())
+            || self.judges_by_records(source)
+            || self.binds_over_store(source)
+    }
+
     /// The open machine `peer` names an instance of, when it names one.
     fn open_of(&self, peer: &str) -> Option<&OpenMachine> {
         let (machine, _) = instance_of(peer)?;
@@ -1010,9 +1038,10 @@ impl Router {
     /// is released, since it is durable; a binding with durable receipt keeps
     /// what it holds unacknowledged and sends it again when its link is ready.
     /// Unless the checkpoint is `clean`, each source this machine holds
-    /// receive state for, and whose binding does not receive durably, is told
-    /// that what it sent after the checkpoint may be lost (`restored`,
-    /// SCE_MESH.md section 16.7, row 17).
+    /// receive state for, and whose route can lose what it sent
+    /// ([`Self::loses_nothing_across_a_restore`]), is told that what it sent
+    /// after the checkpoint may be lost (`restored`, SCE_MESH.md section 16.7,
+    /// row 17).
     ///
     /// A router that speaks as an instance of an open machine
     /// ([`Self::speak_as_instance`]) is restored as a recovery, which ends the
@@ -1156,14 +1185,7 @@ impl Router {
         let mut effects = Vec::new();
         if !clean {
             for saved in &state.senders {
-                // docs/adr/0113, D5: an instance judged by its completion
-                // records holds what it sent until it has its answer.
-                // docs/adr/0085, section 3.4: a causal route repairs what this
-                // copy lacks, from any member, so it lost nothing to tell of.
-                let kept = self.peers.get(&saved.source).is_some_and(|bound| {
-                    bound.durable_in.is_some() || bound.config.causal.is_some()
-                }) || self.open_of(&saved.source).is_some_and(|open| open.durable);
-                if !kept {
+                if !self.loses_nothing_across_a_restore(&saved.source) {
                     effects.push(Effect::Raise {
                         peer: None,
                         signal: Signal::Restored {
@@ -6309,6 +6331,113 @@ mod tests {
         assert_eq!(
             rooms.receive_stored("nowhere", "k", Vec::new(), 2),
             Err(RouterError::UnknownPeer("nowhere".to_string()))
+        );
+    }
+
+    /// `rooms`, bound over the store to `lobby` and to `hmi` over `wss` with `receipt: transport`,
+    /// having taken in one envelope from each, sealed into checkpoint 1.
+    fn rooms_that_took_in_from_the_store_and_from_hmi() -> RouterState {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby
+            .send(&request("#rooms", "book", r#"{"room":"r1"}"#), [1; 16], 0)
+            .unwrap();
+        let queued = lobby.seal(1, CLOCKS).unwrap().unreleased[0]
+            .envelope
+            .clone();
+        let mut hmi = Router::new("hmi", 8, 50).unwrap();
+        hmi.add_peer(
+            "rooms",
+            PeerConfig {
+                buffer: None,
+                ..UNORDERED
+            },
+        );
+        let sent = hmi
+            .send(&request("#rooms", "ping", ""), [2; 16], 0)
+            .unwrap();
+        let [Effect::Transmit { bytes: carried, .. }] = sent.as_slice() else {
+            panic!("one transmission to rooms: {sent:?}");
+        };
+
+        let mut rooms = rooms_over_the_store_and_to_hmi();
+        let told = rooms.receive_stored("lobby", "guest 7", queued, 0).unwrap();
+        assert_eq!(events(&told), ["book"]);
+        let told = rooms.receive("hmi", carried.clone(), 0).unwrap();
+        assert_eq!(events(&told), ["ping"]);
+        let state = rooms.seal(1, CLOCKS).unwrap();
+        let mut sources: Vec<&str> = state
+            .senders
+            .iter()
+            .map(|saved| saved.source.as_str())
+            .collect();
+        sources.sort_unstable();
+        assert_eq!(
+            sources,
+            ["hmi", "lobby"],
+            "the checkpoint holds receive state for each source"
+        );
+        state
+    }
+
+    /// `rooms` as the host builds it: bound over the store to `lobby`, and to `hmi` over `wss`.
+    fn rooms_over_the_store_and_to_hmi() -> Router {
+        let mut rooms = over_store("rooms", "lobby", KeyFrom::Field("guest"));
+        rooms.add_peer(
+            "hmi",
+            PeerConfig {
+                buffer: None,
+                ..UNORDERED
+            },
+        );
+        rooms
+    }
+
+    /// docs/adr/0182, D2 and D3 (amended 2026-12-20): a machine bound over the store loses
+    /// nothing it sends across a restore of the receiver, since the reader hands the restored
+    /// session again every row its lost run took in, so a restore from a checkpoint that is not
+    /// clean tells it no `restored` (SCE_MESH.md section 16.7, row 17). Red if
+    /// `Router::loses_nothing_across_a_restore` leaves a machine bound over the store out: the
+    /// restore then tells `lobby` too, and a document that keeps a shared state asks again for
+    /// what was never lost.
+    #[test]
+    fn a_restore_tells_a_machine_bound_over_the_store_of_nothing_lost() {
+        let state = rooms_that_took_in_from_the_store_and_from_hmi();
+        let told = rooms_over_the_store_and_to_hmi()
+            .restore(&state, &[], 1, false, CLOCKS)
+            .unwrap();
+        assert!(
+            !told.iter().any(|effect| matches!(
+                effect,
+                Effect::Raise {
+                    signal: Signal::Restored { source },
+                    ..
+                } if source == "lobby"
+            )),
+            "nothing sent over the store is lost to a restore: {told:?}"
+        );
+    }
+
+    /// SCE_MESH.md section 16.7, row 17: beside a machine bound over the store, a peer whose
+    /// binding takes the transport's receipt may have lost what it sent after the checkpoint, so
+    /// a restore from one that is not clean tells it `restored`, once, and a clean one tells it
+    /// nothing. Red if `Router::loses_nothing_across_a_restore` answers yes for a binding that
+    /// neither receives durably, repairs, judges by records nor is bound over the store.
+    #[test]
+    fn a_restore_tells_a_peer_whose_binding_can_lose_what_it_sent() {
+        let state = rooms_that_took_in_from_the_store_and_from_hmi();
+        assert_eq!(
+            rooms_over_the_store_and_to_hmi().restore(&state, &[], 1, false, CLOCKS),
+            Ok(alloc::vec![Effect::Raise {
+                peer: None,
+                signal: Signal::Restored {
+                    source: "hmi".to_string(),
+                },
+            }])
+        );
+        assert_eq!(
+            rooms_over_the_store_and_to_hmi().restore(&state, &[], 1, true, CLOCKS),
+            Ok(Vec::new()),
+            "a clean checkpoint took nothing in after it"
         );
     }
 }

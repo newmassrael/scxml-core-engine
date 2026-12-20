@@ -1069,9 +1069,9 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// received through it. What the checkpoint held unreleased leaves; what
     /// was released for the machine and not applied is queued for it again,
     /// followed, unless the checkpoint is clean, by a `restored` row (§mesh-16.7
-    /// row 17) for each peer source the endpoint holds state for whose binding
-    /// is not durable. A refused restore leaves the endpoint in no state to
-    /// use.
+    /// row 17) for each peer source the endpoint holds state for whose route
+    /// can lose what it sent (`Router::restore`). A refused restore leaves the
+    /// endpoint in no state to use.
     ///
     /// `checkpoint` is the latest one the host's store holds durably, never an
     /// earlier one: a read of stable storage returns the last write, and an

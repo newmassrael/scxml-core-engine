@@ -187,10 +187,11 @@ fn item_data(item: &str, order: &str) -> String {
 
 /// Whether the `error.communication` whose data is `data` tells of a send this machine made
 /// that went nowhere (SCE_MESH.md section 16.7): a row that names its `source` tells instead of
-/// what that peer sent this machine. So does `restored` (row 17), raised for each peer after a
-/// restore from a checkpoint that is not clean: an order restored waiting for its reserve's answer
-/// sent that reserve by the write that kept the checkpoint (docs/adr/0182, D2), and the answer
-/// still comes.
+/// what that peer sent this machine. So does `restored` (row 17), raised after a restore from a
+/// checkpoint that is not clean for each peer whose route can lose what it sent, the client's
+/// here: an order restored waiting for its reserve's answer sent that reserve by the write that
+/// kept the checkpoint (docs/adr/0182, D2), and the answer, sent over the store, still comes (D3),
+/// so the restore tells the stock peer nothing.
 fn tells_of_a_send(data: &Value) -> bool {
     data.member("source").is_none()
 }
@@ -861,8 +862,8 @@ mod tests {
     }
 
     /// A reserve refused at admit is told as a row of the send, and a restore from a checkpoint
-    /// that is not clean as a row of each peer that sent the machine something: only the first
-    /// ends an order unsent. Red if `tells_of_a_send` reads `restored` as a send that failed,
+    /// that is not clean as a row of a peer that sent the machine something: only the first ends
+    /// an order unsent, whichever peer the row names. Red if `tells_of_a_send` reads `restored` as a send that failed,
     /// which compensates an order whose reserve its item took in.
     #[test]
     fn only_a_row_of_the_orders_send_tells_it_the_reserve_was_unsent() {

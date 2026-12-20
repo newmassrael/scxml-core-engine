@@ -11,6 +11,9 @@
 - Amended 2026-12-18, under the same order: D5's refusal is of every binding that carries one-way sends, the route of
   a causal group (`delivery: causal`, ADR 0085) among them, under one code, and `deadline_ms:` is refused on each of
   them under one code too.
+- Amended 2026-12-20, under the same order: D3's receiver loses nothing across a restore, so a restore from a checkpoint
+  that is not clean tells a machine bound over the store no `restored` (SCE_MESH.md section 16.7 row 17), as it tells a
+  binding that receives durably and a causal route none.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -173,6 +176,20 @@ amended on landing step 4) hold unchanged:
   which every envelope it read was taken in by a durable checkpoint; a process that starts reads on from it;
 - an envelope of a key another process holds is that process's to hand;
 - `sessions.max_inbox` and `sessions.max_live` stop the reader, and nothing is dropped.
+
+(Amended 2026-12-20.) **A restore loses nothing a peer sent over the store.** `restored` (SCE_MESH.md section 16.7
+row 17) tells a restored machine that a peer's envelope may have been taken in after its checkpoint and lost with the
+process, and so it is told of a route that can lose one and of no other. This one cannot: the row is in the store
+before the receiving session takes it in (D2: appended in the transaction that keeps the sender's checkpoint), its
+position is written only with what it did (the session's `queues`, in the same write as its state), and the reader's
+mark, below which rows are deleted, passes it only once a durable checkpoint of that session holds the position. A run
+that took the row in and was lost leaves the row above the mark and its position out of the restored checkpoint, so the
+reader hands the restored session the row again, in its order (`pool/reader.rs`, a row lost is handed again), and it
+takes effect once. The router's restore therefore exempts a machine bound over the store as it exempts a binding that
+receives durably, an instance judged by its records and a causal route, by one question each restore asks of every
+source (`Router::loses_nothing_across_a_restore`, `backends/rust/mesh/src/router.rs`). Before this amendment a session
+restored after a kill was told `restored` of every store peer, and a document that read it as a lost answer acted on a
+loss that had not happened.
 
 **One reader for journals and queues.** The reader is moved out of `pool/follow.rs` into one module that both read
 (order of work step 6), with no change of behaviour; a queue differs from a journal in what it routes by (a column the
