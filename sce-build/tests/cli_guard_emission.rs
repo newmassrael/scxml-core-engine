@@ -621,9 +621,11 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 Err(e) => panic!("{document}: the view it holds is not resolved: {e:?}"),
             }
             // Read before the lowering takes the model: whether the document
-            // declares a migration of a saved state, and the refusal of one that
+            // declares a migration of a saved state, whether it reads the
+            // invokeid of the event it processes, and the refusal of one that
             // reads the person an instance acts for.
             let declares_migration = !model.migrations.is_empty();
+            let reads_invokeid = model.reads_path("_event.invokeid");
             let principal_refusal =
                 match sce_build::forge::principal::refuse_backend(&model, "Kotlin") {
                     Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
@@ -665,6 +667,14 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
                     detail, ..
                 }) if principal_refusal.as_deref() == Some(detail.as_str()) => continue,
+                // docs/adr/0240, D2: the invokeid of the event a machine
+                // processes is held by the Rust machine alone, and every other
+                // lane refuses a document that reads it, by name, before it
+                // renders. Held to that refusal: a document that reads no
+                // invokeid is never refused this way.
+                Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
+                    detail, ..
+                }) if reads_invokeid && detail.starts_with("`_event.invokeid` in ") => continue,
                 // docs/adr/0164, D13: no lane holds a value of a member of an
                 // inductive document yet, and every lane refuses a variable of
                 // one by name, naming that decision, before it renders. Only
