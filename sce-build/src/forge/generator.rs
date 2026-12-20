@@ -18024,21 +18024,32 @@ fn rust_shares_with(
     live.len() >= 2 && live.iter().any(|name| *name == codec)
 }
 
-/// Whether the view of `m`, whose body reads are printed as `own` says, is
-/// read by the one body of the views of its set read alike with it
-/// (docs/adr/0225, D4), a type of the set's module of shared bodies
-/// (docs/adr/0225, D6). The views of its shape
+/// Whether the view of `m`, whose imports are `imports` and whose body reads
+/// are printed as `own` says, is read by the one body of the views of its set
+/// read alike with it (docs/adr/0225, D4), a type of the set's module of shared
+/// bodies (docs/adr/0225, D6). The views of its shape
 /// ([`crate::forge::body_reads::BodyReadSites::view_shape_group`]) that its
-/// build prints alike share the body: none of them hot, a table or inlined at
-/// every site, each printed in this unit's crate and their fields read in one
-/// form. Each part is a fact of the set, so every view of the shape answers it
-/// alike. A codec whose build merges a feature's two texts shares none.
+/// build prints alike share the body: none of them read by a table or inlined
+/// at every site, each printed in this unit's crate and their fields read in
+/// one form. Each part is a fact of the set, so every view of the shape
+/// answers it alike. A codec whose build merges a feature's two texts shares
+/// none.
+///
+/// A codec is read by a table where its build makes it one and a table states
+/// its forms: one whose forms no table states, such as one its caller hands
+/// flag inputs, is printed in every build whatever the build's lists say of
+/// it (docs/adr/0180, D1), and the codecs of one shape answer that alike. A
+/// hot body shares the body of its entry points; its forms held in place
+/// stay its own, each held where a hot body reads it (docs/adr/0140;
+/// docs/adr/0225, D4, amendment of 2026-12-20).
 fn rust_view_shared(
     m: &CodecModel,
+    imports: &[ImportContext],
     options: &crate::ForgeCompileOptions,
     own: crate::forge::body_reads::BodyReadForms,
 ) -> bool {
-    if m.group_feature().is_some() || own.hot || own.table || own.every {
+    let read_by_table = own.table && rust_table::why_not_a_table(m, imports).is_none();
+    if m.group_feature().is_some() || read_by_table || own.every {
         return false;
     }
     let Some(group) = options.body_reads.view_shape_group(&m.name) else {
@@ -18656,7 +18667,7 @@ fn render_codec(
     let emit_views = views && matches!(lang, crate::generator::Language::Rust);
     // docs/adr/0225, D4 and D6: whether the view is read alike with others of
     // its set, by one body of the set's module of shared bodies.
-    let view_shared = share && emit_views && rust_view_shared(m, options, body_read);
+    let view_shared = share && emit_views && rust_view_shared(m, imports, options, body_read);
     // The bodies of the set's module of shared bodies this codec names
     // (docs/adr/0225, D6), each handed up with the text.
     let mut shared_items: Vec<crate::forge::shared_bodies::SharedItem> = Vec::new();
@@ -23011,8 +23022,11 @@ fn render_codec(
             let grouped = declared.iter().any(|field| {
                 field.get("view_assign_expr").is_some() || field.get("assign_expr").is_some()
             });
-            let hooked = !view_table_route && codec_self_view_reaches_chain(m, imports);
-            if hooked && chains_shaped && !grouped {
+            // A view no read of which reaches a chain shows its hook nothing,
+            // so the one body is its read, handed no site and no hook
+            // (docs/adr/0195; docs/adr/0225, D4, amendment of 2026-12-20). A
+            // codec that is its own view prints no read of a view to share.
+            if !view_table_route && m.has_own_view() && chains_shaped && !grouped {
                 let sites: Vec<serde_json::Value> = m
                     .fields
                     .iter()
