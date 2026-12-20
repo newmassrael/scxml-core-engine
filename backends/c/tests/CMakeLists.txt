@@ -8099,7 +8099,7 @@ add_test(NAME c11_headers_are_cxx_consumable
         -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DSCE_CXX_STANDARD=17
         -DSCE_SCAN_ROOTS=${_sce_cxx_scan_roots}
-        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${CMAKE_SOURCE_DIR}/backends/c/sim/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
+        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${CMAKE_SOURCE_DIR}/backends/c/runtime|${CMAKE_SOURCE_DIR}/backends/c/sim/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
         -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
 )
@@ -8123,16 +8123,19 @@ set_tests_properties(c11_headers_are_cxx_consumable PROPERTIES
 # above as an extension and fails this one. C++20, since a standard seam's
 # initial state is a designated initializer. The roots are the hand-written and
 # committed trees alone (the C runtime, the C forge runtime and the standard
-# seams' headers), so the test needs nothing built. The gate `w3c-c11` runs
-# it with the label `c11`; sce-build's c11_cxx_consumption.rs holds the same
-# headers to the same options under `workspace-tests`.
+# seams' headers), so the test needs nothing built. The include roots are the
+# three a consumer of the C runtimes is given, the C seam runtime's among them
+# (`seams/generated/<seam>.h`, which the C forge runtime's pump of a batching
+# link includes). The gate `w3c-c11` runs it with the label `c11`;
+# sce-build's c11_cxx_consumption.rs holds the same headers to the same options
+# and roots under `workspace-tests`.
 add_test(NAME c11_runtime_headers_are_pedantic_cxx20
     COMMAND ${CMAKE_COMMAND}
         -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DSCE_CXX_STANDARD=20
         -DSCE_CXX_OPTIONS=-Wpedantic|-Werror
         -DSCE_SCAN_ROOTS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include/sce|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include/sce/c/forge|${CMAKE_SOURCE_DIR}/backends/c/runtime/seams/generated
-        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include
+        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${CMAKE_SOURCE_DIR}/backends/c/runtime
         -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption_pedantic_cxx20
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
 )

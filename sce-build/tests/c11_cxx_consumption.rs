@@ -77,6 +77,23 @@ fn forge_include_dir() -> PathBuf {
     repo_root().join("backends/c/forge-runtime/include")
 }
 
+/// The include root of the C seam runtime (`sce_seam_runtime_c`), from which a
+/// standard seam's header is named `seams/generated/<seam>.h`. A C11 consumer
+/// links it beside the C forge runtime (`sce_add_forge`, cmake/SCECodegen.cmake;
+/// docs/adr/0111, the amendments of 2026-12-07), and the forge runtime's pump of
+/// a batching link, `sce/c/forge/link_batch.h`, names the lending seam's header
+/// from it.
+fn seam_include_dir() -> PathBuf {
+    repo_root().join("backends/c/runtime")
+}
+
+/// The include roots of the C runtimes, as a consumer of their published
+/// headers is given them: the C runtime, the C forge runtime and the C seam
+/// runtime, each an exported target of its own.
+fn published_include_dirs() -> [PathBuf; 3] {
+    [core_include_dir(), forge_include_dir(), seam_include_dir()]
+}
+
 /// Compile one header as a standalone C++17 translation unit.
 ///
 /// The header is included by absolute path so the check lands on this
@@ -149,7 +166,7 @@ fn published_c_headers_compile_as_cxx17() {
         core_include_dir().join("sce/test"),
         forge_include_dir().join("sce/c/forge"),
     ];
-    let include_dirs = [core_include_dir(), forge_include_dir()];
+    let include_dirs = published_include_dirs();
 
     let mut checked = 0usize;
     let mut failures = Vec::new();
@@ -197,9 +214,9 @@ fn c_runtime_headers_compile_as_pedantic_cxx20() {
         core_include_dir().join("sce/test"),
         core_include_dir().join("sce/generated"),
         forge_include_dir().join("sce/c/forge"),
-        repo_root().join("backends/c/runtime/seams/generated"),
+        seam_include_dir().join("seams/generated"),
     ];
-    let include_dirs = [core_include_dir(), forge_include_dir()];
+    let include_dirs = published_include_dirs();
 
     let mut checked = 0usize;
     let mut failures = Vec::new();
