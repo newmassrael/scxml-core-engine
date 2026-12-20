@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: what the body of a stamp entry holds, of the walks
+     set, whose chains the codec frame probe reads for the shapes a consumer's
+     chains take (docs/adr/0225, D7, fifth amendment of 2026-12-20).
+
+       byte 0.. : time   (VLE uint64)
+       then     : id_len (VLE uint64)
+       then     : id     (id_len bytes, at most 16) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_stamp_inner">
+  <datamodel>
+    <sce:field id="time" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="id_len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:field id="id" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="id_len" sce:max-size="16"/>
+  </datamodel>
+</scxml>

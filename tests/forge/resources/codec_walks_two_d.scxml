@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a chain over codec_walks_handed_entry of the walks
+     set, whose chains the codec frame probe reads for the shapes a consumer's
+     chains take (docs/adr/0225, D7, fifth amendment of 2026-12-20). It hands
+     each entry whether a marker came before it and states no admission, so the
+     list is held to the law that an entry after the marker says it came after
+     one. The chain states no depth, so its view is read as a deployment bounds
+     it (docs/adr/0077 §7).
+
+       byte 0  : kind    (uint8)
+       byte 1..: extensions, each laid out as codec_walks_handed_entry says,
+                 Z set on every entry but the last
+       last    : trailer (uint8) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_two_d">
+  <sce:import src="codec_walks_handed_entry.scxml" kind="codec" as="codec_walks_handed_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="codec_walks_handed_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header.ext_id">
+      <sce:entry-flag-bind input="after_marker" previous-entry-id="0x4"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

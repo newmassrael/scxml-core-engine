@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the arm of a run of bytes of an entry of the walks
+     set, whose chains the codec frame probe reads for the shapes a consumer's
+     chains take (docs/adr/0225, D7, fifth amendment of 2026-12-20): its length,
+     then the bytes.
+
+       byte 0.. : value_len (VLE uint64)
+       then     : value     (value_len bytes) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_run">
+  <datamodel>
+    <sce:field id="value_len" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="value" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="value_len" sce:max-size="4294967295"/>
+  </datamodel>
+</scxml>

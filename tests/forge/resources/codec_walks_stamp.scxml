@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the body of a stamp entry, of the walks set, whose
+     chains the codec frame probe reads for the shapes a consumer's chains take
+     (docs/adr/0225, D7, fifth amendment of 2026-12-20): the bytes of the entry
+     after its header, read as a frame of their own, its length and then what it
+     holds, read within that length.
+
+       byte 0.. : ext_size (VLE uint64)
+       then     : ts       (codec_walks_stamp_inner, ext_size bytes) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_stamp">
+  <sce:import src="codec_walks_stamp_inner.scxml" kind="codec" as="codec_walks_stamp_inner"/>
+  <datamodel>
+    <sce:field id="ext_size" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:embed id="ts" type="codec_walks_stamp_inner" sce:byte="1"
+               sce:length-from="ext_size"/>
+  </datamodel>
+</scxml>

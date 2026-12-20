@@ -2930,6 +2930,143 @@ fn forge_codec_bodies_two_plain_rust() {
     assert_standalone_forge_rust("codec_bodies_two_plain", "codec_bodies_two_plain.rs");
 }
 
+// docs/adr/0225, D7, fifth amendment of 2026-12-20: the walks set, two entry
+// codecs of the shape a consumer's chains walk (a header of an identity, a mark
+// and an encoding whose 0b11 is reserved, and an arm by encoding), twelve
+// chains over the first and four over the second, which hands each entry one
+// input; most read no body and some read one, some keep entries in slots, one
+// notes a kind and one is held to a law. `scripts/codec_frame_probe.sh` reads
+// them for the walks and judgements a consumer's image holds.
+#[test]
+fn forge_codec_walks_count_rust() {
+    assert_standalone_forge_rust("codec_walks_count", "codec_walks_count.rs");
+}
+
+#[test]
+fn forge_codec_walks_entry_rust() {
+    assert_standalone_forge_rust("codec_walks_entry", "codec_walks_entry.rs");
+}
+
+#[test]
+fn forge_codec_walks_handed_entry_rust() {
+    assert_standalone_forge_rust("codec_walks_handed_entry", "codec_walks_handed_entry.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_a_rust() {
+    assert_standalone_forge_rust("codec_walks_one_a", "codec_walks_one_a.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_b_rust() {
+    assert_standalone_forge_rust("codec_walks_one_b", "codec_walks_one_b.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_c_rust() {
+    assert_standalone_forge_rust("codec_walks_one_c", "codec_walks_one_c.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_d_rust() {
+    assert_standalone_forge_rust("codec_walks_one_d", "codec_walks_one_d.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_e_rust() {
+    assert_standalone_forge_rust("codec_walks_one_e", "codec_walks_one_e.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_f_rust() {
+    assert_standalone_forge_rust("codec_walks_one_f", "codec_walks_one_f.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_g_rust() {
+    assert_standalone_forge_rust("codec_walks_one_g", "codec_walks_one_g.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_h_rust() {
+    assert_standalone_forge_rust("codec_walks_one_h", "codec_walks_one_h.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_i_rust() {
+    assert_standalone_forge_rust("codec_walks_one_i", "codec_walks_one_i.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_j_rust() {
+    assert_standalone_forge_rust("codec_walks_one_j", "codec_walks_one_j.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_k_rust() {
+    assert_standalone_forge_rust("codec_walks_one_k", "codec_walks_one_k.rs");
+}
+
+#[test]
+fn forge_codec_walks_one_l_rust() {
+    assert_standalone_forge_rust("codec_walks_one_l", "codec_walks_one_l.rs");
+}
+
+#[test]
+fn forge_codec_walks_origin_rust() {
+    assert_standalone_forge_rust("codec_walks_origin", "codec_walks_origin.rs");
+}
+
+#[test]
+fn forge_codec_walks_run_rust() {
+    assert_standalone_forge_rust("codec_walks_run", "codec_walks_run.rs");
+}
+
+#[test]
+fn forge_codec_walks_run_handed_rust() {
+    assert_standalone_forge_rust("codec_walks_run_handed", "codec_walks_run_handed.rs");
+}
+
+#[test]
+fn forge_codec_walks_slice_rust() {
+    assert_standalone_forge_rust("codec_walks_slice", "codec_walks_slice.rs");
+}
+
+#[test]
+fn forge_codec_walks_stamp_rust() {
+    assert_standalone_forge_rust("codec_walks_stamp", "codec_walks_stamp.rs");
+}
+
+#[test]
+fn forge_codec_walks_stamp_inner_rust() {
+    assert_standalone_forge_rust("codec_walks_stamp_inner", "codec_walks_stamp_inner.rs");
+}
+
+#[test]
+fn forge_codec_walks_two_a_rust() {
+    assert_standalone_forge_rust("codec_walks_two_a", "codec_walks_two_a.rs");
+}
+
+#[test]
+fn forge_codec_walks_two_b_rust() {
+    assert_standalone_forge_rust("codec_walks_two_b", "codec_walks_two_b.rs");
+}
+
+#[test]
+fn forge_codec_walks_two_c_rust() {
+    assert_standalone_forge_rust("codec_walks_two_c", "codec_walks_two_c.rs");
+}
+
+#[test]
+fn forge_codec_walks_two_d_rust() {
+    assert_standalone_forge_rust("codec_walks_two_d", "codec_walks_two_d.rs");
+}
+
+#[test]
+fn forge_codec_walks_unit_rust() {
+    assert_standalone_forge_rust("codec_walks_unit", "codec_walks_unit.rs");
+}
+
 // ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
 // import's dispatch at an arm and at the default arm.
 #[test]

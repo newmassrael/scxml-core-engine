@@ -90,10 +90,10 @@ codecs:
   codec_zenoh_response_final:
     capacity:
       extensions: 4
-  # The chains of the bodies set state no depth: the probe that reads them reads
-  # views, which take their bound from the profile, and a consumer's chains are
-  # unbounded lists (docs/adr/0225, D7). No case of the run states one of their
-  # values, so each holds what the Zenoh fixtures they mirror hold.
+  # The chains of the bodies and walks sets state no depth: the probe that reads
+  # them reads views, which take their bound from the profile, and a consumer's
+  # chains are unbounded lists (docs/adr/0225, D7). No case of the run states one
+  # of their values, so each holds what the Zenoh fixtures they mirror hold.
   codec_bodies_one_plain:
     capacity:
       extensions: 4
@@ -106,3 +106,61 @@ codecs:
   codec_bodies_two_reading:
     capacity:
       extensions: 4
+  codec_walks_one_a:
+    capacity:
+      extensions: 4
+  codec_walks_one_b:
+    capacity:
+      extensions: 4
+  codec_walks_one_c:
+    capacity:
+      extensions: 4
+  codec_walks_one_d:
+    capacity:
+      extensions: 4
+  codec_walks_one_e:
+    capacity:
+      extensions: 4
+  codec_walks_one_f:
+    capacity:
+      extensions: 4
+  codec_walks_one_g:
+    capacity:
+      extensions: 4
+  codec_walks_one_h:
+    capacity:
+      extensions: 4
+  codec_walks_one_i:
+    capacity:
+      extensions: 4
+  codec_walks_one_j:
+    capacity:
+      extensions: 4
+  codec_walks_one_k:
+    capacity:
+      extensions: 4
+  codec_walks_one_l:
+    capacity:
+      extensions: 4
+  codec_walks_two_a:
+    capacity:
+      extensions: 4
+  codec_walks_two_b:
+    capacity:
+      extensions: 4
+  codec_walks_two_c:
+    capacity:
+      extensions: 4
+  codec_walks_two_d:
+    capacity:
+      extensions: 4
+  codec_walks_run:
+    capacity:
+      value: 256
+  codec_walks_run_handed:
+    capacity:
+      value: 32
+      slices: 4
+  codec_walks_slice:
+    capacity:
+      data: 256

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the arm of a number of an entry of the walks set,
+     whose chains the codec frame probe reads for the shapes a consumer's chains
+     take (docs/adr/0225, D7, fifth amendment of 2026-12-20): one
+     variable-length integer.
+
+       byte 0.. : value (VLE uint64) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_count">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>

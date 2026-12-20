@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the second entry codec of the walks set, whose
+     chains the codec frame probe reads for the shapes a consumer's chains take
+     (docs/adr/0225, D7, fifth amendment of 2026-12-20). Its header is the first
+     entry codec's; it is handed whether a marker entry came before it
+     (after_marker), which the arm of a run reads by, so a chain over it hands
+     each entry one input.
+
+       byte 0  : header (ext_id:4 at bit 0, M at bit 4, enc:2 at bit 5, Z at bit 7)
+       byte 1..: the arm of enc: 0 codec_walks_unit, 1 codec_walks_count,
+                 2 codec_walks_run_handed, any other codec_walks_unit -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_handed_entry">
+  <sce:import src="codec_walks_unit.scxml" kind="codec" as="codec_walks_unit"/>
+  <sce:import src="codec_walks_count.scxml" kind="codec" as="codec_walks_count"/>
+  <sce:import src="codec_walks_run_handed.scxml" kind="codec" as="codec_walks_run_handed">
+    <sce:flag-bind input="after_marker" source="after_marker"/>
+  </sce:import>
+  <sce:flag-inputs>
+    <sce:flag-input name="after_marker" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M"      bit="4"/>
+      <sce:flag name="enc"    bit="5" width="2"/>
+      <sce:flag name="Z"      bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.enc">
+      <sce:arm value="0x00" type="codec_walks_unit" default="true"/>
+      <sce:arm value="0x01" type="codec_walks_count"/>
+      <sce:arm value="0x02" type="codec_walks_run_handed"/>
+      <sce:default type="codec_walks_unit"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

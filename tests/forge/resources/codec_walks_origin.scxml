@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the body of an origin entry, of the walks set, whose
+     chains the codec frame probe reads for the shapes a consumer's chains take
+     (docs/adr/0225, D7, fifth amendment of 2026-12-20): the length the entry's
+     run states, then the fields the length holds.
+
+       byte 0.. : ext_size (VLE uint64)
+       then     : id       (uint8)
+       then     : sn       (VLE uint64) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_origin">
+  <datamodel>
+    <sce:field id="ext_size" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="id" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="sn" sce:type="uint64" sce:byte="2" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>

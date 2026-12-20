@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a chain over codec_walks_entry of the walks set,
+     whose chains the codec frame probe reads for the shapes a consumer's chains
+     take (docs/adr/0225, D7, fifth amendment of 2026-12-20). It keeps a number
+     in a slot and reads no body. The chain is ruled by the mark of its entries
+     (header.M) and reserves the encoding 0b11 (header.enc); it states no depth,
+     so its view is read as a deployment bounds it (docs/adr/0077 §7).
+
+       byte 0  : kind    (uint8)
+       byte 1..: extensions, each laid out as codec_walks_entry says, Z set on every
+                 entry but the last
+       last    : trailer (uint8) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_one_l">
+  <sce:import src="codec_walks_entry.scxml" kind="codec" as="codec_walks_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="extensions" type="codec_walks_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"
+                   unknown-mandatory="refuse" mandatory-flag="header.M"
+                   reserved-flag="header.enc" reserved-value="0b11">
+      <sce:known id="0x04" mandatory="false"/>
+      <sce:known id="0x22" mandatory="false" keep="count"/>
+    </sce:tlv-chain>
+    <sce:field id="trailer" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

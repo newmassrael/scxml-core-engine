@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the empty arm of an entry of the walks set, whose
+     chains the codec frame probe reads for the shapes a consumer's chains take
+     (docs/adr/0225, D7, fifth amendment of 2026-12-20): an entry of the
+     encoding 0 holds no bytes past its header. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_unit">
+  <datamodel/>
+</scxml>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: the arm of a run of an entry of the second entry
+     codec of the walks set, whose chains the codec frame probe reads for the
+     shapes a consumer's chains take (docs/adr/0225, D7, fifth amendment of
+     2026-12-20). The entry is handed whether a marker entry came before it
+     (after_marker): before none, the run is its bytes; after one, an encoding
+     and the slices it is cut in.
+
+       byte 0.. : value_len   (VLE uint64)
+       then     : value       (value_len bytes), where after_marker is clear
+       then     : encoding    (VLE uint64), where after_marker is set
+       then     : slice_count (VLE uint64), where after_marker is set
+       then     : slices      (codec_walks_slice), where after_marker is set -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_run_handed">
+  <sce:import src="codec_walks_slice.scxml" kind="codec" as="codec_walks_slice"/>
+  <sce:flag-inputs>
+    <sce:flag-input name="after_marker" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:field id="value_len" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="value" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="value_len" sce:max-size="4294967295"
+               sce:present-if="!after_marker"/>
+    <sce:field id="encoding" sce:type="uint64" sce:byte="2" sce:bit-size="vle"
+               sce:present-if="after_marker"/>
+    <sce:field id="slice_count" sce:type="uint64" sce:byte="3" sce:bit-size="vle"
+               sce:present-if="after_marker"/>
+    <sce:repeat id="slices" type="codec_walks_slice" sce:byte="4"
+                count="slice_count"
+                sce:present-if="after_marker"/>
+  </datamodel>
+</scxml>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a slice of the run an entry of the second entry
+     codec holds after a marker, of the walks set, whose chains the codec frame
+     probe reads for the shapes a consumer's chains take (docs/adr/0225, D7,
+     fifth amendment of 2026-12-20).
+
+       byte 0  : kind (uint8)
+       byte 1..: len  (VLE uint64)
+       then    : data (len bytes) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_walks_slice">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:field id="data" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="4294967295"/>
+  </datamodel>
+</scxml>
