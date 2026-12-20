@@ -2019,53 +2019,6 @@ fn the_c_machine_and_the_c_function_agree_on_every_pair() {
     }
 }
 
-/// The Kotlin runtime jar the Gradle build of `backends/kotlin/runtime` left,
-/// the newest when there are several.
-fn kotlin_runtime_jar() -> Option<PathBuf> {
-    let libs = repo_root().join("backends/kotlin/runtime/build/libs");
-    let mut jars: Vec<PathBuf> = std::fs::read_dir(libs)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            name.starts_with("sce-kotlin-runtime-jvm-")
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-        })
-        .collect();
-    jars.sort();
-    jars.pop()
-}
-
-/// The coroutines jar the Kotlin runtime is built against and runs with: the
-/// version `gradle/libs.versions.toml` names, from the Gradle cache the
-/// runtime's own build filled.
-fn kotlin_coroutines_jar() -> Option<PathBuf> {
-    let versions = read(&repo_root().join("gradle/libs.versions.toml"));
-    let version = versions.lines().find_map(|line| {
-        let value = line
-            .trim()
-            .strip_prefix("coroutines")?
-            .trim_start()
-            .strip_prefix('=')?;
-        Some(value.trim().trim_matches('"').to_string())
-    })?;
-    let gradle_home = std::env::var_os("GRADLE_USER_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".gradle")))?;
-    let artifact = gradle_home
-        .join("caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm")
-        .join(&version);
-    let name = format!("kotlinx-coroutines-core-jvm-{version}.jar");
-    std::fs::read_dir(artifact)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path().join(&name))
-        .find(|jar| jar.is_file())
-}
-
 /// The Kotlin drive.
 const KOTLIN_EQUIVALENCE: &str = r#"import @MACHINE_PACKAGE@.@MACHINE@StateMachine
 import @PACKAGE@.ALL_EVENTS
@@ -2157,8 +2110,9 @@ fun main() {
 }
 "#;
 
-/// The generated Kotlin machine, compiled against the real runtime jar, and
-/// the Kotlin function generated beside it agree on every pair.
+/// The generated Kotlin machine, compiled against the real runtime on the
+/// classpath its build reports, and the Kotlin function generated beside it
+/// agree on every pair.
 #[test]
 fn the_kotlin_machine_and_the_kotlin_function_agree_on_every_pair() {
     let what = "the_kotlin_machine_and_the_kotlin_function_agree_on_every_pair";
@@ -2170,25 +2124,17 @@ fn the_kotlin_machine_and_the_kotlin_function_agree_on_every_pair() {
         toolchain::skipped(&format!("{what}: java not on PATH"));
         return;
     };
-    let Some(runtime_jar) = kotlin_runtime_jar() else {
+    let Some(runtime_classpath) = common::kotlin::runtime_classpath() else {
         toolchain::skipped(&format!(
-            "{what}: runtime jar missing under backends/kotlin/runtime/build/libs \
-             (run `./gradlew :sce-kotlin-runtime:assemble`)"
+            "{what}: the Kotlin runtime's build has not reported its classpath at {} \
+             (run `./gradlew {}`)",
+            common::kotlin::RUNTIME_CLASSPATH_REPORT,
+            common::kotlin::RUNTIME_CLASSPATH_TASK
         ));
         return;
     };
-    let Some(coroutines_jar) = kotlin_coroutines_jar() else {
-        toolchain::skipped(&format!(
-            "{what}: the kotlinx-coroutines jar the runtime is built against is not in the \
-             Gradle cache (run `./gradlew :sce-kotlin-runtime:assemble`)"
-        ));
-        return;
-    };
-    let classpath = format!(
-        "{}:{}",
-        runtime_jar.to_str().unwrap(),
-        coroutines_jar.to_str().unwrap()
-    );
+    let classpath =
+        std::env::join_paths(&runtime_classpath).expect("a classpath entry holds no separator");
     for stem in FIXTURES {
         let work = scratch(&format!("kotlin_engine_{stem}"));
         let out = work.join("out");
@@ -2231,7 +2177,10 @@ fn the_kotlin_machine_and_the_kotlin_function_agree_on_every_pair() {
         );
         let mut run = Command::new(&java);
         run.arg("-cp")
-            .arg(format!("{}:{classpath}", jar.to_str().unwrap()))
+            .arg(
+                std::env::join_paths(std::iter::once(&jar).chain(&runtime_classpath))
+                    .expect("a classpath entry holds no separator"),
+            )
             .arg("CheckKt");
         assert_eq!(
             run_ok(run, &format!("[{stem}] the Kotlin equivalence program")).trim(),
@@ -2239,6 +2188,91 @@ fn the_kotlin_machine_and_the_kotlin_function_agree_on_every_pair() {
             "[{stem}] the Kotlin program did not check every pair"
         );
     }
+}
+
+/// A classpath report is the build's account of a classpath or no classpath:
+/// the entries it names, in its order, when each is an absolute path to a file
+/// that is there, and a refusal that says which entry is not otherwise.
+#[test]
+fn a_classpath_report_names_only_files_that_are_there_by_absolute_paths() {
+    let work = scratch("classpath_report");
+    let first = work.join("first.jar");
+    let second = work.join("second.jar");
+    std::fs::write(&first, b"").expect("write a jar");
+    std::fs::write(&second, b"").expect("write a jar");
+    let report = format!("{}\n{}\n", first.display(), second.display());
+    assert_eq!(
+        common::kotlin::read_classpath_report(&report),
+        Ok(vec![first, second])
+    );
+    for (text, refusal) in [
+        (String::new(), "names no entry"),
+        ("lib/first.jar\n".to_string(), "is not an absolute path"),
+        (
+            format!("{}\n", work.join("absent.jar").display()),
+            "is not a file",
+        ),
+        (format!("{}\n", work.display()), "is not a file"),
+    ] {
+        let Err(why) = common::kotlin::read_classpath_report(&text) else {
+            panic!("{text:?} was taken as a classpath");
+        };
+        assert!(why.contains(refusal), "{text:?} was refused as: {why}");
+    }
+}
+
+/// The directories of the Gradle cache's own layout under its user home
+/// (`caches/<layout>/<files>/<group>/<module>/<version>/`), each spelled in two
+/// halves so that this file does not hold what it looks for.
+const GRADLE_CACHE_LAYOUT: [&str; 2] = [concat!("modules", "-2"), concat!("files", "-2.1")];
+
+/// Every `.rs` file under `dir`, into `found`.
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// No suite finds a jar where Gradle happens to keep it. The classpath a suite
+/// runs a machine on is the one the runtime's build reports
+/// (`common::kotlin::runtime_classpath`); a path into the Gradle cache's layout
+/// guesses the Gradle user home and a version, and that guess found nothing in
+/// the container a gate runs in.
+#[test]
+fn no_suite_finds_a_jar_by_the_layout_of_the_gradle_cache() {
+    let crate_dir = repo_root().join("sce-build");
+    let mut files = Vec::new();
+    for dir in ["src", "tests"] {
+        rust_files(&crate_dir.join(dir), &mut files);
+    }
+    assert!(
+        files
+            .iter()
+            .any(|path| path.ends_with("tests/common/kotlin.rs")),
+        "the walk did not reach the helpers the suites share"
+    );
+    let mut found = Vec::new();
+    for path in &files {
+        for (index, line) in read(path).lines().enumerate() {
+            if GRADLE_CACHE_LAYOUT
+                .iter()
+                .any(|directory| line.contains(directory))
+            {
+                found.push(format!("{}:{}: {}", path.display(), index + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a suite reads the Gradle cache by its layout; take the classpath from \
+         common::kotlin::runtime_classpath, which the build reports:\n{}",
+        found.join("\n")
+    );
 }
 
 /// The Python drive: the machine's module and the function's, imported from

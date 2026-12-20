@@ -37,7 +37,9 @@
 # lane built these in steps of its own and the gate did not, so a machine that
 # had never built them skipped their cases with a warning and passed: the
 # Kotlin runtime jars (`forge_conformance` puts the forge one on `kotlinc -cp`,
-# the Kotlin smoke tests the other), the step server the world simulation
+# the Kotlin smoke tests the other), the runtime's classpath as its build
+# resolved it (`writeJvmRuntimeClasspath`, what a suite that runs a machine on
+# the runtime starts the JVM with), the step server the world simulation
 # starts per Kotlin actor, and the two JVM programs that replay the group key
 # agreement and the peer core over their C ABIs. And the Python the suites
 # start is the repository's environment where there is one, as the lane's is
@@ -62,7 +64,7 @@ export SCE_QUERY_VERIFY=1
 sce_gate_require_jdk "$SCE_REPO_ROOT/backends/kotlin/runtime/build.gradle.kts"
 sce_gate_step "building the Kotlin runtime jars and the JVM programs the suites run"
 # One task list per line, so `hook_ci_parity` reads each task as the gate's.
-sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-forge-runtime-kotlin:jvmJar :sce-kotlin-runtime:jvmJar \
+sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-forge-runtime-kotlin:jvmJar :sce-kotlin-runtime:jvmJar :sce-kotlin-runtime:writeJvmRuntimeClasspath \
     || sce_gate_fail "the Kotlin runtime jars did not build"
 sce_gate_tested -- ./gradlew "${SCE_GATE_GRADLE_ONE_RUN[@]}" --console=plain :sce-kotlin-world:installDist \
     || sce_gate_fail "the Kotlin step server did not build"
