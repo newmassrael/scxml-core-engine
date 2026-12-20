@@ -1450,9 +1450,10 @@ session or of a peer; a host-run `<invoke>` of a feature no standard seam states
 or writes `src`, `namelist`, `<content>` or `idlocation` (ADR 0170, the amendment of 2026-12-09, item 7), or that reads
 a payload as a record the exploration names none of (item 9); an `<sce:action>` of a statechart that imports a seam,
 whose breach ends its block; a seam whose state or world state holds a fixed array or a seam below; a parameter, a
-result or a record field that is a list, a map or a set; a precondition or an init's contract that applies a function of
-the world; and a statechart a properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no
-model yet.
+result or a record field that is a list of a count, a fixed array, a map or a set, or a value that may be absent
+(ADR 0170, "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7; ADR 0212, order
+step 6); a precondition or an init's contract that applies a function of the world; and a statechart a properties
+document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
 
 ## 8. Testing under the simulation host
 
@@ -1519,8 +1520,8 @@ lists the premises it can see (section 6.4), and the records name the rest.
 - **A shared seam.** A seam whose type is `Sync` through interior mutability, or a C11 seam called from more than one
   context (an interrupt among them), is refused by D5 clause 5 (Rust) or listed as admitted for one context at a time
   (C11). Its contract module is its sequential specification, and judging a shared seam by linearizability against it
-  is a record of its own that does not exist yet (D5 clause 5; D7). A lending driver whose completion comes from an
-  interrupt is such a seam.
+  is ADR 0197, whose order steps 2 to 6 are not in the tree yet (D5 clause 5; D7). A lending driver whose completion
+  comes from an interrupt is such a seam.
 - **The flow store of a sign-in.** `sce:std/auth/identity.scxml` states its promises over the history of the world,
   and a deployment's flow store serves several sessions: that the world call `claim` checks a flow and spends it in one
   step is a premise of the world's adapter, judged as a shared seam once the monitor of ADR 0197 is in the tree (ADR
@@ -1537,10 +1538,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
   body holds one, and a statechart's call carries one of fixed-width integers or of texts as a parameter: a list an
   operation answers, a list of any other element and a fixed array are not carried; of the values that may be
   absent it carries a `bool` and an integer, and a text where an operation answers one, and no other (section 3.2).
-  The document model of a call refuses a list by name (section 7), so a statechart whose call takes one has no
-  model yet. No body's rule admits building a list (a constructor of the bounded list, `push`), only reading,
-  copying and passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count",
-  items 6 and 7).
+  The document model of a call refuses by name a list and a value that may be absent (section 7), so a statechart whose
+  call takes or answers one has no model yet. No body's rule admits building a list (a constructor of the bounded list,
+  `push`), only reading, copying and passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a
+  list of a count", items 6 and 7).
 - **A C11 seam above another.** A C11 machine calls a seam through the checked caller of the seam's header, and a
   C++ machine through the entries the header declares over it (section 3.5). A seam above another is generated for
   Rust alone: the world of a C11 seam does not answer the checked caller of a seam below, and the CBMC harness does
@@ -1548,10 +1549,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
 - **A C++ machine that calls a seam, where the C compiler has no 128-bit integer.** The entries stand over the
   checked caller, which is compiled where the compiler has one; MSVC has none, and the source that defines the
   entries is refused there by name ("Amended for a C++ machine that calls a seam", item 9).
-- **What the model refuses.** The cases of section 7's last paragraph, an `<sce:action>` of a statechart that imports a
-  seam among them, have no model yet; so does a call of an operation that answers a record, a byte string or a text,
-  which the standard seams of the host features all are, and a function of the world (ADR 0170, "Amended 2026-12-07:
-  the host features are standard seams", item 8).
+- **What the model refuses.** The cases of section 7's last paragraph have no model yet, among them an `<sce:action>` of
+  a statechart that imports a seam, and a call that takes or answers a list or a value that may be absent (ADR 0212,
+  order step 6). A call that answers a record, a byte string or a text, and a function of the world, are modelled
+  (ADR 0170, "Amended 2026-12-08: the model of a call holds what a call carries").
 - **A function of the world in C11 and Verus.** The C11 harness and Verus apply no function of the world, and refuse a
   contract that applies one by name; the Kani harness proves such a body.
 - **The C11 simulated world, and a simulated world for a consumer.** Section 8's last paragraph.
