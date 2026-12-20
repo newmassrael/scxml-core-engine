@@ -13,7 +13,8 @@
   The compound state arms each again, behind a cancel of its id, and each of its
   children ends the lease with the opposite guard, which is asked first. Neither
   timer is ever armed while it waits, and the two wait together, so the machine
-  keeps two slots and no queue.
+  keeps two slots and no queue. `steady` declares `settled` unhandled: a peer
+  already settled has nothing to settle, and `fresh` alone leaves on it.
 
   Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
   which drives the printed body and Engine<P> side by side on one manual clock
@@ -59,7 +60,7 @@
       </transition>
       <transition event="settled" target="steady"/>
     </state>
-    <state id="steady">
+    <state id="steady" sce:unhandled="settled">
       <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &gt; lease_ms" target="lost">
         <sce:action name="expire" effect="notice"/>
       </transition>
