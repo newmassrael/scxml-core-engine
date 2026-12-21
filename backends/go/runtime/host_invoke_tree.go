@@ -75,6 +75,15 @@ func (e *Engine[S, E]) sessionID() string {
 	return ""
 }
 
+// incarnation is the incarnation of this session's root (docs/adr/0150, D6),
+// nil for a policy that holds none.
+func (e *Engine[S, E]) incarnation() *Incarnation {
+	if holder, ok := any(e.policy).(interface{ OwnIncarnation() *Incarnation }); ok {
+		return holder.OwnIncarnation()
+	}
+	return nil
+}
+
 // SessionIDSetter is a policy whose session id a host gives it: the generated
 // policy's SetSessionID.
 type SessionIDSetter interface {

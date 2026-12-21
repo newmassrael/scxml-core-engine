@@ -35,6 +35,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 )
 
 const (
@@ -103,7 +104,7 @@ func drive(engine *Engine, event string) {
 func waiting(t *testing.T) *Engine {
 	t.Helper()
 	policy := NewStatechartStaticDelayedHostSendPolicy()
-	if err := policy.SetSessionID(root); err != nil {
+	if err := policy.SetSessionIdentity(root, scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[StatechartStaticDelayedHostSendState, StatechartStaticDelayedHostSendEvent](&policy)

@@ -464,6 +464,7 @@ const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
         &[
             "SessionID: sce.DrawSessionID(),",
             "Policy) SetSessionID(id string) error {",
+            "Policy) SetSessionIdentity(id string, incarnation sce.Incarnation) error {",
         ],
     ),
     (

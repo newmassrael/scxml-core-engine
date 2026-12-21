@@ -480,8 +480,11 @@ func TestARestoredPutIfIsAnsweredWithTheFirstResultOfItsInvocation(t *testing.T)
 					params[name] = values[0]
 				}
 			}
+			// docs/adr/0150, D6: under the identity Serve names it by, its root's
+			// incarnation among it, which the restore keeps.
 			host.Start("sce-host-kv-put-if", hf.Invocation{
-				SessionID: event.Start.SessionID, ID: event.Start.InvokeID, Start: event.Start.Start,
+				SessionID: event.Start.SessionID, Incarnation: event.Start.Incarnation,
+				ID: event.Start.InvokeID, Start: event.Start.Start,
 			}, params)
 		}
 		return nil

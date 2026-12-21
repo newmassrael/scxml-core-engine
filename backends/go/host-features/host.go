@@ -68,17 +68,42 @@ type Outcome struct {
 const invalidArgument = `{"reason":"invalid_argument"}`
 
 // Invocation is the identity of a host-run invocation (docs/SCE_HOST_FEATURES.md,
-// section 1, "Identity"): the session that started it, the `<invoke>`'s id, and
-// which start of that `<invoke>` in that session it is. A restore starts a
-// running invocation again under the identity it had, so two starts with one
-// identity are one operation asked twice.
+// section 1, "Identity"): the session that started it, the incarnation of that
+// session's root, the `<invoke>`'s id, and which start of that `<invoke>` in
+// that session it is. A restore starts a running invocation again under the
+// identity it had, so two starts with one identity are one operation asked
+// twice.
 type Invocation struct {
 	// SessionID is the id of the session that started it (`_sessionid`).
 	SessionID string
+	// Incarnation is the incarnation of the root of SessionID's tree
+	// (docs/adr/0150, D6), so a session made again under an id an earlier one
+	// had starts invocations of another identity. Nil for a session restored
+	// from a state saved before format 5, whose identity held none.
+	Incarnation *sce.Incarnation
 	// ID is the `<invoke>`'s id, which its completion names.
 	ID string
 	// Start is which start of the `<invoke>` in the session it is, counted from 1.
 	Start uint64
+}
+
+// invocationKey is an Invocation as a key: its incarnation held by value, so
+// two starts of one identity find one entry.
+type invocationKey struct {
+	sessionID   string
+	incarnation sce.Incarnation
+	incarnate   bool
+	id          string
+	start       uint64
+}
+
+// key is the invocation's identity as a key.
+func (i Invocation) key() invocationKey {
+	key := invocationKey{sessionID: i.SessionID, id: i.ID, start: i.Start}
+	if i.Incarnation != nil {
+		key.incarnation, key.incarnate = *i.Incarnation, true
+	}
+	return key
 }
 
 // Start is a start the host was given: the operation, the invocation's identity
@@ -120,7 +145,7 @@ type ReferenceHost struct {
 	// firstResults is the first result of each put-if, by the identity of its
 	// invocation: what a repeat of that identity is answered with
 	// (docs/adr/0107, D4).
-	firstResults map[Invocation]Outcome
+	firstResults map[invocationKey]Outcome
 }
 
 // NewReferenceHost is a host reading clock and carrying HTTP over transport, with
@@ -132,7 +157,7 @@ func NewReferenceHost(clock ClockSource, transport Transport) *ReferenceHost {
 		notify:       notifications{permission: "undetermined", userDecision: "none"},
 		faults:       map[string]string{},
 		provider:     NewScriptedProvider(),
-		firstResults: map[Invocation]Outcome{},
+		firstResults: map[invocationKey]Outcome{},
 	}
 }
 
@@ -216,14 +241,14 @@ func (h *ReferenceHost) begin(operation string, invocation Invocation, params Pa
 		Number: invocation.Start, Params: copied,
 	})
 	keepsFirst := operation == "sce-host-kv-put-if"
-	if first, repeated := h.firstResults[invocation]; keepsFirst && repeated {
+	if first, repeated := h.firstResults[invocation.key()]; keepsFirst && repeated {
 		log.Printf("[sce] %s %s: start %d of session %s repeated, answered as first",
 			operation, invocation.ID, invocation.Start, invocation.SessionID)
 		return first, true
 	}
 	outcome := h.perform(operation, invocation.ID, params, restarted)
 	if keepsFirst && outcome.Kind == Done {
-		h.firstResults[invocation] = outcome
+		h.firstResults[invocation.key()] = outcome
 	}
 	return outcome, true
 }

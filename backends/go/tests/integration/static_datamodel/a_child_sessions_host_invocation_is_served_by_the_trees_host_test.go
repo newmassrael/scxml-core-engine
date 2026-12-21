@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_tree"
 )
@@ -59,7 +60,7 @@ func serveTreeClock(engine *treeEngine) *treeStarts {
 func treeStarted(t *testing.T) (*treeEngine, *static_invoke_tree.StaticInvokeTreePolicy, *treeStarts) {
 	t.Helper()
 	policy := static_invoke_tree.NewStaticInvokeTreePolicy()
-	if err := policy.SetSessionID(treeRoot); err != nil {
+	if err := policy.SetSessionIdentity(treeRoot, scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[static_invoke_tree.StaticInvokeTreeState, static_invoke_tree.StaticInvokeTreeEvent](&policy)
@@ -96,6 +97,10 @@ func TestAChildsInvocationReachesTheRootsInvokerAndIsEndedThroughTheRoot(t *test
 	}
 	if request.SessionID != treeWorker {
 		t.Errorf("the request names the session %q, not the child session that made it", request.SessionID)
+	}
+	// docs/adr/0150, D6: and its root's incarnation, which every session of a tree holds.
+	if request.Incarnation == nil || *request.Incarnation != scegotest.FixtureIncarnation {
+		t.Errorf("the child's request holds the incarnation %v, not its root's", request.Incarnation)
 	}
 	if request.Restarted {
 		t.Error("a start the document makes is never a restart")
@@ -172,6 +177,9 @@ func TestAResumedChildsInvocationStartsAgainAtItsFirstDrive(t *testing.T) {
 	}
 	if request.SessionID != treeWorker || request.InvokeID != "clock" {
 		t.Errorf("the restarted start names %q %q", request.SessionID, request.InvokeID)
+	}
+	if request.Incarnation == nil || *request.Incarnation != scegotest.FixtureIncarnation {
+		t.Errorf("the resumed child's restart holds the incarnation %v, not its root's", request.Incarnation)
 	}
 	if request.Token == first.Token {
 		t.Error("a new token")

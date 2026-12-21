@@ -235,6 +235,9 @@
 			// session that can never be compared — which is exactly what C.1
 			// requires of them.
 			childPolicy.SessionID = childSessionID
+			// docs/adr/0150, D6: every session of a tree holds its root's
+			// incarnation.
+			childPolicy.Incarnation = p.Incarnation
 			// W3C SCXML C.1: the id whose published location reaches this
 			// session from the child, as `#_parent` does (docs/adr/0090).
 			childPolicy.ParentSessionID = p.SessionID
@@ -340,6 +343,9 @@ func (p *{{ machine_name }}Policy) ExecutePendingInvokes(engine *sce.Engine[{{ m
 			// session that can never be compared — which is exactly what C.1
 			// requires of them.
 			childPolicy.SessionID = childSessionID
+			// docs/adr/0150, D6: every session of a tree holds its root's
+			// incarnation.
+			childPolicy.Incarnation = p.Incarnation
 			// W3C SCXML C.1: the id whose published location reaches this
 			// session from the child, as `#_parent` does (docs/adr/0090).
 			childPolicy.ParentSessionID = p.SessionID

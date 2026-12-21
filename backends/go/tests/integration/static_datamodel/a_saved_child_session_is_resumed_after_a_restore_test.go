@@ -33,6 +33,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke"
 )
@@ -57,7 +58,7 @@ func sharedInvokeText(t *testing.T, format1 bool) string {
 func invokeStarted(t *testing.T) (*invokeEngine, *static_invoke.StaticInvokePolicy) {
 	t.Helper()
 	policy := static_invoke.NewStaticInvokePolicy()
-	if err := policy.SetSessionID("fixture-root"); err != nil {
+	if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[static_invoke.StaticInvokeState, static_invoke.StaticInvokeEvent](&policy)
@@ -285,6 +286,31 @@ func TestATreeWhoseChildIsNotOneTheDocumentCouldRunIsRefusedWhole(t *testing.T) 
 		if !strings.Contains(err.Error(), c.expected) {
 			t.Errorf("%s: refused as %q, want it to contain %q", c.what, err.Error(), c.expected)
 		}
+	}
+}
+
+// docs/adr/0150, D6: every session of a tree is of its root's incarnation, which
+// the text holds once and each child is read with, so a tree whose child holds
+// another is refused whole.
+func TestATreeWhoseChildIsOfAnotherIncarnationIsRefusedWhole(t *testing.T) {
+	saved, err := sce.SavedStateFromJSON(sharedInvokeText(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Incarnation == nil || *saved.Incarnation != scegotest.FixtureIncarnation {
+		t.Fatalf("the root is read with the incarnation %v", saved.Incarnation)
+	}
+	child := saved.Invokes.Children[0].Session
+	if !sce.SameIncarnation(child.Incarnation, saved.Incarnation) {
+		t.Fatalf("the child is read with the incarnation %v", child.Incarnation)
+	}
+	other := sce.Incarnation{0xee}
+	child.Incarnation = &other
+	policy := static_invoke.NewStaticInvokePolicy()
+	_, err = static_invoke.StaticInvokeRestoreAt(&policy, saved, sce.NewManualClock(0), savedAtMs)
+	want := "holds another incarnation than the session that started it"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refused as %v, want it to contain %q", err, want)
 	}
 }
 

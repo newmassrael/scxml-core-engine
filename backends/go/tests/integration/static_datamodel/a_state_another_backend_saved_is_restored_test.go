@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_enum"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_history"
@@ -209,7 +210,7 @@ func TestAFormatOneStateIsRestoredAndTakesTheMachinesOwnSession(t *testing.T) {
 			continue
 		}
 		// What a format-1 text holds is what a restore reads; saving it again writes
-		// format 4, with the machine's own session id, and a text this runtime
+		// format 5, with the machine's own session id and incarnation, and a text this runtime
 		// reads: a waiting send the format-1 text stored with no sender is the
 		// send of the session that resumed it (docs/adr/0090, section 7).
 		again, err := machinesBySavedStem[stem](saved, savedAtMs)
@@ -217,8 +218,8 @@ func TestAFormatOneStateIsRestoredAndTakesTheMachinesOwnSession(t *testing.T) {
 			t.Errorf("%s: restoring was refused: %v", name, err)
 			continue
 		}
-		if !strings.HasPrefix(again, `{"format":4,`) {
-			t.Errorf("%s: saved again as %s, which is not format 4", name, again)
+		if !strings.HasPrefix(again, `{"format":5,`) {
+			t.Errorf("%s: saved again as %s, which is not format 5", name, again)
 		}
 		if _, err := sce.SavedStateFromJSON(again); err != nil {
 			t.Errorf("%s: saved again as a text that is refused: %v\n%s", name, err, again)
@@ -239,7 +240,7 @@ func TestAFormatOneStateIsRestoredAndTakesTheMachinesOwnSession(t *testing.T) {
 // Kotlin suites save it.
 func TestAWaitingSendIsSavedWithTheOriginItsEventWillCarry(t *testing.T) {
 	policy := static_timers.NewStaticTimersPolicy()
-	if err := policy.SetSessionID("fixture-root"); err != nil {
+	if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[static_timers.StaticTimersState, static_timers.StaticTimersEvent](&policy)

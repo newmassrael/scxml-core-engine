@@ -30,6 +30,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 )
 
 // savedAtMs is the wall-clock moment the shared instance was saved at.
@@ -60,7 +61,7 @@ func (r *router) register(engine *Engine) {
 func asking(t *testing.T) (*Engine, *router) {
 	t.Helper()
 	policy := NewStatechartStaticMeshRequestPolicy()
-	if err := policy.SetSessionID("fixture-root"); err != nil {
+	if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[StatechartStaticMeshRequestState, StatechartStaticMeshRequestEvent](&policy)

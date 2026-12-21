@@ -78,12 +78,22 @@ func TestATreeTextHoldsEveryChildWithItsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Format() != SavedFormat4 || len(saved.Invokes.Children) == 0 {
+	if saved.Format() != SavedFormat5 || len(saved.Invokes.Children) == 0 {
 		t.Fatalf("format %d with %d children", saved.Format(), len(saved.Invokes.Children))
 	}
 	child := saved.Invokes.Children[0]
 	if child.Session == nil || child.Session.SessionID != saved.SessionID+"."+child.InvokeID {
 		t.Fatalf("the child's session is %+v under %q", child.Session, saved.SessionID)
+	}
+	// docs/adr/0150, D6: the root's incarnation, written once, is every session's.
+	if saved.Incarnation == nil || saved.Incarnation.Text() != fixtureIncarnationText {
+		t.Fatalf("the root is read with the incarnation %v", saved.Incarnation)
+	}
+	if !SameIncarnation(child.Session.Incarnation, saved.Incarnation) {
+		t.Fatalf("the child is read with the incarnation %v", child.Session.Incarnation)
+	}
+	if count := strings.Count(saved.ToJSON(), `"incarnation"`); count != 1 {
+		t.Fatalf("the text written back holds %d incarnations", count)
 	}
 	if saved.InvokeStart(child.ID) != child.Start {
 		t.Fatalf("the parent counts %d starts of '%s', and the child is start %d",
@@ -101,10 +111,26 @@ func TestATextTheFormatsDoNotCarryIsRefusedForTheMemberThatBreaksIt(t *testing.T
 		{"not JSON", `{"format":`, "the saved state is not JSON (it ends where a value was expected)"},
 		{"not an object", `[]`, "the saved state is not an object"},
 		{"no format", `{}`, "the saved state has no 'format'"},
-		{"a format of the future", `{"format":5}`,
-			"the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4"},
+		{"a format of the future", `{"format":6}`,
+			"the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5"},
 		{"format as a text", `{"format":"4"}`,
-			`the saved state is format "4", and this runtime reads formats 1, 2, 3 and 4`},
+			`the saved state is format "4", and this runtime reads formats 1, 2, 3, 4 and 5`},
+		{"an incarnation in a text before format 5",
+			`{"format":4,` + strings.Replace(minimalSession, `"sessionid":"root",`,
+				`"sessionid":"root","incarnation":"`+fixtureIncarnationText+`",`, 1) + `}`,
+			"the saved state is format 4 and holds an 'incarnation', which a text of format 5 or later holds"},
+		{"an incarnation of 15 bytes",
+			`{"format":5,` + strings.Replace(minimalSession, `"sessionid":"root",`,
+				`"sessionid":"root","incarnation":"000102030405060708090a0b0c0d0e",`, 1) + `}`,
+			"'incarnation' (000102030405060708090a0b0c0d0e) is not 16 bytes written as 32 lowercase hexadecimal digits"},
+		{"an incarnation in uppercase digits",
+			`{"format":5,` + strings.Replace(minimalSession, `"sessionid":"root",`,
+				`"sessionid":"root","incarnation":"000102030405060708090A0B0C0D0E0F",`, 1) + `}`,
+			"'incarnation' (000102030405060708090A0B0C0D0E0F) is not 16 bytes written as 32 lowercase hexadecimal digits"},
+		{"an incarnation that is no text",
+			`{"format":5,` + strings.Replace(minimalSession, `"sessionid":"root",`,
+				`"sessionid":"root","incarnation":7,`, 1) + `}`,
+			"'incarnation' is not a text"},
 		{"a host-run invocation with no start number",
 			`{"format":4,` + strings.Replace(minimalSession, `"hostinvokes":[]`,
 				`"hostinvokes":[{"type":"x","id":"h","src":"","params":{},"data":"","content":"","due":null}]`, 1) + `}`,
@@ -177,6 +203,20 @@ func TestAChildThatStatesAFormatIsRefused(t *testing.T) {
 	text := `{"format":4,` + strings.Replace(minimalSession, `"invokes":[]`, `"invokes":[`+child+`]`, 1) + `}`
 	_, err := SavedStateFromJSON(text)
 	want := "'invokes[0].session' states a format, which only the root of a tree does"
+	if err == nil || err.Error() != want {
+		t.Fatalf("refused as %v, want %q", err, want)
+	}
+}
+
+// docs/adr/0150, D6: a child holds its root's incarnation, which the text holds
+// once, at the root, so a child that writes one of its own is refused.
+func TestAChildThatHoldsAnIncarnationIsRefused(t *testing.T) {
+	session := strings.Replace(minimalSession, `"sessionid":"root",`,
+		`"sessionid":"root.w","incarnation":"`+fixtureIncarnationText+`",`, 1)
+	child := `{"id":"w","start":"1","invokeid":"w","document":"w","session":{` + session + `}}`
+	text := `{"format":5,` + strings.Replace(minimalSession, `"invokes":[]`, `"invokes":[`+child+`]`, 1) + `}`
+	_, err := SavedStateFromJSON(text)
+	want := "'invokes[0].session' holds an incarnation, which only the root of a tree does"
 	if err == nil || err.Error() != want {
 		t.Fatalf("refused as %v, want %q", err, want)
 	}
@@ -533,12 +573,19 @@ var sharedFormat2Root = filepath.Join("..", "..", "..", "sce-build", "tests", "f
 	"format2")
 
 // sharedFormat2Texts is each format-2 reading fixture by its name, with the
-// format-4 text `read_as/` holds for it under the same name.
+// format-5 text `read_as/` holds for it under the same name.
 func sharedFormat2Texts(t *testing.T) map[string][2]string {
 	t.Helper()
-	entries, err := os.ReadDir(sharedFormat2Root)
+	return sharedReadingTexts(t, sharedFormat2Root, 4)
+}
+
+// sharedReadingTexts is each reading fixture in root by its name, with the text
+// `read_as/` holds for it under the same name, at least least of them.
+func sharedReadingTexts(t *testing.T, root string, least int) map[string][2]string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		t.Fatalf("the format-2 reading fixtures: %v", err)
+		t.Fatalf("the reading fixtures of %s: %v", root, err)
 	}
 	texts := map[string][2]string{}
 	for _, entry := range entries {
@@ -547,8 +594,8 @@ func sharedFormat2Texts(t *testing.T) map[string][2]string {
 		}
 		var pair [2]string
 		for at, path := range []string{
-			filepath.Join(sharedFormat2Root, entry.Name()),
-			filepath.Join(sharedFormat2Root, "read_as", entry.Name()),
+			filepath.Join(root, entry.Name()),
+			filepath.Join(root, "read_as", entry.Name()),
 		} {
 			raw, err := os.ReadFile(path)
 			if err != nil {
@@ -558,10 +605,56 @@ func sharedFormat2Texts(t *testing.T) map[string][2]string {
 		}
 		texts[entry.Name()] = pair
 	}
-	if len(texts) < 4 {
-		t.Fatalf("the format-2 reading fixtures lost instances: %d read", len(texts))
+	if len(texts) < least {
+		t.Fatalf("the reading fixtures of %s lost instances: %d read", root, len(texts))
 	}
 	return texts
+}
+
+// fixtureIncarnationText is the incarnation every shared fixture gives its root
+// (docs/adr/0150, D6), as the text writes it: the bytes 0 to 15.
+const fixtureIncarnationText = "000102030405060708090a0b0c0d0e0f"
+
+// docs/adr/0150, D6: a tree of format 4 held no incarnation, and is read with
+// none and written as format 5 without one, the text `format4/read_as/` holds,
+// which reads and writes back as itself. Its children hold none either.
+func TestAFormat4TreeIsReadWithNoIncarnationAndWrittenWithoutOne(t *testing.T) {
+	roots := []string{
+		filepath.Join("..", "..", "..", "sce-build", "tests", "fixtures", "static_datamodel", "saved", "format4"),
+		filepath.Join("..", "..", "..", "sce-build", "tests", "fixtures", "host_processor", "saved", "format4"),
+	}
+	for _, root := range roots {
+		for name, texts := range sharedReadingTexts(t, root, 1) {
+			format4, readAs := texts[0], texts[1]
+			saved, err := SavedStateFromJSON(format4)
+			if err != nil {
+				t.Errorf("%s: refused: %v", name, err)
+				continue
+			}
+			if saved.Incarnation != nil {
+				t.Errorf("%s: read with the incarnation %s", name, saved.Incarnation.Text())
+			}
+			for _, child := range saved.Invokes.Children {
+				if child.Session.Incarnation != nil {
+					t.Errorf("%s: the child %s is read with an incarnation", name, child.ID)
+				}
+			}
+			if written := saved.ToJSON(); written != readAs {
+				t.Errorf("%s: written back as\n%s\nread_as/ holds\n%s", name, written, readAs)
+			}
+			if strings.Contains(readAs, "incarnation") || !strings.HasPrefix(readAs, `{"format":5,`) {
+				t.Errorf("read_as/%s is not format 5 without an incarnation: %s", name, readAs)
+			}
+			again, err := SavedStateFromJSON(readAs)
+			if err != nil {
+				t.Errorf("read_as/%s: refused: %v", name, err)
+				continue
+			}
+			if written := again.ToJSON(); written != readAs {
+				t.Errorf("read_as/%s: written back as\n%s\nthe text is\n%s", name, written, readAs)
+			}
+		}
+	}
 }
 
 // docs/adr/0107, D4: a format-3 host-run invocation is read as the first start
@@ -580,32 +673,32 @@ func TestAHostInvocationsStartNumberIsReadAndWrittenBack(t *testing.T) {
 	if saved.HostInvokes[0].Start != 1 || saved.HostInvokeStart("h") != 1 {
 		t.Errorf("read as start %d of a count of %d", saved.HostInvokes[0].Start, saved.HostInvokeStart("h"))
 	}
-	want := `{"format":4,` + strings.Replace(strings.Replace(minimalSession, `"hostinvokes":[]`,
+	want := `{"format":5,` + strings.Replace(strings.Replace(minimalSession, `"hostinvokes":[]`,
 		`"hostinvokes":[{"type":"x-host","id":"h","start":"1","src":"","params":{},"data":"","content":"","due":null}]`, 1),
 		`"hostinvokestarts":{}`, `"hostinvokestarts":{"h":"1"}`, 1) + `}`
 	if written := saved.ToJSON(); written != want {
 		t.Errorf("written back as\n%s\nwant\n%s", written, want)
 	}
 
-	format4 := strings.Replace(strings.Replace(want, `"start":"1"`, `"start":"3"`, 1),
+	counted := strings.Replace(strings.Replace(want, `"start":"1"`, `"start":"3"`, 1),
 		`"hostinvokestarts":{"h":"1"}`, `"hostinvokestarts":{"done":"2","h":"3"}`, 1)
-	again, err := SavedStateFromJSON(format4)
+	again, err := SavedStateFromJSON(counted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.HostInvokes[0].Start != 3 || again.HostInvokeStart("h") != 3 || again.HostInvokeStart("done") != 2 {
 		t.Errorf("read as start %d, counts %+v", again.HostInvokes[0].Start, again.HostInvokeStarts)
 	}
-	if written := again.ToJSON(); written != format4 {
-		t.Errorf("written back as\n%s\nthe text is\n%s", written, format4)
+	if written := again.ToJSON(); written != counted {
+		t.Errorf("written back as\n%s\nthe text is\n%s", written, counted)
 	}
 }
 
 // docs/adr/0090, section 7: a format-2 text is read by the table of section 7,
 // each queued event's origin and each waiting send's as the pair and the sender
-// the table gives, and is written back as format 4: the text `read_as/` holds.
-// That text is format 4, and reads and writes back as itself.
-func TestAFormatTwoTextIsReadByTheTableAndWrittenBackAsFormatFour(t *testing.T) {
+// the table gives, and is written back as format 5: the text `read_as/` holds.
+// That text is format 5, and reads and writes back as itself.
+func TestAFormatTwoTextIsReadByTheTableAndWrittenBackAsFormatFive(t *testing.T) {
 	for name, texts := range sharedFormat2Texts(t) {
 		format2, readAs := texts[0], texts[1]
 		saved, err := SavedStateFromJSON(format2)
@@ -613,7 +706,7 @@ func TestAFormatTwoTextIsReadByTheTableAndWrittenBackAsFormatFour(t *testing.T) 
 			t.Errorf("%s: refused: %v", name, err)
 			continue
 		}
-		if saved.Format() != SavedFormat4 {
+		if saved.Format() != SavedFormat5 {
 			t.Errorf("%s: a tree read from format 2 is written as format %d", name, saved.Format())
 		}
 		if written := saved.ToJSON(); written != readAs {
