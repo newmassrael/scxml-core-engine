@@ -197,6 +197,7 @@ fn an_append_repeated_under_its_identity_appends_nothing() {
     let (keyring, mut random) = keyring_and_random();
     let start = Identity {
         session: "session",
+        incarnation: None,
         invoke: "audit",
         start: 1,
     };

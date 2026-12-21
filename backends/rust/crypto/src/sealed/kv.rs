@@ -50,10 +50,12 @@ fn value_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
     })
 }
 
-/// An identity as the wrapped store keeps it: its session and its invoke each as its entry. The
-/// audit log keeps the identities of its appends the same way (module `audit`).
+/// An identity as the wrapped store keeps it: its session and its invoke each as its entry, its
+/// incarnation as it is, random bytes that name no one. The audit log keeps the identities of its
+/// appends the same way (module `audit`).
 pub(super) struct Indexed {
     session: String,
+    incarnation: Option<[u8; 16]>,
     invoke: String,
     start: u64,
 }
@@ -62,6 +64,7 @@ impl Indexed {
     pub(super) fn identity(&self) -> Identity<'_> {
         Identity {
             session: &self.session,
+            incarnation: self.incarnation.as_ref(),
             invoke: &self.invoke,
             start: self.start,
         }
@@ -73,6 +76,7 @@ impl<S> Sealed<S> {
     pub(super) fn indexed_identity(&self, identity: &Identity<'_>) -> Indexed {
         Indexed {
             session: self.digest_of(identity.session),
+            incarnation: identity.incarnation.copied(),
             invoke: self.digest_of(identity.invoke),
             start: identity.start,
         }
