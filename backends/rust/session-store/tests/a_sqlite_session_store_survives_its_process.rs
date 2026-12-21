@@ -44,17 +44,24 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 20;
+const LAYOUT: i64 = 21;
 
-/// What layout 20 added (ADR 0150, D6), dropped from a file this build made so that it is left as a
+/// What layout 21 added (ADR 0150, D5), dropped from a file this build made so that it is left as a
+/// build of layout 20 left it: no credential of an outbound exchange. Every `WITHOUT_LAYOUT_` below
+/// begins with it, the later layout's first.
+const WITHOUT_LAYOUT_21: &str = "DROP TABLE outbound_credentials;";
+
+/// What layouts 21 and 20 added (ADR 0150, D5 and D6), dropped from a file this build made so that it is left as a
 /// build of layout 19 left it: no request of an outbound exchange. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_20: &str = "DROP TABLE exchange_requests;";
+const WITHOUT_LAYOUT_20: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests;";
 
-/// What layouts 20 and 19 changed (ADR 0150, D6), undone in a file this build made so that it is left as a
+/// What layouts 21 to 19 changed (ADR 0150, D5 and D6), undone in a file this build made so that it is left as a
 /// build of layout 18 left it: a put-if's first result and an append's sequence kept by an identity
 /// with no incarnation. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_19: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_19: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -67,12 +74,13 @@ const WITHOUT_LAYOUT_19: &str = "DROP TABLE exchange_requests; \
      FROM audit_identities; \
      DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities;";
 
-/// What layouts 20 to 18 changed (ADR 0150, D6; ADR 0243, D3), undone in a file this build made so
+/// What layouts 21 to 18 changed (ADR 0150, D5 and D6; ADR 0243, D3), undone in a file this build made so
 /// that it is left as a build of layout 17 left it: a put-if's first result and an append's sequence
 /// kept by an identity with no incarnation, an entry of the journal with no version, and an observed
 /// entry one per stream and origin id. Every `WITHOUT_LAYOUT_` below begins with it, the later
 /// layout's first.
-const WITHOUT_LAYOUT_18: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_18: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -89,11 +97,12 @@ const WITHOUT_LAYOUT_18: &str = "DROP TABLE exchange_requests; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL;";
 
-/// What layouts 20 to 17 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
+/// What layouts 21 to 17 changed (ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
 /// that it is left as a build of layout 16 left it: no version of an observed change and no
 /// subscription of a member. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's
 /// first.
-const WITHOUT_LAYOUT_17: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_17: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -110,11 +119,12 @@ const WITHOUT_LAYOUT_17: &str = "DROP TABLE exchange_requests; \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions;";
 
-/// What layouts 20 to 16 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
+/// What layouts 21 to 16 changed (ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
 /// this build made so that it is left as a build of layout 15 left it: no version of an observed
 /// change, no subscription of a member, no queue of a store binding and no identity. Every `WITHOUT_LAYOUT_` below begins with it, the later
 /// layout's first.
-const WITHOUT_LAYOUT_16: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_16: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -132,11 +142,12 @@ const WITHOUT_LAYOUT_16: &str = "DROP TABLE exchange_requests; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;";
 
-/// What layouts 20 to 15 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
+/// What layouts 21 to 15 changed (ADR 0150, D5 and D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
 /// undone in a file this build made so that it is left as a build of layout 14 left it: no version,
 /// no subscription, no queue, no identity and no changelog of a published value. Every `WITHOUT_LAYOUT_` below begins with it,
 /// the later layout's first.
-const WITHOUT_LAYOUT_15: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_15: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -159,7 +170,8 @@ const WITHOUT_LAYOUT_15: &str = "DROP TABLE exchange_requests; \
 /// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
 /// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
 /// later layout's first.
-const WITHOUT_LAYOUT_14: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_14: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -182,7 +194,8 @@ const WITHOUT_LAYOUT_14: &str = "DROP TABLE exchange_requests; \
 /// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
 /// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
 /// and nothing it was decided having read.
-const WITHOUT_LAYOUT_13: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_13: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -211,7 +224,8 @@ const WITHOUT_LAYOUT_13: &str = "DROP TABLE exchange_requests; \
 /// left as a build of layout 11 left it: a session, its lease and its notes by the key alone, an
 /// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_12: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_12: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -252,7 +266,8 @@ const WITHOUT_LAYOUT_12: &str = "DROP TABLE exchange_requests; \
 
 /// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
 /// a build of layout 8 left it.
-const WITHOUT_LAYOUT_9: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_9: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -294,7 +309,8 @@ const WITHOUT_LAYOUT_9: &str = "DROP TABLE exchange_requests; \
 
 /// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
 /// that it is left as a build of layout 7 left it: the later layout's first.
-const WITHOUT_LAYOUT_8: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_8: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -337,7 +353,8 @@ const WITHOUT_LAYOUT_8: &str = "DROP TABLE exchange_requests; \
 
 /// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 6 left it: the later layouts' first.
-const WITHOUT_LAYOUT_7: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_7: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -382,7 +399,8 @@ const WITHOUT_LAYOUT_7: &str = "DROP TABLE exchange_requests; \
 
 /// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 5 left it: the later layouts' first.
-const WITHOUT_LAYOUT_6: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_6: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -428,7 +446,8 @@ const WITHOUT_LAYOUT_6: &str = "DROP TABLE exchange_requests; \
 
 /// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
-const WITHOUT_LAYOUT_5: &str = "DROP TABLE exchange_requests; \
+const WITHOUT_LAYOUT_5: &str = "DROP TABLE outbound_credentials; \
+     DROP TABLE exchange_requests; \
      CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
      invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
      version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
@@ -2869,5 +2888,92 @@ mod exchanges {
             )
             .expect("the removal");
         assert_eq!(reopened.kept_request(&FIRST).expect("a read"), None);
+    }
+}
+
+/// The credentials outbound exchanges present (ADR 0150, D5).
+mod outbound_credentials {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{
+        OutboundCredentialStore, OutboundWrite, OutboundWritten, SqliteStore,
+    };
+
+    use super::{LAYOUT, WITHOUT_LAYOUT_21};
+    use crate::common::Scratch;
+
+    /// A file of layout 20 is brought to this build's layout when it is opened, with no credential;
+    /// a credential provisioned then, and the refresh written over its generation, are there when
+    /// the file is opened again, as another process finds them, and a write over the generation the
+    /// refresh moved on from is answered the row. Red if the upgrade makes no table, or a write
+    /// does not outlive the handle that made it.
+    #[test]
+    fn a_credential_and_its_refresh_are_there_when_the_file_is_opened_again() {
+        let scratch = Scratch::new("outbound-layout-20");
+        drop(SqliteStore::open(scratch.database()).expect("making the store"));
+        {
+            let connection =
+                Connection::open(scratch.database()).expect("a connection of a build of layout 20");
+            connection
+                .execute_batch(WITHOUT_LAYOUT_21)
+                .expect("the file as layout 20 laid it out");
+            connection
+                .pragma_update(None, "user_version", 20)
+                .expect("the file as layout 20 left it");
+        }
+        let provisioned = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 20");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            assert_eq!(store.outbound_credential("api").expect("a read"), None);
+            store
+                .provision_outbound("api", b"refresh token")
+                .expect("a provisioning")
+        };
+        let refreshed = {
+            let store = SqliteStore::open(scratch.database()).expect("opening the file again");
+            match store
+                .write_outbound(
+                    "api",
+                    provisioned,
+                    &OutboundWrite {
+                        secrets: Some(b"rotated".to_vec()),
+                        expires_ms: 1_700_003_600_000,
+                        claimed_until_ms: 0,
+                    },
+                )
+                .expect("the refresh")
+            {
+                OutboundWritten::Written { generation } => generation,
+                other => panic!("the refresh was answered {other:?}"),
+            }
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        let row = reopened
+            .outbound_credential("api")
+            .expect("a read")
+            .expect("the credential");
+        assert_eq!(row.secrets, b"rotated");
+        assert_eq!(row.expires_ms, 1_700_003_600_000);
+        assert_eq!(row.generation, refreshed);
+        assert_eq!(
+            reopened
+                .write_outbound(
+                    "api",
+                    provisioned,
+                    &OutboundWrite {
+                        secrets: Some(b"redeemed twice".to_vec()),
+                        expires_ms: 0,
+                        claimed_until_ms: 0,
+                    },
+                )
+                .expect("a write over the generation before the refresh"),
+            OutboundWritten::Moved(row)
+        );
     }
 }

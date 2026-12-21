@@ -26,6 +26,9 @@ use crate::membership::{
     Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
     PersonKey, Renewal, Revocation, Terms,
 };
+use crate::outbound_credentials::{
+    OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
+};
 use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
@@ -147,6 +150,8 @@ struct Records {
     first_results: BTreeMap<IdentityKey, PutIf>,
     /// The request each outbound exchange kept, by its identity (module [`crate::exchanges`]).
     exchange_requests: BTreeMap<IdentityKey, KeptRequest>,
+    /// The credentials of outbound exchanges, by name (module [`crate::outbound_credentials`]).
+    outbound: BTreeMap<String, OutboundCredentialRow>,
     /// The audit log (module [`crate::audit`]): each stream's head, its rows and its
     /// checkpoints by stream and sequence, and the sequence each identity was appended at.
     audit_heads: BTreeMap<String, AuditHead>,
@@ -1669,6 +1674,87 @@ impl ExchangeStore for MemoryStore {
                 _ => false,
             },
         )
+    }
+}
+
+/// The credentials of outbound exchanges (module [`crate::outbound_credentials`]), each row's
+/// generation a number of the store's counter, so a row provisioned again after its removal does
+/// not take a generation it had.
+impl OutboundCredentialStore for MemoryStore {
+    fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
+        let mut records = self.records();
+        let generation = records.next_number();
+        records.outbound.insert(
+            name.to_string(),
+            OutboundCredentialRow {
+                name: name.to_string(),
+                secrets: secrets.to_vec(),
+                expires_ms: 0,
+                claimed_until_ms: 0,
+                generation,
+            },
+        );
+        Ok(generation)
+    }
+
+    fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {
+        Ok(self.records().outbound.get(name).cloned())
+    }
+
+    fn write_outbound(
+        &self,
+        name: &str,
+        read: u64,
+        write: &OutboundWrite,
+    ) -> Result<OutboundWritten, Failure> {
+        let mut records = self.records();
+        match records.outbound.get(name) {
+            None => return Ok(OutboundWritten::Gone),
+            Some(row) if row.generation != read => return Ok(OutboundWritten::Moved(row.clone())),
+            Some(_) => (),
+        }
+        let generation = records.next_number();
+        let row = records
+            .outbound
+            .get_mut(name)
+            .expect("the row was read under the lock");
+        if let Some(secrets) = &write.secrets {
+            row.secrets = secrets.clone();
+        }
+        row.expires_ms = moment(write.expires_ms);
+        row.claimed_until_ms = moment(write.claimed_until_ms);
+        row.generation = generation;
+        Ok(OutboundWritten::Written { generation })
+    }
+
+    fn remove_outbound(&self, name: &str) -> Result<bool, Failure> {
+        Ok(self.records().outbound.remove(name).is_some())
+    }
+
+    fn outbound_after(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<OutboundCredentialRow>, Failure> {
+        let from = after.map_or(Bound::Unbounded, |after| Bound::Excluded(after.to_string()));
+        Ok(self
+            .records()
+            .outbound
+            .range((from, Bound::Unbounded))
+            .take(limit)
+            .map(|(_, row)| row.clone())
+            .collect())
+    }
+
+    fn reseal_outbound(&self, name: &str, held: &[u8], secrets: &[u8]) -> Result<bool, Failure> {
+        let mut records = self.records();
+        Ok(match records.outbound.get_mut(name) {
+            Some(row) if row.secrets == held => {
+                row.secrets = secrets.to_vec();
+                true
+            }
+            _ => false,
+        })
     }
 }
 
