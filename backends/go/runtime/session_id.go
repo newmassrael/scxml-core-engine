@@ -5,6 +5,7 @@ package sce
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"unicode/utf8"
 )
@@ -62,6 +63,64 @@ func DrawSessionID() string {
 	bytes[6] = bytes[6]&0x0F | 0x40
 	bytes[8] = bytes[8]&0x3F | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
+}
+
+// IncarnationSize is how many bytes an incarnation is.
+const IncarnationSize = 16
+
+// Incarnation is the incarnation of a root session (docs/adr/0150, D6): 16
+// bytes drawn with the root's id when it is created, from the source its id is
+// drawn from, so a session made again under the id an earlier one had is told
+// apart from it. A restore keeps it; every session of a tree holds its root's;
+// a host keys what it keeps of an invocation under it beside the session id, the
+// invoke id and the start. A saved state writes it once, at its root, as Text.
+//
+// Where a session holds one, a *Incarnation names it, and nil is a session of a
+// state saved before format 5, which held none.
+//
+// Cross-language siblings: `com.sce.runtime.Incarnation` (Kotlin) and
+// `sce_rust_runtime::helpers::session_id::Incarnation` (Rust).
+type Incarnation [IncarnationSize]byte
+
+// DrawIncarnation is an incarnation drawn from the platform's randomness, the
+// source DrawSessionID draws from, for a root whose host gives none.
+func DrawIncarnation() *Incarnation {
+	var drawn Incarnation
+	if _, err := rand.Read(drawn[:]); err != nil {
+		// The platform's randomness is gone; no incarnation can be drawn.
+		panic("no randomness to draw an incarnation from: " + err.Error())
+	}
+	return &drawn
+}
+
+// Text is the incarnation in 32 lowercase hexadecimal digits, the one spelling
+// a saved state writes and IncarnationOfText reads back.
+func (i Incarnation) Text() string { return hex.EncodeToString(i[:]) }
+
+// IncarnationOfText is the incarnation text spells in 32 lowercase hexadecimal
+// digits, and false for any other text.
+func IncarnationOfText(text string) (Incarnation, bool) {
+	var read Incarnation
+	if len(text) != 2*IncarnationSize {
+		return read, false
+	}
+	for _, c := range text {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return read, false
+		}
+	}
+	if _, err := hex.Decode(read[:], []byte(text)); err != nil {
+		return read, false
+	}
+	return read, true
+}
+
+// SameIncarnation is whether a and b name one incarnation, or are both none.
+func SameIncarnation(a, b *Incarnation) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // isNameStartChar is XML 1.0 `NameStartChar`.
