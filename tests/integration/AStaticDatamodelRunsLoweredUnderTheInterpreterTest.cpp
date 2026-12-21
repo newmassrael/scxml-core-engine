@@ -1297,6 +1297,10 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnAppendDoesWhatItDec
 // scheduler's logical clock, which the deadline of a host-run invocation is a moment
 // of, as the generated machine's clock is moved there.
 //
+// The Interpreter keeps no saved state, so a scenario that restores the machine is replayed up to
+// its first restore: what the restore holds a host to, that a restarted exchange whose method a
+// server may apply again is not sent again (docs/adr/0150, D6), is held on the lanes that save.
+//
 // A model's generation (`sce-host-model-generate`) is the one host-run type the lowering
 // refuses (docs/adr/0087, section 7.1): the build writes its request's `answer_schema`
 // and the machine's table of answer schemas, and the lowered document carries neither.
@@ -1373,7 +1377,16 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheStandardHostServes
             EXPECT_TRUE(holds(got, want))
                 << where << ": variable `" << variableName << "` is " << got.dump() << ", not " << want.dump();
         };
-        HostScenario::replay(scenario, rig, driver);
+        nlohmann::json replayed = scenario;
+        auto &steps = replayed.at("steps");
+        const auto restoring = std::find_if(steps.begin(), steps.end(),
+                                            [](const nlohmann::json &step) { return step.value("restore", false); });
+        if (restoring != steps.end()) {
+            EXPECT_EQ(name, "static_host_http") << "a scenario restores the machine, and this test names no reason "
+                                                   "the Interpreter stops before it";
+            steps.erase(restoring, steps.end());
+        }
+        HostScenario::replay(replayed, rig, driver);
         machine->stop();
         std::filesystem::remove_all(dir, ec);
     }

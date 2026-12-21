@@ -244,7 +244,14 @@ def replay(machine: str, stem: Optional[str] = None, saved: bool = False) -> Non
     """Replay the scenario ``stem`` (``machine``'s own name when none) against
     ``machine``, the machine the scenario names: a machine whose run ends has one
     scenario a run (the reference harness's cases). With ``saved``, each variable
-    is read from the machine's saved state, the text every backend saves alike."""
+    is read from the machine's saved state, the text every backend saves alike.
+
+    A step that restores (``restore``) saves the machine, and drives on the one
+    restored from the text, served by the same host, after the step's directives
+    and before its time and event: the host stands for what a process that stops
+    finds again when it starts (its server, its store, its clock), and the restore
+    starts each invocation that was running again with ``restarted`` set (SCE
+    Accepted Subset §2.15)."""
     stem = stem or machine
     scenario = read_scenario(_SCENARIOS / f"{stem}.json")
     assert scenario["machine"] == machine, f"the scenario {stem} names its machine"
@@ -268,6 +275,12 @@ def replay(machine: str, stem: Optional[str] = None, saved: bool = False) -> Non
         where = f"{stem} step {n}: {step.get('note', '')}"
         if "host" in step:
             rig.directives(step["host"])
+        if step.get("restore") is True:
+            text = module.save_at(engine, 0).to_json()
+            engine = module.restore(saved_state_from_json(text), wall_now_ms=0)
+            serve(engine, rig.host)
+            engine.advance_time(0)
+            policy = engine.policy
         wait_us = step_wait_us(step)
         if wait_us is not None:
             engine.advance_time_us(wait_us)

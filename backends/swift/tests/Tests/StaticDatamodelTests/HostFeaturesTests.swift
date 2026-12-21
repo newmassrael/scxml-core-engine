@@ -288,12 +288,20 @@ private struct HostRig {
 /// the document `name` the host serves, which the scenario names: a machine whose run ends
 /// has one scenario a run (the reference harness's cases). `variables` read what the
 /// machine published.
+///
+/// A step that restores (`restore`) drives on the machine `restore` makes of the one running
+/// and the host, after the step's directives and before its time and event: the machine saved
+/// and a new one restored from the text, served by the same host, which stands for what a
+/// process that stops finds again when it starts (its server, its store, its clock). The
+/// restore starts each invocation that was running again with `restarted` set (SCE Accepted
+/// Subset §2.15). A replay given no `restore` fails a step that restores.
 private func replayHost<Policy: StatePolicy>(
     _ name: String,
     scenario stemGiven: String? = nil,
     policy: Policy,
     variables: [String: () -> JSONValue],
     answerSchemas: [AnswerSchema] = [],
+    restore: ((Engine<Policy>, ReferenceHost) throws -> Engine<Policy>)? = nil,
     sourceLocation: SourceLocation = #_sourceLocation
 ) {
     let stem = stemGiven ?? name
@@ -319,7 +327,7 @@ private func replayHost<Policy: StatePolicy>(
     let rig = HostRig(host: ReferenceHost(clock: clock, transport: transport), clock: clock, transport: transport)
     rig.host.setModelProvider(rig.model)
     rig.host.setAnswerSchemas(answerSchemas)
-    let engine = Engine(policy: policy)
+    var engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     do {
         try serve(rig.host, on: engine)
@@ -353,6 +361,19 @@ private func replayHost<Policy: StatePolicy>(
         let label = "\(stem) step \(index) (\(note))"
         if case .object(let directives)? = step.member("host") {
             rig.apply(directives, at: sourceLocation)
+        }
+        if case .bool(true)? = step.member("restore") {
+            guard let restore else {
+                fail("\(label): the step restores, and this replay has no restorer", sourceLocation)
+                return
+            }
+            do {
+                engine = try restore(engine, rig.host)
+            } catch {
+                fail("\(label): the machine did not restore: \(error)", sourceLocation)
+                return
+            }
+            engine.tick()
         }
         switch stepWait(step) {
         case .unmoved:
@@ -399,7 +420,7 @@ private func replayHost<Policy: StatePolicy>(
                 }
             case "state":
                 judged += 1
-                let got = policy.getStateName(engine.getCurrentState())
+                let got = engine.policy.getStateName(engine.getCurrentState())
                 if case .text(let wanted) = want, got != wanted {
                     fail("\(label): the current state is \(got), want \(wanted)", sourceLocation)
                 }
@@ -522,7 +543,8 @@ private func replayHost<Policy: StatePolicy>(
 }
 
 @Test func aMachineMakesAnHTTPExchangeThroughItsHost() {
-    let policy = StaticHostHttpPolicy()
+    // The policy the variables are read from: the first machine's, then each restored one's.
+    var policy = StaticHostHttpPolicy()
     replayHost(
         "static_host_http",
         policy: policy,
@@ -531,7 +553,17 @@ private func replayHost<Policy: StatePolicy>(
             "status": { integer(policy.status) },
             "response_headers": { .text(policy.responseHeaders) },
             "response_body": { .text(policy.responseBody) },
-        ]
+        ],
+        restore: { engine, host in
+            // The process stops with the machine saved, and the next one restores it.
+            let saved = try engine.save(wallNowMs: 0)
+            policy = StaticHostHttpPolicy()
+            let next = Engine(policy: policy)
+            next.setClock(ManualClock())
+            try serve(host, on: next)
+            try next.restore(SavedState.fromJSON(saved.toJSON()), wallNowMs: 0)
+            return next
+        }
     )
 }
 

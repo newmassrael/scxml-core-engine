@@ -12205,8 +12205,9 @@ per deployment, each naming the machine, and no step changes it
 the Rust, C++ and C11 drivers, the backends that lower the machine). A scenario of the
 standard host features (`tests/host_features/scenarios`, docs/SCE_HOST_FEATURES.md)
 is its own dialect, `host-features`: its steps give the reference host directives
-(`host`) and expect what the host was asked and holds (`host_invokes`, `host_state`),
-and they read nothing else a machine's drivers read beyond `state` and `variables`,
+(`host`), may restore the machine served by the same host (`restore`, `true` or left
+out; docs/adr/0150, D6), and expect what the host was asked and holds (`host_invokes`,
+`host_state`), and they read nothing else a machine's drivers read beyond `state` and `variables`,
 `deployment` among them; a byte string in one is written in hexadecimal as in the other.
 `--specification` is refused for a replay scenario and `--machine` for a set
 (`cli/closure-input-unusable`). Measured 2026-10-21, before the command read one:

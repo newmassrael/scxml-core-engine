@@ -519,16 +519,22 @@ fn holds(got: &Value, want: &Value) -> bool {
     }
 }
 
+/// The machine a saved state restores, built as the test built the first one:
+/// what a step that `restore`s drives on.
+type Restorer<'a, P> = &'a dyn Fn(&SavedState) -> Engine<P>;
+
 /// Replay the scenario of `machine`'s own name against it.
 fn replay<P: StatePolicy>(
     engine: Engine<P>,
     save: impl Fn(&Engine<P>) -> SavedState,
+    restore: Option<Restorer<'_, P>>,
     machine: &str,
     answer_schemas: &[AnswerSchema],
 ) {
     replay_scenario(
         engine,
         save,
+        restore,
         machine,
         machine,
         answer_schemas,
@@ -539,9 +545,18 @@ fn replay<P: StatePolicy>(
 /// Replay the scenario `stem` against `machine`, the machine the scenario names: a
 /// machine whose run ends has one scenario a run (the reference harness's cases).
 /// The host keeps its key-value store in `kv`.
+///
+/// A step that restores (`restore`) saves the machine, discards it and drives on
+/// the one `restore` makes of the saved text, served by the same host, after the
+/// step's directives and before its time and event: the host and its transport
+/// stand for what a process that stops finds again when it starts (its server,
+/// its store, its clock), and the restore starts each invocation that was running
+/// again with `restarted` set (SCE Accepted Subset §2.15). A replay given no
+/// `restore` fails a step that restores.
 fn replay_scenario<P: StatePolicy>(
     mut engine: Engine<P>,
     save: impl Fn(&Engine<P>) -> SavedState,
+    restore: Option<Restorer<'_, P>>,
     stem: &str,
     machine: &str,
     answer_schemas: &[AnswerSchema],
@@ -585,6 +600,18 @@ fn replay_scenario<P: StatePolicy>(
         let note = step.get("note").and_then(Value::as_str).unwrap_or("");
         if let Some(directives) = step.get("host") {
             rig.directives(directives);
+        }
+        if step.get("restore").and_then(Value::as_bool) == Some(true) {
+            let restore = restore.unwrap_or_else(|| {
+                panic!("{stem} step {n} ({note}): the step restores, and this replay was given no restorer")
+            });
+            let text = save(&engine).to_json();
+            let saved = SavedState::from_json(&text).unwrap_or_else(|refusal| {
+                panic!("{stem} step {n}: the saved text reads back: {refusal}")
+            });
+            engine = restore(&saved);
+            serve(&mut engine, &rig.host);
+            settle(&mut engine);
         }
         if let Some(us) = sce_rust_scenarios::step_wait_us(step, &format!("{stem} step {n}")) {
             engine.advance_time_us(us);
@@ -639,6 +666,7 @@ fn a_machine_asks_the_key_value_store_of_its_host() {
     replay(
         Engine::new(StaticHostKvPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_kv",
         &[],
     );
@@ -794,6 +822,7 @@ fn a_machine_asks_the_durable_key_value_store_of_its_host() {
     replay_scenario(
         Engine::new(StaticHostKvPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_kv",
         "static_host_kv",
         &[],
@@ -910,6 +939,7 @@ fn a_machine_reads_the_clock_of_its_host() {
     replay(
         Engine::new(StaticHostClockPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_clock",
         &[],
     );
@@ -920,6 +950,7 @@ fn a_machine_posts_notifications_through_its_host() {
     replay(
         Engine::new(StaticHostNotifyPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_notify",
         &[],
     );
@@ -930,6 +961,15 @@ fn a_machine_makes_an_http_exchange_through_its_host() {
     replay(
         Engine::new(StaticHostHttpPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        Some(&|saved: &SavedState| {
+            Engine::<StaticHostHttpPolicy>::restore_with(
+                StaticHostHttpPolicy::new(),
+                saved,
+                SceClock::Manual(0),
+                0,
+            )
+            .expect("restores")
+        }),
         "static_host_http",
         &[],
     );
@@ -940,6 +980,7 @@ fn a_machine_asks_its_host_for_a_text_under_an_answer_schema() {
     replay(
         Engine::new(StaticHostModelPolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_model",
         ANSWER_SCHEMAS,
     );
@@ -950,6 +991,7 @@ fn a_machine_signs_verifies_seals_and_opens_through_its_host() {
     replay(
         Engine::new(StaticHostCosePolicy::new()),
         |engine| engine.save_at(0).expect("saves"),
+        None,
         "static_host_cose",
         &[],
     );
@@ -1523,6 +1565,7 @@ fn the_reference_harness_runs_each_case_of_its_scenario() {
         replay_scenario(
             Engine::new(StaticModelHarnessPolicy::new()),
             |engine| engine.save_at(0).expect("saves"),
+            None,
             stem,
             "static_model_harness",
             HARNESS_ANSWER_SCHEMAS,

@@ -244,42 +244,57 @@ class HostFeaturesTest {
         machine: String,
         sm: StateMachineEngine<S, E>,
         schemas: List<AnswerSchema> = emptyList(),
+        restore: ((ReferenceHost) -> StateMachineEngine<S, E>)? = null,
         save: () -> String,
-    ) = replayScenario(machine, machine, sm, schemas, save)
+    ) = replayScenario(machine, machine, sm, schemas, restore, save)
 
     /**
      * Replay the scenario [stem] against [machine], the machine the scenario names: a
      * machine whose run ends has one scenario a run (the reference harness's cases).
+     *
+     * A step that restores (`restore`) drives on the machine [restore] makes, after the
+     * step's directives and before its time and event: the machine saved and a new one
+     * restored from the text, served by the same host, which stands for what a process
+     * that stops finds again when it starts (its server, its store, its clock). The restore
+     * starts each invocation that was running again with `restarted` set (SCE Accepted
+     * Subset §2.15). A replay given no [restore] fails a step that restores.
      */
     private fun <S : State, E : Event> replayScenario(
         stem: String,
         machine: String,
         sm: StateMachineEngine<S, E>,
         schemas: List<AnswerSchema>,
+        restore: ((ReferenceHost) -> StateMachineEngine<S, E>)?,
         save: () -> String,
     ) {
         val scenario = scenario(stem)
         assertEquals(machine, scenario.getValue("machine").jsonPrimitive.content, "the scenario $stem names its machine")
         val rig = Rig()
         rig.host.setAnswerSchemas(schemas)
-        serve(sm, rig.host)
-        sm.clock = ManualClock(0)
-        sm.initialize()
+        var engine = sm
+        serve(engine, rig.host)
+        engine.clock = ManualClock(0)
+        engine.initialize()
         try {
             val steps = scenario.getValue("steps").jsonArray
             assertTrue(steps.isNotEmpty(), "a scenario with no steps judges nothing")
-            sm.tick()
+            engine.tick()
             steps.forEachIndexed { n, element ->
                 val step = element.jsonObject
                 val note = stem + ": " + (step["note"]?.jsonPrimitive?.content ?: "")
                 step["host"]?.let { rig.directives(it.jsonObject) }
+                if (step["restore"]?.jsonPrimitive?.boolean == true) {
+                    val restorer = checkNotNull(restore) { "step $n ($note): the step restores, and this replay has no restorer" }
+                    engine = restorer(rig.host)
+                    engine.tick()
+                }
                 stepWaitUs(step)?.let { us ->
-                    sm.advanceTimeUs(us)
-                    sm.tick()
+                    engine.advanceTimeUs(us)
+                    engine.tick()
                 }
                 step["event"]?.jsonPrimitive?.content?.let { event ->
-                    sm.sendEventByName(event, EventMetadata(data = step["data"]?.toString() ?: ""))
-                    sm.tick()
+                    engine.sendEventByName(event, EventMetadata(data = step["data"]?.toString() ?: ""))
+                    engine.tick()
                 }
                 val expect = step.getValue("expect").jsonObject
                 val started = rig.starts()
@@ -299,7 +314,7 @@ class HostFeaturesTest {
                 }
             }
         } finally {
-            sm.cleanup()
+            engine.cleanup()
         }
     }
 
@@ -395,8 +410,21 @@ class HostFeaturesTest {
 
     @Test
     fun aMachineMakesAnHttpExchangeThroughItsHost() {
-        val sm = StaticHostHttpStateMachine()
-        replay("static_host_http", sm) { sm.save().toJson() }
+        var sm = StaticHostHttpStateMachine()
+        replay(
+            "static_host_http",
+            sm,
+            restore = { host ->
+                // The process stops with the machine saved, and the next one restores it.
+                val saved = SavedState.fromJson(sm.save(0).toJson())
+                sm.cleanup()
+                sm = StaticHostHttpStateMachine()
+                serve(sm, host)
+                sm.clock = ManualClock(0)
+                sm.restore(saved, 0)
+                sm
+            },
+        ) { sm.save().toJson() }
     }
 
     @Test
@@ -409,7 +437,7 @@ class HostFeaturesTest {
     fun theReferenceHarnessRunsEachCaseOfItsScenario() {
         for (stem in HARNESS_SCENARIOS) {
             val sm = StaticModelHarnessStateMachine()
-            replayScenario(stem, "static_model_harness", sm, StaticModelHarnessAnswerSchemas.all) { sm.save().toJson() }
+            replayScenario(stem, "static_model_harness", sm, StaticModelHarnessAnswerSchemas.all, null) { sm.save().toJson() }
         }
     }
 

@@ -4,6 +4,12 @@
   ignored), by the main session the owner delegated the decision to, after an independent review; amended on
   acceptance as listed in "Amended on acceptance".
 - Date: 2026-11-27
+- Landed: step 2 of "Order of work" (2026-12-21), on all seven lanes: each reference host answers a start with
+  `restarted` set of a `sce-host-http-fetch` `POST` or `PATCH` `outcome_unknown`, sends nothing, and sends every
+  other method again; `outcome_unknown` joins the metrics' failure codes; a host-features scenario step may
+  `restore` the machine, and `tests/host_features/scenarios/static_host_http.json` restores a held `POST`, `GET` and
+  `PATCH`, replayed by the Rust, Kotlin, Go, Python, Swift, C++ and C drivers (the Interpreter, which keeps no saved
+  state, replays it up to its first restore). Steps 3 to 9 are not built.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):

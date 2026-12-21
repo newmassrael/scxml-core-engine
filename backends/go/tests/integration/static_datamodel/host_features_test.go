@@ -283,16 +283,25 @@ func replayHost[S interface {
 	comparable
 	String() string
 }, E comparable](t *testing.T, name string, policy sce.StatePolicy[S, E], schemas []sce.AnswerSchema, variables map[string]func() any) {
-	replayHostScenario[S, E](t, name, name, policy, schemas, variables)
+	replayHostScenario[S, E](t, name, name, policy, schemas, variables, nil)
 }
 
 // replayHostScenario replays the scenario `stem` against `machine`, the machine the
 // scenario names, which the host serves: a machine whose run ends has one scenario
 // a run (the reference harness's cases).
+//
+// A step that restores (`restore`) drives on the machine restore makes of the one
+// running, after the step's directives and before its time and event: the machine
+// saved and a new one restored from the text, served by the same host, which
+// stands for what a process that stops finds again when it starts (its server, its
+// store, its clock). The restore starts each invocation that was running again
+// with Restarted set (SCE Accepted Subset §2.15). A replay given no restore fails a
+// step that restores.
 func replayHostScenario[S interface {
 	comparable
 	String() string
-}, E comparable](t *testing.T, stem string, machine string, policy sce.StatePolicy[S, E], schemas []sce.AnswerSchema, variables map[string]func() any) {
+}, E comparable](t *testing.T, stem string, machine string, policy sce.StatePolicy[S, E], schemas []sce.AnswerSchema, variables map[string]func() any,
+	restore func(*sce.Engine[S, E]) *sce.Engine[S, E]) {
 	path := filepath.Join("..", "..", "..", "..", "..", "tests", "host_features", "scenarios", stem+".json")
 	file, err := os.ReadFile(path)
 	if err != nil {
@@ -344,6 +353,14 @@ func replayHostScenario[S interface {
 		note = stem + ": " + note
 		if directives, ok := step["host"].(map[string]any); ok {
 			rig.directives(t, directives)
+		}
+		if restores, _ := step["restore"].(bool); restores {
+			if restore == nil {
+				t.Fatalf("step %d (%s): the step restores, and this replay has no restorer", n, note)
+			}
+			engine = restore(engine)
+			hf.Serve(engine, rig.host)
+			settle()
 		}
 		// A wait in either unit, as the machine's replay reads one (stepWaitUs).
 		wait := func(member string) *int64 {
@@ -549,12 +566,34 @@ func TestAMachinePostsNotificationsThroughItsHost(t *testing.T) {
 func TestAMachineMakesAnHTTPExchangeThroughItsHost(t *testing.T) {
 	policy := static_host_http.NewStaticHostHttpPolicy()
 	policy.SessionID = sce.GenerateSessionID()
-	replayHost[static_host_http.StaticHostHttpState, static_host_http.StaticHostHttpEvent](t, "static_host_http", &policy, nil, map[string]func() any{
-		"outcome":          func() any { return policy.Outcome() },
-		"status":           func() any { return policy.Status() },
-		"response_headers": func() any { return policy.ResponseHeaders() },
-		"response_body":    func() any { return policy.ResponseBody() },
-	})
+	// The policy the variables are read from: the first machine's, then each
+	// restored one's.
+	current := &policy
+	type machine = sce.Engine[static_host_http.StaticHostHttpState, static_host_http.StaticHostHttpEvent]
+	// The process stops with the machine saved, and the next one restores it.
+	restore := func(engine *machine) *machine {
+		saved, err := static_host_http.StaticHostHttpSaveAt(engine, 0)
+		if err != nil {
+			t.Fatalf("saves: %v", err)
+		}
+		read, err := sce.SavedStateFromJSON(saved.ToJSON())
+		if err != nil {
+			t.Fatalf("the saved text reads back: %v", err)
+		}
+		restored := static_host_http.NewStaticHostHttpPolicy()
+		next, err := static_host_http.StaticHostHttpRestoreAt(&restored, read, sce.NewManualClock(0), 0)
+		if err != nil {
+			t.Fatalf("restores: %v", err)
+		}
+		current = &restored
+		return next
+	}
+	replayHostScenario[static_host_http.StaticHostHttpState, static_host_http.StaticHostHttpEvent](t, "static_host_http", "static_host_http", &policy, nil, map[string]func() any{
+		"outcome":          func() any { return current.Outcome() },
+		"status":           func() any { return current.Status() },
+		"response_headers": func() any { return current.ResponseHeaders() },
+		"response_body":    func() any { return current.ResponseBody() },
+	}, restore)
 }
 
 // modelVariables are the readers of what static_host_model publishes, each as a
@@ -789,7 +828,7 @@ func TestTheReferenceHarnessRunsEachCaseOfItsScenario(t *testing.T) {
 		policy := static_model_harness.NewStaticModelHarnessPolicy()
 		policy.SessionID = sce.GenerateSessionID()
 		replayHostScenario[static_model_harness.StaticModelHarnessState, static_model_harness.StaticModelHarnessEvent](
-			t, stem, "static_model_harness", &policy, static_model_harness.AnswerSchemas, harnessVariables(t, &policy))
+			t, stem, "static_model_harness", &policy, static_model_harness.AnswerSchemas, harnessVariables(t, &policy), nil)
 	}
 }
 

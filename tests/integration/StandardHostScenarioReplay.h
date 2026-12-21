@@ -470,9 +470,15 @@ struct Rig {
 };
 
 /// How one engine is driven through a scenario and read back. Each member is asked in
-/// the order a step is taken: the host's directives first, then `advance` for a step's
-/// `advance_ms` or `advance_us`, then `raise` for its `event`, and then the expectations.
+/// the order a step is taken: the host's directives first, then `restore` for a step that
+/// restores, then `advance` for a step's `advance_ms` or `advance_us`, then `raise` for its
+/// `event`, and then the expectations.
 struct HostScenarioDriver {
+    /// Save the machine and drive on from here the one restored from the saved text, served by
+    /// the same host, and run what the restore started (SCE Accepted Subset §2.15): the host
+    /// stands for what a process that stops finds again when it starts. Empty for a machine
+    /// this driver does not save, which fails a step that restores.
+    std::function<void()> restore;
     /// Move the machine's time on by the microseconds named, and run what fell due.
     std::function<void(uint64_t)> advance;
     /// Deliver the external event named, with the JSON text of the step's `data` (empty
@@ -494,6 +500,10 @@ inline void replay(const json &scenario, Rig &rig, const HostScenarioDriver &dri
         SCOPED_TRACE(where);
         if (step.contains("host")) {
             rig.directives(step.at("host"));
+        }
+        if (step.value("restore", false)) {
+            ASSERT_TRUE(driver.restore) << where << ": the step restores, and this driver restores no machine";
+            driver.restore();
         }
         // The step's wait, in whichever unit it states it, as its microseconds.
         if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {

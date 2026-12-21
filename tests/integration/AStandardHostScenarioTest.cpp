@@ -75,7 +75,9 @@ template <typename Machine> void settleMachine(Machine &machine) {
 }
 
 /// Replay the scenario @p stem against a machine of the document @p machine, which the scenario
-/// names: a machine whose run ends has one scenario a run (the reference harness's cases).
+/// names: a machine whose run ends has one scenario a run (the reference harness's cases). A step that
+/// restores drives on the machine restored from the text the one running saves, served by the same host,
+/// as a process that stops and starts again would (docs/adr/0150, D6).
 template <typename Machine>
 void replayScenario(const std::string &stem, const std::string &machineName,
                     std::map<std::string, std::function<json(Machine &)>> variables,
@@ -86,33 +88,44 @@ void replayScenario(const std::string &stem, const std::string &machineName,
         << "the scenario " << stem << " names its machine";
     Rig rig;
     rig.host.setAnswerSchemas(schemas.data(), schemas.size());
-    Machine machine;
-    host::serve(machine, rig.host);
-    machine.setClock(std::make_shared<SCE::ManualClock>(0));
-    EXPECT_EQ(machine.initialize(), std::nullopt);
-    const auto settle = [&machine]() { settleMachine(machine); };
+    // Held by pointer, for a step that restores puts the restored machine in its place.
+    auto machine = std::make_unique<Machine>();
+    host::serve(*machine, rig.host);
+    machine->setClock(std::make_shared<SCE::ManualClock>(0));
+    EXPECT_EQ(machine->initialize(), std::nullopt);
+    const auto settle = [&machine]() { settleMachine(*machine); };
     settle();
     HostScenario::HostScenarioDriver driver;
+    driver.restore = [&]() {
+        // The process stops with the machine saved, and the next one restores it.
+        const std::string text = machine->saveAt(0).toJson();
+        auto next = std::make_unique<Machine>();
+        next->setClock(std::make_shared<SCE::ManualClock>(0));
+        next->restoreAt(SCE::Saved::SavedState::fromJson(text), 0);
+        host::serve(*next, rig.host);
+        machine = std::move(next);
+        settle();
+    };
     driver.advance = [&](uint64_t us) {
-        machine.advanceTimeUs(us);
+        machine->advanceTimeUs(us);
         settle();
     };
     driver.raise = [&](const std::string &where, const std::string &event, const std::string &data) {
-        if (!machine.resolveEventByName(event).has_value()) {
+        if (!machine->resolveEventByName(event).has_value()) {
             ADD_FAILURE() << where << ": the machine's events do not match " << event;
             return;
         }
-        machine.raiseExternal(event, data);
+        machine->raiseExternal(event, data);
         settle();
     };
-    driver.state = [&]() { return std::string(Machine::PolicyType::getStateName(machine.getCurrentState())); };
+    driver.state = [&]() { return std::string(Machine::PolicyType::getStateName(machine->getCurrentState())); };
     driver.expectVariable = [&](const std::string &where, const std::string &variable, const json &want) {
         const auto read = variables.find(variable);
         if (read == variables.end()) {
             ADD_FAILURE() << where << ": the driver reads no variable " << variable;
             return;
         }
-        EXPECT_EQ(read->second(machine), want) << where << ": variable " << variable;
+        EXPECT_EQ(read->second(*machine), want) << where << ": variable " << variable;
     };
     HostScenario::replay(scenario, rig, driver);
 }

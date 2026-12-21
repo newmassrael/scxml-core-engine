@@ -87,6 +87,12 @@
   from a place that marks it, and the lanes; section 9, the lanes that do not
   serve the import
   (`docs/adr/0193-a-document-imports-a-mac-key-into-its-hosts-key-ring-under-the-algorithm-it-names-from-a-field-it-marks-secret-and-sha-1-serves-only-as-the-hash-of-hmac.md`).
+- Amended by: ADR 0150 (D6, step 2 of its order of work): section 1, the
+  failure `outcome_unknown` is the one that does not say nothing changed;
+  section 5, an exchange started again by a restore is not sent again when its
+  method is `POST` or `PATCH`, and completes `outcome_unknown`; section 8, a
+  scenario's step may `restore` the machine, and `static_host_http.json` holds
+  the rule on every lane that saves.
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -133,7 +139,7 @@ argument names no request and carries no `<param>`.
 | End | The document receives | Meaning |
 |---|---|---|
 | Completion | `done.invoke.<id>`, the result record with `error` empty | The operation ran and this is its answer. A negative answer that is part of the operation (a key that is not there, a notification that was not allowed) is a completion, not a failure. |
-| Failure | `done.invoke.<id>`, the result record with `error` one code of the operation's closed set | The operation started and could not be carried out. Nothing it was asked to change has changed, and every other field of the record is at its zero. |
+| Failure | `done.invoke.<id>`, the result record with `error` one code of the operation's closed set | The operation started and could not be carried out. Nothing it was asked to change has changed, and every other field of the record is at its zero. One code says less: `outcome_unknown` (section 5) is a failure of an operation the host cannot tell was carried out or not, so what it was asked to change may have changed. |
 | Refusal | `error.execution`, `_event.data` the JSON `{"reason":"invalid_argument"}` | The host would not start it: an argument the record's type holds but the operation does not accept (an empty key, a method that is not one of the listed ones). The host did nothing. |
 | Deadline | `error.invoke.<id>`, `_event.data` `"deadline"` | The `_sce_deadline_ms` the document gave passed first. The host was told to stop, and a report it makes later is refused. |
 
@@ -162,7 +168,10 @@ is the order of the starts.
 
 **Idempotency.** Each operation says whether repeating it is the same as doing it
 once. A host does not repeat an operation by itself: an HTTP request that failed
-is not sent again unless the document sends it again.
+is not sent again unless the document sends it again. A restore that starts a
+running invocation again (`restarted`, below) asks the host for one operation a
+second time; an operation whose repeat is not the same as doing it once says what
+a host answers such a start with (section 5, `outcome_unknown`).
 
 **Identity** (ADR 0107, D4). An invocation is named by three things, and every
 runtime hands all three to the host with the request: the id of the session that
@@ -350,7 +359,23 @@ TLS, a timeout, or the connection ended), `response_too_large` (the headers or t
 body do not fit the record, or pass a bound of the transport), `invalid_body` (the
 body is not UTF-8), `destination_refused` (the transport's destination policy
 refused the target before anything was sent: it is not on the policy's allow-list,
-or every address its name resolved to is refused; see "Destination policy" below).
+or every address its name resolved to is refused; see "Destination policy" below),
+`outcome_unknown` (an exchange started again by a restore whose method is `POST`
+or `PATCH`, not sent again; see "Started again by a restore" below).
+
+**Started again by a restore** (docs/adr/0150, D6). A restore starts an exchange
+that was running when the session was saved again, with `restarted` set (section
+1, "Identity"). The process that saved it may have sent the request, and the
+server may have applied it; the host keeps no record of the request that would
+tell. So a start with `restarted` set of a `POST` or a `PATCH`, the methods RFC
+9110 section 9.2.2 does not name idempotent, is not sent and completes the failure
+`outcome_unknown`, the one failure that does not say nothing changed (section 1):
+the document learns that the outcome is unknown and decides, by its own means
+(reading the resource, an idempotency key of the server's), whether to send it
+again. A start with `restarted` set of any other method is sent as a first start
+is, since sending it again is the same as sending it once. The arguments are
+judged first and a failure the embedding injected comes before the rule, as for
+any start; a start the document makes is never answered `outcome_unknown`.
 
 Refusal (`invalid_argument`): a `method` that is not one of `GET`, `HEAD`, `POST`,
 `PUT`, `PATCH`, `DELETE`, `OPTIONS` (spelled in capitals); a `url` that is not an
@@ -563,12 +588,13 @@ machines that ask for it are
 A lane whose reference host does not serve a feature (section 7) does not replay
 its scenario, and its driver names the scenario as one it does not serve.
 A scenario is a list of steps. A step may set what the reference host is like
-(`host`), send an event, and state what the machine published and what the host
-was asked:
+(`host`), restore the machine, send an event, and state what the machine
+published and what the host was asked:
 
 | Member | What it says |
 |---|---|
 | `host` | directives applied before the step: `clock` (`utc_ms`, `monotonic_ms`, `zone_id`, `utc_offset_s`, each optional), `permission` (what the platform says), `user_decision` (what the user would choose if asked: `granted`, `denied`, `none`), `fail` (operation type to the failure code it fails with; an empty object ends them), `quota` (the most keys the store holds), `http` (what the transport answers: `status`, `headers` as name and value pairs, and `body` as text, `body_hex` as bytes or `body_repeat` as a text and a count; or `fail`, a transport failure; or `hold`, which does not answer), `model` (what the scripted provider is like, each member optional: `answers`, the answers it gives, one a start, in order, each `text` or `text_repeat` (a text and a count) with `finish` (`stop` when not written), replacing those not given yet; `constrained`, whether it decodes under a grammar; `name`, what it says answered; `context`, the most tokens a prompt and `max_tokens` may take together; `hold`, true for a provider that does not answer), `cose_keys` (the keys of sections 10 and 12, replacing those configured before: `sign`, a key id to the hexadecimal 32-byte seed of an Ed25519 key; `aead`, a key id to a hexadecimal 32-byte ChaCha20/Poly1305 key; `mac`, a key id to a hexadecimal HMAC-SHA-256 key of any length; `trust`, a trust set's name to the ids of `sign` keys of the same directive, whose public keys it holds; a table not named is empty, and the keys the host generated and derived are kept), `random` (hexadecimal bytes the host's random source gives next, before the operating system's: a draw, a generation, the naming key of the first derivation, a seal's nonce, and the audit log's pseudonymisation key and audit key at their first use take them in the order the host draws, section 13), `audit` (the streams of the audit log, replacing those kept before: `streams`, a stream's name to its `checkpoint_every`, its `retain_days` and, optionally, `personal`, `pseudonymised` or `clear`, section 15) |
+| `restore` | `true`: after the step's `host` directives and before its time and event, the machine is saved and the step drives on the one restored from the saved text, on a new manual clock at zero, served by the same host, which stands for what a process that stops finds again when it starts (its store, its transport, its clock); the restore starts each running invocation again with `restarted` set. `static_host_http.json` restores an exchange of each method the rule of section 5 tells apart. The Interpreter, which keeps no saved state, replays a scenario up to its first step that restores |
 | `advance_ms`, `advance_us` | moves the engine's manual clock on, by milliseconds or by microseconds, which is how a deadline passes; a step states one of them (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay scenario"). `static_host_http.json` holds the five-second deadline to its microsecond: `4999999`, then `1` |
 | `event`, `data` | an external event and its payload |
 | `expect.state` | the atomic state the machine is in |

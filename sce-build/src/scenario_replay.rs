@@ -161,11 +161,15 @@ pub const HOST_FEATURE_TOP: &[&str] = &["machine", "about", "steps"];
 
 /// The members of a step of a scenario of the standard host features
 /// ([`Dialect::HostFeatures`]): `host` sets what the reference host is like before
-/// the step, and a step may move time and then send an event, in that order. Its
-/// time is `advance_ms` or `advance_us`, as a machine's step states it ([`STEP`]).
+/// the step, a step may then restore the machine, move time and send an event, in
+/// that order. `restore` saves the machine and drives on the one restored from the
+/// text, served by the same host, which the restore starts each running invocation
+/// again for with `restarted` set (docs/adr/0150, D6). Its time is `advance_ms` or
+/// `advance_us`, as a machine's step states it ([`STEP`]).
 pub const HOST_FEATURE_STEP: &[&str] = &[
     "note",
     "host",
+    "restore",
     "advance_ms",
     "advance_us",
     "event",
@@ -2419,7 +2423,8 @@ mod tests {
 
     /// A scenario of the standard host features is held to the members its own
     /// drivers read: the host's directives and what the host was asked and holds,
-    /// and a step that moves time and sends an event, which those drivers order.
+    /// a step that restores the machine (docs/adr/0150, D6), and a step that moves
+    /// time and sends an event, which those drivers order.
     #[test]
     fn a_host_features_scenario_keeps_to_its_own_members() {
         let fits = json!({
@@ -2428,11 +2433,20 @@ mod tests {
                 {"host": {"quota": 2}, "advance_ms": 5, "event": "put", "data": {"k": "a"},
                  "expect": {"state": "idle", "host_invokes": [], "host_state": {"store": {}}}},
                 {"advance_us": 5000, "event": "put", "data": {"k": "b"},
-                 "expect": {"state": "idle"}}
+                 "expect": {"state": "idle"}},
+                {"host": {"quota": 3}, "restore": true,
+                 "expect": {"state": "idle", "host_invokes": []}}
             ]
         });
         assert_eq!(Dialect::of(&fits), Dialect::HostFeatures);
         assert_eq!(problems(&fits), Vec::new());
+        let restore_false = json!({
+            "machine": "static_host_kv",
+            "steps": [{"host": {}, "restore": false, "expect": {"host_invokes": []}}]
+        });
+        assert!(check(&restore_false)
+            .unwrap_err()
+            .contains("`true`, or left out"));
         let unknown_directive = json!({
             "machine": "static_host_kv",
             "steps": [{"host": {"weather": "rain"}, "expect": {"host_invokes": []}}]

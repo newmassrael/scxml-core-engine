@@ -32,6 +32,7 @@
 #include "sce/standard_host.h"
 #include "scenario_bytes.h"
 #include "static_host_clock_sm.h"
+#include "static_host_http_saved.h"
 #include "static_host_http_sm.h"
 #include "static_host_kv_saved.h"
 #include "static_host_kv_sm.h"
@@ -732,6 +733,11 @@ typedef struct {
     size_t size;
     // Hands the host the machine's table of answer schemas; NULL for a machine that names none.
     void (*answer_schemas)(sce_hf_host_t *host);
+    // Saves the machine and restores the saved text into new storage, served by `registry` on a manual clock
+    // (SCE Accepted Subset §2.15): the machine a step that restores drives on, as a process that stops and
+    // starts again would. The storage is the caller's, and NULL is a refused save or restore. NULL for a
+    // machine this driver does not save, which fails a step that restores.
+    void *(*restore)(const void *sm, const sce_host_invoker_registry_t *registry);
 } machine_t;
 
 #define TEXT_VAR(M, VAR)                                                                                               \
@@ -866,7 +872,33 @@ static const variable_t http_variables[] = {
     TEXT_ROW(static_host_http, response_body),
 };
 
-#define MACHINE_ROW(M, VARIABLES)                                                                                      \
+// static_host_http saved and restored, for the steps of its scenario that restore it (docs/adr/0150, D6).
+static void *static_host_http_restored(const void *sm, const sce_host_invoker_registry_t *registry) {
+    sce_saved_error_t err;
+    size_t len = 0u;
+    (void)static_host_http_save((const static_host_http_t *)sm, 0, NULL, 0u, &len, &err);
+    char *text = (char *)must(malloc(len + 1u));
+    if (!static_host_http_save((const static_host_http_t *)sm, 0, text, len + 1u, &len, &err)) {
+        (void)fprintf(stderr, "host_features: static_host_http is not saved: %s\n", err.message);
+        free(text);
+        return NULL;
+    }
+    static_host_http_t *next = (static_host_http_t *)must(calloc(1u, sizeof(static_host_http_t)));
+    static_host_http_restore_args_t args;
+    memset(&args, 0, sizeof(args));
+    args.clock = sce_clock_manual(0u);
+    args.host_invokers = registry;
+    const bool restored = static_host_http_restore(next, text, len, 0, &args, &err);
+    free(text);
+    if (!restored) {
+        (void)fprintf(stderr, "host_features: static_host_http is not restored: %s\n", err.message);
+        free(next);
+        return NULL;
+    }
+    return next;
+}
+
+#define MACHINE_ROW(M, VARIABLES, RESTORE)                                                                             \
     {#M,                                                                                                               \
      M##_start,                                                                                                        \
      M##_raise_by_name,                                                                                                \
@@ -876,7 +908,8 @@ static const variable_t http_variables[] = {
      VARIABLES,                                                                                                        \
      sizeof(VARIABLES) / sizeof((VARIABLES)[0]),                                                                       \
      sizeof(M##_t),                                                                                                    \
-     NULL}
+     NULL,                                                                                                             \
+     RESTORE}
 
 // static_host_model: a generation under an answer schema, and the record read from its answer or the refusal
 // of it. Both records may be absent; a record's text is its buffer's text, its byte string the Latin-1 text of
@@ -961,14 +994,14 @@ static void static_host_model_answer_schemas_to(sce_hf_host_t *host) {
 }
 
 static const machine_t machines[] = {
-    MACHINE_ROW(static_host_kv, kv_variables),
-    MACHINE_ROW(static_host_clock, clock_variables),
-    MACHINE_ROW(static_host_notify, notify_variables),
-    MACHINE_ROW(static_host_http, http_variables),
+    MACHINE_ROW(static_host_kv, kv_variables, NULL),
+    MACHINE_ROW(static_host_clock, clock_variables, NULL),
+    MACHINE_ROW(static_host_notify, notify_variables, NULL),
+    MACHINE_ROW(static_host_http, http_variables, static_host_http_restored),
     {"static_host_model", static_host_model_start, static_host_model_raise_by_name, static_host_model_advance,
      static_host_model_settle, static_host_model_state, model_variables,
      sizeof(model_variables) / sizeof(model_variables[0]), sizeof(static_host_model_t),
-     static_host_model_answer_schemas_to},
+     static_host_model_answer_schemas_to, NULL},
 };
 
 // static_model_harness: the reference harness (docs/adr/0087, section 6). Its run ends at a final inside its
@@ -1104,7 +1137,8 @@ static const machine_t harness_machine = {"static_model_harness",
                                           harness_variables,
                                           sizeof(harness_variables) / sizeof(harness_variables[0]),
                                           sizeof(static_model_harness_t),
-                                          harness_answer_schemas_to};
+                                          harness_answer_schemas_to,
+                                          NULL};
 
 // The cases of the reference harness's scenario (docs/adr/0087, section 9.1 item 8), one scenario each: a run
 // of the harness ends at one of its finals, so each case is a run of its own.
@@ -1235,6 +1269,17 @@ static int replay(const machine_t *machine, const char *stem) {
         const jn_t *host = jn_get(step, "host");
         if (host != NULL) {
             bad |= rig_directives(&rig, host);
+        }
+        const jn_t *restore = jn_get(step, "restore");
+        if (restore != NULL && restore->kind == J_BOOL && restore->b) {
+            void *next = machine->restore != NULL ? machine->restore(sm, &registry) : NULL;
+            if (next == NULL) {
+                bad |= fail(stem, (int)n, note, "the step restores, and the machine was not restored", NULL, NULL);
+                continue;
+            }
+            free(sm);
+            sm = next;
+            machine->settle(sm);
         }
         // One wait, in milliseconds or in microseconds, and stated once (docs/adr/0134).
         const jn_t *wait_ms = jn_get(step, "advance_ms");
