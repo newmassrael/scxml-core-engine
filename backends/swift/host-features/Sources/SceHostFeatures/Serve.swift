@@ -24,9 +24,10 @@ public func serve<Policy: StatePolicy>(
                         params[name] = first
                     }
                 }
-                // docs/adr/0107, D4: the invocation's identity, which a restore starts it
-                // again under.
-                let invocation = Invocation(sessionID: start.sessionID, id: start.invokeID, start: start.start)
+                // docs/adr/0107, D4, and docs/adr/0150, D6: the invocation's identity, its
+                // root's incarnation among it, which a restore starts it again under.
+                let invocation = Invocation(
+                    sessionID: start.sessionID, id: start.invokeID, start: start.start, incarnation: start.incarnation)
                 // docs/adr/0150, D6: a start a restore makes again reaches the host as one.
                 let outcome =
                     start.restarted

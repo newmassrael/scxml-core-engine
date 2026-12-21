@@ -4,9 +4,9 @@
 /// A policy that can run as the child session of an `<invoke>` (§scxml-6.4): it holds
 /// the queue its parent installs, and the id its parent derives for it.
 ///
-/// Every generated policy is one: a root has no queue and keeps the id it drew, and a
-/// child is handed both by the machine that starts it. The two are the whole of what a
-/// parent needs from a child besides its engine.
+/// Every generated policy is one: a root has no queue and keeps the id and the
+/// incarnation it drew, and a child is handed all three by the machine that starts it.
+/// They are the whole of what a parent needs from a child besides its engine.
 public protocol InvocablePolicy: StatePolicy {
     /// The queue of what this session sends `#_parent`, installed by the invoking
     /// parent and drained by it (§scxml-6.2.4 + §scxml-6.4). Its presence is the
@@ -16,6 +16,11 @@ public protocol InvocablePolicy: StatePolicy {
     /// This session's id, `_sessionid` (§scxml-5.10): a child's is the id its parent
     /// started it under.
     var sessionID: String { get set }
+
+    /// The incarnation of this session's root (docs/adr/0150, D6), drawn with a root's
+    /// id and held by every session of its tree. Nil for a tree restored from a saved
+    /// state that held none, which keeps the identity it was started under.
+    var incarnation: Incarnation? { get set }
 }
 
 /// One invoked child session: a policy and the engine that runs it, behind the
@@ -30,12 +35,13 @@ public final class InvokedSession<Policy: InvocablePolicy>: ChildEngine {
     /// reads it.
     public let engine: Engine<Policy>
 
-    /// Builds the session of `policy` under `sessionID`, whose sends to `#_parent`
-    /// reach `queue` (§scxml-6.4). The engine is not running yet: the parent calls
-    /// `initialize()` once the session is registered, as it does for a child it builds
-    /// any other way.
-    public init(policy: Policy, sessionID: String, queue: ParentEventQueue) {
+    /// Builds the session of `policy` under `sessionID` and its root's `incarnation`
+    /// (docs/adr/0150, D6), whose sends to `#_parent` reach `queue` (§scxml-6.4). The
+    /// engine is not running yet: the parent calls `initialize()` once the session is
+    /// registered, as it does for a child it builds any other way.
+    public init(policy: Policy, sessionID: String, incarnation: Incarnation?, queue: ParentEventQueue) {
         policy.sessionID = sessionID
+        policy.incarnation = incarnation
         policy.parentEventQueue = queue
         engine = Engine(policy: policy)
     }

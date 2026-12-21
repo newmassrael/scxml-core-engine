@@ -48,7 +48,7 @@ private final class Asked {
 private func working() throws -> (Asked, Engine<StaticInvokeTreePolicy>) {
     let asked = Asked()
     let policy = StaticInvokeTreePolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.registerInvoker(clock) { event in
