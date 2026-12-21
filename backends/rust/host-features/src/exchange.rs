@@ -1,0 +1,665 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! An outbound HTTP exchange the document states the retry of
+//! (`sce-host-http-exchange`, docs/SCE_HOST_FEATURES.md section 5;
+//! docs/adr/0150, D3 and D6).
+//!
+//! - **The request is kept before it is sent.** Under the invocation's
+//!   identity, in the store that keeps the session's checkpoints
+//!   ([`sce_rust_session_store::ExchangeStore`]), with the host clock's time.
+//!   A start under an identity that has a kept request is a repeat, with
+//!   `restarted` set or not, and sends the kept request, not the one the start
+//!   hands the host; a start under one with none was never sent.
+//! - **A request with `idempotent` true carries the invocation's key** in
+//!   every attempt (`sce_rust_crypto::idempotency`), and no attempt of it
+//!   starts later than the deployment's `idempotency_window_ms` after its
+//!   kept time: past it the exchange completes `outcome_unknown`.
+//! - **A repeat of a `POST` or a `PATCH` without a key is not sent**: it
+//!   completes `outcome_unknown` (Birrell and Nelson, 1984).
+//! - **A transient outcome is sent again**, up to `retry_max` times: no
+//!   response, `408`, `429`, `502`, `503`, `504`, and `409` for a keyed
+//!   request. Each wait is the standard library's `retry_next_backoff` and
+//!   `retry_jittered` (`sce:std/mesh`), the functions the Mesh's sends wait
+//!   by, a `Retry-After` longer than it and at most `retry_max_ms` honoured. A
+//!   `Retry-After` past `retry_max_ms`, or a wait that would end past the
+//!   invocation's deadline, is not waited: the exchange completes with the
+//!   attempt's outcome.
+
+use sce_rust_crypto::idempotency::{idempotency_key, IDEMPOTENCY_KEY_FIELD};
+use sce_rust_mesh::generated::retry_jittered::retry_jittered;
+use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
+use sce_rust_session_store::{Keeping, KeptRequest};
+use serde_json::json;
+
+use crate::http::{
+    acceptable, answered, header_lines, HttpRequest, HttpResponse, TransportFailure, NOT_IDEMPOTENT,
+};
+use crate::{record, Invocation, NamedBounds, Outcome, Params, ReferenceHost, Transport};
+
+/// The type of an exchange retried under its invocation's key.
+pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
+
+/// The most times a request states it is sent again.
+pub const RETRY_MAX: u8 = 10;
+
+/// The least `retry_multiplier_milli`: a wait does not shrink.
+const MULTIPLIER_MIN_MILLI: u16 = 1000;
+
+/// The failure that does not say nothing changed (docs/SCE_HOST_FEATURES.md,
+/// section 1).
+const OUTCOME_UNKNOWN: &str = "outcome_unknown";
+
+/// The failure of an exchange the host could not keep, or tell from a kept
+/// one, before anything was sent: the store or the clock could not be read,
+/// or the key could not be made.
+const UNAVAILABLE: &str = "unavailable";
+
+/// What the deployment states of the servers its exchanges reach, which a host
+/// that serves [`HTTP_EXCHANGE`] is not made without
+/// (`crate::ReferenceHost::set_exchange_policy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExchangePolicy {
+    idempotency_window_ms: u64,
+    jitter_pct: u8,
+}
+
+impl ExchangePolicy {
+    /// Servers that keep an idempotency key for `idempotency_window_ms`, and
+    /// waits spread by up to `jitter_pct` percent either way; `None` for a
+    /// window of 0 or a spread past 100.
+    pub fn new(idempotency_window_ms: u64, jitter_pct: u8) -> Option<Self> {
+        (idempotency_window_ms > 0 && jitter_pct <= 100).then_some(Self {
+            idempotency_window_ms,
+            jitter_pct,
+        })
+    }
+
+    /// How long the servers keep a key: no attempt of a keyed request starts
+    /// later than this after its request was kept.
+    pub fn idempotency_window_ms(&self) -> u64 {
+        self.idempotency_window_ms
+    }
+
+    /// How far each wait is spread either way, in percent of itself.
+    pub fn jitter_pct(&self) -> u8 {
+        self.jitter_pct
+    }
+}
+
+/// The request an exchange sends, as it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Request {
+    method: String,
+    url: String,
+    /// The document's header lines, as it wrote them.
+    headers: String,
+    body: String,
+    /// Whether every attempt carries the invocation's key.
+    keyed: bool,
+}
+
+impl Request {
+    /// The bytes the store keeps: the JSON array of its five members.
+    fn kept(&self) -> Vec<u8> {
+        serde_json::to_vec(&(
+            &self.method,
+            &self.url,
+            &self.headers,
+            &self.body,
+            self.keyed,
+        ))
+        .expect("an array of texts and a boolean is JSON")
+    }
+
+    /// The request `bytes` keep, `None` for bytes that keep none.
+    fn of_kept(bytes: &[u8]) -> Option<Self> {
+        let (method, url, headers, body, keyed): (String, String, String, String, bool) =
+            serde_json::from_slice(bytes).ok()?;
+        Some(Self {
+            method,
+            url,
+            headers,
+            body,
+            keyed,
+        })
+    }
+}
+
+/// How the document states a transient outcome is sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Retry {
+    max: u8,
+    initial_ms: u32,
+    max_ms: u32,
+    multiplier_milli: u16,
+}
+
+/// The request and retry `params` state, or `None` when the host refuses them
+/// (`invalid_argument`): those of `sce-host-http-fetch`
+/// ([`crate::http::acceptable`]); a `retry_max` past [`RETRY_MAX`]; a
+/// `retry_multiplier_milli` below 1000; a number or a boolean that is none; a
+/// retry with a first wait of 0 or a longest wait below the first, which no
+/// wait is made from; a `POST` or a `PATCH` sent again without a key, which
+/// a server may apply twice; and a keyed request whose document writes the
+/// key's field itself, which the host writes.
+fn arguments(params: &Params, bounds: &NamedBounds) -> Option<(Request, Retry)> {
+    let text = |name: &str| params.get(name).map(String::as_str).unwrap_or("");
+    let (method, url, headers, body) = (text("method"), text("url"), text("headers"), text("body"));
+    if !acceptable(method, url, headers, body, bounds) {
+        return None;
+    }
+    let retry = Retry {
+        max: text("retry_max").parse().ok()?,
+        initial_ms: text("retry_initial_ms").parse().ok()?,
+        max_ms: text("retry_max_ms").parse().ok()?,
+        multiplier_milli: text("retry_multiplier_milli").parse().ok()?,
+    };
+    let keyed = match text("idempotent") {
+        "true" => true,
+        "false" => false,
+        _ => return None,
+    };
+    if retry.max > RETRY_MAX || retry.multiplier_milli < MULTIPLIER_MIN_MILLI {
+        return None;
+    }
+    if retry.max > 0 && (retry.initial_ms == 0 || retry.max_ms < retry.initial_ms) {
+        return None;
+    }
+    if retry.max > 0 && NOT_IDEMPOTENT.contains(&method) && !keyed {
+        return None;
+    }
+    if keyed
+        && header_lines(headers)?
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_KEY_FIELD))
+    {
+        return None;
+    }
+    Some((
+        Request {
+            method: method.to_string(),
+            url: url.to_string(),
+            headers: headers.to_string(),
+            body: body.to_string(),
+            keyed,
+        },
+        retry,
+    ))
+}
+
+/// Whether the host refuses an exchange of `params` before it starts it.
+pub(crate) fn refuses(params: &Params, bounds: &NamedBounds) -> bool {
+    arguments(params, bounds).is_none()
+}
+
+/// The fields of the result record at their zero, `attempts` the requests
+/// sent: what a failure carries.
+pub(crate) fn zero(attempts: u8) -> serde_json::Value {
+    json!({ "status": 0, "headers": "", "body": "", "attempts": attempts })
+}
+
+/// The failure `code` after `attempts` requests were sent.
+fn failed(code: &str, attempts: u8) -> Outcome {
+    let mut fields = zero(attempts);
+    fields["error"] = json!(code);
+    Outcome::Done(fields.to_string())
+}
+
+/// Whether a response of `status` reports a condition expected to pass: `408`,
+/// `429`, `502`, `503` and `504`, and, for a request that carries a key,
+/// `409`, by which a server says a request with that key is still being
+/// processed.
+fn transient(status: u16, keyed: bool) -> bool {
+    matches!(status, 408 | 429 | 502 | 503 | 504) || (keyed && status == 409)
+}
+
+/// Perform an exchange of `invocation`, whose arguments were accepted, within
+/// `deadline_ms` of its start when its document gave one.
+pub(crate) fn perform<T: Transport>(
+    host: &mut ReferenceHost<T>,
+    invocation: &Invocation,
+    params: &Params,
+    deadline_ms: Option<u64>,
+) -> Outcome {
+    let id = invocation.id.as_str();
+    let policy = host
+        .exchange_policy
+        .expect("a host that serves the exchange holds its policy");
+    let Some((given, retry)) = arguments(params, &host.bounds) else {
+        unreachable!("the arguments were accepted")
+    };
+    let Some(began) = host.clock.read() else {
+        sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: the clock gave no time");
+        return failed(UNAVAILABLE, 0);
+    };
+    let Ok(now_ms) = u64::try_from(began.utc_ms) else {
+        return failed(UNAVAILABLE, 0);
+    };
+    let identity = invocation.identity();
+    let kept = match host.exchanges.kept_request(&identity) {
+        Ok(kept) => kept,
+        Err(why) => {
+            sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: no kept request read, {why}");
+            return failed(UNAVAILABLE, 0);
+        }
+    };
+    // The key is made before the request is kept: a kept request is the mark
+    // that it may have been sent.
+    let mut key = None;
+    let (request, kept_ms, repeat) = match kept {
+        Some(kept) => (Request::of_kept(&kept.request), kept.kept_ms, true),
+        None => {
+            if given.keyed {
+                match key_of(host, invocation, now_ms) {
+                    Some(made) => key = Some(made),
+                    None => return failed(UNAVAILABLE, 0),
+                }
+            }
+            let keeping = KeptRequest {
+                request: given.kept(),
+                kept_ms: now_ms,
+            };
+            match host.exchanges.keep_request(&identity, &keeping) {
+                Ok(Keeping::Kept) => (Some(given), now_ms, false),
+                // Another start of the invocation kept its request first.
+                Ok(Keeping::Held(other)) => (Request::of_kept(&other.request), other.kept_ms, true),
+                Err(why) => {
+                    sce_rust_runtime::sce_log_info!(
+                        "{HTTP_EXCHANGE} {id}: the request was not kept, {why}"
+                    );
+                    return failed(UNAVAILABLE, 0);
+                }
+            }
+        }
+    };
+    let Some(request) = request else {
+        sce_rust_runtime::sce_log_info!("{HTTP_EXCHANGE} {id}: the kept request is unreadable");
+        return failed(UNAVAILABLE, 0);
+    };
+    if repeat && !request.keyed && NOT_IDEMPOTENT.contains(&request.method.as_str()) {
+        sce_rust_runtime::sce_log_info!(
+            "{HTTP_EXCHANGE} {id}: a {} without a key, started again, is not sent again",
+            request.method
+        );
+        return failed(OUTCOME_UNKNOWN, 0);
+    }
+    if request.keyed && key.is_none() {
+        match key_of(host, invocation, now_ms) {
+            Some(made) => key = Some(made),
+            None => return failed(UNAVAILABLE, 0),
+        }
+    }
+    let Some(mut headers) = header_lines(&request.headers) else {
+        return failed(UNAVAILABLE, 0);
+    };
+    if let Some(key) = key {
+        headers.push((IDEMPOTENCY_KEY_FIELD.to_string(), key));
+    }
+    let sent = HttpRequest {
+        method: request.method.clone(),
+        url: request.url.clone(),
+        headers,
+        body: request.body.clone(),
+    };
+    let deadline_at = deadline_ms.map(|ms| {
+        began
+            .monotonic_ms
+            .saturating_add(i64::try_from(ms).unwrap_or(i64::MAX))
+    });
+    let mut attempts: u8 = 0;
+    let mut backoff: Option<i64> = None;
+    loop {
+        if request.keyed {
+            let now = host
+                .clock
+                .read()
+                .and_then(|reading| u64::try_from(reading.utc_ms).ok());
+            let within = now
+                .is_some_and(|now| now.saturating_sub(kept_ms) <= policy.idempotency_window_ms());
+            if !within {
+                sce_rust_runtime::sce_log_info!(
+                    "{HTTP_EXCHANGE} {id}: past the window the servers keep a key in, not sent"
+                );
+                return failed(OUTCOME_UNKNOWN, attempts);
+            }
+        }
+        attempts += 1;
+        let answer = host.transport.exchange(&sent);
+        let again = match &answer {
+            Err(TransportFailure::Network) => true,
+            Ok(Some(response)) => transient(response.status, request.keyed),
+            _ => false,
+        };
+        if !again || attempts > retry.max {
+            return finish(host, id, &request.method, answer, attempts);
+        }
+        let next = match backoff {
+            None => i64::from(retry.initial_ms),
+            Some(prev) => match retry_next_backoff(
+                prev,
+                f64::from(retry.multiplier_milli) / 1000.0,
+                i64::from(retry.max_ms),
+            ) {
+                Ok(next) => next,
+                Err(_) => return finish(host, id, &request.method, answer, attempts),
+            },
+        };
+        backoff = Some(next);
+        let mut wait = spread(host, next, policy.jitter_pct());
+        if let Ok(Some(response)) = &answer {
+            let now = host.clock.read().map(|reading| reading.utc_ms);
+            if let Some(after) = retry_after(response, now) {
+                if after > i64::from(retry.max_ms) {
+                    sce_rust_runtime::sce_log_info!(
+                        "{HTTP_EXCHANGE} {id}: Retry-After {after} ms is past retry_max_ms"
+                    );
+                    return finish(host, id, &request.method, answer, attempts);
+                }
+                wait = wait.max(after);
+            }
+        }
+        if let Some(at) = deadline_at {
+            let ends = host
+                .clock
+                .read()
+                .map(|reading| reading.monotonic_ms.saturating_add(wait));
+            if ends.is_none_or(|ends| ends > at) {
+                return finish(host, id, &request.method, answer, attempts);
+            }
+        }
+        host.clock.sleep(u64::try_from(wait).unwrap_or(0));
+    }
+}
+
+/// The value of the key every attempt of `invocation` carries, made at
+/// `now_ms`; `None` when the key ring makes none.
+fn key_of<T: Transport>(
+    host: &mut ReferenceHost<T>,
+    invocation: &Invocation,
+    now_ms: u64,
+) -> Option<String> {
+    let ReferenceHost {
+        keyring, random, ..
+    } = host;
+    match idempotency_key(keyring, &invocation.identity(), now_ms, random) {
+        Ok(key) => Some(key),
+        Err(why) => {
+            sce_rust_runtime::sce_log_info!(
+                "{HTTP_EXCHANGE} {}: no idempotency key, {why}",
+                invocation.id
+            );
+            None
+        }
+    }
+}
+
+/// The wait `base` spread by up to `pct` percent either way, from a number
+/// the host's random source draws (`retry_jittered`); `base` itself when the
+/// source gives nothing.
+fn spread<T: Transport>(host: &mut ReferenceHost<T>, base: i64, pct: u8) -> i64 {
+    let mut drawn = [0u8; 8];
+    if !host.random.fill(&mut drawn) {
+        return base;
+    }
+    retry_jittered(base, i64::from(pct), i64::from_le_bytes(drawn) & i64::MAX).unwrap_or(base)
+}
+
+/// The operation's outcome after its last attempt answered `answer`.
+fn finish<T: Transport>(
+    host: &mut ReferenceHost<T>,
+    id: &str,
+    method: &str,
+    answer: Result<Option<HttpResponse>, TransportFailure>,
+    attempts: u8,
+) -> Outcome {
+    match answer {
+        Ok(Some(response)) => match answered(method, response, &host.bounds) {
+            Ok(mut fields) => {
+                fields["attempts"] = json!(attempts);
+                record(fields)
+            }
+            Err(code) => failed(code, attempts),
+        },
+        Ok(None) => {
+            host.held.push(id.to_string());
+            Outcome::Hold
+        }
+        Err(why) => failed(why.code(), attempts),
+    }
+}
+
+/// The wait in milliseconds a response's `Retry-After` asks for (RFC 9110
+/// section 10.2.3): its delay in seconds, or the time from `now_utc_ms` to its
+/// HTTP-date, none below 0. `None` for a response without the field, or with
+/// one that is neither, or a date when the clock gives no time.
+fn retry_after(response: &HttpResponse, now_utc_ms: Option<i64>) -> Option<i64> {
+    let (_, value) = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))?;
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        // A delay too long for the number is longer than any wait.
+        return Some(
+            value
+                .parse::<i64>()
+                .map_or(i64::MAX, |seconds| seconds.saturating_mul(1000)),
+        );
+    }
+    let now = now_utc_ms?;
+    let at = http_date_ms(value, now)?;
+    Some(at.saturating_sub(now).max(0))
+}
+
+/// The three-letter names of the months, as an HTTP-date spells them.
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// The milliseconds since 1970 of an HTTP-date (RFC 9110 section 5.6.7) in any
+/// of its three forms: `Sun, 06 Nov 1994 08:49:37 GMT`, the obsolete
+/// `Sunday, 06-Nov-94 08:49:37 GMT`, whose year of two digits is the latest
+/// with those digits no more than 50 years after `now_utc_ms`, and the
+/// obsolete `Sun Nov  6 08:49:37 1994`. `None` for a text that is none.
+fn http_date_ms(text: &str, now_utc_ms: i64) -> Option<i64> {
+    let (day, month, year, clock) = if let Some((_, rest)) = text.split_once(", ") {
+        match rest.split(' ').collect::<Vec<_>>().as_slice() {
+            [day, month, year, clock, "GMT"] if year.len() == 4 => (
+                day.parse::<u32>().ok()?,
+                *month,
+                year.parse::<i64>().ok()?,
+                *clock,
+            ),
+            [date, clock, "GMT"] => {
+                let mut parts = date.split('-');
+                let (Some(day), Some(month), Some(year), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    return None;
+                };
+                if year.len() != 2 {
+                    return None;
+                }
+                let two = year.parse::<i64>().ok()?;
+                let now_year = year_of_day(now_utc_ms.div_euclid(86_400_000));
+                let mut full = now_year - now_year.rem_euclid(100) + two;
+                if full > now_year + 50 {
+                    full -= 100;
+                }
+                (day.parse::<u32>().ok()?, month, full, *clock)
+            }
+            _ => return None,
+        }
+    } else {
+        match text.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [_, month, day, clock, year] if year.len() == 4 => (
+                day.parse::<u32>().ok()?,
+                *month,
+                year.parse::<i64>().ok()?,
+                *clock,
+            ),
+            _ => return None,
+        }
+    };
+    let month = MONTHS.iter().position(|name| *name == month)?;
+    let mut parts = clock.split(':');
+    let (Some(hour), Some(minute), Some(second), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let (hour, minute, second) = (
+        hour.parse::<i64>().ok()?,
+        minute.parse::<i64>().ok()?,
+        second.parse::<i64>().ok()?,
+    );
+    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = day_of(year, u32::try_from(month).ok()? + 1, day);
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1_000)
+}
+
+/// The days since 1970-01-01 of a date of the proleptic Gregorian calendar
+/// (H. Hinnant, "chrono-Compatible Low-Level Date Algorithms").
+fn day_of(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let month = i64::from(month);
+    let of_year =
+        (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let of_era_days = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + of_era_days - 719_468
+}
+
+/// The year of the day `days` after 1970-01-01, the inverse of [`day_of`]'s.
+fn year_of_day(days: i64) -> i64 {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted - era * 146_097;
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * of_year + 2) / 153;
+    let year = year_of_era + era * 400;
+    if month_index >= 10 {
+        year + 1
+    } else {
+        year
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 9110 section 5.6.7's example, 784111777 seconds after 1970, in its
+    /// three forms.
+    const EXAMPLE_MS: i64 = 784_111_777_000;
+
+    /// 2026-01-01T00:00:00Z.
+    const IN_2026_MS: i64 = 1_767_225_600_000;
+
+    fn answered_with(value: &str) -> HttpResponse {
+        HttpResponse {
+            status: 503,
+            headers: vec![("Retry-After".to_string(), value.to_string())],
+            body: Vec::new(),
+        }
+    }
+
+    /// Red if a form were not read, or a day or a year were counted off by one.
+    #[test]
+    fn an_http_date_is_read_in_each_of_its_three_forms() {
+        for text in [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ] {
+            assert_eq!(http_date_ms(text, IN_2026_MS), Some(EXAMPLE_MS), "{text}");
+        }
+        assert_eq!(
+            http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT", IN_2026_MS),
+            Some(0)
+        );
+        assert_eq!(
+            http_date_ms("Thursday, 01-Jan-26 00:00:00 GMT", IN_2026_MS),
+            Some(IN_2026_MS),
+            "a year of two digits no more than 50 years ahead is this century's"
+        );
+        assert_eq!(year_of_day(IN_2026_MS / 86_400_000), 2026);
+        assert_eq!(year_of_day(IN_2026_MS / 86_400_000 - 1), 2025);
+        for text in [
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Foo 1994 08:49:37 GMT",
+            "Sun, 32 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 24:00:00 GMT",
+            "tomorrow",
+        ] {
+            assert_eq!(http_date_ms(text, IN_2026_MS), None, "{text}");
+        }
+    }
+
+    /// A delay in seconds is that many thousand milliseconds, a date the time
+    /// to it, a date already past no wait. Red if the delay were read as
+    /// milliseconds.
+    #[test]
+    fn a_retry_after_is_a_delay_or_a_date() {
+        assert_eq!(retry_after(&answered_with("120"), None), Some(120_000));
+        assert_eq!(
+            retry_after(
+                &answered_with("Thu, 01 Jan 2026 00:00:05 GMT"),
+                Some(IN_2026_MS)
+            ),
+            Some(5_000)
+        );
+        assert_eq!(
+            retry_after(
+                &answered_with("Thu, 01 Jan 1970 00:00:00 GMT"),
+                Some(IN_2026_MS)
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            retry_after(&answered_with("99999999999999999999"), None),
+            Some(i64::MAX)
+        );
+        assert_eq!(retry_after(&answered_with("soon"), Some(IN_2026_MS)), None);
+        let without = HttpResponse {
+            status: 503,
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        assert_eq!(retry_after(&without, Some(IN_2026_MS)), None);
+    }
+
+    /// Red if a status the ADR names were left out, or `409` repeated without a
+    /// key, or a `500` repeated.
+    #[test]
+    fn the_transient_statuses_are_those_expected_to_pass() {
+        for status in [408, 429, 502, 503, 504] {
+            assert!(transient(status, false), "{status}");
+        }
+        assert!(transient(409, true));
+        assert!(!transient(409, false));
+        for status in [200, 400, 401, 404, 422, 500] {
+            assert!(!transient(status, true), "{status}");
+        }
+    }
+
+    /// The kept bytes read back as the request they keep. Red if a member were
+    /// dropped.
+    #[test]
+    fn a_kept_request_reads_back_as_itself() {
+        let request = Request {
+            method: "POST".to_string(),
+            url: "https://api.example.com/orders".to_string(),
+            headers: "Content-Type: application/json".to_string(),
+            body: "{\"n\":1}".to_string(),
+            keyed: true,
+        };
+        assert_eq!(Request::of_kept(&request.kept()), Some(request));
+        assert_eq!(Request::of_kept(b"not json"), None);
+    }
+}
