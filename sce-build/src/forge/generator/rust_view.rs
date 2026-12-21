@@ -2927,6 +2927,9 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     // docs/adr/0225, D7: the keep holds what the walk starts with, what it
     // keeps and notes of each entry and what judges it, so the walk is handed
     // the hook, the reader, the site's rule and the keep, and nothing else.
+    // Whether it judges and holds the first entry are types of the keep
+    // (seventh amendment), which its builders choose and the binding leaves
+    // to them.
     let heading = if headed { ".heading(&mut _first)" } else { "" };
     // The entry's view as an expression names it: its lifetime the frame's,
     // left to the compiler.
@@ -2935,7 +2938,7 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
         None => notes.entry.to_string(),
     };
     let keep = format!(
-        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
+        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
         args = list.start_args(),
         kept = notes.keep(),
     );

@@ -325,15 +325,32 @@ impl<L, A: Law> Lawful<L, A> {
 /// What a scan does with each entry it has read whole, before it reads the
 /// next: a view's scan of a list hands each entry to the judgement of the
 /// list's law ([`Judging`]), and a list with no law to `()`, which does
-/// nothing (docs/adr/0065 §6 R8). A chain's scan is handed its judge as a
-/// trait object, and none where it judges nothing, so a judge is a value of
-/// the scan and no type of it (docs/adr/0195).
+/// nothing (docs/adr/0065 §6 R8). A chain's scan holds its judge in its keep
+/// as a type of the keep (`crate::codec::Kept`), `()` where it judges
+/// nothing, so a scan that judges nothing holds no call of a judge and one
+/// that judges calls its judge by its type (docs/adr/0225, D7, seventh
+/// amendment).
 pub trait Judge<E: ?Sized> {
+    /// Whether the judge does anything with an entry: `false` for `()` alone,
+    /// so a scan handed no other judge does nothing with an entry for it. A
+    /// method and not a constant, so a judge is still a trait object where a
+    /// caller hands one; a scan whose keep holds the judge by its type reads
+    /// it where the scan is compiled.
+    #[inline(always)]
+    fn judges(&self) -> bool {
+        true
+    }
+
     /// Take `entry`, the next entry the scan read whole.
     fn judge(&mut self, entry: &E);
 }
 
 impl<E: ?Sized> Judge<E> for () {
+    #[inline(always)]
+    fn judges(&self) -> bool {
+        false
+    }
+
     #[inline(always)]
     fn judge(&mut self, _: &E) {}
 }
@@ -341,6 +358,11 @@ impl<E: ?Sized> Judge<E> for () {
 /// A judge lent: what it makes of the entries is its owner's once the scan is
 /// done.
 impl<E: ?Sized, J: Judge<E> + ?Sized> Judge<E> for &mut J {
+    #[inline(always)]
+    fn judges(&self) -> bool {
+        (**self).judges()
+    }
+
     #[inline(always)]
     fn judge(&mut self, entry: &E) {
         (**self).judge(entry);
@@ -353,6 +375,11 @@ impl<E: ?Sized, J: Judge<E> + ?Sized> Judge<E> for &mut J {
 /// view declares no judge of its own (docs/adr/0225, D2, amendment of
 /// 2026-12-17).
 impl<E: ?Sized, A: Judge<E>, B: Judge<E>> Judge<E> for (A, B) {
+    #[inline(always)]
+    fn judges(&self) -> bool {
+        self.0.judges() || self.1.judges()
+    }
+
     #[inline(always)]
     fn judge(&mut self, entry: &E) {
         self.0.judge(entry);

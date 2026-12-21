@@ -1467,8 +1467,17 @@ impl ChainAdmit {
 /// more is made of ([`NonEmptyListView::scanned`](crate::view::NonEmptyListView::scanned)),
 /// so the walker answers its count alone; and, where the site judges each
 /// entry by what no rank says, a law's judgement or the kinds a gate tests
-/// entry by entry, that judge, as the trait object every such site hands
-/// (docs/adr/0195).
+/// entry by entry, that judge.
+///
+/// Whether it judges and whether it holds the first entry apart are types of
+/// the keep, `J` and `F`, not values (docs/adr/0225, D7, seventh amendment):
+/// `()` judges nothing and [`NoFirst`] holds nothing, so the walk of a view
+/// that does neither holds no call of a judge and no copy of an entry, and a
+/// view that judges calls its judge by its type. A consumer's x86_64 image
+/// measured the walk that asked both of the keep at run time: every walk of
+/// its extension entries held the spill of the keep and the call of an
+/// out-of-line keep that judged through a trait object and copied the entry by
+/// its `Clone`, which no view of those walks asked for.
 ///
 /// The identity is read once, by the admission, and an identity known only in
 /// a build with a feature is kept only there and noted in every build
@@ -1477,9 +1486,10 @@ impl ChainAdmit {
 /// the view keeps both as its first entry and in a slot. An entry the admission
 /// or the hook refused is not counted, so it is neither kept nor noted. One type
 /// for every view whose chain's entries are of one type and are read with as
-/// many inputs, so no view declares a judge to keep or note them, and the read
-/// of a view and its form held in place hand the same one (docs/adr/0140).
-pub struct Kept<'n, E, const K: usize> {
+/// many inputs, judges alike and holds its first entry alike, so no view
+/// declares a keep of its own, and the read of a view and its form held in
+/// place hand the same one (docs/adr/0140).
+pub struct Kept<'n, E, const K: usize, J = (), F = NoFirst> {
     /// The inputs the next entry is read with.
     args: [u8; K],
     /// The slots, each none until the chain holds an entry of its identity.
@@ -1487,10 +1497,11 @@ pub struct Kept<'n, E, const K: usize> {
     /// Where the first entry of each kind stands among the entries the scan
     /// counted, none until the chain holds one.
     first: &'n mut [Option<usize>],
-    /// Where the view holds the chain's first entry, none until it holds one.
-    head: Option<&'n mut Option<E>>,
-    /// What judges each entry the scan counts by what no rank says.
-    judge: Option<&'n mut dyn Judge<E>>,
+    /// Where the view holds the chain's first entry ([`HoldsFirst`]).
+    head: F,
+    /// What judges each entry the scan counts by what no rank says, `()`
+    /// where nothing does.
+    judge: J,
     /// Where the first entry counted ends, from where the scan began; 0 where
     /// it counted none.
     first_end: usize,
@@ -1505,12 +1516,14 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
             args,
             slots: Default::default(),
             first: Default::default(),
-            head: None,
-            judge: None,
+            head: NoFirst,
+            judge: (),
             first_end: 0,
         }
     }
+}
 
+impl<'n, E, const K: usize, J, F> Kept<'n, E, K, J, F> {
     /// This keep, putting each entry the walker counts in the slot of `slots`
     /// the site's rule names for the rank of its identity, each slot one of
     /// them.
@@ -1527,21 +1540,31 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
         Self { first, ..self }
     }
 
-    /// This keep, keeping besides the chain's first entry in `head`.
+    /// This keep, keeping besides the chain's first entry in `head`: a keep
+    /// of another type, whose walk holds the first entry it counts.
     #[inline]
-    pub fn heading(self, head: &'n mut Option<E>) -> Self {
-        Self {
-            head: Some(head),
-            ..self
+    pub fn heading(self, head: &'n mut Option<E>) -> Kept<'n, E, K, J, &'n mut Option<E>> {
+        Kept {
+            args: self.args,
+            slots: self.slots,
+            first: self.first,
+            head,
+            judge: self.judge,
+            first_end: self.first_end,
         }
     }
 
-    /// This keep, handing besides each entry the walker counts to `judge`.
+    /// This keep, handing besides each entry the walker counts to `judge`: a
+    /// keep of another type, whose walk calls `judge` by its type.
     #[inline]
-    pub fn judging(self, judge: &'n mut dyn Judge<E>) -> Self {
-        Self {
-            judge: Some(judge),
-            ..self
+    pub fn judging<G: Judge<E>>(self, judge: G) -> Kept<'n, E, K, G, F> {
+        Kept {
+            args: self.args,
+            slots: self.slots,
+            first: self.first,
+            head: self.head,
+            judge,
+            first_end: self.first_end,
         }
     }
 
@@ -1553,15 +1576,16 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
     }
 }
 
-impl<E: Clone, const K: usize> Kept<'_, E, K> {
+impl<E: Clone, const K: usize, J: Judge<E>, F: HoldsFirst<E>> Kept<'_, E, K, J, F> {
     /// Whether this keep does anything with an entry beside noting where the
     /// first ends, `by_rank` saying whether the site's rule places an entry by
     /// its rank ([`ChainSiteRule::places_by_rank`]): it judges entries, holds
     /// the first, or keeps or notes one by its rank. Asked once for each walk,
-    /// so a walk whose view keeps nothing hands it no entry.
+    /// so a walk whose view keeps nothing hands it no entry; whether it judges
+    /// or holds the first is its type's, known where the walk is compiled.
     #[inline(always)]
     fn keeps(&self, by_rank: bool) -> bool {
-        self.judge.is_some() || self.head.is_some() || by_rank
+        self.judge.judges() || F::HOLDS || by_rank
     }
 
     /// Note that the `count`th entry the scan counted ends `end` bytes from
@@ -1579,39 +1603,64 @@ impl<E: Clone, const K: usize> Kept<'_, E, K> {
     /// kind where it places it in none: judge it, note it as the first of its
     /// kind where a gate asks for it and none was before it, and put it in its
     /// slot, in place of the entry of that identity kept before it, and, the
-    /// first entry counted, where the view holds its chain's first entry.
+    /// first entry counted, where the view holds its chain's first entry, a
+    /// copy where it puts it in a slot too.
     ///
-    /// Held in place in the walk is what every view does, a note of a kind and
-    /// a move of the entry into its slot, a copy of its bytes; an entry a judge
-    /// is handed, or the first one where the view holds it apart, is kept by
-    /// one function out of line for each entry type ([`keep_judged`]), so no
-    /// walk holds the call through the judge or the copy of an entry by its
-    /// `Clone` a view that holds it twice takes. A consumer's x86_64 image
-    /// measured a walk that held both, once its chains' views were walked by
-    /// one instance with a view that keeps its first entry apart
-    /// (docs/adr/0225, D7, sixth amendment).
+    /// Held in place in the walk, and each part only where the keep's type
+    /// asks for it: a judge that is `()` and a first entry held by
+    /// [`NoFirst`] compile to nothing, so the walk of a view that keeps by
+    /// rank alone notes a kind and moves the entry into its slot.
     #[inline(always)]
     fn counted(&mut self, entry: E, count: u32, (slot, kind): (usize, usize)) {
-        let first = count == 1;
-        if self.judge.is_some() || (first && self.head.is_some()) {
-            let head = if first {
-                self.head.as_deref_mut()
-            } else {
-                None
-            };
-            keep_judged(
-                (self.judge.as_deref_mut(), head),
-                (&mut *self.slots, &mut *self.first),
-                entry,
-                count,
-                (slot, kind),
-            );
-            return;
-        }
+        self.judge.judge(&entry);
         note_kind(self.first, count, kind);
-        if let Some(slot) = self.slots.get_mut(slot) {
+        let slot = self.slots.get_mut(slot);
+        if F::HOLDS && count == 1 {
+            match slot {
+                Some(slot) => {
+                    self.head.hold(entry.clone());
+                    slot.set(entry);
+                }
+                None => self.head.hold(entry),
+            }
+        } else if let Some(slot) = slot {
             slot.set(entry);
         }
+    }
+}
+
+/// Where a keep ([`Kept`]) holds its chain's first entry: nowhere
+/// ([`NoFirst`]), or in the `Option` a view holds it in, `&mut Option<E>`,
+/// where the view holds the chain as its first entry and the list after it
+/// ([`Kept::heading`]). A type of the keep, so the walk of a view that holds
+/// no first entry apart holds no test of it and no copy (docs/adr/0225, D7,
+/// seventh amendment).
+pub trait HoldsFirst<E> {
+    /// Whether the keep holds the first entry.
+    const HOLDS: bool;
+
+    /// Hold `entry`, the first entry the walk counted.
+    fn hold(&mut self, entry: E);
+}
+
+/// The keep of a view that holds no first entry apart ([`HoldsFirst`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoFirst;
+
+impl<E> HoldsFirst<E> for NoFirst {
+    const HOLDS: bool = false;
+
+    #[inline(always)]
+    fn hold(&mut self, _entry: E) {}
+}
+
+/// The first entry held where a view holds it.
+impl<E> HoldsFirst<E> for &mut Option<E> {
+    const HOLDS: bool = true;
+
+    #[inline(always)]
+    fn hold(&mut self, entry: E) {
+        **self = Some(entry);
     }
 }
 
@@ -1625,37 +1674,6 @@ fn note_kind(first: &mut [Option<usize>], count: u32, kind: usize) {
             // The entry stands last among those counted.
             *noted = Some(usize::try_from(count - 1).unwrap_or(usize::MAX));
         }
-    }
-}
-
-/// What a keep ([`Kept::counted`]) does with `entry`, the `count`th entry a
-/// scan counted, where a judge is handed each entry or the view holds the
-/// chain's first entry apart and this is it: hand it to `judge`, note it as
-/// the first of the kind `kind` ([`note_kind`]), and put it in the slot
-/// `slot` of `slots` and in `head`, a copy by its `Clone` where it is put
-/// in both. One function out of line for each entry type, generic over no
-/// walk and no hook: the walk of a view that does neither calls it never and
-/// holds neither the call through the judge nor the copy.
-#[inline(never)]
-fn keep_judged<'j, E: Clone>(
-    (judge, head): (Option<&mut (dyn Judge<E> + 'j)>, Option<&mut Option<E>>),
-    (slots, first): (&mut [Maybe<E>], &mut [Option<usize>]),
-    entry: E,
-    count: u32,
-    (slot, kind): (usize, usize),
-) {
-    if let Some(judge) = judge {
-        judge.judge(&entry);
-    }
-    note_kind(first, count, kind);
-    match (slots.get_mut(slot), head) {
-        (Some(slot), Some(head)) => {
-            *head = Some(entry.clone());
-            slot.set(entry);
-        }
-        (Some(slot), None) => slot.set(entry),
-        (None, Some(head)) => *head = Some(entry),
-        (None, None) => {}
     }
 }
 
@@ -2156,7 +2174,7 @@ pub fn read_entry_body<'f, B, H>(
 pub fn walk_chain<'f, W, C, H, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
-    keep: &mut Kept<'_, W::Entry<'f>, K>,
+    keep: &mut Kept<'_, W::Entry<'f>, K, impl Judge<W::Entry<'f>>, impl HoldsFirst<W::Entry<'f>>>,
 ) -> u32
 where
     W: ListWalkWith<'f, H, K>,
@@ -2431,7 +2449,7 @@ pub fn walk_chain_with<'f, W, H, A, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     rule: ChainSiteRule<A>,
-    keep: &mut Kept<'_, W::Entry<'f>, K>,
+    keep: &mut Kept<'_, W::Entry<'f>, K, impl Judge<W::Entry<'f>>, impl HoldsFirst<W::Entry<'f>>>,
 ) -> u32
 where
     W: ListWalkWith<'f, H, K>,
@@ -3893,7 +3911,11 @@ mod tests {
     fn a_keep_that_only_notes_or_only_holds_the_first_entry_is_handed_each_entry() {
         // Identities 2, 5 and 1 of [`ADMIT`], to the end of the frame.
         const FRAME: &[u8] = &[0x08, 0x14, 0x04];
-        let walked = |slot_of: &[u8], kind_of: &[u8], keep: &mut Kept<'_, Entry, 1>| {
+        fn walked<F: HoldsFirst<Entry>>(
+            slot_of: &[u8],
+            kind_of: &[u8],
+            keep: &mut Kept<'_, Entry, 1, (), F>,
+        ) -> (u32, Result<(), CodecError>) {
             let admit = plain(&ADMIT).placing(places_at(slot_of), places_at(kind_of));
             let mut r = SceReader::new(FRAME);
             let count = walk_chain_with::<Walk, (), _, 1>(
@@ -3903,7 +3925,7 @@ mod tests {
                 keep,
             );
             (count, r.verdict())
-        };
+        }
         let mut kinds = [None; 2];
         let mut noting = scan().noting(&mut kinds);
         assert_eq!(walked(&[], &NOTED_FIVE_TWO, &mut noting), (3, Ok(())));
@@ -4453,7 +4475,7 @@ mod tests {
                 &mut self,
                 reader: &mut SceReader<'f>,
                 rule: ChainSiteRule<A>,
-                keep: &mut Kept<'_, Entry, K>,
+                keep: &mut Kept<'_, Entry, K, impl Judge<Entry>, impl HoldsFirst<Entry>>,
             ) -> u32
             where
                 W: ListWalkWith<'f, Self, K> + ListWalk<K, Entry<'f> = Entry>,
@@ -4663,61 +4685,74 @@ mod tests {
         }
     }
 
-    /// The scan of a chain of [`Entry`] by its rule as data, with no hook, as
-    /// one function: what it judges each entry by is its keep's.
-    type ScanByData = fn(
-        &mut SceReader<'static>,
-        &mut (),
-        ChainSiteRule<AdmitsEvery<Tables>>,
-        &mut Kept<'_, Entry, 1>,
-    ) -> u32;
-
-    /// The scan of a chain of [`Entry`] by its rule as a type, with no hook,
-    /// as one function.
-    type ScanByType = fn(&mut SceReader<'static>, &mut (), &mut Kept<'_, Entry, 1>) -> u32;
-
-    /// The judge is a value a scan's keep holds and not a type the scan is made
-    /// at, so one function of the scan judges by each judge it is handed, and by
-    /// none (docs/adr/0195, docs/adr/0225, D7): the notes two sites take of one
-    /// chain, each a type of its own, are one instance of the scan.
+    /// docs/adr/0225, D7, seventh amendment: the judge is a type of the scan's
+    /// keep, so a scan calls its judge by its type and a scan handed none
+    /// (`()`) holds no call of one. Each judge a scan is handed is handed every
+    /// entry it counts, by the rule as data and as a type alike, and a pair of
+    /// judges judges where either does.
+    ///
+    /// Turns red where `Kept::counted` leaves out the call of its judge, where
+    /// `Judge::judges` says `()` judges or another judge does not, or where
+    /// `Kept::keeps` hands no entry to a keep that judges and keeps nothing by
+    /// rank.
     #[test]
-    fn one_function_of_a_scan_judges_by_each_judge_it_is_handed() {
+    fn a_scan_calls_the_judge_its_keep_holds_by_its_type() {
         let frame: &'static [u8] = &[2, 3, 9, 4];
-        let by_data: ScanByData = walk_chain_with::<Walk, (), AdmitsEvery<Tables>, 1>;
-        let by_type: ScanByType = walk_chain::<Walk, FrameAny, (), 1>;
         let rule = rule_of(&FRAME_ANY, EVERY);
         let mut tallied = tally();
         let mut counted = Counts(0);
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &mut (), rule, &mut scan().judging(&mut tallied)),
+            walk_chain_with::<Walk, (), _, 1>(
+                &mut r,
+                &mut (),
+                rule,
+                &mut scan().judging(&mut tallied)
+            ),
             3
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_data(&mut r, &mut (), rule, &mut scan().judging(&mut counted)),
+            walk_chain_with::<Walk, (), _, 1>(
+                &mut r,
+                &mut (),
+                rule,
+                &mut scan().judging(&mut counted)
+            ),
             3
         );
         let mut r = SceReader::new(frame);
-        assert_eq!(by_data(&mut r, &mut (), rule, &mut scan()), 3);
+        assert_eq!(
+            walk_chain_with::<Walk, (), _, 1>(&mut r, &mut (), rule, &mut scan()),
+            3
+        );
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
         assert_eq!(counted.0, 3);
         let mut tallied = tally();
         let mut counted = Counts(0);
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_type(&mut r, &mut (), &mut scan().judging(&mut tallied)),
+            walk_chain::<Walk, FrameAny, (), 1>(
+                &mut r,
+                &mut (),
+                &mut scan().judging((&mut tallied, &mut counted))
+            ),
             3
         );
         let mut r = SceReader::new(frame);
         assert_eq!(
-            by_type(&mut r, &mut (), &mut scan().judging(&mut counted)),
+            walk_chain::<Walk, FrameAny, (), 1>(&mut r, &mut (), &mut scan()),
             3
         );
-        let mut r = SceReader::new(frame);
-        assert_eq!(by_type(&mut r, &mut (), &mut scan()), 3);
         assert_eq!(tallied.judged.as_slice(), &[2, 3, 4][..]);
         assert_eq!(counted.0, 3);
+        let mut counted = Counts(0);
+        assert!(!Judge::<Entry>::judges(&()));
+        assert!(Judge::<Entry>::judges(&&mut counted));
+        assert!(Judge::<Entry>::judges(&((), &mut counted)));
+        assert!(!Judge::<Entry>::judges(&((), ())));
+        assert!(!<NoFirst as HoldsFirst<Entry>>::HOLDS);
+        assert!(<&mut Option<Entry> as HoldsFirst<Entry>>::HOLDS);
     }
 
     /// The head's bits 5 and 6 hold the value 3 on an entry of the reserved

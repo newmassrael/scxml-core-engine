@@ -482,7 +482,7 @@ QUIET_READS='(read_entry_body|show_body|ChainBodiesShown|BodyHook).*::(Quiet|Obs
 # 2026-12-21). They are printed, not held: the set is read for the shapes a
 # consumer's image takes.
 WALKS_WALK='^sce_forge_runtime::chain::walk_chain_with::<([^,<>]*, )?[^,<>]*::codec_walks_(handed_)?entry::CodecWalks(Handed)?EntryWalk, [^,<>]*::Observer, '
-READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body|keep_judged)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$'
+READ_FUNCTIONS='^sce_forge_runtime::chain::(walk_chain_with|judge_entry_body|read_entry_body|read_known_body)::<|^<sce_forge_runtime::chain::ChainAdmit>::(admit_judged|known_body)(::<.*>)?$|^<sce_forge_runtime::records::AdmissionSet>::body_number$'
 held_walks=(
     'walks of the chains handed a hook of bodies:'"$SHOWN_WALKS"':2'
     'walks of the chains handed an empty hook:'"$QUIET_WALKS"':2'

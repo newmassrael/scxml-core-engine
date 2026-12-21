@@ -1145,7 +1145,7 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
         r#"
 use ::sce_forge_runtime::codec::{
     walk_chain_with, Admits, ChainBodiesShown, ChainHook, ChainSite, ChainSiteRule,
-    EntryCarriers, EntryRefused, Kept, ListWalk, ListWalkWith, SceReader,
+    EntryCarriers, EntryRefused, HoldsFirst, Judge, Kept, ListWalk, ListWalkWith, SceReader,
 };
 
 type EntryView = codec_chain_admit_entry::CodecChainAdmitEntryView;
@@ -1166,7 +1166,7 @@ impl<'f> ChainHook<'f, EntryView> for Walks {
         &mut self,
         reader: &mut SceReader<'f>,
         rule: ChainSiteRule<A>,
-        keep: &mut Kept<'_, EntryView, K>,
+        keep: &mut Kept<'_, EntryView, K, impl Judge<EntryView>, impl HoldsFirst<EntryView>>,
     ) -> u32
     where
         Self: Sized,
