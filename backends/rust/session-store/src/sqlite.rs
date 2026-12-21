@@ -30,6 +30,9 @@ use crate::membership::{
     Admission, Delegation, Ended, Joining, Member, Membership, MembershipStore, Offer, Offered,
     Person, PersonKey, Renewal, Revocation, Terms,
 };
+use crate::outbound_credentials::{
+    OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
+};
 use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
@@ -49,7 +52,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 20;
+const LAYOUT_VERSION: i64 = 21;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -522,6 +525,20 @@ const LAYOUT_20: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// What layout 21 adds to layout 20: the credentials outbound exchanges present (ADR 0150, D5;
+/// module [`crate::outbound_credentials`]), by name: their secrets as the host writes them, when
+/// the access token they hold expires, until when a refresh of them is claimed, and the generation
+/// a conditional write is made over.
+const LAYOUT_21: &str = "
+    CREATE TABLE outbound_credentials (
+        name TEXT NOT NULL PRIMARY KEY,
+        secrets BLOB NOT NULL,
+        expires_ms INTEGER NOT NULL,
+        claimed_until_ms INTEGER NOT NULL,
+        generation INTEGER NOT NULL
+    ) WITHOUT ROWID;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -624,10 +641,10 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 20] = [
+    const ADDITIONS: [&str; 21] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
-        LAYOUT_18, LAYOUT_19, LAYOUT_20,
+        LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -2162,6 +2179,129 @@ fn kept_request_of(
                 })
             },
         )
+        .optional()?)
+}
+
+/// The credentials of outbound exchanges (module [`crate::outbound_credentials`]), each row's
+/// generation a number of the store's counter, so a row provisioned again after its removal does
+/// not take a generation it had.
+impl OutboundCredentialStore for SqliteStore {
+    fn provision_outbound(&self, name: &str, secrets: &[u8]) -> Result<u64, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        let generation = next_number(&transaction)?;
+        transaction
+            .prepare_cached(
+                "INSERT OR REPLACE INTO outbound_credentials \
+                 (name, secrets, expires_ms, claimed_until_ms, generation) \
+                 VALUES (?1, ?2, 0, 0, ?3)",
+            )?
+            .execute((name, secrets, generation))?;
+        transaction.commit()?;
+        Ok(generation)
+    }
+
+    fn outbound_credential(&self, name: &str) -> Result<Option<OutboundCredentialRow>, Failure> {
+        outbound_credential_of(&self.connection(), name)
+    }
+
+    fn write_outbound(
+        &self,
+        name: &str,
+        read: u64,
+        write: &OutboundWrite,
+    ) -> Result<OutboundWritten, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        match outbound_credential_of(&transaction, name)? {
+            None => return Ok(OutboundWritten::Gone),
+            Some(row) if row.generation != read => return Ok(OutboundWritten::Moved(row)),
+            Some(_) => (),
+        }
+        let generation = next_number(&transaction)?;
+        transaction
+            .prepare_cached(
+                "UPDATE outbound_credentials SET secrets = COALESCE(?2, secrets), \
+                 expires_ms = ?3, claimed_until_ms = ?4, generation = ?5 WHERE name = ?1",
+            )?
+            .execute((
+                name,
+                write.secrets.as_deref(),
+                moment(write.expires_ms),
+                moment(write.claimed_until_ms),
+                generation,
+            ))?;
+        transaction.commit()?;
+        Ok(OutboundWritten::Written { generation })
+    }
+
+    fn remove_outbound(&self, name: &str) -> Result<bool, Failure> {
+        let removed = self
+            .connection()
+            .prepare_cached("DELETE FROM outbound_credentials WHERE name = ?1")?
+            .execute((name,))?;
+        Ok(removed == 1)
+    }
+
+    fn outbound_after(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<OutboundCredentialRow>, Failure> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let connection = self.connection();
+        let rows: Vec<OutboundCredentialRow> = match after {
+            None => connection
+                .prepare_cached(
+                    "SELECT name, secrets, expires_ms, claimed_until_ms, generation \
+                     FROM outbound_credentials ORDER BY name LIMIT ?1",
+                )?
+                .query_map((limit,), outbound_row)?
+                .collect::<rusqlite::Result<_>>()?,
+            Some(after) => connection
+                .prepare_cached(
+                    "SELECT name, secrets, expires_ms, claimed_until_ms, generation \
+                     FROM outbound_credentials WHERE name > ?1 ORDER BY name LIMIT ?2",
+                )?
+                .query_map((after, limit), outbound_row)?
+                .collect::<rusqlite::Result<_>>()?,
+        };
+        Ok(rows)
+    }
+
+    fn reseal_outbound(&self, name: &str, held: &[u8], secrets: &[u8]) -> Result<bool, Failure> {
+        let changed = self
+            .connection()
+            .prepare_cached(
+                "UPDATE outbound_credentials SET secrets = ?3 WHERE name = ?1 AND secrets = ?2",
+            )?
+            .execute((name, held, secrets))?;
+        Ok(changed == 1)
+    }
+}
+
+/// A row of `outbound_credentials`.
+fn outbound_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutboundCredentialRow> {
+    Ok(OutboundCredentialRow {
+        name: row.get(0)?,
+        secrets: row.get(1)?,
+        expires_ms: row.get(2)?,
+        claimed_until_ms: row.get(3)?,
+        generation: row.get(4)?,
+    })
+}
+
+/// The row of the credential `name` in `connection`, if it holds one.
+fn outbound_credential_of(
+    connection: &Connection,
+    name: &str,
+) -> Result<Option<OutboundCredentialRow>, Failure> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT name, secrets, expires_ms, claimed_until_ms, generation \
+             FROM outbound_credentials WHERE name = ?1",
+        )?
+        .query_row((name,), outbound_row)
         .optional()?)
 }
 
