@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The mood a frame of the codec message fixture states: an enum a binary
+  codec's field is of (docs/adr/0102, section 1.1, as amended 2026-12-21).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum" name="codec_message_mood"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="calm" value="0"/>
+      <sce:variant name="loud" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An entry of the chain of options a ping carries: a code and its bytes,
+  whose length the encoding writes and the record view does not hold.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_option">
+  <datamodel>
+    <sce:field id="code" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="len" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="data" sce:type="bytes" sce:byte="2"
+               sce:bit-size="length-ref" sce:length-field="len"
+               sce:max-size="8"/>
+  </datamodel>
+</scxml>

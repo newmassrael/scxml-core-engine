@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A binary codec named as a message type (docs/adr/0102, section 1.1, as
+  amended 2026-12-21): a stamp as a variable-length integer, a mood of an
+  enum, and a tag that chooses the arm of the variant, a ping that carries a
+  chain of options, a pong, or the pong of every other tag. Its record view
+  is
+
+    stamp: uint64
+    mood: enum:mood
+    arm: union:codec_message_frame_arm
+      ping  -> codec_message_ping { seq: uint32,
+                                    options: list<record:codec_message_option>[4] }
+      pong  -> codec_message_pong { echo: uint16 }
+      other -> codec_message_frame_other { kind: uint8, echo: uint16 }
+
+  and the tag and an option's length are the encoding's, no field of it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_frame">
+  <sce:import src="codec_message_mood.scxml" kind="enum" as="mood"/>
+  <sce:import src="codec_message_ping.scxml" kind="codec" as="ping"/>
+  <sce:import src="codec_message_pong.scxml" kind="codec" as="pong"/>
+  <datamodel>
+    <sce:field id="stamp" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="mood" sce:type="enum:mood" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="kind" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="ping"/>
+      <sce:arm value="0x02" type="pong" default="true"/>
+      <sce:default type="pong"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

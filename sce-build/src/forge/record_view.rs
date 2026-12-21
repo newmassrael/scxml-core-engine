@@ -8,31 +8,89 @@
 //! record it holds that no document declares, and every reader of a codec's
 //! value reads the derived record as it reads a written one.
 //!
-//! One derivation serves each reader: the row of a link a machine receives,
-//! whose event carries the record view of the value the row decodes
-//! (docs/adr/0111, D1, [`crate::forge::link_rows`]).
+//! One derivation serves each reader, which differ in what they reach
+//! ([`Reach`]):
+//!
+//! - the row of a link a machine receives, whose event carries the record view
+//!   of the value the row decodes (docs/adr/0111, D1,
+//!   [`crate::forge::link_rows`]): a positional codec's fields, each record
+//!   named `<Codec>View`;
+//! - a message type of the test profile (docs/adr/0102, section 1.1, as
+//!   amended 2026-12-21, [`message_view`]): every value read from octets
+//!   alone, positional, CBOR and content-line, each record named by the
+//!   codec's unit name.
+//!
+//! A message type's view holds what the link's does and more:
+//!
+//! - a field of an enumeration is a value of that enum, read in the scope of
+//!   the codec's own imports;
+//! - a chain of entries (`<sce:tlv-chain>`) is a list of the entry's record view,
+//!   bounded by the chain's `max-depth` (the number its limit takes);
+//! - a gated list is a list that may be absent, `optional<list<T>[N]>`;
+//! - a variant is a field `arm` of the union `<codec>_arm`, one case per arm,
+//!   named by the alias the codec reads the arm's body by and holding the
+//!   body's record view (none for a body of no field); the catch-all arm
+//!   (`<sce:default>`) is the case `other`, whose record `<codec>_other` holds the
+//!   tag it read and then the body's fields. The tag is a value of the enum
+//!   `<codec>_arm_tag`, each variant numbered by its arm's tag;
+//! - a content-line codec is the table of docs/adr/0102, section 4.1, with a
+//!   line record `<codec>_<entry>_line` for each repeated property that has a
+//!   parameter or a separator;
+//! - a CBOR codec is its entries, each of its own type (docs/adr/0102,
+//!   section 4.3).
+//!
+//! What the view has no form for is refused by name, as
+//! `generate/unsupported-feature`: a codec that takes a flag input or its
+//! variant's tag from its caller, a field bounded by a limit the build fixes,
+//! a flag the encoding derives from a field that holds other bits (a gate's
+//! flag, a fixed flag, a part of a tag, a chain's continuation flag), which no
+//! record holds a part of, and a text read by a grammar.
 
 use std::path::{Path, PathBuf};
 
-use crate::forge::codec_roles::{self, ElementId, Role};
+use crate::forge::codec_roles::{self, CodecRoles, ElementId, Role};
+use crate::forge::error::{ForgeError, GenerateError, ValidationError};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, EventSchemaModel, ForgeDocument, ForgeImport,
-    ForgeKind, SceType,
+    BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry, EntryType,
+    EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType, TlvTerminateStrategy,
 };
-use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
+use crate::forge::value_type::{
+    Bound, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant, TypeScope, ValueType,
+};
 
 /// A record the build derives, by its alias, with its schema and its scoped
 /// description ([`crate::forge::seam_call::record`]).
-pub(crate) type Derived = (String, EventSchemaModel, ScopedRecord);
+pub type Derived = (String, EventSchemaModel, ScopedRecord);
 
 /// The fields of a record view, each with its type, and the scope they name
 /// the records of their types in.
 pub(crate) type ViewFields = (Vec<(String, ValueType)>, TypeScope);
 
+/// The field of a message type's record view that holds its codec's variant.
+pub const ARM_FIELD: &str = "arm";
+
+/// The case of a variant's union that holds a value of its catch-all arm
+/// (`<sce:default>`), which reads every tag no other arm names.
+pub const OTHER_ARM: &str = "other";
+
 /// The alias of the record a link derives for the record view of the codec
 /// named `codec` (docs/adr/0111, D1): `<Codec>View`.
 pub fn view_alias(codec: &str) -> String {
     format!("{}View", crate::filters::to_pascal_case(codec.to_string()))
+}
+
+/// What a record view is derived for, which decides what it reaches and how
+/// the records it makes are named.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// The value a link's row carries (docs/adr/0111, D1): a positional
+    /// codec's fields, each record under [`view_alias`].
+    #[default]
+    Link,
+    /// A message type of the test profile (docs/adr/0102, section 1.1): every
+    /// value read from octets alone, each record named by its codec's unit
+    /// name.
+    Message,
 }
 
 /// A codec as the record view reads it: its model, its imports, the directory
@@ -51,6 +109,12 @@ pub(crate) fn read_codec(dir: &Path, imports: &[ForgeImport], alias: &str) -> Op
     let import = imports
         .iter()
         .find(|import| import.alias == alias && import.kind == ForgeKind::Codec)?;
+    read_import(dir, import)
+}
+
+/// The codec `import` names, resolved against `dir`, read; `None` where its
+/// document cannot be read as a codec.
+fn read_import(dir: &Path, import: &ForgeImport) -> Option<ReadCodec> {
     let parsed = crate::forge::import_source::imported(dir, import)
         .ok()?
         .parsed?;
@@ -77,13 +141,131 @@ pub(crate) enum Refused {
     Taken { what: String, id: String },
 }
 
+/// The record view of a codec a profile document names as a message type
+/// (docs/adr/0102, section 1.1): the record, named by the codec's unit name
+/// and travelling under it as its event, its schema, and every record the
+/// view derives, itself among them, each by its alias.
+#[derive(Debug, Clone)]
+pub struct MessageView {
+    /// The alias the importing document names the codec by.
+    pub alias: String,
+    /// The record view, read in its own scope.
+    pub record: ScopedRecord,
+    /// The record view as an event schema.
+    pub schema: EventSchemaModel,
+    /// Every record the view derives, the view itself among them, in the
+    /// order they were made.
+    pub made: Vec<Derived>,
+}
+
+/// The record view of the codec `import` names, resolved against `dir`, as a
+/// message type (docs/adr/0102, section 1.1).
+///
+/// Refused by name (`generate/unsupported-feature`) where its value cannot be
+/// read from octets alone, a codec that takes a flag input or its variant's
+/// tag from its caller, and where an entry has no type of the profile, naming
+/// the input or the entry; `validation/duplicate-id` where two records it
+/// derives take one name.
+pub fn message_view(dir: &Path, import: &ForgeImport) -> Result<MessageView, ForgeError> {
+    let refusal = |refused: Refused| message_refusal(&import.alias, refused);
+    let codec = read_import(dir, import).ok_or_else(|| {
+        refusal(Refused::Unread(format!(
+            "the codec '{}' could not be read",
+            import.src
+        )))
+    })?;
+    let name = &codec.model.name;
+    if let Some(input) = codec.model.flag_inputs.first() {
+        return Err(refusal(Refused::Unsupported(format!(
+            "the codec '{name}' takes the flag input '{}' from its caller, and a message's value \
+             is read from its octets alone",
+            input.name
+        ))));
+    }
+    if codec
+        .model
+        .variant
+        .as_ref()
+        .is_some_and(|variant| variant.tag_field.is_none())
+    {
+        return Err(refusal(Refused::Unsupported(format!(
+            "the codec '{name}' takes the tag of its variant from its caller, and a message's \
+             value is read from its octets alone"
+        ))));
+    }
+    let mut views = Views::message();
+    let (alias, record) = views.view(&codec).map_err(refusal)?;
+    let schema = views
+        .made()
+        .iter()
+        .find(|(made, ..)| *made == alias)
+        .map(|(_, schema, _)| schema.clone())
+        .ok_or_else(|| {
+            refusal(Refused::Unread(format!(
+                "the record view of the codec '{name}' was not made"
+            )))
+        })?;
+    Ok(MessageView {
+        alias: import.alias.clone(),
+        record,
+        schema,
+        made: views.into_made(),
+    })
+}
+
+/// The refusal `refused` is, of the codec a document imports as `alias` and
+/// names as a message type.
+fn message_refusal(alias: &str, refused: Refused) -> ForgeError {
+    let import = format!("<sce:import kind=\"codec\" as=\"{alias}\">");
+    match refused {
+        Refused::Unread(why) => GenerateError::InvalidConfig(format!("{import}: {why}")).into(),
+        Refused::Unsupported(why) => GenerateError::unsupported(format!(
+            "{import}: a message type is the record view of its codec, and {why} \
+             (docs/adr/0102, section 1.1)"
+        ))
+        .into(),
+        Refused::Taken { what, id } => ValidationError::DuplicateId {
+            kind: ForgeKind::Codec,
+            what,
+            id,
+        }
+        .into(),
+    }
+}
+
+/// The scope a profile document that imports `imports`, resolved against `dir`,
+/// names its types in: the types its imports declare
+/// ([`crate::forge::import_source::type_scope`]) and the record view of each
+/// codec it imports, under the codec's alias (docs/adr/0102, section 1.1).
+/// The refusal of a codec's view is given with the line of its import.
+pub fn message_scope(
+    imports: &[ForgeImport],
+    dir: &Path,
+) -> Result<TypeScope, (ForgeError, Option<u32>)> {
+    let mut scope = crate::forge::import_source::type_scope(imports, dir);
+    for import in imports.iter().filter(|i| i.kind == ForgeKind::Codec) {
+        let view = message_view(dir, import).map_err(|error| (error, import.line))?;
+        scope.records.insert(view.alias, view.record);
+    }
+    Ok(scope)
+}
+
 /// The derived records of the record views read so far, each made once.
 #[derive(Default)]
 pub(crate) struct Views {
+    reach: Reach,
     made: Vec<Derived>,
 }
 
 impl Views {
+    /// No view read yet, for a message type.
+    pub(crate) fn message() -> Self {
+        Self {
+            reach: Reach::Message,
+            made: Vec::new(),
+        }
+    }
+
     /// The records made so far, each once, in the order they were made.
     pub(crate) fn made(&self) -> &[Derived] {
         &self.made
@@ -101,13 +283,24 @@ impl Views {
     /// own ([`Self::record`]).
     pub(crate) fn fields(&mut self, codec: &ReadCodec) -> Result<ViewFields, Refused> {
         let name = &codec.model.name;
-        if !matches!(codec.model.encoding, CodecEncoding::Positional) {
-            return Err(Refused::Unsupported(format!(
-                "the codec '{name}' is not positional, and a record view is derived of a \
-                 positional codec's fields"
-            )));
+        match (self.reach, &codec.model.encoding) {
+            (_, CodecEncoding::Positional) => {}
+            (Reach::Link, _) => {
+                return Err(Refused::Unsupported(format!(
+                    "the codec '{name}' is not positional, and a record view is derived of a \
+                     positional codec's fields"
+                )))
+            }
+            (Reach::Message, CodecEncoding::Cbor) => return Ok(cbor_fields(codec)),
+            (Reach::Message, CodecEncoding::ContentLine) => return self.content_line(codec),
+            (Reach::Message, CodecEncoding::Grammar) => {
+                return Err(Refused::Unsupported(format!(
+                    "the codec '{name}' reads a text by a grammar (sce:encoding=\"grammar\"), \
+                     whose value no table of docs/adr/0102, section 4, gives a record"
+                )))
+            }
         }
-        if codec.model.variant.is_some() {
+        if self.reach == Reach::Link && codec.model.variant.is_some() {
             return Err(Refused::Unsupported(format!(
                 "the codec '{name}' is a variant, and a record view of a value that is one of \
                  its arms is no record of fields"
@@ -123,8 +316,24 @@ impl Views {
             ) {
                 continue;
             }
+            if self.reach == Reach::Message {
+                held_whole(codec, field, &roles)?;
+            }
             let ty = self.field_type(codec, field, &mut scope)?;
             fields.push((field.id.clone(), ty));
+        }
+        if let Some(variant) = &codec.model.variant {
+            let arms = self.arms(codec, variant, &mut scope)?;
+            if fields.iter().any(|(id, _)| id == ARM_FIELD) {
+                return Err(Refused::Taken {
+                    what: format!(
+                        "field of the record view of the codec '{name}', which holds its \
+                         variant as '{ARM_FIELD}'"
+                    ),
+                    id: ARM_FIELD.to_string(),
+                });
+            }
+            fields.push((ARM_FIELD.to_string(), arms));
         }
         Ok((fields, scope))
     }
@@ -138,6 +347,7 @@ impl Views {
         scope: &mut TypeScope,
     ) -> Result<ValueType, Refused> {
         let name = &codec.model.name;
+        let message = self.reach == Reach::Message;
         let unsupported = |why: &str| {
             Refused::Unsupported(format!(
                 "the field '{}' of the codec '{name}' {why}",
@@ -153,6 +363,21 @@ impl Views {
         let present = match &field.bit_size {
             BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
                 match &field.sce_type {
+                    SceType::Enum(reference) if message => {
+                        let declared =
+                            crate::forge::import_source::type_scope(&codec.imports, &codec.dir)
+                                .enums
+                                .remove(&reference.alias)
+                                .ok_or_else(|| {
+                                    Refused::Unread(format!(
+                                "the field '{}' of the codec '{name}' is of the enum '{}', \
+                                 which could not be read",
+                                field.id, reference.alias
+                            ))
+                                })?;
+                        scope.enums.insert(reference.alias.clone(), declared);
+                        ValueType::Scalar(field.sce_type.clone())
+                    }
                     SceType::Enum(_) => {
                         return Err(unsupported(
                             "is of an enumeration, which the record view does not hold yet",
@@ -166,6 +391,14 @@ impl Views {
             }
             // docs/adr/0222: a bound the build that compiles the tree fixes is
             // no number the record states.
+            BitSize::Tail | BitSize::LengthRef { .. }
+                if message && field.bound_at_build().is_some() =>
+            {
+                return Err(unsupported(
+                    "is bounded by a limit the build that compiles the tree fixes \
+                     (docs/adr/0222), and the type of a message states its bound by a number",
+                ))
+            }
             BitSize::Tail | BitSize::LengthRef { .. } if field.bound_at_build().is_some() => {
                 return Err(unsupported(
                     "is bounded by a limit the build that compiles the tree fixes, which the \
@@ -201,6 +434,25 @@ impl Views {
                     max,
                 }
             }
+            BitSize::TlvChain {
+                terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+                ..
+            } if message => {
+                return Err(unsupported(&format!(
+                    "is a chain ended by the flag '{flag_name}' of its entries, which the \
+                     encoding derives, and a record holds no part of an entry's field"
+                )))
+            }
+            BitSize::TlvChain { .. } if message => {
+                let max = bound(field.declared_bound())?;
+                let body = field.tlv_chain_body_alias.as_deref().unwrap_or_default();
+                let (alias, scoped) = self.record(codec, body, field)?;
+                scope.records.insert(alias.clone(), scoped);
+                ValueType::List {
+                    elem: Box::new(ValueType::Record { alias }),
+                    max,
+                }
+            }
             BitSize::TlvChain { .. } => {
                 return Err(unsupported(
                     "is a chain of entries, which the record view does not hold yet",
@@ -209,7 +461,7 @@ impl Views {
         };
         match (&field.present_if, present) {
             (None, present) => Ok(present),
-            (Some(_), ValueType::List { .. }) => Err(unsupported(
+            (Some(_), ValueType::List { .. }) if !message => Err(unsupported(
                 "is a list a value may not hold, which the record view does not hold yet",
             )),
             (Some(_), present) => Ok(ValueType::Optional {
@@ -218,8 +470,270 @@ impl Views {
         }
     }
 
+    /// The union of the arms of `variant`, the variant of `codec`, added to
+    /// `scope` as `<codec>_arm`: a case per arm, in declaration order, named by the
+    /// alias the codec reads its body by, then the catch-all arm's, [`OTHER_ARM`].
+    fn arms(
+        &mut self,
+        codec: &ReadCodec,
+        variant: &CodecVariant,
+        scope: &mut TypeScope,
+    ) -> Result<ValueType, Refused> {
+        let name = &codec.model.name;
+        let union_alias = format!("{name}_arm");
+        let tag_alias = format!("{name}_arm_tag");
+        let mut union_scope = TypeScope::default();
+        let mut cases: Vec<ScopedCase> = Vec::new();
+        for arm in &variant.arms {
+            if cases.iter().any(|case| case.variant.name == arm.body_alias) {
+                return Err(Refused::Unsupported(format!(
+                    "the codec '{name}' reads two arms of its variant by the codec \
+                     '{}', and a case of the record view is named by the alias its arm's \
+                     body is read by: import the body once for each arm, under a name of its \
+                     own",
+                    arm.body_alias
+                )));
+            }
+            let body = self.arm_body(codec, &arm.body_alias)?;
+            let record = match self.fields(&body)?.0.is_empty() {
+                // docs/adr/0102, section 4.4: an arm with no body is a case of
+                // no record.
+                true => None,
+                false => {
+                    let (alias, scoped) = self.view(&body)?;
+                    union_scope.records.insert(alias.clone(), scoped);
+                    Some(alias)
+                }
+            };
+            cases.push(ScopedCase {
+                variant: ScopedVariant {
+                    name: arm.body_alias.clone(),
+                    value: i128::from(arm.value),
+                },
+                record,
+            });
+        }
+        if let Some(other) = &variant.default_arm {
+            let tag = match (&variant.tag_field, &variant.tag_flag, &variant.peek_byte) {
+                (Some(tag), None, None) if variant.tag_except.is_empty() => {
+                    codec.model.fields.iter().find(|field| field.id == *tag)
+                }
+                _ => None,
+            };
+            let Some(tag) = tag else {
+                return Err(Refused::Unsupported(format!(
+                    "the catch-all arm of the codec '{name}' keeps the tag it read from a part \
+                     of a byte, and a record holds no part of a field"
+                )));
+            };
+            if cases.iter().any(|case| case.variant.name == OTHER_ARM) {
+                return Err(Refused::Taken {
+                    what: format!(
+                        "case of the union of the arms of the codec '{name}', which names its \
+                         catch-all arm '{OTHER_ARM}'"
+                    ),
+                    id: OTHER_ARM.to_string(),
+                });
+            }
+            let body = self.arm_body(codec, &other.body_alias)?;
+            let (body_fields, body_scope) = self.fields(&body)?;
+            if body_fields.iter().any(|(id, _)| *id == tag.id) {
+                return Err(Refused::Taken {
+                    what: format!(
+                        "field of the catch-all arm of the codec '{name}', which holds the tag \
+                         it read as '{}'",
+                        tag.id
+                    ),
+                    id: tag.id.clone(),
+                });
+            }
+            let mut fields = vec![(tag.id.clone(), ValueType::Scalar(tag.sce_type.clone()))];
+            fields.extend(body_fields);
+            let alias = format!("{name}_{OTHER_ARM}");
+            let scoped = self.derive(
+                &alias,
+                alias.clone(),
+                format!("{}#{OTHER_ARM}-arm", codec.identity),
+                fields,
+                body_scope,
+            )?;
+            union_scope.records.insert(alias.clone(), scoped);
+            // A number past every arm's: the catch-all arm is read by every
+            // tag no arm names, and its case by none of theirs.
+            let past = cases
+                .iter()
+                .map(|case| case.variant.value)
+                .max()
+                .map_or(0, |most| most + 1);
+            cases.push(ScopedCase {
+                variant: ScopedVariant {
+                    name: OTHER_ARM.to_string(),
+                    value: past,
+                },
+                record: Some(alias),
+            });
+        }
+        let most = cases
+            .iter()
+            .map(|case| case.variant.value)
+            .max()
+            .unwrap_or_default();
+        union_scope.enums.insert(
+            tag_alias.clone(),
+            ScopedEnum {
+                identity: format!("{}#arm-tag", codec.identity),
+                name: tag_alias.clone(),
+                variants: cases.iter().map(|case| case.variant.clone()).collect(),
+                underlying: narrowest_unsigned(most),
+                strict: true,
+            },
+        );
+        scope.unions.insert(
+            union_alias.clone(),
+            ScopedUnion {
+                identity: format!("{}#arm", codec.identity),
+                name: union_alias.clone(),
+                tag: ARM_FIELD.to_string(),
+                tag_enum: tag_alias,
+                cases,
+                scope: union_scope,
+            },
+        );
+        Ok(ValueType::Union { alias: union_alias })
+    }
+
+    /// The codec an arm of `codec` reads its body by, the import `alias` names.
+    fn arm_body(&self, codec: &ReadCodec, alias: &str) -> Result<ReadCodec, Refused> {
+        read_codec(&codec.dir, &codec.imports, alias).ok_or_else(|| {
+            Refused::Unread(format!(
+                "an arm of the codec '{}' holds the codec '{alias}', which could not be read",
+                codec.model.name
+            ))
+        })
+    }
+
+    /// The fields of the record view of the content-line codec `codec`
+    /// (docs/adr/0102, section 4.1), each entry in declaration order: a
+    /// single-valued property and each parameter of one a field of its type,
+    /// optional where it is `optional<T>`; a property cut at a separator a list
+    /// of its values; a repeated property a list of its lines, each a line
+    /// record where the property has a parameter or a separator. A list's
+    /// fewest elements are one where the entry is required and none where it
+    /// is `optional<T>`.
+    fn content_line(&mut self, codec: &ReadCodec) -> Result<ViewFields, Refused> {
+        let name = &codec.model.name;
+        let entries = codec
+            .model
+            .content_line
+            .as_ref()
+            .map(|lines| lines.entries.as_slice())
+            .unwrap_or_default();
+        let types = crate::forge::import_source::type_scope(&codec.imports, &codec.dir);
+        let property_of = |entry: &ContentLineEntry| {
+            entries
+                .iter()
+                .find(|held| held.param.is_none() && held.property == entry.property)
+        };
+        let mut fields = Vec::new();
+        let mut scope = TypeScope::default();
+        for entry in entries {
+            if entry.param.is_some() {
+                // A parameter of a repeated property is a field of the
+                // property's line record.
+                if property_of(entry).is_some_and(|property| property.repeated) {
+                    continue;
+                }
+                fields.push((
+                    entry.id.clone(),
+                    line_entry_type(name, entry, &types, &mut scope)?,
+                ));
+                continue;
+            }
+            let required = matches!(entry.sce_type, EntryType::Scalar(_));
+            let least = u32::from(required);
+            let one = line_value(name, entry, &types, &mut scope)?;
+            let values = entry
+                .separator
+                .as_ref()
+                .map(|_| {
+                    entry.max_values.map(Bound::of).ok_or_else(|| {
+                        line_refused(
+                            name,
+                            entry,
+                            "is cut at a separator and states no sce:max-values, and a list of \
+                             the profile states its bound",
+                        )
+                    })
+                })
+                .transpose()?;
+            let ty = if entry.repeated {
+                let count = entry.max_count.ok_or_else(|| {
+                    line_refused(
+                        name,
+                        entry,
+                        "is a repeated property with no sce:max-count, and a list of the \
+                         profile states its bound",
+                    )
+                })?;
+                let params: Vec<&ContentLineEntry> = entries
+                    .iter()
+                    .filter(|held| held.param.is_some() && held.property == entry.property)
+                    .collect();
+                let elem = if params.is_empty() && values.is_none() {
+                    one
+                } else {
+                    let mut line_scope = TypeScope::default();
+                    let mut line = Vec::new();
+                    for param in params {
+                        line.push((
+                            param.id.clone(),
+                            line_entry_type(name, param, &types, &mut line_scope)?,
+                        ));
+                    }
+                    // A line holds its value, so the value is never optional
+                    // and a list of values holds one at least.
+                    let value = match values {
+                        Some(max) => ValueType::List {
+                            elem: Box::new(one),
+                            max: max.at_least(1),
+                        },
+                        None => one,
+                    };
+                    line.push((entry.id.clone(), value));
+                    let alias = format!("{name}_{}_line", entry.id);
+                    let scoped = self.derive(
+                        &alias,
+                        alias.clone(),
+                        format!("{}#{}-line", codec.identity, entry.id),
+                        line,
+                        line_scope,
+                    )?;
+                    scope.records.insert(alias.clone(), scoped);
+                    ValueType::Record { alias }
+                };
+                ValueType::List {
+                    elem: Box::new(elem),
+                    max: Bound::of(count).at_least(least),
+                }
+            } else if let Some(max) = values {
+                ValueType::List {
+                    elem: Box::new(one),
+                    max: max.at_least(least),
+                }
+            } else if required {
+                one
+            } else {
+                ValueType::Optional {
+                    elem: Box::new(one),
+                }
+            };
+            fields.push((entry.id.clone(), ty));
+        }
+        Ok((fields, scope))
+    }
+
     /// The record of the view of the codec `body` names among the imports of
-    /// `codec`, which `field` holds: made once, under [`view_alias`].
+    /// `codec`, which `field` holds: made once.
     fn record(
         &mut self,
         codec: &ReadCodec,
@@ -236,18 +750,25 @@ impl Views {
         self.view(&held)
     }
 
-    /// The record of the view of `codec`, made once under [`view_alias`].
+    /// The record of the view of `codec`, made once: a link's under
+    /// [`view_alias`], a message type's under the codec's unit name, which is
+    /// its record's name and the event it travels under.
     pub(crate) fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Refused> {
-        let alias = view_alias(&codec.model.name);
-        let identity = format!("{}#record-view", codec.identity);
-        if let Some((_, _, scoped)) = self.made.iter().find(|(made, ..)| *made == alias) {
-            if scoped.identity == identity {
-                return Ok((alias, scoped.clone()));
+        let (alias, record, event) = match self.reach {
+            Reach::Link => {
+                let alias = view_alias(&codec.model.name);
+                let record = crate::filters::to_snake_case(alias.clone());
+                (alias, record, format!("sce.link.view.{}", codec.model.name))
             }
-            return Err(Refused::Taken {
-                what: "alias of the record view of two codecs of one name".to_string(),
-                id: alias,
-            });
+            Reach::Message => (
+                codec.model.name.clone(),
+                codec.model.name.clone(),
+                codec.model.name.clone(),
+            ),
+        };
+        let identity = format!("{}#record-view", codec.identity);
+        if let Some(made) = self.made_as(&alias, &identity)? {
+            return Ok((alias, made));
         }
         let (fields, scope) = self.fields(codec)?;
         if fields.is_empty() {
@@ -256,10 +777,59 @@ impl Views {
                 codec.model.name
             )));
         }
+        let scoped = self.made_once(&alias, record, event, identity, fields, scope);
+        Ok((alias, scoped))
+    }
+
+    /// The record no document declares that a message type's view holds, made
+    /// once under `alias` with the name `name`, which is the event it is named by
+    /// too.
+    fn derive(
+        &mut self,
+        alias: &str,
+        name: String,
+        identity: String,
+        fields: Vec<(String, ValueType)>,
+        scope: TypeScope,
+    ) -> Result<ScopedRecord, Refused> {
+        if let Some(made) = self.made_as(alias, &identity)? {
+            return Ok(made);
+        }
+        let event = name.clone();
+        Ok(self.made_once(alias, name, event, identity, fields, scope))
+    }
+
+    /// The record made under `alias` already, where it is the one of
+    /// `identity`; refused where another record holds the alias.
+    fn made_as(&self, alias: &str, identity: &str) -> Result<Option<ScopedRecord>, Refused> {
+        match self.made.iter().find(|(made, ..)| made == alias) {
+            Some((_, _, scoped)) if scoped.identity == identity => Ok(Some(scoped.clone())),
+            Some(_) => Err(Refused::Taken {
+                what: match self.reach {
+                    Reach::Link => "alias of the record view of two codecs of one name",
+                    Reach::Message => "name of two records the record views of codecs derive",
+                }
+                .to_string(),
+                id: alias.to_string(),
+            }),
+            None => Ok(None),
+        }
+    }
+
+    /// The record `alias` names, of `fields` read in `scope`, made and kept.
+    fn made_once(
+        &mut self,
+        alias: &str,
+        name: String,
+        event: String,
+        identity: String,
+        fields: Vec<(String, ValueType)>,
+        scope: TypeScope,
+    ) -> ScopedRecord {
         let record = crate::forge::seam_call::record(
-            &alias,
-            crate::filters::to_snake_case(alias.clone()),
-            format!("sce.link.view.{}", codec.model.name),
+            alias,
+            name,
+            event,
             identity,
             fields,
             // A codec declares each field's type and wire and no mark.
@@ -268,6 +838,379 @@ impl Views {
         );
         let scoped = record.2.clone();
         self.made.push(record);
-        Ok((alias, scoped))
+        scoped
+    }
+}
+
+/// Refuse `field` of `codec` where it carries a flag the encoding derives:
+/// the field's other bits are the value's, and a record holds no part of a
+/// field.
+fn held_whole(codec: &ReadCodec, field: &CodecField, roles: &CodecRoles) -> Result<(), Refused> {
+    if field.flags.is_empty() {
+        return Ok(());
+    }
+    let derived = roles.derived().find_map(|(id, _)| match id {
+        ElementId::Flag {
+            field: carrier,
+            flag,
+        } if *carrier == field.id => Some(flag),
+        ElementId::Flag { .. } | ElementId::Field(_) | ElementId::Variant => None,
+    });
+    match derived {
+        Some(flag) => Err(Refused::Unsupported(format!(
+            "the field '{}' of the codec '{}' carries the flag '{flag}', which the encoding \
+             derives, and a record holds no part of a field",
+            field.id, codec.model.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The fields of the record view of the CBOR codec `codec` (docs/adr/0102,
+/// section 4.3): its entries by their ids, in declaration order, each of its
+/// own type, read in the scope of the codec's imports.
+fn cbor_fields(codec: &ReadCodec) -> ViewFields {
+    let fields = codec
+        .model
+        .cbor_entries
+        .iter()
+        .map(|entry| (entry.id.clone(), entry.sce_type.clone()))
+        .collect();
+    (
+        fields,
+        crate::forge::import_source::type_scope(&codec.imports, &codec.dir),
+    )
+}
+
+/// The refusal of the content-line entry `entry` of the codec `codec`, for
+/// `why`.
+fn line_refused(codec: &str, entry: &ContentLineEntry, why: &str) -> Refused {
+    Refused::Unsupported(format!(
+        "the entry '{}' of the codec '{codec}' {why}",
+        entry.id
+    ))
+}
+
+/// The type of one value of the content-line entry `entry` of the codec
+/// `codec`, an enum it names added to `scope` from `types`: a text or byte
+/// string bounded by its `sce:max-size`, or the scalar itself.
+fn line_value(
+    codec: &str,
+    entry: &ContentLineEntry,
+    types: &TypeScope,
+    scope: &mut TypeScope,
+) -> Result<ValueType, Refused> {
+    let scalar = match &entry.sce_type {
+        EntryType::Scalar(scalar) | EntryType::Optional { elem: scalar } => scalar,
+    };
+    let bounded = || {
+        entry.max_size.map(Bound::of).ok_or_else(|| {
+            line_refused(
+                codec,
+                entry,
+                "is a text with no sce:max-size, and a text of the profile states its bound",
+            )
+        })
+    };
+    Ok(match scalar {
+        SceType::String => ValueType::Text { max: bounded()? },
+        SceType::Bytes => ValueType::Bytes { max: bounded()? },
+        SceType::Enum(reference) => {
+            let declared = types.enums.get(&reference.alias).ok_or_else(|| {
+                Refused::Unread(format!(
+                    "the entry '{}' of the codec '{codec}' is of the enum '{}', which could not \
+                     be read",
+                    entry.id, reference.alias
+                ))
+            })?;
+            scope
+                .enums
+                .insert(reference.alias.clone(), declared.clone());
+            ValueType::Scalar(scalar.clone())
+        }
+        other => ValueType::Scalar(other.clone()),
+    })
+}
+
+/// The type of the content-line entry `entry` of the codec `codec` that is a
+/// field of a record, one value of it, optional where the entry is
+/// `optional<T>` ([`line_value`]).
+fn line_entry_type(
+    codec: &str,
+    entry: &ContentLineEntry,
+    types: &TypeScope,
+    scope: &mut TypeScope,
+) -> Result<ValueType, Refused> {
+    let one = line_value(codec, entry, types, scope)?;
+    Ok(match entry.sce_type {
+        EntryType::Scalar(_) => one,
+        EntryType::Optional { .. } => ValueType::Optional {
+            elem: Box::new(one),
+        },
+    })
+}
+
+/// The narrowest unsigned integer that holds `most`.
+fn narrowest_unsigned(most: i128) -> SceType {
+    if most <= i128::from(u8::MAX) {
+        SceType::Uint8
+    } else if most <= i128::from(u16::MAX) {
+        SceType::Uint16
+    } else if most <= i128::from(u32::MAX) {
+        SceType::Uint32
+    } else {
+        SceType::Uint64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{message_view, read_codec, MessageView, Refused, Views, ARM_FIELD, OTHER_ARM};
+    use crate::forge::error::{ForgeError, GenerateError};
+    use crate::forge::model::{ForgeImport, ForgeKind, SceType};
+    use crate::forge::value_type::ScopedRecord;
+
+    /// The directory of the fixture a message type of each shape is read from.
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/codec_message")
+    }
+
+    /// The codecs of the forge conformance fixtures.
+    fn resources() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+    }
+
+    /// The record view of the codec `src` of `dir`, imported as `alias`.
+    fn view(dir: &Path, src: &str, alias: &str) -> Result<MessageView, ForgeError> {
+        message_view(dir, &ForgeImport::written(ForgeKind::Codec, src, alias))
+    }
+
+    /// Each field of `record` as `<id>: <type>`, the type as the grammar
+    /// spells it.
+    fn shape(record: &ScopedRecord) -> Vec<String> {
+        record
+            .fields
+            .iter()
+            .map(|(id, ty)| format!("{id}: {ty}"))
+            .collect()
+    }
+
+    /// The detail of a refusal that is `generate/unsupported-feature`.
+    fn unsupported(error: ForgeError) -> String {
+        match error {
+            ForgeError::Generate(generate) => match *generate {
+                GenerateError::UnsupportedFeature { detail, .. } => detail,
+                other => panic!("an unsupported feature, not {other:?}"),
+            },
+            other => panic!("an unsupported feature, not {other:?}"),
+        }
+    }
+
+    /// docs/adr/0102, section 1.1, as amended 2026-12-21: a positional codec's
+    /// record view holds a VLE integer as its integer, a field of an enum as a
+    /// value of that enum, its variant as a union of its arms, each arm's
+    /// body as its own record view, the catch-all arm as a record of the tag
+    /// and the body, and a chain of entries as a list of the entry's view
+    /// bounded by the chain's depth; the encoding's tag and length are none of
+    /// its fields.
+    #[test]
+    fn a_binary_message_is_the_record_view_of_its_codec() {
+        let message =
+            view(&fixtures(), "codec_message_frame.scxml", "Frame").expect("the view is derived");
+        assert_eq!(message.alias, "Frame");
+        assert_eq!(message.record.name, "codec_message_frame");
+        assert_eq!(message.schema.event_name, "codec_message_frame");
+        assert_eq!(
+            shape(&message.record),
+            [
+                "stamp: uint64",
+                "mood: enum:mood",
+                "arm: union:codec_message_frame_arm"
+            ]
+        );
+        let mood = &message.record.scope.enums["mood"];
+        assert_eq!(mood.name, "codec_message_mood");
+        let arms = &message.record.scope.unions["codec_message_frame_arm"];
+        assert_eq!(arms.tag, ARM_FIELD);
+        let cases: Vec<(&str, i128, Option<&str>)> = arms
+            .cases
+            .iter()
+            .map(|case| {
+                (
+                    case.variant.name.as_str(),
+                    case.variant.value,
+                    case.record.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            cases,
+            [
+                ("ping", 1, Some("codec_message_ping")),
+                ("pong", 2, Some("codec_message_pong")),
+                (OTHER_ARM, 3, Some("codec_message_frame_other")),
+            ]
+        );
+        let tag = &arms.scope.enums[&arms.tag_enum];
+        assert_eq!(tag.name, "codec_message_frame_arm_tag");
+        assert_eq!(tag.underlying, SceType::Uint8);
+        let ping = &arms.scope.records["codec_message_ping"];
+        assert_eq!(
+            shape(ping),
+            [
+                "seq: uint32",
+                "options: list<record:codec_message_option>[4]"
+            ]
+        );
+        assert_eq!(
+            shape(&ping.scope.records["codec_message_option"]),
+            ["code: uint8", "data: bytes[8]"]
+        );
+        assert_eq!(
+            shape(&arms.scope.records["codec_message_pong"]),
+            ["echo: uint16"]
+        );
+        assert_eq!(
+            shape(&arms.scope.records["codec_message_frame_other"]),
+            ["kind: uint8", "echo: uint16"]
+        );
+        let made: Vec<&str> = message
+            .made
+            .iter()
+            .map(|(alias, ..)| alias.as_str())
+            .collect();
+        for record in [
+            "codec_message_frame",
+            "codec_message_ping",
+            "codec_message_option",
+            "codec_message_pong",
+            "codec_message_frame_other",
+        ] {
+            assert!(made.contains(&record), "{record} is made: {made:?}");
+        }
+    }
+
+    /// The link's reach is not widened: a link's row refuses the variant the
+    /// message type holds, in the words it refused it in before.
+    #[test]
+    fn a_link_row_still_refuses_a_variant() {
+        let codec = read_codec(
+            &fixtures(),
+            &[ForgeImport::written(
+                ForgeKind::Codec,
+                "codec_message_frame.scxml",
+                "Frame",
+            )],
+            "Frame",
+        )
+        .expect("the codec is read");
+        let refused = Views::default().view(&codec).map(|_| ());
+        assert_eq!(
+            refused,
+            Err(Refused::Unsupported(
+                "the codec 'codec_message_frame' is a variant, and a record view of a value \
+                 that is one of its arms is no record of fields"
+                    .to_string()
+            ))
+        );
+    }
+
+    /// docs/adr/0102, section 4.1: a repeated property with a parameter or a
+    /// separator is a list of line records, the parameters first and the
+    /// line's value last under the property's own id; a property cut at a
+    /// separator a list of its values; an optional list holds none at least.
+    #[test]
+    fn a_content_line_message_holds_a_line_record_for_a_repeated_property() {
+        let message = view(&resources(), "codec_content_line_records.scxml", "Records")
+            .expect("the view is derived");
+        assert_eq!(
+            shape(&message.record),
+            [
+                "uid: string[24]",
+                "attendee: list<record:codec_content_line_records_attendee_line>[3]",
+                "exdate: list<record:codec_content_line_records_exdate_line>[3]",
+                "categories: list<string[12]>[4]",
+                "geo: list<string[16]>[2]",
+            ]
+        );
+        let records = &message.record.scope.records;
+        assert_eq!(
+            shape(&records["codec_content_line_records_attendee_line"]),
+            [
+                "attendeeCn: optional<string[24]>",
+                "attendeeRole: string[16]",
+                "attendee: string[40]"
+            ]
+        );
+        assert_eq!(
+            shape(&records["codec_content_line_records_exdate_line"]),
+            [
+                "exdateTzid: optional<string[24]>",
+                "exdate: list<string[20]>[1..3]"
+            ]
+        );
+    }
+
+    /// docs/adr/0102, section 4.3: a CBOR codec's record view is its entries,
+    /// in declaration order, each of its own type.
+    #[test]
+    fn a_cbor_message_is_its_entries_each_of_its_own_type() {
+        let message =
+            view(&resources(), "codec_cbor_map.scxml", "Map").expect("the view is derived");
+        let ids: Vec<&str> = message
+            .record
+            .fields
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["source", "id", "pattern", "payload", "deadline", "urgent"]
+        );
+        assert_eq!(message.record.fields[0].1.to_string(), "string[64]");
+        assert_eq!(message.record.fields[4].1.to_string(), "optional<uint64>");
+    }
+
+    /// docs/adr/0102, section 1.1: a codec whose value is not read from
+    /// octets alone is no message type, refused naming its input.
+    #[test]
+    fn a_codec_that_takes_a_flag_input_or_its_tag_is_refused_by_name() {
+        let input = unsupported(
+            view(&resources(), "codec_some_arms_say.scxml", "Say").expect_err("refused"),
+        );
+        assert!(input.contains("takes the flag input 'N'"), "{input}");
+        assert!(
+            input.contains("<sce:import kind=\"codec\" as=\"Say\">"),
+            "{input}"
+        );
+        let tag = unsupported(
+            view(&resources(), "codec_source_leaf.scxml", "Leaf").expect_err("refused"),
+        );
+        assert!(tag.contains("takes the tag of its variant"), "{tag}");
+    }
+
+    /// A flag the encoding derives from a field that holds other bits, and a
+    /// chain ended by its entries' flag, are refused: a record holds no part
+    /// of a field.
+    #[test]
+    fn a_flag_the_encoding_derives_is_refused_by_name() {
+        let gated = unsupported(
+            view(&resources(), "codec_chain_depth_gated.scxml", "Gated").expect_err("refused"),
+        );
+        assert!(
+            gated.contains(
+                "the field 'header' of the codec 'codec_chain_depth_gated' carries the flag 'Z'"
+            ),
+            "{gated}"
+        );
+        let chain = unsupported(
+            view(&resources(), "codec_chain_depth_plain.scxml", "Plain").expect_err("refused"),
+        );
+        assert!(
+            chain.contains("is a chain ended by the flag 'Z' of its entries"),
+            "{chain}"
+        );
     }
 }
