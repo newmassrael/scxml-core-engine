@@ -6431,16 +6431,40 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
 {% include 'c/initial_entry.jinja2' %}
 {% endwith %}
 
-/* docs/adr/0045: the start under the id the host gives. See the header. The
-   construction judges the id before it touches the machine, so a refused one
-   leaves the storage as it was and the initial configuration is not entered. */
-SCE_SM_FN sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ csym_prefix }}{{ model.name }}_t *sm,
-                                       const char *session_id{% if model.needs_event_scheduler %},
+{# The seams a start under a given id takes after the id, and the arguments that hand them on. #}
+{% set given_params %}{% if model.needs_event_scheduler %},
                                        sce_clock_t clock{% endif %}{% if model.needs_script_engine %},
                                        const char *basic_http_access_uri{% endif %}{% if model.host_processor_types %},
                                        const sce_host_processor_registry_t *host_processors{% endif %}{% if model.host_invoker_types %},
                                        const sce_host_invoker_registry_t *host_invokers{% endif %}{% if has_native_actions %},
-                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}) {
+                                       const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }}{{ deployment_param }}{% endset %}
+{% set given_args %}{% if model.needs_event_scheduler %}, clock{% endif %}{% if model.needs_script_engine %}, basic_http_access_uri{% endif %}{% if model.host_processor_types %}, host_processors{% endif %}{% if model.host_invoker_types %}, host_invokers{% endif %}{% if has_native_actions %}, actions{% endif %}{{ map_seed_arg }}{{ deployment_arg }}{% endset %}
+SCE_SM_FN const sce_incarnation_t *{{ csym_prefix }}{{ model.name }}_incarnation(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    return (sm == NULL || !sm->has_incarnation) ? NULL : &sm->incarnation;
+}
+
+/* docs/adr/0150, D6: the incarnation this session holds. See the header. */
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_hold_incarnation({{ csym_prefix }}{{ model.name }}_t *sm,
+                                                                 const sce_incarnation_t *incarnation) {
+    if (sm == NULL) {
+        return;
+    }
+    sm->has_incarnation = incarnation != NULL;
+    if (incarnation != NULL) {
+        sm->incarnation = *incarnation;
+    } else {
+        memset(&sm->incarnation, 0, sizeof(sm->incarnation));
+    }
+}
+
+/* docs/adr/0045, and docs/adr/0150, D6: the start under the id, and the incarnation when one
+   is given, the host gives. See the header. The construction judges the id before it touches
+   the machine, so a refused one leaves the storage as it was and the initial configuration is
+   not entered; the incarnation is held before the entry walk, so a host-run invocation the
+   first configuration starts carries it. */
+SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_given({{ csym_prefix }}{{ model.name }}_t *sm,
+                                       const char *session_id,
+                                       const sce_incarnation_t *incarnation{{ given_params }}) {
     /* NULL tells the construction to draw an id; given to this entry it is
        no id at all, which is refused as the empty one. */
     if (session_id == NULL) {
@@ -6450,8 +6474,20 @@ SCE_SM_FN sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_sessio
     if (refused != SCE_START_REFUSAL_NONE) {
         return refused;
     }
+    {{ csym_prefix }}{{ model.name }}_hold_incarnation(sm, incarnation);
     {{ csym_prefix }}{{ model.name }}_init_enter(sm);
     return SCE_START_REFUSAL_NONE;
+}
+
+SCE_SM_FN sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_id({{ csym_prefix }}{{ model.name }}_t *sm,
+                                       const char *session_id{{ given_params }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_given(sm, session_id, NULL{{ given_args }});
+}
+
+SCE_SM_FN sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_with_session_identity({{ csym_prefix }}{{ model.name }}_t *sm,
+                                       const char *session_id,
+                                       const sce_incarnation_t *incarnation{{ given_params }}) {
+    return {{ csym_prefix }}{{ model.name }}_init_given(sm, session_id, incarnation{{ given_args }});
 }
 
 /* W3C SCXML 3.2: stand a constructed machine in a configuration already judged
@@ -7139,6 +7175,9 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_perform_host_invoke({{ c
     }
 {% endif %}
     start->session_id = sm->session_id;
+    /* docs/adr/0150, D6: with the incarnation of the session's root, none for a session that
+       holds none. */
+    start->incarnation = sm->has_incarnation ? &sm->incarnation : NULL;
 {% if static_saved_shape %}
     note_host_request(sm, start);
 {% endif %}
