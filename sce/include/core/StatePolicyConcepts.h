@@ -207,6 +207,15 @@ template <typename P, typename = void> struct HasSessionIdTextTrait : std::false
 template <typename P>
 struct HasSessionIdTextTrait<P, std::void_t<decltype(std::declval<const P &>().sessionIdText())>> : std::true_type {};
 
+/// The policy `P` answers the incarnation of its session's root (`sessionIncarnation()`,
+/// docs/adr/0150, D6), which a request to a host invoker carries beside the session's id. A
+/// policy that holds no session id has none to give.
+template <typename P, typename = void> struct HasSessionIncarnationTrait : std::false_type {};
+
+template <typename P>
+struct HasSessionIncarnationTrait<P, std::void_t<decltype(std::declval<const P &>().sessionIncarnation())>>
+    : std::true_type {};
+
 /// The machine `M` — a parent a child session holds a pointer to — answers the id of its
 /// session through its policy. A host-started machine's placeholder parent
 /// (`Common::NoParent`) has no session, and a parent that holds no session id has none to
@@ -215,6 +224,15 @@ template <typename M, typename = void> struct HasMachineSessionIdTrait : std::fa
 
 template <typename M>
 struct HasMachineSessionIdTrait<M, std::void_t<decltype(std::declval<M &>().getPolicy().sessionIdText())>>
+    : std::true_type {};
+
+/// The machine `M` — a parent a child session holds a pointer to — answers the incarnation of
+/// its tree's root through its policy (docs/adr/0150, D6), which the child holds as its own. A
+/// host-started machine's placeholder parent has none to give.
+template <typename M, typename = void> struct HasMachineSessionIncarnationTrait : std::false_type {};
+
+template <typename M>
+struct HasMachineSessionIncarnationTrait<M, std::void_t<decltype(std::declval<M &>().getPolicy().sessionIncarnation())>>
     : std::true_type {};
 
 /// The policy runs child sessions that a host's invokers serve (docs/adr/0045): it

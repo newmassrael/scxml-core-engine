@@ -217,10 +217,13 @@ public:
      *
      * @param sessionId The session that starts it, which the request carries to the
      *                  host and the host names again to end it (docs/adr/0045)
+     * @param incarnation The incarnation of that session's root, which the request
+     *                    carries beside its id (docs/adr/0150, D6)
      */
     template <typename Deadlines, typename Now>
-    std::optional<HostInvokeReport> start(const ::SCE::TreeInvokers &invokers, const ::SCE::HostInvokeRequest &request,
-                                          const std::string &sessionId, Deadlines &deadlines, Now &&nowUs) {
+    std::optional<HostInvokeReport>
+    start(const ::SCE::TreeInvokers &invokers, const ::SCE::HostInvokeRequest &request, const std::string &sessionId,
+          const std::optional<::SCE::SessionId::Incarnation> &incarnation, Deadlines &deadlines, Now &&nowUs) {
         const auto handler = invokers.handlers.find(request.processorType);
         if (handler == invokers.handlers.end()) {
             return std::nullopt;
@@ -254,7 +257,7 @@ public:
             const uint64_t waitUs = *deadlineMs > UINT64_MAX / 1000 ? UINT64_MAX : *deadlineMs * 1000;
             deadlineAtUs = waitUs > UINT64_MAX - now ? UINT64_MAX : now + waitUs;
         }
-        return startRun(handler->second, std::move(started), sessionId, deadlineAtUs, deadlines);
+        return startRun(handler->second, std::move(started), sessionId, incarnation, deadlineAtUs, deadlines);
     }
 
     /**
@@ -346,7 +349,8 @@ public:
      * have had that one been the only start.
      */
     template <typename Deadlines, typename Report>
-    void startRestored(const ::SCE::TreeInvokers &invokers, const std::string &sessionId, Deadlines &deadlines,
+    void startRestored(const ::SCE::TreeInvokers &invokers, const std::string &sessionId,
+                       const std::optional<::SCE::SessionId::Incarnation> &incarnation, Deadlines &deadlines,
                        Report &&report) {
         if (restored_.empty()) {
             return;
@@ -364,7 +368,7 @@ public:
                     HostInvokeNotStarted{"<invoke> names an invoker the host declared but never registered"}));
                 continue;
             }
-            report(startRun(handler->second, std::move(host.request), sessionId,
+            report(startRun(handler->second, std::move(host.request), sessionId, incarnation,
                             host.deadline == RestoredDeadline::At ? std::optional<uint64_t>(host.atUs) : std::nullopt,
                             deadlines));
         }
@@ -483,8 +487,9 @@ private:
      */
     template <typename Deadlines>
     HostInvokeReport startRun(const ::SCE::HostInvokeHandler &handler, ::SCE::HostInvokeRequest request,
-                              const std::string &sessionId, std::optional<uint64_t> deadlineAtUs,
-                              Deadlines &deadlines) {
+                              const std::string &sessionId,
+                              const std::optional<::SCE::SessionId::Incarnation> &incarnation,
+                              std::optional<uint64_t> deadlineAtUs, Deadlines &deadlines) {
         static_assert(HostInvokeDeadlineSchedulerTrait<Deadlines>::value,
                       "a host-invoke ledger's scheduler arms, drops and answers a deadline by token");
         // §scxml-6.4.1: the type is one the platform serves, through the invoker the
@@ -495,8 +500,9 @@ private:
             request.start = ++starts_[request.invokeId];
         }
         // docs/adr/0045: the session that starts it, which the host may serve or refuse
-        // it by, and names again to end it.
+        // it by, and names again to end it, with its root's incarnation (docs/adr/0150, D6).
         request.sessionId = sessionId;
+        request.incarnation = incarnation;
         const Key key = std::make_pair(request.processorType, request.invokeId);
         // What a save writes is the request as the host was handed it, so the run keeps
         // its own copy of what the host may go on to read.
