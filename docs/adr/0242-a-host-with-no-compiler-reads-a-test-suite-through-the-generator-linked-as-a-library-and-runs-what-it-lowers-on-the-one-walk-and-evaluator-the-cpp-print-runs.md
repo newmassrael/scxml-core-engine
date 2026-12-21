@@ -4,22 +4,33 @@
   structure, textbook in its foundations, cost ignored; decided, not asked. The acceptance below is fixed before
   anything is built.
 - Date: 2026-12-21
+- Revised: 2026-12-21, after its first reading. A codec message type is in the image, its reader and writer data run
+  by one walker (D3, D4, order step 6); an `error.execution` in a component is a dynamic error (D9), which closes the
+  first question of the first text; the read has a check-only entry (D1); and the library builds hermetically, under
+  a licence stated exactly (D12).
 - Requested by: a downstream consumer, an installed desktop program that has no compiler. A person states a test's
   purpose in prose, the host drafts the documents of the test profile from it, checks, traces and draws them, and is to
   run the suite at once against the device under test. The same suite built ahead of time later must give the same
   verdicts. Its claim was read as data; its four completion conditions and its safety conditions are restated in
-  "What is asked".
+  "What is asked". A second claim of the same consumer, read as data too, asks that a codec document, binary codecs
+  among them, be the message type of a port (ADR 0102 section 1.1); D3, D4 and order step 6 answer it.
 - Depends on: ADR 0064 decision 8 carried out for C++ (order step 1), which the tree has not done.
 - Amends, as the steps below land (each amended document gains an "Amended by: ADR 0242" line):
   - `docs/SCE_TEST_PROFILE.md` §2.2 (a port's queue has a capacity, D8), §3.2 and §12.4 (the rounds of one instant,
-    D7), §5.2 (three dynamic errors of P13, D6 to D8), §8.2 (an unbounded macrostep and a bare `<sce:action>` are
-    refused in a `test-component`, D5, D6), §11.5 and §11.8 (the attributes of D7 and D8), and §12.2 and §12.3 for
+    D7), §5.2 (four dynamic errors of P13, D6 to D9), §8.2 (an unbounded macrostep and a bare `<sce:action>` are
+    refused in a `test-component`, D5, D6, and an `error.execution` is not delivered to a component, D9), §11.5
+    and §11.8 (the attributes of D7 and D8), and §12.2 and §12.3 for
     C++ (the C++ print of a profile document is the image of D3, run on the walk and the evaluator of D4);
-  - ADR 0091 section 6: a second comparison beside C3 (D10).
+  - ADR 0091 section 6: a second comparison beside C3 (D11);
+  - ADR 0102 section 2.2 for C++: the codec door of the C++ print is the codec program of D3 run by the walker of D4,
+    not a printed codec.
 - Related: ADR 0091 (the profile, C3), ADR 0064 (decisions 6 and 8), ADR 0097 (generation as a keyed action, section
   7), ADR 0125, ADR 0127, ADR 0129 (superseded by ADR 0135), ADR 0135 (the row walk), ADR 0170 (a statechart calls a
   host operation through a seam), ADR 0220 (an import named by its path and the digest of its content), ADR 0224 (the
-  rows in C, bit for bit).
+  rows in C, bit for bit); ADR 0072 (a crossing read as a program of words, one interpreter in each runtime); ADR 0081
+  and ADR 0103 (a codec's plan and its read program); ADR 0100 and ADR 0102 (a codec document is a message type);
+  ADR 0111 (the record a link hands a machine); ADR 0180 (a codec as a table read and written by one interpreter);
+  ADR 0233 (three C++ toolchains); ADR 0237 (the build graph is Bazel's).
 
 ## Context
 
@@ -43,6 +54,11 @@ not registered is refused when the document is read); every run ends (a macroste
 case with `error`, and ahead-of-time runs give the same verdict); resources are bounded (values within the fixed
 capacities of `sce-static`, and a port queue that overflows ends the test case with `error` rather than dropping
 a message).
+
+The second claim asks that a port's message type may be a codec document, as ADR 0102 section 1.1 decides, binary
+codecs among them (a number of variable length, a chain, a variant arm): a template matches the value the codec reads
+from the received octets, a send is written by the same codec, and a codec whose value cannot be read from octets alone
+is refused by name.
 
 ### What the tree holds
 
@@ -125,6 +141,39 @@ a message).
   constructor (`state_machine.jinja2:1441`). A seam is the declared form of a host operation: a `sce-static`
   statechart that imports one calls every `<sce:action>` through it, with the seam's signature
   (`docs/SCE_ACCEPTED_SUBSET.md:3759-3775`).
+- **An `error.execution` raised in a component is discarded.** A checked operation past its bound, or a guard that
+  cannot be evaluated, raises `error.execution` (§scxml-5.9). A component's transitions take no event a document
+  names but its PTC's done (§8.2), so no branch takes it, and no file of `sce/include/test/` or
+  `backends/rust/runtime/src/test/` maps the event to P13: the event is discarded and the block it ended is cut short,
+  unrecorded. P13 lists a dynamic error among the causes of `error` (`docs/SCE_TEST_PROFILE.md:306-316`), and the
+  runtimes do not count this one.
+- **A codec document is not yet a message type.** ADR 0102 is Accepted, and of its order only the first step, the
+  record, has landed: no profile document imports a codec (`sce-build/src/forge/test_profile.rs` names none), the
+  record view is not derived, and a positional codec waits for step 8 of that order, after ADR 0100
+  (`docs/adr/0102-*.md:458-469`, `:584-609`). Section 1.1 refuses as a message type a codec that takes a flag input
+  or a caller's tag, and one with an entry of no type of the profile (`0102-*.md:137-139`).
+- **A codec read as data has one interpreter in Rust and none in C++.** Rust reads and writes a positional codec's
+  value by one walker over the rows of its layout (`backends/rust/forge-runtime/src/table.rs:4-24`; `decode` and
+  `encode` at `table/walker.rs:457`, `:1554`; ADR 0180 D3). The rows are lowered from the codec's plan, the plan its
+  printed form is printed from (`sce-build/src/forge/generator/rust_table.rs:4-9`, `lower_with` at `:272`), and
+  printed as Rust expressions that place each field at its Rust offset (`Place` and `Layout`, `rust_table.rs:48`,
+  `:59`). The lowering refuses a codec of another encoding, so CBOR and content-line (`:281`), one whose caller hands
+  it flag inputs (`:294`), one with a gate group (`:298`), and further forms after them. The C++ forge runtime holds
+  the support of printed codecs and no walker (`backends/cpp/forge-runtime/include/sce/forge/`). A codec program run
+  as data exists for one purpose: the crossing read of an arm a build leaves out (ADR 0072), printed as 64-bit words
+  by `forge::cross_plan` from the codec model the full read is printed from (`sce-build/src/forge/cross_plan.rs:4-15`)
+  and run by one interpreter in Rust and one in C (`backends/rust/forge-runtime/src/cross.rs:14-19`,
+  `backends/c/forge-runtime/include/sce/c/forge/cross.h`). ADR 0103's read program of every codec
+  (`decode_plan.rs`) is not in the tree.
+- **The Bazel build of the generator is not hermetic, and declares Linux only.** It takes the external crates from
+  the registry through crate_universe (`MODULE.bazel:69-126`); it declares the Rust release's archives and the
+  crates' platforms for the two Linux triples only (`MODULE.bazel:28-42`, `:121-123`); it takes libxml2 from the
+  machine, since the `libxml` crate's build script finds it through pkg-config or vcpkg (`sce-build/Cargo.toml:62-66`;
+  the Windows lane installs it from vcpkg, `.github/workflows/windows-msvc.yml:151-152`, `:183-187`); and it builds
+  `sce-codegen` and the Rust library it is made from, no library with a C ABI (`sce-build/BUILD.bazel:4-8`). No
+  pipeline ships a binary of `sce-build` on any platform: the release workflow is one Linux job
+  (`.github/workflows/release.yml:33-34`) that publishes source packages with their generated trees (`:98`), and macOS
+  and Windows are built only as CI lanes (`.github/workflows/tls-targets.yml:142-148`, `windows-msvc.yml:139`).
 - **No committed trace puts an input and a timer expiry at one instant.** Thirteen test cases carry a trace (the
   suites under `sce-build/tests/fixtures/test_profile/runs/` and `runtime/`). Reading each expected log's
   `timer-started` records (`at` plus `duration_us`) against its trace's inputs, no input falls at an expiry. §10
@@ -176,6 +225,13 @@ The host reads a suite by calling `sce-build` itself, linked into it.
 - **What it answers:** either the refusals, as records of the diagnostic wire form
   (`schemas/sce-diagnostic.v1.schema.json`, SCE_ERROR_CONTRACT.md) with the codes generation gives, or the image of D3,
   one buffer the host owns and frees once.
+- **A second entry point checks one document and emits nothing.** Given the path of one document of any kind the read
+  takes (a profile document, an `event-schema`, a `feature-model`, a codec, a seam), with the same reader and root, it
+  resolves that document's import closure and answers the records of D2's checks over it, each with its `fix` where
+  its code proposes one (`schemas/sce-diagnostic.v1.schema.json:874`), and no image. It is the read stopped before the
+  emission of D3, not a second function: one checker, two entry points, so what the host shows while a document is
+  drafted and what the run refuses are one judgement. A document the check passes may still be refused by a suite
+  that imports it, for what only a suite states: its selections, and the seams the host registered (D5).
 - **It decides nothing the generator does not.** It calls the function `sce-codegen generate` calls, and where a
   printer would start it hands the lowered model to the emitter of D3.
 
@@ -183,9 +239,10 @@ The host reads a suite by calling `sce-build` itself, linked into it.
 
 Before anything runs, the read applies to every document of the suite's import closure exactly what generation
 applies: the parse with its schema validation, each kind's checks (`forge::test_profile`, `test_profile_assembly`,
-`test_template_check`), the rules of a `test-component` (`sce-build/src/test_component/rules.rs`), the static lowering,
+`test_template_check`, and a codec document's own checks in `sce-build/src/forge/`), the rules of a `test-component`
+(`sce-build/src/test_component/rules.rs`), the static lowering,
 the test component's lowering through the doors of §12.3 (`test_component::snapshot::lower`, written once for every
-backend), `DocumentTables::of`, and the rules D5 to D8 add. A refusal is the record generation writes, with its code
+backend), `DocumentTables::of`, and the rules D5 to D9 add. A refusal is the record generation writes, with its code
 and its place. There is no second checker.
 
 The library is built with `xsd`. A read without the schema validation would accept what generation refuses, so a
@@ -214,6 +271,21 @@ The read emits one image, a versioned binary surface with its schema, registered
 - **for each type** the suite reaches (a record, an enum, a union, a list, an optional value, a text and a byte string
   of their bounds), a descriptor: the value a run holds is made, compared, matched, written in its canonical form
   (§12.5) and read from a trace's input (§12.4) by these descriptors, so the canonical walk is one walk over them;
+- **for each codec message type** a port of the suite carries (ADR 0102 section 1.1), two things. Its **record view's
+  descriptor**, a record descriptor as above, made by ADR 0102's one derivation and by nothing of the image's own.
+  And its **codec program**: the codec's read and write as data, lowered from the codec's plan (ADR 0081 section 1,
+  with the read program ADR 0103 section 2 adds), the plan its printed forms are printed from, in the three
+  encodings: positional, with every form a binary frame holds (a number of variable length, a masked tag, a fixed
+  value, a length, a count, a gate, a list, a chain and where it ends, a variant and its arms), CBOR and content-line.
+  Each row names the field of the record view it reads into and writes from, by its index in the descriptor; a
+  derived element (a length, a count, a flag, a tag) is the encoding's and is kept by number for the rows after it,
+  as ADR 0102 section 4.4 and ADR 0180 D2 have it. The rows are the ones `rust_table` lowers today, made neutral of
+  the language: each place is named by its field (`Place`, `rust_table.rs:48`), which the Rust printer writes as an
+  offset and the image as an index, so one lowering has two outputs and there is no second producer. A codec ADR 0102
+  section 1.1 refuses as a message type is refused by the read with the same code. What the rows lack today (two
+  encodings, CBOR and content-line, `rust_table.rs:281`; a gate group, `:298`; and the forms refused after it), other
+  than the flag inputs section 1.1 refuses anyway, gains its rows in order step 6, so no codec ADR 0102 admits is
+  refused by the read for want of a form;
 - **the tables** of the configurations, the test cases and the suite as data, a selection as its condition over the
   suite's features (ADR 0057's grammar, lowered to the features it names) rather than a function;
 - **the bounds** of D6 to D8: each component's proven macrostep length, each port's capacity, each test case's guard
@@ -231,6 +303,19 @@ The emission is deterministic: the same closure and the same generator give the 
   (`sce/include/test/`), which calls `ComponentContext` for every door of §12.3 and the registered seams for a host
   operation. It is not a second interpreter of SCXML or of `sce-static`: it reads no document and decides nothing a
   document means; every decision is in the program the generator emitted.
+- **The codec walker** is one C++ interpreter of the codec programs of D3, generic over nothing, as `table::walker` is
+  in Rust (ADR 0180 D3) and the crossing interpreter is in Rust and in C (ADR 0072): the decode of a codec message's
+  octets into its record view and the encode of a record view into octets, for an `octets` input, a `value` input of
+  a codec type and a send to a system port (ADR 0102 section 2.2). A refusal is the codec failure of ADR 0102 section
+  2.3, `error`. The C++ print runs the same walker on the same program, so the read decodes as the print does. No C++
+  codec walker exists (Context); order step 6 writes it.
+- **A codec is not a seam the host registers.** A host codec would read octets with code SCE never saw, so the read
+  and the ahead-of-time run could decode one frame as two values, and D11's equality would hold only as far as the
+  host's code happened to agree with the document. ADR 0102 section 1.2 has the native run use SCE's codec, made from
+  the codec document; C3 compares that codec with the TTCN-3 binding, two readers of one wire, and with a host codec on
+  the native side it would compare the binding with code neither the document nor SCE states, which is comparing
+  nothing the suite defines. The host registers a seam for an operation on the world of the device (D5), never for the
+  reading of a message.
 - **The C++ print of the six kinds is the image**, written as a constant, with the one call that hands it to that
   runtime. `sce-codegen generate` for C++ on a profile document emits the bytes the library would answer. The ahead-of-
   time run and the read run are then one program on one artefact, which differs only in whether its bytes were
@@ -285,7 +370,9 @@ writes, but the image's rows and program run by the shared walk and the evaluato
   instant has finitely many rounds, each round runs each of the finitely many components once, and the instants rise
   as integers to the guard. A test case without either may run without end in logical time, which TTCN-3 permits.
   The image says, for each test case, whether it is bounded so; a host may refuse, before it starts, a test case that
-  is not. That refusal names the case and changes no verdict of any run.
+  is not. That refusal names the case and changes no verdict of any run. The requesting consumer will refuse such a
+  test case in every run against a real device, where a run without end would hold the device; the refusal is the
+  host's, and the image is what lets it refuse before the first round.
 
 ### D8. A port queue has a capacity, and an append past it is a dynamic error
 
@@ -301,7 +388,27 @@ writes, but the image's rows and program run by the shared walk and the evaluato
   it raises `error.execution` and leaves the value unchanged (§scxml-5.9). The image's rows are bounded by
   `MAX_IDS` (`sce-build/src/document_tables.rs:57`).
 
-### D9. The comparison's traces put an input and a timer expiry at one instant
+### D9. An `error.execution` raised in a component ends its test case with `error`
+
+- A component raises `error.execution` where an operation of `sce-static` passes its bound, a value is not of its
+  type, or a guard cannot be evaluated (§scxml-5.9). In a `test-component` it is a dynamic error of P13: the test case
+  ends with `error` at the point the event is raised, at that `NOW`, recorded as every dynamic error is (a
+  `verdict-set` of the raising component with `error` and no reason, then `test-case-ended`). Nothing the component's
+  macrostep would do after the raise runs or is logged: not the rest of the block, not a transition after it, and not
+  the event on the internal queue. The event is never dropped, and a block is never cut short without a record.
+- A guard is no exception: a `cond` that raises ends the test case, rather than counting as false and letting the
+  next branch in the order of P3 be taken.
+- Why: TTCN-3 ends a test case with `error` at a dynamic error where it occurs, the clause §5.2 cites
+  (`docs/SCE_TEST_PROFILE.md:310`), so C3 compares the native log with a log that stops there; a component's
+  transitions take no event a document names but its PTC's done (§8.2), so delivering the event to the component, as
+  SCXML does, would discard it; and a run that went on with the value as it was would give a verdict the test did
+  not decide.
+- It holds on both paths alike. The evaluator of D4 ends the run at the instruction that raises, and the C++ print is
+  the same image; each of the other six runtimes ends it where its test component's context raises the event. The
+  verdict and the log are the same on the read and on every ahead-of-time lane, which order steps 2 and 8 test.
+- This amends §5.2 (the dynamic error of a component, named) and §8.2 (the event is not delivered to a component).
+
+### D10. The comparison's traces put an input and a timer expiry at one instant
 
 - The corpus gains test cases whose trace delivers an input at the instant a timer of the same component expires,
   reached by step 4 of §12.4 as the least of the two equal instants, so step 1 delivers both:
@@ -314,7 +421,7 @@ writes, but the image's rows and program run by the shared walk and the evaluato
 - A corpus test fails when no committed trace has an input at an instant a timer expires in its expected log, so the
   comparison cannot turn green on a corpus without one.
 
-### D10. The read is compared with the print, and C3 stays a gate
+### D11. The read is compared with the print, and C3 stays a gate
 
 For every test case of the profile's fixtures that carries a trace, the log of the read run, the log of the C++
 ahead-of-time run and the committed expected log are equal byte for byte; a difference fails the lane. The image the
@@ -324,21 +431,49 @@ artefact before any run. ADR 0091 C3, the comparison with the TTCN-3 run, stays 
 A read and a build are compared only when the generator identity of D3 is the same: two generators may emit two
 images, and the host's library and a later build are named by the identity each image carries.
 
-### D11. What it costs
+### D12. What it costs
 
 - **Library size.** Unmeasured. The one figure the tree holds is the lowering surface's staticlib, 474.6 KB stripped
   (`docs/SCE_LUA_TRANSLATION_SEAM.md:2149`); the read reaches far more of `sce-build` (the parser with libxml2, the
   forge checks, the static lowering, the tables, the profile's rules). The figure is measured on each platform below
   and recorded in this record's acceptance; no budget is set before it is known.
-- **Platforms.** Linux (x86_64, aarch64), macOS (aarch64, x86_64) and Windows (x86_64, MSVC), the targets on which the
-  host is to run; each takes libxml2 as `sce-build/Cargo.toml:62-66` says, linked into the library. The release
-  pipeline of ADR 0097 section 7 builds the library per platform with its provenance.
+- **Platforms.** Two are required, the ones the requesting consumer runs on: Linux x86_64 and Windows x86_64 with
+  MSVC, each a library with libxml2 linked in. macOS is not required by this consumer, and this record releases no
+  library for it. The release pipeline does not cover macOS for the library, as it covers no platform for it yet: it
+  ships no binary of `sce-build` anywhere (Context). Order step 9 adds the two required platforms to it; a consumer
+  that needs macOS adds it later as one more target of the same Bazel build, and `sce-build` keeps building on macOS
+  through Cargo with the machine's libxml2, as `sce-build/Cargo.toml:62-66` says.
+- **A hermetic build.** The library crate and libxml2 build from the source tree with no network, under Bazel (ADR
+  0237), on both platforms. Order step 9 closes the four gaps the Context names. A vendor directory, which Bazel's
+  vendor mode writes from the pinned digests, holds the external modules, the Rust release's archives, the crates of
+  the library's closure and libxml2's source at a pinned release, and ships in the library's source archive. libxml2
+  is a `rules_cc` target built with what a parse from memory needs and nothing that reaches a network or opens a file
+  of its own (the library reads only through the host's reader, D1), and is handed to the `libxml` crate through the
+  variable its build script reads for a built library (`LIBXML2`), so the crate never searches the machine. The
+  Windows MSVC triple and its Rust archives join the declared ones, and the library is a target beside
+  `sce-codegen`. The C and C++ compilers are the toolchains each build machine declares (ADR 0233), inputs of the
+  build that are not fetched.
 - **A deployable that carries the generator.** The host ships the generator: it updates when SCE does, and a read is
-  comparable with a build only under one generator identity (D10). The C header and the image are its surfaces,
-  `pre-release` until they are declared stable as SCE_WIRE_CONTRACTS.md provides. The library carries the licence
-  of `sce-build`, the SPDX expression every runtime library of SCE carries; the C++ engine already links `sce-build`
-  into every image that takes the ECMAScript frontend (`cmake/SCEBuildLowering.cmake`), so a deployable that carries
-  it is not new in kind.
+  comparable with a build only under one generator identity (D11). The C header and the image are its surfaces,
+  `pre-release` until they are declared stable as SCE_WIRE_CONTRACTS.md provides. The C++ engine already links
+  `sce-build` into every image that takes the ECMAScript frontend (`cmake/SCEBuildLowering.cmake`), so a deployable
+  that carries it is not new in kind.
+- **Licence.** The library is SCE's and carries SCE's expression, exactly:
+  `AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial`. It is the workspace's
+  `license` (`Cargo.toml:91`), which `sce-build` takes (`license.workspace = true`, `sce-build/Cargo.toml:18`) and
+  which its files' headers state (`sce-build/Cargo.toml:1`, and the Exception's own statement of it,
+  `LICENSE-EXCEPTION.md:157`); the wrapper crate takes the same. A host that links the library unmodified and is not
+  a Competing Product as section 1 of the Exception defines it is an Application under section 2
+  (`LICENSE-EXCEPTION.md:54-79`). It must then carry SCE's copyright notices, the Exception and a reference to
+  AGPL-3.0 in its documentation or its About screen, and keep the notices in any SCE source file it redistributes; it
+  owes no Corresponding Source of itself or of the library, and its users' interaction over a network gives them no
+  right under AGPL-3.0 section 13. A modified library, or a host that is a Competing Product, is under AGPL-3.0 in
+  full unless it holds the SCE Commercial License (section 5, `LICENSE-EXCEPTION.md:116-132`). Beside SCE's, the
+  binary carries the licences of what the library links: libxml2's MIT licence, whose copyright and permission notice
+  go with every copy, and the licence of each Rust crate of the library's closure. `LICENSE-THIRD-PARTY.md` lists the
+  C++ engine's dependencies and the visualizer's (`LICENSE-THIRD-PARTY.md:22-23`) and neither libxml2 nor the
+  generator's crates; order step 9 adds them, and the library's package carries each text. The constant the C++ print
+  embeds is Generated Output of `sce-codegen` under section 3, as every generated file is.
 - **Untrusted input.** The read runs no code of a document; the run executes only the program's instructions, calls
   only the seams the host registered, reads files only through the host's reader under its root, and is bounded by
   D6 to D8 and the guard.
@@ -355,7 +490,7 @@ Decision 6 refused a feature or a `cfg` that replaces how Appendix D is dispatch
   selection and the microstep for each machine (`docs/adr/0129-*.md:3-10`); here no machine is printed as code at all.
   The six other backends print code from the same lowering, as every backend has its own runtime today, and are held
   to the same expected logs; that is the structure ADR 0064 decision 8 leaves each backend, not a mode.
-- **Speed and size are measured.** The library's size is measured (D11). No verdict of the profile depends on the
+- **Speed and size are measured.** The library's size is measured (D12). No verdict of the profile depends on the
   speed of a run, the evaluator serves profile documents alone, and no other document's machine changes.
 
 Nor is it the Interpreter standing in for generated code, which this repository forbids: the Interpreter takes no part.
@@ -387,6 +522,10 @@ What runs is the generator's output, on the runtime the C++ print runs, and noth
   (`docs/SCE_TEST_PROFILE.md:2216-2224`), not by the document. Should the C++ landing of ADR 0064 decision 8 choose
   the C engine as the C++ walk, this decision holds unchanged: what it requires is one walk for the read and the print.
 - **A declared macrostep limit.** Rejected in D6.
+- **A codec the host implements, registered as a seam.** Rejected in D4: the read would decode with code the
+  ahead-of-time run does not run, and C3 would compare the TTCN-3 binding with neither the document nor SCE's codec.
+- **Codecs printed as code for the C++ print, and run as programs by the read alone.** Rejected for the reason the
+  behaviour program is one (D4): equality would be the corpus's result rather than a property.
 - **A compiler shipped with the host, compiling the C++ print at run time.** Rejected. The host has none, a toolchain
   is far larger than the library and different on each platform, and ADR 0097 section 7 already answers a consumer
   that cannot take a toolchain with a released package.
@@ -396,15 +535,19 @@ What runs is the generator's output, on the runtime the C++ print runs, and noth
 ## Consequences
 
 - A suite drafted in the host runs at once, under the meaning a later build gives it, and the build's run is the same
-  program on the same bytes.
-- The C++ lane of the profile stops printing a component as a statechart policy; its units become constants of the
-  image, and its machine is the shared walk with the evaluator. The C++ W3C lane is untouched by this record (it
-  changes only by order step 1, ADR 0064 decision 8).
-- The profile gains three dynamic errors (an unbounded macrostep never accepted, a cut, D6; the rounds of an instant,
-  D7; a full queue, D8), two attributes (D7, D8), and refusals with new diagnostic codes, each with its appendix row in
-  `docs/SCE_ACCEPTED_SUBSET.md` (`acceptance_doc_covers_every_code`).
-- The TTCN-3 side must count the rounds of an instant and the length of a port queue to agree under C3; both belong to
-  the downstream lane repository (`docs/SCE_TEST_PROFILE.md:873-880`) and wait on ADR 0091 order step 5 as C3 does.
+  program on the same bytes, its codecs' reads and writes among them.
+- The C++ lane of the profile stops printing a component as a statechart policy and a codec message type as a printed
+  codec; its units become constants of the image, its machine is the shared walk with the evaluator, and its codecs
+  are the codec walker over their programs. The C++ W3C lane is untouched by this record (it changes only by order
+  step 1, ADR 0064 decision 8), and so is every printed codec outside the profile.
+- The profile gains four dynamic errors (an unbounded macrostep never accepted, a cut, D6; the rounds of an instant,
+  D7; a full queue, D8; an `error.execution` in a component, D9), two attributes (D7, D8), and refusals with new
+  diagnostic codes, each with its appendix row in `docs/SCE_ACCEPTED_SUBSET.md` (`acceptance_doc_covers_every_code`).
+- The TTCN-3 side must count the rounds of an instant and the length of a port queue, and stop at a dynamic error
+  where it occurs, to agree under C3; this belongs to the downstream lane repository
+  (`docs/SCE_TEST_PROFILE.md:873-880`) and waits on ADR 0091 order step 5 as C3 does.
+- The C++ forge runtime gains a codec walker, and the Rust table lowering becomes a model neutral of the language with
+  a Rust printer and an image emitter; what the Rust printer writes does not change.
 - Two wire surfaces are added: the C header and the image.
 
 ## Order of work
@@ -417,11 +560,15 @@ Each step lands with its own acceptance.
    give before the step; the C++ rows of every generatable document equal the C11 rows byte for byte; the step's own
    size measurement is recorded, as decision 8 asks.
 2. **The rules both paths need, on every lane.** In `test_component::rules`: the refusal of D6 and the refusal of a
-   bare `<sce:action>` (D5); the cut of D6, the round bound of D7 and the capacity of D8 as dynamic errors in each of
-   the seven runtimes; `docs/SCE_TEST_PROFILE.md` amended where this record says. Acceptance: a refused fixture for
-   each new code, refused by every lane with that code; a fixture and expected log for a full queue and for the round
-   bound, held on all seven lanes; every committed expected log unchanged.
-3. **The traces of D9**, with their expected logs and the corpus test. Acceptance: all seven lanes pass them; the
+   bare `<sce:action>` (D5); the cut of D6, the round bound of D7, the capacity of D8 and the `error.execution` of D9
+   as dynamic errors in each of the seven runtimes; `docs/SCE_TEST_PROFILE.md` amended where this record says.
+   Acceptance: a refused fixture for each new code, refused by every lane with that code; a fixture and expected log
+   for a full queue and for the round bound, held on all seven lanes; a fixture whose component raises
+   `error.execution`, once by an operation on a received value past its type's bound in an `<assign>` and once in a
+   `cond`, with a trace that delivers that value, whose expected log ends with the raising component's `verdict-set`
+   with `error` and `test-case-ended` and holds no record of what the block would have done after the raise, held on
+   all seven lanes; every other committed expected log unchanged.
+3. **The traces of D10**, with their expected logs and the corpus test. Acceptance: all seven lanes pass them; the
    corpus test passes on the corpus and fails, in a unit test of its own, on one without such a trace.
 4. **The program and the image in `sce-build`.** The program as a target of the static lowering's walk, the type
    descriptors, the matcher trees, the data tables, the provenance, the image's schema and its row in
@@ -432,29 +579,53 @@ Each step lands with its own acceptance.
    that carry data in place of the function pointers of `Suite.h:67` and `Trace.h:66`. These are public headers of
    `sce/include/test/`, so each change to them lands with `embed/MANIFEST.json` emitted again. Acceptance: a unit test
    of each instruction and each matcher against a hand-written image.
-6. **The C++ print is the image.** `sce-codegen generate` for C++ on the six kinds writes the image as a constant and
-   the binding to step 5's runtime. Acceptance: every committed expected log holds on the C++ lane byte for byte, and
-   for each document the printed constant is the image step 4 emits.
-7. **The library.** The crate of D1, its C header and the test that holds them together, the reader function and its
-   root, the seams' registration, the diagnostics. Acceptance: a C++ program given only the library and the runtime
-   reads `job_suite` from disk and runs it; for every fixture with a trace, the read run's log equals the C++ print's
-   and the expected log byte for byte (D10), D9's traces among them; every refusal of D2, D5 and D6 is given by the
-   read with the code generation gives.
-8. **Costs.** The library is built on each platform of D11 by the release pipeline, and its stripped size on each is
-   recorded in this record.
+6. **Codec programs in the image, and the C++ codec walker.** After ADR 0102 steps 2 and 5 (the codec message type,
+   its record view, the trace's octets), and, for positional codecs, its step 8 with ADR 0100. The table lowering of
+   `rust_table` as a model neutral of the language, with its Rust printer and the image's emitter of D3; the rows it
+   lacks for CBOR, content-line and the positional forms it refuses today; the codec walker of D4 in the profile's C++
+   runtime. Acceptance: every Rust tree is regenerated unchanged; for each codec of the forge conformance catalog that
+   ADR 0102 admits as a message type, in all three encodings, the C++ walker's decode of every frame of the catalog's
+   corpus gives the record view the Rust printed decode gives after its conversion (ADR 0102 section 2.2), its encode
+   of that value gives the bytes the Rust printed encode gives, and each refused frame is refused with the same code;
+   the corpus holds a positional codec with a number of variable length, a chain and a variant arm; two emissions of
+   one codec's program are the same bytes; a codec ADR 0102 section 1.1 refuses is refused at the read with the same
+   code.
+7. **The C++ print is the image.** `sce-codegen generate` for C++ on the six kinds writes the image as a constant and
+   the binding to the runtime of steps 5 and 6. Acceptance: every committed expected log holds on the C++ lane byte for
+   byte, those of suites whose system ports carry a codec message type among them, with an `octets` trace holding a
+   frame its codec refuses (`message-detected`, then the `error` of ADR 0102 section 2.3); for each document the
+   printed constant is the image step 4 emits.
+8. **The library.** The crate of D1 with both entry points, its C header and the test that holds them together, the
+   reader function and its root, the seams' registration, the diagnostics. Acceptance: a C++ program given only the
+   library and the runtime reads `job_suite` from disk and runs it; for every fixture with a trace, the read run's log
+   equals the C++ print's and the expected log byte for byte (D11), D10's traces, the `error.execution` fixture of
+   step 2 (`error` on both paths, with one log) and the codec suites of step 7 among them; every refusal of D2, D5
+   and D6 is given by the read with the code generation gives; the check-only entry, given each refused fixture alone,
+   answers the same records with their `fix` and no image.
+9. **The hermetic build, the release and the costs.** The vendor directory, the `rules_cc` target of libxml2, the
+   Windows MSVC triple and the library target of D12; the library's package with SCE's notices, the Exception and
+   the licence texts of libxml2 and of each crate it links, and their rows in `LICENSE-THIRD-PARTY.md`; the release
+   pipeline building the library for both platforms with its provenance. Acceptance: on Linux x86_64 and on Windows
+   x86_64 MSVC, the library target builds from a clean checkout of the source tree and its vendor directory, under
+   Bazel, on a machine with no network and no libxml2 of its own (no pkg-config entry, no vcpkg port); the package
+   holds each notice D12 names; the library's stripped size on each platform is recorded in this record.
 
 ## Acceptance
 
-Accepted when the four completion conditions hold as order step 7 states them, the safety conditions hold as D2 and
-D5 to D8 state them on every lane, and the library's size on each platform is recorded.
+Accepted when the four completion conditions hold as order step 8 states them, the safety conditions hold as D2 and
+D5 to D9 state them on every lane, the codec message types of the consumer's second claim run as order steps 6 to 8
+state, and the library builds as order step 9 states, with its size on each platform recorded.
 
 ## Questions
 
-1. **An `error.execution` inside a component.** A checked operation past its bound, or a guard that cannot be
-   evaluated, raises `error.execution` (§scxml-5.9). A component's transitions take no event a document names but
-   its PTC's done (§8.2), so no branch takes it, and no file of `sce/include/test/` or
-   `backends/rust/runtime/src/test/` maps the event to P13: the event is discarded and the block it ended is cut
-   short, unrecorded. Whether it is a dynamic error of P13 is the profile's question. This record does not decide it;
-   the read and the print run it alike, by construction.
-2. **The spelling of the C++ walk.** Whether ADR 0064 decision 8 for C++ is a C++ walk over the rows or the C11
+1. **The spelling of the C++ walk.** Whether ADR 0064 decision 8 for C++ is a C++ walk over the rows or the C11
    engine's walk reached from C++ is that landing's decision, by its own measurement. D4 holds either way.
+2. **Whether an image is Generated Output.** Section 3 of the Exception covers what a Tool produces, and section 1
+   names as Tools `sce-codegen` and the authoring tools (`LICENSE-EXCEPTION.md:17-52`). The library is the generator
+   but is named by neither. A host that makes images and runs them conveys none and needs section 2 alone; a host that
+   conveyed an image it made would need section 3. Whether the library is a Tool is the copyright holder's to state,
+   in the Exception's text; this record does not amend it.
+3. **One derivation of a positional record.** The consumer's second claim asks that the positional record view (ADR
+   0102 section 4.4) and the record a link hands a machine (ADR 0111, `sce-build/src/forge/link_coupling.rs`) be
+   one derivation. That is ADR 0102 step 8's to decide; this record requires only that the image derive nothing of its
+   own (D3).
