@@ -16,7 +16,10 @@
 //! An arm holds a number or an enum as its type, a byte string or a text in
 //! the runtime's buffer of its bound (`sce_static_bytes_<N>_t`, the buffer a
 //! value holds one a gate decides in), a body as its codec's struct, and a list
-//! as the runtime's list of its entries (`{entry}_list_<N>_t`). A source
+//! as the runtime's list of its entries (`{entry}_list_<N>_t`), and the two
+//! lists of one count an arm holds together (docs/adr/0065 §6 R5) as one
+//! member, `{codec}_{group}_{first}_{second}_t`, the two lists side by side,
+//! as the Rust and the C++ value hold them as one `Aligned`. A source
 //! presents the group as the value holds it where every member is a number or
 //! an enum; where some member is not, as `{codec}_{group}_ref_t`, the same
 //! kind and arms, each member presented as an element of its type is (a view,
@@ -33,14 +36,14 @@
 //! which it opens before the first of them, as the value holds no copy of one
 //! anywhere else.
 
-use super::super::rust_source::{group_accessor, group_arm_name};
+use super::super::rust_source::{aligned_name, chain_optional_in, group_accessor, group_arm_name};
 use super::super::*;
 use super::{
     body_prefix, derived_local, field_reader, guarded, input_name, length_outside, walk_stem,
     BoundedList, BoundedView, LawText,
 };
 use crate::forge::codec_roles::{GateGroup, GateVar};
-use crate::forge::encode_plan::{EncodePlan, Value};
+use crate::forge::encode_plan::{Bound, EncodePlan, Value};
 use std::collections::BTreeMap;
 
 /// What a member of a group holds, as the C11 printer holds and presents it.
@@ -80,6 +83,8 @@ pub(super) struct Group<'g> {
     /// source's table that presents it, and the stem of the encode's local
     /// it is read into.
     pub(super) name: String,
+    /// The prefix of the symbols it declares, `{snake}_{name}`.
+    stem: String,
     /// Its tagged struct, or its one arm's struct.
     ty: String,
     /// The type a value holds it as: [`Self::ty`], or its optional value where
@@ -124,12 +129,69 @@ pub(super) fn in_place(plan: &EncodePlan<'_>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for group in plan.groups() {
         for id in group.fields() {
+            // The chain whose memberships are gates is read whole before the
+            // arm it selects is known ([`chain_locals`]).
+            if group.chain() == Some(id) {
+                continue;
+            }
             if Kind::of(&plan.value(field_of(plan, id))) != Kind::Number {
                 out.insert(id.to_string(), pointer(id));
             }
         }
     }
     out
+}
+
+/// The chain of each group of its memberships of `plan` (docs/adr/0065 §6 R6),
+/// by id, each with the local the decode reads it into: the arm that holds it
+/// is the one its entries select, known once it is read, so the decode reads
+/// it whole into the local and sets the arm from it ([`Group::chain_read`]).
+pub(super) fn chain_locals(plan: &EncodePlan<'_>) -> BTreeMap<String, String> {
+    plan.groups()
+        .iter()
+        .filter_map(GateGroup::chain)
+        .map(|id| (id.to_string(), chain_local(id)))
+        .collect()
+}
+
+/// The local the decode reads the chain `id` of a group of its memberships
+/// into ([`chain_locals`]).
+fn chain_local(id: &str) -> String {
+    format!("_k_{}", filters::to_snake_case(id.to_string()))
+}
+
+/// The function that makes the entry of the kind `key` of the chain `chain`
+/// of the codec `snake`, an entry whose identifier is all it is (docs/adr/0065
+/// §6 R6a): what the encode writes at the place a value holds for it.
+pub(super) fn named_entry_fn(snake: &str, chain: &str, key: u64) -> String {
+    format!(
+        "{snake}_{}_named_0x{key:x}",
+        filters::to_snake_case(chain.to_string())
+    )
+}
+
+/// The local the encode reads the place of the named entry of the chain `id`
+/// into, where an arm holds it (docs/adr/0065 §6 R6a): the optional value of
+/// a `uint64_t`, absent where the arm the value holds holds the chain whole.
+pub(super) fn place_local(id: &str) -> String {
+    format!("_place_{}", filters::to_snake_case(id.to_string()))
+}
+
+/// How an arm of a group of a chain's memberships holds the chain
+/// (docs/adr/0065 §6 R6a, R6b).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ChainForm {
+    /// The other entries and the place of the first entry of the kind among
+    /// them, where the one gate on a bare entry holds (R6a): the entry's
+    /// identifier is all it is, so the encode writes it at its place.
+    Placed(u64),
+    /// The chain whole, holding an entry of each kind the arm sets and of
+    /// none it clears (R6b).
+    Whole,
+    /// The chain whole as [`ChainForm::Whole`], or none: the chain is gated
+    /// itself, and the arm holds no kind of entry, which an absent chain holds
+    /// none of either.
+    Optional,
 }
 
 /// The pointer the decode reads the member `id` in place through.
@@ -199,6 +261,7 @@ impl<'g> Group<'g> {
             .collect();
         Group {
             group,
+            stem: format!("{snake}_{name}"),
             name,
             ty,
             held,
@@ -247,12 +310,154 @@ impl<'g> Group<'g> {
         }
     }
 
+    /// Where `id` is one of the two lists of one count arm `i` holds together
+    /// (docs/adr/0065 §6 R5): the member of the arm that holds the two, named
+    /// as every printer names it ([`aligned_name`]), and the side of it that
+    /// holds `id`, `first` or `second`.
+    fn paired(&self, i: usize, id: &str) -> Option<(String, &'static str)> {
+        let arm = &self.group.arms[i];
+        let (first, _) = self.group.aligned.as_ref()?;
+        let snake = |id: &str| filters::to_snake_case(id.to_string());
+        if let Some(second) = self.group.second_of(arm, id) {
+            return Some((aligned_name(&snake(id), &snake(second)), "first"));
+        }
+        self.group
+            .is_second_in(arm, id)
+            .then(|| (aligned_name(&snake(first), &snake(id)), "second"))
+    }
+
+    /// The type of the two lists of one count arm `i` holds as one member, the
+    /// first `first` and the second `second`: as the value holds them, or,
+    /// where `presented`, as a source presents them.
+    fn pair_type(&self, first: &str, second: &str, presented: bool) -> String {
+        let pair = aligned_name(
+            &filters::to_snake_case(first.to_string()),
+            &filters::to_snake_case(second.to_string()),
+        );
+        let stem = &self.stem;
+        if presented {
+            format!("{stem}_{pair}_ref_t")
+        } else {
+            format!("{stem}_{pair}_t")
+        }
+    }
+
+    /// The two lists of one count some arm holds together, the first and the
+    /// second, when one does (docs/adr/0065 §6 R5).
+    fn pair(&self) -> Option<(&str, &str)> {
+        let (first, second) = self.group.aligned.as_ref()?;
+        self.group
+            .arms
+            .iter()
+            .any(|arm| self.group.second_of(arm, first).is_some())
+            .then_some((first.as_str(), second.as_str()))
+    }
+
+    /// Whether `id` is the chain whose memberships are gates of the group
+    /// (docs/adr/0065 §6 R6).
+    fn is_chain(&self, id: &str) -> bool {
+        self.group.chain() == Some(id)
+    }
+
+    /// How arm `i` holds the chain whose memberships are gates of the group,
+    /// where they are: the arm's kinds as `GateGroup::kinds_in` answers them,
+    /// as every printer holds it (`rust_source::chain_arm_type`).
+    pub(super) fn chain_form(&self, plan: &EncodePlan<'_>, i: usize) -> Option<ChainForm> {
+        let chain = self.group.chain()?;
+        let arm = &self.group.arms[i];
+        let (held, _) = self.group.kinds_in(arm);
+        Some(if self.group.member_is_bare() && !held.is_empty() {
+            ChainForm::Placed(held[0])
+        } else if chain_optional_in(self.group, field_of(plan, chain), arm) {
+            ChainForm::Optional
+        } else {
+            ChainForm::Whole
+        })
+    }
+
+    /// The prefix of the symbols of the group's chain `chain` every arm
+    /// shares: `{stem}_{chain}`.
+    fn chain_stem(&self, chain: &str) -> String {
+        format!(
+            "{}_{}",
+            self.stem,
+            filters::to_snake_case(chain.to_string())
+        )
+    }
+
+    /// The prefix of the symbols of the chain `chain` as arm `i` holds it
+    /// whole, refined by the arm's kinds: `{stem}_{arm}_{chain}`.
+    fn chain_arm_stem(&self, i: usize, chain: &str) -> String {
+        format!(
+            "{}_{}_{}",
+            self.stem,
+            self.arms[i].member,
+            filters::to_snake_case(chain.to_string())
+        )
+    }
+
+    /// The list a source presents the other entries of a placed chain
+    /// `chain` as (docs/adr/0065 §6 R6a): a list of the chain's entries, none
+    /// to one fewer than the chain's most, the named entry being the other.
+    fn rest_list(
+        &self,
+        plan: &EncodePlan<'_>,
+        l: &LangCtx,
+        snake: &str,
+        chain: &str,
+    ) -> BoundedList {
+        let field = field_of(plan, chain);
+        let mut list = BoundedList::of(plan, l, snake, field, &plan.value(field));
+        list.base = format!("{}_rest_list", self.chain_stem(chain));
+        list.bound = Bound {
+            least: 0,
+            most: list.bound.most.map(|most| most.saturating_sub(1)),
+            ..list.bound
+        };
+        list
+    }
+
+    /// The type the value holds the member `id` of arm `i` in: the chain as
+    /// the arm holds it ([`Self::chain_form`]), and any other member as its
+    /// type is held ([`Self::held_type`]).
+    fn member_held_type(&self, plan: &EncodePlan<'_>, l: &LangCtx, i: usize, id: &str) -> String {
+        match self.chain_form(plan, i).filter(|_| self.is_chain(id)) {
+            Some(ChainForm::Placed(_)) => format!("{}_placed_t", self.chain_stem(id)),
+            Some(ChainForm::Optional) => format!("{}_optional_t", self.chain_stem(id)),
+            Some(ChainForm::Whole) | None => self.held_type(plan, l, id),
+        }
+    }
+
+    /// The type a source presents the member `id` of arm `i` as: the chain
+    /// as the arm holds it, each made by a function that holds it to what the
+    /// arm says of it, and any other member as an element of its type is
+    /// presented ([`Self::presented_type`]).
+    fn member_presented_type(
+        &self,
+        plan: &EncodePlan<'_>,
+        l: &LangCtx,
+        snake: &str,
+        i: usize,
+        id: &str,
+    ) -> String {
+        match self.chain_form(plan, i).filter(|_| self.is_chain(id)) {
+            Some(ChainForm::Placed(_)) => format!("{}_placed_ref_t", self.chain_stem(id)),
+            Some(ChainForm::Whole) => format!("{}_ref_t", self.chain_arm_stem(i, id)),
+            Some(ChainForm::Optional) => format!("{}_ref_optional_t", self.chain_arm_stem(i, id)),
+            None => self.presented_type(plan, l, snake, id),
+        }
+    }
+
     /// The member `id` of arm `i` inside `held`, an expression of
     /// [`Self::held`] or of [`Self::presented`] that holds that arm: both
-    /// lay their arms out alike.
+    /// lay their arms out alike. One of two lists of one count is a side of
+    /// the member that holds the two ([`Self::paired`]).
     fn member_of(&self, i: usize, id: &str, held: &str) -> String {
         let base = self.base(held);
-        let id = filters::to_snake_case(id.to_string());
+        let id = match self.paired(i, id) {
+            Some((pair, side)) => format!("{pair}.{side}"),
+            None => filters::to_snake_case(id.to_string()),
+        };
         if self.group.is_sum() {
             format!("{base}.arm.{}.{id}", self.arms[i].member)
         } else {
@@ -334,7 +539,51 @@ impl<'g> Group<'g> {
                 out.push_str("\n\n");
             }
         }
-        let fields = |i: usize| -> String { self.arm_fields(i, |id| self.held_type(plan, l, id)) };
+        // The two lists of one count an arm holds together, side by side.
+        if let Some((first, second)) = self.pair() {
+            out.push_str(&format!(
+                "/* The `{first}` and `{second}` lists of the `{name}` group of {snake}_t,\n \
+                 * of one count, which the frame writes once for both (docs/adr/0065 §6\n \
+                 * R5). A value whose two lists differ in count is no value of\n \
+                 * {snake}_t: its check refuses it. */\n\
+                 typedef struct {{\n    {} first;\n    {} second;\n}} {};\n\n",
+                self.held_type(plan, l, first),
+                self.held_type(plan, l, second),
+                self.pair_type(first, second, false)
+            ));
+        }
+        // The chain whose memberships are gates: the optional value of its
+        // list, which the decode reads a gated chain into and an arm that may
+        // hold none holds it as, and the others and the place of the named
+        // entry where the one gate on a bare entry holds (docs/adr/0065 §6 R6).
+        if let Some(chain) = self.group.chain() {
+            let list = self.held_type(plan, l, chain);
+            let stem = self.chain_stem(chain);
+            let forms: Vec<ChainForm> = (0..self.arms.len())
+                .filter_map(|i| self.chain_form(plan, i))
+                .collect();
+            if field_of(plan, chain).present_if.is_some() || forms.contains(&ChainForm::Optional) {
+                out.push_str(&format!(
+                    "/* The `{chain}` chain of the `{name}` group of {snake}_t, absent where\n \
+                     * its gate leaves it out. */\n\
+                     SCE_OPTIONAL_DECLARE_NAMED({stem}_optional, {list})\n\n"
+                ));
+            }
+            if let Some(ChainForm::Placed(key)) =
+                forms.iter().find(|f| matches!(f, ChainForm::Placed(_)))
+            {
+                out.push_str(&format!(
+                    "/* The `{chain}` chain of the `{name}` group of {snake}_t where it holds\n \
+                     * the entry of the kind 0x{key:X}, whose identifier is all it is\n \
+                     * (docs/adr/0065 §6 R6a): the other entries, and the place of the first\n \
+                     * entry of the kind among them, no entry before it being of the kind. */\n\
+                     typedef struct {{\n    {list} rest;\n    size_t place;\n}} {stem}_placed_t;\n\n"
+                ));
+            }
+        }
+        let fields = |i: usize| -> String {
+            self.arm_fields(i, false, |id| self.member_held_type(plan, l, i, id))
+        };
         self.declare_arms(&mut out, snake, ty, |arm| &arm.ty, fields);
         if self.group.absent.is_some() {
             out.push_str(&format!(
@@ -378,11 +627,82 @@ impl<'g> Group<'g> {
                 Value::Scalar(_) | Value::Body { .. } => {}
             }
         }
+        // The two lists of one count a source presents together, made by one
+        // function that compares their counts, so every pair holds one count
+        // and the encode over a source writes the count once, refusing nothing
+        // of it, as the Rust and the C++ `Aligned::new` make one.
+        if let Some((first, second)) = self.pair() {
+            let (ty, a, b) = (
+                self.pair_type(first, second, true),
+                self.presented_type(plan, l, snake, first),
+                self.presented_type(plan, l, snake, second),
+            );
+            let make = format!("{}_make", ty.trim_end_matches("_ref_t"));
+            let name = &self.name;
+            out.push_str(&format!(
+                "/* The `{first}` and `{second}` lists of the `{name}` group a source of\n \
+                 * {value_ty} presents, of one count (docs/adr/0065 §6 R5). A pair is made by\n \
+                 * {make}, which refuses two lists of different counts, so every pair\n \
+                 * holds one count and the encode over a source writes it once, refusing\n \
+                 * nothing of it. */\n\
+                 typedef struct {{\n    {a} first;\n    {b} second;\n}} {ty};\n\n\
+                 /* Make `*out` the pair of `first` and `second`: SCE_FORGE_CODEC_OK, or\n \
+                 * SCE_FORGE_CODEC_INCONSISTENT_SOURCE where their counts differ, `*out`\n \
+                 * then as it was. */\n\
+                 static inline sce_forge_codec_status_t {make}({ty} *out, {a} first, {b} second) {{\n    \
+                 if (first.count != second.count) {{\n        \
+                 return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;\n    }}\n    \
+                 out->first = first;\n    out->second = second;\n    \
+                 return SCE_FORGE_CODEC_OK;\n\
+                 }}\n\n"
+            ));
+        }
+        // The chain whose memberships are gates, as each arm holds it, each
+        // made by a function that holds it to what the arm says of its kinds,
+        // so the arm the value holds and the chain the encode writes agree
+        // (docs/adr/0065 §6 R6), as the Rust and the C++ `Placed::new` and
+        // `Chain::new` make one.
+        if let Some(chain) = self.group.chain() {
+            let field = field_of(plan, chain);
+            let list = BoundedList::of(plan, l, snake, field, &plan.value(field));
+            let list_ty = list.ty();
+            for i in 0..self.arms.len() {
+                match self.chain_form(plan, i) {
+                    Some(ChainForm::Placed(key)) => {
+                        let rest = self.rest_list(plan, l, snake, chain);
+                        out.push_str(&rest.declare(chain, &value_ty, &LawText::default()));
+                        out.push_str(&self.placed_ref(
+                            plan,
+                            chain,
+                            key,
+                            &rest.ty(),
+                            &list_ty,
+                            &value_ty,
+                        ));
+                    }
+                    Some(ChainForm::Whole) => {
+                        out.push_str(&self.chain_ref(plan, i, chain, &list_ty, &value_ty));
+                    }
+                    Some(ChainForm::Optional) => {
+                        out.push_str(&self.chain_ref(plan, i, chain, &list_ty, &value_ty));
+                        let stem = self.chain_arm_stem(i, chain);
+                        out.push_str(&format!(
+                            "/* The `{chain}` chain of {stem}_ref_t, absent where its gate leaves\n \
+                             * it out. */\n\
+                             SCE_OPTIONAL_DECLARE_NAMED({stem}_ref_optional, {stem}_ref_t)\n\n"
+                        ));
+                    }
+                    None => {}
+                }
+            }
+        }
         if !self.by_ref() {
             return out;
         }
         let fields = |i: usize| -> String {
-            self.arm_fields(i, |id| self.presented_type(plan, l, snake, id))
+            self.arm_fields(i, true, |id| {
+                self.member_presented_type(plan, l, snake, i, id)
+            })
         };
         let ty = self.presented_ty.clone();
         self.declare_arms(&mut out, snake, &ty, |arm| &arm.presented, fields);
@@ -398,8 +718,10 @@ impl<'g> Group<'g> {
     }
 
     /// The members of arm `i`, each a line of its struct of the type `ty`
-    /// answers for its id.
-    fn arm_fields(&self, i: usize, ty: impl Fn(&str) -> String) -> String {
+    /// answers for its id, and two lists of one count one line of the type of
+    /// the two ([`Self::pair_type`]), as a source presents them where
+    /// `presented`.
+    fn arm_fields(&self, i: usize, presented: bool, ty: impl Fn(&str) -> String) -> String {
         let arm = &self.group.arms[i];
         if arm.fields.is_empty() {
             return "    /* A C struct declares at least one member; the arm holds\n     \
@@ -408,7 +730,18 @@ impl<'g> Group<'g> {
         }
         arm.fields
             .iter()
-            .map(|id| format!("    {} {};\n", ty(id), filters::to_snake_case(id.clone())))
+            .filter(|id| !self.group.is_second_in(arm, id))
+            .map(|id| match self.group.second_of(arm, id) {
+                Some(second) => format!(
+                    "    {} {};\n",
+                    self.pair_type(id, second, presented),
+                    aligned_name(
+                        &filters::to_snake_case(id.clone()),
+                        &filters::to_snake_case(second.to_string())
+                    )
+                ),
+                None => format!("    {} {};\n", ty(id), filters::to_snake_case(id.clone())),
+            })
             .collect()
     }
 
@@ -489,6 +822,129 @@ impl<'g> Group<'g> {
         }
     }
 
+    /// The type a source presents the chain `chain` as where the one gate on
+    /// the bare entry of the kind `key` holds (docs/adr/0065 §6 R6a), the
+    /// others presented as `rest`, its maker, and the function that presents
+    /// the others as the list of the chain's entries, `list`, the encode walks.
+    fn placed_ref(
+        &self,
+        plan: &EncodePlan<'_>,
+        chain: &str,
+        key: u64,
+        rest: &str,
+        list: &str,
+        value_ty: &str,
+    ) -> String {
+        let stem = self.chain_stem(chain);
+        let of_kind = super::entry_kind(plan, field_of(plan, chain), "rest.entry", "at");
+        format!(
+            "/* The `{chain}` chain a source of {value_ty} presents where it holds the\n \
+             * entry of the kind 0x{key:X}, whose identifier is all it is (docs/adr/0065\n \
+             * §6 R6a): the other entries, and the place of the first entry of the kind\n \
+             * among them. It is made by {stem}_placed_make, which refuses a place past\n \
+             * the others and an entry of the kind before it, so the encode writes the\n \
+             * named entry at its place and refuses nothing of it. */\n\
+             typedef struct {{\n    {rest} rest;\n    size_t place;\n}} {stem}_placed_ref_t;\n\n\
+             /* Make `*out` the others `rest` with the named entry at `place` among\n \
+             * them: SCE_FORGE_CODEC_OK, or SCE_FORGE_CODEC_PRESENT_IF_MISMATCH where\n \
+             * `place` is past the others or an entry before it is of the kind, `*out`\n \
+             * then as it was. */\n\
+             static inline sce_forge_codec_status_t {stem}_placed_make(\
+             {stem}_placed_ref_t *out, {rest} rest, size_t place) {{\n    \
+             size_t i = 0;\n    \
+             if (place > rest.count) {{\n        \
+             return SCE_FORGE_CODEC_PRESENT_IF_MISMATCH;\n    }}\n    \
+             for (const void *at = rest.walk->begin(rest.ctx); at != NULL && i < place; \
+             at = rest.walk->next(rest.ctx, at)) {{\n        \
+             if ({of_kind} == 0x{key:X}ull) {{\n            \
+             return SCE_FORGE_CODEC_PRESENT_IF_MISMATCH;\n        }}\n        \
+             ++i;\n    }}\n    \
+             out->rest = rest;\n    out->place = place;\n    \
+             return SCE_FORGE_CODEC_OK;\n\
+             }}\n\n\
+             /* The others of a placed `{chain}` as the list of the chain's entries\n \
+             * the encode walks: the same walk, context, entries and count. */\n\
+             static inline {list} {stem}_rest_as_list({rest} rest) {{\n    \
+             {list} list;\n    \
+             memset(&list, 0, sizeof list);\n    \
+             list.walk = rest.walk;\n    list.ctx = rest.ctx;\n    \
+             list.entry = rest.entry;\n    list.count = rest.count;\n    \
+             return list;\n\
+             }}\n\n"
+        )
+    }
+
+    /// The type a source presents the chain `chain` as where arm `i` holds it
+    /// whole (docs/adr/0065 §6 R6b), the list of its entries `list` refined by
+    /// the arm's kinds, and its maker, which refuses a chain that lacks an
+    /// entry of a kind the arm sets or holds one of a kind it clears.
+    fn chain_ref(
+        &self,
+        plan: &EncodePlan<'_>,
+        i: usize,
+        chain: &str,
+        list: &str,
+        value_ty: &str,
+    ) -> String {
+        let stem = self.chain_arm_stem(i, chain);
+        let (holds, lacks) = self.group.kinds_in(&self.group.arms[i]);
+        let of_kind = super::entry_kind(plan, field_of(plan, chain), "list.entry", "at");
+        let kinds = |keys: &[u64]| -> String {
+            keys.iter()
+                .map(|key| format!("0x{key:X}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut said = Vec::new();
+        if !holds.is_empty() {
+            said.push(format!("an entry of each kind of {}", kinds(&holds)));
+        }
+        if !lacks.is_empty() {
+            said.push(format!("none of {}", kinds(&lacks)));
+        }
+        let mut locals = String::new();
+        let mut notes = String::new();
+        let mut wrong = Vec::new();
+        for key in holds.iter().chain(&lacks) {
+            locals.push_str(&format!("    bool has_0x{key:x} = false;\n"));
+            notes.push_str(&format!(
+                "        if (kind == 0x{key:X}ull) {{\n            has_0x{key:x} = true;\n        }}\n"
+            ));
+        }
+        wrong.extend(holds.iter().map(|key| format!("!has_0x{key:x}")));
+        wrong.extend(lacks.iter().map(|key| format!("has_0x{key:x}")));
+        let walk = if notes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{locals}    for (const void *at = list.walk->begin(list.ctx); at != NULL; \
+                 at = list.walk->next(list.ctx, at)) {{\n        \
+                 const uint64_t kind = {of_kind};\n\
+                 {notes}    }}\n    \
+                 if ({}) {{\n        \
+                 return SCE_FORGE_CODEC_PRESENT_IF_MISMATCH;\n    }}\n",
+                wrong.join(" || ")
+            )
+        };
+        let name = &self.name;
+        format!(
+            "/* The `{chain}` chain a source of {value_ty} presents in the `{}` arm of\n \
+             * its `{name}` group: the chain whole, holding {} (docs/adr/0065 §6 R6b).\n \
+             * It is made by {stem}_make, which refuses a chain that does not, so the\n \
+             * arm and the chain the encode writes agree. */\n\
+             typedef struct {{\n    {list} list;\n}} {stem}_ref_t;\n\n\
+             /* Make `*out` the chain `list`: SCE_FORGE_CODEC_OK, or\n \
+             * SCE_FORGE_CODEC_PRESENT_IF_MISMATCH where its kinds are not the arm's,\n \
+             * `*out` then as it was. */\n\
+             static inline sce_forge_codec_status_t {stem}_make({stem}_ref_t *out, {list} list) {{\n\
+             {walk}    out->list = list;\n    \
+             return SCE_FORGE_CODEC_OK;\n\
+             }}\n\n",
+            self.arms[i].member,
+            said.join(" and ")
+        )
+    }
+
     /// The function of the value's table that presents the group, after the
     /// value's struct: the group as the struct holds it, or, where a source
     /// presents it otherwise, each member of the arm the struct holds
@@ -540,6 +996,23 @@ impl<'g> Group<'g> {
                         let entry = body_prefix(plan, codec);
                         let walk = self.walk(snake, i, id);
                         let label = filters::to_snake_case(id.clone());
+                        // The chain whose memberships are gates as the arm
+                        // holds it: its others, walked, and its place; the
+                        // chain whole; or that where it is present.
+                        let form = self.chain_form(plan, i).filter(|_| self.is_chain(id));
+                        let (from, to, present) = match form {
+                            Some(ChainForm::Placed(_)) => {
+                                set.push_str(&format!("    {to}.place = {from}.place;\n"));
+                                (format!("{from}.rest"), format!("{to}.rest"), None)
+                            }
+                            Some(ChainForm::Whole) => (from, format!("{to}.list"), None),
+                            Some(ChainForm::Optional) => (
+                                format!("{from}.value"),
+                                format!("{to}.value.list"),
+                                Some((format!("{from}.present"), format!("{to}.present"))),
+                            ),
+                            None => (from, to, None),
+                        };
                         walks.push_str(&format!(
                             "/* The first entry of the `{label}` of the `{name}` group of the\n \
                              * {value} at `ctx`, or NULL where it holds none. */\n\
@@ -560,10 +1033,16 @@ impl<'g> Group<'g> {
                             "    static const sce_forge_walk_t {walk}_walk = {{\n        \
                              {walk}_begin,\n        {walk}_next,\n    }};\n"
                         ));
-                        set.push_str(&format!(
+                        let made = format!(
                             "    {to}.walk = &{walk}_walk;\n    {to}.ctx = ctx;\n    \
                              {to}.entry = {entry}_value_source();\n    {to}.count = {from}.len;\n"
-                        ));
+                        );
+                        set.push_str(&match present {
+                            Some((held, presented)) => {
+                                guarded(&held, &format!("    {presented} = true;\n{made}"))
+                            }
+                            None => made,
+                        });
                     }
                 }
             }
@@ -635,13 +1114,44 @@ impl<'g> Group<'g> {
             if !arm.fields.iter().any(|f| f == id) {
                 continue;
             }
-            let some = format!("{prefix}_some({})", self.member_of(i, id, held));
+            let member = self.member_of(i, id, held);
+            // The chain whose memberships are gates is walked as the list of
+            // its entries, the named entry's place read apart ([`Self::place_read`]).
+            let some = match self.chain_form(plan, i).filter(|_| self.is_chain(id)) {
+                Some(ChainForm::Placed(_)) => format!(
+                    "{prefix}_some({}_rest_as_list({member}.rest))",
+                    self.chain_stem(id)
+                ),
+                Some(ChainForm::Whole) => format!("{prefix}_some({member}.list)"),
+                Some(ChainForm::Optional) => format!(
+                    "({member}.present ? {prefix}_some({member}.value.list) : {prefix}_none())"
+                ),
+                None => format!("{prefix}_some({member})"),
+            };
             read = match self.arm_test(i, held) {
                 Some(test) => format!("({test} ? {some} : {read})"),
                 None => some,
             };
         }
         read
+    }
+
+    /// Where an arm of the group holds the others of its chain and the place of
+    /// the named entry among them (docs/adr/0065 §6 R6a), what the encode
+    /// reads that place as off `held`, the group as a source presents it: the
+    /// optional value of a `uint64_t`, present where the value holds that arm.
+    pub(super) fn place_read(&self, plan: &EncodePlan<'_>, held: &str) -> Option<String> {
+        let chain = self.group.chain()?;
+        let i = (0..self.arms.len())
+            .find(|&i| matches!(self.chain_form(plan, i), Some(ChainForm::Placed(_))))?;
+        let some = format!(
+            "sce_optional_uint64_some((uint64_t){}.place)",
+            self.member_of(i, chain, held)
+        );
+        Some(match self.arm_test(i, held) {
+            Some(test) => format!("({test} ? {some} : sce_optional_uint64_none())"),
+            None => some,
+        })
     }
 
     /// Whether the gate at `gate` among the group's holds where a source
@@ -722,6 +1232,9 @@ impl<'g> Group<'g> {
                         "    SCE_FORGE_TRY_WRITE({}_check_value(&{at}));\n",
                         body_prefix(plan, codec)
                     )),
+                    Value::List { .. } if self.is_chain(id) => {
+                        checks.push_str(&self.chain_checks(plan, l, snake, i, id, &at));
+                    }
                     Value::List { codec, .. } => {
                         let list = BoundedList::of(plan, l, snake, field, &member);
                         let capacity = u64::from(c11_held_entries(field, &plan.model.fields));
@@ -745,6 +1258,20 @@ impl<'g> Group<'g> {
                     }
                 }
             }
+            // Two lists of one count hold one count: the frame writes it once.
+            let pair = self.pair().and_then(|(first, _)| {
+                self.group
+                    .second_of(arm, first)
+                    .map(|second| (first, second))
+            });
+            if let Some((first, second)) = pair {
+                checks.push_str(&format!(
+                    "    if ({}.len != {}.len) {{\n        \
+                     return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;\n    }}\n",
+                    self.member_of(i, first, &held),
+                    self.member_of(i, second, &held)
+                ));
+            }
             if checks.is_empty() {
                 continue;
             }
@@ -754,6 +1281,108 @@ impl<'g> Group<'g> {
             });
         }
         out
+    }
+
+    /// The statements of the value's check that hold the chain `id` whose
+    /// memberships are gates, as arm `i` holds it at `member`, to what the arm
+    /// says of it (docs/adr/0065 §6 R6): its count within its bound, the
+    /// others of a placed chain within one fewer, and each entry a value of its
+    /// codec; the place of the named entry within the others and no entry
+    /// before it of the kind; and an entry of each kind the arm sets and none
+    /// of a kind it clears. A value that holds otherwise is no value of the
+    /// codec, refused as a decode refuses a frame whose chain disagrees with
+    /// what it gates.
+    fn chain_checks(
+        &self,
+        plan: &EncodePlan<'_>,
+        l: &LangCtx,
+        snake: &str,
+        i: usize,
+        id: &str,
+        member: &str,
+    ) -> String {
+        let field = field_of(plan, id);
+        let Value::List { codec, bound, .. } = plan.value(field) else {
+            unreachable!("the chain whose memberships are gates is a list")
+        };
+        let entry = body_prefix(plan, codec);
+        let capacity = u64::from(c11_held_entries(field, &plan.model.fields));
+        let kind_of = |at: &str| {
+            super::entry_kind(
+                plan,
+                field,
+                &format!("{entry}_value_source()"),
+                &format!("&{at}.data[_i]"),
+            )
+        };
+        let mismatch = "        return SCE_FORGE_CODEC_PRESENT_IF_MISMATCH;\n";
+        let bounded = |at: &str, bound: Bound| -> String {
+            let most = bound.most.map_or(capacity, |most| most.min(capacity));
+            let mut out = format!(
+                "    if (!sce_forge_length_within_bound({at}.len, {most})) {{\n        \
+                 return SCE_FORGE_CODEC_TOO_MANY_ELEMENTS;\n    }}\n"
+            );
+            if bound.least > 0 {
+                out.push_str(&format!(
+                    "    if ({at}.len < {}u) {{\n        \
+                     return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;\n    }}\n",
+                    bound.least
+                ));
+            }
+            out.push_str(&format!(
+                "    for (size_t _i = 0; _i < {at}.len; ++_i) {{\n        \
+                 SCE_FORGE_TRY_WRITE({entry}_check_value(&{at}.data[_i]));\n    }}\n"
+            ));
+            out
+        };
+        let kinds = |at: &str| -> String {
+            let (holds, lacks) = self.group.kinds_in(&self.group.arms[i]);
+            if holds.is_empty() && lacks.is_empty() {
+                return String::new();
+            }
+            let mut out = String::new();
+            let mut notes = String::new();
+            for key in holds.iter().chain(&lacks) {
+                out.push_str(&format!("    bool _has_0x{key:x} = false;\n"));
+                notes.push_str(&format!(
+                    "        if ({} == 0x{key:X}ull) {{\n            _has_0x{key:x} = true;\n        }}\n",
+                    kind_of(at)
+                ));
+            }
+            let wrong: Vec<String> = holds
+                .iter()
+                .map(|key| format!("!_has_0x{key:x}"))
+                .chain(lacks.iter().map(|key| format!("_has_0x{key:x}")))
+                .collect();
+            out.push_str(&format!(
+                "    for (size_t _i = 0; _i < {at}.len; ++_i) {{\n{notes}    }}\n    \
+                 if ({}) {{\n{mismatch}    }}\n",
+                wrong.join(" || ")
+            ));
+            out
+        };
+        match self.chain_form(plan, i) {
+            Some(ChainForm::Placed(key)) => {
+                let rest = format!("{member}.rest");
+                let mut out = bounded(&rest, self.rest_list(plan, l, snake, id).bound);
+                out.push_str(&format!(
+                    "    if ({member}.place > {rest}.len) {{\n{mismatch}    }}\n    \
+                     for (size_t _i = 0; _i < {member}.place; ++_i) {{\n        \
+                     if ({} == 0x{key:X}ull) {{\n    {mismatch}        }}\n    }}\n",
+                    kind_of(&rest)
+                ));
+                out
+            }
+            Some(ChainForm::Whole) => format!("{}{}", bounded(member, bound), kinds(member)),
+            Some(ChainForm::Optional) => {
+                let value = format!("{member}.value");
+                guarded(
+                    &format!("{member}.present"),
+                    &format!("{}{}", bounded(&value, bound), kinds(&value)),
+                )
+            }
+            None => unreachable!("a group of a chain's memberships holds the chain in each arm"),
+        }
     }
 
     /// Where the decode reads some member of the group in place, the field
@@ -766,6 +1395,11 @@ impl<'g> Group<'g> {
     /// (docs/adr/0065 §6 R4b, R4c). Each statement after the first is
     /// indented as the decode's own; the template indents the first.
     pub(super) fn opened(&self, plan: &EncodePlan<'_>, l: &LangCtx) -> Option<(String, String)> {
+        // A group of a chain's memberships is opened once the chain is read
+        // ([`Self::chain_read`]).
+        if self.group.chain().is_some() {
+            return None;
+        }
         let first = plan.model.fields.iter().find(|f| {
             self.kinds
                 .get(&f.id)
@@ -801,6 +1435,124 @@ impl<'g> Group<'g> {
             set
         }));
         Some((first.id.clone(), out.trim_end().to_string()))
+    }
+
+    /// Where the group's gates are memberships of a chain (docs/adr/0065 §6
+    /// R6), the chain, the statements before its decode and those after it.
+    /// The arm that holds the chain is the one its entries select, so the
+    /// decode reads it whole into a local of its own ([`chain_locals`]) and
+    /// opens the group once it is read: the group zeroed, the arm the kinds the
+    /// decode noted select set, the chain set in it as the arm holds it, and a
+    /// pointer to each other member read in place set to its place there, or
+    /// left null where the arm holds none. Each statement after the first is
+    /// indented as the decode's own; the template indents the first.
+    pub(super) fn chain_read(
+        &self,
+        plan: &EncodePlan<'_>,
+        l: &LangCtx,
+    ) -> Option<(String, String, String)> {
+        let chain = self.group.chain()?;
+        let name = &self.name;
+        let held = format!("out->{name}");
+        let local = chain_local(chain);
+        let gated = field_of(plan, chain).present_if.is_some();
+        let (local_ty, read) = if gated {
+            (
+                format!("{}_optional_t", self.chain_stem(chain)),
+                format!("{local}.value"),
+            )
+        } else {
+            (self.held_type(plan, l, chain), local.clone())
+        };
+        let mut before = format!(
+            "/* The `{chain}` chain, read whole before the `{name}` group it decides\n     \
+             * is opened in the arm its entries select (docs/adr/0065 §6 R6). */\n    \
+             {local_ty} {local};\n    \
+             memset(&{local}, 0, sizeof {local});\n    \
+             memset(&{held}, 0, sizeof {held});\n"
+        );
+        let in_place: Vec<&str> = self
+            .group
+            .fields()
+            .into_iter()
+            .filter(|id| !self.is_chain(id) && self.kind(id) != Kind::Number)
+            .collect();
+        for id in &in_place {
+            before.push_str(&format!(
+                "    {} *{} = NULL;\n",
+                self.held_type(plan, l, id),
+                pointer(id)
+            ));
+        }
+        let after = self.select(plan, |i| {
+            let mut set = self.arm_set(i, &held);
+            set.push_str(&self.chain_set(plan, i, chain, &held, &local, &read));
+            for id in &self.group.arms[i].fields {
+                if in_place.contains(&id.as_str()) {
+                    set.push_str(&format!(
+                        "        {} = &{};\n",
+                        pointer(id),
+                        self.member_of(i, id, &held)
+                    ));
+                }
+            }
+            set
+        });
+        let after = format!(
+            "/* The `{name}` group in the arm the kinds of the `{chain}` chain the\n     \
+             * decode noted select (docs/adr/0065 §6 R6). */\n{after}"
+        );
+        Some((
+            chain.to_string(),
+            before.trim_end().to_string(),
+            after.trim_start().trim_end().to_string(),
+        ))
+    }
+
+    /// The statements that set the chain `chain` in arm `i` of the group the
+    /// decode opened at `held` from `local`, the local the decode read it
+    /// into, whose list is `read`: as the arm holds it ([`Self::chain_form`]),
+    /// the others and the place of the first entry of the named kind among
+    /// them, the list whole, or the optional value whole.
+    fn chain_set(
+        &self,
+        plan: &EncodePlan<'_>,
+        i: usize,
+        chain: &str,
+        held: &str,
+        local: &str,
+        read: &str,
+    ) -> String {
+        let at = self.member_of(i, chain, held);
+        match self.chain_form(plan, i) {
+            Some(ChainForm::Placed(key)) => {
+                let field = field_of(plan, chain);
+                let Value::List { codec, .. } = plan.value(field) else {
+                    unreachable!("the chain whose memberships are gates is a list")
+                };
+                let kind = super::entry_kind(
+                    plan,
+                    field,
+                    &format!("{}_value_source()", body_prefix(plan, codec)),
+                    &format!("&{read}.data[_place]"),
+                );
+                format!(
+                    "        {{\n            \
+                     size_t _place = 0;\n            \
+                     while (_place < {read}.len && {kind} != 0x{key:X}ull) {{\n                \
+                     ++_place;\n            }}\n            \
+                     {at}.place = _place;\n            \
+                     for (size_t _i = 0; _i < {read}.len; ++_i) {{\n                \
+                     if (_i != _place) {{\n                    \
+                     {at}.rest.data[{at}.rest.len] = {read}.data[_i];\n                    \
+                     {at}.rest.len++;\n                }}\n            }}\n        \
+                     }}\n"
+                )
+            }
+            Some(ChainForm::Whole) => format!("        {at} = {read};\n"),
+            Some(ChainForm::Optional) => format!("        {at} = {local};\n"),
+            None => String::new(),
+        }
     }
 
     /// The statements that make the value's group of what the decode of the
@@ -931,8 +1683,19 @@ impl<'g> Group<'g> {
                         )
                     }
                     GateVar::Input(name) => format!("({} {compare} 0)", input_name(name)),
-                    GateVar::Member { .. } => {
-                        unreachable!("`unlowered` prints no group of a chain's memberships")
+                    // Whether the chain the decode read held an entry of the
+                    // kind, which it noted of every entry it read.
+                    GateVar::Member { chain, key, .. } => {
+                        let has = super::super::chain_has_local(
+                            chain,
+                            *key,
+                            crate::generator::Language::C11,
+                        );
+                        if *value {
+                            format!("({has})")
+                        } else {
+                            format!("(!{has})")
+                        }
                     }
                 }
             })

@@ -20,7 +20,7 @@ use super::super::rust_source::{
     CALLER_TAG_LABEL, VARIANT_MEMBER,
 };
 use super::super::*;
-use super::group::groups;
+use super::group::{groups, ChainForm};
 use super::{arm_kind, arm_member, input_name, start_member, BODY};
 use crate::forge::encode_plan::{EncodePlan, Value};
 
@@ -326,6 +326,67 @@ fn members(
                     )?;
                     statements.extend(body.statements);
                     checks.extend(body.checks);
+                }
+                // The chain whose memberships are gates, as the arm holds it
+                // (docs/adr/0065 §6 R6): its others and the place of the named
+                // entry among them, the chain whole, or none.
+                Value::List { codec, .. } if g.group.chain() == Some(member.as_str()) => {
+                    let form = g
+                        .chain_form(plan, chosen.index)
+                        .expect("a group of a chain's memberships holds the chain in each arm");
+                    let (rows, data, len) = match form {
+                        ChainForm::Placed(_) => {
+                            let place = stated
+                                .get("place")
+                                .and_then(serde_json::Value::as_u64)
+                                .ok_or_else(|| {
+                                    format!("`{member_id}`: no `place` of the named entry")
+                                })?;
+                            statements.push(format!("{VALUE}.{path}.place = {place}u;"));
+                            checks.push((
+                                format!("{member_id} place"),
+                                format!("{DECODED}.{path}.place == {VALUE}.{path}.place"),
+                            ));
+                            let rest = stated
+                                .get("rest")
+                                .ok_or_else(|| format!("`{member_id}`: no `rest` of the chain"))?;
+                            (
+                                Some(rest),
+                                format!("{path}.rest.data"),
+                                format!("{path}.rest.len"),
+                            )
+                        }
+                        ChainForm::Whole => {
+                            (Some(stated), format!("{path}.data"), format!("{path}.len"))
+                        }
+                        ChainForm::Optional => {
+                            let there = !stated.is_null();
+                            if there {
+                                statements.push(format!("{VALUE}.{path}.present = true;"));
+                            }
+                            checks.push((
+                                member_id.clone(),
+                                format!("{DECODED}.{path}.present == {VALUE}.{path}.present"),
+                            ));
+                            (
+                                there.then_some(stated),
+                                format!("{path}.value.data"),
+                                format!("{path}.value.len"),
+                            )
+                        }
+                    };
+                    if let Some(rows) = rows {
+                        let n = entry_rows(rows)
+                            .map_err(|e| format!("`{member_id}`: {e}"))?
+                            .len();
+                        within_capacity(plan, member, &member_id, n, "entries", capacities)?;
+                        let (count, holds, entries) =
+                            list_stated(codec, rows, &member_id, &data, &len, held, capacities)?;
+                        statements.push(count);
+                        checks.push((member_id, holds));
+                        statements.extend(entries.statements);
+                        checks.extend(entries.checks);
+                    }
                 }
                 // Each entry into the list the arm holds, and its count. A list
                 // a group holds is held to no law (`c11_source::positional_forms`).

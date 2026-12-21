@@ -7974,6 +7974,107 @@ mod tests {
         );
     }
 
+    /// A source case of a printed C11 codec of either group shape the plan
+    /// holds is set as the struct holds the group: two lists of one count side
+    /// by side in their pair (docs/adr/0065 §6 R5), and the chain of a group of
+    /// its memberships as the arm holds it (§6 R6), the others and the place of
+    /// the marker among them, or no chain where the arm holds none. The cases
+    /// are the corpus's own (`numerical_reference.json`), which the C
+    /// conformance run states through the value's table.
+    ///
+    /// Turns red where `c11_source::source_case` sets a placed chain whole,
+    /// leaves out the place, sets an absent chain, or sets the second of two
+    /// lists anywhere but beside the first.
+    #[test]
+    fn a_c11_source_case_of_either_group_shape_is_set_as_its_struct_holds_it() {
+        let manifest_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/conformance/fixtures.json");
+        let manifest = Manifest::load(&manifest_path).expect("manifest must load and validate");
+        let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let reference_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/conformance/numerical_reference.json");
+        let corpus: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&reference_path).expect("read the corpus"),
+        )
+        .expect("the corpus is JSON");
+        let fold = |name: &str| {
+            let mut fixture = manifest
+                .fixtures
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("the catalog holds {name}"))
+                .clone();
+            if let FixtureSpec::Codec { printed, .. } = &mut fixture.spec {
+                *printed = true;
+            }
+            let mut codecs = serde_json::Map::new();
+            codecs.insert(name.to_string(), corpus["codecs"][name].clone());
+            let reference = serde_json::json!({ "codecs": codecs });
+            let mut value = serde_json::to_value(&fixture).expect("a fixture serializes");
+            let folded = fold_source_cases(
+                &mut value,
+                &reference,
+                &fixture,
+                Language::C11,
+                &resource_dir,
+                &reference_path,
+                &RunDeployment::bounding_nothing(),
+            )
+            .unwrap_or_else(|e| panic!("C11 states the sources of {name}: {e}"));
+            assert!(folded, "{name}: its sources are folded");
+            value
+        };
+        let strings = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_array()
+                .expect("an array")
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| v["holds"].as_str().expect("a check").to_string())
+                })
+                .collect()
+        };
+        let any_ends = |all: &[String], end: &str| all.iter().any(|s| s.ends_with(end));
+
+        let links = fold("codec_repeat_unconditional_count");
+        let bindings = strings(&links["sources"][0]["bindings"]);
+        for end in [
+            ".links_weights.first.len = 2;",
+            ".links_weights.second.len = 2;",
+            ".links_weights.second.data[1].seq = 32u;",
+        ] {
+            assert!(
+                any_ends(&bindings, end),
+                "no binding ends `{end}`: {bindings:?}"
+            );
+        }
+
+        let marker = fold("codec_chain_has_marker");
+        let placed = strings(&marker["sources"][1]["bindings"]);
+        for end in [
+            ".extensions.place = 1u;",
+            ".extensions.rest.len = 1;",
+            ".extensions.rest.data[0].header = 161u;",
+        ] {
+            assert!(
+                any_ends(&placed, end),
+                "no binding ends `{end}`: {placed:?}"
+            );
+        }
+        let absent = strings(&marker["sources"][3]["bindings"]);
+        assert!(
+            !absent.iter().any(|s| s.contains(".extensions.")),
+            "an absent chain is set nowhere: {absent:?}"
+        );
+        let held_to = strings(&marker["sources"][3]["checks"]);
+        assert!(
+            any_ends(&held_to, ".extensions.present"),
+            "the chain's absence is checked: {held_to:?}"
+        );
+    }
+
     /// The arm of a variant of a byte case of a printed C11 codec is set as the
     /// struct holds it: its kind, for the catch-all the tag it holds, and the
     /// members of its body in the union's member of the arm, as its codec's own

@@ -1216,26 +1216,70 @@ fn a_chain_hands_each_entry_what_the_entry_before_was() {
 }
 
 /// A codec whose plan uses a form the C11 printer does not lower keeps the
-/// template's encode whole: a group of a chain's memberships and a CBOR map
-/// each name their form, and neither has an encode over a source.
+/// template's encode whole: a CBOR map names its form, and has no encode over
+/// a source.
 ///
-/// Turns red where `c11_source::positional_forms` stops naming a group of a
-/// chain's memberships, or `unlowered_forms` a CBOR map, or where the
+/// Turns red where `unlowered_forms` stops naming a CBOR map, or where the
 /// template prints the encode over a source for a codec it keeps.
 #[test]
 fn a_codec_of_a_form_the_printer_does_not_lower_keeps_the_template_encode() {
-    for (name, form) in [
-        ("codec_chain_has_marker", "a group of a chain's memberships"),
-        ("codec_cbor_map", "a CBOR map"),
-    ] {
+    let (name, form) = ("codec_cbor_map", "a CBOR map");
+    let forms = unlowered(name);
+    assert!(
+        forms.iter().any(|f| f.contains(form)),
+        "{name}: the printer names `{form}` among {forms:?}"
+    );
+    let text = resource_header(name);
+    holds_none(name, &text, &["_encode_source(", "_value_source("]);
+}
+
+/// The two group shapes of the plan the C11 printer once left to the
+/// template, two lists of one count (docs/adr/0065 §6 R5) and a group of a
+/// chain's memberships (§6 R6), are printed from the plan: the printer names
+/// neither, and the header holds the encode over a source, the pair's maker
+/// that holds the two counts to one, and the marker entry the encode makes of
+/// its kind and writes at its place, its `Z` set while another entry follows.
+///
+/// Turns red where `c11_source::positional_forms` names either shape again,
+/// where `group::Group::declare_presented` stops comparing the two counts,
+/// or where `named_entries` or `slots_write` stop making and placing the
+/// marker.
+#[test]
+fn a_group_of_two_lists_of_one_count_or_of_a_chains_memberships_is_printed() {
+    for name in ["codec_repeat_unconditional_count", "codec_chain_has_marker"] {
         let forms = unlowered(name);
         assert!(
-            forms.iter().any(|f| f.contains(form)),
-            "{name}: the printer names `{form}` among {forms:?}"
+            forms.is_empty(),
+            "{name}: the printer lowers every form, and names none of {forms:?}"
+        );
+        assert!(
+            !forms.iter().any(
+                |f| f.contains("two lists of one count") || f.contains("a chain's memberships")
+            ),
+            "{name}: neither shape is named among {forms:?}"
         );
         let text = resource_header(name);
-        holds_none(name, &text, &["_encode_source(", "_value_source("]);
+        holds(name, &text, &["_encode_source(const ", "_value_source("]);
     }
+    let name = "codec_repeat_unconditional_count";
+    holds(
+        name,
+        &resource_header(name),
+        &["    if (first.count != second.count) {\n        \
+             return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;\n    }\n"],
+    );
+    let name = "codec_chain_has_marker";
+    holds(
+        name,
+        &resource_header(name),
+        &[
+            "static inline codec_zenoh_ext_entry_t codec_chain_has_marker_extensions_named_0x12(void) {\n",
+            "    v.header = 0x12u;\n",
+            "    v.body.kind = CODEC_ZENOH_EXT_ENTRY_BODY_KIND_CODEC_ZENOH_EXT_UNIT;\n",
+            "_o.header_z = sce_optional_bool_some(_i + 1u < _k);\n",
+            "if (_place_extensions.present && _place_extensions.value == (uint64_t)_i) {\n",
+        ],
+    );
 }
 
 /// Every codec of the resources is printed exactly where the printer lowers

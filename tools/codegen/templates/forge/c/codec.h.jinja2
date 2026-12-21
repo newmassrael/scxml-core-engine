@@ -480,6 +480,11 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     {{ field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
     {{ field.tlv_chain_decode_stmt }}
+{# docs/adr/0065 §6 R6: a group of the chain's memberships is opened once the
+   chain is read, in the arm its entries select. #}
+{% if field.c11_after_decode is defined %}
+    {{ field.c11_after_decode }}
+{% endif %}
 {% elif field.is_embed %}
     {{ field.embed_decode_stmt }}
 {% else %}
@@ -597,6 +602,11 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     {{ field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
     {{ field.tlv_chain_decode_stmt }}
+{# docs/adr/0065 §6 R6: a group of the chain's memberships is opened once the
+   chain is read, in the arm its entries select. #}
+{% if field.c11_after_decode is defined %}
+    {{ field.c11_after_decode }}
+{% endif %}
 {% elif field.is_embed %}
     {{ field.embed_decode_stmt }}
 {% else %}

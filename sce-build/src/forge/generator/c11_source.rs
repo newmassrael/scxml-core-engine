@@ -29,8 +29,8 @@ use crate::forge::codec_totality::{largest_held, RefusalKind};
 use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
     Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element,
-    EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number,
-    NumberInto, Offset, ParentTag, Presence, TagArm, Value, Write,
+    EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, ListWrite, Measure, Measured, Narrow,
+    Number, NumberInto, Offset, ParentTag, Presence, TagArm, Value, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -266,7 +266,11 @@ pub(super) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
 /// states while the content it measures is absent, a group a gate of a flag or
 /// an input decides, of numbers, enums, byte strings, texts, a number the arm
 /// states where its content is absent, and bodies and lists of codecs it
-/// prints held to no law, held as the struct of its arm ([`group`]), and a
+/// prints held to no law, held as the struct of its arm ([`group`]), two lists
+/// of one count as one member of the arm that holds both, and a group of a
+/// chain's memberships whose chain declares `entry-id`, the chain held in
+/// each arm as the arm says of its kinds, a bare entry as its place among the
+/// others ([`group::ChainForm`]); and a
 /// variant of arms of codecs it prints, whatever holds its tag, an arm under a
 /// build feature inside the guard of its macro; whose every derived element
 /// is a number measured off byte strings, texts, lists and bodies or read off
@@ -375,8 +379,21 @@ fn gate_form(plan: &EncodePlan<'_>, field: &CodecField) -> Option<String> {
     let gate = field.present_if.as_ref()?;
     plan.clauses(gate)
         .iter()
-        .any(|clause| matches!(clause, Clause::Member { .. }))
-        .then(|| format!("field '{}': a gate of a chain's membership", field.id))
+        .any(|clause| {
+            matches!(
+                clause,
+                Clause::Member {
+                    held: None | Some((_, None)),
+                    ..
+                }
+            )
+        })
+        .then(|| {
+            format!(
+                "field '{}': a gate of a chain's membership no group holds",
+                field.id
+            )
+        })
 }
 
 /// Whether the encode reads the flag input `name` the value says, so that it
@@ -582,18 +599,31 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
     // a byte string or a text in the buffer of its bound, a body of a codec
     // this printer prints as its struct and a list of one as the runtime's
     // list of its entries, each read by the decode in place, where its own
-    // gate holds, into the arm the gates it read select.
+    // gate holds, into the arm the gates it read select; and two lists of one
+    // count as one member, the first read in place into every arm.
+    // A group of a chain's memberships holds the chain in each arm as the
+    // arm says of it, its kinds told apart by the chain's `entry-id`
+    // ([`entry_kind`]): the chain whole, or the others and the place of a
+    // bare entry, which the encode makes of its kind ([`named_entries`]).
     for group in plan.groups() {
         let label = gates_label(group);
-        if group
-            .gates
-            .iter()
-            .any(|g| matches!(g, GateVar::Member { .. }))
-        {
-            forms.push(format!("group `{label}`: a group of a chain's memberships"));
-        }
-        if group.aligned.is_some() {
-            forms.push(format!("group `{label}`: two lists of one count"));
+        if let Some(chain) = group.chain() {
+            if !plan.entry_ids.contains_key(chain) {
+                forms.push(format!(
+                    "group `{label}`: a group of the memberships of a chain that declares no \
+                     entry-id"
+                ));
+            }
+            let bare = group
+                .members()
+                .next()
+                .filter(|_| group.member_is_bare())
+                .map(|(_, key)| key);
+            if bare.is_some_and(|key| named_entry(plan, imports, chain, key).is_none()) {
+                forms.push(format!(
+                    "group `{label}`: a bare entry whose kind selects no arm of its codec"
+                ));
+            }
         }
         // The decode tests each flag on the carrier it read into the value.
         for gate in &group.gates {
@@ -661,7 +691,7 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                             "group `{label}`: a member `{id}`, a list held to a law"
                         ));
                     }
-                    if field.is_tlv_chain() {
+                    if field.is_tlv_chain() && group.chain() != Some(id) {
                         forms.push(format!("group `{label}`: a member `{id}`, a chain"));
                     }
                 }
@@ -673,9 +703,15 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             }
             // The decode reads a member in place where its own gate holds,
             // which the arm it opened holds it in; a number it reads into a
-            // local whatever the gates hold.
+            // local whatever the gates hold, and the first of two lists of one
+            // count, which every arm holds (docs/adr/0065 §6 R5), in place.
             let number = matches!(plan.value(field), Value::Scalar(_));
-            if !number && field.present_if.is_none() {
+            let aligned = group
+                .aligned
+                .as_ref()
+                .is_some_and(|(first, _)| *first == field.id);
+            let chain = group.chain() == Some(id);
+            if !number && !aligned && !chain && field.present_if.is_none() {
                 forms.push(format!(
                     "group `{label}`: a member `{id}` read whatever the gates hold, other than \
                      a number"
@@ -800,17 +836,23 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                 // the flag a chain's entries end on and handing each whether
                 // the one before it was of a kind; a list held to a law is
                 // walked as any list, as its maker held its entries to the
-                // law. A chain that holds a bare entry's place is not printed
-                // yet.
-                if list.as_ref().is_some_and(|walk| walk.slots.is_some()) {
+                // law. A chain that holds a bare entry's place writes the
+                // others in turn and the entry at its place, made of its kind
+                // ([`named_entries`]), which the chain's `entry-id` tells
+                // apart from the others.
+                if list.as_ref().is_some_and(|walk| walk.slots.is_some())
+                    && !plan.entry_ids.contains_key(&field.id)
+                {
                     forms.push(format!(
-                        "field '{}': a chain whose walk holds a bare entry's place",
+                        "field '{}': a chain whose walk holds a bare entry's place and declares \
+                         no entry-id",
                         field.id
                     ));
                 }
                 // Written where its gate holds over the carriers the encode
-                // writes and the inputs: a gate of a chain's membership reads
-                // what this printer does not hold.
+                // writes and the inputs, and a gate of a chain's membership
+                // where the arm of the group that holds it says so; one no
+                // group holds reads what this printer does not hold.
                 if *guard == Guard::Gate {
                     forms.extend(gate_form(plan, field));
                 }
@@ -938,6 +980,9 @@ pub(crate) struct Derived {
     /// The members of a group the decode reads in place, each with the
     /// pointer to its place in the arm the decode opened.
     held: BTreeMap<String, String>,
+    /// The chain of each group of its memberships, with the local the decode
+    /// reads it into before it opens the group.
+    chains: BTreeMap<String, String>,
 }
 
 impl Derived {
@@ -946,6 +991,7 @@ impl Derived {
         Derived {
             apart: read_apart(plan),
             held: group::in_place(plan),
+            chains: group::chain_locals(plan),
         }
     }
 
@@ -961,6 +1007,14 @@ impl Derived {
     /// §6 R4).
     pub(crate) fn held_at(&self, id: &str) -> Option<&str> {
         self.held.get(id).map(String::as_str)
+    }
+
+    /// Where `id` is the chain of a group of its memberships, the local the
+    /// decode reads it into, whole, before it opens the group in the arm its
+    /// entries select (`group::Group::chain_read`): the optional value of
+    /// its list where the chain is gated, its list where it is not.
+    pub(crate) fn chain_local(&self, id: &str) -> Option<&str> {
+        self.chains.get(id).map(String::as_str)
     }
 }
 
@@ -1478,8 +1532,14 @@ pub(super) struct C11Source {
     pub(super) decoded: String,
     /// Before the decode of a field, by its id: the opening of each group the
     /// decode reads some member of in place, before the first such member
-    /// ([`group::Group::opened`]). Empty where no group has one.
+    /// ([`group::Group::opened`]), and the local each chain whose
+    /// memberships are gates is read into ([`group::Group::chain_read`]).
+    /// Empty where no group has one.
     pub(super) before_decode: BTreeMap<String, String>,
+    /// After the decode of a field, by its id: the opening of each group of a
+    /// chain's memberships once the chain is read, in the arm its entries
+    /// select ([`group::Group::chain_read`]). Empty where no group has one.
+    pub(super) after_decode: BTreeMap<String, String>,
 }
 
 /// The C11 text of the codec `plan`, a plan [`unlowered`] answers `None` for,
@@ -1506,7 +1566,21 @@ pub(super) fn render(
         before_encode: before_encode(plan, l, imports, snake),
         encode_body: encode_body(plan, snake),
         decoded: decoded(plan, l, snake),
-        before_decode: groups.iter().filter_map(|g| g.opened(plan, l)).collect(),
+        before_decode: groups
+            .iter()
+            .filter_map(|g| g.opened(plan, l))
+            .chain(
+                groups
+                    .iter()
+                    .filter_map(|g| g.chain_read(plan, l))
+                    .map(|(chain, before, _)| (chain, before)),
+            )
+            .collect(),
+        after_decode: groups
+            .iter()
+            .filter_map(|g| g.chain_read(plan, l))
+            .map(|(chain, _, after)| (chain, after))
+            .collect(),
     };
     // Every refusal the totality analysis names is one the encode writes.
     plan.totality.assert_all_written(&plan.model.name);
@@ -1601,6 +1675,173 @@ fn stated_contents<'m>(plan: &EncodePlan<'m>, id: &str) -> Vec<&'m CodecField> {
         .collect()
 }
 
+/// The write of the chain `field` walked as slots by `walk`, whose bare entry
+/// is of the kind `key` (docs/adr/0065 §6 R6a), the others presented as the
+/// list `held`, each entry handed `args`: the others in turn and, where the
+/// value holds a place for it ([`group::place_local`]), the entry of the
+/// kind ([`named_entries`]) at that place, `count + 1` entries in all, each
+/// but the last setting the flag the chain's entries end on, and each kind of
+/// entry an input waits for noted of every entry written, the named entry's
+/// kind being its key, as the Rust and the C++ walks write it.
+fn slots_write(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    snake: &str,
+    field: &CodecField,
+    (walk, key): (&ListWrite, u64),
+    held: &str,
+    args: &str,
+) -> String {
+    let Value::List { codec, .. } = plan.value(field) else {
+        unreachable!("a chain walked as slots is a list")
+    };
+    let entry = body_prefix(plan, codec);
+    let place = group::place_local(&field.id);
+    let named = group::named_entry_fn(snake, &field.id, key);
+    let mut before = String::new();
+    let mut after_named = String::new();
+    let mut after_entry = String::new();
+    for (input, id) in &walk.previous {
+        let local = previous_local(input);
+        before.push_str(&format!("        uint8_t {local} = 0;\n"));
+        after_named.push_str(&format!(
+            "                {local} = (uint8_t)(0x{key:X}ull == 0x{id:X}ull);\n"
+        ));
+        after_entry.push_str(&format!(
+            "                {local} = (uint8_t)({} == 0x{id:X}ull);\n",
+            entry_kind(plan, field, &format!("{held}.entry"), "_at")
+        ));
+    }
+    let overrides = walk.ends.as_ref().map(|(carrier, flag)| {
+        format!(
+            "            {entry}_overrides_t _o = {entry}_overrides_none();\n            \
+             _o.{} = sce_optional_bool_some(_i + 1u < _k);\n",
+            override_member(l, carrier, flag)
+        )
+    });
+    let overriding = overrides.is_some();
+    let overrides = overrides.unwrap_or_default();
+    let write = |table: &str, at: &str| {
+        if overriding {
+            format!(
+                "SCE_FORGE_TRY_WRITE({entry}_encode_source_overriding({table}, {at}, w{args}, _o));"
+            )
+        } else {
+            format!("SCE_FORGE_TRY_WRITE({entry}_encode_source({table}, {at}, w{args}));")
+        }
+    };
+    format!(
+        "    {{\n        \
+         const {entry}_t _n = {named}();\n        \
+         const size_t _k = {held}.count + ({place}.present ? 1u : 0u);\n        \
+         const void *_at = {held}.walk->begin({held}.ctx);\n\
+         {before}        \
+         for (size_t _i = 0; _i < _k; ++_i) {{\n\
+         {overrides}            \
+         if ({place}.present && {place}.value == (uint64_t)_i) {{\n                \
+         {}\n\
+         {after_named}            \
+         }} else {{\n                \
+         if (_at == NULL) {{\n                    \
+         break;\n                }}\n                \
+         {}\n\
+         {after_entry}                \
+         _at = {held}.walk->next({held}.ctx, _at);\n            \
+         }}\n        \
+         }}\n    \
+         }}\n",
+        write(&format!("{entry}_value_source()"), "&_n"),
+        write(&format!("{held}.entry"), "_at")
+    )
+}
+
+/// The entry of the kind `key` of the chain `chain` of `plan`, a bare entry
+/// (docs/adr/0065 §6 R6a), as the Rust and the C++ key's `named()` make it:
+/// the id of its carrier, which holds the identifier, and, where the entry
+/// codec has a variant, the kind of the arm the identifier's tag bits select,
+/// its body. `None` where the tag selects no arm the entry codec names.
+fn named_entry<'i>(
+    plan: &EncodePlan<'_>,
+    imports: &'i [ImportContext],
+    chain: &str,
+    key: u64,
+) -> Option<(&'i str, Option<String>)> {
+    let field = plan.model.fields.iter().find(|f| f.id == chain)?;
+    let Value::List { codec, .. } = plan.value(field) else {
+        return None;
+    };
+    let import = imports.iter().find(|i| i.alias == codec)?;
+    let carrier = import.codec_fields.first()?;
+    let mut kind = None;
+    if let Some(variant) = &import.codec_variant {
+        let flag = carrier
+            .flags
+            .iter()
+            .find(|f| variant.tag_flag.as_deref() == Some(f.name.as_str()))?;
+        let mask = if flag.width >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << flag.width) - 1
+        };
+        let tag = key.checked_shr(flag.bit).unwrap_or(0) & mask;
+        let arm = variant.arms.iter().find(|a| a.value == tag)?;
+        kind = Some(arm_kind(
+            plan.codec_name(codec),
+            Some(arm.body_alias.as_str()),
+        ));
+    }
+    Some((carrier.id.as_str(), kind))
+}
+
+/// For each chain the encode walks as slots, the function that makes its
+/// bare entry ([`named_entry`], [`group::named_entry_fn`]), which the encode
+/// writes at the place the value holds for it (docs/adr/0065 §6 R6a). Empty
+/// where it walks none.
+fn named_entries(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    imports: &[ImportContext],
+    snake: &str,
+) -> String {
+    let mut out = String::new();
+    for write in &plan.program {
+        let Write::Streamed {
+            field,
+            list: Some(walk),
+            ..
+        } = write
+        else {
+            continue;
+        };
+        let Some(key) = walk.slots else {
+            continue;
+        };
+        let Value::List { codec, .. } = plan.value(field) else {
+            unreachable!("a chain walked as slots is a list")
+        };
+        let entry = body_prefix(plan, codec);
+        let (carrier, kind) = named_entry(plan, imports, &field.id, key)
+            .expect("`unlowered` prints no bare entry whose kind selects no arm");
+        let mut set = format!("    v.{} = 0x{key:X}u;\n", l.codec_field_id(carrier));
+        if let Some(kind) = kind {
+            set.push_str(&format!("    v.{BODY}.kind = {kind};\n"));
+        }
+        out.push_str(&format!(
+            "/* The entry of the kind 0x{key:X} of the `{}` chain, whose identifier is\n \
+             * all it is (docs/adr/0065 §6 R6a): what the encode writes at the place\n \
+             * a value holds for it. */\n\
+             static inline {entry}_t {}(void) {{\n    \
+             {entry}_t v;\n    \
+             memset(&v, 0, sizeof v);\n\
+             {set}    return v;\n\
+             }}\n\n",
+            field.id,
+            group::named_entry_fn(snake, &field.id, key)
+        ));
+    }
+    out
+}
+
 /// [`C11Source::before_encode`].
 fn before_encode(
     plan: &EncodePlan<'_>,
@@ -1639,6 +1880,7 @@ fn before_encode(
     for g in &groups {
         out.push_str(&g.declare_presented(plan, l, snake));
     }
+    out.push_str(&named_entries(plan, l, imports, snake));
     let arms = Arms::of(plan);
     if variant {
         out.push_str(&declare_body_ref(plan, l, snake, &arms));
@@ -2111,6 +2353,14 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                 g.member_read(plan, l, snake, id, &held)
             ));
         }
+        // The place of a bare entry among the others of its chain, where an
+        // arm holds it (docs/adr/0065 §6 R6a).
+        if let (Some(chain), Some(place)) = (g.group.chain(), g.place_read(plan, &held)) {
+            out.push_str(&format!(
+                "    const sce_optional_uint64_t {} = {place};\n",
+                group::place_local(chain)
+            ));
+        }
     }
     // The arm of the variant, read once as the elements are.
     let arms = Arms::of(plan);
@@ -2459,7 +2709,13 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             derived_local(&field.id)
         } else if folds.contains_key(field.id.as_str()) {
             format!("_c_{}", l.codec_field_id(&field.id))
-        } else if plan.presence(field) == Presence::Gated {
+        } else if plan.presence(field) == Presence::Gated
+            || plan.roles.group_of(&field.id).is_some()
+        {
+            // A member of a group is bound to the optional value of what it
+            // holds whether or not a gate of its own decides it, the first of
+            // two lists of one count and the chain of a group of its
+            // memberships among them (docs/adr/0065 §6 R5, R6).
             format!("{}.value", element_local(l, &field.id))
         } else {
             element_local(l, &field.id)
@@ -2467,7 +2723,11 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
     };
     // Whether the gate of a field holds over the carriers the encode writes
     // and the inputs, and what a held codec is handed.
-    let gate_holds = |field: &CodecField| gate_test(plan, field, &read);
+    // A membership of a chain a group's gates are is what the arm of the group
+    // the source presents says of it (docs/adr/0065 §6 R6).
+    let member_holds =
+        |g: usize, at: usize| groups[g].gate_value(at, &element_local(l, &groups[g].name));
+    let gate_holds = |field: &CodecField| gate_test(plan, field, &read, &member_holds);
     let handed: &dyn Fn(&str) -> String = &|alias| handed_args(plan, alias, &read);
 
     // What a value is held to before the first byte is written (docs/adr/0065
@@ -2640,6 +2900,32 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                         // entries end on, in place of the one the entry
                         // presents (docs/adr/0058 §1), by the entry's codec's
                         // overrides.
+                        // A bare entry's chain is walked as slots: the others
+                        // in turn, and the entry of its kind at the place the
+                        // value holds for it (docs/adr/0065 §6 R6a), as the
+                        // Rust and the C++ walks write it.
+                        if let Some((walk, key)) =
+                            walk.and_then(|walk| walk.slots.map(|key| (walk, key)))
+                        {
+                            body.push_str(&slots_write(
+                                plan,
+                                l,
+                                snake,
+                                field,
+                                (walk, key),
+                                &held,
+                                &args,
+                            ));
+                            out.push_str(&match guard {
+                                Guard::Always => body,
+                                Guard::Present => guarded(
+                                    &format!("{}.present", element_local(l, &field.id)),
+                                    &body,
+                                ),
+                                Guard::Gate => guarded(&gate_holds(field), &body),
+                            });
+                            continue;
+                        }
                         let write = match ends {
                             Some((carrier, flag)) => format!(
                                 "            {entry}_overrides_t _o = {entry}_overrides_none();\n            \
@@ -2939,11 +3225,14 @@ fn previous_local(input: &str) -> String {
 }
 
 /// Whether the gate of `field` holds over the carriers the encode writes,
-/// each read by `read`, and the flag inputs: its clauses joined by "or".
+/// each read by `read`, the flag inputs, and the memberships of a chain a
+/// group's gates are, each what `member` answers of the group and the place
+/// of the gate among its gates: its clauses joined by "or".
 fn gate_test(
     plan: &EncodePlan<'_>,
     field: &CodecField,
     read: &dyn Fn(&CodecField) -> String,
+    member: &dyn Fn(usize, usize) -> String,
 ) -> String {
     let gate = field
         .present_if
@@ -2964,8 +3253,20 @@ fn gate_test(
                 negate,
             } => bit(read(carrier), 1u64 << *at, *negate),
             Clause::Input { name, negate } => bit(input_name(name), 1, *negate),
+            Clause::Member {
+                negate,
+                held: Some((group, Some(at))),
+                ..
+            } => {
+                let holds = member(*group, *at);
+                if *negate {
+                    format!("!{holds}")
+                } else {
+                    holds
+                }
+            }
             Clause::Member { .. } => {
-                unreachable!("`unlowered` prints no gate of a chain's membership")
+                unreachable!("`unlowered` prints no gate of a chain's membership no group holds")
             }
         })
         .collect::<Vec<_>>()
@@ -3595,20 +3896,22 @@ fn measure_text(
             }
         }
         // The entries the list's maker counted, within its bound.
+        // A member of a group is bound to the optional value of what it holds
+        // whether or not a gate of its own decides it: the first of two lists
+        // of one count, which every arm holds, is always there in it
+        // (docs/adr/0065 §6 R5).
         Measured::Entries { list } => {
             let local = element_local(l, &list.id);
-            if measure.gated {
-                MeasureText {
-                    size: format!("{local}.value.count"),
-                    present: Some(format!("{local}.present")),
-                    gated: true,
-                }
+            let present = measure.gated.then(|| format!("{local}.present"));
+            let held = if measure.gated || plan.roles.group_of(&list.id).is_some() {
+                format!("{local}.value")
             } else {
-                MeasureText {
-                    size: format!("{local}.count"),
-                    present: None,
-                    gated: false,
-                }
+                local
+            };
+            MeasureText {
+                size: format!("{held}.count"),
+                present,
+                gated: measure.gated,
             }
         }
         // The input the body says, read through its codec's own function of

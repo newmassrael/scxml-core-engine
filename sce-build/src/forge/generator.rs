@@ -19082,6 +19082,15 @@ fn render_codec(
                 {
                     obj.insert("c11_before_decode".into(), opened.clone().into());
                 }
+                // The opening of a group of a chain's memberships, once the
+                // chain is read, in the arm its entries select (docs/adr/0065
+                // §6 R6).
+                if let Some(opened) = c11_printed
+                    .as_ref()
+                    .and_then(|(_, printed)| printed.after_decode.get(&f.id))
+                {
+                    obj.insert("c11_after_decode".into(), opened.clone().into());
+                }
                 obj.insert("is_repeat".into(), serde_json::Value::Bool(f.is_repeat()));
                 obj.insert(
                     "is_tlv_chain".into(),
@@ -19500,7 +19509,7 @@ fn render_codec(
                             Vec::new()
                         };
                         let c11_kinds = if is_c11 {
-                            c11_chain_kinds(f, &m.fields, &chain_masks)
+                            c11_chain_kinds(f, &m.fields, &chain_masks, &c11_derived_numbers)
                         } else {
                             Vec::new()
                         };
@@ -19570,6 +19579,7 @@ fn render_codec(
                                 c11_over,
                                 kinds: &kinds,
                                 c11_kinds: &c11_kinds,
+                                derived: &c11_derived_numbers,
                                 admit: admit.as_ref(),
                                 lang,
                             })
@@ -19588,6 +19598,7 @@ fn render_codec(
                                 c11_over,
                                 kinds: &kinds,
                                 c11_kinds: &c11_kinds,
+                                derived: &c11_derived_numbers,
                                 admit: admit.as_ref(),
                                 lang,
                             })
@@ -26799,12 +26810,14 @@ fn repeat_streaming_decode_stmt(ctx: RepeatDecode<'_>) -> String {
         // first entry is read. A count the encode derives is read off the
         // local the decode read it into, as the value holds no member of it
         // (docs/adr/0081 §3).
+        // The first of two lists of one count, which every arm of its group
+        // holds, is read in place into the arm the decode opened before it
+        // (docs/adr/0065 §6 R5).
         (Language::C11, CountRef::LengthField(len_field)) => {
             let id_snake = filters::to_snake_case(id.to_string());
             let count = carried_length(len_field, fields, false, lang, derived);
             let guard = repeat_count_guard(field, fields, &count, lang, "        ");
-            let data = format!("out->{id_snake}");
-            let len = format!("out->{id_snake}_len");
+            let (data, len) = c11_list_place(derived, field, &id_snake);
             let entries = c11_list_loop(C11ListLoop {
                 field,
                 fields,
@@ -26824,8 +26837,7 @@ fn repeat_streaming_decode_stmt(ctx: RepeatDecode<'_>) -> String {
         }
         (Language::C11, CountRef::UntilEof) => {
             let id_snake = filters::to_snake_case(id.to_string());
-            let data = format!("out->{id_snake}");
-            let len = format!("out->{id_snake}_len");
+            let (data, len) = c11_list_place(derived, field, &id_snake);
             let entries = c11_list_loop(C11ListLoop {
                 field,
                 fields,
@@ -28714,6 +28726,9 @@ struct TlvChainDecode<'a> {
     /// The same kinds as a C11 decode notes them of every entry it reads
     /// ([`c11_chain_kinds`]); empty on any other backend.
     c11_kinds: &'a [C11ChainKind],
+    /// Where the chain is that of a group of its memberships, the local a C11
+    /// decode reads it into (`c11_source::Derived::chain_local`).
+    derived: &'a c11_source::Derived,
     /// What the walk judges each entry by where the chain states which
     /// entries it admits, on a backend whose read carries its admission in its
     /// cursor ([`admission_plan::chain_admit`], docs/adr/0229); `None` for any
@@ -28866,14 +28881,18 @@ fn c11_chain_kinds(
     chain: &CodecField,
     fields: &[CodecField],
     masks: &ChainIdentifierMasks,
+    derived: &c11_source::Derived,
 ) -> Vec<C11ChainKind> {
     use crate::generator::Language;
     let mask = masks.get(&chain.id).copied();
     let id = codec_field_local_name(&chain.id, Language::C11);
-    let read = if chain.present_if.is_some() {
-        format!("out->{id}.value.data[_just]")
-    } else {
-        format!("out->{id}[_just]")
+    // A chain whose memberships are gates is read into a local of its own
+    // (`c11_source::Derived::chain_local`).
+    let read = match (derived.chain_local(&chain.id), chain.present_if.is_some()) {
+        (Some(local), true) => format!("{local}.value.data[_just]"),
+        (Some(local), false) => format!("{local}.data[_just]"),
+        (None, true) => format!("out->{id}.value.data[_just]"),
+        (None, false) => format!("out->{id}[_just]"),
     };
     chain_has_values(fields, &chain.id)
         .into_iter()
@@ -29483,6 +29502,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
         c11_over,
         kinds,
         c11_kinds,
+        derived,
         admit,
         lang,
     } = ctx;
@@ -29538,20 +29558,23 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
             // name (used as the accessor's free-function prefix per
             // c/codec.h.jinja2 line 444 / 455).
             let entry_struct_snake = body_decoder.strip_suffix("_decode").unwrap_or(body_decoder);
-            let data = format!("out->{id_snake}");
-            let len = format!("out->{id_snake}_len");
+            // A chain whose memberships are gates is read into a local of its
+            // own, whole, before the group it decides is opened
+            // (`c11_source::Derived::chain_local`).
+            let (data, len) = match derived.chain_local(&field.id) {
+                Some(local) => (format!("{local}.data"), format!("{local}.len")),
+                None => (format!("out->{id_snake}"), format!("out->{id_snake}_len")),
+            };
             let reads_nothing_off =
                 entry_binds.is_empty() && c11_kinds.is_empty() && admit.is_none();
             let body = match (&entry_flag_acc, reads_nothing_off, field.capacity) {
                 (None, true, None) => format!(
                     "            if (sce_forge_cursor_remaining(cursor) == 0) break;\n            \
                      {call}\n            \
-                     out->{id_snake}_len++;\n        ",
+                     {len}++;\n        ",
                     call = c11_body_call(
                         c11_over,
-                        &format!(
-                            "{body_decoder}(cursor, &out->{id_snake}[out->{id_snake}_len]{decode_arg})"
-                        ),
+                        &format!("{body_decoder}(cursor, &{data}[{len}]{decode_arg})"),
                         "            ",
                     )
                 ),
@@ -29563,7 +29586,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                 // row (docs/adr/0077 §7).
                 (acc, _, capacity) => {
                     let indent = "            ";
-                    let entry = format!("out->{id_snake}[_just]");
+                    let entry = format!("{data}[_just]");
                     let mut lines = chain_end_of_frame_stop(
                         acc,
                         "if (sce_forge_cursor_remaining(cursor) == 0) break;",
@@ -29577,7 +29600,11 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                         decode_arg,
                         c11_over,
                     ));
-                    lines.extend(admit.into_iter().flat_map(|admit| admit.judge_lines(&entry, indent)));
+                    lines.extend(
+                        admit
+                            .into_iter()
+                            .flat_map(|admit| admit.judge_lines(&entry, indent)),
+                    );
                     if let Some(acc) = acc {
                         lines.push(format!("_more = {entry_struct_snake}_{acc}(&{entry});"));
                     }
@@ -29596,7 +29623,7 @@ fn tlv_chain_streaming_decode_stmt(ctx: TlvChainDecode<'_>) -> String {
                 .unwrap_or_default();
             format!(
                 "{{\n        \
-                     out->{id_snake}_len = 0;\n        \
+                     {len} = 0;\n        \
                      {admit_decls}{more_decl}{loop_head}\n{body}\
                      }}{overflow_check}\n    \
                  }}"
@@ -29961,6 +29988,9 @@ struct TlvChainDecodeGated<'a> {
     kinds: &'a [RustChainKind],
     /// See [`TlvChainDecode::c11_kinds`].
     c11_kinds: &'a [C11ChainKind],
+    /// Where the chain is that of a group of its memberships, the local a C11
+    /// decode reads it into (`c11_source::Derived::chain_local`).
+    derived: &'a c11_source::Derived,
     /// See [`TlvChainDecode::admit`].
     admit: Option<&'a admission_plan::ChainAdmit>,
     lang: crate::generator::Language,
@@ -30002,6 +30032,7 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
         c11_over,
         kinds,
         c11_kinds,
+        derived,
         admit,
         lang,
     } = ctx;
@@ -30223,8 +30254,14 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
             // The member is the optional value of the chain: present under the
             // gate, holding the entries read (none, where the chain was on the
             // wire and empty), and the absent value, every byte zero, otherwise.
-            let data = format!("out->{id_snake}.value.data");
-            let len = format!("out->{id_snake}.value.len");
+            // A chain whose memberships are gates is read into a local of its
+            // own, whole, before the group it decides is opened
+            // (`c11_source::Derived::chain_local`).
+            let base = derived
+                .chain_local(&field.id)
+                .map_or_else(|| format!("out->{id_snake}"), str::to_string);
+            let data = format!("{base}.value.data");
+            let len = format!("{base}.value.len");
             // The array holds the deployment's capacity, which may be fewer
             // entries than the walk reads, as the ungated chain's does
             // (docs/adr/0077 §7): past it an entry is read into the last row.
@@ -30275,9 +30312,9 @@ fn tlv_chain_streaming_decode_stmt_gated(ctx: TlvChainDecodeGated<'_>) -> String
                 .map(|admit| admit.decls("            "))
                 .unwrap_or_default();
             format!(
-                "memset(&out->{id_snake}, 0, sizeof out->{id_snake});\n        \
+                "memset(&{base}, 0, sizeof {base});\n        \
                  if ({test}) {{\n            \
-                     out->{id_snake}.present = true;\n            \
+                     {base}.present = true;\n            \
                      {admit_decls}{more_decl}{loop_head}\n{body}\
                      }}{overflow_check}\n        \
                  }}"
@@ -32630,6 +32667,21 @@ fn repeat_room_guard(
     length_guard::Guard::of(field, fields)
         .expect("a repeat has a count bound")
         .full_stmt(lang, len, indent)
+}
+
+/// The array a C11 decode reads the entries of the list `field`, named
+/// `id_snake` in C, into, and the lvalue of its length: its place in the arm of
+/// the group the decode opened before it, where a group holds it
+/// (`c11_source::Derived::held_at`), or else the value's own members of it.
+fn c11_list_place(
+    derived: &c11_source::Derived,
+    field: &CodecField,
+    id_snake: &str,
+) -> (String, String) {
+    match derived.held_at(&field.id) {
+        Some(place) => (format!("{place}->data"), format!("{place}->len")),
+        None => (format!("out->{id_snake}"), format!("out->{id_snake}_len")),
+    }
 }
 
 /// The loop a C11 decode reads a list's entries with, at the 8-space level of
