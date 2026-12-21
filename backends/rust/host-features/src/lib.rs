@@ -84,14 +84,21 @@ pub const MODEL_GENERATE: &str = "sce-host-model-generate";
 pub type Params = BTreeMap<String, String>;
 
 /// The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section
-/// 1, "Identity"): the session that started it, the `<invoke>`'s id, and which
-/// start of that `<invoke>` in that session it is. A restore starts a running
-/// invocation again under the identity it had, so two starts with one identity
-/// are one operation asked twice.
+/// 1, "Identity"): the session that started it, the incarnation of that
+/// session's root, the `<invoke>`'s id, and which start of that `<invoke>` in
+/// that session it is. A restore starts a running invocation again under the
+/// identity it had, so two starts with one identity are one operation asked
+/// twice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Invocation {
     /// The id of the session that started it (`_sessionid`).
     pub session_id: String,
+    /// The incarnation of the session's root (ADR 0150, D6): 16 bytes drawn
+    /// when the root was created, kept by a restore and drawn anew for a
+    /// session made again under the same id. `None` for a session restored
+    /// from a saved state that held none, which keeps the identity it was
+    /// started under, the other three alone.
+    pub incarnation: Option<[u8; 16]>,
     /// The `<invoke>`'s id, which its completion names.
     pub id: String,
     /// Which start of the `<invoke>` in the session it is, counted from 1.
@@ -100,12 +107,32 @@ pub struct Invocation {
 
 impl Invocation {
     /// The identity of start `start` of the `<invoke>` `id` in the session
-    /// `session_id`.
+    /// `session_id`, a session that holds no incarnation.
     pub fn new(session_id: &str, id: &str, start: u64) -> Self {
         Self {
             session_id: session_id.to_string(),
+            incarnation: None,
             id: id.to_string(),
             start,
+        }
+    }
+
+    /// This identity, of the incarnation `incarnation` of its session's root.
+    #[must_use]
+    pub fn incarnated(self, incarnation: [u8; 16]) -> Self {
+        Self {
+            incarnation: Some(incarnation),
+            ..self
+        }
+    }
+
+    /// The identity as a store keeps a first result under it.
+    pub fn identity(&self) -> sce_rust_session_store::Identity<'_> {
+        sce_rust_session_store::Identity {
+            session: &self.session_id,
+            incarnation: self.incarnation.as_ref(),
+            invoke: &self.id,
+            start: self.start,
         }
     }
 }
