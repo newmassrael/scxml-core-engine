@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // docs/adr/0170, the amendment for a C++ machine that calls a seam: the
-// deployments of the seams stock and label that the C++ machines shop and desk
-// are run over (integration/AStatechartCallsASeamTest.cpp). A deployment is a
+// deployments of the seams stock, label and meter that the C++ machines shop,
+// desk and gauge are run over (integration/AStatechartCallsASeamTest.cpp). A deployment is a
 // body of the seam, the world below it, the clock its calls are timed by and
 // the checked caller over the three, which only C completes: the C source
 // beside this header (seam_bodies.c) holds them and defines the entries the
@@ -29,6 +29,7 @@ extern "C" {
 // machine declares them.
 struct stock_caller;
 struct label_caller;
+struct meter_caller;
 
 // ── The seam stock ───────────────────────────────────────────────────
 
@@ -92,6 +93,44 @@ const char *seam_label_filed_title(const seam_label_deployment_t *deployment);
 size_t seam_label_filed_code(const seam_label_deployment_t *deployment, const uint8_t **code);
 
 void seam_label_retire(seam_label_deployment_t *deployment);
+
+// ── The seam meter ───────────────────────────────────────────────────
+
+// How a body of meter answers tagged (docs/adr/0212, the order of work,
+// step 6).
+typedef enum {
+    // It answers SEAM_METER_SEAL.
+    SEAM_METER_SEALS = 0,
+    // It answers no seal.
+    SEAM_METER_ABSENT = 1,
+    // It answers a present seal of no byte, which breaks the postcondition of
+    // tagged.
+    SEAM_METER_EMPTY = 2,
+    // It answers a present seal of more bytes than its type holds, which no
+    // contract of tagged reads and no machine holds.
+    SEAM_METER_OVERLONG = 3
+} seam_meter_body_t;
+
+// A body of meter over a cabinet that files the seal stamp is given.
+typedef struct seam_meter_deployment seam_meter_deployment_t;
+
+// The seal a body that keeps the contract answers: a zero byte and a byte past
+// ASCII, which no text holds where they stand.
+#define SEAM_METER_SEAL_LEN 3u
+extern const uint8_t SEAM_METER_SEAL[SEAM_METER_SEAL_LEN];
+
+// NULL where the program has no memory for it.
+seam_meter_deployment_t *seam_meter_deploy(seam_meter_body_t body);
+
+// The checked caller of the deployment, never NULL.
+struct meter_caller *seam_meter_caller(seam_meter_deployment_t *deployment);
+
+// How many times the cabinet was filed into, and whether the last seal it was
+// handed was present, with its bytes through `seal` and their count.
+unsigned seam_meter_files(const seam_meter_deployment_t *deployment);
+bool seam_meter_filed(const seam_meter_deployment_t *deployment, const uint8_t **seal, size_t *len);
+
+void seam_meter_retire(seam_meter_deployment_t *deployment);
 
 #ifdef __cplusplus
 }

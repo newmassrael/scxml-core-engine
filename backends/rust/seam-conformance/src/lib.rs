@@ -43,6 +43,11 @@
 //! its operations, which sce-rust-tests runs over it as it runs
 //! `documents/shop.scxml`.
 //!
+//! The seam `documents/meter.scxml` takes and answers a byte string that may
+//! be absent (docs/adr/0212, the order of work, step 6), and the statechart
+//! `documents/gauge.scxml` calls each of its operations, which sce-rust-tests
+//! runs over the bodies its test gives: no proof holds a body of it yet.
+//!
 //! The seam `documents/badge.scxml` holds a text in its abstract state and its
 //! world state (docs/adr/0170, the amendment for a C11 body that holds a
 //! text). It has two bodies proved against its contracts: this crate's,

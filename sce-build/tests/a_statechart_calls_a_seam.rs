@@ -2441,6 +2441,41 @@ fn a_call_carries_a_byte_string_that_may_be_absent_both_ways() {
     );
 }
 
+/// docs/adr/0212, the order of work, step 6: the statechart gauge and the seam
+/// meter it calls, which the compiled lanes run
+/// (backends/rust/tests/tests/a_statechart_carries_a_byte_string_that_may_be_absent_to_a_seam_body.rs,
+/// backends/c/tests/integration/test_a_statechart_calls_a_seam.c and
+/// tests/integration/AStatechartCallsASeamTest.cpp), are generated for each
+/// lane that calls a seam, the machine holding the byte string that may be
+/// absent in the type each lane lends the seam. Red if a lane refuses either
+/// document, so that the lane's build of them breaks.
+#[test]
+fn the_gauge_the_compiled_lanes_run_is_generated_for_each_of_them() {
+    let documents = repo_root().join("backends/rust/seam-conformance/documents");
+    let read = |name: &str| {
+        std::fs::read_to_string(documents.join(name)).unwrap_or_else(|why| panic!("{name}: {why}"))
+    };
+    let (meter, gauge) = (read("meter.scxml"), read("gauge.scxml"));
+    let beside: &[(&str, &str)] = &[("meter.scxml", meter.as_str())];
+    let rust = generated_rust_beside(beside, &[], &gauge).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        rust.contains("let seam_arg_seal: Option<"),
+        "the Rust machine lends the seam's type:\n{rust}"
+    );
+    let c11 = generated_c11_beside(beside, &gauge).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        c11.contains("sce_optional_bytes_4_t a0;"),
+        "the C11 machine holds the seam's struct:\n{c11}"
+    );
+    let cpp = generated_cpp_beside(beside, &gauge).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        cpp.contains(
+            "int meter_enter_sealed(struct meter_caller *sce_seam_caller, bool sce_seam_has_seal, "
+        ),
+        "the C++ machine declares the entry:\n{cpp}"
+    );
+}
+
 /// The amendment for a value that may be absent: the Rust start site hands
 /// the operation a parameter that may be absent from a binding of the typed
 /// value the machine computes, and writes no field of the request for it; the

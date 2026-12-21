@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  gauge.scxml - a statechart that calls the seam meter.scxml beside it with a
+  byte string that may be absent and takes one back (docs/adr/0212, the order
+  of work, step 6). As it starts it asks for a seal through
+  <invoke type="sce:seam">, then hands the seal it holds, by the name of its
+  variable, to sealed, which answers how many bytes it holds, and files it
+  through <sce:action>. It ends in whole when the seal it took held three
+  bytes, in absent when it took none, in miscounted when the count is any
+  other, and in broken when a call broke its contract.
+
+  The Rust, C11 and C++ lanes each run it over a body of the seam:
+  backends/rust/tests/tests/a_statechart_carries_a_byte_string_that_may_be_absent_to_a_seam_body.rs,
+  backends/c/tests/integration/test_a_statechart_calls_a_seam.c and
+  tests/integration/AStatechartCallsASeamTest.cpp.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="tagging" datamodel="sce-static" name="gauge">
+  <sce:import kind="seam" src="meter.scxml" as="meter"/>
+  <datamodel>
+    <data id="tag" sce:type="optional&lt;bytes[4]&gt;" expr="null"/>
+    <data id="count" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="tagging">
+    <invoke type="sce:seam" id="ask" sce:operation="meter.tagged"/>
+    <transition event="done.invoke.ask" target="sealing">
+      <assign location="tag" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+  </state>
+  <state id="sealing">
+    <invoke type="sce:seam" id="weigh" sce:operation="meter.sealed">
+      <param name="seal" expr="tag"/>
+    </invoke>
+    <transition event="done.invoke.weigh" target="stamping">
+      <assign location="count" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+  </state>
+  <state id="stamping">
+    <onentry>
+      <sce:action name="meter.stamp" effect="notice"><sce:arg name="seal" expr="tag"/></sce:action>
+      <raise event="stamped"/>
+    </onentry>
+    <transition event="stamped" cond="count === 3" target="whole"/>
+    <transition event="stamped" cond="count === 0" target="absent"/>
+    <transition event="stamped" target="miscounted"/>
+    <transition event="error.seam.contract" target="broken"/>
+  </state>
+  <final id="whole"/>
+  <final id="absent"/>
+  <final id="miscounted"/>
+  <final id="broken"/>
+</scxml>

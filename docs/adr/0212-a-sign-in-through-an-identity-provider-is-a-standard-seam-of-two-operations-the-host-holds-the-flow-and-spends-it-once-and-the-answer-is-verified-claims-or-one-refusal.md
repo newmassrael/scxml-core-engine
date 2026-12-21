@@ -687,7 +687,10 @@ a count. ADR 0241 D0 rests on it. Four decisions, in `formal::seam_model`, `form
 the carriage is held by `a_call_carries_a_byte_string_that_may_be_absent_both_ways` and
 `every_lane_hands_a_byte_string_that_may_be_absent_over_and_takes_one_back` in
 `sce-build/tests/a_statechart_calls_a_seam.rs` and the entries by
-`an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value`. No committed model of a chart that calls
+`an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value`. The statechart `gauge.scxml` and the seam
+`meter.scxml` in `backends/rust/seam-conformance/documents` carry one both ways, compiled and run by each lane that
+calls a seam: `a_statechart_carries_a_byte_string_that_may_be_absent_to_a_seam_body` (sce-rust-tests),
+`c11_integration_a_statechart_calls_a_seam` and `AStatechartCallsASeamTest`. No committed model of a chart that calls
 `identity` is in the tree yet.
 
 ## Open questions

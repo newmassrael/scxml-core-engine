@@ -197,6 +197,17 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/desk.scxml", 
 place = "backends/rust/tests/src/integration/seam_call"
 keep = ["*_sm.rs"]
 
+# A statechart that takes a byte string that may be absent back from a seam and
+# hands it on by the name of its variable (docs/adr/0212, the order of work,
+# step 6): its machine calls the seam `meter`, and
+# tests/a_statechart_carries_a_byte_string_that_may_be_absent_to_a_seam_body.rs
+# runs it over the bodies that test gives. Its unit is sce-seam-conformance's,
+# as `label`'s is, so only the machine is kept here.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/gauge.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/seam_call"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -312,6 +323,7 @@ file = "mod.rs"
 header = """// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)
 
 pub use sce_seam_conformance::generated::label;
+pub use sce_seam_conformance::generated::meter;
 pub use sce_seam_conformance::generated::stock;
 
 """

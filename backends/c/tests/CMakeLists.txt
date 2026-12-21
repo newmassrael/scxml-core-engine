@@ -5683,7 +5683,9 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # statecharts shop and desk of backends/rust/seam-conformance/documents, which
     # the Rust lane runs over proved bodies, generated here beside the C11 headers
     # of the seams they import, stock and label, and run over bodies and worlds
-    # the driver gives (integration/test_a_statechart_calls_a_seam.c). Each
+    # the driver gives (integration/test_a_statechart_calls_a_seam.c); and gauge
+    # over the seam meter, which carries a byte string that may be absent both
+    # ways (docs/adr/0212, the order of work, step 6). Each
     # generation reads its document where it is, so a statechart's
     # `<sce:import kind="seam">` resolves beside it, and the machine's header
     # includes the seam's by the name its generation writes into the same
@@ -5693,12 +5695,12 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     set(_SEAM_CALL_DOCUMENTS "${CMAKE_SOURCE_DIR}/backends/rust/seam-conformance/documents")
     set(_SEAM_CALL_HEADERS "")
     set(_SEAM_CALL_SOURCES "")
-    foreach(_SEAM_CALL_SEAM stock label)
+    foreach(_SEAM_CALL_SEAM stock label meter)
         sce_c_integration_generation(_SEAM_CALL_${_SEAM_CALL_SEAM}
             "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_SEAM}.scxml")
         list(APPEND _SEAM_CALL_HEADERS ${_SEAM_CALL_${_SEAM_CALL_SEAM}_HEADERS})
     endforeach()
-    foreach(_SEAM_CALL_MACHINE shop desk)
+    foreach(_SEAM_CALL_MACHINE shop desk gauge)
         sce_c_integration_generation(_SEAM_CALL_${_SEAM_CALL_MACHINE}
             "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_MACHINE}.scxml")
         list(APPEND _SEAM_CALL_HEADERS ${_SEAM_CALL_${_SEAM_CALL_MACHINE}_HEADERS})

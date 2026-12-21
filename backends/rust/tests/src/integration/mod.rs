@@ -109,6 +109,11 @@
 //! (docs/adr/0170, the amendment for a call that carries a byte string and a
 //! text), its unit named the same way;
 //! `tests/a_statechart_carries_a_text_and_a_byte_string_to_a_proved_seam_body.rs`
+//! runs it. And the machine of
+//! `backends/rust/seam-conformance/documents/gauge.scxml`, which takes a byte
+//! string that may be absent back from the seam `meter` and hands it on
+//! (docs/adr/0212, the order of work, step 6);
+//! `tests/a_statechart_carries_a_byte_string_that_may_be_absent_to_a_seam_body.rs`
 //! runs it.
 //!
 //! `due_slots`, `lease_and_beat`, `in_ladder` and `in_beside_data` are the

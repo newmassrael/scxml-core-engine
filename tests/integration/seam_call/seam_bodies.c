@@ -3,10 +3,10 @@
 //
 // docs/adr/0170, the amendment for a C++ machine that calls a seam: the one C
 // source of static_datamodel_generated_cpp_test that includes the C11 headers
-// of the seams stock and label. It holds a body of each, the world below it and
-// the clock its calls are timed by, and it defines the entries of both seams
-// (STOCK_SEAM_ENTRIES, LABEL_SEAM_ENTRIES), which the C++ machines shop and
-// desk declare for themselves and call. The bodies and the worlds are the ones
+// of the seams stock, label and meter. It holds a body of each, the world below
+// it and the clock its calls are timed by, and it defines the entries of the
+// three seams (STOCK_SEAM_ENTRIES, LABEL_SEAM_ENTRIES, METER_SEAM_ENTRIES),
+// which the C++ machines shop, desk and gauge declare for themselves and call. The bodies and the worlds are the ones
 // backends/c/tests/integration/test_a_statechart_calls_a_seam.c runs a C11
 // machine over, so the two lanes are held to one run.
 //
@@ -17,12 +17,15 @@
 #include "seam_bodies.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 // The entries of each seam are defined by this source and by no other of the
 // program.
 #define STOCK_SEAM_ENTRIES
 #define LABEL_SEAM_ENTRIES
+#define METER_SEAM_ENTRIES
 #include "label.h"
+#include "meter.h"
 #include "stock.h"
 
 // The clock a caller times its calls by, in microseconds: it moves step each
@@ -245,5 +248,100 @@ size_t seam_label_filed_code(const seam_label_deployment_t *deployment, const ui
 }
 
 void seam_label_retire(seam_label_deployment_t *deployment) {
+    free(deployment);
+}
+
+// ── The seam meter ───────────────────────────────────────────────────
+
+const uint8_t SEAM_METER_SEAL[SEAM_METER_SEAL_LEN] = {0x00, 0xff, 0x01};
+
+// The world below the seam: a cabinet that keeps the last seal it filed, and
+// counts each.
+struct meter_world {
+    unsigned files;
+    sce_optional_bytes_4_t filed;
+};
+
+void meter_world_put(meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    world->files += 1u;
+    world->filed = *seal;
+}
+
+// The body: it answers tagged as `answers` says, counts the bytes of the seal
+// sealed is given, and files the seal stamp is given.
+struct meter {
+    seam_meter_body_t answers;
+};
+
+sce_optional_bytes_4_t meter_tagged(meter_t *self, meter_world_t *world) {
+    (void)world;
+    sce_optional_bytes_4_t seal;
+    memset(&seal, 0, sizeof(seal));
+    if (self->answers == SEAM_METER_ABSENT) {
+        return seal;
+    }
+    seal.present = true;
+    if (self->answers == SEAM_METER_SEALS) {
+        memcpy(seal.value.data, SEAM_METER_SEAL, SEAM_METER_SEAL_LEN);
+        seal.value.len = SEAM_METER_SEAL_LEN;
+    } else if (self->answers == SEAM_METER_OVERLONG) {
+        // A length the buffer does not hold: what a body written in C can
+        // answer and a body the seam's proof admits cannot.
+        seal.value.len = sizeof(seal.value.data) + 5u;
+    }
+    return seal;
+}
+
+uint8_t meter_sealed(meter_t *self, meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    (void)self;
+    (void)world;
+    return seal->present ? (uint8_t)seal->value.len : 0u;
+}
+
+void meter_stamp(meter_t *self, meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    (void)self;
+    meter_world_put(world, seal);
+}
+
+bool meter_invariant(const meter_t *self) {
+    (void)self;
+    return true;
+}
+
+struct seam_meter_deployment {
+    meter_t body;
+    meter_world_t cabinet;
+    stepping_clock_t clock;
+    meter_caller_t caller;
+};
+
+seam_meter_deployment_t *seam_meter_deploy(seam_meter_body_t body) {
+    seam_meter_deployment_t *deployment = (seam_meter_deployment_t *)calloc(1u, sizeof(*deployment));
+    if (deployment == NULL) {
+        return NULL;
+    }
+    deployment->body.answers = body;
+    deployment->caller.body = &deployment->body;
+    deployment->caller.world = &deployment->cabinet;
+    deployment->caller.clock = read_clock;
+    deployment->caller.clock_data = &deployment->clock;
+    return deployment;
+}
+
+struct meter_caller *seam_meter_caller(seam_meter_deployment_t *deployment) {
+    return &deployment->caller;
+}
+
+unsigned seam_meter_files(const seam_meter_deployment_t *deployment) {
+    return deployment->cabinet.files;
+}
+
+bool seam_meter_filed(const seam_meter_deployment_t *deployment, const uint8_t **seal, size_t *len) {
+    *seal = deployment->cabinet.filed.value.data;
+    *len = deployment->cabinet.filed.present ? deployment->cabinet.filed.value.len : 0u;
+    return deployment->cabinet.filed.present;
+}
+
+void seam_meter_retire(seam_meter_deployment_t *deployment) {
     free(deployment);
 }

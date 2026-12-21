@@ -33,6 +33,10 @@
 # into a second root, backends/rust/seam-conformance/c11/generated, beside the
 # C11 body and apart from the crate's sources.
 #
+# And the seam documents/meter.scxml, which takes and answers a byte string
+# that may be absent (docs/adr/0212, the order of work, step 6); the bodies of
+# it are its tests', since no proof holds one yet.
+#
 # And the seam documents/tx_slot.scxml, a library seam of a consumer's with the
 # four functions of a network stack's driver (docs/adr/0170, the amendment in
 # order step 5), and the enumeration documents/slot_outcome.scxml its
@@ -58,6 +62,13 @@ keep = ["*.rs"]
 # texts and byte strings of written bounds, so it imports no enumeration.
 [[generation]]
 arguments = ["generate", "backends/rust/seam-conformance/documents/label.scxml", "--language", "rust", "--output-dir", "{out}"]
+place = "backends/rust/seam-conformance/src/generated"
+keep = ["*.rs"]
+
+# The seam that takes and answers a byte string that may be absent. It
+# imports no enumeration.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/meter.scxml", "--language", "rust", "--output-dir", "{out}"]
 place = "backends/rust/seam-conformance/src/generated"
 keep = ["*.rs"]
 
@@ -127,8 +138,9 @@ header = """// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linki
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The seams `documents/stock.scxml`, `documents/label.scxml`,
-//! `documents/sender.scxml`, `documents/measure.scxml`,
-//! `documents/badge.scxml` and `documents/tx_slot.scxml`, and the seam
+//! `documents/meter.scxml`, `documents/sender.scxml`,
+//! `documents/measure.scxml`, `documents/badge.scxml` and
+//! `documents/tx_slot.scxml`, and the seam
 //! `sce:std/link/link_tx` below `documents/sender.scxml` with the
 //! enumerations they import, generated.
 //!

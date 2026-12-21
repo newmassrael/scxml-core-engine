@@ -19,6 +19,9 @@
 //   * desk.scxml over the seam label.scxml: it passes a text and a byte string
 //     to an operation, takes a text and a byte string back, and files the two
 //     through its <sce:action>.
+//   * gauge.scxml over the seam meter.scxml: it takes a byte string that may
+//     be absent back from one operation, hands it to another by the name of
+//     its variable, and files it through its <sce:action>.
 //
 // A C body of a seam is the functions its header declares, so a program links
 // one body of each seam: the bodies below keep the contract, or break it where
@@ -36,6 +39,7 @@
 #include <string.h>
 
 #include "desk_sm.h"
+#include "gauge_sm.h"
 #include "shop_sm.h"
 
 // The clock a caller times its calls by, in microseconds: it moves step each
@@ -397,6 +401,142 @@ static int a_late_file_raises_a_timeout_after_the_body_ran(void) {
     return bad;
 }
 
+// ── The seam meter ───────────────────────────────────────────────────
+
+// The seal a body that keeps the contract answers: a zero byte and a byte past
+// ASCII, which no text holds where they stand, so it crosses as bytes alone.
+static const uint8_t METER_SEAL[3] = {0x00, 0xff, 0x01};
+
+// The world below the seam: a cabinet that keeps the last seal it filed, and
+// counts each.
+struct meter_world {
+    unsigned files;
+    sce_optional_bytes_4_t filed;
+};
+
+void meter_world_put(meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    world->files += 1u;
+    world->filed = *seal;
+}
+
+// How a body of meter answers tagged: METER_SEAL, no seal, a present seal of
+// no byte, which breaks the postcondition, or a present seal of more bytes
+// than its type holds, which no contract of tagged reads and no machine holds.
+typedef enum { METER_SEALS, METER_ABSENT, METER_EMPTY, METER_OVERLONG } meter_answer_t;
+
+struct meter {
+    meter_answer_t answers;
+};
+
+sce_optional_bytes_4_t meter_tagged(meter_t *self, meter_world_t *world) {
+    (void)world;
+    sce_optional_bytes_4_t seal;
+    memset(&seal, 0, sizeof(seal));
+    if (self->answers == METER_ABSENT) {
+        return seal;
+    }
+    seal.present = true;
+    if (self->answers == METER_SEALS) {
+        memcpy(seal.value.data, METER_SEAL, sizeof(METER_SEAL));
+        seal.value.len = sizeof(METER_SEAL);
+    } else if (self->answers == METER_OVERLONG) {
+        seal.value.len = sizeof(seal.value.data) + 5u;
+    }
+    return seal;
+}
+
+uint8_t meter_sealed(meter_t *self, meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    (void)self;
+    (void)world;
+    return seal->present ? (uint8_t)seal->value.len : 0u;
+}
+
+void meter_stamp(meter_t *self, meter_world_t *world, const sce_optional_bytes_4_t *seal) {
+    (void)self;
+    meter_world_put(world, seal);
+}
+
+bool meter_invariant(const meter_t *self) {
+    (void)self;
+    return true;
+}
+
+// What the host of the machine gauge holds, as stock_deployment_t is the host
+// of shop.
+typedef struct {
+    meter_t body;
+    meter_world_t cabinet;
+    stepping_clock_t clock;
+    meter_caller_t caller;
+} meter_deployment_t;
+
+static meter_caller_t *gauge_host_meter(void *user_data) {
+    return &((meter_deployment_t *)user_data)->caller;
+}
+
+// The machine gauge over a body that answers as answers says, run until it
+// ends or stands still: whether it ended, whether it is in the state want,
+// and the cabinet as the run left it.
+static bool run_gauge(meter_answer_t answers, gauge_state_t want, bool *in_want, meter_world_t *cabinet) {
+    meter_deployment_t deployment;
+    memset(&deployment, 0, sizeof(deployment));
+    deployment.body.answers = answers;
+    deployment.caller.body = &deployment.body;
+    deployment.caller.world = &deployment.cabinet;
+    deployment.caller.clock = read_clock;
+    deployment.caller.clock_data = &deployment.clock;
+
+    gauge_actions_t host;
+    memset(&host, 0, sizeof(host));
+    host.meter = gauge_host_meter;
+    host.user_data = &deployment;
+
+    static gauge_t sm;
+    if (gauge_init_with_actions(&sm, &host) != GAUGE_START_OK) {
+        (void)fprintf(stderr, "a_statechart_calls_a_seam: FAIL - gauge did not start with a complete table\n");
+        return false;
+    }
+    // Each of the two calls answers on the external queue; what follows the
+    // second is one macrostep.
+    for (int i = 0; i < 8 && !gauge_is_in_final_state(&sm); ++i) {
+        gauge_step(&sm);
+    }
+    const bool over = gauge_is_in_final_state(&sm);
+    *in_want = gauge_in_state(&sm, want);
+    *cabinet = deployment.cabinet;
+    gauge_destroy(&sm);
+    return over;
+}
+
+static int gauge_ends(const char *scenario, meter_answer_t answers, bool want_over, gauge_state_t want,
+                      unsigned want_files, const uint8_t *want_seal, size_t want_len) {
+    bool in_want = false;
+    meter_world_t cabinet;
+    const bool over = run_gauge(answers, want, &in_want, &cabinet);
+    int bad = 0;
+    if (over != want_over || !in_want) {
+        (void)fprintf(stderr, "a_statechart_calls_a_seam: FAIL [%s] - gauge is not in state %d (ended: %d)\n", scenario,
+                      (int)want, (int)over);
+        bad = 1;
+    }
+    if (cabinet.files != want_files) {
+        (void)fprintf(stderr, "a_statechart_calls_a_seam: FAIL [%s] - the cabinet was filed %u times, want %u\n",
+                      scenario, cabinet.files, want_files);
+        bad = 1;
+    }
+    if (want_files != 0u) {
+        const bool present = want_seal != NULL;
+        if (cabinet.filed.present != present ||
+            (present &&
+             (cabinet.filed.value.len != want_len || memcmp(cabinet.filed.value.data, want_seal, want_len) != 0))) {
+            (void)fprintf(stderr, "a_statechart_calls_a_seam: FAIL [%s] - the cabinet filed %s of %u bytes\n", scenario,
+                          cabinet.filed.present ? "a seal" : "no seal", (unsigned)cabinet.filed.value.len);
+            bad = 1;
+        }
+    }
+    return bad;
+}
+
 int main(void) {
     int bad = 0;
     // Over the body that keeps the contract, the invocation reserves the three
@@ -425,6 +565,25 @@ int main(void) {
     bad |= a_text_and_a_byte_string_cross_the_seam_whole();
     bad |= an_empty_title_breaks_the_contract();
     bad |= a_late_file_raises_a_timeout_after_the_body_ran();
+    // docs/adr/0212, the order of work, step 6: the seal tagged answers comes
+    // back into the machine whole, bytes no text holds; sealed is handed it by
+    // the name of the variable that holds it and counts its three bytes; and
+    // stamp files it as the machine holds it. Red if a byte string that may be
+    // absent is cut, converted or taken for absent on its way to the seam or
+    // back, or handed by anything but the struct the header takes.
+    bad |= gauge_ends("sealed", METER_SEALS, true, GAUGE_STATE_WHOLE, 1u, METER_SEAL, sizeof(METER_SEAL));
+    // No seal crosses as absent both ways: sealed counts none and the cabinet
+    // files none. Red if an absent value is read as present.
+    bad |= gauge_ends("no seal", METER_ABSENT, true, GAUGE_STATE_ABSENT, 1u, NULL, 0u);
+    // A present seal of no byte breaks the postcondition of tagged, which the
+    // caller checks after the body ran. Red if the caller does not read a
+    // byte string that may be absent.
+    bad |= gauge_ends("empty seal", METER_EMPTY, true, GAUGE_STATE_BROKEN, 0u, NULL, 0u);
+    // A seal of more bytes than its type holds is refused whole where the
+    // completion is written, so done.invoke.ask is never delivered and the
+    // machine stays where it asked. Red if the writer of the completion reads
+    // a byte string that may be absent past its buffer.
+    bad |= gauge_ends("overlong seal", METER_OVERLONG, false, GAUGE_STATE_TAGGING, 0u, NULL, 0u);
     if (bad != 0) {
         return 1;
     }

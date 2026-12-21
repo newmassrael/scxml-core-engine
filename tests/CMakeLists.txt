@@ -736,7 +736,9 @@ sce_add_state_machine(
 # docs/adr/0170, the amendment for a C++ machine that calls a seam: the
 # statecharts shop and desk of backends/rust/seam-conformance/documents, which
 # the Rust lane runs over proved bodies and the C11 lane over the bodies its
-# driver gives, generated here as C++ and run by AStatechartCallsASeamTest. A
+# driver gives, and gauge, which carries a byte string that may be absent both
+# ways (docs/adr/0212, the order of work, step 6), generated here as C++ and
+# run by AStatechartCallsASeamTest. A
 # C++ machine declares the entries of the seams it imports and includes no
 # header of the C11 lane, so the seams' C11 headers, their bodies and the
 # definitions of the entries are a C library of their own, compiled against the
@@ -767,10 +769,11 @@ if(SCE_C_READS_128_BIT_INTEGERS)
     sce_add_forge(
         TARGET static_datamodel_seam_bodies_c
         DOCUMENTS "${_SEAM_CALL_DOCUMENTS}/stock.scxml" "${_SEAM_CALL_DOCUMENTS}/label.scxml"
+                  "${_SEAM_CALL_DOCUMENTS}/meter.scxml"
         LANGUAGE c11
         OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_seam_bodies_c"
     )
-    foreach(_SEAM_CALL_MACHINE shop desk)
+    foreach(_SEAM_CALL_MACHINE shop desk gauge)
         sce_add_state_machine(
             TARGET static_datamodel_generated_cpp_test
             SCXML_FILE "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_MACHINE}.scxml"

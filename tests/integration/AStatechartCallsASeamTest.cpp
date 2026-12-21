@@ -21,6 +21,9 @@
 //   * desk.scxml over the seam label.scxml: it passes a text and a byte string
 //     to an operation, takes a text and a byte string back, and files the two
 //     through its <sce:action>.
+//   * gauge.scxml over the seam meter.scxml: it takes a byte string that may
+//     be absent back from one operation, hands it to another by the name of
+//     its variable, and files it through its <sce:action>.
 //
 // The machines include no header of the C11 lane. The bodies, their worlds and
 // the definitions of the entries are one C source the program links
@@ -37,6 +40,7 @@
 #include <gtest/gtest.h>
 
 #include "desk_sm.h"
+#include "gauge_sm.h"
 #include "integration/seam_call/seam_bodies.h"
 #include "shop_sm.h"
 
@@ -269,6 +273,103 @@ TEST(AStatechartCallsASeamTest, AnAnswerItsTypeDoesNotHoldIsRefusedWhole) {
     EXPECT_FALSE(run.over);
     EXPECT_EQ(run.state, "scanning");
     EXPECT_EQ(run.prints, 1u) << "the title was taken before the scan was asked for";
+    EXPECT_EQ(run.files, 0u);
+}
+
+struct RetireMeter {
+    void operator()(seam_meter_deployment_t *deployment) const {
+        seam_meter_retire(deployment);
+    }
+};
+
+/// The host of the machine gauge.
+struct GaugeHost : G::gauge::GaugeActions {
+    explicit GaugeHost(seam_meter_deployment_t *made) : deployment(made) {}
+
+    ::meter_caller *meter() override {
+        return seam_meter_caller(deployment);
+    }
+
+    seam_meter_deployment_t *deployment;
+};
+
+/// How a run of gauge ended, and what the cabinet filed last.
+struct GaugeRun {
+    std::string state;
+    bool over = false;
+    unsigned files = 0;
+    std::optional<std::vector<uint8_t>> filed;
+};
+
+/// The machine gauge over a body that answers as `body` says, run until it
+/// ends or stands still.
+GaugeRun runGauge(seam_meter_body_t body) {
+    using Machine = G::gauge::gauge;
+    const std::unique_ptr<seam_meter_deployment_t, RetireMeter> deployment(seam_meter_deploy(body));
+    EXPECT_TRUE(deployment != nullptr);
+    GaugeRun run;
+    if (!deployment) {
+        return run;
+    }
+    GaugeHost host(deployment.get());
+    Machine machine(host);
+    EXPECT_EQ(machine.initialize(), std::nullopt);
+    // Each of the two calls answers on the external queue; what follows the
+    // second is one macrostep.
+    for (int i = 0; i < 8 && !machine.isInFinalState(); ++i) {
+        machine.step();
+    }
+    run.state = Machine::PolicyType::getStateName(machine.getCurrentState());
+    run.over = machine.isInFinalState();
+    run.files = seam_meter_files(deployment.get());
+    const uint8_t *seal = nullptr;
+    size_t len = 0;
+    if (seam_meter_filed(deployment.get(), &seal, &len)) {
+        run.filed = std::vector<uint8_t>(seal, seal + len);
+    }
+    return run;
+}
+
+// docs/adr/0212, the order of work, step 6: the seal tagged answers comes back
+// into the machine whole, bytes no text holds; sealed is handed it by the name
+// of the variable that holds it and counts its three bytes; and stamp files it
+// as the machine holds it. Red if the entry hands a byte string that may be
+// absent over without its flag or its count, or takes one back cut.
+TEST(AStatechartCallsASeamTest, AByteStringThatMayBeAbsentCrossesTheSeamWhole) {
+    const GaugeRun run = runGauge(SEAM_METER_SEALS);
+    EXPECT_TRUE(run.over);
+    EXPECT_EQ(run.state, "whole");
+    EXPECT_EQ(run.files, 1u);
+    ASSERT_TRUE(run.filed.has_value());
+    EXPECT_EQ(*run.filed, std::vector<uint8_t>(SEAM_METER_SEAL, SEAM_METER_SEAL + SEAM_METER_SEAL_LEN));
+}
+
+// No seal crosses as absent both ways: sealed counts none and the cabinet files
+// none. Red if an absent value is handed over or taken back as present.
+TEST(AStatechartCallsASeamTest, AnAbsentByteStringCrossesTheSeamAsAbsent) {
+    const GaugeRun run = runGauge(SEAM_METER_ABSENT);
+    EXPECT_TRUE(run.over);
+    EXPECT_EQ(run.state, "absent");
+    EXPECT_EQ(run.files, 1u);
+    EXPECT_FALSE(run.filed.has_value());
+}
+
+// A present seal of no byte breaks the postcondition of tagged, and the
+// machine is told error.seam.contract in place of the completion.
+TEST(AStatechartCallsASeamTest, APresentSealOfNoByteBreaksTheContract) {
+    const GaugeRun run = runGauge(SEAM_METER_EMPTY);
+    EXPECT_TRUE(run.over);
+    EXPECT_EQ(run.state, "broken");
+    EXPECT_EQ(run.files, 0u);
+}
+
+// A seal of more bytes than its type holds is refused whole, so done.invoke.ask
+// is never delivered and the machine stays where it asked. Red if the machine
+// takes back a byte string that may be absent past its bound, or cut to it.
+TEST(AStatechartCallsASeamTest, ASealItsTypeDoesNotHoldIsRefusedWhole) {
+    const GaugeRun run = runGauge(SEAM_METER_OVERLONG);
+    EXPECT_FALSE(run.over);
+    EXPECT_EQ(run.state, "tagging");
     EXPECT_EQ(run.files, 0u);
 }
 

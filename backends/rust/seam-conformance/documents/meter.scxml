@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  meter.scxml - a seam whose operations take and answer a byte string that may
+  be absent, which a statechart calls (docs/adr/0212, the order of work, step
+  6): a call carries one both ways, given by the name of the variable that
+  holds it.
+
+  Below the seam is the world: a cabinet, which files a seal that may be
+  absent. The operation tagged answers a seal, or none, and one that is
+  present holds a byte; sealed answers how many bytes the seal it is given
+  holds, none for an absent one; stamp files the seal it is given. A body
+  that answers a present seal of no byte breaks the postcondition of tagged,
+  and the checked caller a machine calls it through raises
+  error.seam.contract where it runs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="meter">
+  <sce:world>
+    <sce:call name="put">
+      <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;">
+    <sce:ensure cond="result === null || len(result.value) &gt; 0"/>
+  </sce:operation>
+  <sce:operation name="sealed" result="uint8">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+    <sce:ensure cond="seal !== null ? result === len(seal.value) : result === 0"/>
+  </sce:operation>
+  <sce:operation name="stamp">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+  </sce:operation>
+</scxml>
