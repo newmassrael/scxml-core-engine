@@ -16731,11 +16731,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "enterStates",
-          "kind": "implements"
-        },
-        {
           "file": "sce/src/runtime/StateMachine.cpp",
           "symbol": "StateMachine::enterStateInMicrostep",
           "kind": "implements"
@@ -16988,11 +16983,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "executeTransitionContent",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "execute_transition_content",
           "kind": "implements"
@@ -17242,16 +17232,6 @@
       "parent_section": "scxml-D-ProceduresandFunctions",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "exitStates",
-          "kind": "implements"
-        },
-        {
-          "file": "sce/src/runtime/StateMachine.cpp",
-          "symbol": "StateMachine::exitStateInMicrostep",
-          "kind": "implements"
-        },
         {
           "file": "sce/src/runtime/StateMachine.cpp",
           "symbol": "StateMachine::exitState",
@@ -17986,11 +17966,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "microstep",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "microstep",
           "kind": "implements"
@@ -18074,11 +18049,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "removeConflictingTransitions",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/runtime/TransitionDescriptorString.h",
           "symbol": "TransitionDescriptorString",
           "kind": "references"
@@ -18137,11 +18107,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "selectTransitions",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/microstep.rs",
           "symbol": "select_transitions",
           "kind": "implements"
@@ -18193,11 +18158,6 @@
           "file": "sce/include/core/ConflictResolutionHelper.h",
           "symbol": "removeConflictingTransitions",
           "kind": "references"
-        },
-        {
-          "file": "sce/include/core/MicrostepAlgorithms.h",
-          "symbol": "selectTransitions",
-          "kind": "implements"
         },
         {
           "file": "sce/include/runtime/StateMachine.h",
@@ -23129,6 +23089,54 @@
       "target_kind": "section",
       "target_id": "scxml-D-enterStates",
       "reason": "ADR 0242 step 1: the C++ static engine runs the one engine walk; the policy hook that bore the name enterState is gone, and enterStates in the same file stays bound"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-selectEventlessTransitions",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-microstepProcedure",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-enterStates",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-exitStates",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-removeConflictingTransitions",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-executeTransitionContent",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-exitStates",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-D-selectTransitions",
+      "reason": "ADR 0242 step 1: the C++ Interpreter runs the one engine walk (sce/engine/procedures*.h); MicrostepAlgorithms.h and StateMachine::exitStateInMicrostep are removed"
     }
   ],
   "frames": {},
