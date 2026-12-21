@@ -9,12 +9,14 @@
 
   `host.http.exchange.request` is the library's request record itself. The
   invoke carries the engine's deadline (`_sce_deadline_ms`), which the host
-  reads as the bound of its waits between attempts.
+  reads as the bound of its waits between attempts. `credential` names the
+  credential the host presents, empty for none (docs/adr/0150, D5).
 
     outcome   `done` when the host answered the request (any status), the
-              failure code (`network`, `outcome_unknown`, ...) when its
-              answer is a failure, `deadline` when the deadline passed,
-              `refused` when the host declined to start it
+              failure code (`network`, `outcome_unknown`,
+              `credential_refused`, ...) when its answer is a failure,
+              `deadline` when the deadline passed, `refused` when the host
+              declined to start it
     status, response_body   the response of a request done
     attempts  the requests the host sent, a failure's included
 -->
@@ -32,6 +34,7 @@
     <data id="retry_max_ms" sce:type="uint32" expr="0"/>
     <data id="retry_multiplier_milli" sce:type="uint16" expr="1000"/>
     <data id="idempotent" sce:type="bool" expr="false"/>
+    <data id="credential" sce:type="string[64]" expr="''"/>
     <data id="outcome" sce:type="string[24]" expr="''" sce:direction="out"/>
     <data id="status" sce:type="uint16" expr="0" sce:direction="out"/>
     <data id="response_body" sce:type="string[16384]" expr="''" sce:direction="out"/>
@@ -49,6 +52,7 @@
       <assign location="retry_max_ms" expr="_event.data.retry_max_ms"/>
       <assign location="retry_multiplier_milli" expr="_event.data.retry_multiplier_milli"/>
       <assign location="idempotent" expr="_event.data.idempotent"/>
+      <assign location="credential" expr="_event.data.credential"/>
     </transition>
   </state>
 
@@ -63,6 +67,7 @@
       <param name="retry_max_ms" expr="retry_max_ms"/>
       <param name="retry_multiplier_milli" expr="retry_multiplier_milli"/>
       <param name="idempotent" expr="idempotent"/>
+      <param name="credential" expr="credential"/>
       <param name="_sce_deadline_ms" expr="5000"/>
     </invoke>
     <transition event="done.invoke.exchange" cond="_event.data.error === ''" target="idle">
