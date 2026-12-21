@@ -202,6 +202,7 @@ pub fn an_append_repeated_under_its_identity_answers_its_first_sequence(
     let store = harness.handle();
     let start = Identity {
         session: "session-1",
+        incarnation: None,
         invoke: "audit",
         start: 1,
     };
@@ -222,6 +223,17 @@ pub fn an_append_repeated_under_its_identity_answers_its_first_sequence(
     );
     assert_eq!(sequences(&store, "s", 0), [1]);
     assert!(store.audit_checkpoints("s").expect("none").is_empty());
+    let incarnation = [0x1C; 16];
+    assert_eq!(
+        store
+            .audit_first(&Identity {
+                incarnation: Some(&incarnation),
+                ..start
+            })
+            .expect("no identity"),
+        None,
+        "a session made again under the same id is another identity (ADR 0150, D6)"
+    );
     let next = Identity { start: 2, ..start };
     assert_eq!(
         store
@@ -334,6 +346,7 @@ pub fn handles_share_the_log(harness: &impl AuditHarness) {
     let reader = harness.handle();
     let start = Identity {
         session: "s",
+        incarnation: None,
         invoke: "i",
         start: 1,
     };
@@ -463,6 +476,7 @@ where
     let store = harness.handle();
     let ended = Identity {
         session: "root-1",
+        incarnation: None,
         invoke: "audit",
         start: 1,
     };
