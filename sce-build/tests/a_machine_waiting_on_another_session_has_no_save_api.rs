@@ -442,11 +442,13 @@ fn a_machine_with_a_history_is_generated_with_the_save_api() {
 
 /// What binds a root's session id where the machine is created, per backend,
 /// with the marker of the backend's save API: the Rust constructor a host
-/// gives the id to, the Kotlin constructor's call that binds the given id or
-/// draws one, the Go policy's drawn id and the setter a host gives one by, and
-/// the Python factory's `session_id`, handed to the engine, which draws one
-/// where it is `None`, the C++ machine's `bindSessionId` and `sessionId`, and
-/// the C11 entry a host gives the id through, with the buffer that holds any id
+/// gives the id to, the Kotlin constructor's call that binds the given id and
+/// incarnation or draws them, the Go policy's drawn id and the setters a host
+/// gives the id by, alone or with the incarnation (docs/adr/0150, D6), and
+/// the Python factory's `session_id` and `incarnation`, handed to the engine,
+/// which draws them where they are `None`, the C++ machine's `bindSessionId`,
+/// `bindSessionIdentity` and `sessionId`, and the C11 entries a host gives the
+/// id through, alone or with the incarnation, with the buffer that holds any id
 /// a session may be given and the construction that takes the given id or draws
 /// one where it is NULL. Go's, Python's, C++'s and C11's save APIs are held to
 /// the other backends' by nothing else in this file, so their markers stand
@@ -490,6 +492,7 @@ const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
         "bool machine_save(const machine_t *sm, int64_t wall_now_ms, char *buf,",
         &[
             "sce_start_refusal_t machine_init_with_session_id(machine_t *sm,",
+            "sce_start_refusal_t machine_init_with_session_identity(machine_t *sm,",
             "char session_id[SCE_MAX_SESSION_ID_LEN];",
             "machine_issue_session_identity(sm, session_id);",
         ],

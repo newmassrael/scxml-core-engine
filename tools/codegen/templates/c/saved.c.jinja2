@@ -1152,7 +1152,7 @@ SCE_SM_FN static bool {{ _t }}_saved_host_invokes(const sce_saved_session_t *s, 
         }
     }
     /* docs/adr/0107, D4: a count of host-run starts names an `<invoke>` the document hands a host. */
-    if (s->format == SCE_SAVED_FORMAT_4) {
+    if (s->format >= SCE_SAVED_FORMAT_4) {
         sce_jiter_t counted;
         sce_jv_t name;
         sce_jv_t value;
@@ -1251,6 +1251,9 @@ SCE_SM_FN static bool {{ _t }}_saved_resume_child({{ _t }}_t *sm, const sce_save
 {% endif %}
         sm->active_{{ slot }} = true;
         sce_copy_bounded_id(sm->invoke_id_of_child_{{ inv.field_suffix }}, invoke_id);
+        /* docs/adr/0150, D6: the child holds its root's incarnation, which the text holds once, at
+           the root, before its own children are resumed from it. */
+        {{ csym_prefix }}{{ target.stem }}_hold_incarnation(&sm->{{ slot }}, sm->has_incarnation ? &sm->incarnation : NULL);
         if (!{{ csym_prefix }}{{ target.stem }}_resume(&sm->{{ slot }}, child->session, child->format, wall_now_ms, err)) {
             return sce_saved_within(err, path);
         }
@@ -1581,7 +1584,7 @@ SCE_SM_FN static bool {{ _t }}_saved_judge_session(const sce_saved_session_t *s,
         return sce_saved_refuse(err, "hostinvokes[0] is a host-run invocation, which the document does not have a host invoker run");
     }
     /* docs/adr/0107, D4: a document that hands no `<invoke>` to a host counts no host-run start. */
-    if (s->format == SCE_SAVED_FORMAT_4 && sce_jv_count(s->host_invoke_starts) != 0u) {
+    if (s->format >= SCE_SAVED_FORMAT_4 && sce_jv_count(s->host_invoke_starts) != 0u) {
         return sce_saved_refuse(err, "hostinvokestarts counts a host-run invocation, which the document does not have a host invoker run");
     }
 {% endif %}
@@ -1659,7 +1662,19 @@ SCE_SM_FN static bool {{ _t }}_saved_holds_lent_slot(const {{ _t }}_queued_event
    delayed sends still waiting as the wall-clock moment each comes due, the children, the host-run
    invocations, the counters, the queue, the revision each schema is past its first at, and the
    configuration of the product line a machine of one was built for. */
+SCE_SM_FN static bool {{ _t }}_save_session(const {{ _t }}_t *sm, bool root, int64_t wall_now_ms, sce_jw_t *w,
+                                           sce_saved_error_t *err);
+
+/* A child's members: a child holds its root's incarnation, which the text holds at the root
+   alone (docs/adr/0150, D6). */
 bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *w, sce_saved_error_t *err) {
+    return {{ _t }}_save_session(sm, false, wall_now_ms, w, err);
+}
+
+/* The members of this session, as the root of the text when `root`, which alone writes the
+   tree's incarnation, and as a child otherwise. */
+SCE_SM_FN static bool {{ _t }}_save_session(const {{ _t }}_t *sm, bool root, int64_t wall_now_ms, sce_jw_t *w,
+                                           sce_saved_error_t *err) {
     (void)wall_now_ms;
     if (sm == NULL || !sm->is_running) {
         return sce_saved_refuse(err, "the machine is not running: it was never started, or it has ended");
@@ -1677,6 +1692,14 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
     sce_jw_string(w, "{{ static_saved_shape.format2_revised if shape_revised.any else static_saved_shape.format2_first }}");
     sce_jw_key(w, "sessionid");
     sce_jw_string(w, sm->session_id);
+    /* docs/adr/0150, D6: the root writes the incarnation of the tree once, right after its id; a
+       child holds its root's, which the text holds at the root alone. */
+    if (root && sm->has_incarnation) {
+        char incarnation[SCE_INCARNATION_TEXT_LEN + 1u];
+        sce_incarnation_text(&sm->incarnation, incarnation);
+        sce_jw_key(w, "incarnation");
+        sce_jw_string(w, incarnation);
+    }
     sce_jw_key(w, "configuration");
     {{ _t }}_saved_write_states(w, sm->active);
     sce_jw_key(w, "current");
@@ -2058,7 +2081,7 @@ bool {{ _t }}_save(const {{ _t }}_t *sm, int64_t wall_now_ms, char *buf, size_t 
     sce_jw_begin_object(&w);
     sce_jw_key(&w, "format");
     sce_jw_uint(&w, (uint64_t)SCE_SAVED_FORMAT);
-    if (!{{ _t }}_save_members(sm, wall_now_ms, &w, err)) {
+    if (!{{ _t }}_save_session(sm, true, wall_now_ms, &w, err)) {
         return false;
     }
     sce_jw_end_object(&w);
@@ -2211,6 +2234,13 @@ bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall
         /* The act table, or (docs/adr/0096) a script session that cannot be
            established, each in the words of the runtime's refusal. */
         return sce_saved_refuse(err, "%s", sce_start_refusal_text(refused));
+    }
+    /* docs/adr/0150, D6: the root carries on under the incarnation of the tree it was saved with,
+       which every child it resumes holds; a state saved before format 5 holds none, and the tree
+       keeps the identity it had. */
+    {
+        sce_incarnation_t incarnation;
+        {{ csym_prefix }}{{ model.name }}_hold_incarnation(sm, sce_saved_incarnation(&session, &incarnation) ? &incarnation : NULL);
     }
     return {{ _t }}_saved_apply(sm, &session, &judged, wall_now_ms, err);
 }

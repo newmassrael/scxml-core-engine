@@ -90,9 +90,11 @@ bool {{ _t }}_judge(const char *text, size_t len{% if ns_maps.judges %}, {{ _t }
 
    `wall_now_ms` is what time it is on the wall clock the saved `due`s were written against. A
    delayed `<send>` is armed against the machine's clock to come due `due - wall_now_ms` after
-   now, and one that came due while the machine was away comes due now. A tree (format 2 or 3)
-   carries on under the id it was saved with, which every child's id and a peer's address name; a
-   format-1 state holds none, so the machine keeps the one it drew. The host drives the machine
+   now, and one that came due while the machine was away comes due now. A tree (format 2 to 5)
+   carries on under the id it was saved with, which every child's id and a peer's address name,
+   and the incarnation of its root a format-5 text holds, which every session of it holds; a tree
+   saved before format 5 holds none, and keeps the identity it had (docs/adr/0150, D6). A
+   format-1 state holds no id, so the machine keeps the one it drew. The host drives the machine
    on as it would one it had initialized. */
 bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall_now_ms{% if saved_restore_args %},
                       const {{ _t }}_restore_args_t *args{% endif %}{{ map_seed_param }}{{ deployment_param }}, sce_saved_error_t *err);
@@ -102,8 +104,10 @@ bool {{ _t }}_restore({{ _t }}_t *sm, const char *text, size_t len, int64_t wall
    parent's `invokes[i].session`, and restored by each being resumed where it stood. A parent
    calls these on the child it runs, which it embeds; a host has no use for them. */
 
-/* Write the members of this session into the object `w` has open, in the order every backend
-   writes them. The root's `_save` is this inside the object that names the format. */
+/* Write the members of this session, a child of the tree, into the object `w` has open, in the
+   order every backend writes them. The root's `_save` writes the same inside the object that
+   names the format, and the incarnation of the tree after the root's id, which a child holds
+   without writing it (docs/adr/0150, D6). */
 bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *w, sce_saved_error_t *err);
 
 /* Every variable of `sm`, by its id with its value in the saved form, in document order, as one
