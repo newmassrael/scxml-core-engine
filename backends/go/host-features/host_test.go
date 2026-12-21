@@ -321,3 +321,103 @@ func TestARequestOfAnIdempotentMethodStartedAgainByARestoreIsSentAgain(t *testin
 		}
 	}
 }
+
+// answering answers every exchange 200 with the header lines and the body it
+// holds, and counts the exchanges it was asked.
+type answering struct {
+	headers []HTTPHeader
+	body    []byte
+	asked   int
+}
+
+func (a *answering) Exchange(HTTPRequest) (*HTTPResponse, error) {
+	a.asked++
+	return &HTTPResponse{Status: 200, Headers: a.headers, Body: a.body}, nil
+}
+
+// get is a GET of url with the header lines headers and the body body.
+func get(url, headers, body string) Params {
+	return Params{"method": "GET", "url": url, "headers": headers, "body": body}
+}
+
+// docs/adr/0150, D1: a host judges an exchange by the named bounds of its
+// records as the build of its machine resolved them, given as NamedBounds, in
+// place of numbers of its own. A body of 20000 bytes, past the library's
+// http_response_body of 16384, fails response_too_large at the library's
+// numbers and is answered whole by a host given 65536, and by a NetTransport
+// built to those bounds; so are header lines past http_response_headers; and a
+// request past http_url, http_request_headers or http_request_body is refused
+// at the library's numbers and sent at the moved ones.
+func TestABuildMovesTheHTTPBoundsAndTheHostJudgesByThem(t *testing.T) {
+	const url = "https://api.example.com/items"
+	body := []byte(strings.Repeat("b", 20000))
+	bodyMoved := LibraryBounds()
+	bodyMoved.HTTPResponseBody = 65536
+
+	library := NewReferenceHost(NewScriptedClock(), &answering{body: body})
+	if answered := decode(t, start(t, library, "sce-host-http-fetch", get(url, "", ""))); answered["error"] != "response_too_large" {
+		t.Fatalf("the library's numbers answered %v", answered["error"])
+	}
+	moved := NewReferenceHost(NewScriptedClock(), &answering{body: body})
+	moved.SetNamedBounds(bodyMoved)
+	if answered := decode(t, start(t, moved, "sce-host-http-fetch", get(url, "", ""))); answered["error"] != "" || answered["body"] != string(body) {
+		t.Fatalf("the moved numbers answered %v", answered["error"])
+	}
+
+	// Header lines of 5008 bytes, past the library's 4096.
+	line := []HTTPHeader{{Name: "X-Long", Value: strings.Repeat("v", 5000)}}
+	library = NewReferenceHost(NewScriptedClock(), &answering{headers: line, body: body})
+	library.SetNamedBounds(bodyMoved)
+	if answered := decode(t, start(t, library, "sce-host-http-fetch", get(url, "", ""))); answered["error"] != "response_too_large" {
+		t.Fatalf("header lines past the library's bound answered %v", answered["error"])
+	}
+	headersMoved := bodyMoved
+	headersMoved.HTTPResponseHeaders = 8192
+	moved = NewReferenceHost(NewScriptedClock(), &answering{headers: line, body: body})
+	moved.SetNamedBounds(headersMoved)
+	answered := decode(t, start(t, moved, "sce-host-http-fetch", get(url, "", "")))
+	if answered["error"] != "" || len(answered["headers"].(string)) != len("x-long: ")+5000 {
+		t.Fatalf("header lines within the moved bound answered %v", answered["error"])
+	}
+
+	// A request one byte past each of its three bounds.
+	urlMoved, requestHeadersMoved, requestBodyMoved := LibraryBounds(), LibraryBounds(), LibraryBounds()
+	urlMoved.HTTPURL = 4096
+	requestHeadersMoved.HTTPRequestHeaders = 4096
+	requestBodyMoved.HTTPRequestBody = 32768
+	for _, request := range []struct {
+		params Params
+		bounds NamedBounds
+	}{
+		{get(url+"?q="+strings.Repeat("u", 2049-len(url)-3), "", ""), urlMoved},
+		{get(url, "X-Long: "+strings.Repeat("h", 2049-len("X-Long: ")), ""), requestHeadersMoved},
+		{get(url, "", strings.Repeat("r", 16385)), requestBodyMoved},
+	} {
+		refusing := &answering{body: []byte("done")}
+		library := NewReferenceHost(NewScriptedClock(), refusing)
+		if outcome := start(t, library, "sce-host-http-fetch", request.params); outcome.Kind != Refuse || refusing.asked != 0 {
+			t.Fatalf("%+v: a request past the library's bound was %+v", request.bounds, outcome)
+		}
+		sending := &answering{body: []byte("done")}
+		moved := NewReferenceHost(NewScriptedClock(), sending)
+		moved.SetNamedBounds(request.bounds)
+		if answered := decode(t, start(t, moved, "sce-host-http-fetch", request.params)); answered["error"] != "" || sending.asked != 1 {
+			t.Fatalf("%+v: a request within the moved bound answered %v", request.bounds, answered["error"])
+		}
+	}
+
+	// The network transport reads a body to the bound it is built to.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+	library = NewReferenceHost(NewScriptedClock(), NewNetTransport())
+	if answered := decode(t, start(t, library, "sce-host-http-fetch", get(server.URL, "", ""))); answered["error"] != "response_too_large" {
+		t.Fatalf("the library's transport answered %v", answered["error"])
+	}
+	moved = NewReferenceHost(NewScriptedClock(), NewNetTransportBoundedBy(bodyMoved))
+	moved.SetNamedBounds(bodyMoved)
+	if answered := decode(t, start(t, moved, "sce-host-http-fetch", get(server.URL, "", ""))); answered["error"] != "" || answered["body"] != string(body) {
+		t.Fatalf("the transport built to the moved bounds answered %v", answered["error"])
+	}
+}

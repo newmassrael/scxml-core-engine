@@ -16,11 +16,44 @@ import (
 	"unicode/utf8"
 )
 
-// The most bytes of response headers and of body a result record holds.
-const (
-	headersBound = 4096
-	bodyBound    = 16384
-)
+// NamedBounds are the numbers of the named bounds of the records the host
+// judges an exchange by, in bytes, and of what a network transport reads of a
+// response (docs/adr/0150, D1). Each record bound is one the library's records
+// name (`string[http_url=2048]`), and http_response_head one of the transport
+// no record names; a build moves each with `sce-codegen --limit name=N`, the
+// machine it writes declares each as a constant (`<Machine>LimitHttpUrl` and
+// its neighbours), and the embedding gives the host those numbers.
+type NamedBounds struct {
+	// HTTPURL is http_url: the URL a fetch sends its request to.
+	HTTPURL int
+	// HTTPRequestHeaders is http_request_headers: the header lines of its request.
+	HTTPRequestHeaders int
+	// HTTPRequestBody is http_request_body: the body of its request.
+	HTTPRequestBody int
+	// HTTPResponseHeaders is http_response_headers: the header lines of the
+	// answer it gives.
+	HTTPResponseHeaders int
+	// HTTPResponseBody is http_response_body: the body of the answer it gives,
+	// the most of a body a network transport reads into a record.
+	HTTPResponseBody int
+	// HTTPResponseHead is http_response_head: the most of a response's head, its
+	// status line and every field, a network transport reads. No record names it;
+	// the build holds http_response_headers to at most it.
+	HTTPResponseHead int
+}
+
+// LibraryBounds are the numbers the library's records write, which a build
+// given no limit keeps and a host given none judges by.
+func LibraryBounds() NamedBounds {
+	return NamedBounds{
+		HTTPURL:             2048,
+		HTTPRequestHeaders:  2048,
+		HTTPRequestBody:     16384,
+		HTTPResponseHeaders: 4096,
+		HTTPResponseBody:    16384,
+		HTTPResponseHead:    65536,
+	}
+}
 
 var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
@@ -113,8 +146,14 @@ func isHTTPURL(url string) bool {
 	return true
 }
 
-// acceptable is whether the arguments of an exchange are ones the operation accepts.
-func acceptable(method, url, headers string) bool {
+// acceptable is whether the arguments of an exchange are ones the operation
+// accepts: each within the named bound of its field the host serves at
+// (docs/adr/0150, D1), a method of the operation, an http or https URL and
+// header lines.
+func acceptable(method, url, headers, body string, bounds NamedBounds) bool {
+	if len(url) > bounds.HTTPURL || len(headers) > bounds.HTTPRequestHeaders || len(body) > bounds.HTTPRequestBody {
+		return false
+	}
 	listed := false
 	for _, m := range methods {
 		listed = listed || m == method
@@ -153,7 +192,9 @@ func (h *ReferenceHost) httpFetch(id, method, url, headers, body string, restart
 	if method == "HEAD" {
 		payload = nil
 	}
-	if len(joined) > headersBound || len(payload) > bodyBound {
+	// docs/adr/0150, D1: the answer's record holds its fields to the bounds the
+	// build of the machine gave them.
+	if len(joined) > h.bounds.HTTPResponseHeaders || len(payload) > h.bounds.HTTPResponseBody {
 		return failure("sce-host-http-fetch", "response_too_large")
 	}
 	if !utf8.Valid(payload) {
@@ -166,13 +207,31 @@ func (h *ReferenceHost) httpFetch(id, method, url, headers, body string, restart
 // follows no redirect and keeps no cookie. The client keeps a response's fields in
 // a map, so the order they were received in is lost: they are given sorted by
 // name, which is the order a transport that cannot give the received one gives.
-type NetTransport struct{ Client *http.Client }
+// It reads at most MaxResponseBytes of a body, one past it being enough to see
+// it passed.
+type NetTransport struct {
+	Client           *http.Client
+	MaxResponseBytes int
+}
 
-// NewNetTransport is a transport over a client that follows no redirect.
-func NewNetTransport() *NetTransport {
-	return &NetTransport{Client: &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+// NewNetTransport is a transport over a client that follows no redirect, at
+// the library's bounds.
+func NewNetTransport() *NetTransport { return NewNetTransportBoundedBy(LibraryBounds()) }
+
+// NewNetTransportBoundedBy is a transport over a client that follows no
+// redirect, which reads a response to the named bounds its host serves at
+// (docs/adr/0150, D1): a body to http_response_body and a head to
+// http_response_head, the numbers the build of the machine gave them.
+func NewNetTransportBoundedBy(bounds NamedBounds) *NetTransport {
+	carrier := http.DefaultTransport.(*http.Transport).Clone()
+	carrier.MaxResponseHeaderBytes = int64(bounds.HTTPResponseHead)
+	return &NetTransport{
+		Client: &http.Client{
+			Transport:     carrier,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		MaxResponseBytes: bounds.HTTPResponseBody,
+	}
 }
 
 // Exchange sends the request and reads the whole response. Any failure to get a
@@ -195,7 +254,7 @@ func (t *NetTransport) Exchange(request HTTPRequest) (*HTTPResponse, error) {
 	}
 	defer response.Body.Close()
 	// Read one byte past the bound, which is enough to see it passed.
-	payload, err := io.ReadAll(io.LimitReader(response.Body, bodyBound+1))
+	payload, err := io.ReadAll(io.LimitReader(response.Body, int64(t.MaxResponseBytes)+1))
 	if err != nil {
 		return nil, errors.New("the body could not be read")
 	}
