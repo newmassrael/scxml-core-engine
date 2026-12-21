@@ -40,6 +40,7 @@ mod clock;
 pub mod cose;
 pub mod credentials;
 pub mod destination;
+mod exchange;
 pub mod generation;
 mod http;
 pub mod journal;
@@ -61,6 +62,7 @@ pub use audit::{AuditStreams, Personal, StreamPolicy};
 pub use bounds::NamedBounds;
 pub use clock::{ClockSource, Reading, ScriptedClock, SystemClock, Zone};
 pub use cose::{CoseKeys, NonceSource, ReservedKeyId, SystemNonces, TrustedKey};
+pub use exchange::{ExchangePolicy, HTTP_EXCHANGE, RETRY_MAX};
 pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure};
 pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
@@ -72,8 +74,8 @@ pub use sce_rust_crypto::keyring::Keyring;
 pub use sce_rust_crypto::random::{RandomSource, ScriptedRandom, SystemRandom};
 pub use sce_rust_runtime::AnswerSchema;
 pub use sce_rust_session_store::{
-    AuditStore, CredentialStore, Failure as StoreFailure, JournalStore, KvStore, MemoryCredentials,
-    MemoryStore, TokenRow, TokenStore,
+    AuditStore, CredentialStore, ExchangeStore, Failure as StoreFailure, JournalStore, KvStore,
+    MemoryCredentials, MemoryStore, TokenRow, TokenStore,
 };
 pub use seam_calls::{SeamCallQueue, SeamCallThreads};
 pub use serve::{serve, Shared};
@@ -141,7 +143,7 @@ impl Invocation {
 
 /// Every operation type of the standard host features, in the order the
 /// specification lists them.
-pub const TYPES: [&str; 31] = [
+pub const TYPES: [&str; 32] = [
     "sce-host-clock-now",
     "sce-host-clock-zone",
     "sce-host-kv-get",
@@ -154,6 +156,7 @@ pub const TYPES: [&str; 31] = [
     "sce-host-notify-post",
     "sce-host-notify-cancel",
     "sce-host-http-fetch",
+    exchange::HTTP_EXCHANGE,
     MODEL_GENERATE,
     cose::SIGN1,
     cose::VERIFY1,
@@ -210,6 +213,25 @@ pub(crate) enum Asked {
     First,
     /// The start a restore made again, with `restarted` set.
     Restarted,
+}
+
+/// How a start reaches the host ([`Asked`]), and the milliseconds its
+/// invocation's `_sce_deadline_ms` left it when it started
+/// (`sce_rust_runtime::HostInvokeRequest::deadline_ms`), `None` for no
+/// deadline: what an operation that waits within its run reads its bound from
+/// (docs/adr/0150, D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ask {
+    pub(crate) asked: Asked,
+    pub(crate) deadline_ms: Option<u64>,
+}
+
+impl Ask {
+    /// A first start with no deadline.
+    pub(crate) const FIRST: Ask = Ask {
+        asked: Asked::First,
+        deadline_ms: None,
+    };
 }
 
 /// What a host answers a start with.
@@ -315,6 +337,13 @@ pub struct ReferenceHost<T: Transport> {
     /// the count of those in flight (docs/SCE_HOST_FEATURES.md, section 17):
     /// [`password::PasswordPolicy::STANDARD`] until the embedding gives another.
     pub(crate) passwords: password::Passwords,
+    /// The requests of outbound exchanges, each kept under its invocation's
+    /// identity before it is first sent (docs/adr/0150, D6): in memory until
+    /// the embedding gives the store its sessions keep their checkpoints in.
+    pub(crate) exchanges: Arc<dyn ExchangeStore>,
+    /// What the deployment states of the servers its exchanges reach; a host
+    /// given none does not serve `sce-host-http-exchange`.
+    pub(crate) exchange_policy: Option<ExchangePolicy>,
 }
 
 /// A start the host was given: the operation, the invocation's id, the
@@ -371,6 +400,8 @@ impl<T: Transport> ReferenceHost<T> {
             bounds: NamedBounds::LIBRARY,
             metrics: None,
             passwords: password::Passwords::default(),
+            exchanges: Arc::new(MemoryStore::new()),
+            exchange_policy: None,
         }
     }
 
@@ -612,10 +643,34 @@ impl<T: Transport> ReferenceHost<T> {
         &self.cancelled
     }
 
+    /// Serve `sce-host-http-exchange` under `policy` from here on (docs/adr/0150,
+    /// D6): the time the servers its exchanges reach keep an idempotency key,
+    /// which the deployment states and a host does not guess, and the spread
+    /// of each wait. A host given none does not serve the operation.
+    pub fn set_exchange_policy(&mut self, policy: ExchangePolicy) {
+        self.exchange_policy = Some(policy);
+    }
+
+    /// Keep the request of each outbound exchange in `store` from here on: the
+    /// store the program keeps its sessions' checkpoints in, so that a restore
+    /// finds a request wherever it finds the checkpoint (docs/adr/0150, D6). A
+    /// request is kept until its session is removed.
+    pub fn set_exchange_store(&mut self, store: Arc<dyn ExchangeStore>) {
+        self.exchanges = store;
+    }
+
+    /// Whether the host serves `operation`: a standard type, and, for
+    /// `sce-host-http-exchange`, a host given its policy
+    /// ([`Self::set_exchange_policy`]).
+    pub fn serves(&self, operation: &str) -> bool {
+        TYPES.contains(&operation)
+            && (operation != exchange::HTTP_EXCHANGE || self.exchange_policy.is_some())
+    }
+
     /// Start the operation `operation` of `invocation` with `params`.
     ///
-    /// `None` for a type that is not one of the standard host features: the host
-    /// serves none of it. Otherwise the arguments are judged first (a refusal
+    /// `None` for a type the host does not serve ([`Self::serves`]): it serves
+    /// none of it. Otherwise the arguments are judged first (a refusal
     /// starts nothing), then a failure the embedding injected, then the
     /// operation itself.
     ///
@@ -649,8 +704,32 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
     ) -> Option<Outcome> {
+        let ask = Ask {
+            asked: Asked::Restarted,
+            deadline_ms: None,
+        };
         Some(
-            self.begin_as(operation, invocation, params, None, Asked::Restarted)?
+            self.begin_as(operation, invocation, params, None, ask)?
+                .finish(),
+        )
+    }
+
+    /// [`Self::start`] for an invocation whose `_sce_deadline_ms` left it
+    /// `deadline_ms` when it started: an exchange makes no wait that would end
+    /// past it (docs/adr/0150, D6).
+    pub fn start_within(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+        deadline_ms: u64,
+    ) -> Option<Outcome> {
+        let ask = Ask {
+            deadline_ms: Some(deadline_ms),
+            ..Ask::FIRST
+        };
+        Some(
+            self.begin_as(operation, invocation, params, None, ask)?
                 .finish(),
         )
     }
@@ -697,24 +776,25 @@ impl<T: Transport> ReferenceHost<T> {
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
     ) -> Option<Begun> {
-        self.begin_as(operation, invocation, params, acting, Asked::First)
+        self.begin_as(operation, invocation, params, acting, Ask::FIRST)
     }
 
-    /// [`Self::begin_for`] for a start asked as `asked` says: a first start, or
-    /// the start a restore makes again ([`Self::restart`]).
+    /// [`Self::begin_for`] for a start asked as `ask` says: a first start, or
+    /// the start a restore makes again ([`Self::restart`]), within the
+    /// deadline it carries.
     pub(crate) fn begin_as(
         &mut self,
         operation: &str,
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        asked: Asked,
+        ask: Ask,
     ) -> Option<Begun> {
-        if !TYPES.contains(&operation) {
+        if !self.serves(operation) {
             return None;
         }
         let began = Instant::now();
-        let begun = self.answer(operation, invocation, params, acting, asked, began);
+        let begun = self.answer(operation, invocation, params, acting, ask, began);
         if let Begun::Answered(outcome) = &begun {
             report_to(self.metrics.as_ref(), operation, outcome, began);
         }
@@ -729,7 +809,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        asked: Asked,
+        ask: Ask,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -750,7 +830,7 @@ impl<T: Transport> ReferenceHost<T> {
                 return Begun::Answered(first);
             }
         }
-        self.perform(operation, invocation, params, acting, asked, began)
+        self.perform(operation, invocation, params, acting, ask, began)
     }
 
     /// The operation itself, as [`Self::start`] describes it, for a start that is
@@ -761,7 +841,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
-        asked: Asked,
+        ask: Ask,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -780,6 +860,7 @@ impl<T: Transport> ReferenceHost<T> {
                 argument("body"),
                 &self.bounds,
             ),
+            exchange::HTTP_EXCHANGE => exchange::refuses(params, &self.bounds),
             MODEL_GENERATE => model::refuses(&self.answer_schemas, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
                 cose::refuses(signing_or_sealing, params, &self.bounds)
@@ -843,8 +924,9 @@ impl<T: Transport> ReferenceHost<T> {
                 argument("url"),
                 argument("headers"),
                 argument("body"),
-                asked,
+                ask.asked,
             ),
+            exchange::HTTP_EXCHANGE => exchange::perform(self, invocation, params, ask.deadline_ms),
             MODEL_GENERATE => model::generate(self, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
                 cose::perform(self, signing_or_sealing, params)
@@ -946,6 +1028,7 @@ pub(crate) fn failure(operation: &str, code: &str) -> Outcome {
         }
         "sce-host-notify-post" => serde_json::json!({ "status": "" }),
         "sce-host-http-fetch" => serde_json::json!({ "status": 0, "headers": "", "body": "" }),
+        exchange::HTTP_EXCHANGE => exchange::zero(0),
         MODEL_GENERATE => serde_json::json!({
             "text": "",
             "constrained": false,

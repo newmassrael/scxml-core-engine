@@ -29,6 +29,14 @@ pub struct Zone {
 pub trait ClockSource {
     fn read(&mut self) -> Option<Reading>;
     fn zone(&mut self) -> Option<Zone>;
+
+    /// Let `ms` milliseconds pass: the wait between two attempts of an
+    /// exchange (docs/SCE_HOST_FEATURES.md, section 5). The calling thread
+    /// sleeps; a clock a scenario sets moves its readings on instead, so a wait
+    /// takes no time and a test reads the time it took.
+    fn sleep(&mut self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
 }
 
 /// The operating system's clock.
@@ -110,6 +118,18 @@ impl ScriptedClock {
     }
 }
 
+impl ScriptedClock {
+    /// Move both readings on by `ms`, as a wait of that long would; a clock
+    /// that reads nothing stays so.
+    pub fn advance(&mut self, ms: u64) {
+        let ms = i64::try_from(ms).unwrap_or(i64::MAX);
+        if let Some(reading) = &mut self.reading {
+            reading.utc_ms = reading.utc_ms.saturating_add(ms);
+            reading.monotonic_ms = reading.monotonic_ms.saturating_add(ms);
+        }
+    }
+}
+
 impl ClockSource for ScriptedClock {
     fn read(&mut self) -> Option<Reading> {
         self.reading
@@ -117,6 +137,10 @@ impl ClockSource for ScriptedClock {
 
     fn zone(&mut self) -> Option<Zone> {
         self.zone.clone()
+    }
+
+    fn sleep(&mut self, ms: u64) {
+        self.advance(ms);
     }
 }
 
@@ -133,6 +157,12 @@ impl ClockSource for std::sync::Arc<std::sync::Mutex<ScriptedClock>> {
             .expect("the clock is not left mid-update")
             .zone
             .clone()
+    }
+
+    fn sleep(&mut self, ms: u64) {
+        self.lock()
+            .expect("the clock is not left mid-update")
+            .advance(ms);
     }
 }
 

@@ -590,6 +590,7 @@ label_set! {
         PasswordHash => "sce-host-password-hash",
         PasswordVerify => "sce-host-password-verify",
         KeyImport => "sce-host-key-import",
+        HttpExchange => "sce-host-http-exchange",
     }
 }
 
