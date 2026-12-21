@@ -38,7 +38,9 @@ pub fn send<T: Transport, E: Environment>(
 }
 
 /// The saved state of a machine of `shape` standing in its one state `current`, as a generated
-/// `save_at` writes one: its `variables`, and its delayed sends `pending`, earliest first.
+/// `save_at` writes one: its `variables`, and its delayed sends `pending`, earliest first. These
+/// machines are made by hand under a given id and draw no incarnation, so the state holds none, as
+/// a root given only its id does (ADR 0150, step 3).
 pub fn saved(
     shape: &str,
     current: &str,
@@ -55,6 +57,7 @@ pub fn saved(
         pending,
         invokes: SavedInvokes::Resumed(Vec::new()),
         session_id,
+        incarnation: None,
         invoke_starts: Vec::new(),
         host_invokes: Vec::new(),
         host_invoke_starts: Vec::new(),

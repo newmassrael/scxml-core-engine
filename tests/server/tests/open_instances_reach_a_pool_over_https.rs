@@ -536,6 +536,7 @@ impl SessionMachine for Witness {
             pending: Vec::new(),
             invokes: SavedInvokes::Resumed(Vec::new()),
             session_id: "witness".to_string(),
+            incarnation: None,
             invoke_starts: Vec::new(),
             host_invokes: Vec::new(),
             host_invoke_starts: Vec::new(),
