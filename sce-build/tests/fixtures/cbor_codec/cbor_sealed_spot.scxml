@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record of two numbers, which a field of `cbor_sealed_entry` may leave
+  absent: plain data, held by every unit of its schema as it is.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cbor_sealed_spot"
+       sce:event-name="cbor.sealed_spot">
+  <datamodel>
+    <data id="x" sce:type="uint16" sce:direction="in"/>
+    <data id="y" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

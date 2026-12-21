@@ -270,9 +270,10 @@ add_test(NAME numerical_conformance COMMAND numerical_conformance_test)
 # carrier is signed, written as an integer of either sign (docs/adr/0101 section
 # 2.1), and the maps whose encode refuses a value no type of theirs holds back,
 # a list of fewer records than its lower count and a record whose byte string is
-# past its bound. The documents are sce-build's CBOR fixtures, with the enum and
-# the event schemas they import, and are generated into a directory of their
-# own, as the caller-tag variants are.
+# past its bound, that byte string present or one that may be absent. The
+# documents are sce-build's CBOR fixtures, with the enum and the event schemas
+# they import, and are generated into a directory of their own, as the
+# caller-tag variants are.
 set(CBOR_REFUSING_FIXTURE_DIR "${REPO_ROOT}/sce-build/tests/fixtures/cbor_codec")
 set(CBOR_REFUSING_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/cbor_refusing_headers")
 file(MAKE_DIRECTORY "${CBOR_REFUSING_GENERATED_DIR}")
@@ -283,6 +284,9 @@ set(CBOR_REFUSING_DOCUMENTS
     "${CBOR_REFUSING_FIXTURE_DIR}/codec_cbor_signed_enum.scxml"
     "${CBOR_REFUSING_FIXTURE_DIR}/codec_cbor_record_list_least.scxml"
     "${CBOR_REFUSING_FIXTURE_DIR}/codec_cbor_record_list_bytes.scxml"
+    "${CBOR_REFUSING_FIXTURE_DIR}/cbor_sealed_spot.scxml"
+    "${CBOR_REFUSING_FIXTURE_DIR}/cbor_sealed_entry.scxml"
+    "${CBOR_REFUSING_FIXTURE_DIR}/codec_cbor_sealed.scxml"
 )
 set(CBOR_REFUSING_GENERATED_HEADERS "")
 foreach(_cbor_refusing_document IN LISTS CBOR_REFUSING_DOCUMENTS)
@@ -314,6 +318,21 @@ target_include_directories(codec_source_generated_test PRIVATE
 )
 target_compile_options(codec_source_generated_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME codec_source_generated COMMAND codec_source_generated_test)
+
+# A record whose byte string and whose record may each be absent (docs/adr/0055):
+# the unit of its schema, written and read by the CBOR codec of sce-build's
+# fixtures above, held to the bytes that tell an absent byte string from an
+# empty one, the bytes the Rust lane holds its own unit to
+# (backends/rust/forge-conformance/tests/forge_cbor_sealed.rs).
+add_executable(cbor_sealed_generated_test "${CMAKE_CURRENT_SOURCE_DIR}/cbor_sealed_generated_test.cpp")
+add_dependencies(cbor_sealed_generated_test generate_cbor_refusing_fixtures_cpp)
+set_target_properties(cbor_sealed_generated_test PROPERTIES CXX_STANDARD 17)
+target_include_directories(cbor_sealed_generated_test PRIVATE
+    "${RUNTIME_INCLUDE_DIR}"
+    "${CBOR_REFUSING_GENERATED_DIR}"
+)
+target_compile_options(cbor_sealed_generated_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME cbor_sealed_generated COMMAND cbor_sealed_generated_test)
 
 # A CBOR map of an entry of every constructor of the language (docs/adr/0101,
 # Landing order step 4b), held to the corpus the Rust conformance holds Rust to

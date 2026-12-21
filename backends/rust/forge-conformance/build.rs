@@ -557,6 +557,18 @@ fn main() {
         &options,
     );
 
+    // A record whose byte string and whose record may each be absent
+    // (docs/adr/0055), from the same fixtures: the units of its schema and of
+    // the record it holds, and the CBOR codec that writes it, which
+    // `forge_cbor_sealed.rs` includes as sibling modules and holds to the bytes
+    // that tell an absent byte string from an empty one.
+    generate_stripped_fixtures(
+        &["cbor_sealed_spot", "cbor_sealed_entry", "codec_cbor_sealed"],
+        &record_list_fixtures,
+        &out_dir,
+        &options,
+    );
+
     // Step 7c': a CBOR map of an entry of every constructor of the language
     // (docs/adr/0101, Landing order step 4a, "Conformance" item 1). The codec and
     // the enums, records and union it reaches are the corpus's own documents,

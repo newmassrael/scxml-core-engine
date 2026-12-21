@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A CBOR map of one record whose byte string and record may be absent
+  (`cbor_sealed_entry`), under key 0. A present byte string past its bound has
+  no encoding, so the encode refuses it with `CborOutOfRange` before the first
+  byte, and the codec states that its encode may fail. Rust and C++ generate it;
+  C11 refuses it by name, as it refuses every record a CBOR entry holds
+  (`cbor_codec::lowers_every_entry_type`). Kept here, apart from the shared
+  resources, so that adding it moves the source hash of no generated tree.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="codec_cbor_sealed"
+       sce:encode-may-fail="true" version="1.0">
+  <sce:import kind="event-schema" src="cbor_sealed_entry.scxml" as="Sealed"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="entry" sce:type="record:Sealed" sce:key="0" sce:direction="out"/>
+  </datamodel>
+</scxml>

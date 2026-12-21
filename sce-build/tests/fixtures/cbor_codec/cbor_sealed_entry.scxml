@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record whose byte string and whose record may each be absent
+  (docs/adr/0055): `seal`, at most four bytes, and `origin`, a
+  `cbor_sealed_spot`. The unit of the schema holds the byte string on Rust in
+  the `Option` of the bytes of its bound, on C++ in the type a call of a seam
+  carries one in, and on C11 in the runtime's struct over the buffer of its
+  bound (docs/adr/0212, the order of work, step 6), so an absent one and an
+  empty one are two values. `codec_cbor_sealed` writes it as a CBOR map of its
+  present fields (docs/adr/0101, section 2.1), an absent field left out of the
+  map and its count, an empty byte string written as one of no byte.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="cbor_sealed_entry"
+       sce:event-name="cbor.sealed_entry">
+  <sce:import kind="event-schema" src="cbor_sealed_spot.scxml" as="Spot"/>
+  <datamodel>
+    <data id="id" sce:type="uint8" sce:direction="in"/>
+    <data id="seal" sce:type="optional&lt;bytes[4]&gt;" sce:direction="in"/>
+    <data id="origin" sce:type="optional&lt;record:Spot&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

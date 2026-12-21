@@ -233,6 +233,40 @@ target_include_directories(codec_optional_test_c PRIVATE
 target_compile_options(codec_optional_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME codec_optional_c COMMAND codec_optional_test_c)
 
+# A record whose byte string and whose record may each be absent (docs/adr/0055):
+# the C11 unit of sce-build's fixture schema holds the byte string in the struct
+# sce/c/forge/optional.h declares over the buffer of its bound, the one a call of a
+# seam carries the same value in (docs/adr/0212, the order of work, step 6), so an
+# absent byte string and an empty one are two values. C11 refuses by name the CBOR
+# codec that writes the record (a CBOR entry of a record), so the units are
+# generated here on their own, into a directory of their own; the Rust and C++
+# lanes hold the codec's bytes.
+set(SCHEMA_OPTIONAL_BYTES_FIXTURE_DIR "${REPO_ROOT}/sce-build/tests/fixtures/cbor_codec")
+set(SCHEMA_OPTIONAL_BYTES_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/schema_optional_bytes_headers")
+file(MAKE_DIRECTORY "${SCHEMA_OPTIONAL_BYTES_GENERATED_DIR}")
+set(SCHEMA_OPTIONAL_BYTES_HEADERS "")
+foreach(_schema_optional_bytes_document cbor_sealed_spot cbor_sealed_entry)
+    sce_codegen_generation(_SCHEMA_OPTIONAL_BYTES
+        DOCUMENT "${SCHEMA_OPTIONAL_BYTES_FIXTURE_DIR}/${_schema_optional_bytes_document}.scxml"
+        OUTPUT_DIR "${SCHEMA_OPTIONAL_BYTES_GENERATED_DIR}"
+        LANGUAGE c11
+        CLAIM SCE_SCHEMA_OPTIONAL_BYTES_C_DECLARED_OUTPUTS
+        COMMENT "Generating C11 schema unit ${_schema_optional_bytes_document}")
+    list(APPEND SCHEMA_OPTIONAL_BYTES_HEADERS ${_SCHEMA_OPTIONAL_BYTES_HEADERS})
+endforeach()
+add_custom_target(generate_schema_optional_bytes_headers_c)
+target_sources(generate_schema_optional_bytes_headers_c PRIVATE ${SCHEMA_OPTIONAL_BYTES_HEADERS})
+
+add_executable(schema_optional_bytes_test_c "${CMAKE_CURRENT_SOURCE_DIR}/schema_optional_bytes_test.c")
+add_dependencies(schema_optional_bytes_test_c generate_schema_optional_bytes_headers_c)
+target_include_directories(schema_optional_bytes_test_c PRIVATE
+    "${RUNTIME_INCLUDE_DIR}"
+    "${CORE_RUNTIME_INCLUDE_DIR}"
+    "${SCHEMA_OPTIONAL_BYTES_GENERATED_DIR}"
+)
+target_compile_options(schema_optional_bytes_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME schema_optional_bytes_c COMMAND schema_optional_bytes_test_c)
+
 # The encode of a byte string, a text, a list or a TLV chain whose length is above
 # the bound of the array that holds it: refused before the first byte is written,
 # for each shape of the generated encode (codec_tail, codec_length_ref,
