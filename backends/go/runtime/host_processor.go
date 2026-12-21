@@ -384,6 +384,13 @@ type HostInvokeRequest struct {
 	// (Engine.CompleteHostInvokeIn), which reaches the session that started it
 	// wherever it stands in the tree.
 	SessionID string
+	// Incarnation is the incarnation of the root of SessionID's tree
+	// (docs/adr/0150, D6), which a host keys what it keeps of the invocation by
+	// beside SessionID, InvokeID and Start, so a session made again under an id
+	// an earlier one had is not taken for it. Nil for a session restored from a
+	// state saved before format 5, whose identity held none. The engine fills it
+	// as it fills SessionID.
+	Incarnation *Incarnation
 	// Restarted says this start is a restore starting the invocation again: the
 	// machine saved while it ran, and the process the host began for it did not
 	// outlive the one that saved. What the host does with that is its business; a
@@ -565,6 +572,9 @@ func (e *Engine[S, E]) startHostInvoke(handler HostInvokeHandler, request HostIn
 	// docs/adr/0045: the session that starts it, which the host may serve or
 	// refuse it by, and names again to end it.
 	request.SessionID = e.sessionID()
+	// docs/adr/0150, D6: and its root's incarnation, which the host keys the
+	// invocation by with it.
+	request.Incarnation = e.incarnation()
 	if e.startedHostInvokes == nil {
 		e.startedHostInvokes = make(map[hostInvokeKey]startedHostInvoke)
 	}
