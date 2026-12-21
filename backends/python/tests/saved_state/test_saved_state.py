@@ -16,6 +16,7 @@ from typing import Dict
 
 import pytest
 
+from integration.shared_fixture_identity import FIXTURE_INCARNATION, FIXTURE_INCARNATION_TEXT
 from sce_runtime.event_origin import EventOrigin
 from sce_runtime.io_processors import SCXML_EVENT_PROCESSOR_URI, scxml_origin
 from sce_runtime.saved_json import JsonNumber, parse_json, write_json
@@ -28,7 +29,7 @@ from sce_runtime.saved_state import (
     RecordLineage,
     SAVED_FORMAT,
     SAVED_FORMAT_1,
-    SAVED_FORMAT_4,
+    SAVED_FORMAT_5,
     SavedInvokes,
     SavedRevision,
     SavedShape,
@@ -64,12 +65,13 @@ from sce_runtime.saved_values import (
 from sce_runtime import session_id
 
 _SAVED = Path(__file__).resolve().parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
+_HOST_SAVED = Path(__file__).resolve().parents[4] / "sce-build" / "tests" / "fixtures" / "host_processor" / "saved"
 
 
 def shared_saved_texts() -> Dict[Path, str]:
     """The shared saved-state texts every backend reads and writes back as they
-    are: format 4 in ``saved/`` and the unchanged format 1 in ``saved/format1/``.
-    The format-2 texts in ``saved/format2/`` are read and written back as format 4
+    are: format 5 in ``saved/`` and the unchanged format 1 in ``saved/format1/``.
+    The format-2 texts in ``saved/format2/`` are read and written back as format 5
     (:func:`format_2_readings`)."""
     texts: Dict[Path, str] = {}
     for directory in (_SAVED, _SAVED / "format1"):
@@ -95,11 +97,15 @@ def test_a_format_one_text_is_of_format_one_and_holds_no_session() -> None:
 
 def test_a_tree_text_holds_every_child_with_its_session() -> None:
     saved = saved_state_from_json(shared_saved_texts()[_SAVED / "static_invoke_tree_working.json"])
-    assert saved.format() == SAVED_FORMAT_4
-    assert SAVED_FORMAT == SAVED_FORMAT_4, "this runtime writes format 4"
+    assert saved.format() == SAVED_FORMAT_5
+    assert SAVED_FORMAT == SAVED_FORMAT_5, "this runtime writes format 5"
     assert saved.invokes.children
     child = saved.invokes.children[0]
     assert child.session.session_id == f"{saved.session_id}.{child.invoke_id}"
+    # docs/adr/0150, D6: the root's incarnation, written once, is every session's.
+    assert saved.incarnation == FIXTURE_INCARNATION
+    assert child.session.incarnation == saved.incarnation
+    assert saved.to_json().count('"incarnation"') == 1
     assert saved.invoke_start(child.id) == child.start
     # The child's answer, queued in the root, carries the child's pair and the
     # child as its sender; the parent's `swap`, queued in the child, carries none.
@@ -122,7 +128,7 @@ _READ_AS = _SAVED / "format2" / "read_as"
 
 def format_2_readings() -> Dict[str, str]:
     """The format-2 reading fixtures, by name (docs/adr/0090, section 7): each is
-    read as the format-4 text of the same name in ``saved/format2/read_as/``."""
+    read as the format-5 text of the same name in ``saved/format2/read_as/``."""
     texts = {
         path.name: path.read_text(encoding="utf-8").strip()
         for path in sorted((_SAVED / "format2").glob("*.json"))
@@ -132,16 +138,16 @@ def format_2_readings() -> Dict[str, str]:
 
 
 @pytest.mark.parametrize("name", sorted(format_2_readings()))
-def test_a_format_two_text_is_read_by_the_table_and_written_back_as_format_four(name: str) -> None:
+def test_a_format_two_text_is_read_by_the_table_and_written_back_as_format_five(name: str) -> None:
     saved = saved_state_from_json(format_2_readings()[name])
-    assert saved.format() == SAVED_FORMAT_4
+    assert saved.format() == SAVED_FORMAT_5
     assert saved.to_json() == (_READ_AS / name).read_text(encoding="utf-8").strip()
 
 
 def test_a_host_invocations_start_number_is_read_and_written_back() -> None:
     """docs/adr/0107, D4: a format-3 host-run invocation is read as the first start of
-    its ``<invoke>`` and counted so, and written back as format 4 with the number
-    after its id and the count after ``hostinvokes``; a format-4 text keeps each
+    its ``<invoke>`` and counted so, and written back as format 5 with the number
+    after its id and the count after ``hostinvokes``; a later text keeps each
     start number and each count, one of an ``<invoke>`` not running among them, as
     written."""
     host = '{"type":"x-host","id":"h","src":"","params":{},"data":"","content":"","due":null}'
@@ -154,7 +160,7 @@ def test_a_host_invocations_start_number_is_read_and_written_back() -> None:
     assert (saved.host_invokes[0].start, saved.host_invoke_start("h")) == (1, 1)
     numbered = host.replace('"id":"h",', '"id":"h","start":"1",', 1)
     want = (
-        '{"format":4,'
+        '{"format":5,'
         + _MINIMAL.replace('"hostinvokes":[]', '"hostinvokes":[' + numbered + "]", 1).replace(
             '"hostinvokestarts":{}', '"hostinvokestarts":{"h":"1"}', 1
         )
@@ -247,7 +253,7 @@ def test_a_format_two_act_with_an_empty_origin_was_sent_by_the_session_that_hold
     (parent,) = saved.invokes.children[0].session.pending
     assert (parent.act.origin, parent.act.sender) == (scxml_origin("root.w"), "root.w")
     again = saved_state_from_json(saved.to_json())
-    assert again.format() == SAVED_FORMAT_4
+    assert again.format() == SAVED_FORMAT_5
     assert again.pending[0].act.sender == "root"
 
 
@@ -295,6 +301,12 @@ _MINIMAL = (
     '"hostinvoketoken":"0","sendseq":"0","external":[]'
 )
 
+def _rooted(form: int, incarnation: str) -> str:
+    """A text of ``form`` whose root holds ``incarnation``, as written, right after
+    its id."""
+    root = _MINIMAL.replace('"sessionid":"root",', '"sessionid":"root","incarnation":' + incarnation + ",", 1)
+    return '{"format":' + str(form) + "," + root + "}"
+
 
 @pytest.mark.parametrize(
     "text, reason",
@@ -303,11 +315,26 @@ _MINIMAL = (
         ("[]", "the saved state is not an object"),
         ("{}", "the saved state has no 'format'"),
         # A format of the future is refused by its `format` before anything else.
-        ('{"format":5}', "the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4"),
-        ('{"format":"2"}', 'the saved state is format "2", and this runtime reads formats 1, 2, 3 and 4'),
+        ('{"format":6}', "the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5"),
+        ('{"format":"2"}', 'the saved state is format "2", and this runtime reads formats 1, 2, 3, 4 and 5'),
+        (
+            _rooted(4, '"' + FIXTURE_INCARNATION_TEXT + '"'),
+            "the saved state is format 4 and holds an 'incarnation', which a text of format 5 or later holds",
+        ),
+        (
+            _rooted(5, '"000102030405060708090a0b0c0d0e"'),
+            "'incarnation' (000102030405060708090a0b0c0d0e) is not 16 bytes written as 32 lowercase "
+            "hexadecimal digits",
+        ),
+        (
+            _rooted(5, '"' + FIXTURE_INCARNATION_TEXT.upper() + '"'),
+            "'incarnation' (000102030405060708090A0B0C0D0E0F) is not 16 bytes written as 32 lowercase "
+            "hexadecimal digits",
+        ),
+        (_rooted(5, "7"), "'incarnation' is not a text"),
         # docs/adr/0107, D4: format 4's start number and count of starts.
         (
-            '{"format":4,'
+            '{"format":5,'
             + _MINIMAL.replace(
                 '"hostinvokes":[]',
                 '"hostinvokes":[{"type":"x","id":"h","src":"","params":{},"data":"","content":"","due":null}]',
@@ -317,15 +344,15 @@ _MINIMAL = (
             "'hostinvokes[0]' has no 'start'",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"hostinvokestarts":{}', '"hostinvokestarts":{"h":"0"}', 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"hostinvokestarts":{}', '"hostinvokestarts":{"h":"0"}', 1) + "}",
             "'hostinvokestarts.h' (0) is not a count of starts, a whole number from 1",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"hostinvokestarts":{},', "", 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"hostinvokestarts":{},', "", 1) + "}",
             "the saved state has no 'hostinvokestarts'",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"root"', '"a b"', 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"root"', '"a b"', 1) + "}",
             "'sessionid' (a b) is not an XML Nmtoken, which a session id is",
         ),
         # Format 2 is a tree too, held to the same members.
@@ -334,15 +361,15 @@ _MINIMAL = (
             "'sessionid' (a b) is not an XML Nmtoken, which a session id is",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"invokestarts":{}', '"invokestarts":{"w":"01"}', 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"invokestarts":{}', '"invokestarts":{"w":"01"}', 1) + "}",
             "'invokestarts.w' (01) is not a count of starts, a whole number from 1",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"hostinvoketoken":"0"', '"hostinvoketoken":"x"', 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"hostinvoketoken":"0"', '"hostinvoketoken":"x"', 1) + "}",
             "'hostinvoketoken' (x) is not a whole number a token can be",
         ),
         (
-            '{"format":4,' + _MINIMAL + ',"revisions":{}}',
+            '{"format":5,' + _MINIMAL + ',"revisions":{}}',
             "'revisions' names no schema; a state whose record schemas are all in their first revision leaves it out",
         ),
         (
@@ -352,7 +379,7 @@ _MINIMAL = (
             "'pending[0].act' is 'parent', which is not raise, internal or host, the acts of format 1",
         ),
         (
-            '{"format":4,' + _MINIMAL.replace('"pending":[]', '"pending":[{"due":"5","act":"fax"}]', 1) + "}",
+            '{"format":5,' + _MINIMAL.replace('"pending":[]', '"pending":[{"due":"5","act":"fax"}]', 1) + "}",
             "'pending[0].act' is 'fax', which is not raise, internal, host, parent or child",
         ),
     ],
@@ -423,7 +450,7 @@ def _event_members(origin: str, sender: str) -> str:
 
 
 def _holding_event(event: str) -> str:
-    return '{"format":4,' + _MINIMAL.replace('"external":[]', '"external":[' + event + "]", 1) + "}"
+    return '{"format":5,' + _MINIMAL.replace('"external":[]', '"external":[' + event + "]", 1) + "}"
 
 
 def _holding_act(act: str, origin: str, sender: str) -> str:
@@ -433,7 +460,7 @@ def _holding_act(act: str, origin: str, sender: str) -> str:
         '{"due":"5","act":"' + act + '","event":"e","data":"","sendid":"","origin":' + origin
         + ',"sender":' + sender + "}"
     )
-    return '{"format":4,' + _MINIMAL.replace('"pending":[]', '"pending":[' + send + "]", 1) + "}"
+    return '{"format":5,' + _MINIMAL.replace('"pending":[]', '"pending":[' + send + "]", 1) + "}"
 
 
 @pytest.mark.parametrize(
@@ -501,7 +528,7 @@ def _holding_act(act: str, origin: str, sender: str) -> str:
             "'external[0].origin' is neither null nor a pair of 'processor' and 'address'",
         ),
         (
-            '{"format":4,'
+            '{"format":5,'
             + _MINIMAL.replace(
                 '"pending":[]', '"pending":[{"due":"5","act":"raise","event":"e","data":"","sendid":""}]', 1
             )
@@ -586,7 +613,7 @@ def test_a_format_three_origin_is_read_as_written_and_written_back_as_it_was() -
         ]
     )
     text = (
-        '{"format":4,'
+        '{"format":5,'
         + _MINIMAL.replace('"external":[]', '"external":[' + events + "]", 1).replace(
             '"pending":[]', '"pending":[' + acts + "]", 1
         )
@@ -619,10 +646,10 @@ def test_a_child_session_is_refused_by_its_path() -> None:
 
     bad = with_session(_MINIMAL.replace('"configuration":["a"]', '"configuration":[1]', 1))
     with pytest.raises(StateRefusal) as refused:
-        saved_state_from_json('{"format":4,' + holding(bad) + "}")
+        saved_state_from_json('{"format":5,' + holding(bad) + "}")
     assert str(refused.value) == "the session at invokes[0].session: 'configuration' is not a text"
     with pytest.raises(StateRefusal) as grandchild:
-        saved_state_from_json('{"format":4,' + holding(with_session(holding(bad))) + "}")
+        saved_state_from_json('{"format":5,' + holding(with_session(holding(bad))) + "}")
     assert (
         str(grandchild.value)
         == "the session at invokes[0].session.invokes[0].session: 'configuration' is not a text"
@@ -631,10 +658,59 @@ def test_a_child_session_is_refused_by_its_path() -> None:
 
 def test_a_child_that_states_a_format_is_refused() -> None:
     child = '{"id":"w","start":"1","invokeid":"w","document":"w","session":{"format":4,' + _MINIMAL + "}}"
-    text = '{"format":4,' + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1) + "}"
+    text = '{"format":5,' + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1) + "}"
     with pytest.raises(StateRefusal) as refused:
         saved_state_from_json(text)
     assert str(refused.value) == "'invokes[0].session' states a format, which only the root of a tree does"
+
+
+def test_a_child_that_holds_an_incarnation_is_refused() -> None:
+    """docs/adr/0150, D6: a child holds its root's incarnation, which the text holds
+    once, at the root."""
+    session = _MINIMAL.replace(
+        '"sessionid":"root",', '"sessionid":"root.w","incarnation":"' + FIXTURE_INCARNATION_TEXT + '",', 1
+    )
+    child = '{"id":"w","start":"1","invokeid":"w","document":"w","session":{' + session + "}}"
+    with pytest.raises(StateRefusal) as refused:
+        saved_state_from_json('{"format":5,' + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1) + "}")
+    assert str(refused.value) == "'invokes[0].session' holds an incarnation, which only the root of a tree does"
+
+
+def test_a_root_writes_its_incarnation_once_and_every_session_holds_it() -> None:
+    """docs/adr/0150, D6: the root of a format-5 text holds its incarnation right
+    after its id, read into every session of the tree and written once."""
+    child = '{"id":"w","start":"1","invokeid":"w","document":"w","session":{' + _MINIMAL.replace(
+        '"root"', '"root.w"', 1
+    ) + "}}"
+    text = _rooted(5, '"' + FIXTURE_INCARNATION_TEXT + '"').replace('"invokes":[]', '"invokes":[' + child + "]", 1)
+    saved = saved_state_from_json(text)
+    assert saved.incarnation == FIXTURE_INCARNATION
+    assert saved.invokes.children[0].session.incarnation == FIXTURE_INCARNATION
+    assert saved.to_json() == text
+    # A root restored from a text before format 5 holds none and is written
+    # without one.
+    assert replace(saved, incarnation=None).to_json() == text.replace(
+        '"incarnation":"' + FIXTURE_INCARNATION_TEXT + '",', "", 1
+    )
+
+
+_FORMAT4_ROOTS = (_SAVED / "format4", _HOST_SAVED / "format4")
+
+
+@pytest.mark.parametrize(
+    "path", sorted(path for root in _FORMAT4_ROOTS for path in root.glob("*.json")), ids=lambda path: path.name
+)
+def test_a_format_four_tree_is_read_with_no_incarnation_and_written_without_one(path: Path) -> None:
+    """docs/adr/0150, D6: a tree of format 4 held no incarnation, and is read with
+    none and written as format 5 without one, the text ``format4/read_as/`` holds,
+    which reads and writes back as itself."""
+    saved = saved_state_from_json(path.read_text(encoding="utf-8").strip())
+    assert saved.incarnation is None
+    assert all(child.session.incarnation is None for child in saved.invokes.children)
+    read_as = (path.parent / "read_as" / path.name).read_text(encoding="utf-8").strip()
+    assert read_as.startswith('{"format":5,') and "incarnation" not in read_as
+    assert saved.to_json() == read_as
+    assert saved_state_from_json(read_as).to_json() == read_as
 
 
 def test_a_child_session_is_read_in_the_format_of_its_root() -> None:
@@ -650,7 +726,7 @@ def test_a_child_session_is_read_in_the_format_of_its_root() -> None:
     (event,) = saved_state_from_json('{"format":2,' + holding + "}").invokes.children[0].session.external
     assert (event.origin, event.sender) == (scxml_origin("root"), "root")
     with pytest.raises(StateRefusal) as refused:
-        saved_state_from_json('{"format":4,' + holding + "}")
+        saved_state_from_json('{"format":5,' + holding + "}")
     assert str(refused.value) == (
         "the session at invokes[0].session: 'external[0].origin' is neither null nor a pair of "
         "'processor' and 'address'"
@@ -667,7 +743,7 @@ def test_a_childs_own_send_names_the_child_and_not_its_parent() -> None:
         )
         child_session = _MINIMAL.replace('"root"', '"root.w"', 1).replace('"pending":[]', '"pending":[' + send + "]", 1)
         child = '{"id":"w","start":"1","invokeid":"w","document":"w","session":{' + child_session + "}}"
-        return '{"format":4,' + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1) + "}"
+        return '{"format":5,' + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1) + "}"
 
     child_pair = '{"processor":"' + SCXML_EVENT_PROCESSOR_URI + '","address":"sce://scxml/root.w"}'
     (report,) = saved_state_from_json(holding_parent_act(child_pair, '"root.w"')).invokes.children[0].session.pending
@@ -687,7 +763,7 @@ def test_a_saved_state_is_read_back_as_it_was_written() -> None:
     child = '{"id":"w","start":"1","invokeid":"w","document":"w","session":{' + child_session + "}}"
     revisions = '"revisions":{"reading.taken":{"revision":3,"fields":"' + "0" * 64 + '"}}'
     text = (
-        '{"format":4,'
+        '{"format":5,'
         + _MINIMAL.replace('"invokes":[]', '"invokes":[' + child + "]", 1)
         + ","
         + revisions

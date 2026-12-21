@@ -471,8 +471,8 @@ const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
         "python",
         "def save_at(engine, wall_now_ms: int):",
         &[
-            "session_id: Optional[str] = None) -> Engine[",
-            "return Engine(policy, script_engine=script_engine, session_id=session_id)",
+            "session_id: Optional[str] = None, incarnation: Optional[bytes] = None) -> Engine[",
+            "return Engine(policy, script_engine=script_engine, session_id=session_id, incarnation=incarnation)",
         ],
     ),
     (

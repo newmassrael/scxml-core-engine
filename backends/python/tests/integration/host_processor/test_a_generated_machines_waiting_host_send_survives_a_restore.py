@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+# The tests directory, so the `integration` package is importable by its name.
+sys.path.insert(0, str(_HERE.parents[1]))
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 # The checked operations a lowered expression calls are the forge runtime's.
@@ -37,6 +39,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 from sce_runtime import saved_state_from_json  # noqa: E402 -- path inserted above
 
 import statechart_static_delayed_host_send_sm as _sm  # noqa: E402 -- path inserted above
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 _State = _sm.StatechartStaticDelayedHostSendState
 _DECLARED_TYPE = "x-sce-host"
@@ -86,7 +89,7 @@ def _drive(engine, name: str) -> None:
 def _waiting():
     """A machine that armed its send with `job` 7, saw `bump`, and has waited
     `_WAITED_MS` of the `_WAIT_MS`."""
-    engine = _sm.create_engine(session_id=_ROOT)
+    engine = _sm.create_engine(session_id=_ROOT, incarnation=FIXTURE_INCARNATION)
     engine.register_event_processor(_DECLARED_TYPE, lambda request: [])
     engine.initialize()
     _drive(engine, "start")

@@ -51,6 +51,7 @@ from sce_runtime import (  # noqa: E402 -- path inserted above
 from sce_runtime.saved_json import write_json  # noqa: E402 -- path inserted above
 
 from integration.scenario_bytes import read_scenario, step_wait_us  # noqa: E402 -- path inserted above
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 # The id a shared fixture's root session is given, and the moment on the wall clock
 # a scenario's `restore` step saves it at (docs/adr/0045, section 8).
@@ -447,9 +448,9 @@ def replay(
     # The shared fixtures give the root's id explicitly, so a saved text of one is
     # the text on every backend (docs/adr/0045, "Questions the owner answered" 2).
     engine = (
-        module.create_engine(session_id=_ROOT_SESSION_ID)
+        module.create_engine(session_id=_ROOT_SESSION_ID, incarnation=FIXTURE_INCARNATION)
         if host is None
-        else module.create_engine(host, session_id=_ROOT_SESSION_ID, **opt_in)
+        else module.create_engine(host, session_id=_ROOT_SESSION_ID, **opt_in, incarnation=FIXTURE_INCARNATION)
     )
     # Every machine is given the router that records, before it starts, so that
     # what its start sends is recorded too: one with no send to a Mesh peer never

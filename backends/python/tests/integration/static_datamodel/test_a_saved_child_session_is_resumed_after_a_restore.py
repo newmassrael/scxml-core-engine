@@ -36,6 +36,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 from sce_runtime import StateRefusal, saved_state_from_json  # noqa: E402 -- path inserted above
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
@@ -49,7 +50,7 @@ def _shared(format1: bool = False) -> str:
 
 def _started():
     """The machine just started, its root given the id the shared fixtures name it by."""
-    engine = _STATIC_INVOKE.create_engine(session_id="fixture-root")
+    engine = _STATIC_INVOKE.create_engine(session_id="fixture-root", incarnation=FIXTURE_INCARNATION)
     engine.initialize()
     return engine
 
@@ -219,6 +220,20 @@ def test_a_tree_whose_child_is_not_one_the_document_could_run_is_refused_whole(
     with pytest.raises(StateRefusal) as refused:
         _restored(text)
     assert expected in str(refused.value), f"{what}: refused as {refused.value!s}"
+
+
+def test_a_tree_whose_child_is_of_another_incarnation_is_refused_whole() -> None:
+    """docs/adr/0150, D6: every session of a tree is of its root's incarnation,
+    which the text holds once and each child is read with, so a tree whose child
+    holds another is refused whole."""
+    saved = saved_state_from_json(_shared())
+    assert saved.incarnation == FIXTURE_INCARNATION
+    child = saved.invokes.children[0].session
+    assert child.incarnation == FIXTURE_INCARNATION, "a child is read with its root's"
+    child.incarnation = bytes([0xEE] * 16)
+    with pytest.raises(StateRefusal) as refused:
+        _STATIC_INVOKE.restore(saved, wall_now_ms=_SAVED_AT_MS)
+    assert "holds another incarnation than the session that started it" in str(refused.value)
 
 
 # ── format 1: a child named by its id is started again ─────────────────────

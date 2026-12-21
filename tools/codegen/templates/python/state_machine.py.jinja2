@@ -987,7 +987,7 @@ _HISTORY_DEFAULT_TARGETS: Dict[str, Tuple[Any, ...]] = {
 # Convenience factory
 # ======================================================================
 
-def create_engine({% if has_native_actions %}actions: {{ native_actions_interface }}, {% endif %}script_engine=None, *, {% if accepts_simulated_host %}accept_simulated_host: bool = False, {% endif %}session_id: Optional[str] = None) -> Engine[{{ machine_name }}State, {{ machine_name }}Event]:
+def create_engine({% if has_native_actions %}actions: {{ native_actions_interface }}, {% endif %}script_engine=None, *, {% if accepts_simulated_host %}accept_simulated_host: bool = False, {% endif %}session_id: Optional[str] = None, incarnation: Optional[bytes] = None) -> Engine[{{ machine_name }}State, {{ machine_name }}Event]:
     """Construct a runnable engine bound to a fresh policy instance.
 
     Engine DI Parity RFC (Path B+): every Engine instance owns its script
@@ -1013,9 +1013,18 @@ def create_engine({% if has_native_actions %}actions: {{ native_actions_interfac
     another session addresses this one as `#_scxml_<id>` and every child's id is
     this one's and the id the child was started under. Refused with a
     `ValueError` for anything else, never replaced by another.
+
+    docs/adr/0150, D6: `incarnation` is the incarnation the host has for this
+    session's tree, 16 bytes, in place of the one the engine draws with the id: a
+    host that draws its own, or a test that fixes both as a shared fixture names
+    them. Refused with a `ValueError` for anything that is not 16 bytes.
     """
     if session_id is not None:
         reason = _sce_session_id.refusal_of(session_id)
+        if reason is not None:
+            raise ValueError(reason)
+    if incarnation is not None:
+        reason = _sce_session_id.incarnation_refusal_of(incarnation)
         if reason is not None:
             raise ValueError(reason)
 {% if accepts_simulated_host %}
@@ -1028,7 +1037,7 @@ def create_engine({% if has_native_actions %}actions: {{ native_actions_interfac
     if script_engine is None:
         script_engine = _LuaScriptEngine()
         script_engine.initialize()
-    return Engine(policy, script_engine=script_engine, session_id=session_id)
+    return Engine(policy, script_engine=script_engine, session_id=session_id, incarnation=incarnation)
 {% if model.test_component %}
 
 
