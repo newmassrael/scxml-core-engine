@@ -232,12 +232,12 @@ func queuedEvent(name, origin string) string {
 		`,"invokeid":"","hostinvoketoken":null}`
 }
 
-// withQueued is a format-4 session, whose events are held as format 3 holds
+// withQueued is a format-5 session, whose events are held as format 3 holds
 // them, whose queue holds events and whose `pending` holds sends, each list
 // written as its members.
 func withQueued(events, sends string) string {
 	session := strings.Replace(minimalSession, `"external":[]`, `"external":[`+events+`]`, 1)
-	return `{"format":4,` + strings.Replace(session, `"pending":[]`, `"pending":[`+sends+`]`, 1) + `}`
+	return `{"format":5,` + strings.Replace(session, `"pending":[]`, `"pending":[`+sends+`]`, 1) + `}`
 }
 
 // waitingSend is a waiting send of act, with origin as its `origin` and
