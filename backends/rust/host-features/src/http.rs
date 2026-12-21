@@ -7,11 +7,14 @@
 use crate::{failure, record, Asked, NamedBounds, Outcome, ReferenceHost};
 use serde_json::json;
 
+/// The type of one exchange that is never repeated.
+pub(crate) const HTTP_FETCH: &str = "sce-host-http-fetch";
+
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /// The methods of [`METHODS`] RFC 9110 section 9.2.2 does not name idempotent:
 /// a server may apply each of them again when it is sent again.
-const NOT_IDEMPOTENT: [&str; 2] = ["POST", "PATCH"];
+pub(crate) const NOT_IDEMPOTENT: [&str; 2] = ["POST", "PATCH"];
 
 /// What the host hands its transport: the request, its header lines already
 /// split into name and value.
@@ -76,7 +79,7 @@ fn is_token(name: &str) -> bool {
 /// The header lines of a request, split into name and value, or `None` for a
 /// line that is not one. Empty lines are ignored, and the value is without the
 /// spaces and tabs around it.
-fn header_lines(text: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn header_lines(text: &str) -> Option<Vec<(String, String)>> {
     let mut headers = Vec::new();
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -145,9 +148,9 @@ pub(crate) fn fetch<T: Transport>(
 ) -> Outcome {
     if asked == Asked::Restarted && NOT_IDEMPOTENT.contains(&method) {
         sce_rust_runtime::sce_log_info!(
-            "sce-host-http-fetch {id}: a {method} started again by a restore is not sent again"
+            "{HTTP_FETCH} {id}: a {method} started again by a restore is not sent again"
         );
-        return failure("sce-host-http-fetch", "outcome_unknown");
+        return failure(HTTP_FETCH, "outcome_unknown");
     }
     let request = HttpRequest {
         method: method.to_string(),
@@ -161,29 +164,43 @@ pub(crate) fn fetch<T: Transport>(
             host.held.push(id.to_string());
             return Outcome::Hold;
         }
-        Err(why) => return failure("sce-host-http-fetch", why.code()),
+        Err(why) => return failure(HTTP_FETCH, why.code()),
     };
+    match answered(method, response, &host.bounds) {
+        Ok(fields) => record(fields),
+        Err(code) => failure(HTTP_FETCH, code),
+    }
+}
+
+/// The fields of the result record of a response to a request of `method`,
+/// `status`, `headers` and `body` (docs/SCE_HOST_FEATURES.md, section 5), or
+/// the failure code it comes to: `response_too_large` when the header lines or
+/// the body pass the named bounds the host serves at (docs/adr/0150, D1), and
+/// `invalid_body` when the body is not UTF-8. The header lines are one
+/// `name: value` line per field, names in lower case, in the order the
+/// transport gave them; a response to `HEAD` has no body, whatever the
+/// transport carried. Every exchange of section 5 answers through it.
+pub(crate) fn answered(
+    method: &str,
+    response: HttpResponse,
+    bounds: &NamedBounds,
+) -> Result<serde_json::Value, &'static str> {
     let lines: Vec<String> = response
         .headers
         .iter()
         .map(|(name, value)| format!("{}: {}", name.to_ascii_lowercase(), value.trim()))
         .collect();
     let headers = lines.join("\n");
-    // A response to HEAD has no body, whatever the transport carried.
     let body = if method == "HEAD" {
         Vec::new()
     } else {
         response.body
     };
-    // docs/adr/0150, D1: the answer's record holds its fields to the bounds
-    // the build of the machine gave them.
-    if headers.len() > host.bounds.http_response_headers
-        || body.len() > host.bounds.http_response_body
-    {
-        return failure("sce-host-http-fetch", "response_too_large");
+    if headers.len() > bounds.http_response_headers || body.len() > bounds.http_response_body {
+        return Err("response_too_large");
     }
     let Ok(body) = String::from_utf8(body) else {
-        return failure("sce-host-http-fetch", "invalid_body");
+        return Err("invalid_body");
     };
-    record(json!({ "status": response.status, "headers": headers, "body": body }))
+    Ok(json!({ "status": response.status, "headers": headers, "body": body }))
 }

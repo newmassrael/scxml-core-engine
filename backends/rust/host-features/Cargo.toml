@@ -5,10 +5,10 @@
 name = "sce-rust-host-features"
 version.workspace = true
 edition.workspace = true
-# Above the workspace's floor for the cryptography of signing and sealing:
-# `sce-rust-crypto`, and the key store contract its key ring keeps keys in
-# (`sce-rust-session-store`), declare 1.87.
-rust-version = "1.87"
+# Above the workspace's floor: the waits of an exchange are the standard
+# library's retry functions, generated in `sce-rust-mesh`, whose build script
+# links the generator (`sce-build`), which declares 1.88.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -41,6 +41,11 @@ zeroize = "1"
 # and its audit appends through (docs/adr/0109, D16): a crate of no dependency,
 # so the host links no metrics library.
 sce-rust-metrics = { path = "../metrics" }
+# The waits between the attempts of an exchange (docs/adr/0150, D6): the
+# standard library's `retry_next_backoff` and `retry_jittered` (sce:std/mesh),
+# generated once, which the Mesh's sends wait by too. Without the default
+# features: none of its bindings, and no TLS provider, is linked.
+sce-rust-mesh = { path = "../mesh", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

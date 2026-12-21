@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, HostInvokeEvent, HostInvokeResponse, StatePolicy};
 
-use crate::{Asked, Invocation, Outcome, Params, ReferenceHost, Transport, TYPES};
+use crate::{Ask, Asked, Invocation, Outcome, Params, ReferenceHost, Transport, TYPES};
 
 /// A host the engine's invokers and its embedding both hold.
 pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
 
-/// Register `host` as the invoker of every standard type on `engine`.
+/// Register `host` as the invoker of every standard type it serves on `engine`
+/// ([`ReferenceHost::serves`]): a type it does not serve is left to the
+/// engine, which refuses a start of it as of any type no invoker serves.
 ///
 /// A start is answered with its completion (a failure is a completion whose
 /// `error` is a code) or its refusal, or not at all when the host holds it, and
@@ -20,7 +22,7 @@ pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
 /// it, the invoke's id and the start number the engine gave it, and with the
 /// person the run that started it acts for (docs/adr/0116, D7). A start a
 /// restore makes again (`restarted`) reaches it as [`ReferenceHost::restart`]
-/// (docs/adr/0150, D6). The
+/// (docs/adr/0150, D6), with the milliseconds its deadline left it. The
 /// cancel the engine delivers when a state exits or a deadline passes reaches
 /// the host too.
 ///
@@ -32,7 +34,14 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
     engine: &mut Engine<P>,
     host: &Shared<T>,
 ) {
-    for operation in TYPES {
+    let served: Vec<&'static str> = {
+        let host = host.lock().expect("the host is not left mid-update");
+        TYPES
+            .into_iter()
+            .filter(|operation| host.serves(operation))
+            .collect()
+    };
+    for operation in served {
         let host = Arc::clone(host);
         // docs/adr/0116, D7: the person the run that starts it acts for, lent for
         // the call, which the audit log records its work as done for.
@@ -50,17 +59,20 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                     incarnation: request.incarnation,
                     ..Invocation::new(&request.session_id, &request.invoke_id, request.start)
                 };
-                let asked = if request.restarted {
-                    Asked::Restarted
-                } else {
-                    Asked::First
+                let ask = Ask {
+                    asked: if request.restarted {
+                        Asked::Restarted
+                    } else {
+                        Asked::First
+                    },
+                    deadline_ms: request.deadline_ms,
                 };
                 // The guard is a temporary of this statement, so the lock is
                 // let go before the work a password's start began is computed.
                 let begun = host
                     .lock()
                     .expect("the host is not left mid-update")
-                    .begin_as(operation, &invocation, &params, acting, asked)?;
+                    .begin_as(operation, &invocation, &params, acting, ask)?;
                 match begun.finish() {
                     Outcome::Done(data) => Some(HostInvokeResponse {
                         done_data: Some(data),
