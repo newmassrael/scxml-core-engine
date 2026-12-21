@@ -4769,6 +4769,10 @@ fn rearm_host_invokes<P: StatePolicy>(
                 // refuses while an invocation started for one runs.
                 session_id: String::new(),
                 incarnation: None,
+                // What was left of the deadline the invocation had, which the
+                // host may wait within (docs/adr/0150, D6); one that came due
+                // while the machine was away starts nothing.
+                deadline_ms: host.due.map(|due| due.saturating_sub(wall_now_ms)),
             },
             deadline,
         );
