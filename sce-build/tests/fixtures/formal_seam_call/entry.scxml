@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  entry.scxml - the record the seam ledger.scxml answers from its operation
+  read: a count, and a text and a byte string each of which may be absent,
+  which the model of a call holds as the statechart's model holds each, as
+  Absent or Present of its value (docs/adr/0212, the order of work, step 6).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="entry" sce:event-name="entry">
+  <datamodel>
+    <data id="count" sce:type="uint8" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;string[8]&gt;" sce:direction="in"/>
+    <data id="stamp" sce:type="optional&lt;bytes[2]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

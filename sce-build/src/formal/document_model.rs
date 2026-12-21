@@ -12820,6 +12820,115 @@ topology:
         assert!(!text.contains("DocSeamStampBytes8"), "{text}");
     }
 
+    /// docs/adr/0212, the order of work, step 6: a call that takes a byte
+    /// string that may be absent and a list of a count, and answers a byte
+    /// string that may be absent, is modelled. The arguments are the values
+    /// the chart holds, the list by the name of its variable, each typed as
+    /// the chart's model types a place of its type; the answer is explored
+    /// as `Absent` or `Present` of each byte string, as the chart holds one;
+    /// and the contract reads `null`, `.value` and an element by its index
+    /// over those values. No list is explored. Turns red if `seam_model`'s
+    /// `carried_in_a_call` refuses either type again, if `Writer::domain`
+    /// explores a value that may be absent as the contract module's sequence
+    /// (`<<>>`, `<<v>>`), if `Writer::term` reads `null` or `.value` so,
+    /// or if `site_text` refuses the list variable its argument names.
+    #[test]
+    fn a_call_that_takes_a_byte_string_that_may_be_absent_and_a_list_is_modelled() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="seam" src="ledger.scxml" as="ledger"/>
+                <datamodel>
+                    <data id="seal" sce:type="optional&lt;bytes[4]&gt;" expr="null"/>
+                    <data id="tags" sce:type="list&lt;uint16&gt;[2]"/>
+                    <data id="kept" sce:type="optional&lt;bytes[4]&gt;" expr="null"/>
+                </datamodel>
+                <state id="a">
+                    <invoke type="sce:seam" id="put" sce:operation="ledger.file">
+                        <param name="seal" expr="seal"/>
+                        <param name="tags" expr="tags"/>
+                    </invoke>
+                    <transition event="done.invoke.put" target="b">
+                        <assign location="kept" expr="_event.data.result"/>
+                    </transition>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        assert!(written.tables.seam_bytes);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            r#"\* @type: Set(Absent(UNIT) | Present(Seq(Int)));
+DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBytes4}"#,
+            r#"DocInvoke1Outcomes == [tag: {"done", "contract"}, result: DocSeamLedgerBytes4Optional]"#,
+            r#"(Set($fanswer), {seal: Absent(UNIT) | Present(Seq(Int)), tags: Seq(Int)}) => Set($fanswer);"#,
+            "[seal |-> data.seal, tags |-> data.tags]",
+            r#"(p.seal = Absent) \/ (Len(VariantGetUnsafe("Present", p.seal)) # 0)"#,
+            r#"(Len(p.tags) = 0) \/ (p.tags[0 + 1] > 0)"#,
+            "o.result = p.seal",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The list is the chart's argument, and the contract module's
+        // sequences of an optional value are no value the chart holds.
+        for unexpected in ["Uint16List", "{<<>>}", "MaxListLength"] {
+            assert!(!text.contains(unexpected), "{unexpected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0212, the order of work, step 6: a call that takes a number
+    /// that may be absent and a list of texts, and answers a record whose text
+    /// and byte string may be absent, is modelled: the record is explored
+    /// field by field, each field that may be absent over `Absent` and
+    /// `Present` of its domain and typed as the chart's model types it; `??`
+    /// reads the variant; a present text and an element of the list of texts
+    /// are their code points, compared as they are, and measured in their
+    /// UTF-8 bytes. Turns red if `Writer::snowcat_of` types a field that may
+    /// be absent otherwise than the chart's model does, if `??` is read as the
+    /// contract module's sequence, or if `Writer::is_text` stops reading an
+    /// element of a list of texts as a text.
+    #[test]
+    fn a_call_that_answers_a_record_of_values_that_may_be_absent_is_modelled() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="seam" src="ledger.scxml" as="ledger"/>
+                <datamodel>
+                    <data id="at" sce:type="optional&lt;uint16&gt;" expr="null"/>
+                    <data id="names" sce:type="list&lt;string[8]&gt;[2]"/>
+                    <data id="note" sce:type="optional&lt;string[8]&gt;" expr="null"/>
+                    <data id="stamp" sce:type="optional&lt;bytes[2]&gt;" expr="null"/>
+                </datamodel>
+                <state id="a">
+                    <invoke type="sce:seam" id="look" sce:operation="ledger.read">
+                        <param name="at" expr="at"/>
+                        <param name="names" expr="names"/>
+                    </invoke>
+                    <transition event="done.invoke.look" target="b">
+                        <assign location="note" expr="_event.data.note"/>
+                        <assign location="stamp" expr="_event.data.stamp"/>
+                    </transition>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "result: [count : DocSeamLedgerUint8Values, note : DocSeamLedgerText8Optional, \
+             stamp : DocSeamLedgerBytes2Optional]",
+            "result: {count: Int, note: Absent(UNIT) | Present(Seq(Int)), \
+             stamp: Absent(UNIT) | Present(Seq(Int))}",
+            r#"DocSeamLedgerText8Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerText8}"#,
+            r#"(IF p.at = Absent THEN 1 ELSE VariantGetUnsafe("Present", p.at)) # 0"#,
+            r#"(o.result.stamp = Absent) \/ (Len(VariantGetUnsafe("Present", o.result.stamp)) = 2)"#,
+            r#"VariantGetUnsafe("Present", o.result.note) = p.names[0 + 1]"#,
+            "Utf8Length(p.names[0 + 1]) =< 8",
+            "[at |-> data.at, names |-> data.names]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
     /// docs/adr/0170, the amendment of 2026-12-08, items 2 and 3: a seam whose
     /// abstract state holds a text and whose operation applies a function of
     /// the world holds the graph of the function beside its state. The seam

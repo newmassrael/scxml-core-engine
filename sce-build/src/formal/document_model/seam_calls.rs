@@ -989,6 +989,41 @@ impl<'m> Writer<'m> {
             } else {
                 param.expr.as_str()
             };
+            // A list is given by the name of the list variable that holds it
+            // whole, which no expression reads as a value, of a kind that
+            // fits the parameter's (`crate::forge::seam_call::named_argument`):
+            // its elements alike and its bound no larger (docs/adr/0086,
+            // section 5.1), so the call takes the variable's value as it is.
+            // Validation refuses any other argument where the call is
+            // written; the model refuses one of a document it reads unread.
+            if let Held::List { bound, .. } = &held {
+                let named = text.trim();
+                let fits = self
+                    .statics
+                    .as_ref()
+                    .and_then(|statics| statics.held.get(named))
+                    .is_some_and(|kind| {
+                        matches!(kind, Held::List { bound: of, .. } if of <= bound)
+                            && kind.snowcat() == held.snowcat()
+                    });
+                if fits {
+                    types.push(format!("{name}: {}", held.snowcat()));
+                    values.push((name.clone(), Computation::Data(named.to_string())));
+                } else {
+                    self.refuse(
+                        place.as_str(),
+                        expression_refusal(
+                            text,
+                            format!(
+                                "gives the parameter `{name}` no list variable that fits its {}",
+                                held.word()
+                            ),
+                        ),
+                    );
+                    whole = false;
+                }
+                continue;
+            }
             let Some(got) = self.computed(&place, text, None, held.inferred()) else {
                 whole = false;
                 continue;
@@ -1260,10 +1295,17 @@ impl<'m> Writer<'m> {
 }
 
 /// The kind a parameter or a result of a seam's call is of, where a call's
-/// model holds a value of it: none for a type the model holds no form of, and
-/// for a list, a map or a set, which no call of a seam explores a value of.
+/// model holds a value of it: none for a type the model holds no form of, for
+/// a map or a set, and for a list of a collection or a collection inside a
+/// record, which no call of a seam explores a value of. A list of a count of
+/// a value that holds none is the argument the chart gives by the list
+/// variable's name, which no outcome explores (docs/adr/0212, the order of
+/// work, step 6).
 fn modelled(held: Result<Held, static_terms::Unheld>) -> Option<Held> {
-    held.ok().filter(|held| held.collection().is_none())
+    held.ok().filter(|held| match held {
+        Held::List { elem, .. } => elem.collection().is_none(),
+        other => other.collection().is_none(),
+    })
 }
 
 /// The sets of the states of the seam `reader` reads and of the states it

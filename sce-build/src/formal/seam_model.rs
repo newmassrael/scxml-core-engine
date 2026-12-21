@@ -37,6 +37,13 @@
 //! that element or `d`, and a value that is never absent compared with one
 //! that may be is the sequence of it.
 //!
+//! Where a statechart's model reads the contract of a call ([`CallReader`]),
+//! a value that may be absent is the statechart's own, Values.tla's `Absent`
+//! or `Present(v)`, and a list of a count the sequence of its elements, the
+//! argument the chart gives (docs/adr/0212, the order of work, step 6): the
+//! values a call carries are the ones the statechart holds, as a text is its
+//! code points.
+//!
 //! Each construct of a contract is translated by one rule of [`Writer::term`];
 //! one that has none (a bitwise operator) refuses the module by name, never a
 //! module of part of the contract.
@@ -321,6 +328,10 @@ struct Writer<'m> {
     /// The domains of fixed arrays, of lists of a count and of values that
     /// may be absent, by name, each over the domain of its element.
     arrays: BTreeMap<String, String>,
+    /// The type of each of [`Self::arrays`], as Apalache's type system writes
+    /// it, where a statechart's model reads the contract ([`CallReader`]),
+    /// which states the type of every definition it writes.
+    array_types: BTreeMap<String, String>,
     /// A list of a count was explored.
     lists: bool,
     /// An integer type was explored.
@@ -347,6 +358,9 @@ struct Writer<'m> {
     /// path: a parameter, `result` or a field of it, a field of the abstract
     /// state, or a path of the world.
     call_texts: BTreeSet<String>,
+    /// What a contract read for a call names as a list of texts, by its name
+    /// or its path: an element of one is a text ([`Self::is_text`]).
+    call_text_lists: BTreeSet<String>,
     /// What the value of an application of a function of the world is written
     /// behind, `<applied>.a<k>`, where a call is read.
     applied: String,
@@ -387,6 +401,7 @@ impl<'m> Writer<'m> {
             scalars: BTreeMap::new(),
             byte_strings: BTreeSet::new(),
             arrays: BTreeMap::new(),
+            array_types: BTreeMap::new(),
             lists: false,
             ints: false,
             initial_ints: BTreeSet::new(),
@@ -397,6 +412,7 @@ impl<'m> Writer<'m> {
             call: false,
             texts: BTreeSet::new(),
             call_texts: BTreeSet::new(),
+            call_text_lists: BTreeSet::new(),
             applied: String::new(),
             applications: Vec::new(),
         }
@@ -414,11 +430,49 @@ impl<'m> Writer<'m> {
         .into()
     }
 
+    /// The value that is absent: the statechart's `Absent` where its model
+    /// reads a call, and the sequence of no element in the contract module.
+    fn absent(&self) -> &'static str {
+        if self.call {
+            "Absent"
+        } else {
+            "<<>>"
+        }
+    }
+
+    /// `value`, a value that is never absent, where a value that may be is
+    /// read: `Present(value)` where a statechart's model reads a call, and the
+    /// sequence of it in the contract module.
+    fn present(&self, value: &str) -> String {
+        if self.call {
+            format!("Present({value})")
+        } else {
+            format!("<<{value}>>")
+        }
+    }
+
+    /// The value `optional`, a value that may be absent written as an
+    /// operand, holds where it is present: the value of its variant where a
+    /// statechart's model reads a call, and the one element of its sequence
+    /// in the contract module.
+    fn held_value(&self, optional: &str) -> String {
+        if self.call {
+            format!("VariantGetUnsafe(\"Present\", {optional})")
+        } else {
+            format!("{optional}[1]")
+        }
+    }
+
     /// The name of a scalar type in the names of its domains: `Bool`, `Uint8`,
     /// or the enumeration's alias (`TxResult`); and of a byte string or a text,
-    /// an element of a list of a count, the name of its own domain (`Bytes8`).
+    /// an element of a list of a count, the name of its own domain (`Bytes8`,
+    /// and `Text8` where a statechart's model reads a call, which explores a
+    /// text apart from a byte string).
     fn stem(&self, ty: &ValueType) -> Result<String, ForgeError> {
         match ty {
+            TypeOf::Text { max } | TypeOf::Regexp { max } if self.call => {
+                Ok(format!("Text{}", max.max))
+            }
             TypeOf::Bytes { max } | TypeOf::Text { max } | TypeOf::Regexp { max } => {
                 Ok(format!("Bytes{}", max.max))
             }
@@ -482,30 +536,50 @@ impl<'m> Writer<'m> {
                 self.byte_strings.insert(max.max);
                 Ok(format!("{}Bytes{}", self.prefix, max.max))
             }
+            // A list of a count a statechart's model of a call holds is an
+            // argument the chart gives, which is never explored: no call
+            // answers one (`crate::forge::seam_call::carried`), and no field
+            // of the seam's state, its world or a record it answers holds one.
+            TypeOf::List { max, .. } if self.call && !fixed(max) => Err(self.refused(format!(
+                "explores the list `{ty}`, which the model of a call of the seam takes as the \
+                 chart gives it and explores no domain of"
+            ))),
             // A list of a count: the sequences of its elements of each length
             // up to its bound and the bound the run explores lists at.
             TypeOf::List { elem, max } if !fixed(max) => {
                 let over = self.domain(elem)?;
                 self.lists = true;
-                let name = format!("{}List{}", self.stem(elem)?, max.max);
+                let name = format!("{}{}List{}", self.prefix, self.stem(elem)?, max.max);
                 self.arrays
                     .insert(name.clone(), format!("ListsUpTo({over}, {})", max.max));
                 Ok(name)
             }
             // A value that may be absent: the sequence of no element, and the
-            // sequence of each value it may hold.
+            // sequence of each value it may hold; where a statechart's model
+            // reads a call, `Absent` and `Present` of each value.
             TypeOf::Optional { elem } => {
                 let over = self.domain(elem)?;
-                let name = format!("{}Optional", self.stem(elem)?);
-                self.arrays.insert(
-                    name.clone(),
-                    format!("{{<<>>}} \\cup {{<<v>> : v \\in {over}}}"),
+                let name = format!("{}{}Optional", self.prefix, self.stem(elem)?);
+                if self.call {
+                    self.array_types
+                        .insert(name.clone(), format!("Set({})", self.snowcat_of(ty)?));
+                }
+                let definition = format!(
+                    "{{{}}} \\cup {{{} : v \\in {over}}}",
+                    self.absent(),
+                    self.present("v")
                 );
+                self.arrays.insert(name.clone(), definition);
                 Ok(name)
             }
+            // A fixed array is a function of its indices, which no model of a
+            // call holds ([`held_in_a_call`]).
+            TypeOf::List { .. } if self.call => Err(self.refused(format!(
+                "has the fixed array `{ty}`, which the model of a call of the seam does not hold"
+            ))),
             TypeOf::List { elem, max } => {
                 let over = self.domain(elem)?;
-                let name = format!("{}Array{}", self.stem(elem)?, max.max);
+                let name = format!("{}{}Array{}", self.prefix, self.stem(elem)?, max.max);
                 self.arrays
                     .insert(name.clone(), format!("[1..{} -> {over}]", max.max));
                 Ok(name)
@@ -1152,17 +1226,15 @@ impl<'m> Writer<'m> {
                     reading.state_before
                 }
             )),
-            ExprKind::NullLit => Ok("<<>>".to_string()),
-            // The value a value that may be absent holds, `x.value`: the one
-            // element of its sequence, which the contract's typing admits
-            // where the clause has proven it present.
+            ExprKind::NullLit => Ok(self.absent().to_string()),
+            // The value a value that may be absent holds, `x.value`, which
+            // the contract's typing admits where the clause has proven it
+            // present ([`Self::held_value`]).
             ExprKind::Member { object, property }
                 if property == OPTIONAL_VALUE && may_be_absent(object, reading) =>
             {
-                Ok(format!(
-                    "{}[1]",
-                    self.operand(object, reading, after, cond)?
-                ))
+                let optional = self.operand(object, reading, after, cond)?;
+                Ok(self.held_value(&optional))
             }
             ExprKind::Member { object, property } if names_the_result(&object.kind) => {
                 // A field of a record the operation answers, `result.<field>`
@@ -1257,7 +1329,11 @@ impl<'m> Writer<'m> {
                 }
                 let value = self.operand(left, reading, after, cond)?;
                 let default = self.operand(right, reading, after, cond)?;
-                Ok(format!("IF {value} = <<>> THEN {default} ELSE {value}[1]"))
+                Ok(format!(
+                    "IF {value} = {} THEN {default} ELSE {}",
+                    self.absent(),
+                    self.held_value(&value)
+                ))
             }
             ExprKind::Binary { op, left, right } => {
                 let symbol = match op {
@@ -1294,16 +1370,16 @@ impl<'m> Writer<'m> {
                 let mut written_left = self.operand(left, reading, after, cond)?;
                 let mut written_right = self.operand(right, reading, after, cond)?;
                 // A value that is never absent equals one that may be where
-                // that one holds it: the sequence of it.
+                // that one holds it ([`Self::present`]).
                 if matches!(op, BinOp::StrictEq | BinOp::StrictNeq) {
                     match (may_be_absent(left, reading), may_be_absent(right, reading)) {
                         (true, false) => {
-                            written_right =
-                                format!("<<{}>>", self.term(right, reading, after, cond)?);
+                            let value = self.term(right, reading, after, cond)?;
+                            written_right = self.present(&value);
                         }
                         (false, true) => {
-                            written_left =
-                                format!("<<{}>>", self.term(left, reading, after, cond)?);
+                            let value = self.term(left, reading, after, cond)?;
+                            written_left = self.present(&value);
                         }
                         _ => {}
                     }
@@ -1337,17 +1413,27 @@ impl<'m> Writer<'m> {
 
     /// Whether `node` is a text where a statechart's model reads the contract:
     /// a parameter, `result` or a field of it, a field of the abstract state
-    /// or a path of the world that is one, or an application of a function
-    /// of the world that answers one.
+    /// or a path of the world that is one, the present value of one that may
+    /// be absent (`x.value`, `x ?? d`), an element of a list of texts, or an
+    /// application of a function of the world that answers one.
     fn is_text(&self, node: &TypedExpr) -> bool {
         if !self.call {
             return false;
         }
         match &node.kind {
             ExprKind::Ident(name) => self.call_texts.contains(name.as_str()),
-            ExprKind::Member { .. } => {
-                dotted_path(node).is_some_and(|path| self.call_texts.contains(&path))
+            ExprKind::Member { object, property } => {
+                (property == OPTIONAL_VALUE && self.is_text(object))
+                    || dotted_path(node).is_some_and(|path| self.call_texts.contains(&path))
             }
+            ExprKind::Index { object, .. } => {
+                dotted_path(object).is_some_and(|path| self.call_text_lists.contains(&path))
+            }
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left,
+                ..
+            } => self.is_text(left),
             ExprKind::Call { callee, .. } => match &callee.kind {
                 ExprKind::Ident(name) => self.seam.function(name).is_some_and(|function| {
                     matches!(
@@ -1414,8 +1500,11 @@ impl<'m> Writer<'m> {
     /// The type of a value of `ty` a statechart's model of a call holds, as
     /// Apalache's type system writes it: a `bool`, an integer, an
     /// enumeration's variant by its name, a byte string or a text as a
-    /// sequence of integers, and a record an operation answers as the record
-    /// of its fields' types.
+    /// sequence of integers, a value that may be absent as the variant of
+    /// Values.tla's `Absent` and `Present`, a list of a count as the sequence
+    /// of its elements, and a record an operation answers as the record of its
+    /// fields' types: each as the statechart's model writes the type of a
+    /// place that holds one.
     fn snowcat_of(&self, ty: &ValueType) -> Result<String, ForgeError> {
         match ty {
             TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
@@ -1425,6 +1514,13 @@ impl<'m> Writer<'m> {
                 if max.expr.is_none() =>
             {
                 Ok("Seq(Int)".to_string())
+            }
+            TypeOf::Optional { elem } => Ok(format!(
+                "Absent(UNIT) | Present({})",
+                self.snowcat_of(elem)?
+            )),
+            TypeOf::List { elem, max } if !fixed(max) => {
+                Ok(format!("Seq({})", self.snowcat_of(elem)?))
             }
             TypeOf::Record { alias } => {
                 let Some(record) = self.records.get(alias) else {
@@ -1974,6 +2070,20 @@ fn held_in_a_call(ty: &ValueType) -> bool {
     }
 }
 
+/// Whether a value of `ty` is one the model of a statechart's call holds in
+/// a parameter of an operation, its result or a field of the record it
+/// answers: one [`held_in_a_call`] holds, a value that may be absent of one,
+/// or a list of a count of one (docs/adr/0212, the order of work, step 6),
+/// each as the statechart's model holds it ([`Writer::snowcat_of`]). A list
+/// is the chart's argument, which no outcome explores ([`Writer::domain`]).
+fn carried_in_a_call(ty: &ValueType) -> bool {
+    match ty {
+        TypeOf::Optional { elem } => held_in_a_call(elem),
+        TypeOf::List { elem, max } if !fixed(max) => held_in_a_call(elem),
+        other => held_in_a_call(other),
+    }
+}
+
 /// A seam a statechart calls, as the statechart's model reads it
 /// (docs/adr/0170, the amendment in order step 8, items 3 and 4): its states,
 /// the states it starts in and each operation's contract, translated by this
@@ -1984,7 +2094,10 @@ fn held_in_a_call(ty: &ValueType) -> bool {
 /// code points, as the statechart's model holds each (docs/adr/0156, D17),
 /// each explored over `ByteValues` and lengths up to `MaxBytesLength`, the
 /// constants of the document's assumptions; an operation may answer a record,
-/// which the call's completion carries field by field. Each function of the
+/// which the call's completion carries field by field. A parameter, a result
+/// and a field of a record may be a value that may be absent or a list of a
+/// count, held as the statechart holds each ([`Writer::snowcat_of`]); a list
+/// is a parameter alone, the chart's argument, which is never explored. Each function of the
 /// world is held as the graph of its answers so far, a set of pairs of a tuple
 /// of arguments and an answer, empty as the seam starts: a postcondition that
 /// applies one is answered by a value the outcome chooses, held to agree with
@@ -2288,13 +2401,17 @@ impl<'m> CallReader<'m> {
         Ok(parts)
     }
 
-    /// What a contract read for a call names as a text: each parameter of
-    /// `params` and the field of the abstract state that is one, by its name;
-    /// each field of the world that is one, by its path; and `result`, or each
-    /// field of the record `result` is that is one, by its path.
+    /// What a contract read for a call names as a text, or as a text that may
+    /// be absent: each parameter of `params` and the field of the abstract
+    /// state that is one, by its name; each field of the world that is one, by
+    /// its path; and `result`, or each field of the record `result` is that is
+    /// one, by its path.
     fn texts(&self, params: &[SeamParam], result: Option<&SeamType>) -> BTreeSet<String> {
         let seam = self.writer.seam;
-        let is_text = |ty: &ValueType| matches!(ty, TypeOf::Text { .. } | TypeOf::Regexp { .. });
+        let is_text = |ty: &ValueType| match ty {
+            TypeOf::Optional { elem } => is_a_text(elem),
+            other => is_a_text(other),
+        };
         let mut texts: BTreeSet<String> = seam
             .state
             .iter()
@@ -2332,6 +2449,26 @@ impl<'m> CallReader<'m> {
             _ => {}
         }
         texts
+    }
+
+    /// What a contract read for a call names as a list of texts: each
+    /// parameter of `params` that is one, by its name, and `result` where it
+    /// is one.
+    fn text_lists(&self, params: &[SeamParam], result: Option<&SeamType>) -> BTreeSet<String> {
+        let is_list_of_texts =
+            |ty: &ValueType| matches!(ty, TypeOf::List { elem, .. } if is_a_text(elem));
+        let mut lists: BTreeSet<String> = params
+            .iter()
+            .filter(|param| param.sce_type.value().is_some_and(is_list_of_texts))
+            .map(|param| param.name.clone())
+            .collect();
+        if result
+            .and_then(SeamType::value)
+            .is_some_and(is_list_of_texts)
+        {
+            lists.insert(RESULT.to_string());
+        }
+        lists
     }
 
     /// The set of the records of the states the seam starts in: its abstract
@@ -2390,8 +2527,8 @@ impl<'m> CallReader<'m> {
                     world_before: &world_initial,
                     world_after: &world_after,
                     result: &result,
-                    // The model of a call holds the scalars alone, which
-                    // are never absent ([`CallReader::new`]).
+                    // An init's parameter and the world are values that are
+                    // never absent ([`CallReader::new`], [`held_in_a_call`]).
                     optional: BTreeSet::new(),
                 };
                 let named_world = init.frame().world;
@@ -2407,6 +2544,7 @@ impl<'m> CallReader<'m> {
                 // The init's contract applies no function of the world: its
                 // answers are no part of the states the seam starts in.
                 self.writer.call_texts = self.texts(&init.params, Some(&init.result));
+                self.writer.call_text_lists.clear();
                 self.writer.applied.clear();
                 let mut conjuncts = Vec::new();
                 for clause in &init.requires {
@@ -2503,14 +2641,14 @@ impl<'m> CallReader<'m> {
             .iter()
             .map(|p| &p.sce_type)
             .chain(record.is_none().then_some(result))
-            .find(|ty| !ty.value().is_some_and(held_in_a_call))
+            .find(|ty| !ty.value().is_some_and(carried_in_a_call))
             .map(ToString::to_string)
             .or_else(|| {
                 record.and_then(|record| {
                     record
                         .fields
                         .iter()
-                        .find(|(_, ty)| !held_in_a_call(ty))
+                        .find(|(_, ty)| !carried_in_a_call(ty))
                         .map(|(_, ty)| ty.to_string())
                 })
             });
@@ -2534,11 +2672,15 @@ impl<'m> CallReader<'m> {
             world_before: &world_before,
             world_after: &world_after,
             result: places.result,
-            // The model of a call holds the scalars alone, which are never
-            // absent ([`CallReader::new`]).
-            optional: BTreeSet::new(),
+            // A parameter, the result and a field of the record it is may be
+            // absent; no field of the abstract state or the world is
+            // ([`CallReader::new`]).
+            optional: self
+                .writer
+                .optional_names(seam, &[], &op.params, false, Some(result)),
         };
         self.writer.call_texts = self.texts(&op.params, Some(result));
+        self.writer.call_text_lists = self.text_lists(&op.params, Some(result));
         self.writer.applications.clear();
         // A precondition is read where no outcome is chosen: it applies no
         // function of the world.
@@ -2628,7 +2770,9 @@ impl<'m> CallReader<'m> {
     /// function's values (Iteration.tla's `SeqOf`, which a prover reads as
     /// core TLA+), and a text of at most `n`
     /// UTF-8 bytes such a sequence of code points that is one (Values.tla's
-    /// `IsText`).
+    /// `IsText`). A value that may be absent is `Absent` or `Present` of a
+    /// value of its element, after the domain of its element
+    /// ([`Writer::domain`]).
     pub(crate) fn definitions(&self) -> Vec<(String, String)> {
         let prefix = &self.writer.prefix;
         let mut written: Vec<(String, String)> = self
@@ -2671,6 +2815,13 @@ impl<'m> CallReader<'m> {
                 ),
             ));
         }
+        for (name, definition) in &self.writer.arrays {
+            // Every domain of a call's reading is typed where it is made
+            // ([`Writer::domain`], which refuses a fixed array there).
+            if let Some(ty) = self.writer.array_types.get(name) {
+                written.push((ty.clone(), format!("{name} == {definition}")));
+            }
+        }
         if self.writer.quotient {
             written.push((
                 "(Int, Int) => Int".to_string(),
@@ -2707,6 +2858,11 @@ fn below_init_params<'m>(below: &'m [Below], params: &mut Vec<(&'m SeamParam, St
         }
         below_init_params(one.below(), params);
     }
+}
+
+/// Whether `ty` is a text.
+fn is_a_text(ty: &ValueType) -> bool {
+    matches!(ty, TypeOf::Text { .. } | TypeOf::Regexp { .. })
 }
 
 /// Whether `node`, written as an operand, needs parentheses: every

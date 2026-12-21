@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  ledger.scxml - a seam whose operations take and answer values that may be
+  absent and take lists of a count (docs/adr/0212, the order of work, step 6):
+  file takes a byte string that may be absent and a list of numbers and
+  answers the byte string it was given; read takes a number that may be
+  absent and a list of texts and answers the record entry.scxml, whose text
+  and byte string may be absent. Its contracts read each with null, === and
+  !==, .value under a narrowing, ??, len and an element by its index, which
+  the model of a call translates over the values the statechart holds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="ledger">
+  <sce:import kind="event-schema" src="entry.scxml" as="entry"/>
+  <sce:operation name="file" result="optional&lt;bytes[4]&gt;">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+    <sce:param name="tags" type="list&lt;uint16&gt;[3]"/>
+    <sce:require cond="seal === null || len(seal.value) !== 0"/>
+    <sce:require cond="len(tags) === 0 || tags[0] &gt; 0"/>
+    <sce:ensure cond="result === seal"/>
+  </sce:operation>
+  <sce:operation name="read" result="record:entry">
+    <sce:param name="at" type="optional&lt;uint16&gt;"/>
+    <sce:param name="names" type="list&lt;string[8]&gt;[2]"/>
+    <sce:require cond="(at ?? 1) !== 0"/>
+    <sce:ensure cond="result.stamp === null || len(result.stamp.value) === 2"/>
+    <sce:ensure cond="result.note === null || (len(names) &gt; 0 &amp;&amp; result.note.value === names[0])"/>
+    <sce:ensure cond="len(names) === 0 || len(names[0]) &lt;= 8"/>
+  </sce:operation>
+</scxml>
