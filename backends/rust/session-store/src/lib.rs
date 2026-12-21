@@ -64,6 +64,12 @@
 //! and `SqliteStore` in the same file (layout 6), held to [`kv_conformance`]. A removal of a
 //! session deletes the first results of the sessions it ends ([`Write::sessions`]).
 //!
+//! The request each outbound HTTP exchange keeps before its first attempt is sent is kept behind
+//! [`ExchangeStore`] (ADR 0150, D6; module [`exchanges`]), by the identity of its invocation, so
+//! a repeat of the invocation sends the bytes the first sent: [`MemoryStore`] in memory, beside its
+//! sessions, and `SqliteStore` in the same file (layout 20), held to [`exchange_conformance`]. A
+//! removal of a session deletes the requests of the sessions it ends ([`Write::sessions`]).
+//!
 //! A host's audit log is kept behind [`AuditStore`] (ADR 0109, D14; module [`audit`]): streams of
 //! rows appended in order, each chained on the one before by its writer, the signed checkpoints
 //! beside them, and segments deleted whole by retention: [`MemoryStore`] in memory, and
@@ -139,6 +145,8 @@ pub mod batch;
 pub mod conformance;
 pub mod credential_conformance;
 pub mod credentials;
+pub mod exchange_conformance;
+pub mod exchanges;
 pub mod journal;
 pub mod journal_conformance;
 pub mod key_conformance;
@@ -167,6 +175,7 @@ pub use batch::{Batched, Committed, Decided};
 pub use credentials::{
     CredentialStore, Digest, MemoryCredentials, PinRow, PinStore, Revoked, TokenRow, TokenStore,
 };
+pub use exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest};
 pub use journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,
     JournalEntry, JournalPage, JournalStore, NoJournal, NoPositionLeft, Observation, Observed,
