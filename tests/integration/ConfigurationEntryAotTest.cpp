@@ -25,6 +25,7 @@
 #include "ai_loop_sm.h"
 #include "statechart_native_action_sm.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <memory>
@@ -44,6 +45,13 @@ using Linear = SCE::Generated::statechart_native_action::statechart_native_actio
 using LinearState = SCE::Generated::statechart_native_action::State;
 using LinearActions = SCE::Generated::statechart_native_action::StatechartNativeActionActions;
 using SCE::Core::ConfigurationRejection;
+
+/// A configuration as a set: the specification gives a configuration no
+/// order, so two are compared by their members alone.
+std::vector<LoopState> asSet(std::vector<LoopState> states) {
+    std::sort(states.begin(), states.end());
+    return states;
+}
 
 /// A mid-run configuration of `ai_loop`: the turn cycle at work, the liveness
 /// watch alive, the budget within. Written out rather than taken from a live
@@ -101,15 +109,14 @@ TEST_F(ConfigurationEntryAotTest, AParallelConfigurationIsAccepted) {
     const auto configuration = atWork();
 
     EXPECT_EQ(sm.enterAt(configuration, LoopState::Working), ConfigurationRejection::None);
-    EXPECT_EQ(sm.getPolicy().getActiveStates(), configuration);
+    EXPECT_EQ(asSet(sm.getPolicy().getActiveStates()), asSet(configuration));
     EXPECT_EQ(sm.getCurrentState(), LoopState::Working);
     EXPECT_TRUE(sm.isRunning());
 }
 
-// A machine with no `<parallel>` keeps no active set of its own — the engine
-// rebuilds the hierarchy from `currentState_`. So the round trip has to work
-// without `setActiveStates` existing at all, which is a different code path
-// and the one most documents take.
+// A machine with no `<parallel>` round-trips too: its configuration is the
+// policy's run store, as a parallel machine's is, and nothing the document
+// lacks (a second region) is needed to write it.
 TEST_F(ConfigurationEntryAotTest, ALinearConfigurationRoundTripsWithoutAPolicyActiveSet) {
     SilentActions host;
     Linear sm(host);

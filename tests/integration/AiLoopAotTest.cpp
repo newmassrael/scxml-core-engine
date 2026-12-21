@@ -64,6 +64,13 @@ protected:
         return sm.getPolicy().getActiveStates();
     }
 
+    /// A configuration as a set: the specification gives a configuration no
+    /// order, so two are compared by their members alone.
+    static std::vector<Machine::State> asSet(std::vector<Machine::State> states) {
+        std::sort(states.begin(), states.end());
+        return states;
+    }
+
     static bool holds(Machine &sm, Machine::State state) {
         const auto states = active(sm);
         return std::find(states.begin(), states.end(), state) != states.end();
@@ -912,7 +919,7 @@ TEST_F(AiLoopAotTest, ARunJournalledAsNamesResumesWhereItStopped) {
            "refused: "
         << verdict.describe();
 
-    EXPECT_EQ(active(resumed), configuration)
+    EXPECT_EQ(asSet(active(resumed)), asSet(configuration))
         << "the machine came back somewhere other than where the journal said it was: " << describe(resumed);
     EXPECT_EQ(resumed.getCurrentState(), *current);
     EXPECT_TRUE(resumed.isRunning());
