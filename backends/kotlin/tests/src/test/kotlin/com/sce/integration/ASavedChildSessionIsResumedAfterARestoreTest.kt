@@ -27,6 +27,7 @@ package com.sce.integration
 import com.sce.integration.static_datamodel.static_invoke.StaticInvokeEvent
 import com.sce.integration.static_datamodel.static_invoke.StaticInvokeState
 import com.sce.integration.static_datamodel.static_invoke.StaticInvokeStateMachine
+import com.sce.runtime.Incarnation
 import com.sce.runtime.ManualClock
 import com.sce.runtime.SavedInvokes
 import com.sce.runtime.SavedState
@@ -58,7 +59,7 @@ class ASavedChildSessionIsResumedAfterARestoreTest {
             ?: error("no repository root above ${System.getProperty("user.dir")}")
 
     private fun started(): StaticInvokeStateMachine {
-        val sm = StaticInvokeStateMachine(sessionId = root)
+        val sm = StaticInvokeStateMachine(sessionId = root, incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         sm.initialize()
         return sm
@@ -276,6 +277,43 @@ class ASavedChildSessionIsResumedAfterARestoreTest {
             } finally {
                 sm.cleanup()
             }
+        }
+    }
+
+    /** [this] state of a session, of [incarnation], running [invokes]. */
+    private fun SavedState.held(incarnation: Incarnation?, invokes: SavedInvokes = this.invokes) = SavedState(
+        shape = shape, configuration = configuration, current = current, variables = variables,
+        history = history, pending = pending, invokes = invokes, hostInvokes = hostInvokes,
+        hostInvokeToken = hostInvokeToken, autoSendSeq = autoSendSeq, external = external,
+        revisions = revisions, sessionId = sessionId, invokeStarts = invokeStarts, features = features,
+        hostInvokeStarts = hostInvokeStarts, incarnation = incarnation,
+    )
+
+    /**
+     * docs/adr/0150, D6: every session of a tree is of its root's incarnation,
+     * which the text holds once and each child is read with, so a tree whose
+     * child holds another is refused whole.
+     */
+    @Test
+    fun aTreeWhoseChildIsOfAnotherIncarnationIsRefusedWhole() {
+        val saved = SavedState.fromJson(shared)
+        assertEquals(FIXTURE_INCARNATION, saved.incarnation)
+        val child = children(saved).single()
+        assertEquals(FIXTURE_INCARNATION, child.session.incarnation, "a child is read with its root's")
+        val other = Incarnation.of(ByteArray(Incarnation.SIZE) { 0xee.toByte() })
+        val astray = saved.held(
+            saved.incarnation,
+            SavedInvokes.Resumed(listOf(child.copy(session = child.session.held(other)))),
+        )
+        val sm = StaticInvokeStateMachine()
+        try {
+            val refusal = assertFailsWith<StateRefusal> { sm.restore(astray, savedAtMs) }
+            assertTrue(
+                refusal.message!!.contains("holds another incarnation than the session that started it"),
+                refusal.message,
+            )
+        } finally {
+            sm.cleanup()
         }
     }
 
