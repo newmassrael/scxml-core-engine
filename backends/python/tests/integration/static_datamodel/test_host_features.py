@@ -43,6 +43,7 @@ from sce_host_features import (  # noqa: E402 -- paths inserted above
     HttpRequest,
     HttpResponse,
     Invocation,
+    NamedBounds,
     OutcomeClass,
     Reading,
     ReferenceHost,
@@ -801,6 +802,76 @@ def test_a_request_of_an_idempotent_method_started_again_by_a_restore_is_sent_ag
         assert again is not None
         assert (json.loads(again.data)["status"], json.loads(again.data)["error"]) == (200, ""), method
         assert transport.sent == [method]
+
+
+class _Answering:
+    """Answers every exchange ``200`` with the header lines and the body it holds,
+    and counts the exchanges it was asked."""
+
+    def __init__(self, headers: List, body: bytes) -> None:
+        self.headers = headers
+        self.body = body
+        self.asked = 0
+
+    def exchange(self, request: HttpRequest):
+        self.asked += 1
+        return HttpResponse(200, list(self.headers), self.body)
+
+
+def _get(url: str, headers: str = "", body: str = "") -> Dict[str, str]:
+    return {"method": "GET", "url": url, "headers": headers, "body": body}
+
+
+def test_a_build_moves_the_http_bounds_and_the_host_judges_by_them() -> None:
+    """docs/adr/0150, D1: a host judges an exchange by the named bounds of its
+    records as the build of its machine resolved them, given as ``NamedBounds``,
+    in place of numbers of its own. A body of 20000 bytes, past the library's
+    ``http_response_body`` of 16384, fails ``response_too_large`` at the library's
+    numbers and is answered whole by a host given 65536; so are header lines past
+    ``http_response_headers``; and a request past ``http_url``,
+    ``http_request_headers`` or ``http_request_body`` is refused at the library's
+    numbers and sent at the moved ones."""
+    from sce_host_features import REFUSE
+
+    url = "https://api.example.com/items"
+    body = b"b" * 20000
+    body_moved = NamedBounds(http_response_body=65536)
+
+    library = ReferenceHost(ScriptedClock(), _Answering([], body))
+    assert _fields(library.start("sce-host-http-fetch", _invocation("fetch"), _get(url)))["error"] == "response_too_large"
+    moved = ReferenceHost(ScriptedClock(), _Answering([], body))
+    moved.set_named_bounds(body_moved)
+    answered = _fields(moved.start("sce-host-http-fetch", _invocation("fetch"), _get(url)))
+    assert (answered["error"], answered["status"], answered["body"]) == ("", 200, body.decode())
+
+    # Header lines of 5008 bytes, past the library's 4096.
+    line = [("X-Long", "v" * 5000)]
+    library = ReferenceHost(ScriptedClock(), _Answering(line, body))
+    library.set_named_bounds(body_moved)
+    assert _fields(library.start("sce-host-http-fetch", _invocation("fetch"), _get(url)))["error"] == "response_too_large"
+    moved = ReferenceHost(ScriptedClock(), _Answering(line, body))
+    moved.set_named_bounds(dataclasses.replace(body_moved, http_response_headers=8192))
+    answered = _fields(moved.start("sce-host-http-fetch", _invocation("fetch"), _get(url)))
+    assert answered["error"] == ""
+    assert len(answered["headers"]) == len("x-long: ") + 5000
+
+    # A request one byte past each of its three bounds.
+    requests = [
+        (_get(url + "?q=" + "u" * (2049 - len(url) - 3)), NamedBounds(http_url=4096)),
+        (_get(url, headers="X-Long: " + "h" * (2049 - len("X-Long: "))), NamedBounds(http_request_headers=4096)),
+        (_get(url, body="r" * 16385), NamedBounds(http_request_body=32768)),
+    ]
+    for request, bounds in requests:
+        refusing = _Answering([], b"done")
+        library = ReferenceHost(ScriptedClock(), refusing)
+        refused = library.start("sce-host-http-fetch", _invocation("fetch"), request)
+        assert refused is not None and refused.kind == REFUSE, bounds
+        assert refusing.asked == 0, bounds
+        sending = _Answering([], b"done")
+        moved = ReferenceHost(ScriptedClock(), sending)
+        moved.set_named_bounds(bounds)
+        assert _fields(moved.start("sce-host-http-fetch", _invocation("fetch"), request))["error"] == "", bounds
+        assert sending.asked == 1, bounds
 
 
 def test_keys_are_ordered_by_their_utf8_bytes() -> None:
