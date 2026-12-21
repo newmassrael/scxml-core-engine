@@ -1,0 +1,130 @@
+name: Bazel Trees
+
+# The criterion of docs/adr/0237, step (b): the gate `bazel-trees`, which runs
+# `bazel test` of the holding of each committed tree the module declares
+# (`//:runtime_c_is_the_committed_tree` first). Bazel builds the generator from
+# the BUILD.bazel files beside its crates' manifests, runs one action per
+# generation of the tree, and compares every file an action writes with the
+# committed one (scripts/gates/bazel-trees.sh).
+#
+# The job installs nothing: the gate runs in the host image
+# (tools/ci-images/host/Containerfile, docs/adr/0145), which holds the pinned
+# Bazel and the C toolchain, pkg-config, libxml2 and libclang the build scripts
+# of the generator's crates run with. Bazel fetches its own Rust release, the
+# one rust-toolchain.toml pins (MODULE.bazel); the release the runner mounts
+# into the image is what the runner refuses to start an image without.
+#
+# ## Duration
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own yet. A cold Bazel build of the generator and its crates
+# is priced as a cold cargo build of it is, so the row reads a 23.7 min median
+# until the lane has 25 runs of its own. That is above a 17.6 min median gap
+# between pushes to `main`, so `cancel-in-progress: false` keeps the run in
+# flight, as on every lane.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      # The module, its settings, every BUILD file and rule it loads, and the Bazel pins:
+      - 'MODULE.bazel'
+      - '.bazelversion'
+      - '.bazelrc'
+      - '.bazelignore'
+      - 'BUILD.bazel'
+      - '**/BUILD.bazel'
+      - '**/*.bzl'
+      - 'tools/bazel/**'
+      - 'scripts/lib/bazel_pins.sh'
+      # crate_universe's manifests and lock, the crates the generator is built from:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'sce-build-wasm/Cargo.toml'
+      - 'sce-revision/Cargo.toml'
+      - 'sce-specs/Cargo.toml'
+      - 'sce-ttcn3-validator/Cargo.toml'
+      - 'backends/rust/**/Cargo.toml'
+      - 'tests/server/Cargo.toml'
+      - 'sce-build/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/rust/crypto/**'
+      - 'backends/rust/session-store/**'
+      # The members of the generator's witness and the run-time files its build script compiles in:
+      - 'stdlib/**'
+      - 'tools/codegen/**'
+      - 'schemas/**'
+      - 'docs/formal/**'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/**'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/**'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'sce/include/scripting/**'
+      # The committed trees the generations are held to:
+      - 'sce/include/static/StaticExecutionEngine.h'
+      - 'sce/src/parsing/scxml_content_model.json'
+      - 'backends/c/runtime/include/sce/generated/**'
+      - 'backends/c/runtime/seams/generated/**'
+      # The gate, the runner and the library it runs through, this file, the Rust release mounted
+      # into the image, the image, and the action that signs the job in to the registry it is pulled
+      # from.
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gates/bazel-trees.sh'
+      - '.github/workflows/bazel-trees.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  workflow_dispatch:
+
+# `false`, as on every lane (ci_supersession_policy.rs): the run in flight is
+# kept and one waiting run holds the newest commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bazel-trees:
+    name: every Bazel-generated tree is its committed tree
+    runs-on: ubuntu-24.04
+    # Twice the stand-in median above ("Duration"), the rule for a job of 20
+    # minutes or more; re-derive it from the lane's own runs.
+    timeout-minutes: 50
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # The runner hands the image the Rust it selected and refuses to start the
+    # image without one (`gate_in_container` in scripts/gate), so the job
+    # installs the pinned release though Bazel builds with its own.
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    # The registry's credentials, so the runner pulls the gate's image by the
+    # digest of its build context and a run on main pushes one it built
+    # (.github/actions/gate-image).
+    - name: Pull the gate's image
+      uses: ./.github/actions/gate-image
+
+    # Delegates to the gate runner rather than restating the Bazel run.
+    - name: scripts/gate bazel-trees
+      run: scripts/gate bazel-trees

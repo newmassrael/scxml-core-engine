@@ -260,6 +260,12 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // `ecma262-lowered-kotlin.yml` was replaced, and delete this paragraph
     // when the number is its own.
     ("authoring-core.yml", 8.5, 0, 0, 0),
+    // STAND-IN, 2026-12-21, for a lane of no history: it runs `bazel test` of the trees the module
+    // declares, which builds the generator and its crates with Bazel from a cold output base, priced
+    // as a cold cargo build of the generator, `windows-msvc.yml`'s borrowed figure (23.7), and above
+    // the gap. The lane states the figure in its own workflow, as a long lane must. Replace it after
+    // 25 runs of its own and delete this paragraph.
+    ("bazel-trees.yml", 23.7, 0, 0, 0),
     // ⚠ STAND-IN, borrowed 2026-10-14 for a lane of no history: it builds `sce-codegen` and then runs
     // `scripts/gate`, as `authoring-core.yml` does (8.5). Its own work is a 34-case suite measured at
     // 81s locally, three of them building and running a C++ library, so the true median may sit a minute

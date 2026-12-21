@@ -630,7 +630,10 @@ COST_MEASURED: dict[str, str] = {
 # arrived when the TLS crates were first built for the targets a device and a
 # server run on, with guesses for their costs; neither has run. Their first
 # runs read them.
-UNMEASURED_COST_CEILING = 50
+# 50 -> 51 on 2026-12-21, the same direction: `bazel-trees` arrived when the
+# criterion of docs/adr/0237 step (b) became a gate, with a guess for its cost;
+# it has not run. Its first run reads it.
+UNMEASURED_COST_CEILING = 51
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
