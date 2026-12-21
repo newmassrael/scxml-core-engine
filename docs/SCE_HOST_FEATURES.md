@@ -93,6 +93,12 @@
   method is `POST` or `PATCH`, and completes `outcome_unknown`; section 8, a
   scenario's step may `restore` the machine, and `static_host_http.json` holds
   the rule on every lane that saves.
+- Amended by: ADR 0150 (D6, step 3 of its order of work): section 1, the
+  identity of an invocation gains the incarnation of the session's root, which
+  the saved state holds from format 5; section 3, a put-if's first result is
+  kept under it; section 13, a generation and an import are kept under it;
+  section 14, a token's tag is the deterministic CBOR array
+  `[session id, incarnation, invoke id, start, name]`.
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -173,17 +179,29 @@ running invocation again (`restarted`, below) asks the host for one operation a
 second time; an operation whose repeat is not the same as doing it once says what
 a host answers such a start with (section 5, `outcome_unknown`).
 
-**Identity** (ADR 0107, D4). An invocation is named by three things, and every
-runtime hands all three to the host with the request: the id of the session that
-started it, the `<invoke>`'s id, and its start number, which start of that
-`<invoke>` in that session it is, counted from 1. The engine counts the starts of
+**Identity** (ADR 0107, D4; ADR 0150, D6). An invocation is named by four things,
+and every runtime hands all four to the host with the request: the id of the
+session that started it, the incarnation of that session's root, the `<invoke>`'s
+id, and its start number, which start of that `<invoke>` in that session it is,
+counted from 1. The engine counts the starts of
 each host-run `<invoke>` of a session, and a state entered again makes the next
 start, after it cancelled the one before. A saved state holds each running
 invocation with its start number and each session's count of starts (the
-`sce-saved-state` format 4, SCE Accepted Subset §2.15), and a restore starts a
+`sce-saved-state` format 4 and later, SCE Accepted Subset §2.15), and a restore starts a
 running invocation again under the number it had, with `restarted` set: the same
 invocation asked a second time, which a host may answer as it answered the first.
 A start the document makes after a restore is numbered on from the saved count.
+
+The **incarnation** is 16 bytes drawn with the root's id, from the source the id
+is drawn from, when a root session is created, or given by its host with the id
+it gives; a target with no source of randomness (the C11 runtime) takes it from
+its host, and a root its host gives none holds none. A child session holds its
+root's. The saved state holds it once, at the root (format 5), and a restore keeps
+it, so an invocation a restore starts again is the one it was; a session made
+again under an id an earlier one had holds another, so its starts are other
+invocations even under the same `<invoke>` id and start number. A session
+restored from a state saved before format 5 holds none, and its invocations keep
+the identity they were started under: the other three alone.
 The `token` a request carries is not part of the identity: it is distinct for
 every start within one engine and given anew to a start a restore makes, so a
 report from the process that saved the state cannot complete the one that
@@ -283,8 +301,10 @@ to `9`. A `prefix` and an `after` may be empty.
   started again under the identity of one already answered (section 1, a restore
   of a state saved before the machine took the answer) is that invocation asked
   twice: the host answers it with the first result, a failure included, and
-  changes nothing. A refusal is no result, and a refused start asked again is
-  judged again.
+  changes nothing. The first result is kept under the whole identity, the
+  incarnation included (ADR 0150, D6): a put-if of a session made again under
+  the same id is another operation, judged against the store as it is. A refusal
+  is no result, and a refused start asked again is judged again.
 - **Delete** answers `existed` false for a key that was not there, which is not a
   failure. Idempotent in effect.
 - **Next-key** answers the first key, in ascending order of UTF-8 bytes, that is
@@ -1382,7 +1402,9 @@ keying material, by its use). The key ring keeps the key with its use, its
 algorithm, the `label`, the moment it was made and its state, and keeps the
 identity of the invocation (section 1) with it in one transaction: a generation
 repeated under one identity, as a restore starts it again, answers the id of the
-key it generated the first time and draws nothing.
+key it generated the first time and draws nothing. The identity holds the
+incarnation (section 1, ADR 0150, D6): a session made again under an id an
+earlier one had generates another key under the same `<invoke>` id and start.
 
 **Import.** The host keeps the `material` it is given, 16 to 64 bytes, as a
 `mac` key of the request's `algorithm`, and answers its id: `imported:` and 16
@@ -1478,8 +1500,12 @@ Refusal (`invalid_argument`): an empty `name`, or one past its bound; a
 
 **Issue.** `token` is `sce1.` followed by the base64url (RFC 4648 section 5),
 without padding, of the HMAC-SHA-256, under the key ring's issuing key, of the
-deterministic CBOR array `[session id, invoke id, start, name]`: the identity of
-the invocation (section 1) and the name. It is 48 bytes of text. The host keeps
+deterministic CBOR array `[session id, incarnation, invoke id, start, name]`: the
+identity of the invocation (section 1) and the name, the incarnation a byte
+string of 16 (ADR 0150, D6). An identity that holds no incarnation, a session's
+restored from a state saved before format 5, is the array without the member,
+`[session id, invoke id, start, name]`, so a token issued before is issued again
+as it was. It is 48 bytes of text. The host keeps
 the SHA-256 of the text with the name, the moment the host's clock read
 (`issued_ms`) and the moment `ttl_s` seconds later (`expires_ms`), not revoked.
 The token passes through the statechart once, to be sent to its client, and so
@@ -1490,8 +1516,9 @@ issues tokens this way stores those encrypted (docs/adr/0109, D8).
   again, answers the same token, and keeps the row of the first issue: its
   expiry, and its revocation if it was revoked since. The host keeps no token in
   the clear to answer it with: the token is the tag of the identity.
-- Another start of the `<invoke>`, or another name, is another token. A name may
-  hold several tokens at once.
+- Another start of the `<invoke>`, another incarnation (a session made again
+  under the same id), or another name, is another token. A name may hold several
+  tokens at once.
 - The name is part of the tag, so a token issued for one name is never the token
   of another, whatever the identity.
 
@@ -1519,8 +1546,11 @@ A token's text is written in time that does not depend on its bytes (`base64ct`
 in Rust, libsodium's `sodium_bin2base64` in C++), since a token is a secret.
 
 The two hosts agree byte for byte on the token of one identity and name under
-one issuing key: Rust in `backends/rust/host-features/tests/credentials.rs`, C++
-in `AStandardHostCredentials.ATokenIsTheTagOfTheIdentityAndTheNameUnderTheIssuingKey`
+one issuing key, with an incarnation and without one: Rust in
+`backends/rust/host-features/tests/credentials.rs`
+(`a_session_made_again_under_its_id_issues_another_token_and_generates_another_key`),
+C++ in `AStandardHostCredentials.ATokenIsTheTagOfTheIdentityAndTheNameUnderTheIssuingKey`
+and `AStandardHostCredentials.ASessionMadeAgainUnderItsIdIssuesAnotherToken`
 (`tests/integration/AStandardHostCredentialsTest.cpp`).
 
 ## 15. Audit log
