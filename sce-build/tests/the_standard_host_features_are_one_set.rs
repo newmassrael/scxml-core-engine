@@ -17,7 +17,9 @@ use std::process::Command;
 
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
-use sce_build::forge::standard_host::{document, lookup, BOUND_RELATIONS, TYPES};
+use sce_build::forge::standard_host::{
+    document, lookup, BLOB_MAX_BYTES, BOUND_RELATIONS, TRANSPORT_BOUNDS, TYPES,
+};
 use sce_build::generator::Language;
 use tempfile::tempdir;
 
@@ -1415,16 +1417,24 @@ fn a_mark_is_secret_or_personal_and_personal_marks_a_text() {
     }
 }
 
-// ── The named bounds of signing and sealing (docs/adr/0109, D17) ──
+// ── The named bounds of signing, sealing and HTTP (docs/adr/0109, D17; docs/adr/0150, D1) ──
 
-/// The number each named bound of signing and sealing is written at in the
-/// library: the bound every record of the operations held before the bounds
-/// were named, which a build given no limit keeps.
-const TODAYS_BOUNDS: [(&str, u32); 4] = [
+/// The number each named bound of signing, sealing and HTTP is written at in
+/// the library: the bound every record of the operations held before the
+/// bounds were named, and the bounds the network transport read at, which a
+/// build given no limit keeps.
+const TODAYS_BOUNDS: [(&str, u32); 11] = [
     ("cose_payload", 4096),
     ("cose_signed", 4352),
     ("cose_plaintext", 4352),
     ("cose_sealed", 4480),
+    ("http_url", 2048),
+    ("http_request_headers", 2048),
+    ("http_request_body", 16384),
+    ("http_response_headers", 4096),
+    ("http_response_body", 16384),
+    ("http_response_head", 65536),
+    ("http_stream_body", 67_108_864),
 ];
 
 /// The number [`TODAYS_BOUNDS`] gives `name`.
@@ -1433,7 +1443,7 @@ fn todays_bound(name: &str) -> u32 {
         .iter()
         .find(|(bound, _)| *bound == name)
         .map(|(_, number)| *number)
-        .unwrap_or_else(|| panic!("`{name}` is no named bound of signing or sealing"))
+        .unwrap_or_else(|| panic!("`{name}` is no named bound of signing, sealing or HTTP"))
 }
 
 /// The text of the library's record `record`.
@@ -1565,11 +1575,13 @@ fn a_build_that_breaks_a_relation_of_the_bounds_is_refused_by_name() {
     }
 }
 
-/// docs/adr/0109, D17: each relation's two bounds are written by the records
-/// of each operation it names, one in the request and one in the result, at
-/// the numbers those records wrote before the bounds were named, and the
-/// relation holds at those numbers, so a build given no limit is refused
-/// nothing it was given before.
+/// docs/adr/0109, D17, and docs/adr/0150, D1: each relation's two bounds are
+/// written by the records of each operation it names, one in the request and
+/// one in the result, or, for a bound of the transport, by the table of the
+/// transport's bounds for that operation, at the numbers those records and the
+/// transport held before the bounds were named; and the relation holds at
+/// those numbers, so a build given no limit is refused nothing it was given
+/// before.
 #[test]
 fn each_relation_is_written_by_the_records_of_its_operations_at_todays_numbers() {
     let mut read = 0;
@@ -1586,7 +1598,16 @@ fn each_relation_is_written_by_the_records_of_its_operations_at_todays_numbers()
             let request = library_record(standard.request.expect("a request"));
             let result = library_record(standard.result);
             for name in [relation.content, relation.object] {
-                let spelled = format!("bytes[{name}={}]", todays_bound(name));
+                if let Some(transport) = TRANSPORT_BOUNDS.iter().find(|bound| bound.name == name) {
+                    assert_eq!(transport.library, todays_bound(name), "{name}");
+                    assert!(
+                        transport.operations.contains(&operation),
+                        "{operation}: its transport is served at {name}"
+                    );
+                    read += 1;
+                    continue;
+                }
+                let spelled = format!("[{name}={}]", todays_bound(name));
                 assert_eq!(
                     usize::from(request.contains(&spelled))
                         + usize::from(result.contains(&spelled)),
@@ -1597,7 +1618,127 @@ fn each_relation_is_written_by_the_records_of_its_operations_at_todays_numbers()
             }
         }
     }
-    assert_eq!(read, 8, "two bounds of four operations");
+    assert_eq!(
+        read, 12,
+        "two bounds of four operations, and of the two relations of a fetch"
+    );
+}
+
+/// docs/adr/0150, D1: each bound a record of an HTTP fetch writes is named, at
+/// the number it held before it was named; the method and the error keep a
+/// bare number, the length of the longest member of a closed set.
+#[test]
+fn the_records_of_a_fetch_name_their_bounds_at_todays_numbers() {
+    let request = library_record("http_fetch_request");
+    let result = library_record("http_fetch_result");
+    for (record, field, name) in [
+        (&request, "url", "http_url"),
+        (&request, "headers", "http_request_headers"),
+        (&request, "body", "http_request_body"),
+        (&result, "headers", "http_response_headers"),
+        (&result, "body", "http_response_body"),
+    ] {
+        let spelled = format!(
+            r#"<data id="{field}" sce:type="string[{name}={}]""#,
+            todays_bound(name)
+        );
+        assert!(record.contains(&spelled), "{spelled}");
+    }
+    assert!(request.contains(r#"<data id="method" sce:type="string[8]""#));
+    assert!(result.contains(r#"<data id="error" sce:type="string[24]""#));
+}
+
+/// A probe of `sce-host-http-fetch` ([`host_operation`]), its request given
+/// from variables at the bounds the library writes.
+fn http_fetch_operation() -> String {
+    host_operation(
+        "sce-host-http-fetch",
+        "http_fetch_request",
+        "http_fetch_result",
+        &[],
+        &[
+            ("method", "string[8]", "'GET'"),
+            ("url", "string[2048]", "'https://api.example.com/items'"),
+            ("headers", "string[2048]", "''"),
+            ("body", "string[16384]", "''"),
+        ],
+    )
+}
+
+/// docs/adr/0150, D1: a build that moves the bound of a response's header lines
+/// above the transport's bound of its head, or the bound of a body read into a
+/// record above the bound of one streamed, is refused on the `<invoke>`, by
+/// name, with the `--limit` that repairs it, and so is a streamed body's bound
+/// moved past the largest blob; the same build with the transport's bound
+/// moved too is taken.
+#[test]
+fn a_build_that_breaks_a_relation_of_the_http_bounds_is_refused_by_name() {
+    let doc = http_fetch_operation();
+    let ceiling = BLOB_MAX_BYTES.to_string();
+    let past_ceiling = (u64::from(BLOB_MAX_BYTES) + 1).to_string();
+    let refused: [(Vec<String>, String); 4] = [
+        (
+            vec!["http_response_headers=70000".into()],
+            "--limit http_response_head=70000 or more".into(),
+        ),
+        (
+            vec!["http_response_body=70000000".into()],
+            "--limit http_stream_body=70000000 or more".into(),
+        ),
+        (
+            vec![format!("http_stream_body={past_ceiling}")],
+            format!("--limit http_stream_body={ceiling} or less"),
+        ),
+        (
+            vec![
+                format!("http_response_body={past_ceiling}"),
+                format!("http_stream_body={ceiling}"),
+            ],
+            format!("--limit http_response_body={ceiling} or less"),
+        ),
+    ];
+    let taken: [Vec<String>; 3] = [
+        vec![
+            "http_response_headers=70000".into(),
+            "http_response_head=70000".into(),
+        ],
+        vec![
+            "http_response_body=70000000".into(),
+            "http_stream_body=70000000".into(),
+        ],
+        vec!["http_response_headers=1024".into()],
+    ];
+    let args = |limits: &[String], language: &'static str| -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        for limit in limits {
+            args.push("--limit".into());
+            args.push(limit.clone());
+        }
+        args.extend(["check".into(), "-l".into(), language.into()]);
+        args
+    };
+    for language in ["rust", "cpp"] {
+        let (ok, text) = run(&["check", "-l", language], &doc, &[]);
+        assert!(ok, "{language} built as written: {text}");
+        for (limits, repair) in &refused {
+            let given = args(limits, language);
+            let given: Vec<&str> = given.iter().map(String::as_str).collect();
+            let (ok, text) = run(&given, &doc, &[]);
+            assert!(!ok, "{language} took {limits:?}: {text}");
+            assert!(
+                text.contains("codegen/standard-host-bound-relation")
+                    && text.contains("sce-host-http-fetch")
+                    && text.contains(repair.as_str()),
+                "{language} {limits:?}: {text}"
+            );
+        }
+        for limits in &taken {
+            let given = args(limits, language);
+            let given: Vec<&str> = given.iter().map(String::as_str).collect();
+            let (ok, text) = run(&given, &doc, &[]);
+            assert!(ok, "{language} refused {limits:?}: {text}");
+        }
+    }
 }
 
 /// `sce-codegen [--limit L]... generate -l rust <document>`, `document` a path
@@ -1643,11 +1784,12 @@ fn bound_constants(document: &str, limits: &[&str]) -> Vec<String> {
     lines
 }
 
-/// docs/adr/0109, D17: naming the bounds moves no byte of a build given no
-/// limit. Each record of signing and sealing, generated as the library writes
-/// it, declares every field's bound and its longest payload as the same record
-/// with its bounds written as bare numbers does; a build that moves a bound
-/// moves the constant of the field that names it, and only that one.
+/// docs/adr/0109, D17, and docs/adr/0150, D1: naming the bounds moves no byte
+/// of a build given no limit. Each record of signing, sealing and HTTP,
+/// generated as the library writes it, declares every field's bound and its
+/// longest payload as the same record with its bounds written as bare numbers
+/// does; a build that moves a bound moves the constant of the field that names
+/// it, and only that one.
 #[test]
 fn a_record_built_with_no_limit_declares_what_its_bare_numbers_declared() {
     let mut records: Vec<&str> = BOUND_RELATIONS
@@ -1660,8 +1802,8 @@ fn a_record_built_with_no_limit_declares_what_its_bare_numbers_declared() {
     records.dedup();
     assert_eq!(
         records.len(),
-        8,
-        "the request and result of four operations"
+        10,
+        "the request and result of four operations and of a fetch"
     );
     let dir = tempdir().expect("tempdir");
     for record in records {

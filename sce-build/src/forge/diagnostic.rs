@@ -21994,7 +21994,7 @@ mod tests {
                     at: None,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:bfc046de4f21dc35","code":"codegen/standard-host-bound-relation","stage":"generate","spec":"ADR 0109 D17","message":"<invoke id=\"sign\"> runs the standard host type 'sce-host-cose-sign1', whose records hold 8192 bytes under `cose_payload` and 4352 under `cose_signed`: an object takes up to 256 bytes more than what it holds, so `cose_signed` is at least 8448; build with --limit cose_signed=8448 or more"}"#,
+                r#"{"v":1,"id":"fnv1a:bfc046de4f21dc35","code":"codegen/standard-host-bound-relation","stage":"generate","spec":"ADR 0109 D17","message":"<invoke id=\"sign\"> runs the standard host type 'sce-host-cose-sign1', which this build serves at 8192 bytes under `cose_payload` and 4352 under `cose_signed`: a signed object takes up to 256 bytes more than its payload, so `cose_signed` is at least 8448; build with --limit cose_signed=8448 or more"}"#,
             ),
             (
                 // A build names a codec of a set by a misspelt name

@@ -1741,6 +1741,13 @@ impl StaticScope {
             })
             .map(|v| crate::forge::static_enum::present_value_path(&v.id))
             .collect();
+        // The bounds of the transport the host serves an operation of the
+        // machine over, which no record names (docs/adr/0150, D1).
+        let transport_bounds = crate::forge::standard_host::transport_bounds_of(
+            crate::forge::standard_host::types_used_by(model)
+                .iter()
+                .map(String::as_str),
+        );
         let limits = named_limits(
             variables
                 .iter()
@@ -1750,7 +1757,8 @@ impl StaticScope {
                         .fields
                         .iter()
                         .filter_map(|f| Some((f.limit.as_deref()?, f.max_size?)))
-                })),
+                }))
+                .chain(transport_bounds.iter().map(|(name, value)| (*name, *value))),
         );
         let callees = model.imported_callees.clone();
         let state_calls = callees
