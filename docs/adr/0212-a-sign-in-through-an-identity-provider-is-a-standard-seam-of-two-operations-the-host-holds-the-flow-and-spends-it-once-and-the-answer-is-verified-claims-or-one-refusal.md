@@ -13,6 +13,9 @@
   class the person was authenticated (D2 to D6, D8). The marks of the record reach the completion of the call (ADR
   0170, "Amended 2026-12-08: the completion of a call keeps the marks of the record it carries"), so a `<log>` that
   reads a personal claim of the completion writes its marker (D4), and order step 8 is done.
+- Amended 2026-12-21: order step 6 is done. The model of a call holds a value that may be absent and a list of a
+  count as the statechart's model holds each, and a call carries a byte string that may be absent both ways (section
+  "Amended 2026-12-21: order step 6").
 - Requested by: mass-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
@@ -631,7 +634,7 @@ seam. No diagnostic code is added and no schema or wire surface changes.
    name a call that takes or answers a value that may be absent, and one that takes a list (item 5 of that
    amendment; item 7 of "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count"), so a
    statechart that calls `begin` or `finish` has no model until the model holds a domain of each; the step is
-   that.
+   that. Done (section "Amended 2026-12-21: order step 6").
 7. **C11 and C++ callers.** Done for every seam by ADR 0170's amendments for a C11 and a C++ machine that calls a
    seam; this seam adds nothing to them. No test of this tree generates a C11 or a C++ statechart that calls
    `identity`: the worked example is Rust's, and a second lane's is a step of its own.
@@ -643,6 +646,49 @@ seam. No diagnostic code is added and no schema or wire surface changes.
    `acr`, the world keeps them with the flow and `verify` holds the token to them, `finish` answers `auth_time_ms`
    and `acr`, and the worked example asks for both and has a test for each way an authentication fails what was
    asked.
+
+## Amended 2026-12-21: order step 6
+
+Order step 6 owed a model of a call that takes or answers a value that may be absent and of one that takes a list of
+a count. ADR 0241 D0 rests on it. Four decisions, in `formal::seam_model`, `formal::document_model` and
+`forge::seam_call`:
+
+1. **The model of a call holds them as the statechart's model does.** The contract module of a seam explores a value
+   that may be absent as the sequence of nothing or of its value (`<<>>`, `<<v>>`) and a list up to
+   `MaxListLength` (ADR 0170, "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count",
+   item 5). The model of a call reads the values the chart holds, which `Values.tla` writes as `Absent` and
+   `Present(v)` (ADR 0055) and as a sequence of the list's elements, so the one translation of a clause writes, where
+   it reads a call, `null` as `Absent`, `x.value` as `VariantGetUnsafe("Present", x)`, `x ?? d` as `IF x = Absent
+   THEN d ELSE ...`, and a present value compared with an optional one as `Present(v)`; that is how it already writes
+   a text as its code points where the module writes its bytes. An answer that may be absent is explored over
+   `Absent` and `Present` of each value of its element's domain; a present text and an element of a list of texts
+   are code points, measured by `Utf8Length`.
+2. **A list is the chart's argument and is explored by no outcome.** A call takes a list by the name of the list
+   variable that holds it (ADR 0170, the same amendment, item 7), whose bound is at most the parameter's where the
+   call is written (`validation/seam-call`), and the model takes that variable's value as it is. No call answers a
+   list, and a seam whose state or world state holds one is refused by name, so the model of a call explores no list
+   and declares no `MaxListLength`.
+3. **A call carries a byte string that may be absent both ways.** Item 7 of that amendment refused it because no
+   writer of a C11 completion held its count to its bound: the writer of a record that holds one now refuses a count
+   past the buffer, as it does for a byte string. A parameter is given as a list is, by the name of the variable that
+   holds it, since C11 makes the struct that holds one in no expression: Rust lends an `Option` of the seam's type made
+   from the variable's bytes, C11 fills the struct the seam takes where the machine holds the call's arguments and
+   passes its address, and a C++ machine crosses the entry as whether it is present, its bytes and their count, and
+   takes one back so. An enumeration that may be absent, and a text that may be absent given as a parameter, stay
+   refused in words of their own.
+4. **`optional<record>` is not a type a seam takes** (docs/SCE_SEAMS.md section 2.2): a record that may be absent
+   is written as a record whose fields may be. The model explores each such field over `Absent` and `Present` of
+   its domain.
+
+**Progress (2026-12-21).** Items 1 to 4 are in the generator. The fixtures are `ledger.scxml` and `entry.scxml` in
+`sce-build/tests/fixtures/formal_seam_call`; the tests are
+`a_call_that_takes_a_byte_string_that_may_be_absent_and_a_list_is_modelled` and
+`a_call_that_answers_a_record_of_values_that_may_be_absent_is_modelled` in `sce-build/src/formal/document_model.rs`;
+the carriage is held by `a_call_carries_a_byte_string_that_may_be_absent_both_ways` and
+`every_lane_hands_a_byte_string_that_may_be_absent_over_and_takes_one_back` in
+`sce-build/tests/a_statechart_calls_a_seam.rs` and the entries by
+`an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value`. No committed model of a chart that calls
+`identity` is in the tree yet.
 
 ## Open questions
 

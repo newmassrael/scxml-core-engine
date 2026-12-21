@@ -420,13 +420,16 @@ header is generated beside the machine's or onto its include path (section 4.2).
   computes, given for a byte-string parameter, is refused ("Amended for a call that carries a byte string and a
   text", items 2 and 3). A handle and a fixed array are not carried: a call of an operation that takes or answers
   one is refused on the call.
-- A call carries a `bool` or an integer that may be absent as a parameter, and a `bool`, an integer or a text that
-  may be absent as the result or a field of the record an operation answers ("Amended 2026-12-08: a seam takes a
-  value that may be absent and a list of a count", item 7). The argument is an expression of the optional type
+- A call carries a `bool`, an integer or a byte string that may be absent as a parameter, and a `bool`, an
+  integer, a byte string or a text that may be absent as the result or a field of the record an operation answers
+  ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7; ADR 0212, "Amended
+  2026-12-21: order step 6"). The argument is an expression of the optional type
   (`<param name="limit" expr="ceiling"/>`, or `expr="null"`), no field of the request: each start site hands the
   operation the typed value, and one whose evaluation can fail is refused, so the document assigns it to a variable
-  first. A text that may be absent given as a parameter, and a byte string or an enumeration that may be absent,
-  are refused on the call in words of their own.
+  first. A byte string that may be absent is given as a list is, by the name of the variable that holds it
+  (`<param name="seal" expr="seal"/>`), since C11 makes the struct that holds one in no expression. A text that may
+  be absent given as a parameter, and an enumeration that may be absent, are refused on the call in words of their
+  own.
 - A call carries a list of a count of fixed-width integers or of texts as a parameter (the same amendment, item 7).
   A list is no value an expression reads, so the argument names the list variable that holds it
   (`<param name="acr" expr="wanted"/>`), whose element, text bound and count are each within the parameter's; a
@@ -1432,7 +1435,13 @@ a session that ends in `fail` (`Door_without_contracts.cfg`) and a call made whi
 truth value, an integer and an enumeration; a byte string as its bytes and a text as its code points, each explored
 over the constants `ByteValues` and `MaxBytesLength` of the document's assumptions module, which a verdict holds
 within; a record an operation answers, as a completion that carries its fields; and a function of the world as the
-graph of its answers so far, fixed at its first application to each argument.
+graph of its answers so far, fixed at its first application to each argument. A value that may be absent is held as
+the statechart's model holds one (`Values.tla`'s `Absent` and `Present(v)`), and an answer that may be absent is
+explored over `Absent` and `Present` of each value of its element; a list of a count a call takes is the sequence the
+chart's list variable holds, given by its name, and explored by no outcome (ADR 0212, "Amended 2026-12-21: order step
+6"). The contract module explores the same values as sequences (`<<>>`, `<<v>>`; ADR 0170, "Amended 2026-12-08: a
+seam takes a value that may be absent and a list of a count", item 5); the model of a call translates the same clauses
+over the values the chart holds, as it holds a text as its code points.
 
 **A host feature's invocation** (ADR 0170, "Amended 2026-12-09: a host feature's invocation is the call of the standard
 seam that states it"): a host-run `<invoke>` of one of the seven features section 3.6 lists is the call of the seam's
@@ -1449,11 +1458,11 @@ reading no record, which completes as `not_a_record`, or one of the records the 
 session or of a peer; a host-run `<invoke>` of a feature no standard seam states, or one that gives `_sce_deadline_ms`
 or writes `src`, `namelist`, `<content>` or `idlocation` (ADR 0170, the amendment of 2026-12-09, item 7), or that reads
 a payload as a record the exploration names none of (item 9); an `<sce:action>` of a statechart that imports a seam,
-whose breach ends its block; a seam whose state or world state holds a fixed array or a seam below; a parameter, a
-result or a record field that is a list of a count, a fixed array, a map or a set, or a value that may be absent
-(ADR 0170, "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7; ADR 0212, order
-step 6); a precondition or an init's contract that applies a function of the world; and a statechart a properties
-document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
+whose breach ends its block; a seam whose state or world state holds a fixed array, a list of a count or a seam
+below; a parameter, a result or a record field that is a fixed array, a map or a set, a result or a record field that
+is a list of a count, which no call answers; a precondition or an init's contract that applies a function of the
+world; and a statechart a properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no
+model yet.
 
 ## 8. Testing under the simulation host
 
@@ -1537,11 +1546,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
 - **The lists and the values that may be absent a call does not carry.** A seam takes a list and each check of a
   body holds one, and a statechart's call carries one of fixed-width integers or of texts as a parameter: a list an
   operation answers, a list of any other element and a fixed array are not carried; of the values that may be
-  absent it carries a `bool` and an integer, and a text where an operation answers one, and no other (section 3.2).
-  The document model of a call refuses by name a list and a value that may be absent (section 7), so a statechart whose
-  call takes or answers one has no model yet. No body's rule admits building a list (a constructor of the bounded list,
-  `push`), only reading, copying and passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a
-  list of a count", items 6 and 7).
+  absent it carries a `bool`, an integer and a byte string, and a text where an operation answers one, and no other
+  (section 3.2). No body's rule admits building a list (a constructor of the bounded list, `push`), only reading,
+  copying and passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items
+  6 and 7).
 - **A C11 seam above another.** A C11 machine calls a seam through the checked caller of the seam's header, and a
   C++ machine through the entries the header declares over it (section 3.5). A seam above another is generated for
   Rust alone: the world of a C11 seam does not answer the checked caller of a seam below, and the CBMC harness does
@@ -1550,9 +1558,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
   checked caller, which is compiled where the compiler has one; MSVC has none, and the source that defines the
   entries is refused there by name ("Amended for a C++ machine that calls a seam", item 9).
 - **What the model refuses.** The cases of section 7's last paragraph have no model yet, among them an `<sce:action>` of
-  a statechart that imports a seam, and a call that takes or answers a list or a value that may be absent (ADR 0212,
-  order step 6). A call that answers a record, a byte string or a text, and a function of the world, are modelled
-  (ADR 0170, "Amended 2026-12-08: the model of a call holds what a call carries").
+  a statechart that imports a seam. A call that answers a record, a byte string or a text, and a function of the
+  world, are modelled (ADR 0170, "Amended 2026-12-08: the model of a call holds what a call carries"), and so is one
+  that takes or answers a value that may be absent or takes a list of a count (ADR 0212, "Amended 2026-12-21: order
+  step 6").
 - **A function of the world in C11 and Verus.** The C11 harness and Verus apply no function of the world, and refuse a
   contract that applies one by name; the Kani harness proves such a body.
 - **The C11 simulated world, and a simulated world for a consumer.** Section 8's last paragraph.
