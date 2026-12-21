@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/http_exchange_request.scxml — the request of
+  `sce-host-http-exchange` (docs/SCE_HOST_FEATURES.md, "HTTP";
+  docs/adr/0150, D3 and D6).
+
+  `method`, `url`, `headers` and `body` are those of
+  `sce-host-http-fetch`, under the same named bounds, `http_url`,
+  `http_request_headers` and `http_request_body`, which a build moves
+  (docs/adr/0150, D1).
+
+  The document states the retry. `retry_max` is how many times a transient
+  failure is sent again, 0 for none and at most 10. The first wait is
+  `retry_initial_ms`, each next one the one before times
+  `retry_multiplier_milli` thousandths (at least 1000), never past
+  `retry_max_ms`, each spread by the host's jitter. `idempotent` states
+  that the server takes the `Idempotency-Key` every attempt then carries,
+  under which a `POST` or a `PATCH` may be sent again; without it only a
+  method RFC 9110 names idempotent is.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="http_exchange_request"
+       sce:event-name="host.http.exchange.request">
+  <datamodel>
+    <data id="method" sce:type="string[8]" sce:direction="in"/>
+    <data id="url" sce:type="string[http_url=2048]" sce:direction="in"/>
+    <data id="headers" sce:type="string[http_request_headers=2048]" sce:direction="in"/>
+    <data id="body" sce:type="string[http_request_body=16384]" sce:direction="in"/>
+    <data id="retry_max" sce:type="uint8" sce:direction="in"/>
+    <data id="retry_initial_ms" sce:type="uint32" sce:direction="in"/>
+    <data id="retry_max_ms" sce:type="uint32" sce:direction="in"/>
+    <data id="retry_multiplier_milli" sce:type="uint16" sce:direction="in"/>
+    <data id="idempotent" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>
