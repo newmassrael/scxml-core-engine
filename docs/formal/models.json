@@ -4253,6 +4253,105 @@
           "why": "a change forgotten early is never delivered where it was lacked, which is progress's: what is delivered still comes once and in causal order"
         }
       ]
+    },
+    {
+      "module": "OutsideStore",
+      "decision": "docs/adr/0243",
+      "parts": {
+        "CursorInWrite": "TRUE",
+        "Version": "TRUE",
+        "Identity": "TRUE",
+        "SourceHorizon": "TRUE",
+        "Readiness": "TRUE",
+        "FactKey": "TRUE",
+        "KeyOutlivesSession": "TRUE",
+        "KeptUntilAnswered": "TRUE",
+        "AnswerInWrite": "TRUE"
+      },
+      "progress": [
+        "EveryChangeObserved",
+        "EveryFactAnswered"
+      ],
+      "runs": [
+        {
+          "config": "OutsideStore.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "OutsideStore_carry.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "OutsideStore_live.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "OutsideStore_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "EveryChangeObserved",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "OutsideStore_live_without_fairness_carry.cfg",
+          "expect": "violates",
+          "property": "EveryFactAnswered",
+          "against": "the fairness of LiveSpec"
+        },
+        {
+          "config": "OutsideStore_without_cursor_in_write.cfg",
+          "expect": "violates",
+          "invariant": "NoChangeMissed",
+          "without": "CursorInWrite"
+        },
+        {
+          "config": "OutsideStore_without_version.cfg",
+          "expect": "violates",
+          "invariant": "NoChangeMissed",
+          "without": "Version"
+        },
+        {
+          "config": "OutsideStore_without_identity.cfg",
+          "expect": "violates",
+          "invariant": "PulledOnce",
+          "without": "Identity"
+        },
+        {
+          "config": "OutsideStore_without_source_horizon.cfg",
+          "expect": "violates",
+          "invariant": "NoChangeMissed",
+          "without": "SourceHorizon"
+        },
+        {
+          "config": "OutsideStore_without_readiness.cfg",
+          "expect": "violates",
+          "invariant": "NonePassed",
+          "without": "Readiness"
+        },
+        {
+          "config": "OutsideStore_without_fact_key.cfg",
+          "expect": "violates",
+          "invariant": "AppliedOnce",
+          "without": "FactKey"
+        },
+        {
+          "config": "OutsideStore_without_key_outliving_session.cfg",
+          "expect": "violates",
+          "invariant": "AppliedOnce",
+          "without": "KeyOutlivesSession"
+        },
+        {
+          "config": "OutsideStore_without_kept_until_answered.cfg",
+          "expect": "violates",
+          "invariant": "SameBytes",
+          "without": "KeptUntilAnswered"
+        },
+        {
+          "config": "OutsideStore_without_answer_in_write.cfg",
+          "expect": "violates",
+          "invariant": "AnsweredOnce",
+          "without": "AnswerInWrite"
+        }
+      ]
     }
   ]
 }
