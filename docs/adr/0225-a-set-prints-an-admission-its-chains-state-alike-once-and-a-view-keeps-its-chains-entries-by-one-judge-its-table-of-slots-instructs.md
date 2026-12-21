@@ -751,11 +751,15 @@ of the table's bound.
   names a body of such a chain reads as a set that names none.
 - **A kept entry's places and its rule's admission are read with no test of a bound.** `AdmitsReading::new`
   asserts its admission lies in `T::ADMITS`, and `placing` asserts each run holds a place for every rank the
-  admission states. The fields are private, so `Admits::admission` and `Admits::placed` read the tables unchecked.
-  `Admits::placed` and `ChainSiteRule::placed` are `unsafe fn`: the rank is `None`, or, where the chain states an
-  admission, below the count of identities it states. Every rank `ChainAdmit::admit` answers is, since the rank of
-  an identity is the count of the known identities before it. The walker calls them with such ranks alone.
-  `Admits` is sealed, so no impl outside the runtime meets the contract.
+  admission states. The fields are private, so `Admits::admission` reads the table unchecked. A rank is a witness,
+  `Rank<T>`: the place of the admission that made it and a rank below the count of identities it states, its fields
+  private, made by the runtime alone and only of a rank that admission's judgement answered.
+  `ChainSiteRule::admit(reader, carrier, &mut seen)` answers it (`SiteAdmitted { shown, rank }`), and
+  `ChainSiteRule::placed(Option<Rank<T>>)`, a safe function, reads the runs unchecked where the rank is of its own
+  admission's place and places the entry nowhere where another admission made it. In a walk that test is of two equal
+  values, since the walk hands the rule the rank it took from it. No consumer writes `unsafe`, and `Admits` stays
+  sealed. A rank as a bare number was refused: it would put the proof on every walk written by hand, an `unsafe fn`
+  to save a test of a bound.
 - **A view is not made `Copy`.** The consumer asked for entry views copied as memory. An entry's arms are mostly
   views of codecs with no list, body or variant, and such a view is the codec's value (`pub type XView = X`).
   Making them `Copy` would make the value `Copy` exactly where its codec holds no list or body. Whether a value is
@@ -767,7 +771,8 @@ of the table's bound.
   apart, or the other way round, so that no entry needs two owned copies.
 - **What it costs.** A hand-written walk or `ChainHook::walk` override states the keep's two types as above, a
   hand-written `ChainBodies` implements `judge(number, reader) -> bool` with `judge_known_body::<W>(reader)`
-  arms and `_ => false`, and a hand-written walk reads `rule.placed(rank)` in an `unsafe` block.
+  arms and `_ => false`, and a hand-written walk admits each entry by
+  `rule.admit(reader, carrier, &mut seen)` and keeps it by `rule.placed(admitted.rank)`.
 
 No verdict moves, and no byte a codec reads or writes.
 

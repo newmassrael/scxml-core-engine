@@ -8921,5 +8921,8 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   and `_ => false`. `ChainBodies::CHOSEN_BY_SETS` (default `true`) is `false` where no admission set names a
   body's codec, and then the read asks no set. `ChainAdmit::known_body::<B>(reader, entry_of, rank, entry)` reads
   `B::NUMBERS` itself.
-- **`ChainSiteRule::placed(rank)` and `Admits::placed` are `unsafe fn`:** the rank is `None` or one the site's
-  admission answered, below the count of identities it states. They read the set's table with no test of its bound.
+- **A rank is a witness: `ChainSiteRule::placed(rank: Option<Rank<T>>)`,** and `Admits::placed` the same, `T` the
+  set's tables. A hand-written walk admits each entry by `rule.admit(reader, carrier, &mut seen)`, which answers
+  `SiteAdmitted { shown, rank }`, and keeps it by `rule.placed(admitted.rank)`; `Rank::get` is the number, which
+  `body_step` takes. Only the runtime makes a `Rank`, so the places are read with no test of their table's bound
+  and no `unsafe` in the walk; a rank another admission made places the entry nowhere.
