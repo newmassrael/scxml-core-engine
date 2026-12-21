@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/http_exchange_result.scxml — the answer of
+  `sce-host-http-exchange` (docs/SCE_HOST_FEATURES.md, "HTTP";
+  docs/adr/0150, D3 and D6): the last attempt's response as it came, a
+  redirect or an error status included, or the failure it came to.
+  `headers` and `body` are those of `sce-host-http-fetch`'s result,
+  under the same named bounds, `http_response_headers` and
+  `http_response_body` (docs/adr/0150, D1). `attempts` counts every
+  request the host sent for the operation, a failure's included.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="http_exchange_result"
+       sce:event-name="host.http.exchange.result">
+  <datamodel>
+    <data id="error" sce:type="string[24]" sce:direction="in"/>
+    <data id="status" sce:type="uint16" sce:direction="in"/>
+    <data id="headers" sce:type="string[http_response_headers=4096]" sce:direction="in"/>
+    <data id="body" sce:type="string[http_response_body=16384]" sce:direction="in"/>
+    <data id="attempts" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

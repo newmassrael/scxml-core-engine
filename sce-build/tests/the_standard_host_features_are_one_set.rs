@@ -1619,33 +1619,67 @@ fn each_relation_is_written_by_the_records_of_its_operations_at_todays_numbers()
         }
     }
     assert_eq!(
-        read, 12,
-        "two bounds of four operations, and of the two relations of a fetch"
+        read, 16,
+        "two bounds of four operations, and of the two relations of a fetch and of an exchange"
     );
 }
 
-/// docs/adr/0150, D1: each bound a record of an HTTP fetch writes is named, at
-/// the number it held before it was named; the method and the error keep a
-/// bare number, the length of the longest member of a closed set.
+/// docs/adr/0150, D1: each bound a record of an HTTP fetch or exchange writes
+/// is named, at the number the fetch's held before it was named, so an
+/// exchange is bounded where a fetch is and a build moves both; the method and
+/// the error keep a bare number, the length of the longest member of a closed
+/// set.
 #[test]
-fn the_records_of_a_fetch_name_their_bounds_at_todays_numbers() {
-    let request = library_record("http_fetch_request");
-    let result = library_record("http_fetch_result");
-    for (record, field, name) in [
-        (&request, "url", "http_url"),
-        (&request, "headers", "http_request_headers"),
-        (&request, "body", "http_request_body"),
-        (&result, "headers", "http_response_headers"),
-        (&result, "body", "http_response_body"),
+fn the_records_of_http_name_their_bounds_at_todays_numbers() {
+    for (request, result) in [
+        ("http_fetch_request", "http_fetch_result"),
+        ("http_exchange_request", "http_exchange_result"),
     ] {
-        let spelled = format!(
-            r#"<data id="{field}" sce:type="string[{name}={}]""#,
-            todays_bound(name)
-        );
-        assert!(record.contains(&spelled), "{spelled}");
+        let request = library_record(request);
+        let result = library_record(result);
+        for (record, field, name) in [
+            (&request, "url", "http_url"),
+            (&request, "headers", "http_request_headers"),
+            (&request, "body", "http_request_body"),
+            (&result, "headers", "http_response_headers"),
+            (&result, "body", "http_response_body"),
+        ] {
+            let spelled = format!(
+                r#"<data id="{field}" sce:type="string[{name}={}]""#,
+                todays_bound(name)
+            );
+            assert!(record.contains(&spelled), "{spelled}");
+        }
+        assert!(request.contains(r#"<data id="method" sce:type="string[8]""#));
+        assert!(result.contains(r#"<data id="error" sce:type="string[24]""#));
     }
-    assert!(request.contains(r#"<data id="method" sce:type="string[8]""#));
-    assert!(result.contains(r#"<data id="error" sce:type="string[24]""#));
+}
+
+/// docs/adr/0150, D3, D6 and D7: an outbound exchange retried under its
+/// invocation's key is served on Rust, whose store keeps the request a repeat
+/// sends, and a build for every other emitting lane refuses a machine that runs
+/// one by name, `codegen/standard-host-type-not-served`, naming Rust alone. Its
+/// request is taken at the bounds the library writes, the retry stated in full.
+#[test]
+fn an_http_exchange_is_served_on_rust_and_refused_elsewhere() {
+    let operations = [(
+        "sce-host-http-exchange",
+        "http_exchange_request",
+        "http_exchange_result",
+        vec![],
+        vec![
+            ("method", "string[8]", "'POST'"),
+            ("url", "string[2048]", "'https://api.example.com/orders'"),
+            ("headers", "string[2048]", "''"),
+            ("body", "string[16384]", "''"),
+            ("retry_max", "uint8", "3"),
+            ("retry_initial_ms", "uint32", "200"),
+            ("retry_max_ms", "uint32", "5000"),
+            ("retry_multiplier_milli", "uint16", "2000"),
+            ("idempotent", "bool", "true"),
+        ],
+    )];
+    held_to(&["rust"], &operations);
 }
 
 /// A probe of `sce-host-http-fetch` ([`host_operation`]), its request given
@@ -1802,8 +1836,8 @@ fn a_record_built_with_no_limit_declares_what_its_bare_numbers_declared() {
     records.dedup();
     assert_eq!(
         records.len(),
-        10,
-        "the request and result of four operations and of a fetch"
+        12,
+        "the request and result of four operations, of a fetch and of an exchange"
     );
     let dir = tempdir().expect("tempdir");
     for record in records {

@@ -153,6 +153,15 @@ pub const PASSWORD_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language
 /// for it refuses a machine that imports a key by name.
 pub const KEY_IMPORT_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
+/// The lanes whose reference host serves an outbound HTTP exchange that is
+/// retried under its invocation's key (docs/SCE_HOST_FEATURES.md, section 5;
+/// docs/adr/0150, D3, D6 and D7): Rust, the server's host core, whose store
+/// keeps the request a repeat sends. `sce-host-http-fetch` keeps its contract on
+/// every lane; a lane joins this list in the change that lands its host's
+/// exchange, its kept requests and the test that holds them, and until then a
+/// build for it refuses a machine that runs an exchange by name.
+pub const HTTP_EXCHANGE_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+
 /// The directory of the standard library the records live in.
 const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 
@@ -163,8 +172,9 @@ const LIBRARY_DIRECTORY: &str = "sce:std/host/";
 /// ([`EVERY_REFERENCE_HOST`]), signing and sealing, random bytes, keyed
 /// digests, keys, credentials and the audit log Rust and C++
 /// ([`COSE_REFERENCE_HOSTS`]), a password's hash and verification Rust
-/// ([`PASSWORD_REFERENCE_HOSTS`]), and a key's import Rust
-/// ([`KEY_IMPORT_REFERENCE_HOSTS`]).
+/// ([`PASSWORD_REFERENCE_HOSTS`]), a key's import Rust
+/// ([`KEY_IMPORT_REFERENCE_HOSTS`]), and an outbound HTTP exchange retried
+/// under its invocation's key Rust ([`HTTP_EXCHANGE_REFERENCE_HOSTS`]).
 pub const TYPES: &[StandardHostType] = &[
     StandardHostType {
         invoke_type: "sce-host-clock-now",
@@ -352,6 +362,12 @@ pub const TYPES: &[StandardHostType] = &[
         result: "key_import_result",
         served_by: KEY_IMPORT_REFERENCE_HOSTS,
     },
+    StandardHostType {
+        invoke_type: "sce-host-http-exchange",
+        request: Some("http_exchange_request"),
+        result: "http_exchange_result",
+        served_by: HTTP_EXCHANGE_REFERENCE_HOSTS,
+    },
 ];
 
 /// The standard operation `invoke_type` names, if it names one.
@@ -525,12 +541,12 @@ pub const TRANSPORT_BOUNDS: &[TransportBound] = &[
     TransportBound {
         name: "http_response_head",
         library: 65536,
-        operations: &["sce-host-http-fetch"],
+        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
     },
     TransportBound {
         name: "http_stream_body",
         library: 67_108_864,
-        operations: &["sce-host-http-fetch"],
+        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
     },
 ];
 
@@ -602,7 +618,7 @@ pub const BOUND_RELATIONS: &[BoundRelation] = &[
         ceiling: None,
         reason: "the header lines of a response are made from its head, which the transport \
                  reads whole",
-        operations: &["sce-host-http-fetch"],
+        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
     },
     BoundRelation {
         content: "http_response_body",
@@ -611,7 +627,7 @@ pub const BOUND_RELATIONS: &[BoundRelation] = &[
         ceiling: Some(BLOB_MAX_BYTES),
         reason: "a body read into a record is read by the transport that streams one, and \
                  no more than the largest blob is streamed",
-        operations: &["sce-host-http-fetch"],
+        operations: &["sce-host-http-fetch", "sce-host-http-exchange"],
     },
 ];
 
