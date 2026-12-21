@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "27fbbe3",
+  "embed_version": "92ab12d",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 882,
+  "symbol_count": 973,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -4162,6 +4162,684 @@
       "kind": "function",
       "name": "SCE::Saved::savedWriteUnion",
       "signature": "JsonValue SCE::Saved::savedWriteUnion(const std::string &, const std::string &, const std::optional<JsonValue> &)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "function",
+      "name": "sce_engine_enter_initial_configuration",
+      "signature": "sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t *, sce_behaviour_t *, const sce_workspace_t *)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "function",
+      "name": "sce_engine_exit_interpreter",
+      "signature": "void sce_engine_exit_interpreter(sce_behaviour_t *)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "function",
+      "name": "sce_engine_is_in_final_state",
+      "signature": "bool sce_engine_is_in_final_state(const sce_document_tables_t *, sce_state_id_t, const sce_state_word_t *)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "function",
+      "name": "sce_engine_microstep",
+      "signature": "sce_entered_t sce_engine_microstep(const sce_document_tables_t *, sce_behaviour_t *, const sce_transition_id_t *, uint16_t, const sce_workspace_t *)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "function",
+      "name": "sce_engine_select_transitions",
+      "signature": "void sce_engine_select_transitions(const sce_document_tables_t *, sce_behaviour_t *, sce_event_id_t, sce_transition_list_t *, const sce_workspace_t *)"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field bool (*)(void *, sce_transition_id_t) guard_holds",
+        "field sce_transition_id_t (*)(void *, sce_state_id_t, sce_event_id_t) first_enabled_transition",
+        "field void (*)(void *, sce_history_id_t) execute_history_default_content",
+        "field void (*)(void *, sce_state_id_t) exit_state",
+        "field void (*)(void *, sce_state_id_t, bool) enter_state",
+        "field void (*)(void *, sce_transition_id_t) execute_transition_content",
+        "field void (*)(void *, sce_transition_id_t) take_transition"
+      ],
+      "name": "sce_behaviour_ops"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field bool * recorded",
+        "field sce_state_word_t * configuration",
+        "field sce_state_word_t * records",
+        "field uint16_t words"
+      ],
+      "name": "sce_run_store"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field const sce_behaviour_ops_t * ops",
+        "field sce_run_store_t store",
+        "field void * machine"
+      ],
+      "name": "sce_behaviour"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field sce_history_default_t * history_defaults",
+        "field sce_state_word_t * sets",
+        "field sce_walk_step_t * walk",
+        "field uint16_t history_defaults_capacity",
+        "field uint16_t walk_capacity"
+      ],
+      "name": "sce_workspace"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field sce_history_id_t history",
+        "field sce_state_id_t parent"
+      ],
+      "name": "sce_history_default"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field sce_state_id_t current",
+        "field sce_state_id_t ended_in",
+        "field uint16_t states"
+      ],
+      "name": "sce_entered"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field sce_transition_id_t * items",
+        "field uint16_t capacity",
+        "field uint16_t count"
+      ],
+      "name": "sce_transition_list"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "struct",
+      "members": [
+        "field uint16_t a",
+        "field uint16_t b",
+        "field uint8_t flags",
+        "field uint8_t kind"
+      ],
+      "name": "sce_walk_step"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_behaviour_ops_t",
+      "type": "struct sce_behaviour_ops"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_behaviour_t",
+      "type": "struct sce_behaviour"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_entered_t",
+      "type": "struct sce_entered"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_history_default_t",
+      "type": "struct sce_history_default"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_run_store_t",
+      "type": "struct sce_run_store"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_state_word_t",
+      "type": "uint32_t"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_transition_list_t",
+      "type": "struct sce_transition_list"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_walk_step_t",
+      "type": "struct sce_walk_step"
+    },
+    {
+      "header": "sce/engine/engine.h",
+      "kind": "typedef",
+      "name": "sce_workspace_t",
+      "type": "struct sce_workspace"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "enum",
+      "name": "sce_loop_step",
+      "values": [
+        "SCE_LOOP_STEP_NONE",
+        "SCE_LOOP_STEP_TAKEN",
+        "SCE_LOOP_STEP_REFUSED"
+      ]
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "enum",
+      "name": "sce_loop_take",
+      "values": [
+        "SCE_LOOP_TAKE_EMPTY",
+        "SCE_LOOP_TAKE_DROPPED",
+        "SCE_LOOP_TAKE_SETTLED",
+        "SCE_LOOP_TAKE_ENDED",
+        "SCE_LOOP_TAKE_EVENT"
+      ]
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_external_budget",
+      "signature": "uint32_t sce_engine_external_budget(const sce_loop_layout_t *, const void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_run",
+      "signature": "void sce_engine_run(const sce_loop_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_run_main_event_loop",
+      "signature": "void sce_engine_run_main_event_loop(const sce_loop_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_start",
+      "signature": "void sce_engine_start(const sce_loop_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_step",
+      "signature": "void sce_engine_step(const sce_loop_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_stop",
+      "signature": "void sce_engine_stop(const sce_loop_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "function",
+      "name": "sce_engine_tick",
+      "signature": "void sce_engine_tick(const sce_loop_t *, const sce_tick_ops_t *, void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "struct",
+      "members": [
+        "field bool (*)(void *) begin_turn",
+        "field sce_loop_step_t (*)(void *, uint32_t, bool) step",
+        "field sce_loop_take_t (*)(void *, uint32_t *) take_external",
+        "field sce_loop_take_t (*)(void *, uint32_t *) take_internal",
+        "field void (*)(void *) between_macrosteps",
+        "field void (*)(void *) close_run",
+        "field void (*)(void *) enter_initial",
+        "field void (*)(void *) event_chain_cut",
+        "field void (*)(void *) exit_run",
+        "field void (*)(void *) internal_drained",
+        "field void (*)(void *) internal_refused",
+        "field void (*)(void *) macrostep_complete",
+        "field void (*)(void *) resume",
+        "field void (*)(void *, bool) end_turn",
+        "field void (*)(void *, uint32_t, bool) external_taken",
+        "field void (*)(void *, uint32_t, bool) internal_taken"
+      ],
+      "name": "sce_loop_ops"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "struct",
+      "members": [
+        "field bool (*)(void *) deliver",
+        "field bool (*)(void *, uint64_t) due_at",
+        "field bool (*)(void *, uint64_t) pop",
+        "field uint64_t (*)(void *) now",
+        "field void (*)(void *) cut",
+        "field void (*)(void *) release"
+      ],
+      "name": "sce_tick_ops"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "struct",
+      "members": [
+        "field const sce_loop_layout_t * layout",
+        "field const sce_loop_ops_t * ops"
+      ],
+      "name": "sce_loop"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "struct",
+      "members": [
+        "field uint32_t completion",
+        "field uint32_t completion_context",
+        "field uint32_t configuration",
+        "field uint32_t default_external_budget",
+        "field uint32_t ended",
+        "field uint32_t external_budget",
+        "field uint32_t external_pending",
+        "field uint32_t internal_pending",
+        "field uint32_t macrostep_truncated",
+        "field uint32_t microstep_budget",
+        "field uint32_t microsteps_taken",
+        "field uint32_t running"
+      ],
+      "name": "sce_loop_layout"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_completion_fn",
+      "type": "void (*)(void *)"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_layout_t",
+      "type": "struct sce_loop_layout"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_ops_t",
+      "type": "struct sce_loop_ops"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_step_t",
+      "type": "enum sce_loop_step"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_t",
+      "type": "struct sce_loop"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_loop_take_t",
+      "type": "enum sce_loop_take"
+    },
+    {
+      "header": "sce/engine/loop.h",
+      "kind": "typedef",
+      "name": "sce_tick_ops_t",
+      "type": "struct sce_tick_ops"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "enum",
+      "name": "sce_state_kind",
+      "values": [
+        "SCE_STATE_KIND_ATOMIC",
+        "SCE_STATE_KIND_COMPOUND",
+        "SCE_STATE_KIND_PARALLEL",
+        "SCE_STATE_KIND_FINAL"
+      ]
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_entry_step_by_default",
+      "signature": "bool sce_entry_step_by_default(uint16_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_entry_step_state",
+      "signature": "sce_state_id_t sce_entry_step_state(uint16_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_entry_path",
+      "signature": "const uint16_t * sce_tables_entry_path(const sce_document_tables_t *, sce_transition_id_t, uint16_t *)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_has_content",
+      "signature": "bool sce_tables_has_content(const sce_document_tables_t *, sce_transition_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_history_deep",
+      "signature": "bool sce_tables_history_deep(const sce_document_tables_t *, sce_history_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_history_default",
+      "signature": "sce_transition_id_t sce_tables_history_default(const sce_document_tables_t *, sce_history_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_history_parent",
+      "signature": "sce_state_id_t sce_tables_history_parent(const sce_document_tables_t *, sce_history_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_initial",
+      "signature": "sce_transition_id_t sce_tables_initial(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_atomic",
+      "signature": "bool sce_tables_is_atomic(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_compound",
+      "signature": "bool sce_tables_is_compound(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_descendant",
+      "signature": "bool sce_tables_is_descendant(const sce_document_tables_t *, sce_state_id_t, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_final",
+      "signature": "bool sce_tables_is_final(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_internal",
+      "signature": "bool sce_tables_is_internal(const sce_document_tables_t *, sce_transition_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_is_parallel",
+      "signature": "bool sce_tables_is_parallel(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_kind",
+      "signature": "sce_state_kind_t sce_tables_kind(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_last_descendant",
+      "signature": "sce_state_id_t sce_tables_last_descendant(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_parent",
+      "signature": "sce_state_id_t sce_tables_parent(const sce_document_tables_t *, sce_state_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_position_in_source",
+      "signature": "uint16_t sce_tables_position_in_source(const sce_document_tables_t *, sce_transition_id_t, sce_state_id_t *)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_source",
+      "signature": "sce_state_id_t sce_tables_source(const sce_document_tables_t *, sce_transition_id_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_tables_targets",
+      "signature": "const sce_target_t * sce_tables_targets(const sce_document_tables_t *, sce_transition_id_t, uint16_t *)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_target_id",
+      "signature": "uint16_t sce_target_id(sce_target_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "function",
+      "name": "sce_target_is_history",
+      "signature": "bool sce_target_is_history(sce_target_t)"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field const sce_candidate_cell_t * cells",
+        "field const uint16_t * candidates",
+        "field const uint16_t * first_cell"
+      ],
+      "name": "sce_candidate_rows"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field const sce_candidate_rows_t * candidates",
+        "field const sce_history_procedures_t * history",
+        "field const sce_history_row_t * histories",
+        "field const sce_parallel_procedures_t * parallel",
+        "field const sce_selection_rows_t * selection",
+        "field const sce_state_row_t * states",
+        "field const sce_target_t * targets",
+        "field const sce_transition_row_t * transitions",
+        "field const sce_walk_procedures_t * walk",
+        "field const uint16_t * entry_paths",
+        "field const uint16_t * entry_rows",
+        "field sce_event_id_t null_event",
+        "field sce_transition_id_t initial",
+        "field uint16_t history_count",
+        "field uint16_t state_count",
+        "field uint16_t transition_count"
+      ],
+      "name": "sce_document_tables"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field const uint16_t * first_written",
+        "field const uint16_t * trigger_events",
+        "field const uint16_t * triggers"
+      ],
+      "name": "sce_selection_rows"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field sce_event_id_t event",
+        "field uint16_t list"
+      ],
+      "name": "sce_candidate_cell"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field sce_target_t targets",
+        "field uint16_t flags_source"
+      ],
+      "name": "sce_transition_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field uint16_t deep_parent",
+        "field uint16_t default_transition"
+      ],
+      "name": "sce_history_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "struct",
+      "members": [
+        "field uint16_t kind_initial",
+        "field uint16_t last_descendant",
+        "field uint16_t parent"
+      ],
+      "name": "sce_state_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_candidate_cell_t",
+      "type": "struct sce_candidate_cell"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_candidate_rows_t",
+      "type": "struct sce_candidate_rows"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_document_tables_t",
+      "type": "struct sce_document_tables"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_event_id_t",
+      "type": "uint16_t"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_history_id_t",
+      "type": "uint16_t"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_history_procedures_t",
+      "type": "struct sce_history_procedures"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_history_row_t",
+      "type": "struct sce_history_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_parallel_procedures_t",
+      "type": "struct sce_parallel_procedures"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_selection_rows_t",
+      "type": "struct sce_selection_rows"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_state_id_t",
+      "type": "uint16_t"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_state_kind_t",
+      "type": "enum sce_state_kind"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_state_row_t",
+      "type": "struct sce_state_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_target_t",
+      "type": "uint16_t"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_transition_id_t",
+      "type": "uint16_t"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_transition_row_t",
+      "type": "struct sce_transition_row"
+    },
+    {
+      "header": "sce/engine/tables.h",
+      "kind": "typedef",
+      "name": "sce_walk_procedures_t",
+      "type": "struct sce_walk_procedures"
+    },
+    {
+      "header": "sce/engine/texts.h",
+      "kind": "function",
+      "name": "sce_engine_configuration_rejection_text",
+      "signature": "const char * sce_engine_configuration_rejection_text(uint32_t)"
+    },
+    {
+      "header": "sce/engine/texts.h",
+      "kind": "function",
+      "name": "sce_engine_text_at",
+      "signature": "const char * sce_engine_text_at(const char *, uint32_t, uint32_t)"
+    },
+    {
+      "header": "sce/engine/texts.h",
+      "kind": "function",
+      "name": "sce_engine_text_index",
+      "signature": "bool sce_engine_text_index(const char *, uint32_t, const char *, uint32_t *)"
     },
     {
       "header": "sce/forge/ProcedureServiceTypes.h",
