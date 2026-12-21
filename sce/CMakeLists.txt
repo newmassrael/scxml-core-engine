@@ -133,10 +133,12 @@ target_link_libraries(sce_core INTERFACE sce_forge_runtime)
 # A generated machine's policy holds the document's rows as the one engine reads
 # them (docs/adr/0064, decision 8; docs/adr/0224), declared by the C runtime's
 # header <sce/engine/tables.h>, which is written to compile as C++ and holds
-# its accessors inline. Only that header tier is named here, not the engine's
-# library: a machine reads its rows, and links nothing for them. Installed, the
-# root is the C runtime's own below include/sce-c, where the Core component
-# places the engine's headers.
+# its accessors inline, and runs on the one engine's procedures, which C++
+# reads inline in the namespace SCE::Engine (<sce/engine/procedures.h>,
+# docs/adr/0242). Only that header tier is named here, not the engine's C
+# library: a machine compiles the procedures it calls, and links nothing for
+# them. Installed, the root is the C runtime's own below include/sce-c, where
+# the Core component places the engine's headers.
 target_include_directories(sce_core
     INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../backends/c/runtime/include>

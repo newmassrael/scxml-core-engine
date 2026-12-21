@@ -8,11 +8,9 @@
 //!
 //! The procedures are transcribed rather than paraphrased, one function per
 //! procedure and under the appendix's names, so a reader can hold this file
-//! against the specification line by line — and against the C++ engines'
-//! shared transcription (`sce/include/core/MicrostepAlgorithms.h`,
-//! `EntrySetHelper.h`, `ParallelTransitionHelper.h`,
-//! `ConflictResolutionHelper.h`, `ParallelCompletionHelper.h`), which answers
-//! the same questions the same way.
+//! against the specification line by line — and against the one engine of C
+//! and C++ (`backends/c/runtime/include/sce/engine/procedures.h`), which walks
+//! the same rows and answers the same questions the same way.
 //!
 //! No function here is generic over a machine. The document reaches them as
 //! its tables ([`DocumentTables`]), its states, histories, transitions and

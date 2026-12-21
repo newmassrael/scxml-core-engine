@@ -15,8 +15,8 @@
 #include "common/SCXMLConstants.h"
 #include "common/SendHelper.h"
 #include "core/EntryExitHelper.h"
-#include "core/MicrostepAlgorithms.h"
-#include "core/ParallelCompletionHelper.h"
+#include "core/EntrySetHelper.h"
+#include "core/ParallelTransitionHelper.h"
 #ifdef SCE_USE_SPDLOG
 #include <spdlog/spdlog.h>
 #endif
@@ -39,6 +39,7 @@
 #include "runtime/HistoryManager.h"
 #include "runtime/HistoryStateAutoRegistrar.h"
 #include "runtime/HistoryValidator.h"
+#include "sce/engine/procedures.h"
 #include "scripting/IScriptEngine.h"
 #include "scripting/ScriptEngineProvider.h"  // For backward-compat static factory methods
 #include <algorithm>
@@ -87,82 +88,191 @@ std::string readAtTheDoor(IScriptEngine &engine, const std::string &sessionId, c
 
 }  // namespace
 
-// ── W3C SCXML Appendix D over the parsed model ───────────────────────────
+// ── W3C SCXML Appendix D, by the one engine ──────────────────────────────
 //
-// What Appendix D does with a document is `SCE::Core::MicrostepAlgorithms`,
-// the procedure the AOT engine runs too. This is the machine it is handed:
-// the parsed document as the appendix reads it (`InterpreterDocument`), what
-// each `<history>` recorded (`HistoryManager`), the configuration
-// (`StateHierarchyManager`), and what exiting a state, entering one and taking
-// a transition do in this engine.
-struct StateMachine::MicrostepHost {
-    using State = std::string;
-    using History = std::string;
+// What Appendix D does with a document is the one engine every generated
+// machine runs (sce/engine/procedures.h, read in C++ in the namespace
+// `SCE::Engine`; docs/adr/0064, decision 8; docs/adr/0242, the amendment of
+// 2026-12-21), over the rows `InterpreterDocument` builds from the parsed
+// model. Its procedures read and write the run store below themselves: the
+// configuration, one bit for each state by its number, and what each
+// `<history>` recorded. What only this engine knows they ask through the hooks
+// below: which of a state's own transitions an event enables, what exiting a
+// state, entering one and running a transition's or a history's default
+// content do. `StateHierarchyManager` keeps the configuration by name for the
+// readers of this machine; the hooks keep it in step, a state joining it as it
+// is entered and leaving it as it is exited.
 
-    StateMachine &machine;
+/**
+ * @brief This machine's run store (`sce_run_store_t`), sized by its document
+ *
+ * Nothing active and nothing recorded until a run enters its initial
+ * configuration; the engine's procedures write it from there.
+ */
+struct StateMachine::EngineRun {
+    explicit EngineRun(const InterpreterDocument &document)
+        : words(static_cast<uint16_t>(SCE_ENGINE_STATE_WORDS(document.tables().state_count))),
+          histories(document.tables().history_count), configuration(words, 0U),
+          records(static_cast<size_t>(words) * histories, 0U), recorded(new bool[histories > 0U ? histories : 1U]()) {}
 
-    std::optional<State> parentOf(const State &s) const {
-        return machine.document_->parentOf(s);
+    sce_run_store_t view() {
+        sce_run_store_t store{};
+        store.configuration = configuration.data();
+        store.records = histories > 0U ? records.data() : nullptr;
+        store.recorded = histories > 0U ? recorded.get() : nullptr;
+        store.words = words;
+        return store;
     }
 
-    bool isCompound(const State &s) const {
-        return machine.document_->isCompound(s);
+    /// Nothing active and nothing recorded: the store Appendix D's interpret
+    /// begins a run from.
+    void clear() {
+        ::SCE::Engine::sce_set_clear(configuration.data(), words);
+        std::fill(records.begin(), records.end(), 0U);
+        std::fill(recorded.get(), recorded.get() + (histories > 0U ? histories : 1U), false);
     }
 
-    bool isParallel(const State &s) const {
-        return machine.document_->isParallel(s);
+    /// Stand on exactly `states`, as a restore does.
+    void enter(const InterpreterDocument &document, const std::vector<std::string> &states) {
+        ::SCE::Engine::sce_set_clear(configuration.data(), words);
+        for (const auto &state : states) {
+            const sce_state_id_t number = document.stateNumber(state);
+            if (number != SCE_ENGINE_ABSENT) {
+                static_cast<void>(::SCE::Engine::sce_set_insert(configuration.data(), number));
+            }
+        }
     }
 
-    std::vector<State> childStates(const State &s) const {
-        return machine.document_->childStates(s);
+    /// What `history` recorded, in document order; none before its parent was
+    /// ever exited.
+    std::optional<std::vector<std::string>> record(const InterpreterDocument &document,
+                                                   sce_history_id_t history) const {
+        if (history >= histories || !recorded[history]) {
+            return std::nullopt;
+        }
+        const sce_state_word_t *const set = records.data() + static_cast<size_t>(history) * words;
+        std::vector<std::string> states;
+        for (uint16_t number = 0U; number < document.tables().state_count; ++number) {
+            if (::SCE::Engine::sce_set_contains(set, number)) {
+                states.push_back(document.stateAt(number));
+            }
+        }
+        return states;
     }
 
-    std::vector<Core::EntryTarget<State, History>> initialTargets(const State &s) const {
-        return machine.document_->initialTargets(s);
+    const uint16_t words;
+    const uint16_t histories;
+    std::vector<sce_state_word_t> configuration;
+    std::vector<sce_state_word_t> records;
+    std::unique_ptr<bool[]> recorded;
+};
+
+namespace {
+
+/**
+ * @brief The buffers one call of the engine works in (`sce_workspace_t`)
+ *
+ * Each call holds its own: a hook the engine calls runs content, and content
+ * can reach this machine again, so no call shares another's buffers.
+ */
+class EngineWorkspace {
+public:
+    explicit EngineWorkspace(const InterpreterDocument &document)
+        : sets_(static_cast<size_t>(SCE_ENGINE_STATE_SETS) * SCE_ENGINE_STATE_WORDS(document.tables().state_count)),
+          walk_(document.walkCapacity()), historyDefaults_(document.historyDefaultsCapacity()) {}
+
+    sce_workspace_t view() {
+        sce_workspace_t workspace{};
+        workspace.sets = sets_.data();
+        workspace.walk = walk_.data();
+        workspace.history_defaults = historyDefaults_.data();
+        workspace.walk_capacity = static_cast<uint16_t>(walk_.size());
+        workspace.history_defaults_capacity = static_cast<uint16_t>(historyDefaults_.size());
+        return workspace;
     }
 
-    State historyParent(const History &h) const {
-        return machine.document_->historyParent(h);
+private:
+    std::vector<sce_state_word_t> sets_;
+    std::vector<sce_walk_step_t> walk_;
+    std::vector<sce_history_default_t> historyDefaults_;
+};
+
+}  // namespace
+
+/**
+ * @brief The hooks the engine's procedures call on this machine
+ *
+ * Nested in `StateMachine` so they reach what they forward to.
+ */
+struct StateMachine::EngineHooks {
+    static StateMachine &machineOf(void *machine) {
+        return *static_cast<StateMachine *>(machine);
     }
 
-    std::optional<std::vector<State>> historyValue(const History &h) const {
-        return machine.historyManager_ ? machine.historyManager_->recordedValue(h) : std::nullopt;
+    // Appendix D's selection: the first of a state's own transitions, in
+    // document order, the event being selected for enables and whose guard
+    // holds.
+    static sce_transition_id_t firstEnabledTransition(void *machine, sce_state_id_t state, sce_event_id_t) {
+        StateMachine &self = machineOf(machine);
+        const std::optional<Transition> enabled =
+            self.firstEnabledTransition(self.document_->stateAt(state), self.selectionEvent_);
+        if (!enabled) {
+            return SCE_ENGINE_ABSENT;
+        }
+        return self.document_->writtenTransition(enabled->source, enabled->transitionIndex);
     }
 
-    std::vector<Core::EntryTarget<State, History>> historyDefaultTargets(const History &h) const {
-        return machine.document_->historyDefaultTargets(h);
+    // Appendix D's exitStates, of one state: its onexit content and the cancel
+    // of its invocations; the engine removes it from the configuration after,
+    // and has recorded its histories before.
+    static void exitState(void *machine, sce_state_id_t state) {
+        StateMachine &self = machineOf(machine);
+        self.exitState(self.document_->stateAt(state));
     }
 
-    int documentOrder(const State &s) const {
-        return machine.document_->documentOrder(s);
+    // Appendix D's executeTransitionContent, of one transition that has content.
+    static void executeTransitionContent(void *machine, sce_transition_id_t transition) {
+        StateMachine &self = machineOf(machine);
+        if (const std::optional<Transition> written = self.document_->writtenTransitionAt(transition)) {
+            self.executeTransitionContent(*written);
+        }
     }
 
-    std::vector<State> configuration() const {
-        return machine.hierarchyManager_->getActiveStates();
+    // Appendix D's enterStates, of one state the engine has added to the
+    // configuration.
+    static void enterState(void *machine, sce_state_id_t state, bool isDefaultEntry) {
+        StateMachine &self = machineOf(machine);
+        self.enterStateInMicrostep(self.document_->stateAt(state), isDefaultEntry);
     }
 
-    std::optional<Transition> firstEnabledTransition(const State &s, const std::string &eventName) {
-        return machine.firstEnabledTransition(s, eventName);
+    // Appendix D's enterStates: a `<history>`'s default content, once its
+    // parent is entered, when the history was taken with nothing recorded.
+    static void executeHistoryDefaultContent(void *machine, sce_history_id_t history) {
+        StateMachine &self = machineOf(machine);
+        self.executeHistoryDefaultContent(self.document_->historyAt(history));
     }
 
-    // An interpreted statechart's transition takes nothing before the exits: a
-    // test component runs only as generated code (docs/SCE_TEST_PROFILE.md §12.3).
-    void takeTransition(const Transition &) {}
-
-    void exitState(const State &s, const std::vector<State> &configurationBeforeExit) {
-        machine.exitStateInMicrostep(s, configurationBeforeExit);
-    }
-
-    void executeTransitionContent(const Transition &t) {
-        machine.executeTransitionContent(t);
-    }
-
-    void enterState(const State &s, bool isDefaultEntry) {
-        machine.enterStateInMicrostep(s, isDefaultEntry);
-    }
-
-    void executeHistoryDefaultContent(const History &h) {
-        machine.executeHistoryDefaultContent(h);
+    /// This machine as the procedures see it: its hooks, the machine they hand
+    /// back, and its run store.
+    static sce_behaviour_t behaviourOf(StateMachine &machine) {
+        // The guard of a transition is the machine's to ask, inside its own
+        // selection, and an interpreted statechart's transition takes nothing
+        // before the exits: a test component runs only as generated code
+        // (docs/SCE_TEST_PROFILE.md §12.3).
+        static const sce_behaviour_ops_t ops = {
+            &EngineHooks::firstEnabledTransition,
+            nullptr,
+            nullptr,
+            &EngineHooks::exitState,
+            &EngineHooks::executeTransitionContent,
+            &EngineHooks::enterState,
+            &EngineHooks::executeHistoryDefaultContent,
+        };
+        sce_behaviour_t behaviour{};
+        behaviour.ops = &ops;
+        behaviour.machine = &machine;
+        behaviour.store = machine.engineRun_->view();
+        return behaviour;
     }
 };
 
@@ -880,9 +990,7 @@ void StateMachine::stop() {
             // The onexit content is executable content like any other: what it
             // raises is queued, not handed straight back to a stopping machine.
             MacrostepScope macrostep(*this);
-            for (const auto &state : configurationInExitOrder()) {
-                exitState(state);
-            }
+            exitInterpreter();
         }
 
         isRunning_ = false;
@@ -1349,12 +1457,15 @@ void StateMachine::enterInitialConfiguration() {
     // document's own initial transition, whose source is the <scxml> element
     // and whose domain is therefore the whole document. A target set, a deep
     // initial, an initial naming a <history>: the entry procedures answer all
-    // of them, so nothing here resolves a leaf first.
-    MicrostepHost host{*this};
-    Core::MicrostepAlgorithms::enterStates(
-        host,
-        {Core::EntryTransition<std::string, std::string>{std::nullopt, document_->documentInitialTargets(), false}},
-        {});
+    // of them, so nothing here resolves a leaf first. A run begins with
+    // nothing active and nothing recorded.
+    std::lock_guard<std::recursive_mutex> records(historyRecordsMutex_);
+    engineRun_->clear();
+    EngineWorkspace space(*document_);
+    const sce_workspace_t workspace = space.view();
+    sce_behaviour_t behaviour = EngineHooks::behaviourOf(*this);
+    static_cast<void>(
+        ::SCE::Engine::sce_engine_enter_initial_configuration(&document_->tables(), &behaviour, &workspace));
 }
 
 void StateMachine::runMainEventLoop(uint32_t alreadyTaken) {
@@ -1499,8 +1610,30 @@ bool StateMachine::takeNextExternalEvent() {
 
 std::vector<StateMachine::Transition> StateMachine::selectTransitions(const std::string &eventName) {
     selectionCandidates_.clear();
-    MicrostepHost host{*this};
-    return Core::MicrostepAlgorithms::selectTransitions(host, eventName);
+    // The engine asks for each state's enabled transition by the state alone;
+    // the event is the one being selected for, read back by the hook.
+    selectionEvent_ = eventName;
+    EngineWorkspace space(*document_);
+    const sce_workspace_t workspace = space.view();
+    sce_behaviour_t behaviour = EngineHooks::behaviourOf(*this);
+    std::vector<sce_transition_id_t> selected(document_->selectionCapacity());
+    sce_transition_list_t enabled{};
+    enabled.items = selected.data();
+    enabled.count = 0U;
+    enabled.capacity = static_cast<uint16_t>(selected.size());
+    // The number the engine is asked with says only whether the selection is
+    // eventless: the null event's, or any other for a named event.
+    const sce_event_id_t nullEvent = document_->tables().null_event;
+    const sce_event_id_t event = eventName.empty() ? nullEvent : static_cast<sce_event_id_t>(nullEvent + 1U);
+    ::SCE::Engine::sce_engine_select_transitions(&document_->tables(), &behaviour, event, &enabled, &workspace);
+    std::vector<Transition> transitions;
+    transitions.reserve(enabled.count);
+    for (uint16_t i = 0U; i < enabled.count; ++i) {
+        if (std::optional<Transition> written = document_->writtenTransitionAt(selected[i])) {
+            transitions.push_back(std::move(*written));
+        }
+    }
+    return transitions;
 }
 
 std::optional<StateMachine::Transition> StateMachine::firstEnabledTransition(const std::string &state,
@@ -1572,8 +1705,18 @@ void StateMachine::takeMicrostep(const std::vector<Transition> &transitions, con
     lastTransitionIndex_ = last.transitionIndex;
     stats_.totalTransitions += static_cast<int>(transitions.size());
 
-    MicrostepHost host{*this};
-    Core::MicrostepAlgorithms::microstep(host, transitions);
+    std::vector<sce_transition_id_t> ids;
+    ids.reserve(transitions.size());
+    for (const Transition &transition : transitions) {
+        ids.push_back(document_->writtenTransition(transition.source, transition.transitionIndex));
+    }
+    // The engine records the histories of what the microstep exits.
+    std::lock_guard<std::recursive_mutex> records(historyRecordsMutex_);
+    EngineWorkspace space(*document_);
+    const sce_workspace_t workspace = space.view();
+    sce_behaviour_t behaviour = EngineHooks::behaviourOf(*this);
+    static_cast<void>(::SCE::Engine::sce_engine_microstep(&document_->tables(), &behaviour, ids.data(),
+                                                          static_cast<uint16_t>(ids.size()), &workspace));
     updateStatistics();
 }
 
@@ -1586,10 +1729,28 @@ TransitionDescriptorString StateMachine::describe(const Transition &transition, 
                                                                    : transition.targets.front().state();
     }
     descriptor.event = eventName;
-    MicrostepHost host{*this};
+
+    // Appendix D's getEffectiveTargetStates, over what each history recorded
+    // so far.
+    struct Recorded {
+        using State = std::string;
+        using History = std::string;
+
+        const StateMachine &machine;
+
+        std::optional<std::vector<State>> historyValue(const History &history) const {
+            return machine.recordedHistory(history);
+        }
+
+        std::vector<Core::EntryTarget<State, History>> historyDefaultTargets(const History &history) const {
+            return machine.document_->historyDefaultTargets(history);
+        }
+    };
+
     descriptor.exitSet = Core::ExitSetAlgorithms::computeExitSet(
-        transition.source, Core::MicrostepAlgorithms::effectiveTargets(host, transition), transition.isInternal,
-        transition.isTargetless(), configuration, [this](const std::string &s) { return document_->parentOf(s); },
+        transition.source, Core::EntrySetAlgorithms::getEffectiveTargetStates(transition.targets, Recorded{*this}),
+        transition.isInternal, transition.isTargetless(), configuration,
+        [this](const std::string &s) { return document_->parentOf(s); },
         [this](const std::string &s) { return document_->isCompound(s); });
     descriptor.transitionIndex = transition.transitionIndex;
     descriptor.hasActions = transition.hasActions;
@@ -1599,25 +1760,6 @@ TransitionDescriptorString StateMachine::describe(const Transition &transition, 
     descriptor.isExternal = std::any_of(descriptor.exitSet.begin(), descriptor.exitSet.end(),
                                         [this](const std::string &s) { return document_->isParallel(s); });
     return descriptor;
-}
-
-void StateMachine::exitStateInMicrostep(const std::string &state,
-                                        const std::vector<std::string> &configurationBeforeExit) {
-    // §scxml-D-exitStates: every `<history>` of an exited state records from
-    // the configuration as it stood before the microstep's first exit, so a
-    // descendant already exited in this microstep is still in what it
-    // records.
-    IStateNode *node = document_->nodeOf(state);
-    if (historyManager_ && node) {
-        const auto &children = node->getChildren();
-        const bool hasHistory = std::any_of(children.begin(), children.end(), [](const auto &child) {
-            return child && child->getType() == Type::HISTORY;
-        });
-        if (hasHistory) {
-            historyManager_->recordHistory(state, configurationBeforeExit);
-        }
-    }
-    exitState(state);
 }
 
 void StateMachine::exitState(const std::string &state) {
@@ -1753,27 +1895,27 @@ void StateMachine::executeHistoryDefaultContent(const std::string &history) {
 }
 
 bool StateMachine::stateIsInFinalState(const std::string &state) const {
-    const std::vector<std::string> configuration =
-        hierarchyManager_ ? hierarchyManager_->getActiveStates() : std::vector<std::string>{};
-    return Core::CompletionAlgorithms::isInFinalState(
-        state, configuration, [this](const std::string &s) { return document_->parentOf(s); },
-        [this](const std::string &s) { return document_->isParallel(s); },
-        [this](const std::string &s) { return document_->childStates(s); },
-        [this](const std::string &s) { return document_->isFinal(s); });
+    const sce_state_id_t number = document_->stateNumber(state);
+    if (number == SCE_ENGINE_ABSENT) {
+        return false;
+    }
+    return ::SCE::Engine::sce_engine_is_in_final_state(&document_->tables(), number, engineRun_->configuration.data());
 }
 
-std::vector<std::string> StateMachine::configurationInExitOrder() const {
-    std::vector<std::string> states =
-        hierarchyManager_ ? hierarchyManager_->getActiveStates() : std::vector<std::string>{};
-    if (!document_) {
-        return states;
+void StateMachine::exitInterpreter() {
+    // Appendix D's exitInterpreter: every active state exited in exit order, as
+    // exitStates exits one (onexit, cancel its invocations, leave the
+    // configuration), with no history recorded.
+    sce_behaviour_t behaviour = EngineHooks::behaviourOf(*this);
+    ::SCE::Engine::sce_engine_exit_interpreter(&behaviour);
+}
+
+std::optional<std::vector<std::string>> StateMachine::recordedHistory(const std::string &history) const {
+    const sce_history_id_t number = document_->historyNumber(history);
+    if (number == SCE_ENGINE_ABSENT) {
+        return std::nullopt;
     }
-    // Exit order: descendants before their ancestors, reverse document order
-    // among the rest — together, exactly reverse document order.
-    std::sort(states.begin(), states.end(), [this](const std::string &a, const std::string &b) {
-        return document_->documentOrder(a) > document_->documentOrder(b);
-    });
-    return states;
+    return engineRun_->record(*document_, number);
 }
 
 void StateMachine::finishAtTopLevelFinal() {
@@ -1784,9 +1926,7 @@ void StateMachine::finishAtTopLevelFinal() {
     // configuration), then the parent session is told (§scxml-6.4.3:
     // done.invoke only after the onexit handlers). The configuration ends
     // empty; where the run ended is `terminalState()`.
-    for (const auto &state : configurationInExitOrder()) {
-        exitState(state);
-    }
+    exitInterpreter();
     // docs/adr/0084: the inbox closes with the run, and what was posted before is
     // applied first as a direct call would be now: an event is counted with the
     // rest of what the machine never looked at, and an ending finds its invocation
@@ -1980,6 +2120,10 @@ void StateMachine::restoreActiveStatesDirectly(const std::vector<std::string> &s
             hierarchyManager_->addStateToConfiguration(stateId);
             SCE_LOG_DEBUG("StateMachine::restoreActiveStatesDirectly: Added state '{}' to configuration", stateId);
         }
+        // The engine's configuration, the same states.
+        if (engineRun_ && document_) {
+            engineRun_->enter(*document_, states);
+        }
 
         // The running flag is the one the step recorded. A child that was
         // running then must come back running to receive its parent's events
@@ -2100,13 +2244,15 @@ bool StateMachine::initializeFromModel() {
     }
 
     try {
-        // The document as Appendix D reads it: document order, child states,
-        // initial targets and history defaults, answered once.
+        // The document as Appendix D reads it: the one engine's rows, and the
+        // parents and history defaults a transition's description asks for,
+        // answered once; and the run store the engine's procedures write.
         document_ = std::make_unique<InterpreterDocument>(*model_);
         if (document_->documentInitialTargets().empty()) {
             SCE_LOG_ERROR("StateMachine: The document names no initial state and holds no state to default to");
             return false;
         }
+        engineRun_ = std::make_unique<EngineRun>(*document_);
 
         // The configuration
         hierarchyManager_ = std::make_unique<StateHierarchyManager>(model_);
@@ -2546,17 +2692,40 @@ bool StateMachine::isHistoryState(const std::string &stateId) const {
 }
 
 void StateMachine::clearAllHistory() {
+    // The records the engine's procedures write as a parent exits, which a
+    // `<history>` is entered by: the host clears and reads them from its own
+    // thread, never inside a microstep that writes them.
+    std::lock_guard<std::recursive_mutex> lock(historyRecordsMutex_);
     if (historyManager_) {
         historyManager_->clearAllHistory();
+    }
+    if (engineRun_) {
+        std::fill(engineRun_->records.begin(), engineRun_->records.end(), 0U);
+        std::fill(engineRun_->recorded.get(), engineRun_->recorded.get() + engineRun_->histories, false);
     }
 }
 
 std::vector<HistoryEntry> StateMachine::getHistoryEntries() const {
-    if (!historyManager_) {
+    std::lock_guard<std::recursive_mutex> lock(historyRecordsMutex_);
+    if (!engineRun_ || !document_) {
         return {};
     }
-
-    return historyManager_->getHistoryEntries();
+    std::vector<HistoryEntry> entries;
+    for (uint16_t number = 0U; number < engineRun_->histories; ++number) {
+        std::optional<std::vector<std::string>> recorded = engineRun_->record(*document_, number);
+        if (!recorded) {
+            continue;
+        }
+        HistoryEntry entry;
+        entry.parentStateId = document_->historyParent(document_->historyAt(number));
+        entry.type = sce_tables_history_deep(&document_->tables(), number) ? HistoryType::DEEP : HistoryType::SHALLOW;
+        entry.recordedStateIds = std::move(*recorded);
+        // The store keeps what was recorded, not when.
+        entry.timestamp = std::chrono::steady_clock::time_point{};
+        entry.isValid = true;
+        entries.push_back(std::move(entry));
+    }
+    return entries;
 }
 
 void StateMachine::executeOnEntryActions(const std::string &stateId) {

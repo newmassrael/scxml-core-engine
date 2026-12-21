@@ -7,8 +7,9 @@
 // Sibling of `ParallelRegionRootExternalDomainAotTest.cpp`, which pins the same
 // clause against the generated machine. The two engines once reached the
 // domain by different routes and had to be repaired in different places; both
-// now ask `ExitSetAlgorithms::getTransitionDomain` through
-// `MicrostepAlgorithms`, over their own state representation. The clause is
+// now run the one engine's microstep (sce/engine/procedures.h), the generated
+// machine over its rows and the Interpreter over the rows it builds from its
+// parsed model. The clause is
 // still asked of both -- the recurring way this repository's backends drift
 // apart is a rule that only ever had one channel's witness.
 //

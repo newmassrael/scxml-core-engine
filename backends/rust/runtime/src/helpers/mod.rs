@@ -35,7 +35,7 @@
 //! - `io_processors` (std-only): §scxml-C-1-1 `_ioprocessors` descriptors
 //! - [`logger`]: thin `log` crate re-exports (`SCE_LOG_*` macros)
 //! - [`microstep`]: Appendix D's microstep — selection, conflict removal, exit
-//!   set, entry set (`MicrostepAlgorithms` / `EntrySetAlgorithms`)
+//!   set, entry set (the C and C++ engine's `sce/engine/procedures.h`)
 //! - [`run_store`]: a running machine's configuration and history records
 //! - [`scxml_constants`]: W3C URIs and string literals
 //! - [`send`]: Send action helpers (static-target subset)

@@ -8,8 +8,8 @@ every machine this runtime runs.
 The procedures are transcribed rather than paraphrased, one function per
 procedure and under the appendix's names, so a reader can hold this file
 against the specification line by line — and against the other engines'
-transcriptions of it: the C++ engines' ``sce/include/core/MicrostepAlgorithms.h``
-and the Rust runtime's ``backends/rust/runtime/src/helpers/microstep.rs``, which
+transcriptions of it: the C and C++ engines' ``sce/engine/procedures.h``
+(``backends/c/runtime/include``) and the Rust runtime's ``backends/rust/runtime/src/helpers/microstep.rs``, which
 this module follows function for function.
 
 What differs between machines is injected. A *document* (``Document``)

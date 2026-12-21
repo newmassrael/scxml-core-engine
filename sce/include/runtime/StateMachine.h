@@ -70,9 +70,10 @@ struct InterpreterPolicy {
  * This class provides a complete implementation of SCXML state machine
  * with JavaScript integration for guards, actions, and data model.
  *
- * What it does with a document is W3C SCXML Appendix D: its microstep is
- * `SCE::Core::MicrostepAlgorithms`, the procedure the AOT engine runs, handed
- * this machine's parsed model; its macrostep is the appendix's main event loop.
+ * What it does with a document is W3C SCXML Appendix D: its microstep is the one
+ * engine's (sce/engine/procedures.h), which every generated machine runs too,
+ * over the rows `InterpreterDocument` builds from this machine's parsed model;
+ * its macrostep is the appendix's main event loop.
  *
  * Threading: the rule is ARCHITECTURE.md "Engine Threading" (docs/adr/0084, D8).
  * This engine runs no loop of a thread of its own, and its scheduler delivers on
@@ -996,9 +997,11 @@ private:
     /// `enabledTransitions`, over this machine's string ids.
     using Transition = SCE::Core::EnabledTransition<std::string, std::string>;
 
-    /// This machine as `SCE::Core::MicrostepAlgorithms` reads it. Defined in
-    /// StateMachine.cpp, beside the effects it forwards to.
-    struct MicrostepHost;
+    /// The run store the one engine's procedures read and write, sized by the
+    /// document, and the hooks they call on this machine. Defined in
+    /// StateMachine.cpp, beside the effects the hooks forward to.
+    struct EngineRun;
+    struct EngineHooks;
 
     /**
      * @brief One macrostep of this machine, from the call that starts it to
@@ -1215,6 +1218,16 @@ private:
     // SCXML model, and the model as Appendix D reads it
     std::shared_ptr<SCXMLModel> model_;
     std::unique_ptr<InterpreterDocument> document_;
+    /// The configuration and the histories' records, as the engine keeps them.
+    std::unique_ptr<EngineRun> engineRun_;
+    /// The event a selection is being made for, which the engine's hook reads
+    /// back when it asks for a state's enabled transition.
+    std::string selectionEvent_;
+    /// Held while the engine writes the histories' records (a microstep, the
+    /// entry into the initial configuration) and while the host clears or
+    /// reads them. Recursive: content a microstep runs can start another on
+    /// this machine's thread.
+    mutable std::recursive_mutex historyRecordsMutex_;
 
     // Script engine integration
     IScriptEngine &scriptEngine_;
@@ -1340,8 +1353,8 @@ private:
 
     // ── W3C SCXML Appendix D over the parsed model ───────────────────────
     //
-    // What Appendix D does with the answers below is
-    // `SCE::Core::MicrostepAlgorithms`; these are the answers.
+    // What Appendix D does with the answers below is the one engine's
+    // (`EngineHooks`); these are the answers.
 
     /// §scxml-D-selectTransitions, or selectEventlessTransitions for an empty
     /// name — the optimal enabled set, in selection order.
@@ -1372,8 +1385,12 @@ private:
     /// event still there is counted as unseen.
     void recordUnseenQueuedEvents();
 
-    void exitStateInMicrostep(const std::string &state, const std::vector<std::string> &configurationBeforeExit);
     void exitState(const std::string &state);
+    /// Appendix D's exitInterpreter: every active state exited in exit order.
+    void exitInterpreter();
+    /// What `history` recorded, in document order; none before its parent
+    /// was ever exited.
+    std::optional<std::vector<std::string>> recordedHistory(const std::string &history) const;
     void cancelInvokesOf(const std::string &state);
     void enterStateInMicrostep(const std::string &state, bool isDefaultEntry);
     void enterFinalState(const std::string &finalState);
@@ -1383,7 +1400,6 @@ private:
     void executeHistoryDefaultContent(const std::string &history);
     /// Appendix D's isInFinalState over the configuration as it stands now.
     bool stateIsInFinalState(const std::string &state) const;
-    std::vector<std::string> configurationInExitOrder() const;
     TransitionDescriptorString describe(const Transition &transition, const std::string &eventName,
                                         const std::vector<std::string> &configuration);
 

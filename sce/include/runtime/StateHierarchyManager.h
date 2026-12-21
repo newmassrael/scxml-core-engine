@@ -19,8 +19,9 @@ class SCXMLModel;
  *
  * W3C SCXML Appendix D keeps one piece of run state about states,
  * `configuration` — the set every microstep exits from and enters into.
- * `SCE::Core::MicrostepAlgorithms` decides what leaves and what arrives; this
- * holds the result, and answers a host asking where the machine is. It enters
+ * The one engine (sce/engine/procedures.h) decides what leaves and what
+ * arrives, over a configuration of its own by state number; this holds the
+ * same configuration by name, and answers a host asking where the machine is. It enters
  * nothing of its own accord and runs no executable content.
  *
  * Thread-safe: a script engine worker reads the configuration for `In()` while

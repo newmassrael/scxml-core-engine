@@ -99,8 +99,8 @@ public:
     // internal queue BEFORE eventless transitions, and moved the machine by
     // running onexit for one "current" state and onentry for another — a
     // chain's worth of states and a `<parallel>`'s regions never entered the
-    // picture. The microstep both engines share is `MicrostepAlgorithms`; each
-    // engine's main event loop drives it. An unreachable copy of an appendix
+    // picture. The microstep both engines share is the one engine's
+    // (sce/engine/procedures.h); each engine's main event loop drives it. An unreachable copy of an appendix
     // procedure drifts unseen, so it is gone rather than kept as a reference.
 };
 
