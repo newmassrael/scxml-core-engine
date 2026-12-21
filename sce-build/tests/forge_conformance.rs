@@ -11467,8 +11467,14 @@ int main(void) {
                                                   0x80, 0x09, 0x00, 0x09, 0x42};
     /* Types 9 and 1: the 9 is read into the row the 1 then takes. */
     static const uint8_t nine_first[] = {0x80, 0x09, 0x01, 0x00, 0x01, 0x00, 0x00};
-    CHECK(decode(one, sizeof one) == SCE_FORGE_CODEC_OK && v.entries_len == 1U && v.priority.present &&
-              v.priority.value == 0x42 && v.checksum.present && v.checksum.value == 0x1234,
+    /* The entries are a group's chain (docs/adr/0065 §6 R6b): the type-7 entry
+     * and the clear `wide` select the arm that holds `priority` and `checksum`. */
+    CHECK(decode(one, sizeof one) == SCE_FORGE_CODEC_OK &&
+              v.entries_has_0x7_has_0x9_header_wide.kind ==
+                  CODEC_CHAIN_HAS_TAGGED_ENTRIES_HAS_0X7_HAS_0X9_HEADER_WIDE_HAS0X7 &&
+              v.entries_has_0x7_has_0x9_header_wide.arm.has0x7.entries.len == 1U &&
+              v.entries_has_0x7_has_0x9_header_wide.arm.has0x7.priority == 0x42 &&
+              v.entries_has_0x7_has_0x9_header_wide.arm.has0x7.checksum == 0x1234,
           "a chain that fills its capacity");
     CHECK(decode(seven_between, sizeof seven_between) == SCE_FORGE_CODEC_NEED_MORE_BYTES,
           "a frame cut before the field a type-7 entry past the capacity gates");
@@ -11519,7 +11525,7 @@ fn c11_reads_the_kinds_of_a_chain_past_its_capacity() {
         });
     assert!(
         header.contains(
-            "if ((uint64_t)(out->entries[_just].entry_type) == 7ULL) _has_entries_7 = true;"
+            "if ((uint64_t)(_k_entries.data[_just].entry_type) == 7ULL) _has_entries_7 = true;"
         ),
         "{header}"
     );
@@ -24050,12 +24056,14 @@ int main(void) {{
             expect(0, f->name, "decode");
             continue;
         }}
+        /* The slices are held in the arm of the marker's gate (docs/adr/0065
+         * §6 R6a), and the payload in the other. */
         if (f->sliced) {{
-            expect(v.slices.present && v.slices.value.len == 1 && v.slice_count.present &&
-                       v.slice_count.value == 1,
+            expect(v.extensions_has_0x12.kind == CODEC_CHAIN_HAS_MARKER_EXTENSIONS_HAS_0X12_HAS0X12 &&
+                       v.extensions_has_0x12.arm.has0x12.slices.len == 1,
                    f->name, "slices missing");
         }} else {{
-            expect(!v.slices.present && v.slices.value.len == 0 && !v.slice_count.present,
+            expect(v.extensions_has_0x12.kind == CODEC_CHAIN_HAS_MARKER_EXTENSIONS_HAS_0X12_NOT_HAS0X12,
                    f->name, "slices without a marker");
         }}
         uint8_t out[2048];
