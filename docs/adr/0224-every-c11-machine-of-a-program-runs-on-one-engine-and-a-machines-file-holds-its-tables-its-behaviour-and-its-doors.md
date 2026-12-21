@@ -7,6 +7,9 @@
 - Amended: 2026-12-14, by the first measurement of the engine on the target (section 11): section 3 states that a
   unit holds nothing an image that links it never calls, and the one-machine bound of section 7 gives way to the
   units an image links and their bytes.
+- Amended by: ADR 0242 (2026-12-21). The procedures of `engine/*.c` are one body in headers under
+  `include/sce/engine/`, which each unit compiles as C and C++ reads in `SCE::Engine`; the units and what an image
+  links are as they were.
 - Requested by: a downstream consumer, 2026-12-11, measuring C11 images on a microcontroller: one machine 3,174 B, two
   6,358 B, of which 1,618 B of the first machine were the second's again.
 - Carries out: ADR 0064 decision 8 for the C11 backend, with what ADRs 0068, 0074, 0125, 0127, 0135 and 0142 later gave
