@@ -448,25 +448,38 @@ pub fn standard_seam(invoke_type: &str) -> Option<&'static StandardSeam> {
     SEAMS.iter().find(|seam| seam.invoke_type == invoke_type)
 }
 
-/// A relation between two named bounds of the library's records
-/// (docs/adr/0109, D17): the bound of the object a host makes of a value is at
-/// least the value's bound and the most bytes the object adds to it. A build
-/// moves each bound with `--limit`; one that moved the value's and not the
-/// object's would hand a host a value whose object no record of the operation
-/// holds, so a machine that runs the operation is refused where it is written
+/// A relation between two named bounds an operation is served at
+/// (docs/adr/0109, D17; docs/adr/0150, D1): the bound of the object a host
+/// makes of a value, or reads a value out of, is at least the value's bound and
+/// the most bytes the object adds to it, and at most a ceiling where one is
+/// stated. A build moves each bound with `--limit`; one that moved the value's
+/// and not the object's would hand a host a value whose object no record of the
+/// operation holds, or a transport that refuses what the record holds, so a
+/// machine that runs the operation is refused where it is written
 /// ([`refuse_broken_bound_relations`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundRelation {
-    /// The named bound of what the operation signs or seals.
+    /// The named bound of the value: what the operation signs or seals, or
+    /// what the answer's record holds.
     pub content: &'static str,
-    /// The named bound of the object made of it.
+    /// The named bound of the object the value is made into or read out of:
+    /// a record's ([`BoundRelation::operations`]) or a transport's
+    /// ([`TRANSPORT_BOUNDS`]).
     pub object: &'static str,
-    /// The most bytes the object adds to what it holds, rounded up: its tag,
-    /// its headers with a key id at its bound, the head of the content's byte
-    /// string, and the signature or the authentication tag.
+    /// The most bytes the object adds to what it holds, rounded up: for a
+    /// signed or sealed object its tag, its headers with a key id at its
+    /// bound, the head of the content's byte string, and the signature or the
+    /// authentication tag; none for a transport, which reads what the record
+    /// holds.
     pub overhead: u32,
-    /// The operations whose records hold both bounds, one in the request and
-    /// the other in the result, in the order of [`TYPES`].
+    /// The most the object's bound may be, where the object has a ceiling of
+    /// its own: none for a record's.
+    pub ceiling: Option<u32>,
+    /// Why the object's bound is at least the value's, as the refusal says it.
+    pub reason: &'static str,
+    /// The operations served at both bounds, in the order of [`TYPES`]: each
+    /// writes the content's bound in its request or its result, and the
+    /// object's in the other record or in [`TRANSPORT_BOUNDS`].
     pub operations: &'static [&'static str],
 }
 
@@ -477,15 +490,79 @@ impl BoundRelation {
     }
 
     /// Whether an object bound of `object` holds the object of every content a
-    /// bound of `content` admits.
+    /// bound of `content` admits, under the ceiling where there is one.
     pub fn holds(&self, content: u32, object: u32) -> bool {
         u64::from(object) >= self.least_object(content)
+            && self.ceiling.is_none_or(|ceiling| object <= ceiling)
     }
 }
 
-/// The relations the table of standard types holds between the named bounds of
-/// its records (docs/adr/0109, D17), at the library's numbers 4096 and 4352
-/// for a signature and 4352 and 4480 for a seal:
+/// A named bound an operation is served at that no record of the library
+/// writes: what a host's network transport reads of a response
+/// (docs/adr/0150, D1). A machine that runs one of [`TransportBound::operations`]
+/// declares it among its bounds, at the number the build resolves for it, so
+/// the host it runs beside builds its transport at that number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportBound {
+    /// The bound's name, which `--limit` moves.
+    pub name: &'static str,
+    /// The number a build given no limit keeps.
+    pub library: u32,
+    /// The operations whose transport reads to it, in the order of [`TYPES`].
+    pub operations: &'static [&'static str],
+}
+
+/// The most bytes of one blob (docs/adr/0153, D7), the ceiling of
+/// `http_stream_body`.
+pub const BLOB_MAX_BYTES: u32 = 1 << 30;
+
+/// The bounds of a response a network transport reads (docs/adr/0150, D1):
+/// `http_response_head`, the most of a head, its status line and every field
+/// with its framing; and `http_stream_body`, the most of a body it streams.
+/// The most of a body read into a record is the record's own bound,
+/// `http_response_body`.
+pub const TRANSPORT_BOUNDS: &[TransportBound] = &[
+    TransportBound {
+        name: "http_response_head",
+        library: 65536,
+        operations: &["sce-host-http-fetch"],
+    },
+    TransportBound {
+        name: "http_stream_body",
+        library: 67_108_864,
+        operations: &["sce-host-http-fetch"],
+    },
+];
+
+/// The transport's bounds a machine that runs `invoke_types` is served at,
+/// each with the number this build resolves for it ([`crate::limits::resolve`]),
+/// in the order of [`TRANSPORT_BOUNDS`]: the bounds besides its records' a
+/// machine declares.
+pub fn transport_bounds_of<'t>(
+    invoke_types: impl IntoIterator<Item = &'t str> + Clone,
+) -> Vec<(&'static str, u32)> {
+    TRANSPORT_BOUNDS
+        .iter()
+        .filter(|bound| {
+            invoke_types
+                .clone()
+                .into_iter()
+                .any(|invoke_type| bound.operations.contains(&invoke_type))
+        })
+        .map(|bound| {
+            (
+                bound.name,
+                crate::limits::resolve(bound.name, bound.library),
+            )
+        })
+        .collect()
+}
+
+/// The relations the table of standard types holds between the named bounds it
+/// is served at (docs/adr/0109, D17; docs/adr/0150, D1), at the library's
+/// numbers 4096 and 4352 for a signature, 4352 and 4480 for a seal, 4096 and
+/// 65536 for the header lines of a response and its head, and 16384 and
+/// 67108864 for the body of a response read into a record and one streamed:
 ///
 /// - a `COSE_Sign1` (RFC 9052 section 4.2) adds at most 146 bytes to its
 ///   payload: its tag and array heads, a protected header of the algorithm and
@@ -494,19 +571,47 @@ impl BoundRelation {
 /// - a `COSE_Encrypt0` (section 5.2) adds at most 110 to its plaintext: its
 ///   tag and array heads, a protected header of the algorithm, an unprotected
 ///   one of a key id of 64 bytes and a nonce of 12, the ciphertext's head and
-///   a tag of 16; the bound is 128 above.
+///   a tag of 16; the bound is 128 above;
+/// - the header lines of a response's record are made from its head, which
+///   the transport reads whole first, so a head bound below the lines' would
+///   refuse a response whose lines the record holds;
+/// - a body read into a record is read by the transport that streams one, so
+///   the record's bound is at most the streamed one, which is at most the
+///   largest blob (docs/adr/0153, D7).
 pub const BOUND_RELATIONS: &[BoundRelation] = &[
     BoundRelation {
         content: "cose_payload",
         object: "cose_signed",
         overhead: 256,
+        ceiling: None,
+        reason: "a signed object takes up to 256 bytes more than its payload",
         operations: &["sce-host-cose-sign1", "sce-host-cose-verify1"],
     },
     BoundRelation {
         content: "cose_plaintext",
         object: "cose_sealed",
         overhead: 128,
+        ceiling: None,
+        reason: "a sealed object takes up to 128 bytes more than its plaintext",
         operations: &["sce-host-cose-encrypt0", "sce-host-cose-decrypt0"],
+    },
+    BoundRelation {
+        content: "http_response_headers",
+        object: "http_response_head",
+        overhead: 0,
+        ceiling: None,
+        reason: "the header lines of a response are made from its head, which the transport \
+                 reads whole",
+        operations: &["sce-host-http-fetch"],
+    },
+    BoundRelation {
+        content: "http_response_body",
+        object: "http_stream_body",
+        overhead: 0,
+        ceiling: Some(BLOB_MAX_BYTES),
+        reason: "a body read into a record is read by the transport that streams one, and \
+                 no more than the largest blob is streamed",
+        operations: &["sce-host-http-fetch"],
     },
 ];
 
@@ -670,15 +775,16 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
 }
 
 /// Refuse `model` when a host-run `<invoke>` of an operation a relation of
-/// [`BOUND_RELATIONS`] names reads records whose bounds, as this build
-/// resolved them, break it: the first such `<invoke>`, in document order, as
+/// [`BOUND_RELATIONS`] names is served at bounds that, as this build resolved
+/// them, break it: the first such `<invoke>`, in document order, as
 /// `codegen/standard-host-bound-relation`, naming the two bounds, their
-/// numbers and the least number the object's bound takes (docs/adr/0109,
-/// D17). The numbers are the records' own, so the relation is judged on what
-/// the machine is written with, whatever `--limit` gave. A record that names
-/// neither bound is passed over: [`validate`] holds a standard type to the
-/// library's records, which name both. Asked where [`refuse_unserved`] is, and
-/// after it, since a lane that serves no signing has no bound to judge.
+/// numbers and the number that repairs it (docs/adr/0109, D17; docs/adr/0150,
+/// D1). A record's numbers are its own, so the relation is judged on what the
+/// machine is written with, whatever `--limit` gave; a transport's bound is
+/// the number the build resolves for it ([`TRANSPORT_BOUNDS`]). A record that
+/// names neither bound is passed over: [`validate`] holds a standard type to
+/// the library's records, which name both. Asked where [`refuse_unserved`] is,
+/// and after it, since a lane that serves no signing has no bound to judge.
 pub fn refuse_broken_bound_relations(model: &SCXMLModel) -> Result<(), GenerateError> {
     let records = model.entry_records();
     for info in host_invokes(model) {
@@ -692,7 +798,8 @@ pub fn refuse_broken_bound_relations(model: &SCXMLModel) -> Result<(), GenerateE
                 continue;
             };
             // The bound the build resolved for the field of the request or the
-            // result that names `limit`.
+            // result that names `limit`, or for the transport's bound of that
+            // name the operation is served at.
             let bound = |limit: &str| {
                 [&info.request_schema, &info.result_schema]
                     .into_iter()
@@ -700,6 +807,12 @@ pub fn refuse_broken_bound_relations(model: &SCXMLModel) -> Result<(), GenerateE
                     .flat_map(|record| record.fields.iter())
                     .find(|field| field.limit.as_deref() == Some(limit))
                     .and_then(|field| field.max_size)
+                    .or_else(|| {
+                        transport_bounds_of([invoke_type])
+                            .into_iter()
+                            .find(|(name, _)| *name == limit)
+                            .map(|(_, number)| number)
+                    })
             };
             let (Some(content), Some(object)) = (bound(relation.content), bound(relation.object))
             else {
