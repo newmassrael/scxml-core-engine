@@ -48,7 +48,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 17;
+const LAYOUT_VERSION: i64 = 18;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -462,6 +462,39 @@ const LAYOUT_17: &str = "
     );
 ";
 
+/// What layout 18 changes in layout 17: the identity of an invocation, under which a put-if's
+/// first result and an append's sequence are kept, gains the incarnation of its session's root (ADR
+/// 0150, D6), as the bytes [`Identity::kept_incarnation`] gives, and is the key of both tables. A
+/// row a build of an earlier layout kept is of an identity with no incarnation, no bytes, which is
+/// the identity a session restored from a saved state of that build still starts under.
+const LAYOUT_18: &str = "
+    CREATE TABLE kv_first_results_18 (
+        session TEXT NOT NULL,
+        incarnation BLOB NOT NULL,
+        invoke TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (session, incarnation, invoke, start)
+    );
+    INSERT INTO kv_first_results_18 (session, incarnation, invoke, start, outcome, version)
+        SELECT session, x'', invoke, start, outcome, version FROM kv_first_results;
+    DROP TABLE kv_first_results;
+    ALTER TABLE kv_first_results_18 RENAME TO kv_first_results;
+    CREATE TABLE audit_identities_18 (
+        session TEXT NOT NULL,
+        incarnation BLOB NOT NULL,
+        invoke TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        sequence INTEGER NOT NULL,
+        PRIMARY KEY (session, incarnation, invoke, start)
+    );
+    INSERT INTO audit_identities_18 (session, incarnation, invoke, start, sequence)
+        SELECT session, x'', invoke, start, sequence FROM audit_identities;
+    DROP TABLE audit_identities;
+    ALTER TABLE audit_identities_18 RENAME TO audit_identities;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -564,9 +597,10 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 17] = [
+    const ADDITIONS: [&str; 18] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
+        LAYOUT_18,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1884,11 +1918,17 @@ fn first_result_of(
     let kept: Option<(String, u64)> = connection
         .prepare_cached(
             "SELECT outcome, version FROM kv_first_results \
-             WHERE session = ?1 AND invoke = ?2 AND start = ?3",
+             WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4",
         )?
-        .query_row((identity.session, identity.invoke, identity.start), |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        .query_row(
+            (
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+            ),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()?;
     kept.map(|(outcome, version)| {
         PutIf::from_kept(&outcome, version).ok_or_else(|| {
@@ -1908,11 +1948,12 @@ fn keep_first_in(
 ) -> rusqlite::Result<()> {
     connection
         .prepare_cached(
-            "INSERT INTO kv_first_results (session, invoke, start, outcome, version) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO kv_first_results (session, incarnation, invoke, start, outcome, version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?
         .execute((
             identity.session,
+            identity.kept_incarnation(),
             identity.invoke,
             identity.start,
             result.outcome(),
@@ -2337,11 +2378,17 @@ fn audit_first_of(
     connection
         .prepare_cached(
             "SELECT sequence FROM audit_identities \
-             WHERE session = ?1 AND invoke = ?2 AND start = ?3",
+             WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4",
         )?
-        .query_row((identity.session, identity.invoke, identity.start), |row| {
-            row.get(0)
-        })
+        .query_row(
+            (
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+            ),
+            |row| row.get(0),
+        )
         .optional()
 }
 
@@ -2401,11 +2448,12 @@ impl AuditStore for SqliteStore {
         if let Some(identity) = identity {
             transaction
                 .prepare_cached(
-                    "INSERT INTO audit_identities (session, invoke, start, sequence) \
-                     VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO audit_identities (session, incarnation, invoke, start, sequence) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
                 )?
                 .execute((
                     identity.session,
+                    identity.kept_incarnation(),
                     identity.invoke,
                     identity.start,
                     row.sequence,

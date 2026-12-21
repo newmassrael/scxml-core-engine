@@ -105,12 +105,7 @@ pub(crate) fn perform<T: Transport>(
                 );
                 return failure(operation, UNAVAILABLE);
             };
-            let message = issue_message(
-                &invocation.session_id,
-                &invocation.id,
-                invocation.start,
-                name,
-            );
+            let message = issue_message(&invocation.identity(), name);
             let ReferenceHost {
                 keyring,
                 random,
