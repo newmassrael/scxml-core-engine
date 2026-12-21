@@ -629,10 +629,10 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
             r#" type="sce:seam" id="reserve" sce:operation="stock.marks""#,
             "",
             "a call carries bool, the fixed-width integers, an enumeration, a byte string \
-             and a text, a bool or an integer that may be absent, a list of a count of \
-             integers or of texts an operation takes, and a record of the values an \
-             operation answers, field by field: a handle is the world's alone, and a fixed \
-             array joins",
+             and a text, a bool, an integer or a byte string that may be absent, a list of \
+             a count of integers or of texts an operation takes, and a record of the values \
+             an operation answers, field by field: a handle is the world's alone, and a \
+             fixed array joins",
         ),
         (
             RESERVE,
@@ -2193,8 +2193,9 @@ const READING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// A seam whose operations carry a value that may be absent: `read` takes an
 /// `optional<uint32>` beside a `uint16` and answers the record [`READING`];
 /// `peek` takes an `optional<uint32>` alone and answers one; `limit_to`, an
-/// effect, takes one; `named` takes a text that may be absent, and `tagged`
-/// answers a byte string that may be, neither of which a call carries.
+/// effect, takes one; `named` takes a text that may be absent, which a call
+/// does not carry; `tagged` answers a byte string that may be, and `sealed`
+/// and `stamp`, of no effect, take one, each of which a call carries.
 const METER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="seam" name="meter">
@@ -2213,6 +2214,12 @@ const METER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <sce:param name="name" type="optional&lt;string[8]&gt;"/>
   </sce:operation>
   <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;"/>
+  <sce:operation name="sealed" result="uint8">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+  </sce:operation>
+  <sce:operation name="stamp">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+  </sce:operation>
 </scxml>
 "#;
 
@@ -2248,7 +2255,8 @@ fn limit_to(limit: &str) -> String {
 
 /// A `sce-static` statechart that imports [`METER`] as `meter`, of an
 /// `optional<uint32>` `ceiling` and `seen`, a `uint32` `base`, a `uint16`
-/// `slot`, an `optional<int64>` `at` and an `optional<string[16]>` `unit`. In
+/// `slot`, an `optional<int64>` `at`, an `optional<string[16]>` `unit`, and
+/// an `optional<bytes[4]>` `seal` and `tag`. In
 /// its state `asking` it runs `action` as it enters, calls
 /// `meter.<operation>` with the `<param>`s `params`, and runs `taken` on the
 /// completion.
@@ -2265,6 +2273,8 @@ fn meter_caller(operation: &str, params: &str, taken: &str, action: &str) -> Str
     <data id="slot" sce:type="uint16" expr="2"/>
     <data id="at" sce:type="optional&lt;int64&gt;" expr="null"/>
     <data id="unit" sce:type="optional&lt;string[16]&gt;" expr="null"/>
+    <data id="seal" sce:type="optional&lt;bytes[4]&gt;" expr="null"/>
+    <data id="tag" sce:type="optional&lt;bytes[4]&gt;" expr="null"/>
   </datamodel>
   <state id="asking">
     <onentry>
@@ -2359,36 +2369,76 @@ fn a_call_carries_a_value_that_may_be_absent_both_ways() {
 }
 
 /// The amendment for a value that may be absent: of the values that may be
-/// absent a call carries a `bool` and an integer, and a text where an
-/// operation answers one. A text that may be absent given as a parameter and
-/// a byte string that may be absent are each refused on the call, in the
-/// words of that rule and not of a fixed array's. Red if `seam_call::carried`
-/// admits one no lane of C11 holds, or stops telling a parameter from an
-/// answer.
+/// absent a call carries a `bool`, an integer and a byte string, and a text
+/// where an operation answers one. A text that may be absent given as a
+/// parameter is refused on the call, in the words of that rule and not of a
+/// fixed array's. Red if `seam_call::carried` admits one no lane of C11
+/// holds, or stops telling a parameter from an answer.
 #[test]
 fn a_value_that_may_be_absent_no_lane_holds_is_refused_on_the_call() {
-    for (operation, params) in [
-        (
+    let (ok, out) = run_beside(
+        BESIDE_METER,
+        &["check", "-l", "rust"],
+        &meter_caller(
             "named",
             r#"
       <param name="name" expr="null"/>"#,
+            "",
+            "",
         ),
-        ("tagged", ""),
-    ] {
-        let (ok, out) = run_beside(
-            BESIDE_METER,
-            &["check", "-l", "rust"],
-            &meter_caller(operation, params, "", ""),
-        );
-        assert!(
-            !ok && out.contains("\"code\":\"validation/seam-call\"")
-                && out.contains(
-                    "of the values that may be absent a call carries a bool and an integer, \
-                     and a text where an operation answers one"
-                ),
-            "meter.{operation} is refused by the rule of a value that may be absent:\n{out}"
-        );
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains(
+                "of the values that may be absent a call carries a bool, an integer and a \
+                 byte string, and a text where an operation answers one"
+            ),
+        "meter.named is refused by the rule of a value that may be absent:\n{out}"
+    );
+}
+
+/// docs/adr/0212, the order of work, step 6: a call takes a byte string that
+/// may be absent by the name of the variable that holds it, an invocation's
+/// as an action's, and answers one into a variable of its type. Any other
+/// argument, `null` among them, which no expression of C11 makes, is refused
+/// where it is written as `validation/seam-call`. Red if
+/// `seam_call::carried` refuses the byte string either way (the
+/// `ValueType::Bytes` arm of its value that may be absent), or if
+/// `seam_call::given_by_name` stops holding the argument to a variable.
+#[test]
+fn a_call_carries_a_byte_string_that_may_be_absent_both_ways() {
+    let seal = r#"
+      <param name="seal" expr="seal"/>"#;
+    let tag = r#"
+      <assign location="tag" expr="_event.data.result"/>"#;
+    let stamp = r#"<sce:action name="meter.stamp" effect="notice"><sce:arg name="seal" expr="seal"/></sce:action>"#;
+    for (operation, params, taken, action) in [("sealed", seal, "", stamp), ("tagged", "", tag, "")]
+    {
+        for lane in ["rust", "c11", "cpp"] {
+            let (ok, out) = run_beside(
+                BESIDE_METER,
+                &["check", "-l", lane],
+                &meter_caller(operation, params, taken, action),
+            );
+            assert!(ok, "meter.{operation} is read for {lane}:\n{out}");
+        }
     }
+    let (ok, out) = run_beside(
+        BESIDE_METER,
+        &["check", "-l", "rust"],
+        &meter_caller(
+            "sealed",
+            r#"
+      <param name="seal" expr="null"/>"#,
+            "",
+            "",
+        ),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("by the name of the variable that holds it whole"),
+        "a byte string that may be absent was given by an expression:\n{out}"
+    );
 }
 
 /// The amendment for a value that may be absent: the Rust start site hands
@@ -2552,13 +2602,106 @@ fn the_cpp_machine_hands_a_value_that_may_be_absent_as_a_flag_and_a_value() {
     }
     assert_eq!(
         entry_declarations(&read, "meter").len(),
-        3,
-        "read, peek and limit_to have an entry each:\n{read}"
+        6,
+        "read, peek, limit_to, tagged, sealed and stamp have an entry each:\n{read}"
     );
     assert!(
-        !read.contains("meter_enter_named") && !read.contains("meter_enter_tagged"),
+        !read.contains("meter_enter_named"),
         "an operation over a value no entry carries has none:\n{read}"
     );
+}
+
+/// docs/adr/0212, the order of work, step 6: each lane hands an operation a
+/// byte string that may be absent from the variable the argument names, in
+/// the seam's own type of it, and takes one back. Rust makes the `Option` of
+/// the seam's type from the variable's bytes and lends it, and holds the
+/// answer in the storage its records choose; C11 fills the struct the seam
+/// takes where the machine holds the call's arguments and passes its address,
+/// and takes the answer in the struct the record holds too; C++ hands an
+/// entry whether it is present, its bytes and their count, and fills the
+/// completion only where the entry answered one, of no more bytes than its
+/// type holds. The writer of the C11 completion refuses an answer whose count
+/// is past its buffer. Red if a lane passes the machine's own type, passes the
+/// C11 struct by value, reads the bytes of an absent value, or if
+/// `generator::c11_record_wire_of` writes a byte string that may be absent
+/// without holding its count to its buffer.
+#[test]
+fn every_lane_hands_a_byte_string_that_may_be_absent_over_and_takes_one_back() {
+    let seal = r#"
+      <param name="seal" expr="seal"/>"#;
+    let tag = r#"
+      <assign location="tag" expr="_event.data.result"/>"#;
+    let sealed = meter_caller("sealed", seal, "", "");
+    let tagged = meter_caller("tagged", "", tag, "");
+
+    let rust =
+        generated_rust_beside(BESIDE_METER, &[], &sealed).expect("the Rust machine is written");
+    for needle in [
+        "let seam_arg_seal: Option<",
+        "within::<4>(sce_present) });",
+        "self.actions.meter().sealed(&seam_arg_seal)",
+    ] {
+        assert!(
+            rust.contains(needle),
+            "the machine writes `{needle}`:\n{rust}"
+        );
+    }
+    let rust =
+        generated_rust_beside(BESIDE_METER, &[], &tagged).expect("the Rust machine is written");
+    assert!(
+        rust.contains("result: result.map(|present| present.into_storage())"),
+        "the completion holds the answer in the record's storage:\n{rust}"
+    );
+
+    let c11 = generated_c11_beside(BESIDE_METER, &sealed).expect("the C11 machine is written");
+    for needle in [
+        "sce_optional_bytes_4_t a0;",
+        "memset(&(sm->scratch.seam_calls.start_call.a0), 0, \
+         sizeof(sm->scratch.seam_calls.start_call.a0)); \
+         (sm->scratch.seam_calls.start_call.a0).present = (sm->policy.v_seal).present;",
+        "meter_call_sealed(sm->actions.meter(sm->actions.user_data), \
+         &sm->scratch.seam_calls.start_call.a0, ",
+    ] {
+        assert!(
+            c11.contains(needle),
+            "the machine writes `{needle}`:\n{c11}"
+        );
+    }
+    let c11 = generated_c11_beside(BESIDE_METER, &tagged).expect("the C11 machine is written");
+    for needle in [
+        "sce_record.result = sm->scratch.seam_calls.start_call.result;",
+        "if (result->result.present && result->result.value.len > \
+         sizeof(result->result.value.data)) {",
+    ] {
+        assert!(
+            c11.contains(needle),
+            "the machine writes `{needle}`:\n{c11}"
+        );
+    }
+
+    let cpp = generated_cpp_beside(BESIDE_METER, &sealed).expect("the C++ machine is written");
+    for needle in [
+        "int meter_enter_sealed(struct meter_caller *sce_seam_caller, bool sce_seam_has_seal, \
+         const uint8_t *seal, size_t sce_seam_len_seal, ",
+        "const std::optional<std::vector<uint8_t>> sce_arg_0 = ",
+        "sce_arg_0.has_value(), sce_arg_0.has_value() ? sce_arg_0->data() : nullptr, \
+         sce_arg_0.has_value() ? sce_arg_0->size() : size_t{0}",
+    ] {
+        assert!(
+            cpp.contains(needle),
+            "the machine writes `{needle}`:\n{cpp}"
+        );
+    }
+    let cpp = generated_cpp_beside(BESIDE_METER, &tagged).expect("the C++ machine is written");
+    for needle in [
+        "uint8_t sce_out_result[4] = {};",
+        ".emplace(sce_out_result, sce_out_result + sce_outlen_result); }",
+    ] {
+        assert!(
+            cpp.contains(needle),
+            "the machine writes `{needle}`:\n{cpp}"
+        );
+    }
 }
 
 /// A seam whose operations carry a list of a count: `admit` takes one of

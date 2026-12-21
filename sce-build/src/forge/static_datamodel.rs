@@ -7564,10 +7564,10 @@ impl<'a> Judge<'a> {
     /// its parameter: a present value is lifted, `null` is the absent one, and
     /// a value of another type is refused at its own range. An argument whose
     /// evaluation can fail is refused as `validation/seam-call`, as an
-    /// action's is: a call of a seam is made whole or not at all. A list is
-    /// given by the name of a list variable whose type fits `ty`
-    /// ([`crate::forge::seam_call::list_argument`]), and any other argument
-    /// is refused as `validation/seam-call` too.
+    /// action's is: a call of a seam is made whole or not at all. A list, and
+    /// a byte string that may be absent, is given by the name of a variable
+    /// whose type fits `ty` ([`crate::forge::seam_call::named_argument`]),
+    /// and any other argument is refused as `validation/seam-call` too.
     fn handed_param(
         &self,
         ctx: &TypeCtx<'_>,
@@ -7595,8 +7595,8 @@ impl<'a> Judge<'a> {
                 at.and_then(|l| l.col),
             )
         };
-        if matches!(ty, crate::forge::value_type::ValueType::List { .. }) {
-            return crate::forge::seam_call::list_argument(self.scope, written, &param.name, ty)
+        if crate::forge::seam_call::given_by_name(ty) {
+            return crate::forge::seam_call::named_argument(self.scope, written, &param.name, ty)
                 .map(|_| ())
                 .map_err(refused);
         }

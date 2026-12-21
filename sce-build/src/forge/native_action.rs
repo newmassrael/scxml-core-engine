@@ -1013,11 +1013,12 @@ fn check_seam_action(
             .find(|(name, _)| *name == arg.name)
             .map(|(_, ty)| ty)
             .expect("held: every argument names a parameter");
-        // A list is no value an expression reads: its argument names the list
+        // A list is no value an expression reads, and a byte string that may
+        // be absent none an expression of C11 makes: its argument names the
         // variable that holds it, which is judged as that name and no
         // expression.
-        if matches!(ty, crate::forge::value_type::ValueType::List { .. }) {
-            crate::forge::seam_call::list_argument(scope, &arg.expr, &arg.name, ty)
+        if crate::forge::seam_call::given_by_name(ty) {
+            crate::forge::seam_call::named_argument(scope, &arg.expr, &arg.name, ty)
                 .map_err(|why| refuse(at_arg(arg).as_ref(), &arg.expr, why))?;
             continue;
         }
@@ -3736,6 +3737,15 @@ impl CallRendering<'_> {
             // for a value that may be absent).
             if let Some(list) = &act.listed[position] {
                 held.push_str(&list.held(&local, &lowered.text));
+                held.push(' ');
+                args.push(format!("&{local}"));
+                continue;
+            }
+            // A byte string that may be absent is made in the `Option` of the
+            // seam's own type of it from the variable the argument names, and
+            // lent (docs/adr/0212, the order of work, step 6).
+            if let Some(absent) = &act.absent_bytes[position] {
+                held.push_str(&absent.held(&local, &lowered.text));
                 held.push(' ');
                 args.push(format!("&{local}"));
                 continue;

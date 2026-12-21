@@ -8795,9 +8795,18 @@ pub(crate) fn c11_record_wire_of(
                     format!("sce_forge_wire_real((double){field}.value)")
                 }
                 SceType::String => format!("sce_forge_wire_string({field}.value.data)"),
-                SceType::Bytes => format!(
-                    "sce_forge_wire_bytes((sce_forge_bytes_view_t){{ {field}.value.data, {field}.value.len }})"
-                ),
+                // A present byte string longer than its buffer, which a body of
+                // a seam written in C may answer, is refused whole, as one that
+                // is always present is, and never read past its buffer.
+                SceType::Bytes => {
+                    body.push_str(&format!(
+                        "    if ({field}.present && {field}.value.len > sizeof({field}.value.data)) {{\n        \
+return false;\n    }}\n"
+                    ));
+                    format!(
+                        "sce_forge_wire_bytes((sce_forge_bytes_view_t){{ {field}.value.data, {field}.value.len }})"
+                    )
+                }
                 // The name the enum declares for the value, which the wire carries
                 // as a string; a value no variant names is written as none is.
                 SceType::Enum(r) => {

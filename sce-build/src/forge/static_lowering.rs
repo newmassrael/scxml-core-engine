@@ -13507,6 +13507,7 @@ pub fn lower(
         keyed_loops: Default::default(),
         next_if_ordinal: std::cell::Cell::new(max_if_ordinal(model) + 1),
         host_optional: std::cell::Cell::new(false),
+        calls_seams: !model.imported_seams.is_empty(),
         composed: ComposedNames::of(model, target, machine, &held_enums),
         held_enums: held_enums.clone(),
         type_scope: crate::forge::value_path::statechart_scope(model),
@@ -18491,6 +18492,12 @@ struct Rewrites<'m> {
     /// where the target's import is not read off the generated text. Set by the
     /// walk where it meets one, read once it is done.
     host_optional: std::cell::Cell<bool>,
+    /// Whether the document imports a seam, so that every host operation it
+    /// calls is an operation of one (docs/adr/0170, the amendment of order step
+    /// 6, item 8), whose site holds each argument in the type the seam's unit
+    /// takes (`crate::forge::seam_call::act_sites`) and not in the host
+    /// interface's.
+    calls_seams: bool,
     /// What the walks over a composed value read of the machine (docs/adr/0086):
     /// the type a loop over a list the payload holds names its item and list
     /// by. `None` for a target that spells no composed value.
@@ -36042,13 +36049,15 @@ fn lower_action(
         // be absent is the parameter of the backend's optional type over its element
         // (docs/adr/0055, step 10), which a target with no spelling of one for that
         // element refuses by name. Validation judged the arguments; one it refused
-        // is not asked about again.
+        // is not asked about again. An operation of a seam is no method of the host
+        // interface: its site holds the argument in the seam's own type, which every
+        // lane that calls a seam spells (docs/adr/0212, the order of work, step 6).
         "native_action" => {
             for param in &action.params {
                 if let Ok(EntryType::Optional { elem }) =
                     crate::forge::native_action::static_argument_type(ctx, param)
                 {
-                    if !target.holds_host_optional(&elem) {
+                    if !rewrites.calls_seams && !target.holds_host_optional(&elem) {
                         return Err(optional_not_lowered(
                             &format!(
                                 "`<sce:arg expr=\"{}\">` of the host operation `{}`, of type \

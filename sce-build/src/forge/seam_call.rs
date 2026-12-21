@@ -670,9 +670,10 @@ fn plain(scalar: &SceType) -> bool {
 /// (the amendment for the first seam written above another, item 1); a byte
 /// string and a text as they are, at the seam's bound (the amendment for a call
 /// that carries a byte string and a text); of the values that may be absent, a
-/// `bool` and an integer either way and a text an operation answers; and, of
-/// the lists of a count, one of integers and one of texts an operation takes
-/// (the amendment for a value that may be absent). Why a call carries no value
+/// `bool`, an integer and a byte string either way (docs/adr/0212, the order
+/// of work, step 6) and a text an operation answers; and, of the lists of a
+/// count, one of integers and one of texts an operation takes (the amendment
+/// for a value that may be absent). Why a call carries no value
 /// of `ty`, as a refusal of one ends, for every other type.
 pub(crate) fn carried(
     ty: &SeamType,
@@ -690,6 +691,7 @@ pub(crate) fn carried(
         ) => Ok(sequence.clone()),
         Some(absent @ ValueType::Optional { elem }) => match (&**elem, carriage) {
             (ValueType::Scalar(scalar), _) if plain(scalar) => Ok(absent.clone()),
+            (ValueType::Bytes { .. }, _) => Ok(absent.clone()),
             (ValueType::Text { .. } | ValueType::Regexp { .. }, Carriage::Answered) => {
                 Ok(absent.clone())
             }
@@ -741,17 +743,19 @@ fn written_type(ty: &SeamType) -> String {
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
 const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumeration, a byte \
-                       string and a text, a bool or an integer that may be absent, a list of a \
-                       count of integers or of texts an operation takes, and a record of the \
-                       values an operation answers, field by field: a handle is the world's \
-                       alone, and a fixed array joins with the first seam that needs one";
+                       string and a text, a bool, an integer or a byte string that may be \
+                       absent, a list of a count of integers or of texts an operation takes, \
+                       and a record of the values an operation answers, field by field: a \
+                       handle is the world's alone, and a fixed array joins with the first \
+                       seam that needs one";
 
 /// Why a call does not carry a value that may be absent of an element it does
 /// not, as each refusal of one ends: a text is lifted into a value that may be
-/// absent inside no expression of C11, so none is given as a parameter.
-const ABSENT: &str = "of the values that may be absent a call carries a bool and an integer, \
-                      and a text where an operation answers one: any other joins with the first \
-                      seam that needs one";
+/// absent inside no expression of C11, so none is given as a parameter, and an
+/// enumeration's crosses no entry of a seam's C11 header.
+const ABSENT: &str = "of the values that may be absent a call carries a bool, an integer and a \
+                      byte string, and a text where an operation answers one: any other joins \
+                      with the first seam that needs one";
 
 /// Why a call does not carry a list of a count of an element it does not, or
 /// one an operation answers, as each refusal of one ends: a list variable is
@@ -762,32 +766,57 @@ const LISTED: &str = "of the lists of a count a call carries one of fixed-width 
                       one of texts, where an operation takes one: any other joins with the \
                       first seam that needs one";
 
-/// The list variable of `scope` the argument `written` names for the
-/// parameter `param` of a call of a seam, whose type `ty` is a list of a
-/// count a call carries ([`carried`]): a list is no value an expression reads
-/// ([`crate::forge::type_ctx::StaticScope::list_read_as_value`]), so the
-/// argument is the name of the list variable that holds it whole, and the
-/// variable's type fits the parameter's (docs/adr/0086, section 5.1), so the
-/// copy the site makes of it refuses nothing. Why the argument gives the
-/// parameter no list otherwise, as the detail of a `validation/seam-call`.
-pub(crate) fn list_argument<'s>(
+/// Whether a parameter of `ty`, a type a call carries ([`carried`]), is given
+/// by the name of the variable that holds its value whole ([`named_argument`]):
+/// a list of a count, which no expression reads as a value, and a byte string
+/// that may be absent, which no expression of C11 makes, absent or lifted
+/// (docs/adr/0055, section 5), so that every lane hands the operation the
+/// value a variable holds (docs/adr/0212, the order of work, step 6).
+pub(crate) fn given_by_name(ty: &ValueType) -> bool {
+    match ty {
+        ValueType::List { .. } => true,
+        ValueType::Optional { elem } => matches!(**elem, ValueType::Bytes { .. }),
+        _ => false,
+    }
+}
+
+/// The variable of `scope` the argument `written` names for the parameter
+/// `param` of a call of a seam, whose type `ty` a call carries and gives by
+/// name ([`given_by_name`]): a list of a count is no value an expression reads
+/// ([`crate::forge::type_ctx::StaticScope::list_read_as_value`]), and a byte
+/// string that may be absent no value an expression of C11 makes, so the
+/// argument is the name of the variable of that kind that holds it whole, and
+/// the variable's type fits the parameter's (docs/adr/0086, section 5.1), so
+/// the copy the site makes of it refuses nothing. Why the argument gives the
+/// parameter no such value otherwise, as the detail of a `validation/seam-call`.
+pub(crate) fn named_argument<'s>(
     scope: &'s crate::forge::type_ctx::StaticScope,
     written: &str,
     param: &str,
     ty: &ValueType,
 ) -> Result<&'s crate::model::Variable, String> {
     let name = written.trim();
+    let (what, holder) = match ty {
+        ValueType::List { .. } => ("a list", "the list variable"),
+        _ => ("a byte string that may be absent", "the variable"),
+    };
     let held = scope.variables.iter().find_map(|var| {
         let place = crate::forge::value_path::variable_place(var)?;
-        (var.id == name && matches!(place.ty, ValueType::List { .. })).then_some((var, place))
+        let alike = matches!(
+            (&place.ty, ty),
+            (ValueType::List { .. }, ValueType::List { .. })
+                | (ValueType::Optional { .. }, ValueType::Optional { .. })
+        );
+        (var.id == name && alike).then_some((var, place))
     });
     let Some((var, place)) = held else {
         return Err(format!(
-            "the parameter '{param}' is `{ty}`, and a call of a seam is given a list by the \
-             name of the list variable that holds it whole: '{name}' names none"
+            "the parameter '{param}' is `{ty}`, and a call of a seam is given {what} by the \
+             name of {holder} that holds it whole: '{name}' names none"
         ));
     };
-    // The elements a call's list holds name no document, so no alias is read.
+    // The elements a call's list holds, and the bytes of a value that may be
+    // absent, name no document, so no alias is read.
     let names = crate::forge::static_datamodel::ScopedNames {
         from: None,
         to: None,
@@ -1408,7 +1437,8 @@ fn lowered_param(
 #[derive(Debug, Clone)]
 pub(crate) struct SeamArgument {
     /// The argument as the lane's code: the value an expression computes, or,
-    /// for a list of a count, the list variable as the machine reads it.
+    /// for a value given by name ([`given_by_name`]), the variable as the
+    /// machine reads it.
     pub text: String,
     /// Whether it reads the typed payload of the event the call's transition
     /// takes, so the call sits under the payload's guard.
@@ -1423,8 +1453,8 @@ pub(crate) struct SeamArgument {
 /// The argument `arg` gives a parameter of the type `ty`, a type a call
 /// carries ([`carried`]), lowered for `lang`: the one rule an argument of a
 /// call of a seam is lowered by, whichever form writes the call and whichever
-/// lane makes it. A list of a count is the list variable the argument names,
-/// as the machine reads it ([`list_argument`];
+/// lane makes it. A value given by name ([`given_by_name`]) is the variable
+/// the argument names, as the machine reads it ([`named_argument`];
 /// [`crate::forge::static_lowering::held_variable`]), which reads no payload
 /// and cannot fail; every other value is lowered into the parameter's type
 /// as an action's argument is
@@ -1441,7 +1471,7 @@ pub(crate) fn lower_argument(
     held_enums: &BTreeMap<String, EnumModel>,
     ty: &ValueType,
 ) -> Option<SeamArgument> {
-    if matches!(ty, ValueType::List { .. }) {
+    if given_by_name(ty) {
         let text = crate::forge::static_lowering::held_variable(scope, arg.expr.trim(), lang)?;
         return Some(SeamArgument {
             text,
@@ -1521,6 +1551,50 @@ impl RustList {
     }
 }
 
+/// How a Rust machine makes the byte string that may be absent a parameter of
+/// a seam takes from the variable an argument names ([`named_argument`]): the
+/// `Option` of the seam's own type of the byte string, made from the bytes of
+/// the present value the variable holds, which the build proved fit the
+/// parameter's bound, so the copy refuses nothing (docs/adr/0133), and lent
+/// (docs/adr/0212, the order of work, step 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RustAbsentBytes {
+    /// The seam's own type of the byte string ([`rust_sequence_type`]).
+    ty: String,
+    /// The most bytes the parameter's byte string holds.
+    bound: u32,
+}
+
+impl RustAbsentBytes {
+    /// How a byte string that may be absent of `ty` is made for the seam
+    /// `seam`; `None` for a type of any other value.
+    fn of(seam: &SeamModel, ty: &ValueType) -> Option<Self> {
+        let ValueType::Optional { elem } = ty else {
+            return None;
+        };
+        let ValueType::Bytes { max } = &**elem else {
+            return None;
+        };
+        Some(Self {
+            ty: rust_sequence_type(seam, elem)?,
+            bound: max.max,
+        })
+    }
+
+    /// The statement that holds in `local` the value made from `from`, the
+    /// variable as the machine reads it, whatever type the machine holds the
+    /// bytes in: each derefs to the slice of them. The call lends it by
+    /// reference.
+    pub(crate) fn held(&self, local: &str, from: &str) -> String {
+        let Self { ty, bound } = self;
+        let present = crate::forge::rust_optional::PRESENT;
+        format!(
+            "let {local}: Option<{ty}> = {from}.as_ref().map(|{present}| {{ \
+             let {present}: &[u8] = {present}; {ty}::within::<{bound}>({present}) }});"
+        )
+    }
+}
+
 /// The module of the runtime a Rust machine names the bounded list by, the
 /// one crate a seam's unit names it from too.
 const RUST_LIST_HOME: &str = crate::forge::composed_lowering::RUST_PORTABLE;
@@ -1581,18 +1655,19 @@ pub(crate) fn rust_call_sites(
                             "validated: an argument a call hands over is held to its \
                              parameter's type",
                         );
-                    // A list of a count is copied into the seam's own type
-                    // of it and lent; a value that may be absent is held as
-                    // the value it is.
-                    match RustList::of(&imported.seam, ty) {
-                        Some(list) => {
-                            bindings.push(list.held(&local, &lowered.text));
-                            args.push(format!("&{local}"));
-                        }
-                        None => {
-                            bindings.push(format!("let {local} = {};", lowered.text));
-                            args.push(local);
-                        }
+                    // A list of a count and a byte string that may be absent
+                    // are copied into the seam's own type of each and lent;
+                    // any other value that may be absent is held as the
+                    // value it is.
+                    if let Some(list) = RustList::of(&imported.seam, ty) {
+                        bindings.push(list.held(&local, &lowered.text));
+                        args.push(format!("&{local}"));
+                    } else if let Some(absent) = RustAbsentBytes::of(&imported.seam, ty) {
+                        bindings.push(absent.held(&local, &lowered.text));
+                        args.push(format!("&{local}"));
+                    } else {
+                        bindings.push(format!("let {local} = {};", lowered.text));
+                        args.push(local);
                     }
                     continue;
                 }
@@ -1654,6 +1729,14 @@ pub(crate) fn rust_call_sites(
                                  ::sce_rust_runtime::SceString::from(present.as_str()))"
                             )
                         }
+                        // A byte string that may be absent is held where it is
+                        // present in the storage the machine's records choose,
+                        // as one that is always present is.
+                        ValueType::Optional { elem }
+                            if matches!(**elem, ValueType::Bytes { .. }) =>
+                        {
+                            format!("{name}: {value}.map(|present| present.into_storage())")
+                        }
                         _ => match rust_enum_crossing(machine_name, ty) {
                             Some((_, from_seam)) => format!("{name}: {from_seam}({value})"),
                             None if *name == value => value,
@@ -1707,6 +1790,11 @@ pub(crate) struct RustSeamAct {
     /// a count it takes is made from the list variable the argument names and
     /// lent ([`RustList`]); `None` for a value of any other type.
     pub listed: Vec<Option<RustList>>,
+    /// For each parameter, in the order of [`Self::params`], how the byte
+    /// string that may be absent it takes is made from the variable the
+    /// argument names and lent ([`RustAbsentBytes`]); `None` for a value of
+    /// any other type.
+    pub absent_bytes: Vec<Option<RustAbsentBytes>>,
     /// The breach a fault named `fault` raises ([`rust_breach`]).
     pub breach: String,
 }
@@ -1740,6 +1828,11 @@ fn rust_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, Ru
                     .params
                     .iter()
                     .map(|(_, ty)| RustList::of(&imported.seam, ty))
+                    .collect(),
+                absent_bytes: found
+                    .params
+                    .iter()
+                    .map(|(_, ty)| RustAbsentBytes::of(&imported.seam, ty))
                     .collect(),
                 params: found.params,
                 breach: rust_breach(&imported.seam, "fault"),
@@ -1893,6 +1986,13 @@ pub(crate) enum C11Held {
     /// ([`crate::forge::generator::SeamCList`]), filled element by element
     /// from the list variable the argument names, and passed by its address.
     Listed(crate::forge::generator::SeamCList),
+    /// A byte string of at most `capacity` bytes that may be absent, held in
+    /// the struct `sce/c/forge/optional.h` gives it, `ty`, which the seam's
+    /// header names too: whether it is present, and where it is, its bytes
+    /// filled where they stand from the view of the variable the argument
+    /// names ([`given_by_name`]), as a byte string's are ([`C11Fill::Bytes`]);
+    /// passed by its address (docs/adr/0212, the order of work, step 6).
+    AbsentLent { ty: String, capacity: u32 },
 }
 
 /// How a C11 machine fills the buffer of a byte string or a text a call of a
@@ -1946,7 +2046,16 @@ impl C11Held {
             ValueType::Scalar(scalar) => Some(Self::Value(
                 crate::forge::generator::c_type(scalar).to_string(),
             )),
-            ValueType::Optional { elem } => c11_absent_type(elem).map(Self::Value),
+            ValueType::Optional { elem } => match &**elem {
+                ValueType::Bytes { max } => crate::forge::static_lowering::c11_optional_type(
+                    &crate::forge::static_lowering::c_bytes_storage_type(max.max),
+                )
+                .map(|ty| Self::AbsentLent {
+                    ty,
+                    capacity: max.max,
+                }),
+                other => c11_absent_type(other).map(Self::Value),
+            },
             ValueType::List { elem, .. } if listed(elem) => {
                 crate::forge::generator::seam_c_list(&imported.seam, ty).map(Self::Listed)
             }
@@ -1957,7 +2066,7 @@ impl C11Held {
     /// The C type the value is held in.
     fn ty(&self) -> &str {
         match self {
-            Self::Value(ty) | Self::Lent { ty, .. } => ty,
+            Self::Value(ty) | Self::Lent { ty, .. } | Self::AbsentLent { ty, .. } => ty,
             Self::Listed(list) => &list.ty,
         }
     }
@@ -1970,6 +2079,25 @@ impl C11Held {
         match self {
             Self::Value(_) => (format!("{at} = {text};"), at.to_string()),
             Self::Lent { fill, .. } => (fill.statement(at, text), format!("&{at}")),
+            // Cleared first, so an absent value holds no byte, as
+            // `sce/c/forge/optional.h` says one is; a present one's bytes are
+            // read as an expression reads them.
+            Self::AbsentLent { capacity, .. } => {
+                let view = crate::forge::expr::c_present_read(
+                    text,
+                    crate::forge::types::InferredType::Optional(
+                        crate::forge::types::OptionalElem::Bytes,
+                    ),
+                );
+                let fill = C11Fill::Bytes(*capacity).statement(&format!("({at}).value"), &view);
+                (
+                    format!(
+                        "memset(&({at}), 0, sizeof({at})); ({at}).present = ({text}).present; \
+                         if (({at}).present) {{ {fill} }}"
+                    ),
+                    format!("&{at}"),
+                )
+            }
             // The list variable holds `len` elements at `data`, a text in the
             // buffer its bound gives it; the count the seam's struct holds is
             // the count copied, which is the variable's, since its type fits
@@ -2152,7 +2280,9 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
 /// one a body made longer than its type holds is refused whole where the
 /// record is written, never cut. A value that may be absent is the one struct
 /// on both sides and is taken whole, a text's buffer ended at its bound first,
-/// as a text's is.
+/// as a text's is; a byte string that may be absent keeps the length the body
+/// gave, and the record's writer refuses one past its buffer whole
+/// ([`crate::forge::generator::c11_record_wire_of`]).
 fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
     match ty {
         ValueType::Optional { elem } if matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. }) => format!(
@@ -2524,6 +2654,11 @@ pub(crate) enum CppHeld {
     /// answers and never takes: taken back as whether it is present and a
     /// buffer of that many bytes and a terminator's.
     AbsentText { max: u32 },
+    /// A byte string of at most `max` bytes that may be absent: handed as
+    /// whether it is present, its bytes and their count, and taken back as
+    /// whether it is present, a buffer of that many bytes and the count the
+    /// body gave (docs/adr/0212, the order of work, step 6).
+    AbsentBytes { max: u32 },
     /// A list of a count of integers, each in the type named, which an
     /// entry takes and never answers: handed as its elements and their
     /// count. A list of texts, which an entry takes too, is held by no C++
@@ -2563,11 +2698,16 @@ impl CppHeld {
                 }
                 _ => return None,
             },
+            (EntryCrossing::AbsentBytes, ValueType::Optional { elem }) => match &**elem {
+                ValueType::Bytes { max } => Self::AbsentBytes { max: max.max },
+                _ => return None,
+            },
             (
                 EntryCrossing::Number
                 | EntryCrossing::Text
                 | EntryCrossing::Bytes
-                | EntryCrossing::AbsentText,
+                | EntryCrossing::AbsentText
+                | EntryCrossing::AbsentBytes,
                 _,
             ) => return None,
         })
@@ -2607,6 +2747,14 @@ impl CppHeld {
             Self::AbsentText { .. } => {
                 unreachable!("a call carries no text that may be absent as a parameter (carried)")
             }
+            // The bytes of one that is absent are none, at no address.
+            Self::AbsentBytes { .. } => (
+                format!("const std::optional<std::vector<uint8_t>> {local} = {text};"),
+                format!(
+                    ", {local}.has_value(), {local}.has_value() ? {local}->data() : nullptr, \
+                     {local}.has_value() ? {local}->size() : size_t{{0}}"
+                ),
+            ),
             // The elements are copied out of the list variable, which lends
             // them through its iterators whatever it holds them in.
             Self::Listed(spelled) => (
@@ -2699,6 +2847,30 @@ impl CppHeld {
                     passed: format!(", &{has}, {out}, sizeof({out})"),
                     check: None,
                     fill: format!("if ({has}) {{ {filled} = std::string({out}); }}"),
+                }
+            }
+            // The record's field starts absent, and is filled where the entry
+            // answered a value that is present, of no more bytes than its type
+            // holds, as a byte string is.
+            Self::AbsentBytes { max } => {
+                let has = format!("sce_outhas_{field}");
+                let len = format!("sce_outlen_{field}");
+                CppTaken {
+                    // An array of no element is no C++ array.
+                    place: format!(
+                        "bool {has} = false; uint8_t {out}[{}] = {{}}; size_t {len} = 0;",
+                        (*max).max(1)
+                    ),
+                    passed: format!(", &{has}, {out}, {max}, &{len}"),
+                    check: Some(CppAnswerCheck {
+                        hold: String::new(),
+                        unheld: format!("{has} && {len} > {max}"),
+                        why: format!(
+                            "{written} answered more bytes than the {max} the type of \
+                             '{field}' holds"
+                        ),
+                    }),
+                    fill: format!("if ({has}) {{ {filled}.emplace({out}, {out} + {len}); }}"),
                 }
             }
             Self::Listed(_) => {
@@ -3247,12 +3419,15 @@ mod tests {
         }
     }
 
-    /// Of the values that may be absent a call carries a `bool` and an integer
-    /// either way, each handed over in its own type and a field of no request,
-    /// and a text where an operation answers one; a text given as a parameter,
-    /// a byte string and a value of an enumeration are refused in words of
-    /// their own. Red if `carried` admits one a lane holds no value of, takes
-    /// the direction for nothing, or `handed` leaves one in the request.
+    /// Of the values that may be absent a call carries a `bool`, an integer
+    /// and a byte string either way, each handed over in its own type and a
+    /// field of no request, the byte string by the name of the variable that
+    /// holds it, and a text where an operation answers one; a text given as a
+    /// parameter and a value of an enumeration are refused in words of their
+    /// own. Red if `carried` admits one a lane holds no value of, or refuses
+    /// the byte string (the `ValueType::Bytes` arm of its value that may be
+    /// absent), takes the direction for nothing, `handed` leaves one in the
+    /// request, or `given_by_name` reads a value an expression makes by name.
     #[test]
     fn a_value_that_may_be_absent_is_carried_where_every_lane_holds_one() {
         let seam = seam_importing(Some("tx"), None, true);
@@ -3275,16 +3450,30 @@ mod tests {
             carried(&SeamType::Value(text), &seam, Carriage::Taken),
             Err(ABSENT.to_string())
         );
+        let tag = absent(ValueType::Bytes { max: Bound::of(8) });
+        for carriage in [Carriage::Taken, Carriage::Answered] {
+            assert_eq!(
+                carried(&SeamType::Value(tag.clone()), &seam, carriage),
+                Ok(tag.clone())
+            );
+        }
+        assert!(handed(&tag) && given_by_name(&tag), "{tag}");
         let variant = ValueType::Scalar(SceType::Enum(EnumRef {
             alias: "tx_result".to_string(),
         }));
-        for elem in [ValueType::Bytes { max: Bound::of(8) }, variant] {
-            for carriage in [Carriage::Taken, Carriage::Answered] {
-                assert_eq!(
-                    carried(&SeamType::Value(absent(elem.clone())), &seam, carriage),
-                    Err(ABSENT.to_string())
-                );
-            }
+        for carriage in [Carriage::Taken, Carriage::Answered] {
+            assert_eq!(
+                carried(&SeamType::Value(absent(variant.clone())), &seam, carriage),
+                Err(ABSENT.to_string())
+            );
+        }
+        // An expression makes every other value a call hands over.
+        for made in [
+            absent(ValueType::Scalar(SceType::Uint32)),
+            absent(ValueType::Text { max: Bound::of(16) }),
+            ValueType::Bytes { max: Bound::of(8) },
+        ] {
+            assert!(!given_by_name(&made), "{made}");
         }
         // A value every call carries present is a field of the request.
         assert!(!handed(&ValueType::Scalar(SceType::Uint32)));
@@ -3319,8 +3508,94 @@ mod tests {
             Some(CppHeld::AbsentText { max: 16 })
         );
         let tag = absent(ValueType::Bytes { max: Bound::of(8) });
-        assert_eq!(C11Held::of(&seam, &tag), None);
-        assert_eq!(CppHeld::of("Shop", &seam, &tag), None);
+        assert_eq!(
+            C11Held::of(&seam, &tag),
+            Some(C11Held::AbsentLent {
+                ty: "sce_optional_bytes_8_t".to_string(),
+                capacity: 8
+            })
+        );
+        assert_eq!(
+            CppHeld::of("Shop", &seam, &tag),
+            Some(CppHeld::AbsentBytes { max: 8 })
+        );
+        let variant = absent(ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "tx_result".to_string(),
+        })));
+        assert_eq!(C11Held::of(&seam, &variant), None);
+        assert_eq!(CppHeld::of("Shop", &seam, &variant), None);
+    }
+
+    /// A byte string that may be absent crosses every lane as whether it is
+    /// present and its bytes: a C11 machine clears the struct the seam takes,
+    /// copies the flag and fills the bytes where it is present, and passes its
+    /// address; a C++ machine hands an entry the flag, the bytes and their
+    /// count, none where it is absent, and takes back the flag, the bytes and
+    /// the count, refusing a count past the bound; a Rust machine makes the
+    /// `Option` of the seam's type from the bytes the variable holds. Red if
+    /// `C11Held::hold` passes the struct by value or fills an absent one,
+    /// `CppHeld::hold` reads the bytes of an absent value, `CppHeld::take`
+    /// fills a field the entry answered absent or takes a count past the
+    /// bound, or `RustAbsentBytes::held` lends the machine's own type.
+    #[test]
+    fn a_byte_string_that_may_be_absent_crosses_every_lane_as_a_flag_and_its_bytes() {
+        let at = "sm->scratch.seam_calls.start_seal.a0";
+        let held = C11Held::AbsentLent {
+            ty: "sce_optional_bytes_8_t".to_string(),
+            capacity: 8,
+        };
+        let (statement, passed) = held.hold(0, at, "sm->policy.v_seal");
+        assert_eq!(passed, format!("&{at}"));
+        assert!(
+            statement.starts_with(&format!(
+                "memset(&({at}), 0, sizeof({at})); ({at}).present = (sm->policy.v_seal).present; \
+                 if (({at}).present) {{ "
+            )),
+            "{statement}"
+        );
+        let filled = format!("(({at}).value).len = sce_held_;");
+        for needle in [
+            "sm->policy.v_seal.value.data, sm->policy.v_seal.value.len",
+            filled.as_str(),
+            "sce_bytes_.len < 8u ? sce_bytes_.len : 8u",
+        ] {
+            assert!(statement.contains(needle), "{needle} in {statement}");
+        }
+
+        assert_eq!(
+            CppHeld::AbsentBytes { max: 8 }.hold(1, "policy_.seal"),
+            (
+                "const std::optional<std::vector<uint8_t>> sce_arg_1 = policy_.seal;".to_string(),
+                ", sce_arg_1.has_value(), sce_arg_1.has_value() ? sce_arg_1->data() : nullptr, \
+                 sce_arg_1.has_value() ? sce_arg_1->size() : size_t{0}"
+                    .to_string()
+            )
+        );
+        let tag = CppHeld::AbsentBytes { max: 4 }.take("tag", "meter.tagged");
+        assert_eq!(
+            tag.place,
+            "bool sce_outhas_tag = false; uint8_t sce_out_tag[4] = {}; size_t sce_outlen_tag = 0;"
+        );
+        assert_eq!(
+            tag.passed,
+            ", &sce_outhas_tag, sce_out_tag, 4, &sce_outlen_tag"
+        );
+        let check = tag.check.expect("a count past the bound is refused");
+        assert_eq!(check.unheld, "sce_outhas_tag && sce_outlen_tag > 4");
+        assert_eq!(
+            tag.fill,
+            "if (sce_outhas_tag) { sce_record.tag.emplace(sce_out_tag, sce_out_tag + sce_outlen_tag); }"
+        );
+
+        let rust = RustAbsentBytes {
+            ty: "MeterBytes4".to_string(),
+            bound: 4,
+        };
+        assert_eq!(
+            rust.held("seam_arg_seal", "self.policy.seal"),
+            "let seam_arg_seal: Option<MeterBytes4> = self.policy.seal.as_ref().map(|sce_present| { \
+             let sce_present: &[u8] = sce_present; MeterBytes4::within::<4>(sce_present) });"
+        );
     }
 
     /// A value that may be absent is handed to a C11 seam as the struct it is

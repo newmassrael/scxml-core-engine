@@ -866,6 +866,10 @@ pub(crate) enum EntryCrossing {
     /// present, then the buffer and the bytes it holds, as a text's. No entry
     /// takes one ([`Self::given`]).
     AbsentText,
+    /// A byte string that may be absent: whether it is present, then what a
+    /// byte string crosses as, where it is taken and where it is answered
+    /// (docs/adr/0212, the order of work, step 6).
+    AbsentBytes,
     /// A list of a count of integers, each in the type named, where it is
     /// taken: its elements and their count. No entry answers one
     /// ([`Self::answers`]).
@@ -894,8 +898,8 @@ impl EntryCrossing {
 
     /// How a value of `ty` crosses; `None` for a type no entry carries: a
     /// fixed array, which no statechart holds a value of, a value that may
-    /// be absent of any element but a `bool`, an integer and a text, and a
-    /// list of a count of any element but an integer and a text.
+    /// be absent of any element but a `bool`, an integer, a byte string and
+    /// a text, and a list of a count of any element but an integer and a text.
     pub(crate) fn of(ty: &ValueType) -> Option<Self> {
         Some(match ty {
             TypeOf::Scalar(SceType::Enum(_)) => Self::Number,
@@ -905,6 +909,7 @@ impl EntryCrossing {
             TypeOf::Optional { elem } => match &**elem {
                 TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Absent(c_type(scalar)),
                 TypeOf::Text { .. } | TypeOf::Regexp { .. } => Self::AbsentText,
+                TypeOf::Bytes { .. } => Self::AbsentBytes,
                 _ => return None,
             },
             TypeOf::List { elem, max } if !fixed(max) => match &**elem {
@@ -939,6 +944,11 @@ impl EntryCrossing {
             Self::Bytes => format!("const uint8_t *{ident}, size_t {}", entry_len(ident)),
             Self::Text => format!("const char *{ident}"),
             Self::Absent(ty) => format!("bool {}, {ty} {ident}", entry_has(ident)),
+            Self::AbsentBytes => format!(
+                "bool {}, const uint8_t *{ident}, size_t {}",
+                entry_has(ident),
+                entry_len(ident)
+            ),
             Self::AbsentText => {
                 unreachable!("no entry takes a text that may be absent (EntryShape::of)")
             }
@@ -960,6 +970,9 @@ impl EntryCrossing {
             Self::Text => format!("char *{out}, size_t {cap}"),
             Self::Absent(ty) => format!("bool *{has}, {ty} *{out}"),
             Self::AbsentText => format!("bool *{has}, char *{out}, size_t {cap}"),
+            Self::AbsentBytes => {
+                format!("bool *{has}, uint8_t *{out}, size_t {cap}, size_t *{len}")
+            }
             Self::Listed(_) | Self::ListedTexts => {
                 unreachable!("no entry answers a list of a count (EntryShape::of)")
             }
@@ -1069,7 +1082,9 @@ impl<'m> EntryShape<'m> {
             .any(|crossing| {
                 matches!(
                     crossing,
-                    EntryCrossing::Absent(_) | EntryCrossing::AbsentText
+                    EntryCrossing::Absent(_)
+                        | EntryCrossing::AbsentText
+                        | EntryCrossing::AbsentBytes
                 )
             })
     }
@@ -2766,6 +2781,28 @@ fn c_entry_item(
                 body.push("}".to_string());
                 arguments.push_str(&format!(", {}", held(ident)));
             }
+            // A byte string that may be absent is held in the struct the
+            // operation takes it in, cleared, and filled where it is present
+            // with the bytes given, no more than its buffer holds: the machine
+            // that calls the entry proved its value fits the parameter's bound.
+            (EntryCrossing::AbsentBytes, _) => {
+                let ty = names.slot(l, &param.sce_type);
+                let (held, len) = (held(ident), entry_len(ident));
+                body.push(format!("{ty} {held};"));
+                body.push(format!("sce_seam_clear(&{held}, sizeof({held}));"));
+                body.push(format!("if ({}) {{", entry_has(ident)));
+                body.push(format!("    {held}.present = true;"));
+                body.push(format!(
+                    "    {held}.value.len = {len} < sizeof({held}.value.data) ? {len} : \
+                     sizeof({held}.value.data);"
+                ));
+                body.push(format!(
+                    "    (void)sce_seam_copy_bytes({held}.value.data, sizeof({held}.value.data), \
+                     {ident}, {held}.value.len, {held}.value.len);"
+                ));
+                body.push("}".to_string());
+                arguments.push_str(&format!(", &{held}"));
+            }
             (EntryCrossing::AbsentText, _) => {
                 unreachable!("no entry takes a text that may be absent (EntryShape::of)")
             }
@@ -2840,6 +2877,14 @@ fn c_entry_item(
             EntryCrossing::AbsentText => format!(
                 "*{has} = {answered}.present; sce_seam_copy_text({out}, {cap}, \
                  {answered}.value.data, sizeof({answered}.value.data) - 1u);"
+            ),
+            // The count of one that is absent is none; a present one's is the
+            // body's own, which a caller holds to its bound, as a byte
+            // string's.
+            EntryCrossing::AbsentBytes => format!(
+                "*{has} = {answered}.present; *{len} = {answered}.present ? \
+                 sce_seam_copy_bytes({out}, {cap}, {answered}.value.data, {answered}.value.len, \
+                 sizeof({answered}.value.data)) : 0u;"
             ),
             EntryCrossing::Listed(_) | EntryCrossing::ListedTexts => {
                 unreachable!("no entry answers a list of a count (EntryShape::of)")

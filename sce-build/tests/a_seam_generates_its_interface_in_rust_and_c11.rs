@@ -915,11 +915,14 @@ fn an_entry_carries_each_value_in_a_type_c_and_cpp_spell_alike() {
 /// struct `sce/c/forge/optional.h` gives the value is the header's, and a C++
 /// machine names none of it. The entry fills the struct the checked call takes
 /// member by member, absent unless the caller said present, and hands the
-/// answer back as the flag and the value. An operation that takes a text that
-/// may be absent, or carries a byte string that may be, is a checked call and
-/// has no entry. Red if the struct crosses the entry, if a value the caller
-/// called absent is passed on as present, or if an entry is written over a
-/// value it cannot carry.
+/// answer back as the flag and the value. A byte string that may be absent
+/// crosses either way as the flag beside what a byte string crosses as,
+/// filled into the struct where the caller said present (docs/adr/0212, the
+/// order of work, step 6). An operation that takes a text that may be absent
+/// is a checked call and has no entry. Red if the struct crosses the entry,
+/// if a value the caller called absent is passed on as present, if the bytes
+/// of one are copied past its buffer, or if an entry is written over a value
+/// it cannot carry.
 #[test]
 fn an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value() {
     let body = r#"  <sce:operation name="peek" result="optional&lt;string[16]&gt;">
@@ -929,7 +932,10 @@ fn an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value() {
   <sce:operation name="named" result="uint8">
     <sce:param name="name" type="optional&lt;string[8]&gt;"/>
   </sce:operation>
-  <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;"/>"#;
+  <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;"/>
+  <sce:operation name="sealed" result="uint8">
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+  </sce:operation>"#;
     let source = probe(body, Language::C11).unwrap_or_else(|why| panic!("{why}"));
     let tail = "const char **sce_seam_clause, uint64_t *sce_seam_within_us, uint64_t \
                 *sce_seam_took_us)";
@@ -968,13 +974,50 @@ fn an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value() {
             "the entries lack `{expected}`:\n{source}"
         );
     }
-    for operation in ["named", "tagged"] {
+    let sealed = format!(
+        "int probe_enter_sealed(struct probe_caller *sce_seam_caller, bool sce_seam_has_seal, \
+         const uint8_t *seal, size_t sce_seam_len_seal, uint8_t *sce_seam_out, {tail} {{"
+    );
+    holds_in_order(
+        &source,
+        &[
+            sealed.as_str(),
+            "    sce_optional_bytes_4_t sce_seam_held_seal;",
+            "    sce_seam_clear(&sce_seam_held_seal, sizeof(sce_seam_held_seal));",
+            "    if (sce_seam_has_seal) {",
+            "        sce_seam_held_seal.present = true;",
+            "        sce_seam_held_seal.value.len = sce_seam_len_seal < \
+             sizeof(sce_seam_held_seal.value.data) ? sce_seam_len_seal : \
+             sizeof(sce_seam_held_seal.value.data);",
+            "        (void)sce_seam_copy_bytes(sce_seam_held_seal.value.data, \
+             sizeof(sce_seam_held_seal.value.data), seal, sce_seam_held_seal.value.len, \
+             sce_seam_held_seal.value.len);",
+            "    }",
+            "    if (!probe_call_sealed(sce_seam_caller, &sce_seam_held_seal, &sce_seam_answer, \
+             &sce_seam_fault)) {",
+        ],
+    );
+    for expected in [
+        format!(
+            "int probe_enter_tagged(struct probe_caller *sce_seam_caller, bool *sce_seam_outhas, \
+             uint8_t *sce_seam_out, size_t sce_seam_outcap, size_t *sce_seam_outlen, {tail};"
+        ),
+        "    *sce_seam_outhas = sce_seam_answer.present; *sce_seam_outlen = \
+         sce_seam_answer.present ? sce_seam_copy_bytes(sce_seam_out, sce_seam_outcap, \
+         sce_seam_answer.value.data, sce_seam_answer.value.len, \
+         sizeof(sce_seam_answer.value.data)) : 0u;"
+            .to_string(),
+    ] {
         assert!(
-            source.contains(&format!("static inline bool probe_call_{operation}("))
-                && !source.contains(&format!("probe_enter_{operation}")),
-            "`{operation}` is a checked call and has no entry:\n{source}"
+            source.contains(&expected),
+            "the entries lack `{expected}`:\n{source}"
         );
     }
+    assert!(
+        source.contains("static inline bool probe_call_named(")
+            && !source.contains("probe_enter_named"),
+        "`named` is a checked call and has no entry:\n{source}"
+    );
 }
 
 /// An entry carries a list of a count of integers an operation takes as its
