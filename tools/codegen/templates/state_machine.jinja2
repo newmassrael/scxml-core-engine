@@ -54,9 +54,9 @@
 #include <cstdlib>
 #include <variant>
 {% endif %}
-{% if model.emitted_transition_table or answer_schemas %}
+{# The policy holds its rows in `std::array`s (docs/adr/0236, D1), and so do a
+   declared transition table and the table of answer schemas. #}
 #include <array>
-{% endif %}
 {% if model.emitted_transition_table %}
 #include <cstddef>
 #include <optional>
@@ -157,6 +157,9 @@
    `validateConfiguration` is what `enterAt` refuses with. Unconditional
    because both halves of the name pair are. #}
 #include "core/ConfigurationHelper.h"
+{# docs/adr/0064, decision 8; docs/adr/0224: the rows the policy holds are the
+   one engine's, declared by its header, which is written to compile as C++. #}
+#include "sce/engine/tables.h"
 {% if cpp_links %}
 {# docs/adr/0233, D1 and D5: the table of a link's instances is the C
    runtime's, header-only and written to compile as C++, and each link the
@@ -469,27 +472,31 @@ template <{% for p in _sm_tpl_params %}{{ p }}{% if p == 'typename ParentStateMa
 {% endif %}
 class {{ model.name }};
 
-{# State enum #}
+{# State enum. docs/adr/0064, decision 8: declared from the rows the policy
+   holds (`engine`, `cpp_engine_tables`), as the C11 machine declares its own,
+   so a state's enumerator is its id in them, its position in document order. #}
 enum class State : uint8_t {
-    {% for state_name in model.states | sort %}
-    {{ state_name | capitalize }}{{ "," if not loop.last }}
+    {% for state in engine.states %}
+    {{ state.id | capitalize }} = {{ loop.index0 }}{{ "," if not loop.last }}
     {% endfor %}
 };
 
-{# Event enum #}
+{# Event enum. An event's enumerator is its number in the rows: `NONE`, the
+   null event, is 0, and each named event one past its place in the list the
+   rows number them by. #}
 enum class Event : uint8_t {
-    NONE,  // W3C SCXML 6.2: Default event for scheduler polling (no semantic meaning)
-    {% for event_name in model.events | sort %}
-    {{ event_name | to_cpp_event_variant }}{{ "," if not loop.last }}
+    NONE = 0,  // W3C SCXML 6.2: Default event for scheduler polling (no semantic meaning)
+    {% for event_name in engine.events %}
+    {{ event_name | to_cpp_event_variant }} = {{ loop.index }}{{ "," if not loop.last }}
     {% endfor %}
 };
 
 {# History enum: W3C SCXML 3.10 pseudo-states. They are named in target lists
    and never in a configuration, so they are not States. Empty when the
-   document declares none. #}
+   document declares none. A <history>'s enumerator is its id in the rows. #}
 enum class History : uint8_t {
-    {% for history_id in model.history_states | list | sort %}
-    {{ history_id | capitalize }}{{ "," if not loop.last }}
+    {% for history in engine.histories %}
+    {{ history.id | capitalize }} = {{ loop.index0 }}{{ "," if not loop.last }}
     {% endfor %}
 };
 
@@ -1315,48 +1322,150 @@ struct {{ model.name }}Policy {
     {{ model.name }}Policy& operator=({{ model.name }}Policy&&) = delete;
     {% endif %}
 
+    {# docs/adr/0064, decision 8; docs/adr/0242, order step 1: the document as
+       the one engine reads it, the rows of `sce/engine/tables.h` written from
+       `engine` (`cpp_engine_tables`, sce-build/src/generator.rs), which the C11
+       machine of the same document writes in the same text
+       (`c/engine_tables.jinja2`). A state's enumerator is its id in them, a
+       <history>'s its id and an event's its number, so the answers below about
+       the document's structure read them. #}
+    // docs/adr/0224: one row for each state, by its enumerator, which is its
+    // position in document order.
+    static constexpr std::array<sce_state_row_t, {{ engine.states | length }}> ENGINE_STATES{ {
+{% for state in engine.states %}
+        {{ state.row }}, /* {{ state.id }} */
+{% endfor %}
+    } };
+{% if engine.histories %}
+
+    // One row for each <history>, by its enumerator.
+    static constexpr std::array<sce_history_row_t, {{ engine.histories | length }}> ENGINE_HISTORIES{ {
+{% for history in engine.histories %}
+        {{ history.row }}, /* {{ history.id }} */
+{% endfor %}
+    } };
+{% endif %}
+
+    // One row for each transition: the written ones, by source in document
+    // order and within a source in the order they are written, then each
+    // compound state's initial transition, each <history>'s default transition
+    // and the document's own initial transition.
+    static constexpr std::array<sce_transition_row_t, {{ engine.transitions | length }}> ENGINE_TRANSITIONS{ {
+{% for transition in engine.transitions %}
+        {{ transition.row }}, /* {{ loop.index0 }}: {{ transition.origin }} */
+{% endfor %}
+    } };
+{% if engine.targets %}
+
+    // The targets of each transition that names more than one, its count first.
+    static constexpr std::array<sce_target_t, {{ engine.targets | length }}> ENGINE_TARGETS{ {
+        {{ engine.targets | join(', ') }}
+    } };
+{% endif %}
+{% if engine.entry_rows %}
+
+    // docs/adr/0125: each transition's entry path, by the position of its list
+    // in the paths below, or none.
+    static constexpr std::array<std::uint16_t, {{ engine.entry_rows | length }}> ENGINE_ENTRY_ROWS{ {
+        {{ engine.entry_rows | join(', ') }}
+    } };
+{% if engine.entry_paths %}
+    static constexpr std::array<std::uint16_t, {{ engine.entry_paths | length }}> ENGINE_ENTRY_PATHS{ {
+        {{ engine.entry_paths | join(', ') }}
+    } };
+{% endif %}
+{% endif %}
+{% if engine.selection %}
+
+    // docs/adr/0127: what enables each written transition, by the values of
+    // this machine's event enumerators; `Event::NONE` selects the eventless
+    // ones.
+    static constexpr std::array<std::uint16_t, {{ engine.selection.first_written | length }}> ENGINE_FIRST_WRITTEN{ {
+        {{ engine.selection.first_written | join(', ') }}
+    } };
+    static constexpr std::array<std::uint16_t, {{ engine.selection.triggers | length }}> ENGINE_TRIGGERS{ {
+        {{ engine.selection.triggers | join(', ') }}
+    } };
+{% if engine.selection.trigger_events %}
+    static constexpr std::array<std::uint16_t, {{ engine.selection.trigger_events | length }}> ENGINE_TRIGGER_EVENTS{ {
+        {{ engine.selection.trigger_events | join(', ') }}
+    } };
+{% endif %}
+    static constexpr sce_selection_rows_t ENGINE_SELECTION = {
+        ENGINE_FIRST_WRITTEN.data(),
+        ENGINE_TRIGGERS.data(),
+        {{ 'ENGINE_TRIGGER_EVENTS.data()' if engine.selection.trigger_events else 'nullptr' }},
+    };
+{% endif %}
+{% if engine.candidates %}
+
+    // docs/adr/0135: the transitions each atomic state's events enable, in the
+    // order the selection tries them.
+    static constexpr std::array<std::uint16_t, {{ engine.candidates.first_cell | length }}> ENGINE_FIRST_CELL{ {
+        {{ engine.candidates.first_cell | join(', ') }}
+    } };
+{% if engine.candidates.cells %}
+    static constexpr std::array<sce_candidate_cell_t, {{ engine.candidates.cells | length }}> ENGINE_CELLS{ {
+        {{ engine.candidates.cells | join(', ') }}
+    } };
+    static constexpr std::array<std::uint16_t, {{ engine.candidates.candidates | length }}> ENGINE_CANDIDATE_LISTS{ {
+        {{ engine.candidates.candidates | join(', ') }}
+    } };
+{% endif %}
+    static constexpr sce_candidate_rows_t ENGINE_CANDIDATES = {
+        ENGINE_FIRST_CELL.data(),
+        {{ 'ENGINE_CELLS.data()' if engine.candidates.cells else 'nullptr' }},
+        {{ 'ENGINE_CANDIDATE_LISTS.data()' if engine.candidates.cells else 'nullptr' }},
+    };
+{% endif %}
+
+    // The machine's tables. They name none of the engine's procedures: this
+    // machine's engine walks the document through the policy's answers, and
+    // the answers that a row states read the row.
+    static constexpr sce_document_tables_t ENGINE_TABLES = {
+        ENGINE_STATES.data(),
+        {{ 'ENGINE_HISTORIES.data()' if engine.histories else 'nullptr' }},
+        ENGINE_TRANSITIONS.data(),
+        {{ 'ENGINE_TARGETS.data()' if engine.targets else 'nullptr' }},
+        static_cast<std::uint16_t>({{ engine.states | length }}U),
+        static_cast<std::uint16_t>({{ engine.histories | length }}U),
+        static_cast<std::uint16_t>({{ engine.transitions | length }}U),
+        static_cast<sce_transition_id_t>({{ engine.initial }}U),
+        static_cast<sce_event_id_t>(Event::NONE),
+        nullptr,
+        {{ 'ENGINE_ENTRY_ROWS.data()' if engine.entry_rows else 'nullptr' }},
+        {{ 'ENGINE_ENTRY_PATHS.data()' if engine.entry_paths else 'nullptr' }},
+        nullptr,
+        nullptr,
+        {{ '&ENGINE_SELECTION' if engine.selection else 'nullptr' }},
+        {{ '&ENGINE_CANDIDATES' if engine.candidates else 'nullptr' }},
+    };
+
     [[nodiscard]] static constexpr State initialState() noexcept {
         return State::{{ (model.initial_leaf if model.initial_leaf else model.initial) | capitalize }};
     }
 
+    // Whether `state` is a <final>, as its row says.
+    [[nodiscard]] static bool isFinalState(State state) noexcept {
+        return sce_tables_is_final(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
+    }
+
+    // W3C SCXML 3.3: Parent state mapping (for HierarchicalStateHelper), as
+    // each state's row names it; none for a child of the <scxml> element.
+    [[nodiscard]] static std::optional<State> getParent(State state) noexcept {
+        const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
+        if (parent == SCE_ENGINE_ABSENT) {
+            return std::nullopt;
+        }
+        return static_cast<State>(parent);
+    }
+
     {# A switch is written only where it has a case: one with a `default` and no
        case is a warning of its own on MSVC (C4065), so a document none of whose
-       states answers gets the default's answer alone. #}
-    [[nodiscard]] static constexpr bool isFinalState([[maybe_unused]] State state) noexcept {
-{% if model.states | dictsort | selectattr("1.is_final") | list %}
-        switch (state) {
-        {% for state_id, state in model.states | dictsort %}
-        {% if state.is_final %}
-        case State::{{ state_id | capitalize }}:
-            return true;
-        {% endif %}
-        {% endfor %}
-        default:
-            return false;
-        }
-{% else %}
-        return false;
-{% endif %}
-    }
-
-    // W3C SCXML 3.3: Parent state mapping (for HierarchicalStateHelper)
-    [[nodiscard]] static constexpr std::optional<State> getParent([[maybe_unused]] State state) noexcept {
-{% if model.states | dictsort | selectattr("1.parent") | list %}
-        switch (state) {
-        {% for state_id, state in model.states | dictsort %}
-        {% if state.parent %}
-        case State::{{ state_id | capitalize }}:
-            return State::{{ state.parent | capitalize }};
-        {% endif %}
-        {% endfor %}
-        default:
-            return std::nullopt;  // Root state
-        }
-{% else %}
-        return std::nullopt;  // Every state is a root state
-{% endif %}
-    }
-
+       states answers gets the default's answer alone. This answer is whether a
+       state names an initial child, which the parser also gives a <parallel> a
+       multi-target transition enters, so it is not a row's kind and is not read
+       from the rows: its callers that mean a <state> ask isParallelState too. #}
     // W3C SCXML 3.3: Check if state is compound (has initial child)
     [[nodiscard]] static constexpr bool isCompoundState([[maybe_unused]] State state) noexcept {
 {% if model.states | dictsort | selectattr("1.initial") | list %}

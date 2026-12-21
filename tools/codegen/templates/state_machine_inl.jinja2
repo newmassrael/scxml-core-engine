@@ -28,54 +28,40 @@
     // Emitted for every machine: its microstep is the engine's one procedure,
     // parallel or not.
 
-    // W3C SCXML 3.4: whether `state` is a <parallel>
-    [[nodiscard]] static constexpr bool isParallelState([[maybe_unused]] State state) noexcept {
-{% if model.has_parallel_states %}
-        switch (state) {
-        {% for state_id, state in model.states | dictsort %}
-        {% if state.is_parallel %}
-        case State::{{ state_id | capitalize }}:
-            return true;
-        {% endif %}
-        {% endfor %}
-        default:
-            return false;
-        }
-{% else %}
-        return false;
-{% endif %}
+    // W3C SCXML 3.4: whether `state` is a <parallel>, as its row says
+    [[nodiscard]] static bool isParallelState(State state) noexcept {
+        return sce_tables_is_parallel(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
     }
 
     // W3C SCXML 3.13: document order, which is also entry order, as a number of a
-    // fixed width (docs/adr/0236, D1)
-    [[nodiscard]] static constexpr std::int32_t getDocumentOrder([[maybe_unused]] State state) noexcept {
-        switch (state) {
-        {% for state_id, state in model.states | dictsort %}
-        case State::{{ state_id | capitalize }}:
-            return {{ state.document_order }};
-        {% endfor %}
-        default:
-            return 0;
-        }
+    // fixed width (docs/adr/0236, D1): the state's enumerator, its id in the
+    // rows, which is its position in document order
+    [[nodiscard]] static constexpr std::int32_t getDocumentOrder(State state) noexcept {
+        return static_cast<std::int32_t>(state);
     }
 
     // §scxml-D-getChildStates: a state's <state>, <parallel> and <final>
-    // children, in document order
-    {# A switch is written only where it has a case: one with a `default` and no
-       case is a warning of its own on MSVC (C4065), so a document none of whose
-       states answers gets the default's answer alone. #}
+    // children, in document order: the states of its subtree, which are the
+    // ids after its own up to its last descendant, whose row names it their
+    // parent
+    {# A document none of whose states has a parent state has no child state
+       and no subtree to walk: in a document of one state the walk would name a
+       row past its last, which a compiler that checks an array's bounds refuses
+       though the walk never reaches it, as the C11 machine's `state_children`
+       says. #}
     static ::std::vector<State> getChildStates([[maybe_unused]] State state) {
-{% if model.states | dictsort | selectattr("1.children") | list %}
-        switch (state) {
-        {% for state_id, state in model.states | dictsort %}
-        {% if state.children %}
-        case State::{{ state_id | capitalize }}:
-            return { {% for child in state.children %}State::{{ child | capitalize }}{{ ", " if not loop.last }}{% endfor %} };
-        {% endif %}
-        {% endfor %}
-        default:
-            return {};
+{% if engine.nests %}
+        ::std::vector<State> children;
+        const sce_state_id_t own = static_cast<sce_state_id_t>(state);
+        const sce_state_id_t last = sce_tables_last_descendant(&ENGINE_TABLES, own);
+        for (std::uint32_t below = static_cast<std::uint32_t>(own) + 1U; below <= static_cast<std::uint32_t>(last);
+             ++below) {
+            const sce_state_id_t child = static_cast<sce_state_id_t>(below);
+            if (sce_tables_parent(&ENGINE_TABLES, child) == own) {
+                children.push_back(static_cast<State>(child));
+            }
         }
+        return children;
 {% else %}
         return {};
 {% endif %}
@@ -105,15 +91,14 @@
         return { {% for t in model.initial_targets %}{{ et.entry_target(t, model.history_states) }}{{ ", " if not loop.last }}{% endfor %} };
     }
 
-    // §scxml-3.10: the state a <history> is declared in
+    // §scxml-3.10: the state a <history> is declared in, as its row names it
     static State getHistoryParent([[maybe_unused]] History history) {
-{% for history_id, info in model.history_states | dictsort %}
-        if (history == History::{{ history_id | capitalize }}) {
-            return State::{{ info.parent | capitalize }};
-        }
-{% endfor %}
-        // Unreachable: every History enumerator is answered above.
+{% if engine.histories %}
+        return static_cast<State>(sce_tables_history_parent(&ENGINE_TABLES, static_cast<sce_history_id_t>(history)));
+{% else %}
+        // Unreachable: a document with no <history> has no History enumerator.
         return initialState();
+{% endif %}
     }
 
     // §scxml-3.10.2: a <history>'s default transition target, as written
