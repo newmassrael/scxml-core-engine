@@ -1,0 +1,668 @@
+# ADR 0243 — An outside store is kept in step both ways: a pulled change is appended once with its cursor in one write, and a fact is carried out once under a key drawn from its position
+
+- Status: Proposed (2026-12-21). Nothing of it is built. "Order of work" lists the steps, each with the test that
+  fails without it; step 1 is this record and its model (D9), checked before any code, as ADR 0114 D7 was.
+- Date: 2026-12-21
+- Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
+  ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
+  first; the contract is general; what is special to one application stays in the application.
+- Requested by: a downstream consumer that keeps an outside store, a work tracker, in step with a deployment's facts
+  both ways, and asked that the application write no code between the tracker and the deployment but the tracker's
+  seam. Its four requests are stated here as general features: a pull observation (D2, D3), the source's valid time on
+  an observed entry (D4), facts carried outward (D5, D6), and the position of ADR 0150 ("ADR 0150's position").
+- Amends, once accepted (each amended document gains an "Amended by: ADR 0243" line in the landing that moves it):
+  - ADR 0114 D4: a follower is handed an entry of a journal only while its configuration takes that journal (D5); a
+    call made for an entry keeps the follower on it until the call is answered, so its delivered mark advances only
+    in the write that records the answer (D6).
+  - ADR 0114 D5: an observed entry holds from the source's time of change, read from the field its schema marks
+    `sce:valid-time="from"`, bounded as a session fact's is (D4).
+  - ADR 0114 D6: an observed stream may be declared pulled; its adapter is then SCE's, a writer the build generates,
+    which appends each change of a page by the write that keeps the observing session's checkpoint and its cursor
+    (D2). An observed entry is one per (stream, origin id, source version), the version empty for an entry given
+    without one (D3). A pushed adapter that calls `JournalStore::observe` stays possible and keeps its contract.
+  - ADR 0114 D7: its model left out the observed stream; D9's model covers it, and the outward call.
+  - ADR 0150 D6: a call made for a fact is identified by the fact, not by the invocation's start, and its kept request
+    is kept until a start under that identity is answered (D6).
+  - ADR 0170, "Amended in order step 6", item 6 ("The call is synchronous"): an operation declared `waits="true"` is
+    a call that ends off the engine's thread, kept in the saved state and started again by a restore (D1). Every
+    other operation keeps item 6.
+  - `docs/SCE_SERVER_DEPLOY.md`: the bullet of "Not built" that reads "An observed stream's adapter is the
+    application's (D6): no part of SCE calls `JournalStore::observe`" becomes: a stream declared `pull:` is written
+    by the generated writer, and a pushed stream's adapter stays the application's; section 0's table gains the rows
+    of the pull, the waiting call and the call made for a fact; section 3's table gains the layout that lands D3 (its
+    number assigned in landing order, as ADR 0150 D8 assigns one), with `journal_entries.version`, an entry under a
+    sealed store, and the row of layout 8 states where an observed entry's valid time comes from (D4).
+  - `SCE_MESH.md`, the deployment grammar: `streams.<name>.pull` (D2); §14.4 for the readiness of a follower (D5).
+  - `docs/SCE_SEAMS.md` sections 2.6 and 3.2: `waits` and `pull` on an operation, `sce:observes` and `sce:for` on a
+    call (D1, D2, D6).
+  - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 and its appendix: the cursors a checkpoint holds (D2), `sce:takes` (D5), and
+    the cases the existing codes gain (D10).
+- Depends on: ADR 0114 (D1, D3 to D6); ADR 0150 order steps 3 to 6 ("ADR 0150's position"); ADR 0170 (D1, D5, D8,
+  "Amended in order step 6"); ADR 0045 (a saved state holds its running invocations, and a restore starts them
+  again); ADR 0084 (what reaches an engine from outside enters through one door); ADR 0107 D4 (an effect that crosses
+  a session's boundary is keyed); ADR 0182 D1 (the store's identity, `store_identity`, layout 16).
+- Related: ADR 0151 D9 (the read model of a deployment is a follower of one session); ADR 0152 (a subscriber is owed
+  the change since its cursor: the same thought between a server and its client); ADR 0156 D1 and ADR 0169 D11 (a
+  decision is a document's and a seam decides nothing); ADR 0239 and ADR 0212 (a standard seam whose world talks to
+  a remote service over HTTP).
+- Scope: the Rust host core (`sce-rust-runtime`, `sce-rust-mesh`, `sce-rust-host-features`),
+  `sce-rust-session-store` and `sce-build`. Every other backend refuses by name (D10).
+
+## Context
+
+A deployment's facts are its journal (ADR 0114). Another system's facts are an observed stream of it (ADR 0114 D6),
+written only by `JournalStore::observe`, which an adapter of the application calls; no part of SCE calls it
+(`docs/SCE_SERVER_DEPLOY.md`, "Not built"). An outside store kept in step with a deployment needs both directions:
+its changes read in, and the deployment's facts carried out, each once, across a crash at any step. Today an
+application writes both by hand: a loop that asks the other system for its changes and calls `observe`, keeping a
+cursor somewhere of its own; and a loop that reads the journal, calls the other system, and records the answer. The
+first can lose a change or repeat one wherever its cursor and its observations are not one write; the second can
+send a fact twice or never wherever its position, its call and its answer are not tied together. These are the two
+classic failures of a dual write, and SCE's journal was made to remove them inside a deployment (ADR 0114, "a write
+to two places is one transaction or is wrong").
+
+### What the tree holds, 2026-12-21
+
+- **The observed stream** keeps one entry per (stream, origin id) (`SqliteStore::observe` looks the pair up before it
+  appends), the id bounded by `ORIGIN_BYTES` (256). An entry carries a valid time when the fact given has one
+  (`Fact::valid_ms`); nothing says what an observed entry's valid time is, and no adapter of SCE's gives one, so an
+  observed entry holds from the moment it was recorded, which for a pulled change is when it was read, not when it
+  held. Under a sealed store `valid_ms` is null in every row and the valid time is inside the sealed record
+  (`docs/SCE_SERVER_DEPLOY.md`, section 3, layout 8).
+- **A follower** (ADR 0114 D4) is handed each entry of a journal it follows as an external event, in order, and keeps
+  its position in its checkpoint (`sce-rust-mesh`, `checkpoint.rs`, the member `followed`) with what the entry did.
+- **A seam call** (`<invoke type="sce:seam">`, ADR 0170 "Amended in order step 6") is synchronous: the body runs on
+  the engine's thread as the invocation starts, a saved state never holds one, and nothing restarts it. Item 6 says a
+  world that must wait longer "keeps that wait out of the seam: it is a host-run invocation of a type of its own".
+- **An outbound HTTP exchange** with a retry, a kept request and an idempotency key is ADR 0150's D3 and D6, accepted
+  and not built ("ADR 0150's position").
+
+### Do the follower, the seam call and ADR 0150's key already compose to an outbox?
+
+The question the request asks. Each part, in the order a fact goes out:
+
+| Step | The part that would do it | Composes? |
+|---|---|---|
+| The fact is said once, with the state that made it | ADR 0114 D1 | Yes |
+| A follower takes it once, its position written with what it did | ADR 0114 D4 | Yes |
+| The follower calls the outside system for it | a seam call (ADR 0170) | **No.** A seam call is synchronous: a network call would hold the engine's thread for as long as the network and its retries take, and a saved state never holds a running one, so a crash loses it without a trace. The host-run exchange of ADR 0150 D3 waits and is restarted, but it is the document's own HTTP, not a seam's: the tracker's protocol would be written in the document |
+| The call is retried until it is answered, under one key | ADR 0150 D6 | **No.** The key is the invocation's identity, `[session, incarnation, invoke id, start]`. The host's retries end (by `retry_max`, by the deadline, by `idempotency_window_ms`), and the document's next attempt is a new start, so a new key: ADR 0150 itself rejects "a retry made by the statechart as a new start" for that reason. A session made again draws a new incarnation, so a fact it takes again goes out under a new key |
+| No later fact is taken while one is out | ADR 0114 D4 | **No.** The next entry is handed as soon as it is read. A configuration with no transition for it discards it, as the algorithm discards every external event that enables no transition, and the position passes it: a fact is never carried out. A document that keeps a list of the facts that came meanwhile is a queue written by hand, with a bound it can overflow |
+| The answer is said as a fact of the follower's own stream | ADR 0114 D1, in the transition that takes the completion | Yes |
+
+So three pieces are missing, and each is decided here: **a seam operation that waits** (D1), **the readiness of a
+follower** (D5), and **a key drawn from the fact** (D6). With them the parts compose to the transactional outbox, and
+D6 shows how on a worked document. The pull needs the first of them too, and two of its own: **a writer the build
+generates** from the page to the stream with the cursor (D2), and **the identity of a change** (D3).
+
+## The textbook structure
+
+- **Change data capture commits its offset with its output.** A reader of another system's changes keeps where it
+  is in that system's order, its offset, and the offset must be durable exactly when the changes it covers are
+  (Kleppmann 2017, chapter 11, "Change Data Capture"; Kafka Connect keeps a source connector's offsets for it, and
+  KIP-618 writes a source's records and its offsets in one transaction). The connector reads; the framework writes and
+  keeps the offset. A restart reads on from the offset, and nothing is missed or repeated.
+- **A source's offset is only as good as its order.** An offset read from a clock (an "updated since" query) misses
+  a change committed late with an earlier time, which is the horizon of ADR 0114 D3 seen from the reader's side. The
+  remedy is the same: the reader keeps an offset below which nothing can still appear, reads again an overlap above
+  it, and drops the repeats the overlap brings (DBLog: Andreakis and Papapanagiotou 2020).
+- **An offset no longer served is answered by reading the whole state again** (Kubernetes' list and watch: a watch
+  from a resource version the server no longer keeps is answered `410 Gone`, and the client lists anew).
+- **A change is identified by its item and its version**, and a receiver that keeps what it has taken drops a repeat
+  (the Idempotent Receiver of Hohpe and Woolf 2003). A version is an opaque validator compared for equality (an
+  entity tag, RFC 9110 section 8.8.3); its order is the source's.
+- **Valid time is the world's, transaction time the store's** (Snodgrass 1999; Jensen and Snodgrass 1999): a fact
+  read from another system holds from when that system says it changed; when this store learned it is the entry's
+  position and recorded moment.
+- **The transactional outbox**: a fact that must leave is written in the transaction that makes it, and a relay
+  carries it out afterwards, at least once, advancing its own position only once the receiver answered (C.
+  Richardson, *Microservices Patterns*, 2018, chapter 3, "Transactional outbox" and "Polling publisher"). At least once
+  is made effectively once by a key the receiver keeps, which names the message and not the attempt (Helland 2012,
+  "Idempotence Is Not a Medical Condition"; the Idempotency-Key draft ADR 0150 cites). A message that outlives the
+  receiver's memory of its key may be applied again; that is the receiver's window, stated, not hidden.
+- **A consumer takes the next message when it is ready.** In an input/output automaton every input is always enabled
+  (Lynch and Tuttle 1989), so a component that must not take an input yet needs its environment to hold it: the
+  mailbox of Erlang's selective receive keeps a message no clause matches, and Reactive Streams' `request(n)` lets a
+  subscriber say how many it takes. The reader of a journal is the follower's environment.
+- **A call that waits is split in two**: its start, and its completion, which arrives later as an input (the
+  split-phase operation; Lynch and Tuttle 1989). A durable caller records the start, so a restart can complete it.
+- **The end decides** (Saltzer, Reed and Clark 1984): whether a change that came back is the deployment's own write
+  is a question of the domain, which fields the other system sets itself, how it normalizes a text. The document that
+  holds both knows; the store does not.
+
+## Decision
+
+### D1. A seam operation may wait
+
+`<sce:operation name="..." waits="true">` declares an operation whose call ends off the engine's thread. It amends
+ADR 0170's "Amended in order step 6", item 6, for such an operation only:
+
+- **The start hands the call to the host's runner.** The start site of `<invoke type="sce:seam">` checks the call's
+  precondition clauses as item 5 says and hands the call to a runner the host keeps (in Rust a task of the host's
+  executor, never the engine's thread). The body runs there; its completion, `done.invoke.<id>` with the operation's
+  result, or a breach of item 5 (`error.seam.contract`), enters the engine through the door of ADR 0084, as a
+  host-run invocation's completion does.
+- **It is a running invocation of the saved state.** A saved state holds it as it holds every host-run invocation
+  that is running (ADR 0045; `docs/SCE_ACCEPTED_SUBSET.md` §2.15, "Running invocations"), and a restore starts it
+  again with `restarted` set, under the same identity (ADR 0107 D4; ADR 0150 D6, with the session's incarnation; or
+  the fact's, D6 below). A cancel, the exit of its state, tells the runner, and a completion that arrives after it is
+  dropped.
+- **`<sce:returns within>` is the invocation's deadline.** A call not completed within it ends with
+  `error.seam.timeout` and is cancelled; the clock is the engine's, as for a host-run invocation's deadline, and not
+  the caller's of item 5.
+- **The body is what D5 of ADR 0170 asks of every body**: a terminating function of its state, its world and its
+  arguments, its loops bounded. What waits is its world calls, which the world's adapter serves; that one blocks is
+  the world's premise, below the seam (ADR 0170 D7).
+- **The world is handed the call's identity**, as a handle the body cannot read (ADR 0170 D1, `<sce:handle>`), and
+  passes it to the world calls that need it: the exchange of ADR 0150 D3, whose kept request and `Idempotency-Key`
+  it names. A body holds no key and draws none, so no body can send two attempts of one call under two keys.
+- **The model** reads a waiting call as the Call step of ADR 0170's amendment in order step 8, with one change: its
+  completion is put on the external queue by a step of the environment that may come after any other external event,
+  not in the start (premise 5 of ADR 0170's amendment of 2026-12-09 holds only of a call that does not wait). A
+  restore in the model starts it again.
+
+### D2. A pull: a waiting operation whose page the build's writer appends to an observed stream, with its cursor
+
+**Declared by the seam.** `<sce:operation name="changes" waits="true" pull="true">` declares a pull. Its result is
+the library record `sce:std/journal/pulled.scxml`, and no other:
+
+| Field | Type | What it is |
+|---|---|---|
+| `outcome` | `sce:std/journal/pull_outcome.scxml` | what became of the call (below) |
+| `next` | `bytes[journal_cursor=1024]` | the source's cursor after this page |
+| `more` | `bool` | the source holds changes past `next` now |
+| `changes` | `uint16` | how many changes the page holds |
+
+Its parameter `cursor` (`bytes[journal_cursor]`) is the platform's; every other parameter is the document's (what to
+read of the source, a page's size). The body also writes **the page**: at most `journal_page` changes, into a page the
+caller lends it, each change a value of the union of the stream's schemas (ADR 0092), as a page of ADR 0114 D5 is,
+with two fields beside its record: `origin` (`string[journal_origin]`, the source's id of the item) and `version`
+(`bytes[journal_version=128]`, D3).
+
+`pull_outcome` leads with its refusal and ends with its success (the shape of ADR 0212 D5 and ADR 0239 D3):
+
+| Variant | Where it arises | The cursor after it |
+|---|---|---|
+| `invalid_argument` | a parameter of the document's is past its bound | unchanged |
+| `refused` | the source refused the request or its credential | unchanged |
+| `unavailable` | no answer, or a transient failure, after the retries the world's exchange made | unchanged |
+| `malformed` | a change of the source's answer is no value of a schema of the stream | unchanged |
+| `cursor_expired` | the source no longer answers the changes since the cursor | emptied |
+| `pulled` | the page holds the changes after `cursor` up to `next` | `next` |
+
+The checked caller checks, at every call: a page is empty unless the outcome is `pulled`, `changes` is the page's
+count, and `next` is empty unless the outcome is `pulled`. A change the body cannot read is `malformed` and stops the
+stream where it is: a pull never skips a change, since a skipped change is a missed one, and the document decides what
+a stopped stream leads to (its metric, its alarm).
+
+**Called by the document.** `<invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="items">`
+names the observed stream. The document gives every parameter but `cursor`, and a `<param name="cursor">` is refused.
+The document decides when to call (a timer, `more` true, a request) and what each outcome leads to; it sees the
+completion's `outcome`, `more` and `changes`, never the page.
+
+**Declared by the deployment.** `streams.<name>.pull: <machine>` names the one machine whose sessions may pull into
+the stream:
+
+    streams:
+      items:
+        schemas: [schemas/item_changed.scxml, schemas/item_removed.scxml]
+        pull: tracker_watch
+
+A call that names a stream whose `pull:` is not its machine, a `pull:` that names no machine of the deployment, and a
+pull whose page's union is not the stream's schemas are refused where the deployment is read. A stream with `pull:`
+may still be observed by an adapter through `observe`: a webhook beside a pull that reconciles is the common pair, and
+D3's identity makes the two commute.
+
+**Written by the generated writer.** The macrostep that takes the completion of a pull makes the page's changes the
+observations of that macrostep, whatever transitions the completion enables, none included: no line of the document
+stands between the seam and the stream. The write that keeps that macrostep's checkpoint (ADR 0114 D1) carries them,
+`Write::observed` beside `Write::journal`, and with them the session's cursor for the stream, kept in the checkpoint
+beside the positions it follows (a member `pulled`, by stream, beside `followed`): `next` after `pulled`, empty after
+`cursor_expired`, unchanged otherwise. In that one transaction the store appends, in the order of the page, each
+change whose identity (D3) the stream does not hold, and passes each it holds. A write the store refuses (its fence,
+its version, ADR 0107 D6) appends none and keeps no cursor. This is change data capture with the offset committed
+with the output.
+
+**The cursor lives in the observing session's state**, written by the write that appends, and nowhere else. The
+document neither reads nor writes it, as a source connector never writes its offset; the platform hands it to the
+next call's `cursor`. A session that pulls is a session like any: one with `key_from: none` (ADR 0114 D4, amended
+2026-11-28) pulls one source; a keyed one pulls one part of a source per key, each with its cursor.
+
+**The source's cursor is its horizon, by contract.** The operation's contract promises, and the body's proof
+discharges over its world (ADR 0170 D4): every change the source holds with a place in its order at or below `next`
+is in this page or in a page answered before it on the same chain of cursors. A source that orders its changes by a
+clock whose commits may become visible out of that order answers a `next` held back by its settling time, a value of
+the world's configuration, and the overlap it reads again is dropped by D3. A source that can state no such point is
+no source of this contract, as a store that cannot tell its horizon is no store of ADR 0114 D3's: its stream is
+pushed.
+
+**A cursor no longer served reads the whole state again.** After `cursor_expired` the next call starts from the empty
+cursor, which the contract reads as the beginning of the source's state. The changes it answers whose identity the
+stream holds are passed, and the rest are appended. What a source changed and changed back while the cursor was lost
+is not recovered: only its current state is. A deletion a full read cannot show (an item that is absent) is seen only
+where the source states it as a change, a record of a schema of the stream; a read model that must learn deletions
+from a full read compares the read's items with those it holds, which is its document's (D8).
+
+### D3. An observed entry is one per (stream, origin id, source version)
+
+- **The identity gains the source's version.** The store keeps one entry per (stream, origin id, version). A version
+  is opaque bytes, at most `journal_version` (128) bytes, compared for equality only, as an entity tag is compared
+  strongly (RFC 9110 section 8.8.3.2). The store never orders versions: an older version it does not hold is appended
+  at a later position, and a follower that keeps the newest compares the valid times (D4), which is its document's.
+- **The empty version is an entry given without one.** Every observed entry the store holds today has it, and
+  `observe` given no version keeps today's rule exactly: one entry per (stream, origin id) among the entries of no
+  version. A store refuses a version past its bound (`VersionPastBound`, beside `OriginPastBound`), whatever the
+  stream holds, and the journal kit holds every store to it.
+- **A pulled change always has a version.** A source that states none for a change is versioned by the writer: the
+  SHA-256 of the change's record in its deterministic CBOR (ADR 0101), which holds the source's time of change (D4),
+  so an item that changes and changes back is two entries, and an item read again unchanged is one.
+- **In the store**: `observe` gains its `version`; `Write::observed` gives each change's; `SqliteStore` adds the
+  column `journal_entries.version` (empty for every earlier row) and makes (`name`, `origin`, `version`) the identity
+  of an observed entry, in the layout assigned when this lands. Under a sealed store the version is an entry, a keyed
+  digest, as `origin` is, so equality stays the store's to judge.
+
+### D4. An observed entry's valid time is the source's time of change
+
+ADR 0114 D5 and D6 are amended:
+
+- **Every schema of a pulled stream marks its valid time.** Each of a pulled stream's schemas marks one `int64`
+  field `sce:valid-time="from"` (ADR 0114 D5), and the body writes there the time the source says the change was
+  made, in milliseconds since the Unix epoch. A pulled stream whose schema marks none is refused where the deployment
+  is read: without it the entry would hold from when this store read it, which may be hours after the change and is no
+  time of the world.
+- **It is read as a session fact's is.** The writer reads the valid time from the field of the change's record, as
+  the entry of a session's fact is read (ADR 0114 D1 and its amendment of 2026-12-17): held to the field's range where
+  the entry is made, so a time of change the body cannot write as an `int64` is `malformed` (D2) and no entry. It may
+  be before or after the recorded moment: the source's clock is the source's, and nothing clamps it. Transaction time
+  stays the store's (the position, the recorded moment); a read as of `(R, V)` orders the stream's entries by the
+  source's time.
+- **A pushed observation** gives its valid time as today (`Fact::valid_ms`); ADR 0114 D6 now says what it is: the
+  source's time of change, where the source states one.
+- **Under a sealed store** nothing moves: the valid time is inside the sealed record (ADR 0114 D8).
+
+### D5. A follower is handed an entry only where its configuration takes it
+
+`sce:takes="<journal> ..."` on a `<state>` names journals (a machine's or an observed stream's) the machine follows.
+A session whose document names a journal J in some `sce:takes` is handed an entry of J only while its configuration
+holds a state whose `sce:takes` names J, or a descendant of one. While it does not, the reader holds the entry: it
+stays unread for that key, and by ADR 0114 D4's rule no later entry of the key is handed before it. At the macrostep
+boundary where the configuration takes J again, the pool hands it. A document that names J in no `sce:takes` takes
+every entry of J as today, so no follower that exists changes.
+
+- **Why the reader and not the document holds it.** An external event that enables no transition is discarded, and
+  the position would then pass the entry. A document that queued what came meanwhile in a list would write a queue by
+  hand, bounded and able to overflow; the reader already holds the journal in order, with no bound but the journal's.
+- **What is refused where the document is read** (`mesh/codegen-journal-mismatch`, which names the journals a
+  follower's document must agree with): a `sce:takes` of a journal the machine does not follow, and a call made for
+  an entry of J (D6) in a state that can be active together with a state that takes J.
+- **Liveness is the document's.** A follower whose configuration never takes J again takes no entry of J again; its
+  reader's mark stays, and the metric of entries held names it. That a document returns to a taking state is a
+  property its model checks (`CaughtUp` of ADR 0114 D7, under the document's fairness).
+
+### D6. A call made for a fact carries a key drawn from the fact's position: the outbox
+
+**Declared by the call.** `<invoke type="sce:seam" id="create" sce:operation="tracker.create" sce:for="orders">`
+is a call made for the entry of journal `orders` the session took last, its position for `orders`. It is refused,
+as `validation/seam-call`, unless the operation waits (D1), the machine follows `orders`, and no state that takes
+`orders` can be active together with the invoking state (D5), so the position cannot move while the call runs. A
+start when the session has taken no entry of `orders` raises `error.execution` and starts nothing.
+
+**Its identity is the fact's.** The identity handed to the host is the deterministic CBOR array
+
+    ["fact", store identity, position, follower machine, seam name, operation name]
+
+in place of ADR 0150 D6's `[session id, incarnation, invoke id, start]`, and the key is derived from it as D6 there
+derives one: the base64url, without padding, of the HMAC-SHA-256 under the key ring's idempotency key. The two arrays
+differ in length and the first member of this one is a text, so no identity of one form is one of the other. Each
+member is there for a reason:
+
+| Member | Without it |
+|---|---|
+| the store's identity (ADR 0182 D1) | a store made anew gives position 1 again, and a new fact is answered with an old fact's result |
+| the position | it is the fact; positions are one sequence of the journal and none is given twice (ADR 0114 D3) |
+| the follower's machine | two machines that carry one fact out (to two places, or as two kinds of item) would be one operation |
+| the seam's name and the operation's | two operations made for one fact (create an item, then post to it) would be one |
+
+No incarnation, no session key and no start: a fact outlives the incarnation of the session that carries it, and a
+session made again (a lease taken over, a session restored from an older checkpoint) must send the key the first one
+sent. The seam's version is not in it either: a seam revised between two attempts makes the same call.
+
+**One call per fact and operation.** A second call of one operation for one fact is its retry, not another call. A
+document that needs several items for one fact says a fact for each and carries those out.
+
+**The request is kept until the fact's call is answered.** ADR 0150 D6 keeps a request under its identity until the
+invocation ends. Under a fact's identity it is kept until a start completes with an answer: any outcome but a
+transient one (the host's retries spent on `network`, `408`, `429`, `502`, `503`, `504`, and `409` for a keyed
+request) and `outcome_unknown`. Until then every start under the identity, a restore's or the document's next, sends
+the kept bytes, so "retried until answered" is the document's loop of starts with its own wait between them, under one
+key and with one body. The kept request is dropped by the write that takes a later entry of the journal (the follower
+has left the fact) or removes the session. ADR 0150 D6's window holds as it is: a start later than
+`idempotency_window_ms` after the kept request's time completes `outcome_unknown` and sends nothing, and the document
+decides what that leads to (D8).
+
+**The answer is said back as a fact.** The transition that takes the completion says the answer with
+`<send type="sce:journal">` into the follower's own journal (ADR 0114 D1), for example the outside key of the item the
+call made. That transition leaves the state that holds the call for one that takes `orders`, so the write that keeps
+its checkpoint records the answer, ends the call, and lets the reader hand the next fact. The follower's **delivered
+mark**, the last position of `orders` whose call is answered, advances only in the write that records the answer.
+
+**A worked document.** The deployment of a consumer of this record, abbreviated (the imports of the outcome
+enumerations and the seam's world are left out):
+
+    topology:
+      store:
+        machines:
+          orders:        { source: orders.scxml, sessions: { key_from: data.order }, journal: true }
+          order_out:     { source: order_out.scxml, sessions: { key_from: data.order },
+                           follows: [orders], journal: true }
+          tracker_watch: { source: tracker_watch.scxml, sessions: { key_from: none } }
+          board:         { source: board.scxml, sessions: { key_from: none },
+                           follows: [orders, order_out, items] }
+    streams:
+      items: { schemas: [schemas/item_changed.scxml], pull: tracker_watch }
+
+`order_out.scxml`, which carries each placed order out as a tracker item:
+
+    <state id="ready" sce:takes="orders">
+      <transition event="order.placed" target="carrying">
+        <assign location="title" expr="_event.data.title"/>
+      </transition>
+    </state>
+    <state id="carrying">
+      <invoke type="sce:seam" id="create" sce:operation="tracker.create" sce:for="orders">
+        <param name="title" expr="title"/>
+      </invoke>
+      <transition event="done.invoke.create" cond="_event.data.outcome == created.created" target="ready">
+        <send type="sce:journal" event="item.created">
+          <param name="order" expr="order"/>
+          <param name="item" expr="_event.data.item"/>
+        </send>
+      </transition>
+      <transition event="done.invoke.create" cond="_event.data.outcome == created.unavailable" target="waiting"/>
+      <transition event="done.invoke.create" target="ready">
+        <send type="sce:journal" event="item.not_created">
+          <param name="order" expr="order"/>
+          <param name="outcome" expr="_event.data.outcome"/>
+        </send>
+      </transition>
+    </state>
+    <state id="waiting">
+      <onentry><send event="again" delay="30s"/></onentry>
+      <transition event="again" target="carrying"/>
+    </state>
+
+`tracker_watch.scxml`, which pulls the tracker's changes into `items`:
+
+    <state id="resting">
+      <onentry><send event="tick" delay="30s"/></onentry>
+      <transition event="tick" target="pulling"/>
+    </state>
+    <state id="pulling">
+      <invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="items"/>
+      <transition event="done.invoke.pull" cond="_event.data.more" target="pulling"/>
+      <transition event="done.invoke.pull" cond="_event.data.outcome == pulled.cursor_expired" target="pulling"/>
+      <transition event="done.invoke.pull" target="resting"/>
+    </state>
+
+The seam `tracker` is the consumer's: its document declares `changes` (`waits`, `pull`) and `create` (`waits`,
+answering `created` and the item's key), and its body lifts the tracker's answers with a codec and calls the exchange
+of ADR 0150 D3 as a world call, handing it the call's identity (D1). Nothing else is written outside documents.
+
+What a crash at each step leaves, for one order placed:
+
+| The process stops | What is durable | What the restore does | Applied at the tracker, in the end |
+|---|---|---|---|
+| before the write of `orders` commits | nothing | the client's request is answered again (ADR 0107 D4) | once, when it is placed |
+| after it, before `order_out` takes the fact | the fact | the reader hands it from its mark (ADR 0114 D4) | once |
+| after the write of `order_out` that took it | its position, the call running | the call is started again under the fact's identity | once |
+| after the host kept the request, before it was sent | the kept request | the kept bytes are sent under the key | once |
+| after the tracker applied it, before its answer came | the kept request | the kept bytes are sent under the key; the tracker answers from its record | once |
+| after the answer came, before the write of `order_out` | the kept request | as the row above | once |
+| after the write of `order_out` that said `item.created` | the answer; the call ended | the reader hands the next fact | once |
+| at any of these, restored past the tracker's window | the kept request and its time | the start completes `outcome_unknown` and sends nothing | once or not at all: D8 |
+
+### D7. What holds, stated once
+
+- **Pulled**: every change of the source at or below the kept cursor is an entry of the stream (no miss), and no
+  (origin, version) is two entries (no repeat), whatever the step at which a process stops and whichever process holds
+  the session's lease.
+- **Carried out**: a follower that takes a fact in a configuration that calls for it calls under one key, the tracker
+  applies the call's effect at most once while it keeps the key for the window the deployment states (ADR 0150 D6),
+  and at least once under fairness of the network and of the document's retries; the answer is said once in the
+  follower's journal; and the delivered mark passes no fact whose call is unanswered.
+- **What it rests on**, each a premise the judge lists (ADR 0238 D3): the source's cursor is its horizon (D2); the
+  tracker keeps a key for `idempotency_window_ms` and answers a repeat from its record; the seam's body keeps its
+  contract (ADR 0170 D4).
+
+### D8. The echo is the document's to compare
+
+A change the deployment's own call made comes back through the pull: the item `order_out` created is a change of the
+tracker as any other. SCE does not drop it, for three reasons. It is the acceptance ADR 0114 D6 tells a document to
+wait for ("waits for the observed entry that says the system accepted it"), so dropping it would remove the one fact
+that says the call took effect. The observed stream is the other system's record and stays whole; a stream that left
+out what equals something of this deployment would make the other system's history depend on this deployment's. And
+whether the change equals what was sent is the domain's question (the tracker sets fields of its own, normalizes
+text, numbers the item), which the end that holds both values decides.
+
+So the read model (ADR 0151 D9), here `board`, follows the deployment's facts, the answers said back and the observed
+stream; it matches an observed entry to the item it created by the outside key `order_out` said back, and where the
+change equals what it holds it changes nothing. Two rules of the document keep the two directions from feeding each
+other: a follower carries out facts its deployment decided, never an observed change it took in as it is; and a fact
+said because an observed value differs from the deployment's is the document's rule of conflict, which this record
+does not decide. A call that ended `outcome_unknown` is reconciled the same way: a call whose request carries a value
+the tracker keeps on the item (the fact's origin, for example) is found in the pull or not, and the document says
+which.
+
+### D9. The protocol is a model before it is code
+
+`docs/formal/OutsideStore.tla`, checked by `scripts/formal/check.sh` beside `EventJournal.tla`, whose store, fence and
+horizon it takes as they are. It holds: a source whose items change, each change with a version and a place in the
+source's order, some made visible out of that order within a settling time; an outside server that applies a request
+under a key once and answers a repeat from its record while the key is within its window; the deployment's store with
+its journal, its sessions' checkpoints and their fences; an observing session that pulls; a deciding session that
+says facts; a follower that takes them, calls and says the answer; two processes that take over each other's
+sessions; and a crash between every two of the steps above, including after the server applied a request and before
+its answer arrived. It states what it takes as given (the premises of D7).
+
+It checks, as invariants: `PulledOnce` (no (origin, version) is two entries of the stream), `NoChangeMissed` (every
+change at or below the kept cursor is an entry), `AppliedOnce` (the server applies each key at most once while it is
+within its window), `SameBytes` (every request sent under one key has one body), `AnsweredOnce` (each fact's answer is
+said once), `NonePassed` (the delivered mark passes no fact whose call is unanswered); and under fairness,
+`EveryChangeObserved` (each item's last version is in the end an entry) and `EveryFactAnswered`. Each part is shown to
+be needed by a configuration that takes it out:
+
+| Taken out | What TLC is to find |
+|---|---|
+| the cursor in the write that appends (a write of its own, before the entries) | a change missed after a crash between the two |
+| the version in the identity (one entry per origin id) | a second change of an item never observed |
+| the identity altogether (every change appended) | a change appended twice after an overlap or a restart |
+| the source's horizon (`next` at the newest change read) | a change made visible late below the cursor, never observed |
+| the readiness (D5) | a fact passed and never carried out |
+| the key drawn from the fact (ADR 0150 D6's start instead) | a fact applied twice after the document's retry |
+| the incarnation left in the key | a fact applied twice after a session is made again |
+| the request kept until answered (dropped at a transient end) | two bodies under one key |
+| the answer said in the write that ends the call | an answer lost, or said twice |
+
+The bounds of the first configurations: two items of two versions each, one fact, one settling step, two processes
+and a crash at every step; the acceptance of this record reads the states each configuration checked and that none
+found a violation. The store's identity in the key is argued and not modelled: the model holds one store, which never
+gives a position twice.
+
+### D10. Lanes, and the codes
+
+- **Rust first, and alone.** `sce-build` reads `waits`, `pull`, `sce:observes`, `sce:for`, `sce:takes` and
+  `streams.<name>.pull`, and generates the writer, the start site of a waiting call and the readiness a pool asks of a
+  configuration; `sce-rust-runtime` keeps a waiting call as a running invocation and hands its identity to the host;
+  `sce-rust-mesh` hands entries by readiness, carries `Write::observed` and keeps the cursors in the checkpoint;
+  `sce-rust-session-store` keeps the version and its bound; `sce-rust-host-features` runs a waiting call and serves
+  the identity to the exchange.
+- **Every other lane refuses by name**, as the journal already is (ADR 0114, Scope): C11 and C++, which call seams,
+  refuse `waits`, `pull`, `sce:observes` and `sce:for` with `generate/unsupported-feature`; Kotlin, Swift, Go, Python
+  and the Interpreter refuse the seam import as they do today.
+- **No new diagnostic code.** The refusals are cases of `validation/seam-call` (a `sce:for` or `sce:observes` on a
+  call that may not carry it, a `<param name="cursor">`), `mesh/codegen-journal-mismatch` (D5's two cases) and
+  `mesh/deploy-invalid-journal` (a `pull:` that names no machine, a page whose union is not the stream's, a pulled
+  stream whose schema marks no valid time), each a row of the acceptance appendix in the step that lands it.
+
+## ADR 0150's position
+
+Accepted (2026-11-28). Of its order of work only step 1, the record, has landed. A search of the tree on 2026-12-21
+finds no `sce-host-http-exchange` and no `http_exchange_request`, no `outcome_unknown`, no named HTTP bound
+(`http_url`, `http_response_body`, `http_stream_body`), no `idempotency_window_ms` and no `Idempotency-Key`, no
+source of `backends/rust/host-features/src` that reads `restarted`, no incarnation in the identity a host is handed, no
+blob operation, and none of the tests its steps name (`a_lost_response_does_not_write_twice`,
+`a_build_moves_the_http_bounds_and_the_host_judges_by_them`, `no_saved_state_log_or_snapshot_holds_a_credential`,
+`a_response_larger_than_a_record_streams_to_a_blob_within_its_bound`,
+`a_form_is_sent_as_rfc_7578_multipart_with_its_blob_streamed`).
+
+A work tracker's seam body calls the exchange of D3 as its world, so this record depends on:
+
+- **step 3**, the incarnation: the identity of a waiting call that is not made for a fact (a pull);
+- **step 4**, the named bounds: a page of a tracker's changes and a request's body are read at bounds a build moves;
+- **step 5**, D3 with text bodies and D6: the exchange, its retry, the kept request and the key, which D6 here amends
+  for a call made for a fact;
+- **step 6**, D5: the tracker's credential, which no document holds.
+
+Step 2 (the restart rule of `sce-host-http-fetch`) comes before them in ADR 0150's order and is needed by none of this
+record's parts; steps 7 and 8 (blobs and forms) are needed only by a tracker whose items carry files, which this
+record does not ask for. Steps 2 to 5 below do not wait on ADR 0150; step 6 waits on its step 5, and step 7 on its
+steps 3 to 6.
+
+## Not in scope
+
+- A rule of conflict between changes made on both sides at once: the document's (D8).
+- More than one call in flight for one journal in one session. Order between the facts of one session is the
+  journal's, and an outside item updated before it is created is the failure it prevents; a deployment gets
+  parallelism from `key_from`, one session per key.
+- A pushed adapter generated by SCE (a webhook's receiver): an adapter that calls `observe` stays the application's,
+  and D3 lets it run beside a pull.
+- Deletions a source does not state as changes (D2), retention and erasure of observed entries (ADR 0114 D8), and a
+  journal several stores share (ADR 0114, "Not in scope").
+- Every lane but Rust (D10), and the files a tracker's items may carry (ADR 0150 steps 7 and 8).
+
+## Consequences
+
+- A deployment kept in step with an outside store is written as documents and one thin seam: the cursor, the identity
+  of a change, the key, the kept request, the readiness and the writes that tie them are SCE's, and a crash at any step
+  neither loses nor repeats a change, nor applies a call's effect twice within the outside system's window.
+- An observed entry holds from when its source says it changed, so a read as of a valid time over a pulled stream
+  answers the source's history, and the position still answers this store's.
+- A follower that calls out is held on its fact by the reader, not by a queue in its document. A follower that
+  declares no `sce:takes` is handed entries as today.
+- The store's identity of an observed entry gains a column and a layout; an observation of today is one of the empty
+  version, and nothing it answers changes.
+- A follower renamed is another deliverer, whose keys are new: a deployment that renames one sends again what it
+  carries out, and its runbook says so.
+- A waiting seam call is held in the saved state and restarted, and the model reads its completion as arriving after
+  any external event.
+
+## Alternatives rejected
+
+- **The application's adapter calls `observe` and keeps its cursor (ADR 0114 D6 as it is).** The cursor and the
+  entries are two writes, and the first row of D9's table finds the miss; and it is code an application writes by
+  hand for every source.
+- **The cursor as a document variable.** A document that assigns it from the wrong value misses changes or repeats a
+  page; a source connector never writes its offset, the framework does.
+- **The page through the machine's data**, a `<foreach>` of a send into the stream. The page would be bounded by the
+  machine's record and the document could leave out or alter a change; the writer of D2 gives the store what the seam
+  answered.
+- **The identity by origin id alone, or by content alone.** The first keeps one change of each item; the second
+  merges an item that changed back with its earlier state. A version, or a digest that holds the time of change, does
+  neither.
+- **The store ordering versions, refusing an older one.** The version is the source's and opaque; its order is not the
+  store's to know, and the valid time orders the stream for a reader that needs it.
+- **SCE dropping an echo.** D8.
+- **ADR 0150 D6's key for a call made for a fact.** A retry by a new start is a new key, and a session made again is a
+  new incarnation; both apply a fact twice.
+- **A key drawn at random and kept in the fact.** The fact would carry its delivery's plumbing, and every machine that
+  says a fact would have to; its position already names it once.
+- **The platform calling out with no document.** What to send and what a failure leads to are decisions, and a
+  decision is a document's (ADR 0156 D1).
+- **A queue of facts in the follower's document.** A bounded list written by hand, which can overflow, beside a
+  journal that already holds the facts in order.
+- **Moving ADR 0114 D4's position only at the answer, the entry held in the inbox until then.** The document must take
+  the fact to compute its request, so the fact is taken; D5 keeps the order with the one position D4 already keeps.
+- **A synchronous call for the network.** It holds the engine's thread for the network's time, and a saved state never
+  holds it; ADR 0170's item 6 already puts such a wait out of a synchronous seam.
+- **A distributed transaction with the outside system.** No work tracker offers one over HTTP, and the outbox with a
+  key is the structure that needs none.
+
+## Order of work
+
+Each step lands with a test that fails without it.
+
+1. **This record and its model** (D9): `docs/formal/OutsideStore.tla`, its configurations and one configuration for
+   each row of D9's table, checked before any code. Test: the formal manifest's entry, which the formal gate runs;
+   each row's configuration fails with the violation the table names.
+2. **The store (D3, and `Write::observed` with its cursor).** Tests, in the journal kit every store runs:
+   `an_observed_change_is_kept_once_per_origin_and_version` (a second version of one origin is a second entry, a
+   repeat of a version is answered its position, an observation without a version keeps today's rule, a version past
+   its bound is refused); `observations_are_appended_by_the_write_that_keeps_the_checkpoint` (a write refused by its
+   fence appends none and keeps no cursor; a crash at every write leaves both or neither).
+3. **A seam operation that waits (D1).** Test: `a_seam_call_that_waits_is_started_again_after_a_restore` (a scripted
+   world that holds its answer; the session saved while the call runs and restored; the world sees a second start
+   under the same identity; the completion is taken once; a completion after a cancel is dropped).
+4. **The pull (D2, D4)**: the grammar, `streams.<name>.pull`, the writer, the cursor in the checkpoint, the library
+   records `pulled` and `pull_outcome`, the refusals and their appendix rows. Tests:
+   `a_pulled_page_is_appended_with_its_cursor_in_one_write` (in the server suite under `tests/server`: a scripted
+   source whose changes become visible out of the order of their times, the process killed at every write, and at the
+   end every change at or below the cursor is one entry and none is two);
+   `a_cursor_the_source_no_longer_serves_reads_the_whole_state_again`;
+   `a_pulled_entry_holds_from_the_sources_time_of_change`;
+   `a_pulled_stream_whose_schema_marks_no_valid_time_is_refused`.
+5. **The readiness of a follower (D5).** Tests: `a_follower_is_handed_an_entry_only_where_its_configuration_takes_it`
+   (two facts; the document leaves its taking state on the first; the second is not discarded, the position does not
+   pass it, and it is handed when the document returns); the two refusals of D5.
+6. **The fact's key (D6)**, on ADR 0150's step 5. Test: `a_fact_is_carried_out_once_under_its_positions_key` (a
+   scripted server that keeps keys and counts its writes; the host's retries spent, and the document's next start
+   sends the same key and body; the process killed after the server applied and before its answer, and restored; a
+   session made again sends the same key; a start past the window completes `outcome_unknown` with nothing sent; one
+   write at the server and one answer in the follower's journal in each case).
+7. **The worked deployment of D6**, under `tests/server`: the four machines, a seam `tracker` with `changes` and
+   `create` and its body over ADR 0150's exchange, against a scripted HTTP server; on ADR 0150's steps 3 to 6. Test:
+   `an_outside_store_is_kept_in_step_both_ways` (processes killed at random points; at the end the server holds one
+   item per order, the stream holds each change once, and the read model equals the server's state).
+8. **The documents named in "Amends"**, each with its "Amended by: ADR 0243" line, and the "Not built" bullet of
+   `docs/SCE_SERVER_DEPLOY.md` replaced; held by the test of `sce-build`'s `forge::journal::documents`, extended to
+   this record's list.
+
+## Open questions
+
+None is left open. Decided here, each with its reason:
+
+1. **Where the cursor lives**: in the observing session's checkpoint, written by the write that appends (D2), since a
+   cursor kept elsewhere is the dual write this record removes.
+2. **The identity of an observed entry**: (stream, origin id, version), the version opaque and empty for an entry
+   given without one (D3), since an item changes more than once and the store cannot know a source's order.
+3. **Who drops an echo**: the document (D8), since the echo is the acceptance a document waits for and equality is the
+   domain's.
+4. **Whether the composition needed new parts**: yes, three (D1, D5, D6), each named in "Do the follower, the seam
+   call and ADR 0150's key already compose to an outbox?".
+5. **The numbers of the new bounds**: `journal_cursor` 1024 bytes (the opaque continuation token of a source's API
+   fits it) and `journal_version` 128 (an entity tag, or a SHA-256 in hexadecimal, fits it); each is named, so a build
+   moves it with `--limit`.
+
+## Sources
+
+- M. Kleppmann, *Designing Data-Intensive Applications*, O'Reilly, 2017, chapter 11 ("Change Data Capture",
+  "Idempotence").
+- Apache Kafka, KIP-618, "Exactly-Once Support for Source Connectors" (Kafka 3.3, 2022): a source's records and its
+  offsets in one transaction.
+- A. Andreakis and I. Papapanagiotou, "DBLog: A Watermark Based Change-Data-Capture Framework", 2020.
+- Kubernetes, "API Concepts": "Efficient detection of changes" and "Resource versions" (`410 Gone`, and a new list).
+- C. Richardson, *Microservices Patterns*, Manning, 2018, chapter 3 ("Transactional outbox", "Polling publisher").
+- G. Hohpe and B. Woolf, *Enterprise Integration Patterns*, Addison-Wesley, 2003 ("Idempotent Receiver",
+  "Guaranteed Delivery").
+- P. Helland, "Idempotence Is Not a Medical Condition", ACM Queue 10(4), 2012.
+- R. T. Snodgrass, *Developing Time-Oriented Database Applications in SQL*, Morgan Kaufmann, 1999; C. S. Jensen and
+  R. T. Snodgrass, "Temporal Data Management", IEEE TKDE 11(1), 1999.
+- RFC 9110, HTTP Semantics, sections 8.8.3 and 8.8.3.2 (entity tags and their comparison).
+- N. A. Lynch and M. R. Tuttle, "An Introduction to Input/Output Automata", CWI Quarterly 2(3), 1989.
+- J. Armstrong, *Programming Erlang*, Pragmatic Bookshelf, 2007 (selective receive); Reactive Streams 1.0, 2015
+  (`Subscription.request`).
+- J. H. Saltzer, D. P. Reed and D. D. Clark, "End-to-End Arguments in System Design", ACM TOCS 2(4), 1984.
+- J. Jena and S. Dalal, "The Idempotency-Key HTTP Header Field", Internet-Draft
+  `draft-ietf-httpapi-idempotency-key-header-07`, work in progress, as ADR 0150 cites it.
+- L. Lamport, *Specifying Systems*, Addison-Wesley, 2002.
+- ADR 0045, ADR 0084, ADR 0092, ADR 0101, ADR 0107, ADR 0114, ADR 0150, ADR 0151, ADR 0152, ADR 0156, ADR 0169,
+  ADR 0170, ADR 0182, ADR 0212, ADR 0238 and ADR 0239 in this repository.
