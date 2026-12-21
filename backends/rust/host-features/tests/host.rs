@@ -7,8 +7,8 @@
 
 use sce_rust_host_features::{
     AnswerSchema, ExhaustiveProvider, HttpRequest, HttpResponse, Invocation, ModelProvider,
-    Outcome, OutcomeClass, Params, ReferenceHost, ScriptedAnswer, ScriptedClock, ScriptedProvider,
-    SystemClock, Transport, TransportFailure, ANSWER_MAX_BYTES, MODEL_GENERATE,
+    NamedBounds, Outcome, OutcomeClass, Params, ReferenceHost, ScriptedAnswer, ScriptedClock,
+    ScriptedProvider, SystemClock, Transport, TransportFailure, ANSWER_MAX_BYTES, MODEL_GENERATE,
 };
 
 struct Unreachable;
@@ -253,6 +253,153 @@ fn a_request_of_an_idempotent_method_started_again_by_a_restore_is_sent_again() 
             .map(|request| request.method.as_str())
             .collect();
         assert_eq!(sent, [method]);
+    }
+}
+
+/// A transport that answers every exchange `200` with the header lines and
+/// the body it holds.
+struct Answering {
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Transport for Answering {
+    fn exchange(&mut self, _: &HttpRequest) -> Result<Option<HttpResponse>, TransportFailure> {
+        Ok(Some(HttpResponse {
+            status: 200,
+            headers: self.headers.clone(),
+            body: self.body.clone(),
+        }))
+    }
+}
+
+/// A `GET` of `url` with the header lines `headers` and the body `body`.
+fn get(url: &str, headers: &str, body: &str) -> Params {
+    [
+        ("method".to_string(), "GET".to_string()),
+        ("url".to_string(), url.to_string()),
+        ("headers".to_string(), headers.to_string()),
+        ("body".to_string(), body.to_string()),
+    ]
+    .into()
+}
+
+/// docs/adr/0150, D1: a host judges an exchange by the named bounds of its
+/// records as the build of its machine resolved them, given as
+/// `NamedBounds`, in place of numbers of its own. A response of a body of
+/// 20000 bytes, past the library's `http_response_body` of 16384, fails
+/// `response_too_large` at the library's numbers and is answered whole by a
+/// host given `http_response_body=65536`; so are header lines past
+/// `http_response_headers`, and a request past `http_url`,
+/// `http_request_headers` or `http_request_body` is refused at the library's
+/// numbers and sent at the moved ones. Red if `http::fetch` or
+/// `http::acceptable` reads a literal in place of the host's bounds.
+#[test]
+fn a_build_moves_the_http_bounds_and_the_host_judges_by_them() {
+    let body = "b".repeat(20000);
+    let line = ("x-long".to_string(), "v".repeat(5000));
+    let url = "https://api.example.com/items";
+    let respond = |headers: Vec<(String, String)>| Answering {
+        headers,
+        body: body.as_bytes().to_vec(),
+    };
+
+    let mut library = ReferenceHost::new(Box::new(ScriptedClock::new()), respond(Vec::new()));
+    let answered = done(library.start(
+        "sce-host-http-fetch",
+        &invocation("fetch"),
+        &get(url, "", ""),
+    ));
+    assert_eq!(answered["error"], "response_too_large", "{answered}");
+    assert_eq!(answered["body"], "", "{answered}");
+
+    let mut moved = ReferenceHost::new(Box::new(ScriptedClock::new()), respond(Vec::new()));
+    moved.set_named_bounds(NamedBounds {
+        http_response_body: 65536,
+        ..NamedBounds::LIBRARY
+    });
+    let answered = done(moved.start(
+        "sce-host-http-fetch",
+        &invocation("fetch"),
+        &get(url, "", ""),
+    ));
+    assert_eq!(answered["error"], "", "{answered}");
+    assert_eq!(answered["status"], 200, "{answered}");
+    assert_eq!(answered["body"], body.as_str(), "{answered}");
+
+    // Header lines of 5008 bytes, past the library's 4096.
+    let mut library =
+        ReferenceHost::new(Box::new(ScriptedClock::new()), respond(vec![line.clone()]));
+    library.set_named_bounds(NamedBounds {
+        http_response_body: 65536,
+        ..NamedBounds::LIBRARY
+    });
+    let answered = done(library.start(
+        "sce-host-http-fetch",
+        &invocation("fetch"),
+        &get(url, "", ""),
+    ));
+    assert_eq!(answered["error"], "response_too_large", "{answered}");
+    let mut moved = ReferenceHost::new(Box::new(ScriptedClock::new()), respond(vec![line]));
+    moved.set_named_bounds(NamedBounds {
+        http_response_body: 65536,
+        http_response_headers: 8192,
+        ..NamedBounds::LIBRARY
+    });
+    let answered = done(moved.start(
+        "sce-host-http-fetch",
+        &invocation("fetch"),
+        &get(url, "", ""),
+    ));
+    assert_eq!(answered["error"], "", "{answered}");
+    assert_eq!(
+        answered["headers"].as_str().map(str::len),
+        Some("x-long: ".len() + 5000),
+        "{answered}"
+    );
+
+    // A request one byte past each of its three bounds.
+    let long_url = format!("{url}?q={}", "u".repeat(2049 - url.len() - 3));
+    let long_headers = format!("X-Long: {}", "h".repeat(2049 - "X-Long: ".len()));
+    let long_body = "r".repeat(16385);
+    let requests = [
+        (
+            get(&long_url, "", ""),
+            NamedBounds {
+                http_url: 4096,
+                ..NamedBounds::LIBRARY
+            },
+        ),
+        (
+            get(url, &long_headers, ""),
+            NamedBounds {
+                http_request_headers: 4096,
+                ..NamedBounds::LIBRARY
+            },
+        ),
+        (
+            get(url, "", &long_body),
+            NamedBounds {
+                http_request_body: 32768,
+                ..NamedBounds::LIBRARY
+            },
+        ),
+    ];
+    for (request, bounds) in requests {
+        let mut library = ReferenceHost::new(Box::new(ScriptedClock::new()), Kept::default());
+        assert!(
+            matches!(
+                library.start("sce-host-http-fetch", &invocation("fetch"), &request),
+                Some(Outcome::Refuse(_))
+            ),
+            "{bounds:?}"
+        );
+        assert!(library.transport_mut().sent.is_empty(), "{bounds:?}");
+        let mut moved = ReferenceHost::new(Box::new(ScriptedClock::new()), Kept::default());
+        moved.set_named_bounds(bounds);
+        let answered = done(moved.start("sce-host-http-fetch", &invocation("fetch"), &request));
+        assert_eq!(answered["error"], "", "{bounds:?}");
+        assert_eq!(moved.transport_mut().sent.len(), 1, "{bounds:?}");
     }
 }
 
