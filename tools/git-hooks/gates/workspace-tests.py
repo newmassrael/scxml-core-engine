@@ -298,6 +298,10 @@
         "tools/bazel/**",
         "scripts/lib/bazel_pins.sh",
         "tools/codegen/trees/runtime-c.toml",
+        # The one package the Bazel trial builds a crate of that no other
+        # trigger names: `the_bazel_crates_are_the_crates_cargo_builds`
+        # reads its BUILD.bazel and Cargo.toml, and the suite runs its tests.
+        "sce-codegen-build/**",
     ],
     # The crate whose test suite this gate runs. `include-str-coverage`
     # in the self-test reads it: every file the sources under this root
