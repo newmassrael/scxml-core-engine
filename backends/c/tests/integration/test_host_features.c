@@ -2245,6 +2245,124 @@ static bool a_put_if_of_another_incarnation_is_an_operation_of_its_own(void) {
     return ok;
 }
 
+// One fetch of `url` with the header lines `headers` and the body `body` through `host`, into `out`: false when the
+// host does not serve it.
+static bool fetch_once(sce_hf_host_t *host, const char *url, const char *headers, const char *body,
+                       sce_hf_outcome_t *out) {
+    const sce_host_send_param_t params[4] = {{"method", "GET"}, {"url", url}, {"headers", headers}, {"body", body}};
+    return sce_hf_start(host, "sce-host-http-fetch", &(sce_hf_invocation_t){"session", "fetch", 1u, NULL}, params, 4u,
+                        out);
+}
+
+// Whether `host` answers a fetch of `url`, `headers` and `body` with a completion whose text holds `expect`, or,
+// for `expect` NULL, refuses it; says which it answered when it does not.
+static bool fetch_answers(sce_hf_host_t *host, const char *url, const char *headers, const char *body,
+                          const char *expect, const char *what) {
+    sce_hf_outcome_t outcome = {SCE_HF_HOLD, NULL};
+    const bool served = fetch_once(host, url, headers, body, &outcome);
+    const bool held = served && (expect == NULL ? outcome.kind == SCE_HF_REFUSE
+                                                : outcome.kind == SCE_HF_DONE && strstr(outcome.data, expect) != NULL);
+    if (!held) {
+        (void)fprintf(stderr, "host_features: %s answered %.200s\n", what,
+                      outcome.data != NULL ? outcome.data : "(nothing)");
+    }
+    sce_hf_outcome_free(&outcome);
+    return held;
+}
+
+// docs/adr/0150, D1: a host judges an exchange by the named bounds of its records as the build of its machine
+// resolved them, given as `sce_hf_named_bounds_t`, in place of numbers of its own. A body of 20000 bytes, past the
+// library's `http_response_body` of 16384, fails `response_too_large` at the library's numbers and is answered
+// whole by a host given 65536; so are header lines past `http_response_headers`; and a request past `http_url`,
+// `http_request_headers` or `http_request_body` is refused at the library's numbers and sent at the moved ones.
+static bool a_build_moves_the_http_bounds_and_the_host_judges_by_them(void) {
+    bool ok = true;
+    const char *url = "https://api.example.com/items";
+    script_t script;
+    memset(&script, 0, sizeof(script));
+    script.log = jn_new(J_ARR);
+    script.set = true;
+    script.status = 200;
+    script.body_len = 20000u;
+    script.body = (unsigned char *)must(malloc(script.body_len));
+    memset(script.body, 'b', script.body_len);
+    sce_hf_transport_t transport = {scripted_exchange, &script};
+    sce_hf_host_t *host = sce_hf_host_new(sce_hf_system_clock(), transport);
+    sce_hf_named_bounds_t moved = sce_hf_library_bounds();
+
+    ok &= fetch_answers(host, url, "", "", "\"error\":\"response_too_large\"", "a body past the library's bound");
+    moved.http_response_body = 65536u;
+    sce_hf_set_named_bounds(host, &moved);
+    ok &= fetch_answers(host, url, "", "", "\"error\":\"\"", "a body within the moved bound");
+
+    // Header lines of 5008 bytes, past the library's 4096.
+    script.header_count = 1u;
+    script.headers = (sce_hf_header_t *)must(calloc(1u, sizeof(sce_hf_header_t)));
+    script.headers[0].name = (char *)must(strdup("X-Long"));
+    script.headers[0].value = (char *)must(calloc(5001u, 1u));
+    memset(script.headers[0].value, 'v', 5000u);
+    ok &= fetch_answers(host, url, "", "", "\"error\":\"response_too_large\"", "header lines past the bound");
+    moved.http_response_headers = 8192u;
+    sce_hf_set_named_bounds(host, &moved);
+    ok &= fetch_answers(host, url, "", "", "\"error\":\"\"", "header lines within the moved bound");
+
+    // A request one byte past each of its three bounds.
+    char long_url[2050];
+    (void)snprintf(long_url, sizeof(long_url), "%s?q=", url);
+    memset(long_url + strlen(long_url), 'u', 2049u - strlen(long_url));
+    long_url[2049] = '\0';
+    char long_headers[2050];
+    (void)snprintf(long_headers, sizeof(long_headers), "X-Long: ");
+    memset(long_headers + strlen(long_headers), 'h', 2049u - strlen(long_headers));
+    long_headers[2049] = '\0';
+    char *long_body = (char *)must(calloc(16386u, 1u));
+    memset(long_body, 'r', 16385u);
+    sce_hf_named_bounds_t url_moved = sce_hf_library_bounds();
+    url_moved.http_url = 4096u;
+    sce_hf_named_bounds_t headers_moved = sce_hf_library_bounds();
+    headers_moved.http_request_headers = 4096u;
+    sce_hf_named_bounds_t body_moved = sce_hf_library_bounds();
+    body_moved.http_request_body = 32768u;
+
+    const struct {
+        const char *url;
+        const char *headers;
+        const char *body;
+        const sce_hf_named_bounds_t *bounds;
+    } requests[] = {
+        {long_url, "", "", &url_moved},
+        {url, long_headers, "", &headers_moved},
+        {url, "", long_body, &body_moved},
+    };
+
+    script_clear_response(&script);
+    script.body = (unsigned char *)must(strdup("done"));
+    script.body_len = 4u;
+    for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); ++i) {
+        const sce_hf_named_bounds_t library = sce_hf_library_bounds();
+        sce_hf_set_named_bounds(host, &library);
+        const size_t sent = script.log->count;
+        ok &= fetch_answers(host, requests[i].url, requests[i].headers, requests[i].body, NULL,
+                            "a request past the library's bound");
+        if (script.log->count != sent) {
+            (void)fprintf(stderr, "host_features: request %zu past its bound was sent\n", i);
+            ok = false;
+        }
+        sce_hf_set_named_bounds(host, requests[i].bounds);
+        ok &= fetch_answers(host, requests[i].url, requests[i].headers, requests[i].body, "\"error\":\"\"",
+                            "a request within the moved bound");
+        if (script.log->count != sent + 1u) {
+            (void)fprintf(stderr, "host_features: request %zu within its moved bound was not sent once\n", i);
+            ok = false;
+        }
+    }
+    free(long_body);
+    sce_hf_host_free(host);
+    script_clear_response(&script);
+    jn_free(script.log);
+    return ok;
+}
+
 int main(void) {
     int bad = 0;
     if (!serves_only_the_standard_set_and_a_monotonic_clock()) {
@@ -2257,6 +2375,9 @@ int main(void) {
         bad = 1;
     }
     if (!a_restarted_post_or_patch_is_not_sent_again()) {
+        bad = 1;
+    }
+    if (!a_build_moves_the_http_bounds_and_the_host_judges_by_them()) {
         bad = 1;
     }
     if (!judges_a_generation_before_its_provider()) {
