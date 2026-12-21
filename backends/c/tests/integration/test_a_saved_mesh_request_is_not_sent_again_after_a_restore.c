@@ -11,9 +11,9 @@
 // `statechart_static_mesh_request.scxml` asks from `asking`; `done.invoke.ask` and
 // `error.invoke.ask` each leave it, counting in `answered` and `failed`. The shared instance
 // `saved/statechart_static_mesh_request_asking.json` is the format-3 text every backend writes
-// (docs/adr/0090); `saved/format1/` holds the format-1 text of the same run. A C11 root draws its
-// own id, so the text a run saves is held to the shared one once the id it drew is replaced by
-// the shared one.
+// (docs/adr/0090); `saved/format1/` holds the format-1 text of the same run. The root is started
+// under the id and the incarnation the shared text names it by, which a host gives a C11 root
+// (docs/adr/0150, D6).
 //
 // The Rust, Kotlin, Go and Python halves are `a_saved_mesh_request_is_not_sent_again_after_a_restore.rs`,
 // `ASavedMeshRequestIsNotSentAgainAfterARestoreTest.kt`,
@@ -32,12 +32,11 @@
 #include <string.h>
 
 #include "../require_started.h"
+#include "../shared_fixture_identity.h"
 
 #ifndef SCE_HOST_SAVED_FIXTURES_DIR
 #error "SCE_HOST_SAVED_FIXTURES_DIR names sce-build/tests/fixtures/host_processor/saved; the build defines it"
 #endif
-
-#define SHARED_ROOT "fixture-root"
 
 // 2023-11-14T22:13:20Z, the wall-clock moment the shared instance was saved at.
 #define SAVED_AT_MS INT64_C(1700000000000)
@@ -92,26 +91,6 @@ static void shared_text(bool format1, char *out, size_t cap) {
     out[n] = '\0';
 }
 
-// `text` with every `from` made `to`.
-static void replace_all(const char *text, const char *from, const char *to, char *out, size_t cap) {
-    const size_t from_len = strlen(from);
-    const size_t to_len = strlen(to);
-    size_t at = 0u;
-    while (*text != '\0' && at + 1u < cap) {
-        if (strncmp(text, from, from_len) == 0) {
-            if (at + to_len + 1u >= cap) {
-                break;
-            }
-            memcpy(out + at, to, to_len);
-            at += to_len;
-            text += from_len;
-        } else {
-            out[at++] = *text++;
-        }
-    }
-    out[at] = '\0';
-}
-
 // A machine whose request to `#motor` is in flight, the router having been handed it.
 static void asking(machine_t *sm, router_t *log) {
     sce_host_invoker_registry_t wiring;
@@ -120,7 +99,9 @@ static void asking(machine_t *sm, router_t *log) {
     memset(&wiring, 0, sizeof(wiring));
     memset(&meta, 0, sizeof(meta));
     CHECK(sce_host_invoker_register_mesh_rpc_invoker(&wiring, router, log), "the mesh-rpc door takes the router");
-    REQUIRE_STARTED(M(init_with_host_invokers)(sm, &wiring), STATECHART_STATIC_MESH_REQUEST_START_OK);
+    const sce_incarnation_t incarnation = sce_fixture_incarnation();
+    REQUIRE_STARTED(M(init_with_session_identity)(sm, SCE_FIXTURE_ROOT_ID, &incarnation, &wiring),
+                    SCE_START_REFUSAL_NONE);
     M(run)(sm);
     CHECK(M(resolve_event_by_name)("go", &meta.event), "the document names `go`");
     M(raise_external)(sm, &meta);
@@ -148,7 +129,6 @@ static void restores(machine_t *sm, router_t *log, const char *text, int64_t ela
 
 static void a_request_in_flight_is_saved_as_the_call_it_was(void) {
     static machine_t sm;
-    static char text[TEXT_CAP];
     static char again[TEXT_CAP];
     static char want[TEXT_CAP];
     router_t log;
@@ -156,11 +136,10 @@ static void a_request_in_flight_is_saved_as_the_call_it_was(void) {
     sce_saved_error_t err;
     asking(&sm, &log);
     CHECK(log.starts == 1, "the router was handed the request: %d", log.starts);
-    if (!M(save)(&sm, SAVED_AT_MS, text, sizeof(text), &len, &err)) {
+    if (!M(save)(&sm, SAVED_AT_MS, again, sizeof(again), &len, &err)) {
         CHECK(false, "saves: %s", err.message);
         return;
     }
-    replace_all(text, M(session_id)(&sm), SHARED_ROOT, again, sizeof(again));
     // One call in flight, with no deadline of its own: the router owns the deadline of a Mesh
     // request. The text every backend writes for the same machine, byte for byte.
     shared_text(false, want, sizeof(want));

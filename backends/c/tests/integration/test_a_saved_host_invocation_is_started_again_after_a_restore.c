@@ -15,14 +15,17 @@
 //
 // Driven entirely on the machine's manual clock: no case sleeps, and none can be decided by how
 // loaded the build machine is. The shared instance `saved/statechart_static_host_invoke_running.json`
-// is the format-4 text every backend writes (docs/adr/0090, docs/adr/0107); the format-3 text of the
-// same run, under `saved/format3/`, and the format-1 text, under `saved/format1/`, still restore, and a
-// restarted invocation keeps the start number it had.
+// is the format-5 text every backend writes (docs/adr/0090, docs/adr/0107, docs/adr/0150), its root
+// given the id and the incarnation the fixtures name it by; the format-4 text of the same run, under
+// `saved/format4/`, the format-3 text, under `saved/format3/`, and the format-1 text, under
+// `saved/format1/`, still restore, and a restarted invocation keeps the start number it had and the
+// incarnation it had, none for a text saved before format 5.
 
 // `strstr` and `snprintf` are C99; the build asks for strict C11.
 #define _POSIX_C_SOURCE 200809L
 
 #include "../require_started.h"
+#include "../shared_fixture_identity.h"
 #include "statechart_static_host_invoke_saved.h"
 #include "statechart_static_host_invoke_sm.h"
 
@@ -66,6 +69,8 @@ typedef struct {
     char content[32];
     char event_data[128];
     char session_id[64];
+    bool has_incarnation;
+    sce_incarnation_t incarnation;
     int param_count;
     char names[4][16];
     char values[4][32];
@@ -95,6 +100,10 @@ static void invoker(void *user_data, const sce_host_invoke_event_t *event, sce_h
         (void)snprintf(entry->content, sizeof(entry->content), "%s", event->content);
         (void)snprintf(entry->event_data, sizeof(entry->event_data), "%s", event->event_data);
         (void)snprintf(entry->session_id, sizeof(entry->session_id), "%s", event->session_id);
+        entry->has_incarnation = event->incarnation != NULL;
+        if (event->incarnation != NULL) {
+            entry->incarnation = *event->incarnation;
+        }
         entry->param_count = event->param_count < 4 ? event->param_count : 4;
         for (int i = 0; i < entry->param_count; ++i) {
             (void)snprintf(entry->names[i], sizeof(entry->names[i]), "%s", event->params[i].name);
@@ -136,12 +145,22 @@ static bool read_trimmed(const char *path, char *out, size_t cap, size_t *len) {
     return true;
 }
 
-// The shared text of the run, of format 4, or of `format` 1 or 3 from the reading directories.
-static void shared(int format, char *out, size_t cap, size_t *len) {
+// The shared text of the run in `directory` of the saved fixtures, "" for the shared instance.
+static void shared_in(const char *directory, char *out, size_t cap, size_t *len) {
     char path[1024];
     (void)snprintf(path, sizeof(path), "%s/%sstatechart_static_host_invoke_running.json", SCE_HOST_SAVED_FIXTURES_DIR,
-                   format == 1 ? "format1/" : (format == 3 ? "format3/" : ""));
+                   directory);
     CHECK(read_trimmed(path, out, cap, len), "cannot read %s", path);
+}
+
+// The shared text of the run, of format 5, or of `format` 1, 3 or 4 from the reading directories.
+static void shared(int format, char *out, size_t cap, size_t *len) {
+    shared_in(format == 1 ? "format1/" : (format == 3 ? "format3/" : (format == 4 ? "format4/" : "")), out, cap, len);
+}
+
+// Whether `entry` carries `incarnation`.
+static bool carries(const entry_t *entry, const sce_incarnation_t *incarnation) {
+    return entry->has_incarnation && memcmp(entry->incarnation.bytes, incarnation->bytes, SCE_INCARNATION_LEN) == 0;
 }
 
 typedef statechart_static_host_invoke_t machine_t;
@@ -162,15 +181,23 @@ static void drive(machine_t *sm, uint64_t ms) {
     statechart_static_host_invoke_run(sm);
 }
 
-// A machine on a manual clock that the host's invoker is registered on, which `init` starts. The
-// clock is passed to `init` itself: `_init_with_host_invokers` would install the wall clock, and the
-// deadline saved below would then be short by however long the build machine took to get there.
-static void boot(machine_t *sm, host_t *host) {
+// A machine on a manual clock that the host's invoker is registered on, which `init` starts under
+// the id and the incarnation `incarnation` its host gives it (docs/adr/0150, D6). The clock is passed
+// to `init` itself: `_init_with_host_invokers` would install the wall clock, and the deadline saved
+// below would then be short by however long the build machine took to get there.
+static void boot_as(machine_t *sm, host_t *host, const sce_incarnation_t *incarnation) {
     sce_host_invoker_registry_t wiring;
     memset(&wiring, 0, sizeof(wiring));
     CHECK(sce_host_invoker_register(&wiring, HOST_TYPE, invoker, host), "the invoker registers");
-    REQUIRE_STARTED(statechart_static_host_invoke_init_with_clock_and_host_invokers(sm, sce_clock_manual(0u), &wiring),
-                    STATECHART_STATIC_HOST_INVOKE_START_OK);
+    REQUIRE_STARTED(statechart_static_host_invoke_init_with_session_identity(sm, SCE_FIXTURE_ROOT_ID, incarnation,
+                                                                             sce_clock_manual(0u), &wiring),
+                    SCE_START_REFUSAL_NONE);
+}
+
+// The machine under the identity the shared text names its root by.
+static void boot(machine_t *sm, host_t *host) {
+    const sce_incarnation_t incarnation = sce_fixture_incarnation();
+    boot_as(sm, host, &incarnation);
 }
 
 // A machine standing in `working`, its invocation started with token 0.
@@ -219,25 +246,19 @@ static void a_machine_is_saved_with_the_request_its_invocation_was_started_with(
     CHECK(first != NULL && !first->restarted, "the document's own start is not a restart");
     CHECK(first != NULL && first->token == 0u, "the first start has token 0");
     CHECK(first != NULL && first->number == 1u, "the first start of `h` in this session is numbered 1");
-    CHECK(statechart_static_host_invoke_save(&sm, SAVED_AT_MS, saved, sizeof(saved), &len, &err), "%s", err.message);
-    // The text every backend writes for the same machine, byte for byte, but for the id of the
-    // session, which this one drew and the shared text gives its root by hand.
-    shared(4, text, sizeof(text), &want_len);
     {
-        char *drawn = strstr(saved, "\"sessionid\":\"");
-        char *end = drawn != NULL ? strchr(drawn + 13, '"') : NULL;
-        static char same[TEXT_CAP];
-        CHECK(drawn != NULL && end != NULL, "the text names its session");
-        if (drawn != NULL && end != NULL) {
-            (void)snprintf(same, sizeof(same), "%.*s\"sessionid\":\"fixture-root%s", (int)(drawn - saved), saved, end);
-            CHECK(strcmp(same, text) == 0, "saved as\n%s\nthe shared text is\n%s", same, text);
-        }
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        CHECK(first != NULL && carries(first, &given), "the start carries the incarnation of its root");
     }
+    CHECK(statechart_static_host_invoke_save(&sm, SAVED_AT_MS, saved, sizeof(saved), &len, &err), "%s", err.message);
+    // The text every backend writes for the same machine, byte for byte.
+    shared(5, text, sizeof(text), &want_len);
+    CHECK(strcmp(saved, text) == 0, "saved as\n%s\nthe shared text is\n%s", saved, text);
 }
 
 static void a_restore_asks_nothing_of_the_host_until_the_machine_is_driven(void) {
-    // From the format-4 text, and from the format-3 and format-1 texts of the same run.
-    static const int formats[] = {4, 3, 1};
+    // From the format-5 text, and from the format-4, format-3 and format-1 texts of the same run.
+    static const int formats[] = {5, 4, 3, 1};
     for (size_t f = 0u; f < sizeof(formats) / sizeof(formats[0]); ++f) {
         static machine_t sm;
         static char text[TEXT_CAP];
@@ -269,7 +290,7 @@ static void a_restored_invocation_is_started_again_from_the_request_it_was_saved
     memset(&host, 0, sizeof(host));
     working(&original_sm, &original);
     before = first_start(&original);
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
     drive(&sm, 0u);
     again = first_start(&host);
@@ -279,7 +300,12 @@ static void a_restored_invocation_is_started_again_from_the_request_it_was_saved
     }
     CHECK(again->restarted, "the host is told this is a resumption");
     CHECK(again->token == 1u, "the next token the saved state carried on: %llu", (unsigned long long)again->token);
-    CHECK(strcmp(again->session_id, "fixture-root") == 0, "the session that started it: %s", again->session_id);
+    CHECK(strcmp(again->session_id, SCE_FIXTURE_ROOT_ID) == 0, "the session that started it: %s", again->session_id);
+    // docs/adr/0150, D6: under the incarnation of its root, which the text holds.
+    {
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        CHECK(carries(again, &given), "the restarted start carries the incarnation it had");
+    }
     // docs/adr/0107, D4: the same invocation, under the identity it had.
     CHECK(again->number == before->number, "the start it repeats: %llu, was %llu", (unsigned long long)again->number,
           (unsigned long long)before->number);
@@ -302,7 +328,7 @@ static void a_restored_invocation_keeps_the_deadline_it_had_left(void) {
     host_t host;
     sce_saved_error_t err;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
     drive(&sm, 0u);
     drive(&sm, 3999u);
@@ -325,7 +351,7 @@ static void a_deadline_that_passed_while_the_machine_was_away_ends_the_invocatio
     host_t host;
     sce_saved_error_t err;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 6000, &err), "%s", err.message);
     drive(&sm, 0u);
     CHECK(host.count == 0, "the host is not asked to begin what it would be told to stop");
@@ -342,7 +368,7 @@ static void a_restored_machine_owing_a_start_says_it_needs_a_tick_now(void) {
         host_t host;
         sce_saved_error_t err;
         memset(&host, 0, sizeof(host));
-        shared(4, text, sizeof(text), &len);
+        shared(5, text, sizeof(text), &len);
         CHECK(restore_with(&sm, &host, text, elapsed[i], &err), "%s", err.message);
         CHECK(statechart_static_host_invoke_time_until_next_scheduled_ms(&sm) == 0,
               "a restored invocation owes the machine a tick before anything else");
@@ -360,7 +386,7 @@ static void what_the_first_run_handed_a_host_cannot_answer_for_the_second(void) 
     sce_saved_error_t err;
     uint64_t token;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
     drive(&sm, 0u);
     token = first_start(&host)->token;
@@ -381,7 +407,7 @@ static void an_invocation_cancelled_before_it_was_started_again_is_never_started
     host_t host;
     sce_saved_error_t err;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
     // Nothing was started, so there is nothing to tell the host to stop.
     CHECK(!statechart_static_host_invoke_cancel_host_invoke(&sm, HOST_TYPE, "h"), "there is no run to cancel");
@@ -422,7 +448,7 @@ static void a_machine_restored_and_saved_again_before_it_was_driven_keeps_its_in
     host_t host;
     sce_saved_error_t err;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
     // The same request, due at the same wall-clock moment, and the same counter.
     CHECK(statechart_static_host_invoke_save(&sm, SAVED_AT_MS + 1000, again, sizeof(again), &len, &err), "%s",
@@ -441,7 +467,7 @@ static bool restore_changed(const char *from, const char *to, const char *expect
     sce_saved_error_t err;
     const char *at;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     at = strstr(text, from);
     CHECK(at != NULL, "the shared text holds %s", from);
     if (at == NULL) {
@@ -472,7 +498,7 @@ static void a_host_invocation_whose_state_the_configuration_is_not_in_is_refused
     const char *a;
     const char *b;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     a = strstr(text, "\"configuration\":[\"working\"]");
     b = strstr(text, "\"current\":\"working\"");
     CHECK(a != NULL && b != NULL && a < b, "the shared text names its state");
@@ -496,7 +522,7 @@ static void an_invocation_named_twice_is_refused(void) {
     const char *open;
     const char *close;
     memset(&host, 0, sizeof(host));
-    shared(4, text, sizeof(text), &len);
+    shared(5, text, sizeof(text), &len);
     open = strstr(text, "\"hostinvokes\":[");
     close = strstr(text, "],\"hostinvokestarts\"");
     CHECK(open != NULL && close != NULL, "the shared text holds the invocation");
@@ -512,10 +538,10 @@ static void an_invocation_named_twice_is_refused(void) {
 }
 
 // docs/adr/0107, D4: a restore repeats a running start under its number, and a start the document
-// makes afterwards is numbered on from the count the saved state carried, from the format-4 text and
-// from the format-3 text alike.
+// makes afterwards is numbered on from the count the saved state carried, from the format-5 text, the
+// format-4 text and the format-3 text alike.
 static void a_start_after_the_restored_one_takes_the_next_number(void) {
-    static const int formats[] = {4, 3};
+    static const int formats[] = {5, 4, 3};
     for (size_t f = 0u; f < sizeof(formats) / sizeof(formats[0]); ++f) {
         static machine_t sm;
         static char text[TEXT_CAP];
@@ -565,8 +591,72 @@ static void a_start_number_the_saved_session_could_not_have_given_is_refused(voi
                           "hostinvokestarts counts 'stranger', which the document does not have a host invoker run");
 }
 
+// docs/adr/0150, D6: a text saved before format 5 holds no incarnation, and the identity its root
+// and every invocation it runs had was the one with none. A restore keeps it: the invocation is
+// started again under the identity it had, and the machine saved again writes the format-5 text it
+// is read as, which holds no incarnation.
+static void a_format_four_invocation_is_started_again_under_the_identity_it_had(void) {
+    static machine_t sm;
+    static char text[TEXT_CAP];
+    static char want[TEXT_CAP];
+    static char again[TEXT_CAP];
+    size_t len = 0u;
+    host_t host;
+    sce_saved_error_t err;
+    const entry_t *restarted;
+    memset(&host, 0, sizeof(host));
+    shared(4, text, sizeof(text), &len);
+    CHECK(restore_with(&sm, &host, text, 1000, &err), "%s", err.message);
+    CHECK(statechart_static_host_invoke_incarnation(&sm) == NULL, "the restored root holds no incarnation");
+    CHECK(statechart_static_host_invoke_save(&sm, SAVED_AT_MS + 1000, again, sizeof(again), &len, &err), "%s",
+          err.message);
+    shared_in("format4/read_as/", want, sizeof(want), &len);
+    CHECK(strcmp(again, want) == 0, "saved again as\n%s\nthe text it is read as is\n%s", again, want);
+    drive(&sm, 0u);
+    restarted = first_start(&host);
+    CHECK(restarted != NULL && restarted->restarted, "the invocation is started again");
+    CHECK(restarted != NULL && !restarted->has_incarnation && strcmp(restarted->session_id, SCE_FIXTURE_ROOT_ID) == 0,
+          "under the identity it had, with no incarnation");
+}
+
+// docs/adr/0150, D6: the incarnation a root is given is the one each start it makes carries, so a
+// session made again under an id an earlier one had, which its host gives another incarnation, is
+// told apart from it; a root given an id alone carries none.
+static void each_start_carries_the_incarnation_its_root_was_given(void) {
+    static machine_t first_sm;
+    static machine_t again_sm;
+    static machine_t alone_sm;
+    host_t first;
+    host_t again;
+    host_t alone;
+    sce_incarnation_t other;
+    const sce_incarnation_t given = sce_fixture_incarnation();
+    memset(&first, 0, sizeof(first));
+    memset(&again, 0, sizeof(again));
+    memset(&alone, 0, sizeof(alone));
+    for (size_t at = 0u; at < SCE_INCARNATION_LEN; ++at) {
+        other.bytes[at] = (uint8_t)(0xF0u | at);
+    }
+    boot_as(&first_sm, &first, &given);
+    CHECK(raise_named(&first_sm, "start"), "the document names start");
+    boot_as(&again_sm, &again, &other);
+    CHECK(raise_named(&again_sm, "start"), "the document names start");
+    CHECK(first_start(&first) != NULL && carries(first_start(&first), &given), "the first session's start");
+    CHECK(first_start(&again) != NULL && carries(first_start(&again), &other),
+          "the session made again under the same id carries the incarnation its host gave it");
+    CHECK(first_start(&first) != NULL && first_start(&again) != NULL &&
+              strcmp(first_start(&first)->session_id, first_start(&again)->session_id) == 0 &&
+              first_start(&first)->number == first_start(&again)->number,
+          "the two starts differ by the incarnation alone");
+    boot_as(&alone_sm, &alone, NULL);
+    CHECK(raise_named(&alone_sm, "start"), "the document names start");
+    CHECK(first_start(&alone) != NULL && !first_start(&alone)->has_incarnation, "a root given none carries none");
+}
+
 int main(void) {
     a_machine_is_saved_with_the_request_its_invocation_was_started_with();
+    a_format_four_invocation_is_started_again_under_the_identity_it_had();
+    each_start_carries_the_incarnation_its_root_was_given();
     a_start_after_the_restored_one_takes_the_next_number();
     a_start_number_the_saved_session_could_not_have_given_is_refused();
     a_restore_asks_nothing_of_the_host_until_the_machine_is_driven();

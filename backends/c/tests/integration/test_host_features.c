@@ -1916,7 +1916,7 @@ static bool judges_a_generation_before_its_provider(void) {
                                                  {"max_tokens", cases[i].max_tokens},
                                                  {"temperature_milli", cases[i].temperature}};
         sce_hf_outcome_t outcome;
-        (void)sce_hf_start(host, SCE_HF_MODEL_GENERATE, &(sce_hf_invocation_t){"session", "gen", 1u}, params, 4u,
+        (void)sce_hf_start(host, SCE_HF_MODEL_GENERATE, &(sce_hf_invocation_t){"session", "gen", 1u, NULL}, params, 4u,
                            &outcome);
         const bool held = cases[i].expect == NULL
                               ? outcome.kind == SCE_HF_REFUSE
@@ -1943,7 +1943,7 @@ static bool judges_a_generation_before_its_provider(void) {
         const sce_host_send_param_t params[4] = {
             {"prompt", "p"}, {"answer_schema", ""}, {"max_tokens", "8"}, {"temperature_milli", "0"}};
         sce_hf_outcome_t outcome;
-        (void)sce_hf_start(host, SCE_HF_MODEL_GENERATE, &(sce_hf_invocation_t){"session", "gen", 1u}, params, 4u,
+        (void)sce_hf_start(host, SCE_HF_MODEL_GENERATE, &(sce_hf_invocation_t){"session", "gen", 1u, NULL}, params, 4u,
                            &outcome);
         if (outcome.kind != kinds[i] || (contains[i] != NULL && strstr(outcome.data, contains[i]) == NULL)) {
             (void)fprintf(stderr, "host_features: exhaustive class %zu answered %s\n", i,
@@ -1991,7 +1991,7 @@ static bool a_restarted_post_or_patch_is_not_sent_again(void) {
                                                  {"url", "https://api.example.com/items"},
                                                  {"headers", "Content-Type: text/plain"},
                                                  {"body", "one"}};
-        const sce_hf_invocation_t started = {"session", "fetch", (uint64_t)i + 1u};
+        const sce_hf_invocation_t started = {"session", "fetch", (uint64_t)i + 1u, NULL};
         sce_hf_outcome_t outcome;
         const bool idempotent = i >= 2u;
         if (!idempotent) {
@@ -2016,8 +2016,8 @@ static bool a_restarted_post_or_patch_is_not_sent_again(void) {
     const sce_host_send_param_t unaccepted[4] = {
         {"method", "POST"}, {"url", "ftp://api.example.com/items"}, {"headers", ""}, {"body", ""}};
     sce_hf_outcome_t refused;
-    if (!sce_hf_restart(host, "sce-host-http-fetch", &(sce_hf_invocation_t){"session", "fetch", 8u}, unaccepted, 4u,
-                        &refused) ||
+    if (!sce_hf_restart(host, "sce-host-http-fetch", &(sce_hf_invocation_t){"session", "fetch", 8u, NULL}, unaccepted,
+                        4u, &refused) ||
         refused.kind != SCE_HF_REFUSE) {
         (void)fprintf(stderr, "host_features: a restarted request the operation does not accept is not refused\n");
         ok = false;
@@ -2048,13 +2048,13 @@ static bool serves_only_the_standard_set_and_a_monotonic_clock(void) {
     transport.user_data = &script;
     sce_hf_host_t *host = sce_hf_host_new(sce_hf_system_clock(), transport);
     sce_hf_outcome_t outcome;
-    if (sce_hf_start(host, "x-app-host", &(sce_hf_invocation_t){"session", "id", 1u}, NULL, 0u, &outcome)) {
+    if (sce_hf_start(host, "x-app-host", &(sce_hf_invocation_t){"session", "id", 1u, NULL}, NULL, 0u, &outcome)) {
         (void)fprintf(stderr, "host_features: a type outside the standard set was served\n");
         ok = false;
     }
     long long last = -1;
     for (int i = 0; i < 50; ++i) {
-        if (!sce_hf_start(host, "sce-host-clock-now", &(sce_hf_invocation_t){"session", "now", 1u}, NULL, 0u,
+        if (!sce_hf_start(host, "sce-host-clock-now", &(sce_hf_invocation_t){"session", "now", 1u, NULL}, NULL, 0u,
                           &outcome) ||
             outcome.kind != SCE_HF_DONE) {
             ok = false;
@@ -2074,9 +2074,9 @@ static bool serves_only_the_standard_set_and_a_monotonic_clock(void) {
     const sce_host_send_param_t value = {"value", "v"};
     const sce_host_send_param_t one[2] = {emoji, value};
     const sce_host_send_param_t two[2] = {wide, value};
-    (void)sce_hf_start(host, "sce-host-kv-put", &(sce_hf_invocation_t){"session", "put", 1u}, one, 2u, &outcome);
+    (void)sce_hf_start(host, "sce-host-kv-put", &(sce_hf_invocation_t){"session", "put", 1u, NULL}, one, 2u, &outcome);
     sce_hf_outcome_free(&outcome);
-    (void)sce_hf_start(host, "sce-host-kv-put", &(sce_hf_invocation_t){"session", "put", 2u}, two, 2u, &outcome);
+    (void)sce_hf_start(host, "sce-host-kv-put", &(sce_hf_invocation_t){"session", "put", 2u, NULL}, two, 2u, &outcome);
     sce_hf_outcome_free(&outcome);
     const char *first_key;
     const char *first_value;
@@ -2098,7 +2098,7 @@ static void put_if_carried_out(void *user_data, const sce_host_invoke_event_t *e
     if (event->phase != SCE_HOST_INVOKE_START) {
         return;
     }
-    const sce_hf_invocation_t invocation = {event->session_id, event->invoke_id, event->start};
+    const sce_hf_invocation_t invocation = {event->session_id, event->invoke_id, event->start, event->incarnation};
     if (sce_hf_start(host, event->processor_type, &invocation, event->params, (size_t)event->param_count, &outcome)) {
         sce_hf_outcome_free(&outcome);
     }
@@ -2182,9 +2182,75 @@ static bool a_restored_put_if_is_answered_with_the_first_result_of_its_invocatio
     return ok;
 }
 
+// docs/adr/0150, D6: the identity a put-if's first result is kept under holds the incarnation of the
+// session's root, so a start a restore makes again under it is answered with the first result, and a
+// start of a session made again under the same id, which holds another incarnation, is an operation
+// of its own, judged against the store as it is; each start the host records carries the incarnation
+// it was made under.
+static bool a_put_if_of_another_incarnation_is_an_operation_of_its_own(void) {
+    bool ok = true;
+    script_t script;
+    memset(&script, 0, sizeof(script));
+    script.log = jn_new(J_ARR);
+    sce_hf_transport_t transport = {scripted_exchange, &script};
+    sce_hf_host_t *host = sce_hf_host_new(sce_hf_system_clock(), transport);
+    sce_incarnation_t first;
+    sce_incarnation_t again;
+    for (size_t at = 0u; at < SCE_INCARNATION_LEN; ++at) {
+        first.bytes[at] = (uint8_t)at;
+        again.bytes[at] = (uint8_t)(0xF0u | at);
+    }
+    const sce_host_send_param_t params[3] = {{"key", "k"}, {"value", "a"}, {"expected_version", "0"}};
+    const sce_hf_invocation_t under_first = {"session", "putif", 1u, &first};
+    const sce_hf_invocation_t under_again = {"session", "putif", 1u, &again};
+    sce_hf_outcome_t outcome;
+    if (!sce_hf_start(host, "sce-host-kv-put-if", &under_first, params, 3u, &outcome) || outcome.kind != SCE_HF_DONE ||
+        strstr(outcome.data, "\"written\":true") == NULL) {
+        (void)fprintf(stderr, "host_features: the first put-if is not written\n");
+        ok = false;
+    }
+    sce_hf_outcome_free(&outcome);
+    if (!sce_hf_restart(host, "sce-host-kv-put-if", &under_first, params, 3u, &outcome) ||
+        outcome.kind != SCE_HF_DONE || strstr(outcome.data, "\"written\":true") == NULL) {
+        (void)fprintf(stderr, "host_features: a put-if started again under its identity is not answered as first\n");
+        ok = false;
+    }
+    sce_hf_outcome_free(&outcome);
+    if (!sce_hf_restart(host, "sce-host-kv-put-if", &under_again, params, 3u, &outcome) ||
+        outcome.kind != SCE_HF_DONE || strstr(outcome.data, "\"written\":false") == NULL) {
+        (void)fprintf(stderr, "host_features: a put-if of another incarnation is answered with another's result: %s\n",
+                      outcome.data != NULL ? outcome.data : "(nothing)");
+        ok = false;
+    }
+    sce_hf_outcome_free(&outcome);
+    if (sce_hf_store_count(host) != 1u) {
+        (void)fprintf(stderr, "host_features: the store holds %zu keys, not 1\n", sce_hf_store_count(host));
+        ok = false;
+    }
+    if (sce_hf_start_count(host) != 3u) {
+        (void)fprintf(stderr, "host_features: %zu starts, not 3\n", sce_hf_start_count(host));
+        ok = false;
+    } else {
+        const sce_incarnation_t *carried[3] = {&first, &first, &again};
+        for (size_t i = 0u; i < 3u; ++i) {
+            const sce_incarnation_t *held = sce_hf_start_incarnation(host, i);
+            if (held == NULL || memcmp(held->bytes, carried[i]->bytes, SCE_INCARNATION_LEN) != 0) {
+                (void)fprintf(stderr, "host_features: start %zu does not carry the incarnation it was made under\n", i);
+                ok = false;
+            }
+        }
+    }
+    sce_hf_host_free(host);
+    jn_free(script.log);
+    return ok;
+}
+
 int main(void) {
     int bad = 0;
     if (!serves_only_the_standard_set_and_a_monotonic_clock()) {
+        bad = 1;
+    }
+    if (!a_put_if_of_another_incarnation_is_an_operation_of_its_own()) {
         bad = 1;
     }
     if (!a_restored_put_if_is_answered_with_the_first_result_of_its_invocation()) {
