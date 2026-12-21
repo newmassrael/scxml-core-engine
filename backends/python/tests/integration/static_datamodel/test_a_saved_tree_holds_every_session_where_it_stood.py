@@ -46,6 +46,7 @@ from sce_runtime import (  # noqa: E402 -- path inserted above
     StateRefusal,
     saved_state_from_json,
 )
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
@@ -93,7 +94,7 @@ class _Starts:
 
 def _started():
     """A root built under the fixtures' id, served, and initialized."""
-    engine = _TREE.create_engine(session_id=_ROOT)
+    engine = _TREE.create_engine(session_id=_ROOT, incarnation=FIXTURE_INCARNATION)
     starts = _Starts().serve(engine)
     engine.initialize()
     return engine, starts
