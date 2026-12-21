@@ -1163,6 +1163,7 @@ pub(crate) fn read_imports(
                         &template.model.template_type,
                         &types,
                     ),
+                    codec: message_codec(template),
                 },
             ))
         })
@@ -1284,15 +1285,22 @@ pub(crate) struct ImportedProfile {
 
 /// The event name a message of `template`'s record travels under: the
 /// `sce:event-name` of the event schema the template's own document imports
-/// as its record. `None` for a template of no record, and for a record whose
-/// document cannot be read as an event schema, which generating the template
-/// itself refuses where it is read.
+/// as its record, or the event of the record view of the codec it imports as
+/// its record (docs/adr/0102, section 1.1). `None` for a template of no
+/// record, and for a record whose document cannot be read as an event schema
+/// or whose view is refused, which generating the template itself refuses
+/// where it is read.
 fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
     let TypeOf::Record { alias } = &template.model.template_type else {
         return None;
     };
     let scope = template.scope();
     let import = scope.imports.iter().find(|i| i.alias == *alias)?;
+    if import.kind == ForgeKind::Codec {
+        return crate::forge::record_view::message_view(scope.dir, import)
+            .ok()
+            .map(|view| view.schema.event_name);
+    }
     match crate::forge::import_source::imported(scope.dir, import)
         .ok()?
         .parsed?
@@ -1303,8 +1311,22 @@ fn message_event(template: &Imported<TestTemplateModel>) -> Option<String> {
     }
 }
 
-/// The alias under which `component` imports the event-schema that is the
-/// record of `template`, or `None` when the template is of no record or the
+/// The alias of the codec whose record view is the type of `template`, as its
+/// own document imports it (docs/adr/0102, section 1.1); `None` for every
+/// other template.
+fn message_codec(template: &Imported<TestTemplateModel>) -> Option<String> {
+    let TypeOf::Record { alias } = &template.model.template_type else {
+        return None;
+    };
+    template
+        .imports
+        .iter()
+        .any(|import| import.alias == *alias && import.kind == ForgeKind::Codec)
+        .then(|| alias.clone())
+}
+
+/// The alias under which `component` imports the event-schema or the codec
+/// that is the record of `template`, or `None` when the template is of no record or the
 /// component imports its record under no alias. The record is the one
 /// document both name, whatever alias each gives it.
 fn received_record(
@@ -1318,7 +1340,7 @@ fn received_record(
     let found = component
         .imports
         .iter()
-        .filter(|import| matches!(import.kind, ForgeKind::EventSchema))
+        .filter(|import| matches!(import.kind, ForgeKind::EventSchema | ForgeKind::Codec))
         .find(|import| component.document(&import.alias).as_deref() == Some(record.as_str()));
     found.map(|import| import.alias.clone())
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A binding of a codec no system port of the suite carries. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="refused_binding_not_carried">
+  <sce:import kind="test-case" src="codec_message_case.scxml" as="FrameCase"/>
+  <sce:import kind="codec" src="codec_message_frame.scxml" as="Frame"/>
+  <sce:import kind="codec" src="codec_message_ping.scxml" as="Ping"/>
+  <sce:import kind="codec" src="codec_message_pong.scxml" as="Pong"/>
+  <sce:codec-binding type="Frame" ttcn3-module="frame_types"/>
+  <sce:codec-binding type="Ping" ttcn3-module="frame_types"/>
+  <sce:codec-binding type="Pong" ttcn3-module="frame_types"/>
+  <sce:execute test-case="FrameCase"/>
+</scxml>

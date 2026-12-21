@@ -69,6 +69,11 @@ pub struct TestTemplateUnit {
     /// template, and so no component that uses it. `None` for every other
     /// template.
     pub union: Option<String>,
+    /// The alias of the codec whose record view the template's type is, read
+    /// in the template's own document (docs/adr/0102, section 1.1): no backend
+    /// generates a template of a codec message type yet, and so no component
+    /// that uses it. `None` for a template of an event schema's record.
+    pub codec: Option<String>,
 }
 
 /// The declarations and PTCs of a test component, in document order.

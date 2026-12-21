@@ -1205,6 +1205,12 @@ pub enum DiagnosticCode {
     /// (docs/SCE_TEST_PROFILE.md §4.4).
     #[serde(rename = "test-profile/message-read")]
     TestProfileMessageRead,
+    /// A `<sce:codec-binding>` of a test suite that binds no codec message
+    /// type a system port of the suite carries, binds one twice, or whose
+    /// consumer module's closure meets another definition (docs/adr/0102,
+    /// section 1.3).
+    #[serde(rename = "test-profile/codec-binding")]
+    TestProfileCodecBinding,
     /// A `<send>` of a test component that is not the profile's send
     /// (docs/SCE_TEST_PROFILE.md §8.2, §11.5).
     #[serde(rename = "test-profile/send")]
@@ -5148,6 +5154,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TestProfileScriptEngine,
         TestProfileComponentConstruct,
         TestProfileMessageRead,
+        TestProfileCodecBinding,
         TestProfileSend,
         TestProfileInvoke,
         TestProfileBranch,
@@ -6360,6 +6367,7 @@ impl DiagnosticCode {
             | TestProfileBranch
             | TestProfileDoneBranch => Some("SCE Test Profile §8.2"),
             TestProfileMessageRead => Some("SCE Test Profile §4.4"),
+            TestProfileCodecBinding => Some("SCE Test Profile §11.8"),
             TestProfileModuleParameterWritten | TestProfilePortDirection => {
                 Some("SCE Test Profile §11.5")
             }
@@ -7434,6 +7442,7 @@ impl DiagnosticCode {
             | TestProfileScriptEngine
             | TestProfileComponentConstruct
             | TestProfileMessageRead
+            | TestProfileCodecBinding
             | TestProfileSend
             | TestProfileInvoke
             | TestProfileBranch
@@ -8193,6 +8202,7 @@ impl DiagnosticCode {
             TestProfileScriptEngine => "test-profile/script-engine",
             TestProfileComponentConstruct => "test-profile/component-construct",
             TestProfileMessageRead => "test-profile/message-read",
+            TestProfileCodecBinding => "test-profile/codec-binding",
             TestProfileSend => "test-profile/send",
             TestProfileInvoke => "test-profile/invoke",
             TestProfileBranch => "test-profile/branch",
@@ -11991,6 +12001,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 TestProfileRule::ScriptEngine => DiagnosticCode::TestProfileScriptEngine,
                 TestProfileRule::ComponentConstruct => DiagnosticCode::TestProfileComponentConstruct,
                 TestProfileRule::MessageRead => DiagnosticCode::TestProfileMessageRead,
+                TestProfileRule::CodecBinding => DiagnosticCode::TestProfileCodecBinding,
                 TestProfileRule::Send => DiagnosticCode::TestProfileSend,
                 TestProfileRule::Invoke => DiagnosticCode::TestProfileInvoke,
                 TestProfileRule::Branch => DiagnosticCode::TestProfileBranch,
@@ -19658,6 +19669,24 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:efb6d0391e523e1a","code":"test-profile/message-read","stage":"validation","spec":"SCE Test Profile §4.4","message":"test-component 'job_tester': cond=\"_event.data.count > 0\" reads _event: the message a receive branch takes is matched by its template alone, and is read only in the executable content of that branch (docs/SCE_TEST_PROFILE.md §4.4)","actual":"_event.data.count > 0"}"#,
+            ),
+            (
+                // A binding of a codec no system port of the suite carries
+                // (docs/adr/0102, section 1.3): the type is `actual`.
+                "forge/test-profile-codec-binding",
+                ValidationError::TestProfile {
+                    rule: TestProfileRule::CodecBinding,
+                    kind: ForgeKind::TestSuite,
+                    document: "codec_message_suite".into(),
+                    actual: "Pong".into(),
+                    detail: "<sce:codec-binding type=\"Pong\"> binds the codec \
+                             'codec_message_pong.scxml', which no system port of the suite \
+                             carries: a binding is of a codec message type the system interface \
+                             carries (docs/adr/0102, section 1.3)"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e2d0448f04ea852f","code":"test-profile/codec-binding","stage":"validation","spec":"SCE Test Profile §11.8","message":"test-suite 'codec_message_suite': <sce:codec-binding type=\"Pong\"> binds the codec 'codec_message_pong.scxml', which no system port of the suite carries: a binding is of a codec message type the system interface carries (docs/adr/0102, section 1.3)","actual":"Pong"}"#,
             ),
             (
                 // A send with a delay (docs/SCE_TEST_PROFILE.md §8.2): the
@@ -27873,6 +27902,7 @@ mod tests {
             | TestProfileScriptEngine
             | TestProfileComponentConstruct
             | TestProfileMessageRead
+            | TestProfileCodecBinding
             | TestProfileSend
             | TestProfileInvoke
             | TestProfileBranch
@@ -29143,6 +29173,7 @@ mod tests {
                 | TestProfilePtcInvocation | TestProfileModuleParameter
                 | TestProfileNativeCode | TestProfileScriptEngine
                 | TestProfileComponentConstruct | TestProfileMessageRead
+                | TestProfileCodecBinding
                 | TestProfileSend | TestProfileInvoke
                 | TestProfileBranch | TestProfileDoneBranch
                 | TestProfileModuleParameterWritten | TestProfilePortDirection
@@ -29754,9 +29785,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            757,
+            758,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 757 distinct variants to match the DiagnosticCode \
+             expected 758 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30452,6 +30483,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TestProfileScriptEngine
             | TestProfileComponentConstruct
             | TestProfileMessageRead
+            | TestProfileCodecBinding
             | TestProfileSend
             | TestProfileInvoke
             | TestProfileBranch

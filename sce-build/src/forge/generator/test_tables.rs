@@ -199,6 +199,21 @@ fn system_port_rows<'a>(
                     ),
                 )
             })?;
+            // docs/adr/0102, section 1.1: the record view of a codec is
+            // generated on no backend yet, so no table names one.
+            if let Some(codec) = port_type.codecs.first() {
+                return Err(refused(
+                    kind,
+                    &m.name,
+                    at,
+                    format!(
+                        "the type '{}' of the system port '{}' carries '{codec}', the record \
+                         view of a codec, and a codec message type is generated on no backend \
+                         yet (docs/adr/0102, section 1.1)",
+                        port.port_type, port.id
+                    ),
+                ));
+            }
             let inputs = port_type
                 .inputs
                 .iter()

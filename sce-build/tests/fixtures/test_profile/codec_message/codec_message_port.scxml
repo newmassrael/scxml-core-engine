@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a port type whose message types are codecs,
+     each by its record view: the frame both ways, and a ping, which the
+     frame's view holds as the record of an arm, sent alone. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="codec_message_port">
+  <sce:import kind="codec" src="codec_message_frame.scxml" as="Frame"/>
+  <sce:import kind="codec" src="codec_message_ping.scxml" as="Ping"/>
+  <sce:message type="Frame" direction="inout"/>
+  <sce:message type="Ping" direction="out"/>
+</scxml>

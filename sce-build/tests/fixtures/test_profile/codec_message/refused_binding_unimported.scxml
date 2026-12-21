@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A binding whose type names no document the suite imports. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="refused_binding_unimported">
+  <sce:import kind="test-case" src="codec_message_case.scxml" as="FrameCase"/>
+  <sce:codec-binding type="Frame" ttcn3-module="frame_types"/>
+  <sce:execute test-case="FrameCase"/>
+</scxml>

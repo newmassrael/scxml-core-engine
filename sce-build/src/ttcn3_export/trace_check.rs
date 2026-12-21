@@ -57,6 +57,26 @@ use crate::forge::value_type::{
     Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
 };
 
+/// Read the JSON text `text` as the canonical form of a value of `ty`, read in
+/// `scope` (docs/SCE_TEST_PROFILE.md §12.5), as the generated Rust reader of a
+/// record reads it ([`read_value`]): `Ok` where it is read; else the first
+/// refusal, at its JSON pointer and in the reader's words, or why `ty` has no
+/// form. What `check_trace` holds an input's value to, for a value no trace
+/// carries.
+pub fn read_canonical(text: &str, ty: &ValueType, scope: &TypeScope) -> Result<(), String> {
+    let value =
+        sce_rust_runtime::json::parse(text).map_err(|error| format!("not JSON: {error:?}"))?;
+    let at = Place {
+        value: &value,
+        what: ty.to_string(),
+        pointer: String::new(),
+    };
+    read_value(ty, &at, scope).map_err(|unread| match unread {
+        Unread::Refused(misread) => format!("{}: {}", misread.pointer, misread.refusal),
+        Unread::NoForm(why) => why,
+    })
+}
+
 /// Check the trace `text`, read from the file the caller named `trace`,
 /// against the suite at `suite`, whose `<xi:include>` and `<sce:use>`
 /// fragments `include_dirs` resolve (docs/SCE_TTCN3_LANE.md §10.2).
@@ -157,7 +177,7 @@ pub fn check_trace(
             match &port_type.parsed.document {
                 ForgeDocument::TestPortType(m) => Some((
                     import.alias.as_str(),
-                    TestPortTypeImport::of(m, port_type.scope.clone()),
+                    TestPortTypeImport::of(m, &port_type.parsed.imports, port_type.scope.clone()),
                 )),
                 _ => None,
             }

@@ -37,11 +37,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, Located, TestProfileRule, ValidationError};
-use crate::forge::import_source::type_scope;
 use crate::forge::model::{
     ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestMatcher, TestMatcherForm,
     TestTemplateModel, TestValue,
 };
+use crate::forge::record_view::message_scope;
 use crate::forge::static_datamodel::ScopedNames;
 use crate::forge::test_profile::{self, MatcherRefusal};
 use crate::forge::value_type::{fits, TypeScope, ValueType};
@@ -68,22 +68,29 @@ pub fn check(
     };
     refuse_reference_cycle(template, &parsed.imports, base_dir, document)?;
 
-    let own = type_scope(&parsed.imports, base_dir);
+    let placed =
+        |(error, line): (ForgeError, Option<u32>)| Located::new(error, document, line, None);
+    let own = message_scope(&parsed.imports, base_dir).map_err(placed)?;
     refuse_fieldless_records(template, &own, document)?;
-    let references: Vec<Reference> = parsed
+    let mut references: Vec<Reference> = Vec::new();
+    for import in parsed
         .imports
         .iter()
         .filter(|import| import.kind == ForgeKind::TestTemplate)
-        .filter_map(|import| {
-            let template = referenced(&parsed.imports, base_dir, &import.alias)?;
-            let scope = type_scope(&template.imports, &template.dir);
-            Some(Reference {
-                alias: import.alias.clone(),
-                template,
-                scope,
-            })
-        })
-        .collect();
+    {
+        let Some(template) = referenced(&parsed.imports, base_dir, &import.alias) else {
+            continue;
+        };
+        // A codec the referenced template names whose view is refused is
+        // refused where this template reaches it, on the reference's import.
+        let scope = message_scope(&template.imports, &template.dir)
+            .map_err(|(error, _)| placed((error, import.line)))?;
+        references.push(Reference {
+            alias: import.alias.clone(),
+            template,
+            scope,
+        });
+    }
     let checker = Checker {
         template,
         document,

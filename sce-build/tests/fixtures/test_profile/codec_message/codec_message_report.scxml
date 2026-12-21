@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An event schema that holds the enum the frame's view holds too: a type the
+     types module would define, reached outside the closure of a module a
+     binding binds the frame to. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="codec_message_report"
+       sce:event-name="codec.message.report">
+  <sce:import kind="enum" src="codec_message_mood.scxml" as="Mood"/>
+  <datamodel>
+    <data id="mood" sce:type="enum:Mood" sce:direction="in"/>
+  </datamodel>
+</scxml>

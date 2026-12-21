@@ -91,6 +91,7 @@ pub(super) fn render_test_template_python(
         imports,
         spelling: &spelling,
     };
+    walk.refuse_codec_messages()?;
     walk.refuse_unlowered_unions(&scope)?;
     walk.refuse_unread_enums(&scope)?;
     let names = PythonNames {

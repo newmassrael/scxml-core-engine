@@ -1072,7 +1072,17 @@ creates, and an `<invoke>` of a component that names no declared PTC, are
 `test-profile/ptc-invocation`. A suite's selection that names a feature its feature
 model does not declare is `validation/feature-undeclared` (ADR 0057 §3), and a module
 parameter a component of one of its test cases reads that the suite does not declare,
-or declares of another type, is `test-profile/module-parameter`.
+or declares of another type, is `test-profile/module-parameter`. A message type is an
+event schema or a codec, whose value is its record view (docs/adr/0102, section 1.1): a
+codec whose value is not read from octets alone (a flag input, a caller's tag) or one
+of whose entries has no type of the profile is `generate/unsupported-feature`, named.
+A suite's `<sce:codec-binding>` whose `type` is no codec the suite imports, an event
+schema among them, or a codec no system port of the suite carries, one that binds a
+type twice, and one whose module's closure meets another module's or a type the types
+module defines are `test-profile/codec-binding` (docs/adr/0102, section 1.3). A
+backend generates no document whose type is a codec message type yet: a template of
+one, a component that uses such a template and a configuration whose system port
+carries one are `generate/unsupported-feature` on every backend.
 A `test-component` is held to the refusals of docs/adr/0091 §3 and
 `docs/SCE_TEST_PROFILE.md` §8.2 and §11.5 before any rule of the data model or of the
 statechart is asked of it. A native condition (`cpp:`, `kt:`) is
@@ -1084,7 +1094,7 @@ appear only on a suite's `<sce:execute>`, `docs/SCE_TEST_PROFILE.md` §11.8, §1
 of a receive branch, a branch's `cond` among those places, or in a receive any branch,
 which stores no message (ES 201 873-1 §22.2.2, restriction d), is
 `test-profile/message-read`, as is a receive branch that reads the message of a record
-the component does not import as an `event-schema`; the message is typed by that record. A `<send>` is exactly `type` (the test-port processor),
+the component does not import as an `event-schema` or a `codec`; the message is typed by that record, or by the codec's record view. A `<send>` is exactly `type` (the test-port processor),
 `target` (a declared port), `sce:test-template` and `sce:template-args`: another type, a
 target of `#_internal`, `event`, `eventexpr`, `targetexpr`, `typeexpr`, `delay`,
 `delayexpr`, `namelist`, `id`, `idlocation`, a `<param>` or a `<content>` is
@@ -14951,7 +14961,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (757 codes)
+## Appendix — `DiagnosticCode` index (758 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15086,6 +15096,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `test-profile/script-engine` | Validation |
 | `test-profile/component-construct` | Validation |
 | `test-profile/message-read` | Validation |
+| `test-profile/codec-binding` | Validation |
 | `test-profile/send` | Validation |
 | `test-profile/invoke` | Validation |
 | `test-profile/branch` | Validation |

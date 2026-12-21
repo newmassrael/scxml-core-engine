@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Two bindings to two modules whose closures meet: the frame's holds the
+     ping's view, which is the ping's own. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="refused_binding_two_modules">
+  <sce:import kind="test-case" src="codec_message_case.scxml" as="FrameCase"/>
+  <sce:import kind="codec" src="codec_message_frame.scxml" as="Frame"/>
+  <sce:import kind="codec" src="codec_message_ping.scxml" as="Ping"/>
+  <sce:codec-binding type="Frame" ttcn3-module="frame_types"/>
+  <sce:codec-binding type="Ping" ttcn3-module="ping_types"/>
+  <sce:execute test-case="FrameCase"/>
+</scxml>

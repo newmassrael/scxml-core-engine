@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a codec whose arms are chosen by a flag its
+     caller gives is no message type: its value is not read from its octets
+     alone. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="refused_port_type_flag_input">
+  <sce:import kind="codec" src="../../../../../tests/forge/resources/codec_some_arms_say.scxml" as="Say"/>
+  <sce:message type="Say" direction="in"/>
+</scxml>

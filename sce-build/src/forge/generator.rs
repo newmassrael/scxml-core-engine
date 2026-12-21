@@ -1844,19 +1844,35 @@ pub struct ImportContext {
 pub struct TestPortTypeImport {
     /// The aliases of the event schemas on its `in` list, in document order.
     pub inputs: Vec<String>,
+    /// The aliases of its message types that are codecs, whose value is the
+    /// record view (docs/adr/0102, section 1.1), in document order.
+    pub codecs: Vec<String>,
     /// The scope the port type's own imports name its records in.
     pub scope: crate::forge::value_type::TypeScope,
 }
 
 impl TestPortTypeImport {
-    /// What a configuration reads of `port_type`, whose imports name its
+    /// What a configuration reads of `port_type`, whose `imports` name its
     /// records in `scope`.
     pub fn of(
         port_type: &crate::forge::model::TestPortTypeModel,
+        imports: &[crate::forge::model::ForgeImport],
         scope: crate::forge::value_type::TypeScope,
     ) -> Self {
+        let is_codec = |alias: &str| {
+            imports.iter().any(|import| {
+                import.alias == alias && import.kind == crate::forge::model::ForgeKind::Codec
+            })
+        };
         Self {
             inputs: port_type.in_list().map(str::to_string).collect(),
+            codecs: port_type
+                .messages
+                .iter()
+                .map(|message| message.schema.as_str())
+                .filter(|alias| is_codec(alias))
+                .map(str::to_string)
+                .collect(),
             scope,
         }
     }

@@ -49,7 +49,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::forge::codec_roles::{self, CodecRoles, ElementId, Role};
-use crate::forge::error::{ForgeError, GenerateError, ValidationError};
+use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry, EntryType,
     EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType, TlvTerminateStrategy,
@@ -248,6 +248,73 @@ pub fn message_scope(
         scope.records.insert(view.alias, view.record);
     }
     Ok(scope)
+}
+
+/// Bind the record view of each codec the test component `model` imports
+/// (docs/adr/0102, section 1.1), resolved against `base_dir`: the view is
+/// held as the record the component imports under the codec's alias, as an
+/// imported event schema's is, so a receive branch whose template is of the
+/// codec reads the message typed by it, and its event is the view's. Nothing
+/// for any other statechart. Run once the component's own records are read,
+/// before anything reads the event map.
+///
+/// Refused at the import: a view [`message_view`] refuses, in its words; and
+/// an alias or an event an imported schema holds already
+/// (`validation/duplicate-id`).
+pub fn bind_messages(
+    model: &mut crate::model::SCXMLModel,
+    base_dir: &Path,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    if model.test_component.is_none() {
+        return Ok(());
+    }
+    let codecs: Vec<ForgeImport> = model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Codec)
+        .cloned()
+        .collect();
+    for import in &codecs {
+        let at_the_import = |error: ForgeError| Located::new(error, diag_label, import.line, None);
+        let taken = |what: &str, id: &str| {
+            at_the_import(
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::TestComponent,
+                    what: what.to_string(),
+                    id: id.to_string(),
+                }
+                .into(),
+            )
+        };
+        let view = message_view(base_dir, import).map_err(at_the_import)?;
+        let event = view.schema.event_name.clone();
+        if model.imported_records.contains_key(&import.alias) {
+            return Err(taken(
+                "alias of the record view of a codec, which the document imports another \
+                 record under",
+                &import.alias,
+            ));
+        }
+        if model.imported_event_schemas.contains_key(&event) {
+            return Err(taken(
+                "event the record view of a codec travels under, which an imported schema \
+                 types too",
+                &event,
+            ));
+        }
+        model
+            .imported_event_schemas
+            .insert(event, view.schema.clone());
+        model
+            .imported_records
+            .insert(import.alias.clone(), view.schema);
+        model
+            .imported_type_scope
+            .records
+            .insert(import.alias.clone(), view.record);
+    }
+    Ok(())
 }
 
 /// The derived records of the record views read so far, each made once.
@@ -651,7 +718,10 @@ impl Views {
             }
             let required = matches!(entry.sce_type, EntryType::Scalar(_));
             let least = u32::from(required);
-            let one = line_value(name, entry, &types, &mut scope)?;
+            // The enum a value names is held by the scope of the record that
+            // holds the value: the view's, or its line record's.
+            let mut value_scope = TypeScope::default();
+            let one = line_value(name, entry, &types, &mut value_scope)?;
             let values = entry
                 .separator
                 .as_ref()
@@ -680,9 +750,10 @@ impl Views {
                     .filter(|held| held.param.is_some() && held.property == entry.property)
                     .collect();
                 let elem = if params.is_empty() && values.is_none() {
+                    scope.enums.extend(value_scope.enums);
                     one
                 } else {
-                    let mut line_scope = TypeScope::default();
+                    let mut line_scope = value_scope;
                     let mut line = Vec::new();
                     for param in params {
                         line.push((
@@ -715,16 +786,19 @@ impl Views {
                     elem: Box::new(elem),
                     max: Bound::of(count).at_least(least),
                 }
-            } else if let Some(max) = values {
-                ValueType::List {
-                    elem: Box::new(one),
-                    max: max.at_least(least),
-                }
-            } else if required {
-                one
             } else {
-                ValueType::Optional {
-                    elem: Box::new(one),
+                scope.enums.extend(value_scope.enums);
+                if let Some(max) = values {
+                    ValueType::List {
+                        elem: Box::new(one),
+                        max: max.at_least(least),
+                    }
+                } else if required {
+                    one
+                } else {
+                    ValueType::Optional {
+                        elem: Box::new(one),
+                    }
                 }
             };
             fields.push((entry.id.clone(), ty));

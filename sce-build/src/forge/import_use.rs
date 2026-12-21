@@ -750,10 +750,11 @@ impl Names<'_> {
             // The documents of the test profile name each other by alias
             // (docs/SCE_TEST_PROFILE.md §11): a template the record, union or
             // enums its type and its parameters' types hold and every template
-            // it references; a port type the schema of each message; a
+            // it references; a port type the schema or codec of each message; a
             // configuration its components and port types; a test case its
             // configuration; a suite its feature model, the enums of its module
-            // parameters and its test cases.
+            // parameters, its test cases and the codecs it binds (docs/adr/0102,
+            // section 1.3).
             ForgeDocument::TestTemplate(m) => {
                 let types = std::iter::once(&m.template_type)
                     .chain(m.parameters.iter().map(|p| &p.parameter_type));
@@ -798,6 +799,9 @@ impl Names<'_> {
                 }
                 for execute in &m.executes {
                     self.name(&execute.test_case);
+                }
+                for binding in &m.codec_bindings {
+                    self.name(&binding.codec_type);
                 }
                 Ok(())
             }

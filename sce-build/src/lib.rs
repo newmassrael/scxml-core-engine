@@ -10745,6 +10745,7 @@ fn validate_and_enrich_imports(
             if let forge::model::ForgeDocument::TestPortType(pm) = &doc {
                 ctx.test_port_type = Some(forge::generator::TestPortTypeImport::of(
                     pm,
+                    &parsed.imports,
                     forge::import_source::type_scope(
                         &parsed.imports,
                         source.path.parent().unwrap_or(base_dir),

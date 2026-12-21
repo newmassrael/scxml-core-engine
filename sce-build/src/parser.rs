@@ -4629,6 +4629,10 @@ impl SCXMLParser {
             // carries, bound once the records are read and named, before
             // anything reads the event map (docs/adr/0111, D1).
             crate::forge::link_rows::type_rows(&mut model, dir, diag_label)?;
+            // The record view of each codec a test component imports, held as
+            // the record its messages are, once the records are read and
+            // before anything reads the event map (docs/adr/0102, section 1.1).
+            crate::forge::record_view::bind_messages(&mut model, dir, diag_label)?;
             // A variable of a member of an inductive document is held to its
             // member's least value and least depth, and each import to the
             // member it names, against the scope just read (docs/adr/0164, D3).

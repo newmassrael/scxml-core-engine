@@ -1837,7 +1837,8 @@
   </xs:simpleType>
 
   <!-- §11.3: one message of a `test-port-type`: `type` the alias of an
-       imported event schema. -->
+       imported event schema or codec (docs/adr/0102, section 1.1); a
+       codec's value is its record view. -->
   <xs:element name="message">
     <xs:complexType>
       <xs:attribute name="type" type="xs:string" use="required"/>
@@ -2121,6 +2122,18 @@
       <xs:attribute name="test-case" type="xs:string" use="required"/>
       <xs:attribute name="guard" type="xs:string"/>
       <xs:attribute name="requires" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0102, section 1.3: a codec message type a system port of the
+       `test-suite` carries, bound to the consumer's TTCN-3 module that
+       defines it and its codec functions; `canonical` says the module's
+       encode writes the one encoding the codec document writes. -->
+  <xs:element name="codec-binding">
+    <xs:complexType>
+      <xs:attribute name="type" type="xs:string" use="required"/>
+      <xs:attribute name="ttcn3-module" type="xs:string" use="required"/>
+      <xs:attribute name="canonical" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
 

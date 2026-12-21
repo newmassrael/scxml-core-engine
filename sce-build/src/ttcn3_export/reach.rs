@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use super::behaviour::Source;
 use super::names::{unit_name, Origin};
-use crate::forge::error::{ForgeError, ImportError, Located};
+use crate::forge::error::{ForgeError, GenerateError, ImportError, Located};
 use crate::forge::import_source::{type_scope, ImportSource};
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::stdlib;
@@ -194,7 +194,8 @@ pub(super) fn check_document(
 
 /// Every document `suite`, read in `dir` and labelled `label`, reaches, each
 /// held to [`check_document`]. A document that cannot be read, or that is of
-/// another kind than its import declares, is refused at the import.
+/// another kind than its import declares, is refused at the import, and so is
+/// a codec any of them imports (`generate/unsupported-feature`).
 pub(super) fn reach(
     suite: &ParsedForge,
     dir: &Path,
@@ -205,6 +206,22 @@ pub(super) fn reach(
     let mut pending: Vec<(Vec<ForgeImport>, PathBuf, String)> =
         vec![(suite.imports.clone(), dir.to_path_buf(), label.to_string())];
     while let Some((imports, dir, label)) = pending.pop() {
+        // docs/adr/0102, section 1.4: a codec a document of the test imports
+        // is a message type, whose record view the export does not write yet.
+        if let Some(import) = imports.iter().find(|i| i.kind == ForgeKind::Codec) {
+            return Err(Located::new(
+                GenerateError::unsupported(format!(
+                    "<sce:import kind=\"codec\" as=\"{}\">: a codec a test imports is a message \
+                     type, and the export writes no codec message type yet (docs/adr/0102, \
+                     section 1.4)",
+                    import.alias
+                ))
+                .into(),
+                label.clone(),
+                import.line,
+                None,
+            ));
+        }
         for import in imports.iter().filter(|i| FOLLOWED.contains(&i.kind)) {
             let identity = stdlib::identity(&stdlib::resolve(&dir, &import.src));
             if documents.contains_key(&identity) || components.contains_key(&identity) {

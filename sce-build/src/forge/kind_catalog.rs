@@ -821,7 +821,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             ],
             notes: &[
                 "the root's sce:type is the template's type; a template a send or a receive \
-                 names has the type record:<alias> of an imported event schema",
+                 names has the type record:<alias> of an imported event schema, or of an \
+                 imported codec, whose value is its record view",
                 "a formal parameter is a <data sce:direction=\"in\"> with no expr; a matcher \
                  names it with param, and a reference binds it with args",
                 "a template a send names is specific: values only, no matching symbol \
@@ -857,7 +858,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             ],
             notes: &[
                 "one <sce:message type direction> per message, type the alias of an imported \
-                 event schema, each listed once",
+                 event schema or codec, each listed once; a codec's value is its record view, \
+                 which no backend generates yet",
                 "no backend writes a file for it: the units of the components and \
                  configurations that read it hold what they need of it by name",
             ],

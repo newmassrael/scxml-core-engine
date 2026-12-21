@@ -2391,6 +2391,35 @@ fn imported_alias(
     ))
 }
 
+/// The `type` of a `<sce:message>` on `node`: the alias of an imported event
+/// schema or codec (docs/SCE_TEST_PROFILE.md §11.3; docs/adr/0102, section
+/// 1.1), refused with the aliases the document imports of both kinds as the
+/// candidates when it names neither.
+fn message_type_alias(
+    node: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<String, Located<ForgeError>> {
+    let element = "<sce:message>";
+    let alias = require_attr(node, "type", element, doc_name)?
+        .trim()
+        .to_string();
+    let mut aliases = import_aliases_of(node, ForgeKind::EventSchema);
+    aliases.extend(import_aliases_of(node, ForgeKind::Codec));
+    if aliases.contains(&alias) {
+        return Ok(alias);
+    }
+    Err(located(
+        node,
+        doc_name,
+        ValidationError::InvalidAttribute {
+            element: element.to_string(),
+            attr: "type".to_string(),
+            value: alias,
+            allowed: aliases,
+        },
+    ))
+}
+
 /// The value of `node`'s required attribute `attr`, which may not be empty.
 fn required_name(
     node: &roxmltree::Node,
@@ -2434,10 +2463,11 @@ fn read_profile_type(
 
 /// Read a `sce:kind="test-port-type"` document (docs/SCE_TEST_PROFILE.md
 /// §11.3): one `<sce:message type direction>` per message, `type` an
-/// imported event schema and `direction` one of `in`, `out`, `inout`. A port
-/// type of no message, and one type listed twice, are refused here; two
-/// types with one event name need the schemas, and are asked where the
-/// imports are read.
+/// imported event schema or codec (docs/adr/0102, section 1.1) and
+/// `direction` one of `in`, `out`, `inout`. A port type of no message, and
+/// one type listed twice, are refused here; two types with one event name
+/// need the schemas and the record views, and are asked where the imports are
+/// read.
 fn parse_test_port_type(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -2447,7 +2477,7 @@ fn parse_test_port_type(
     refuse_profile_datamodel(root, label, kind)?;
     let mut messages: Vec<TestPortMessage> = Vec::new();
     for node in sce_children(root, "message") {
-        let schema = imported_alias(&node, doc, "<sce:message>", "type", ForgeKind::EventSchema)?;
+        let schema = message_type_alias(&node, doc)?;
         let written = require_attr(&node, "direction", "<sce:message>", doc)?;
         let direction = TestMessageDirection::from_attr(written.trim()).ok_or_else(|| {
             located(
@@ -3555,11 +3585,25 @@ fn parse_test_suite(
         });
     }
 
+    // docs/adr/0102, section 1.3: what each binding names is asked where the
+    // imports are read, with the system ports of the suite's configurations.
+    let mut codec_bindings: Vec<TestCodecBinding> = Vec::new();
+    for node in sce_children(root, "codec-binding") {
+        let element = "<sce:codec-binding>";
+        codec_bindings.push(TestCodecBinding {
+            codec_type: required_name(&node, doc, element, "type")?,
+            ttcn3_module: required_name(&node, doc, element, "ttcn3-module")?,
+            canonical: read_boolean_attr(&node, doc, element, "canonical")?,
+            source_line: Some(row_of(&node)),
+        });
+    }
+
     Ok(TestSuiteModel {
         name: label.identifier.to_string(),
         features,
         module_parameters,
         executes,
+        codec_bindings,
         source_location: forge_source_location_of(root, doc),
     })
 }
@@ -22377,13 +22421,18 @@ fn import_aliases_of(node: &roxmltree::Node, kind: ForgeKind) -> Vec<String> {
 /// The aliases a `record:<alias>` of a type spelling may name on the document
 /// `node` belongs to: every event schema it imports, and, in an algorithm,
 /// every codec it imports, whose value is the codec's fields read as a record
-/// (docs/adr/0205, D1). Whether a backend holds the value of a codec in an
-/// algorithm is asked where the backend renders it
-/// ([`crate::forge::codec_call::held_value`]).
+/// (docs/adr/0205, D1); in a test template, every codec it imports, whose
+/// value is its record view (docs/adr/0102, section 1.1). Whether a backend
+/// holds the value of a codec in an algorithm is asked where the backend
+/// renders it ([`crate::forge::codec_call::held_value`]); a backend
+/// generates no template of a codec message type yet.
 fn record_import_aliases(node: &roxmltree::Node) -> Vec<String> {
     let mut records = import_aliases_of(node, ForgeKind::EventSchema);
     let root = node.document().root_element();
-    if root.attribute((SCE_NAMESPACE, "kind")) == Some(ForgeKind::Algorithm.as_attr()) {
+    let kind = root.attribute((SCE_NAMESPACE, "kind"));
+    if kind == Some(ForgeKind::Algorithm.as_attr())
+        || kind == Some(ForgeKind::TestTemplate.as_attr())
+    {
         records.extend(import_aliases_of(node, ForgeKind::Codec));
     }
     records

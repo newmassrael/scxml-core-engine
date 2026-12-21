@@ -1059,6 +1059,7 @@ references against a real document and drift silently.
 | `tensor-graph/unpredictable-reachable` | `validation` | no | ADR 0177 D2 |
 | `tensor-graph/value-redefined` | `validation` | no | ADR 0177 D5 |
 | `test-profile/branch` | `validation` | no | SCE Test Profile §8.2 |
+| `test-profile/codec-binding` | `validation` | no | SCE Test Profile §11.8 |
 | `test-profile/component-construct` | `validation` | no | SCE Test Profile §8.2 |
 | `test-profile/datamodel` | `validation` | no | SCE Test Profile §11.2 |
 | `test-profile/done-branch` | `validation` | no | SCE Test Profile §8.2 |

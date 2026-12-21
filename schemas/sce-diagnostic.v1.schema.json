@@ -140,6 +140,7 @@
         "test-profile/script-engine",
         "test-profile/component-construct",
         "test-profile/message-read",
+        "test-profile/codec-binding",
         "test-profile/send",
         "test-profile/invoke",
         "test-profile/branch",

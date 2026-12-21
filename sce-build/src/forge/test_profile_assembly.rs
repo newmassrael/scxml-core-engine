@@ -44,10 +44,11 @@ use crate::forge::error::{
 use crate::forge::import_source::ImportSource;
 use crate::forge::model::{
     FeaturesModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType, TestCaseModel,
-    TestConfigurationModel, TestExecute, TestPortTypeModel, TestSuiteModel,
+    TestCodecBinding, TestConfigurationModel, TestExecute, TestPortTypeModel, TestSuiteModel,
 };
+use crate::forge::record_view::message_scope;
 use crate::forge::stdlib;
-use crate::forge::value_type::{TypeOf, ValueType};
+use crate::forge::value_type::{declaration_key, TypeOf, TypeScope, ValueType};
 use crate::model::{SCXMLModel, Variable};
 use crate::presence_condition::PresenceCondition;
 use crate::test_component::{TestComponentProfile, TestInvocation};
@@ -355,6 +356,23 @@ fn quoted(names: &[&str]) -> String {
 struct PortLists {
     ins: BTreeMap<String, String>,
     outs: BTreeMap<String, String>,
+    /// Every message type of the port type, keyed as the lists are, as its
+    /// import names it (docs/adr/0102, section 1.3).
+    carried: BTreeMap<String, String>,
+    /// The port type's imports, the directory they resolve against and the
+    /// label its refusals carry: where its message types are read.
+    imports: Vec<ForgeImport>,
+    dir: PathBuf,
+    label: String,
+}
+
+impl PortLists {
+    /// The scope the port type names its message types in, each codec's by
+    /// its record view ([`message_scope`]).
+    fn scope(&self) -> Result<TypeScope, Located<ForgeError>> {
+        message_scope(&self.imports, &self.dir)
+            .map_err(|(error, line)| Located::new(error, self.label.as_str(), line, None))
+    }
 }
 
 /// The message types of `from` that `into` does not hold, as `from` spells
@@ -371,27 +389,35 @@ fn missing_from<'l>(
 
 /// §11.3: refuse a port type two of whose message types carry one event name,
 /// since a message delivered to a port is told apart from the others by its
-/// event name (`test-profile/message-event-name`); and give its lists.
+/// event name (`test-profile/message-event-name`), and one whose codec has no
+/// record view (docs/adr/0102, section 1.1, in the words of
+/// [`crate::forge::record_view::message_view`]); and give its lists. A codec's
+/// event name is its record view's.
 fn check_port_type(
     port_type: &TestPortTypeModel,
     site: &Site<'_>,
 ) -> Result<PortLists, Located<ForgeError>> {
-    let mut lists = PortLists::default();
+    let mut lists = PortLists {
+        imports: site.imports.to_vec(),
+        dir: site.dir.to_path_buf(),
+        label: site.label.to_string(),
+        ..PortLists::default()
+    };
     let mut by_event: BTreeMap<String, &str> = BTreeMap::new();
     for message in &port_type.messages {
-        let import = site.import(
-            &message.schema,
-            ForgeKind::EventSchema,
-            "<sce:message>",
-            "type",
-            message.source_line,
-        )?;
-        let schema = site.open(import, |document| match document {
-            ForgeDocument::EventSchema(schema) => Some(schema),
-            _ => None,
-        })?;
-        let event = schema.document.event_name.as_str();
-        if let Some(first) = by_event.insert(event.to_string(), message.schema.as_str()) {
+        let import = message_import(site, &message.schema, message.source_line)?;
+        let (event, identity) = if import.kind == ForgeKind::Codec {
+            let view = crate::forge::record_view::message_view(site.dir, import)
+                .map_err(|error| site.refuse(error, import.line))?;
+            (view.schema.event_name, site.identity_of(import))
+        } else {
+            let schema = site.open(import, |document| match document {
+                ForgeDocument::EventSchema(schema) => Some(schema),
+                _ => None,
+            })?;
+            (schema.document.event_name, schema.at.identity)
+        };
+        if let Some(first) = by_event.insert(event.clone(), message.schema.as_str()) {
             // The event name is the schema's, written in its document; what
             // this line writes is the message type that carries it.
             return Err(site.profile_refusal(
@@ -408,7 +434,9 @@ fn check_port_type(
                 ),
             ));
         }
-        let identity = schema.at.identity;
+        lists
+            .carried
+            .insert(identity.clone(), message.schema.clone());
         if message.direction.is_in() {
             lists.ins.insert(identity.clone(), message.schema.clone());
         }
@@ -417,6 +445,39 @@ fn check_port_type(
         }
     }
     Ok(lists)
+}
+
+/// The import a `<sce:message>` of a port type names by `alias` on `line`: an
+/// event schema or a codec (docs/adr/0102, section 1.1); refused with the
+/// aliases the port type imports of both kinds as the candidates when it
+/// names neither, as the parser refuses one.
+fn message_import<'a>(
+    site: &Site<'a>,
+    alias: &str,
+    line: Option<u32>,
+) -> Result<&'a ForgeImport, Located<ForgeError>> {
+    let imports = site.imports;
+    let is_message =
+        |import: &&ForgeImport| matches!(import.kind, ForgeKind::EventSchema | ForgeKind::Codec);
+    imports
+        .iter()
+        .filter(is_message)
+        .find(|import| import.alias == alias)
+        .ok_or_else(|| {
+            site.refuse(
+                ValidationError::InvalidAttribute {
+                    element: "<sce:message>".into(),
+                    attr: "type".into(),
+                    value: alias.to_string(),
+                    allowed: imports
+                        .iter()
+                        .filter(is_message)
+                        .map(|import| import.alias.clone())
+                        .collect(),
+                },
+                line,
+            )
+        })
 }
 
 /// The lists of the port type `site` imports as `alias`, which the `type` of
@@ -529,11 +590,12 @@ fn component_ports(
 /// do not agree (`test-profile/port-lists`); a component port no `connect` or
 /// `map` joins (`test-profile/port-connection`); and PTCs its components'
 /// invocations do not create as the configuration declares them
-/// (`test-profile/ptc-invocation`). Give the components' types, read.
+/// (`test-profile/ptc-invocation`). Give the components' types, read, and
+/// the lists of their ports and of the system's.
 fn check_configuration(
     configuration: &TestConfigurationModel,
     site: &Site<'_>,
-) -> Result<Vec<Component>, Located<ForgeError>> {
+) -> Result<Configured, Located<ForgeError>> {
     let kind = ForgeKind::TestConfiguration;
     let name = configuration.name.as_str();
     let instances: Vec<Instance<'_>> = std::iter::once(Instance {
@@ -737,11 +799,24 @@ fn check_configuration(
     }
 
     check_ptc_tree(configuration, &components, site)?;
-    Ok(components
-        .types
-        .into_values()
-        .map(|ty| ty.component)
-        .collect())
+    let mut configured = Configured {
+        components: Vec::new(),
+        component_ports: Vec::new(),
+        system_ports: system.into_values().collect(),
+    };
+    for ty in components.types.into_values() {
+        configured.component_ports.extend(ty.ports.into_values());
+        configured.components.push(ty.component);
+    }
+    Ok(configured)
+}
+
+/// What the checks of a configuration read: its component types, and the
+/// lists of each port of theirs and of each system port.
+struct Configured {
+    components: Vec<Component>,
+    component_ports: Vec<PortLists>,
+    system_ports: Vec<PortLists>,
 }
 
 /// One `<invoke>` of a component of a configuration that creates a PTC: the
@@ -922,12 +997,12 @@ fn check_ptc_tree(
 // ── §11.7: the test case ───────────────────────────────────────
 
 /// §11.7: refuse a test case whose configuration is no test configuration
-/// (`import/kind-mismatch`), or breaks a rule of §11.6. Give the
-/// configuration's component types, read.
+/// (`import/kind-mismatch`), or breaks a rule of §11.6. Give what the
+/// configuration's checks read.
 fn check_test_case(
     case: &TestCaseModel,
     site: &Site<'_>,
-) -> Result<Vec<Component>, Located<ForgeError>> {
+) -> Result<Configured, Located<ForgeError>> {
     let import = site.import(
         &case.configuration,
         ForgeKind::TestConfiguration,
@@ -949,7 +1024,9 @@ fn check_test_case(
 /// whose selection names a feature its feature model does not declare
 /// (`validation/feature-undeclared`, ADR 0057 §3); or that does not declare,
 /// with its type, a module parameter a component of a test case it runs reads
-/// (`test-profile/module-parameter`).
+/// (`test-profile/module-parameter`); or whose codec bindings break a rule of
+/// docs/adr/0102, section 1.3 (`test-profile/codec-binding`,
+/// [`check_codec_bindings`]).
 fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<ForgeError>> {
     let features = match &suite.features {
         None => None,
@@ -968,6 +1045,7 @@ fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<Fo
             Some(model.document)
         }
     };
+    let mut configured: Vec<Configured> = Vec::new();
     for execute in &suite.executes {
         if let (Some(condition), Some(features)) = (&execute.requires, &features) {
             check_selection(condition, features, execute, site)?;
@@ -983,11 +1061,13 @@ fn check_suite(suite: &TestSuiteModel, site: &Site<'_>) -> Result<(), Located<Fo
             ForgeDocument::TestCase(case) => Some(case),
             _ => None,
         })?;
-        for component in check_test_case(&case.document, &case.site())? {
-            check_module_parameters(suite, site, execute, &case.document.name, &component)?;
+        let reached = check_test_case(&case.document, &case.site())?;
+        for component in &reached.components {
+            check_module_parameters(suite, site, execute, &case.document.name, component)?;
         }
+        configured.push(reached);
     }
-    Ok(())
+    check_codec_bindings(suite, site, &configured)
 }
 
 /// ADR 0057 §3, docs/SCE_TEST_PROFILE.md §11.8: the selection `condition` of
@@ -1096,4 +1176,340 @@ fn type_key(ty: &ValueType, site: &Site<'_>) -> String {
         }
     }
     ty.to_string()
+}
+
+// ── docs/adr/0102, section 1.3: the codec bindings ──────────────
+
+/// The records, unions and enums a value reaches, each by what tells it from
+/// every other ([`declaration_key`]), with the name it is written by.
+type TypeNames = BTreeMap<String, String>;
+
+/// One `<sce:codec-binding>` of a suite, read: the binding, the `src` of the
+/// codec it binds, and its closure, every record, union and enum the codec's
+/// record view reaches, itself among them.
+struct Bound<'s> {
+    binding: &'s TestCodecBinding,
+    identity: String,
+    src: String,
+    closure: TypeNames,
+}
+
+/// docs/adr/0102, section 1.3: refuse a `<sce:codec-binding>` of `suite` whose
+/// `type` is no codec the suite imports, an event schema among them, or a
+/// codec no system port of the suite carries; one that binds a type a binding
+/// before it binds; one whose closure holds a type the closure of a binding to
+/// another module holds; and one whose closure holds a type the types module
+/// defines: the record view of a message type no binding binds, or a type a
+/// port's message, a template or a component variable reaches outside the
+/// closures. Each is `test-profile/codec-binding`, on the binding, its `type`
+/// the `actual`. `configured` is what the checks of the suite's
+/// configurations read. Nothing is asked of a suite that binds no codec.
+fn check_codec_bindings(
+    suite: &TestSuiteModel,
+    site: &Site<'_>,
+    configured: &[Configured],
+) -> Result<(), Located<ForgeError>> {
+    if suite.codec_bindings.is_empty() {
+        return Ok(());
+    }
+    let refuse = |binding: &TestCodecBinding, detail: String| {
+        site.profile_refusal(
+            binding.source_line,
+            TestProfileRule::CodecBinding,
+            ForgeKind::TestSuite,
+            &suite.name,
+            &binding.codec_type,
+            format!(
+                "<sce:codec-binding type=\"{}\"> {detail} (docs/adr/0102, section 1.3)",
+                binding.codec_type
+            ),
+        )
+    };
+    // Every message type a system port of the suite carries, by the document
+    // it is, with the lists of the first port that carries it.
+    let mut carried: BTreeMap<&str, &PortLists> = BTreeMap::new();
+    for lists in configured.iter().flat_map(|c| &c.system_ports) {
+        for identity in lists.carried.keys() {
+            carried.entry(identity.as_str()).or_insert(lists);
+        }
+    }
+    let mut bound: Vec<Bound<'_>> = Vec::new();
+    for binding in &suite.codec_bindings {
+        let ty = binding.codec_type.as_str();
+        let Some(import) = site
+            .imports
+            .iter()
+            .find(|import| import.alias == ty && import.kind == ForgeKind::Codec)
+        else {
+            let what = match site.imports.iter().find(|import| import.alias == ty) {
+                Some(import) if import.kind == ForgeKind::EventSchema => format!(
+                    "names the event schema '{}', whose messages cross the native system \
+                     adapter as values: a binding is of a codec, whose octets the native run \
+                     reads too",
+                    import.src
+                ),
+                Some(import) => format!(
+                    "names the {} '{}', which is no codec: a binding is of a codec message type",
+                    import.kind, import.src
+                ),
+                None => "names no document the suite imports: a binding is of a codec the \
+                         suite imports"
+                    .to_string(),
+            };
+            return Err(refuse(binding, what));
+        };
+        let identity = site.identity_of(import);
+        let Some(lists) = carried.get(identity.as_str()) else {
+            return Err(refuse(
+                binding,
+                format!(
+                    "binds the codec '{}', which no system port of the suite carries: a \
+                     binding is of a codec message type the system interface carries",
+                    import.src
+                ),
+            ));
+        };
+        if let Some(first) = bound.iter().find(|b| b.identity == identity) {
+            return Err(refuse(
+                binding,
+                format!(
+                    "binds the codec '{}', which <sce:codec-binding type=\"{}\"> binds already: \
+                     a type is bound once, to one module",
+                    import.src, first.binding.codec_type
+                ),
+            ));
+        }
+        let mut closure = TypeNames::new();
+        if let Some(alias) = lists.carried.get(&identity) {
+            reach_types(
+                &TypeOf::Record {
+                    alias: alias.clone(),
+                },
+                &lists.scope()?,
+                &mut closure,
+            );
+        }
+        for other in bound
+            .iter()
+            .filter(|other| other.binding.ttcn3_module != binding.ttcn3_module)
+        {
+            if let Some(name) = closure
+                .iter()
+                .find_map(|(key, name)| other.closure.contains_key(key).then_some(name))
+            {
+                return Err(refuse(
+                    binding,
+                    format!(
+                        "binds the codec '{}' to the module '{}', whose closure holds the type \
+                         '{name}', which the closure of the module '{}' holds too, the codec \
+                         '{}' bound to it: TTCN-3 has one definition of a name, so a type is in \
+                         the closure of one module",
+                        import.src, binding.ttcn3_module, other.binding.ttcn3_module, other.src
+                    ),
+                ));
+            }
+        }
+        bound.push(Bound {
+            binding,
+            identity,
+            src: import.src.clone(),
+            closure,
+        });
+    }
+
+    // What the types module defines: every message type no binding binds, and
+    // what a port's message, a template or a component variable reaches
+    // outside the closures.
+    let in_closure = |key: &str| bound.iter().find(|b| b.closure.contains_key(key));
+    let defined_too = |reached: &TypeNames, by: &str| -> Result<(), Located<ForgeError>> {
+        for (key, name) in reached {
+            if let Some(b) = in_closure(key) {
+                return Err(refuse(
+                    b.binding,
+                    format!(
+                        "binds the codec '{}' to the module '{}', whose closure holds the type \
+                         '{name}', which {by} reaches outside the closures, so the types module \
+                         defines it too: TTCN-3 has one definition of a name",
+                        b.src, b.binding.ttcn3_module
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    };
+    for c in configured {
+        for lists in c.system_ports.iter().chain(&c.component_ports) {
+            let unbound: Vec<&String> = lists
+                .carried
+                .iter()
+                .filter(|(identity, _)| !bound.iter().any(|b| b.identity == **identity))
+                .map(|(_, alias)| alias)
+                .collect();
+            if unbound.is_empty() {
+                continue;
+            }
+            let scope = lists.scope()?;
+            for alias in unbound {
+                let mut reached = TypeNames::new();
+                reach_types(
+                    &TypeOf::Record {
+                        alias: alias.clone(),
+                    },
+                    &scope,
+                    &mut reached,
+                );
+                defined_too(
+                    &reached,
+                    &format!(
+                        "the message type '{alias}' of the port type {}",
+                        lists.label
+                    ),
+                )?;
+            }
+        }
+        for component in &c.components {
+            let component_site = component.site();
+            // A use of a type a binding's closure holds is the consumer's
+            // type, named where the module defines it; what is reached from
+            // any other type is the types module's.
+            let outside = |ty: &ValueType, scope: &TypeScope, by: &str| {
+                if root_key(ty, scope).is_some_and(|key| in_closure(&key).is_some()) {
+                    return Ok(());
+                }
+                let mut reached = TypeNames::new();
+                reach_types(ty, scope, &mut reached);
+                defined_too(&reached, by)
+            };
+            let scope = message_scope(component_site.imports, component_site.dir)
+                .map_err(|(error, line)| component_site.refuse(error, line))?;
+            for variable in component
+                .model
+                .variables
+                .iter()
+                .chain(component.model.states.values().flat_map(|s| &s.datamodel))
+            {
+                let Some(ty) = variable.value_type.clone().and_then(|ty| ty.bounded().ok()) else {
+                    continue;
+                };
+                outside(
+                    &ty,
+                    &scope,
+                    &format!(
+                        "the variable '{}' of the component '{}'",
+                        variable.id, component.model.name
+                    ),
+                )?;
+            }
+            for import in component_site
+                .imports
+                .iter()
+                .filter(|import| import.kind == ForgeKind::TestTemplate)
+            {
+                let template = component_site.open(import, |document| match document {
+                    ForgeDocument::TestTemplate(template) => Some(template),
+                    _ => None,
+                })?;
+                let template_site = template.site();
+                let scope = message_scope(template_site.imports, template_site.dir)
+                    .map_err(|(error, line)| template_site.refuse(error, line))?;
+                let by = format!(
+                    "the template '{}' of the component '{}'",
+                    import.alias, component.model.name
+                );
+                outside(&template.document.template_type, &scope, &by)?;
+                for parameter in &template.document.parameters {
+                    outside(&parameter.parameter_type, &scope, &by)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What tells the record, union or enum `ty` names, read in `scope`, from
+/// every other, through any list or optional around it; `None` for a type
+/// that names none.
+fn root_key(ty: &ValueType, scope: &TypeScope) -> Option<String> {
+    match ty {
+        TypeOf::Record { alias } => scope
+            .records
+            .get(alias)
+            .map(|record| declaration_key(&record.identity, &record.name).to_string()),
+        TypeOf::Union { alias } => scope
+            .unions
+            .get(alias)
+            .map(|union| union.document_key().to_string()),
+        TypeOf::Scalar(SceType::Enum(reference)) => scope
+            .enums
+            .get(&reference.alias)
+            .map(|e| declaration_key(&e.identity, &e.name).to_string()),
+        TypeOf::Optional { elem } | TypeOf::List { elem, .. } => root_key(elem, scope),
+        _ => None,
+    }
+}
+
+/// Every record, union and enum `ty`, read in `scope`, reaches at any depth,
+/// its own among them, into `into`: a record's fields in the record's scope,
+/// a union's tag enum and its cases' records in the union's. A type already in
+/// `into` is not walked again.
+fn reach_types(ty: &ValueType, scope: &TypeScope, into: &mut TypeNames) {
+    match ty {
+        TypeOf::Record { alias } => {
+            let Some(record) = scope.records.get(alias) else {
+                return;
+            };
+            let key = declaration_key(&record.identity, &record.name).to_string();
+            if into.insert(key, record.name.clone()).is_some() {
+                return;
+            }
+            for (_, field) in &record.fields {
+                reach_types(field, &record.scope, into);
+            }
+        }
+        TypeOf::Union { alias } => {
+            let Some(union) = scope.unions.get(alias) else {
+                return;
+            };
+            if into
+                .insert(union.document_key().to_string(), union.name.clone())
+                .is_some()
+            {
+                return;
+            }
+            reach_enum(&union.tag_enum, &union.scope, into);
+            for record in union.cases.iter().filter_map(|case| case.record.as_ref()) {
+                reach_types(
+                    &TypeOf::Record {
+                        alias: record.clone(),
+                    },
+                    &union.scope,
+                    into,
+                );
+            }
+        }
+        TypeOf::Scalar(SceType::Enum(reference)) => reach_enum(&reference.alias, scope, into),
+        TypeOf::Optional { elem } | TypeOf::List { elem, .. } => reach_types(elem, scope, into),
+        TypeOf::Map { key, value, .. } => {
+            reach_types(key, scope, into);
+            reach_types(value, scope, into);
+        }
+        TypeOf::Set { key, .. } => reach_types(key, scope, into),
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Regexp { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. } => {}
+    }
+}
+
+/// The enum `alias` names in `scope`, into `into`.
+fn reach_enum(alias: &str, scope: &TypeScope, into: &mut TypeNames) {
+    if let Some(e) = scope.enums.get(alias) {
+        into.insert(
+            declaration_key(&e.identity, &e.name).to_string(),
+            e.name.clone(),
+        );
+    }
 }

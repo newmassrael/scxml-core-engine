@@ -164,6 +164,14 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
             .test_templates
             .get(alias)
             .ok_or_else(|| unread("document"))?;
+        if let Some(codec) = unit.codec.as_deref() {
+            return Err(GenerateError::unsupported(format!(
+                "{site} of the test component '{}' names the template '{alias}', whose type is \
+                 the record view of the codec '{codec}': a codec message type is generated on \
+                 no backend yet (docs/adr/0102, section 1.1)",
+                model.name
+            )));
+        }
         if let Some(union) = unit.union.as_deref().filter(|_| !lowers_union) {
             return Err(GenerateError::unsupported(format!(
                 "{site} of the test component '{}' names the template '{alias}', whose type \
@@ -329,6 +337,7 @@ mod tests {
                 unit: "job_done".to_string(),
                 event: Some("job.done".to_string()),
                 union: None,
+                codec: None,
             },
         );
         let done = Transition {
@@ -465,6 +474,24 @@ mod tests {
             format!("{refused:?}").contains("names the template 'Done'"),
             "{refused:?}"
         );
+    }
+
+    /// docs/adr/0102, section 1.1: a template whose type is the record view of
+    /// a codec is refused by the codec's name on every backend, none of which
+    /// generates a codec message type yet.
+    #[test]
+    fn a_template_of_a_codec_message_type_is_refused_on_every_backend() {
+        let mut model = component();
+        if let Some(unit) = model.test_templates.get_mut("Done") {
+            unit.codec = Some("Frame".to_string());
+        }
+        for &language in Language::ALL {
+            let refused = lower(&model, language).expect_err("a codec message type is refused");
+            assert!(
+                format!("{refused:?}").contains("the record view of the codec 'Frame'"),
+                "{language:?}: {refused:?}"
+            );
+        }
     }
 
     /// docs/adr/0092, section 7: a template whose type reaches a union is used

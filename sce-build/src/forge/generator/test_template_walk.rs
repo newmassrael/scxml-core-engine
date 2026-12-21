@@ -636,6 +636,38 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
         .into()
     }
 
+    /// Refuse the template where its type or a parameter's holds the record
+    /// view of a codec it imports (docs/adr/0102, section 1.1): no backend
+    /// generates a codec message type until the view is generated beside the
+    /// codec's unit (docs/adr/0102, Landing order, steps 5 and 6).
+    pub(super) fn refuse_codec_messages(&self) -> Result<(), ForgeError> {
+        let m = self.template;
+        for ty in
+            std::iter::once(&m.template_type).chain(m.parameters.iter().map(|p| &p.parameter_type))
+        {
+            let mut at = ty;
+            while let TypeOf::Optional { elem } | TypeOf::List { elem, .. } = at {
+                at = elem;
+            }
+            let TypeOf::Record { alias } = at else {
+                continue;
+            };
+            let codec = crate::forge::model::ForgeKind::Codec.as_attr();
+            if self
+                .imports
+                .iter()
+                .any(|import| import.alias == *alias && import.kind == codec)
+            {
+                return Err(self.refused(format!(
+                    "`record:{alias}` is the record view of the codec the document imports as \
+                     '{alias}', and a codec message type is generated on no backend yet \
+                     (docs/adr/0102, section 1.1)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse the template where its type or a parameter's reaches a union at
     /// any depth, read in `scope`, on a backend that lowers none, as a schema
     /// unit's union field is refused there

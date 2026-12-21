@@ -712,6 +712,12 @@ pub enum TestProfileRule {
     /// receive branch that reads the message of a record the component does
     /// not import. Wire code `test-profile/message-read`.
     MessageRead,
+    /// docs/adr/0102, section 1.3, and §11.8: a `<sce:codec-binding>` whose
+    /// `type` is no codec the suite imports, an event schema among them, or a
+    /// codec no system port of the suite carries; a type bound twice; and a
+    /// type in the closures of two consumer modules, or of one and of a type
+    /// the types module defines. Wire code `test-profile/codec-binding`.
+    CodecBinding,
     /// §8.2 and §11.5: a `<send>` that is not the send of the profile: a type
     /// other than the test-port processor, a target of `#_internal`, an
     /// attribute or a child the form does not take. Wire code

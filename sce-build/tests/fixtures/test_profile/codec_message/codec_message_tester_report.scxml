@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tester of codec_message_tester.scxml with a variable of a record whose
+     field is of the enum the frame's view holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="codec_message_tester_report"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="codec_message_port.scxml" as="FramePort"/>
+  <sce:import kind="test-template" src="codec_message_seen.scxml" as="Seen"/>
+  <sce:import kind="event-schema" src="codec_message_report.scxml" as="Report"/>
+  <sce:import kind="enum" src="codec_message_mood.scxml" as="Mood"/>
+  <sce:test-port id="sut" type="FramePort"/>
+  <datamodel>
+    <data id="last" sce:type="record:Report">
+      <sce:set name="mood" expr="Mood.calm"/>
+    </data>
+  </datamodel>
+  <state id="waiting">
+    <transition sce:receive="sut" sce:test-template="Seen" target="passed">
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="passed"/>
+</scxml>

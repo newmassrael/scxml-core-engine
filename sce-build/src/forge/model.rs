@@ -11866,7 +11866,7 @@ impl TestPortTypeModel {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestPortMessage {
-    /// The alias of the imported event schema the message is a value of.
+    /// The alias of the imported event schema or codec the message is a value of.
     pub schema: String,
     pub direction: TestMessageDirection,
     /// Source line of the `<sce:message>`.
@@ -12208,9 +12208,34 @@ pub struct TestSuiteModel {
     pub module_parameters: Vec<TestModuleParameter>,
     /// The `<sce:execute>` children, in run order.
     pub executes: Vec<TestExecute>,
+    /// The `<sce:codec-binding>` children, in document order (docs/adr/0102,
+    /// section 1.3). Left out of the serialized model where there is none, so
+    /// a suite that binds no codec keeps its `--emit-ast` bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codec_bindings: Vec<TestCodecBinding>,
     /// Post-preprocessor source position of the root element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
+}
+
+/// One `<sce:codec-binding type ttcn3-module canonical>` of a
+/// [`TestSuiteModel`] (docs/adr/0102, section 1.3): a codec message type a
+/// system port of the suite carries, bound to the consumer's TTCN-3 module
+/// that defines it and its codec functions.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestCodecBinding {
+    /// The alias of the imported codec, the message type bound.
+    pub codec_type: String,
+    /// The consumer's module, which defines the type, every type it reaches
+    /// but the integer types, and the type's codec functions.
+    pub ttcn3_module: String,
+    /// Whether the module's encode writes the one encoding the codec
+    /// document writes (`canonical`, false where it is not written).
+    pub canonical: bool,
+    /// Source line of the `<sce:codec-binding>`.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
 }
 
 /// One `<sce:module-parameter id type value>` of a [`TestSuiteModel`].
