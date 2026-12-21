@@ -97,6 +97,19 @@ class ReferenceHost(internal val clock: ClockSource, internal val transport: Tra
     /** The machine's table of answer schemas, which a generation's `answer_schema` is resolved through. */
     internal var answerSchemas: List<AnswerSchema> = emptyList()
 
+    /** The numbers of the named bounds an exchange is judged by: the library's until the embedding gives its build's. */
+    internal var bounds: NamedBounds = NamedBounds()
+
+    /**
+     * Judge an exchange by [bounds] from here on: the numbers the build of the machine this host
+     * serves gave the records' named bounds, which the machine declares as its `<Machine>Limits`
+     * (docs/adr/0150, D1). A request past one is refused and a response past one fails
+     * `response_too_large`.
+     */
+    fun setNamedBounds(bounds: NamedBounds) {
+        this.bounds = bounds
+    }
+
     /** Generate texts with [provider] from here on. */
     fun setModelProvider(provider: ModelProvider) {
         this.provider = provider
@@ -206,7 +219,8 @@ class ReferenceHost(internal val clock: ClockSource, internal val transport: Tra
             "sce-host-kv-get", "sce-host-kv-delete", "sce-host-kv-put" -> !validKey(argument("key"))
             "sce-host-kv-put-if" -> !validKey(argument("key")) || !validVersion(argument("expected_version"))
             "sce-host-notify-post", "sce-host-notify-cancel" -> argument("id").isEmpty()
-            "sce-host-http-fetch" -> !acceptable(argument("method"), argument("url"), argument("headers"))
+            "sce-host-http-fetch" ->
+                !acceptable(argument("method"), argument("url"), argument("headers"), argument("body"), bounds)
             MODEL_GENERATE -> judgeGeneration(answerSchemas, params) == null
             else -> false
         }
