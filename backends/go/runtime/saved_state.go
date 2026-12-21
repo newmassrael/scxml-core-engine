@@ -57,18 +57,23 @@ const (
 	// running invocation again under the number it had. The tree and the events
 	// are format 3's.
 	SavedFormat4 = 4
+	// SavedFormat5 is format 4 with the incarnation of the tree's root, written
+	// once, at the root, right after its id (docs/adr/0150, D6): every session of
+	// the tree holds it. The rest is format 4's.
+	SavedFormat5 = 5
 	// SavedFormat is the format this runtime writes for every state it saves
-	// from a machine. It reads this one, SavedFormat3, SavedFormat2 and
-	// SavedFormat1.
-	SavedFormat = SavedFormat4
+	// from a machine. It reads this one, SavedFormat4, SavedFormat3, SavedFormat2
+	// and SavedFormat1.
+	SavedFormat = SavedFormat5
 
 	// SavedSchemaStatus is the stability status of the saved-state wire surface,
 	// held in lockstep with `x-sce-schema-status` in
 	// `schemas/sce-saved-state.v1.schema.json`,
 	// `schemas/sce-saved-state.v2.schema.json`,
-	// `schemas/sce-saved-state.v3.schema.json` and
-	// `schemas/sce-saved-state.v4.schema.json` (SCE_WIRE_CONTRACTS.md). A flip to
-	// "stable" changes all five in one commit.
+	// `schemas/sce-saved-state.v3.schema.json`,
+	// `schemas/sce-saved-state.v4.schema.json` and
+	// `schemas/sce-saved-state.v5.schema.json` (SCE_WIRE_CONTRACTS.md). A flip to
+	// "stable" changes all six in one commit.
 	SavedSchemaStatus = "pre-release"
 )
 
@@ -334,6 +339,12 @@ type SavedState struct {
 	// in this session, for each started at least once, in document order. Empty
 	// in a format-1 state.
 	InvokeStarts []SavedInvokeStart
+	// Incarnation is the incarnation of the tree's root (docs/adr/0150, D6),
+	// which a restore binds with the id and every session of the tree holds:
+	// read from the root of a format-5 text into each of its sessions, and
+	// written once, at the root. Nil for a tree read from a text before format 5,
+	// which held none and is written back without one, and for a format-1 state.
+	Incarnation *Incarnation
 }
 
 // Variable is the variable id, or a refusal naming it.
@@ -347,11 +358,12 @@ func (s *SavedState) Variable(id string) (any, error) {
 
 // Format is the format this state is written in: SavedFormat for a tree of
 // sessions, SavedFormat1 for a state that names its running children by id
-// alone. A tree read from a format-2 or format-3 text is written back as format
-// 4, since it holds the pairs its origins were read as (docs/adr/0090, section
-// 7) and the start numbers its host-run invocations were read as
-// (docs/adr/0107, D4); a format-1 state stays format 1, which has no place for
-// a child's session.
+// alone. A tree read from a format-2, format-3 or format-4 text is written back
+// as format 5, since it holds the pairs its origins were read as
+// (docs/adr/0090, section 7) and the start numbers its host-run invocations
+// were read as (docs/adr/0107, D4), and without an incarnation, which it held
+// none of (docs/adr/0150, D6); a format-1 state stays format 1, which has no
+// place for a child's session.
 func (s *SavedState) Format() int {
 	if s.Invokes.Resumed {
 		return SavedFormat
@@ -398,27 +410,34 @@ func countOf(starts []SavedInvokeStart, id string) int64 {
 func (s *SavedState) ToJSON() string {
 	members := NewJSONObject()
 	members.Set("format", JSONNumber(strconv.Itoa(s.Format())))
-	s.writeSessionMembers(members)
+	s.writeSessionMembers(members, true)
 	return WriteJSON(members)
 }
 
-// sessionMembers is the members of this session, in the order every backend
-// writes them: format 1's, and in a tree `sessionid` after `shape` and
-// `invokestarts` after `invokes`, each running child's session written by the
-// same rule.
-func (s *SavedState) sessionMembers() *JSONObject {
+// childSessionMembers is the members of this session, a running child's, in the
+// order every backend writes them: format 1's, and in a tree `sessionid` after
+// `shape` and `invokestarts` after `invokes`, each running child's session
+// written by the same rule. A child writes no incarnation: it holds its root's,
+// which the text holds once.
+func (s *SavedState) childSessionMembers() *JSONObject {
 	members := NewJSONObject()
-	s.writeSessionMembers(members)
+	s.writeSessionMembers(members, false)
 	return members
 }
 
-func (s *SavedState) writeSessionMembers(members *JSONObject) {
+// writeSessionMembers writes this session's members into members, root saying
+// whether it is the root of the text, which alone writes the tree's incarnation,
+// right after its id (docs/adr/0150, D6).
+func (s *SavedState) writeSessionMembers(members *JSONObject, root bool) {
 	// One format for the whole text (docs/adr/0090, section 7): a child is of the
 	// tree its root is, and states no format of its own.
 	format := s.Format()
 	members.Set("shape", s.Shape)
 	if s.Invokes.Resumed {
 		members.Set("sessionid", s.SessionID)
+		if root && s.Incarnation != nil {
+			members.Set("incarnation", s.Incarnation.Text())
+		}
 	}
 	members.Set("configuration", stringsToJSON(s.Configuration))
 	members.Set("current", s.Current)
@@ -498,7 +517,7 @@ func (c SavedChild) toJSONValue() *JSONObject {
 	members.Set("start", strconv.FormatInt(c.Start, 10))
 	members.Set("invokeid", c.InvokeID)
 	members.Set("document", c.Document)
-	members.Set("session", c.Session.sessionMembers())
+	members.Set("session", c.Session.childSessionMembers())
 	return members
 }
 
@@ -619,8 +638,8 @@ func (s SavedSend) toJSONValue(format int) *JSONObject {
 	return members
 }
 
-// SavedStateFromJSON reads `sce-saved-state` JSON, of format 1, 2, 3 or 4. The
-// shape is not judged here; the machine that restores it knows its own.
+// SavedStateFromJSON reads `sce-saved-state` JSON, of format 1, 2, 3, 4 or 5.
+// The shape is not judged here; the machine that restores it knows its own.
 //
 // The format is judged before anything else. A format-3 origin is read as it is
 // written; a format-1 or format-2 origin is read as the pair the table of
@@ -649,11 +668,56 @@ func SavedStateFromJSON(text string) (*SavedState, error) {
 		format = SavedFormat3
 	case JSONNumber("4"):
 		format = SavedFormat4
+	case JSONNumber("5"):
+		format = SavedFormat5
 	default:
-		return nil, refuse("the saved state is format %s, and this runtime reads formats %d, %d, %d and %d",
-			WriteJSON(written), SavedFormat1, SavedFormat2, SavedFormat3, SavedFormat4)
+		return nil, refuse("the saved state is format %s, and this runtime reads formats %d, %d, %d, %d and %d",
+			WriteJSON(written), SavedFormat1, SavedFormat2, SavedFormat3, SavedFormat4, SavedFormat5)
 	}
-	return savedSessionFromJSON(members, format)
+	state, err := savedSessionFromJSON(members, format)
+	if err != nil {
+		return nil, err
+	}
+	incarnation, err := savedIncarnationFromJSON(members, format)
+	if err != nil {
+		return nil, err
+	}
+	state.holdIncarnation(incarnation)
+	return state, nil
+}
+
+// savedIncarnationFromJSON is the incarnation root, the root of a text of
+// format, holds (docs/adr/0150, D6): its `incarnation`, 32 lowercase
+// hexadecimal digits, in a text of format 5 or later, where a root saved
+// before format 5 and written again holds none; nil in a text of an earlier
+// format, which holds none, and refused there.
+func savedIncarnationFromJSON(root *JSONObject, format int) (*Incarnation, error) {
+	written, held := root.Get("incarnation")
+	if !held {
+		return nil, nil
+	}
+	if format < SavedFormat5 {
+		return nil, refuse("the saved state is format %d and holds an 'incarnation', which a text of format "+
+			"%d or later holds", format, SavedFormat5)
+	}
+	text, ok := written.(string)
+	if !ok {
+		return nil, refuse("'incarnation' is not a text")
+	}
+	incarnation, ok := IncarnationOfText(text)
+	if !ok {
+		return nil, refuse("'incarnation' (%s) is not 16 bytes written as 32 lowercase hexadecimal digits", text)
+	}
+	return &incarnation, nil
+}
+
+// holdIncarnation makes incarnation, the root's, this session's and that of
+// every session of the tree below it.
+func (s *SavedState) holdIncarnation(incarnation *Incarnation) {
+	s.Incarnation = incarnation
+	for at := range s.Invokes.Children {
+		s.Invokes.Children[at].Session.holdIncarnation(incarnation)
+	}
 }
 
 // savedSessionFromJSON is the session members hold, of a text of format: the
@@ -1022,6 +1086,11 @@ func savedChildFromJSON(value any, index, format int) (SavedChild, error) {
 	}
 	if sessionMembers.Has("format") {
 		return SavedChild{}, refuse("'%s.session' states a format, which only the root of a tree does", what)
+	}
+	// docs/adr/0150, D6: a child holds its root's incarnation, which the text
+	// holds once, at the root.
+	if sessionMembers.Has("incarnation") {
+		return SavedChild{}, refuse("'%s.session' holds an incarnation, which only the root of a tree does", what)
 	}
 	session, err := savedSessionFromJSON(sessionMembers, format)
 	if err != nil {

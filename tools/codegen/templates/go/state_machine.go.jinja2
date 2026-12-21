@@ -603,6 +603,16 @@ func (p *{{ machine_name }}Policy) OwnSessionID() string { return p.SessionID }
 // carries on under the id it was saved with (sce.SavedPolicy).
 func (p *{{ machine_name }}Policy) BindSessionID(id string) { p.SessionID = id }
 
+// OwnIncarnation is the incarnation of this session's root, which a saved state
+// writes at its root and a host keys an invocation by (sce.SavedPolicy).
+func (p *{{ machine_name }}Policy) OwnIncarnation() *sce.Incarnation { return p.Incarnation }
+
+// BindIncarnation makes incarnation this session's: a restore binds the one the
+// tree was saved with, none for a tree saved before format 5 (sce.SavedPolicy).
+func (p *{{ machine_name }}Policy) BindIncarnation(incarnation *sce.Incarnation) {
+	p.Incarnation = incarnation
+}
+
 {% if model.invokes | scxml_family %}
 // RunningInvokes is the id of each `<invoke>` whose child session is running,
 // in document order (sce.SavedPolicy): a child that has ended is not running,
@@ -699,6 +709,7 @@ func (p *{{ machine_name }}Policy) resumeChild{{ slot }}(engine *sce.Engine[{{ m
 	childPolicy.InvokeID = child.InvokeID
 	childPolicy.ChildSessionID = childSessionID
 	childPolicy.SessionID = childSessionID
+	childPolicy.Incarnation = p.Incarnation
 	childPolicy.ParentSessionID = p.SessionID
 
 	p.activeInvokes["{{ invoke_info.invoke_id | escape_go }}"] = &sce.ChildSession{
@@ -955,6 +966,9 @@ type {{ machine_name }}Policy struct {
    now do too. #}
 	// W3C SCXML 5.10: Session ID
 	SessionID string
+	// docs/adr/0150, D6: the incarnation of this session's root, drawn with a
+	// root's id, a child's its parent's; nil for a session that holds none.
+	Incarnation *sce.Incarnation
 {% if model.test_component %}
 	// docs/SCE_TEST_PROFILE.md §12.3: the runtime context of the test component
 	// this machine is, which its branches' guards read the round's snapshot
@@ -1116,6 +1130,10 @@ func New{{ machine_name }}Policy() {{ machine_name }}Policy {
 		// SetSessionID before it starts the machine; a child's is its parent's
 		// and the id it was started under.
 		SessionID: sce.DrawSessionID(),
+		// docs/adr/0150, D6: and an incarnation, drawn with the id from the same
+		// source, which SetSessionIdentity replaces with the host's; a child's is
+		// its parent's.
+		Incarnation: sce.DrawIncarnation(),
 {% endif %}
 {% for field in static_fields %}
 		{{ field.name }}: {{ field.name }},
@@ -1155,6 +1173,19 @@ func (p *{{ machine_name }}Policy) SetSessionID(id string) error {
 		return sce.Refuse(reason)
 	}
 	p.SessionID = id
+	return nil
+}
+
+// SetSessionIdentity is SetSessionID that also gives the session the
+// incarnation its host has for it, in place of the one it drew with its id
+// (docs/adr/0150, D6): a host that draws its own, or a test that fixes both as a
+// shared fixture names them. Refused for an id SetSessionID refuses, and then
+// changes neither.
+func (p *{{ machine_name }}Policy) SetSessionIdentity(id string, incarnation sce.Incarnation) error {
+	if err := p.SetSessionID(id); err != nil {
+		return err
+	}
+	p.Incarnation = &incarnation
 	return nil
 }
 {% endif %}
