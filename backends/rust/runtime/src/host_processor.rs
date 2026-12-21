@@ -562,6 +562,15 @@ pub struct HostInvokeRequest {
     /// none (format 4 and before), whose identity is the one it had then. The
     /// engine fills it as it starts the invocation.
     pub incarnation: Option<crate::helpers::session_id::Incarnation>,
+    /// The milliseconds the invocation's deadline had left when this start was
+    /// made: the `_sce_deadline_ms` the document gave, for a start the document
+    /// made, and what was left of it, for a start a restore made again. `None`
+    /// when the document gave none. The engine took the param out of
+    /// [`Self::params`] and ends the invocation when the deadline passes; a host
+    /// reads this to bound a wait of its own within it, as one that waits
+    /// between the attempts of a request does (docs/adr/0150, D6). The engine
+    /// fills it as it starts the invocation.
+    pub deadline_ms: Option<u64>,
 }
 
 /// How a host ends a host-run invocation of some session of a tree
