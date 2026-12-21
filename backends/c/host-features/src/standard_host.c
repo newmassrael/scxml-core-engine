@@ -25,9 +25,10 @@ const char *const sce_hf_types[SCE_HF_TYPE_COUNT] = {
     SCE_HF_MODEL_GENERATE,
 };
 
-/* The most bytes of response headers and of body a result record holds. */
-#define HEADERS_BOUND 4096u
-#define BODY_BOUND 16384u
+sce_hf_named_bounds_t sce_hf_library_bounds(void) {
+    const sce_hf_named_bounds_t bounds = {2048u, 2048u, 16384u, 4096u, 16384u, 65536u};
+    return bounds;
+}
 
 /* ── Small owned containers ─────────────────────────────────────────── */
 
@@ -212,6 +213,9 @@ struct sce_hf_host_s {
     /* The machine's table of answer schemas, the machine's constant storage. */
     const sce_answer_schema_t *answer_schemas;
     size_t answer_schema_count;
+    /* The numbers of the named bounds an exchange is judged by: the library's
+       until the embedding gives its build's. */
+    sce_hf_named_bounds_t bounds;
 };
 
 sce_hf_host_t *sce_hf_host_new(sce_hf_clock_t clock, sce_hf_transport_t transport) {
@@ -222,7 +226,12 @@ sce_hf_host_t *sce_hf_host_new(sce_hf_clock_t clock, sce_hf_transport_t transpor
     host->user_decision = dup_str("none");
     host->own_provider = sce_hf_scripted_provider_new();
     host->provider = sce_hf_scripted_provider(host->own_provider);
+    host->bounds = sce_hf_library_bounds();
     return host;
+}
+
+void sce_hf_set_named_bounds(sce_hf_host_t *host, const sce_hf_named_bounds_t *bounds) {
+    host->bounds = *bounds;
 }
 
 void sce_hf_set_model_provider(sce_hf_host_t *host, sce_hf_model_provider_t provider) {
@@ -893,7 +902,14 @@ static bool is_http_url(const char *url) {
     return true;
 }
 
-static bool http_acceptable(const char *method, const char *url, const char *headers) {
+/* Whether the arguments of an exchange are ones the operation accepts: each within the named bound of its field the
+   host serves at (docs/adr/0150, D1), a method of the operation, an `http` or `https` URL and header lines. */
+static bool http_acceptable(const char *method, const char *url, const char *headers, const char *body,
+                            const sce_hf_named_bounds_t *bounds) {
+    if (strlen(url) > bounds->http_url || strlen(headers) > bounds->http_request_headers ||
+        strlen(body) > bounds->http_request_body) {
+        return false;
+    }
     bool listed = false;
     for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) {
         listed = listed || strcmp(method, methods[i]) == 0;
@@ -964,7 +980,8 @@ static void http_fetch(sce_hf_host_t *host, const char *id, const char *method, 
     }
     /* A response to HEAD has no body, whatever the transport carried. */
     const size_t body_len = strcmp(method, "HEAD") == 0 ? 0u : response.body_len;
-    if (joined.len > HEADERS_BOUND || body_len > BODY_BOUND) {
+    /* docs/adr/0150, D1: the answer's record holds its fields to the bounds the build of the machine gave them. */
+    if (joined.len > host->bounds.http_response_headers || body_len > host->bounds.http_response_body) {
         failure("sce-host-http-fetch", "response_too_large", out);
     } else if (!sce_text_is_utf8((const char *)response.body, body_len)) {
         failure("sce-host-http-fetch", "invalid_body", out);
@@ -1396,7 +1413,7 @@ static void perform(sce_hf_host_t *host, const char *operation, const char *invo
     } else if (strcmp(operation, "sce-host-notify-post") == 0 || strcmp(operation, "sce-host-notify-cancel") == 0) {
         refused = ARG("id")[0] == '\0';
     } else if (strcmp(operation, "sce-host-http-fetch") == 0) {
-        refused = !http_acceptable(ARG("method"), ARG("url"), ARG("headers"));
+        refused = !http_acceptable(ARG("method"), ARG("url"), ARG("headers"), ARG("body"), &host->bounds);
     }
     sce_hf_generate_request_t generation;
     memset(&generation, 0, sizeof(generation));
