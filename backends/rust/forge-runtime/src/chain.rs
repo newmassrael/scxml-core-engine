@@ -4945,8 +4945,8 @@ mod tests {
         assert!(Judge::<Entry>::judges(&&mut counted));
         assert!(Judge::<Entry>::judges(&((), &mut counted)));
         assert!(!Judge::<Entry>::judges(&((), ())));
-        assert!(!<NoFirst as HoldsFirst<Entry>>::HOLDS);
-        assert!(<&mut Option<Entry> as HoldsFirst<Entry>>::HOLDS);
+        const { assert!(!<NoFirst as HoldsFirst<Entry>>::HOLDS) };
+        const { assert!(<&mut Option<Entry> as HoldsFirst<Entry>>::HOLDS) };
     }
 
     /// The head's bits 5 and 6 hold the value 3 on an entry of the reserved
