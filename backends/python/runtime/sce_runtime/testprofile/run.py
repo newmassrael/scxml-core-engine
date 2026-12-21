@@ -43,6 +43,7 @@ from .testlog import (
     ComponentDone,
     ComponentKilled,
     Log,
+    MessageDetected,
     MessageReceived,
     MessageSent,
     TestCaseEnded,
@@ -519,6 +520,13 @@ class _RunState:
             entity = self.entities.get(mapping.port.component)
             if entity is not None:
                 entity.state.port(mapping.port.port).enqueue(message)
+                # docs/adr/0102, section 2.4: the input is recorded as it is
+                # queued, before any snapshot of the round.
+                self.trace(
+                    MessageDetected(
+                        mapping.port.component, mapping.port.port, message.type_name, message.canonical_value()
+                    )
+                )
                 return
             self.fail(
                 mapping.port.component,

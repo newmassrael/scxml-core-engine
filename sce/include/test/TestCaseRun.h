@@ -509,7 +509,12 @@ private:
                 fail(endpoint.component, "an input on system port '" + systemPort + "' found no component");
                 return;
             }
+            // docs/adr/0102, section 2.4: the input is recorded as it is queued, before any snapshot of
+            // the round.
+            TestLog::MessageDetected detected{endpoint.component, endpoint.port, message.value.typeName(),
+                                              message.value.canonical()};
             component->second.context->ports_[endpoint.port].enqueue(std::move(message));
+            trace(std::move(detected));
             return;
         }
         fail(MTC_NAME, "an input on system port '" + systemPort + "', which no port maps");

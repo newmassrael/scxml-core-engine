@@ -162,6 +162,18 @@ class TestLogRecordTest {
                 ),
             ),
         )
+        assertEquals(
+            "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\"," +
+                "\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}",
+            record(
+                TestLogEvent.MessageDetected(
+                    "mtc",
+                    "sut",
+                    "job_reply",
+                    Canonical.record("job" to Canonical.integer(7u)),
+                ),
+            ),
+        )
     }
 
     /** Every kind the runtime writes, each spelled as the schema names it. */
@@ -174,6 +186,7 @@ class TestLogRecordTest {
             TestLogEvent.ComponentKilled(""),
             TestLogEvent.ComponentDone("", Verdict.NONE),
             TestLogEvent.MessageSent("", "", "", ""),
+            TestLogEvent.MessageDetected("", "", "", ""),
             TestLogEvent.MessageReceived("", "", "", ""),
             TestLogEvent.TimerStarted("", "", 0),
             TestLogEvent.TimerStopped("", ""),
@@ -189,6 +202,7 @@ class TestLogRecordTest {
                 "component-killed",
                 "component-done",
                 "message-sent",
+                "message-detected",
                 "message-received",
                 "timer-started",
                 "timer-stopped",

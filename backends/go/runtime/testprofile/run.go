@@ -584,6 +584,14 @@ func (r *runState) deliverInput(systemPort string, message Message) {
 		}
 		if e, ok := r.entities[mapping.Port.Component]; ok {
 			e.state.port(mapping.Port.Port).Enqueue(message)
+			// docs/adr/0102, section 2.4: the input is recorded as it is
+			// queued, before any snapshot of the round.
+			r.trace(MessageDetected{
+				Component:   mapping.Port.Component,
+				Port:        mapping.Port.Port,
+				MessageType: message.TypeName(),
+				Value:       message.CanonicalValue(),
+			})
 			return
 		}
 		r.fail(mapping.Port.Component,

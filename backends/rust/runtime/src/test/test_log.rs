@@ -85,6 +85,20 @@ pub enum TestLogEvent {
         /// The message's value in canonical form.
         value: Value,
     },
+    /// A message of the system adapter was appended to the queue of the port
+    /// its system port is mapped to, in the update of a round, before any
+    /// snapshot of it (docs/SCE_TEST_PROFILE.md §12.4 step 1; docs/adr/0102,
+    /// section 2.4): TCI's message detected at a port.
+    MessageDetected {
+        /// The component whose port the system port is mapped to.
+        component: String,
+        /// Its port.
+        port: String,
+        /// The name of the message's record type ([`super::TestValue::type_name`]).
+        message_type: String,
+        /// The message's value in canonical form.
+        value: Value,
+    },
     /// A receive branch took the head of a port's queue (P4 step 1): the
     /// message was received and matched.
     MessageReceived {
@@ -152,6 +166,7 @@ impl TestLogEvent {
             TestLogEvent::ComponentKilled { .. } => "component-killed",
             TestLogEvent::ComponentDone { .. } => "component-done",
             TestLogEvent::MessageSent { .. } => "message-sent",
+            TestLogEvent::MessageDetected { .. } => "message-detected",
             TestLogEvent::MessageReceived { .. } => "message-received",
             TestLogEvent::TimerStarted { .. } => "timer-started",
             TestLogEvent::TimerStopped { .. } => "timer-stopped",
@@ -198,6 +213,12 @@ impl TestLogRecord {
                 members.push(text_member("verdict", verdict.name()));
             }
             TestLogEvent::MessageSent {
+                component,
+                port,
+                message_type,
+                value,
+            }
+            | TestLogEvent::MessageDetected {
                 component,
                 port,
                 message_type,
@@ -332,6 +353,13 @@ mod tests {
                 value: Value::Null,
             }
             .kind(),
+            TestLogEvent::MessageDetected {
+                component: String::new(),
+                port: String::new(),
+                message_type: String::new(),
+                value: Value::Null,
+            }
+            .kind(),
             TestLogEvent::MessageReceived {
                 component: String::new(),
                 port: String::new(),
@@ -426,6 +454,16 @@ mod tests {
                 value: canonical::record([("job", Some(canonical::integer(7_u32)))]),
             }),
             "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\",\
+             \"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"
+        );
+        assert_eq!(
+            written(TestLogEvent::MessageDetected {
+                component: "mtc".to_string(),
+                port: "sut".to_string(),
+                message_type: "job_reply".to_string(),
+                value: canonical::record([("job", Some(canonical::integer(7_u32)))]),
+            }),
+            "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\",\
              \"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"
         );
     }

@@ -517,12 +517,16 @@ static void replays_to_the_values_it_holds(sce_test_execute_t execute, const cha
     CHECK(replayed.verdict == SCE_TEST_VERDICT_PASS, "verdict %s: %s", sce_test_verdict_name(replayed.verdict),
           replayed.first_line);
     CHECK(replayed.ended_at == 250, "ended at %lld", (long long)replayed.ended_at);
+    /* docs/adr/0102, section 2.4: each value is written as it is queued and as
+       it is received. */
+    static const char *const KINDS[] = {"message-detected", "message-received"};
     for (size_t i = 0u; i < 3u; ++i) {
-        static char received[2u * MAX_TEXT];
-        (void)snprintf(received, sizeof(received),
-                       "\"kind\":\"message-received\",\"port\":\"sut\",\"type\":\"%s\",\"value\":%s", types[i],
-                       values[i]);
-        CHECK(strstr(replayed.log, received) != NULL, "`%s` in %s", received, replayed.log);
+        for (size_t k = 0u; k < 2u; ++k) {
+            static char written[2u * MAX_TEXT];
+            (void)snprintf(written, sizeof(written), "\"kind\":\"%s\",\"port\":\"sut\",\"type\":\"%s\",\"value\":%s",
+                           KINDS[k], types[i], values[i]);
+            CHECK(strstr(replayed.log, written) != NULL, "`%s` in %s", written, replayed.log);
+        }
     }
 }
 

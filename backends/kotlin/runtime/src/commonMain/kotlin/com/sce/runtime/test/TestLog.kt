@@ -132,6 +132,26 @@ sealed interface TestLogEvent {
     }
 
     /**
+     * A message of the system adapter was appended to the queue of [port] of
+     * the [component] its system port is mapped to, in the update of a round,
+     * before any snapshot of it (docs/SCE_TEST_PROFILE.md §12.4 step 1;
+     * docs/adr/0102, section 2.4): TCI's message detected at a port.
+     */
+    data class MessageDetected(
+        val component: String,
+        val port: String,
+        val messageType: String,
+        val value: Any,
+    ) : TestLogEvent {
+        override val kind: String
+            get() = "message-detected"
+
+        override fun writeMembers(members: MutableMap<String, Any>) {
+            writeMessage(members, component, port, messageType, value)
+        }
+    }
+
+    /**
      * A receive branch of the [component] took the head of [port] (P4 step
      * 1): the message was received and matched.
      */
@@ -218,7 +238,7 @@ sealed interface TestLogEvent {
     }
 }
 
-/** The members a message sent and a message received both write. */
+/** The members a message sent, detected and received all write. */
 private fun writeMessage(
     members: MutableMap<String, Any>,
     component: String,

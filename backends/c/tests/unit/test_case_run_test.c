@@ -1919,6 +1919,7 @@ static void the_test_log_a_record_is_written_with_the_members_of_its_kind(void) 
           "the reply fits a message");
     sce_test_trace_message(&shapes, 250, SCE_TEST_TRACE_MESSAGE_RECEIVED, "mtc", "sut", &message);
     sce_test_trace_killed(&shapes, 250, "echo");
+    sce_test_trace_message(&shapes, 250, SCE_TEST_TRACE_MESSAGE_DETECTED, "mtc", "sut", &message);
     static const char *const want[] = {
         "{\"at\":\"250\",\"component\":\"mtc\",\"duration_us\":\"1000000\",\"kind\":\"timer-started\","
         "\"timer\":\"reply\"}",
@@ -1928,9 +1929,11 @@ static void the_test_log_a_record_is_written_with_the_members_of_its_kind(void) 
         "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\",\"port\":\"sut\","
         "\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}",
         "{\"at\":\"250\",\"component\":\"echo\",\"kind\":\"component-killed\"}",
+        "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\",\"port\":\"sut\","
+        "\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}",
     };
-    CHECK(shapes.count == 5u && shapes.lost == 0u, "%zu records, %zu lost", shapes.count, shapes.lost);
-    for (size_t i = 0u; i < 5u && i < shapes.count; ++i) {
+    CHECK(shapes.count == 6u && shapes.lost == 0u, "%zu records, %zu lost", shapes.count, shapes.lost);
+    for (size_t i = 0u; i < 6u && i < shapes.count; ++i) {
         sce_jcs_t jcs;
         sce_test_trace_write_record(canonical_writer(&jcs), &shapes, &shapes.records[i]);
         CHECK(canonically(&jcs, want[i]), "record %zu wrote %s", i, canonical_out);

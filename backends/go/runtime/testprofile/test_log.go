@@ -142,6 +142,29 @@ func (e MessageSent) writeMembers(members *sce.JSONObject) {
 	writeMessage(members, e.Component, e.Port, e.MessageType, e.Value)
 }
 
+// MessageDetected is a message of the system adapter appended to the queue of
+// the port its system port is mapped to, in the update of a round, before any
+// snapshot of it (docs/SCE_TEST_PROFILE.md §12.4 step 1; docs/adr/0102, section
+// 2.4): TCI's message detected at a port.
+type MessageDetected struct {
+	// Component is the component whose port the system port is mapped to.
+	Component string
+	// Port is its port.
+	Port string
+	// MessageType is the name of the message's record type
+	// (TestValue.TypeName).
+	MessageType string
+	// Value is the message's value in canonical form (TestValue.Canonical).
+	Value any
+}
+
+// Kind is `message-detected`.
+func (MessageDetected) Kind() string { return "message-detected" }
+
+func (e MessageDetected) writeMembers(members *sce.JSONObject) {
+	writeMessage(members, e.Component, e.Port, e.MessageType, e.Value)
+}
+
 // MessageReceived is a receive branch's taking of the head of a port's queue
 // (P4 step 1): the message was received and matched.
 type MessageReceived struct {
@@ -163,7 +186,8 @@ func (e MessageReceived) writeMembers(members *sce.JSONObject) {
 	writeMessage(members, e.Component, e.Port, e.MessageType, e.Value)
 }
 
-// writeMessage sets the members a sent and a received message share.
+// writeMessage sets the members a sent, a detected and a received message
+// share.
 func writeMessage(members *sce.JSONObject, component, port, messageType string, value any) {
 	members.Set("component", component)
 	members.Set("port", port)

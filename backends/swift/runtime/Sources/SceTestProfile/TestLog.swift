@@ -41,6 +41,10 @@ public enum TestLogEvent: Equatable, Sendable {
     /// A component sent a message on a port (P6): its record type's name (`TestValue.typeName`) and its
     /// value in canonical form.
     case messageSent(component: String, port: String, messageType: String, value: JSONValue)
+    /// A message of the system adapter was appended to the queue of the port its system port is
+    /// mapped to, in the update of a round, before any snapshot of it (docs/SCE_TEST_PROFILE.md
+    /// §12.4 step 1; docs/adr/0102, section 2.4): TCI's message detected at a port.
+    case messageDetected(component: String, port: String, messageType: String, value: JSONValue)
     /// A receive branch took the head of a port's queue (P4 step 1): the message was received and
     /// matched.
     case messageReceived(component: String, port: String, messageType: String, value: JSONValue)
@@ -67,6 +71,7 @@ public enum TestLogEvent: Equatable, Sendable {
         case .componentKilled: return "component-killed"
         case .componentDone: return "component-done"
         case .messageSent: return "message-sent"
+        case .messageDetected: return "message-detected"
         case .messageReceived: return "message-received"
         case .timerStarted: return "timer-started"
         case .timerStopped: return "timer-stopped"
@@ -116,6 +121,7 @@ public struct TestLogRecord: Equatable, Sendable {
             members.append(textMember("component", component))
             members.append(textMember("verdict", verdict.spelling))
         case .messageSent(let component, let port, let messageType, let value),
+            .messageDetected(let component, let port, let messageType, let value),
             .messageReceived(let component, let port, let messageType, let value):
             members.append(textMember("component", component))
             members.append(textMember("port", port))

@@ -561,19 +561,28 @@ impl RunState {
             );
             return;
         };
-        if let Some(entity) = self.entities.get_mut(&endpoint.component) {
-            entity
-                .state
-                .ports
-                .entry(endpoint.port)
-                .or_default()
-                .enqueue(message);
+        let Some(entity) = self.entities.get_mut(&endpoint.component) else {
+            self.fail(
+                &endpoint.component,
+                format!("an input on system port '{system_port}' found no component"),
+            );
             return;
-        }
-        self.fail(
-            &endpoint.component,
-            format!("an input on system port '{system_port}' found no component"),
-        );
+        };
+        // docs/adr/0102, section 2.4: the input is recorded as it is queued,
+        // before any snapshot of the round.
+        let detected = TestLogEvent::MessageDetected {
+            component: endpoint.component.clone(),
+            port: endpoint.port.clone(),
+            message_type: message.type_name().to_string(),
+            value: message.canonical_value(),
+        };
+        entity
+            .state
+            .ports
+            .entry(endpoint.port)
+            .or_default()
+            .enqueue(message);
+        self.trace(detected);
     }
 
     // ── A component's own state, through its context ─────────────────

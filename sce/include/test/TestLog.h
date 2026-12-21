@@ -93,6 +93,22 @@ struct MessageSent {
     SCE::Saved::JsonValue value;
 };
 
+/// A message of the system adapter was appended to the queue of the port its
+/// system port is mapped to, in the update of a round, before any snapshot of
+/// it (docs/SCE_TEST_PROFILE.md §12.4 step 1; docs/adr/0102, section 2.4):
+/// TCI's message detected at a port.
+struct MessageDetected {
+    static constexpr const char *KIND = "message-detected";
+    /// The component whose port the system port is mapped to.
+    std::string component;
+    /// Its port.
+    std::string port;
+    /// The name of the message's record type (MessageValue::typeName()).
+    std::string messageType;
+    /// The message's value in canonical form.
+    SCE::Saved::JsonValue value;
+};
+
 /// A receive branch took the head of a port's queue (P4 step 1): the message
 /// was received and matched.
 struct MessageReceived {
@@ -149,10 +165,10 @@ struct Log {
 }  // namespace TestLog
 
 /// An event of the test log: one of the events of namespace TestLog.
-using TestLogEvent =
-    std::variant<TestLog::TestCaseStarted, TestLog::TestCaseEnded, TestLog::ComponentCreated, TestLog::ComponentKilled,
-                 TestLog::ComponentDone, TestLog::MessageSent, TestLog::MessageReceived, TestLog::TimerStarted,
-                 TestLog::TimerStopped, TestLog::TimerTimedOut, TestLog::VerdictSet, TestLog::Log>;
+using TestLogEvent = std::variant<TestLog::TestCaseStarted, TestLog::TestCaseEnded, TestLog::ComponentCreated,
+                                  TestLog::ComponentKilled, TestLog::ComponentDone, TestLog::MessageSent,
+                                  TestLog::MessageDetected, TestLog::MessageReceived, TestLog::TimerStarted,
+                                  TestLog::TimerStopped, TestLog::TimerTimedOut, TestLog::VerdictSet, TestLog::Log>;
 
 /// The record's `kind` in the test log: the TCI event in kebab case.
 inline const char *testLogKind(const TestLogEvent &event) {
@@ -182,7 +198,7 @@ inline void addMembers(SCE::Saved::JsonObject &members, const TestLog::Component
     members.set("verdict", Canonical::text(verdictName(event.verdict)));
 }
 
-/// A message sent and a message received hold the same members.
+/// A message sent, detected and received hold the same members.
 template <typename Carried> inline void addMessage(SCE::Saved::JsonObject &members, const Carried &event) {
     members.set("component", Canonical::text(event.component));
     members.set("port", Canonical::text(event.port));
@@ -191,6 +207,10 @@ template <typename Carried> inline void addMessage(SCE::Saved::JsonObject &membe
 }
 
 inline void addMembers(SCE::Saved::JsonObject &members, const TestLog::MessageSent &event) {
+    addMessage(members, event);
+}
+
+inline void addMembers(SCE::Saved::JsonObject &members, const TestLog::MessageDetected &event) {
     addMessage(members, event);
 }
 

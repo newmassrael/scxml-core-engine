@@ -274,9 +274,13 @@ class ARecordReadsBackTheFormItWritesTest {
         assertEquals(250L, results[0].result.endedAt)
         val log = results[0].canonicalLog("forms_suite")
         for (held in trace.inputs) {
-            val received = "\"kind\":\"message-received\",\"port\":\"sut\",\"type\":\"${held.messageType}\"," +
-                "\"value\":${Json.writeJcs(held.value)}"
-            assertTrue(log.contains(received), "`$received` in $log")
+            // docs/adr/0102, section 2.4: each value is written as it is
+            // queued and as it is received.
+            for (kind in listOf("message-detected", "message-received")) {
+                val written = "\"kind\":\"$kind\",\"port\":\"sut\",\"type\":\"${held.messageType}\"," +
+                    "\"value\":${Json.writeJcs(held.value)}"
+                assertTrue(log.contains(written), "`$written` in $log")
+            }
         }
     }
 }

@@ -557,6 +557,12 @@ final class RunState {
         }
         if let entity = entities[endpoint.component] {
             entity.state.port(endpoint.port).enqueue(message)
+            // docs/adr/0102, section 2.4: the input is recorded as it is queued, before any snapshot
+            // of the round.
+            trace(
+                .messageDetected(
+                    component: endpoint.component, port: endpoint.port, messageType: message.typeName,
+                    value: message.canonicalValue()))
             return
         }
         fail(endpoint.component, "an input on system port '\(systemPort)' found no component")

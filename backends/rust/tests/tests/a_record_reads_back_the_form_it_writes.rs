@@ -358,7 +358,8 @@ fn a_malformed_spelling_of_each_form_is_refused_by_name() {
 
 /// docs/SCE_TTCN3_LANE.md §10.5: a trace of one record of each type the system
 /// port takes, two at the start and one later, replays to the listener, which
-/// takes one a round and passes; the log holds each value as the trace does.
+/// takes one a round and passes; the log holds each value as the trace does,
+/// as it is queued (docs/adr/0102, section 2.4) and as it is received.
 #[test]
 fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     let [card, _, _] = payments();
@@ -419,10 +420,12 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     let log = results[0].canonical_log("forms_suite");
     for input in &trace.inputs {
         let value = json::write_canonical(&input.value).expect("a canonical value");
-        let received = format!(
-            "\"kind\":\"message-received\",\"port\":\"sut\",\"type\":\"{}\",\"value\":{value}",
-            input.message_type
-        );
-        assert!(log.contains(&received), "`{received}` in {log}");
+        for kind in ["message-detected", "message-received"] {
+            let written = format!(
+                "\"kind\":\"{kind}\",\"port\":\"sut\",\"type\":\"{}\",\"value\":{value}",
+                input.message_type
+            );
+            assert!(log.contains(&written), "`{written}` in {log}");
+        }
     }
 }

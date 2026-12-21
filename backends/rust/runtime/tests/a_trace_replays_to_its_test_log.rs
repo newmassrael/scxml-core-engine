@@ -184,9 +184,9 @@ fn replayed(trace: &str) -> Vec<CaseResult> {
 
 /// §3.2 step 2, §3.3, §12.4, §12.5: the whole log of a replay. Time advances
 /// to the trace's instant, 300, before the deadline; both replies of that
-/// instant are queued in the trace's order and taken in two rounds at 300, the
-/// first of 7, which the asker takes and goes on waiting, then of 8, which
-/// passes.
+/// instant are queued in the trace's order, each recorded as it is queued
+/// (docs/adr/0102, section 2.4), and taken in two rounds at 300, the first of
+/// 7, which the asker takes and goes on waiting, then of 8, which passes.
 #[test]
 fn a_replayed_trace_writes_the_log_its_inputs_determine() {
     let trace = trace_of(&[&reply_at("300", "sut", "7"), &reply_at("300", "sut", "8")]);
@@ -202,6 +202,10 @@ fn a_replayed_trace_writes_the_log_its_inputs_determine() {
             "\"type\":\"request\",\"value\":{}},",
             "{\"at\":\"0\",\"component\":\"mtc\",\"duration_us\":\"1000\",\"kind\":\"timer-started\",",
             "\"timer\":\"deadline\"},",
+            "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"message-detected\",\"port\":\"p\",",
+            "\"type\":\"reply\",\"value\":{\"n\":\"7\"}},",
+            "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"message-detected\",\"port\":\"p\",",
+            "\"type\":\"reply\",\"value\":{\"n\":\"8\"}},",
             "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"message-received\",\"port\":\"p\",",
             "\"type\":\"reply\",\"value\":{\"n\":\"7\"}},",
             "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"message-received\",\"port\":\"p\",",

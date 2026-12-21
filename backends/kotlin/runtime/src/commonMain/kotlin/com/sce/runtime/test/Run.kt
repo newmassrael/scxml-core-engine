@@ -507,6 +507,11 @@ internal class RunState(
         val entity = entities[endpoint.component]
         if (entity != null) {
             entity.state.ports.getOrPut(endpoint.port) { Port() }.enqueue(message)
+            // docs/adr/0102, section 2.4: the input is recorded as it is
+            // queued, before any snapshot of the round.
+            trace(
+                TestLogEvent.MessageDetected(endpoint.component, endpoint.port, message.typeName, message.canonicalValue()),
+            )
             return
         }
         fail(endpoint.component, "an input on system port '$systemPort' found no component")

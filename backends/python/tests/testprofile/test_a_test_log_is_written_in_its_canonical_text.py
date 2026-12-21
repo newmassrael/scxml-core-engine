@@ -35,6 +35,7 @@ from sce_runtime.testprofile.testlog import (  # noqa: E402
     ComponentDone,
     ComponentKilled,
     Log,
+    MessageDetected,
     MessageReceived,
     MessageSent,
     TestCaseEnded,
@@ -154,6 +155,12 @@ class TestTestLogRecord:
             '{"at":"250","component":"mtc","kind":"message-received","port":"sut",'
             '"type":"job_reply","value":{"job":"7"}}'
         )
+        assert record(
+            MessageDetected("mtc", "sut", "job_reply", canonical.record(("job", canonical.integer(7))))
+        ) == (
+            '{"at":"250","component":"mtc","kind":"message-detected","port":"sut",'
+            '"type":"job_reply","value":{"job":"7"}}'
+        )
 
     def test_every_kind_is_spelled_as_the_schema_names_it(self) -> None:
         """Every kind the runtime writes, each spelled as the schema names it."""
@@ -164,6 +171,7 @@ class TestTestLogRecord:
             ComponentKilled(""),
             ComponentDone("", Verdict.NONE),
             MessageSent("", "", "", ""),
+            MessageDetected("", "", "", ""),
             MessageReceived("", "", "", ""),
             TimerStarted("", "", 0),
             TimerStopped("", ""),
@@ -178,6 +186,7 @@ class TestTestLogRecord:
             "component-killed",
             "component-done",
             "message-sent",
+            "message-detected",
             "message-received",
             "timer-started",
             "timer-stopped",

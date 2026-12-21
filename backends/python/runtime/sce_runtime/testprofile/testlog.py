@@ -137,6 +137,28 @@ class MessageSent:
 
 
 @dataclass(frozen=True)
+class MessageDetected:
+    """A message of the system adapter was appended to the queue of the port its
+    system port is mapped to, in the update of a round, before any snapshot of
+    it (docs/SCE_TEST_PROFILE.md §12.4 step 1; docs/adr/0102, section 2.4):
+    TCI's message detected at a port."""
+
+    kind: ClassVar[str] = "message-detected"
+
+    #: The component whose port the system port is mapped to.
+    component: str
+    #: Its port.
+    port: str
+    #: The name of the message's record type (``TestValue.type_name``).
+    message_type: str
+    #: The message's value in canonical form.
+    value: CanonicalValue
+
+    def members(self) -> Members:
+        return _message_members(self.component, self.port, self.message_type, self.value)
+
+
+@dataclass(frozen=True)
 class MessageReceived:
     """A receive branch took the head of a port's queue (P4 step 1): the message
     was received and matched."""
@@ -256,6 +278,7 @@ TestLogEvent = Union[
     ComponentKilled,
     ComponentDone,
     MessageSent,
+    MessageDetected,
     MessageReceived,
     TimerStarted,
     TimerStopped,
@@ -266,7 +289,7 @@ TestLogEvent = Union[
 
 
 def _message_members(component: str, port: str, message_type: str, value: CanonicalValue) -> Members:
-    """The members a message sent and a message received both write."""
+    """The members a message sent, detected and received all write."""
     return {"component": component, "port": port, "type": message_type, "value": value}
 
 

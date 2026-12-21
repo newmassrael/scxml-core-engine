@@ -145,18 +145,42 @@ fn machine_of(component_type: &str) -> Option<Box<dyn ComponentMachine>> {
     }))
 }
 
-/// A system under test nothing is mapped to.
-struct Silent;
+/// A system under test that sends one ping on the system port `sut` at the
+/// start, which the run queues on the MTC's `sut` (`message-detected`) and
+/// no branch takes.
+struct Prompt {
+    pending: Option<Message>,
+}
 
-impl SystemAdapter for Silent {
+impl Prompt {
+    fn new() -> Self {
+        Prompt {
+            pending: Some(Message::new(
+                "ping",
+                Ping {
+                    n: 1,
+                    note: "unanswered".to_string(),
+                },
+                "ping",
+                ping_canonical,
+            )),
+        }
+    }
+}
+
+impl SystemAdapter for Prompt {
     fn send(&mut self, _system_port: &str, _message: &Message, _now: Instant) {}
 
     fn next_input(&self) -> Option<Instant> {
-        None
+        self.pending.as_ref().map(|_| 0)
     }
 
     fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Message)> {
-        Vec::new()
+        self.pending
+            .take()
+            .map(|message| ("sut".to_string(), message))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -167,12 +191,12 @@ fn configuration() -> Configuration {
         mtc_type: "Tester".to_string(),
         ptc_types: BTreeMap::from([("echo".to_string(), "Echo".to_string())]),
         ports_of_type: BTreeMap::from([
-            ("Tester".to_string(), ids(&["p"])),
+            ("Tester".to_string(), ids(&["p", "sut"])),
             ("Echo".to_string(), ids(&["q"])),
         ]),
         timers_of_type: BTreeMap::from([("Tester".to_string(), ids(&["t", "s"]))]),
         connections: vec![(Endpoint::new("mtc", "p"), Endpoint::new("echo", "q"))],
-        mappings: Vec::new(),
+        mappings: vec![(Endpoint::new("mtc", "sut"), "sut".to_string())],
     }
 }
 
@@ -182,7 +206,7 @@ fn written(guard: Option<i64>) -> String {
     TestCaseRun::new(
         configuration(),
         factory,
-        Box::new(Silent),
+        Box::new(Prompt::new()),
         guard,
         ModuleParameters::default(),
     )
@@ -236,7 +260,9 @@ fn every_log_the_runtime_writes_validates_against_the_wire_schema() {
         assert!(kinds.contains(&kind.as_str()), "no {kind} in {kinds:?}");
     }
     for record in log["records"].as_array().expect("records") {
-        if record["kind"] == "message-sent" || record["kind"] == "message-received" {
+        if ["message-sent", "message-detected", "message-received"]
+            .contains(&record["kind"].as_str().expect("a kind"))
+        {
             assert_eq!(
                 record["type"], "ping",
                 "a message carries its type: {record}"
@@ -284,6 +310,7 @@ fn the_test_log_schema_rejects_what_the_runtime_does_not_write() {
             .unwrap_or_else(|| panic!("no {kind} record"))
     };
     let sent = position("message-sent");
+    let detected = position("message-detected");
     let received = position("message-received");
     let started = position("timer-started");
     let verdict = position("verdict-set");
@@ -350,6 +377,15 @@ fn the_test_log_schema_rejects_what_the_runtime_does_not_write() {
                     .as_object_mut()
                     .expect("a record")
                     .remove("type");
+            }),
+        ),
+        (
+            "a detected message without its port",
+            changed(&|l| {
+                l["records"][detected]
+                    .as_object_mut()
+                    .expect("a record")
+                    .remove("port");
             }),
         ),
         (

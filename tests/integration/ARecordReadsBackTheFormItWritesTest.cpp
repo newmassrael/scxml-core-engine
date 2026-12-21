@@ -376,9 +376,12 @@ void replaysToTheValuesItHolds(const std::string &name, SCE::Test::TestCase test
     EXPECT_EQ(results[0].result.endedAt, 250);
     const std::string log = results[0].canonicalLog("forms_suite");
     for (const TraceInput &given : trace.inputs) {
-        const std::string received = "\"kind\":\"message-received\",\"port\":\"sut\",\"type\":\"" + given.messageType +
-                                     "\",\"value\":" + writeCanonical(given.value);
-        EXPECT_NE(log.find(received), std::string::npos) << "`" << received << "` in " << log;
+        // docs/adr/0102, section 2.4: each value is written as it is queued and as it is received.
+        for (const char *kind : {"message-detected", "message-received"}) {
+            const std::string written = std::string("\"kind\":\"") + kind + "\",\"port\":\"sut\",\"type\":\"" +
+                                        given.messageType + "\",\"value\":" + writeCanonical(given.value);
+            EXPECT_NE(log.find(written), std::string::npos) << "`" << written << "` in " << log;
+        }
     }
 }
 

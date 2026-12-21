@@ -347,10 +347,14 @@ func TestARecordReadsBackTheFormItWrites_ATraceOfEveryFormReplaysToTheValuesItHo
 	}
 	log := results[0].CanonicalLog("forms_suite")
 	for _, given := range trace.Inputs {
-		received := `"kind":"message-received","port":"sut","type":"` + given.MessageType + `","value":` +
-			formsText(t, given.Value)
-		if !strings.Contains(log, received) {
-			t.Errorf("`%s` in %s", received, log)
+		// docs/adr/0102, section 2.4: each value is written as it is queued
+		// and as it is received.
+		for _, kind := range []string{"message-detected", "message-received"} {
+			written := `"kind":"` + kind + `","port":"sut","type":"` + given.MessageType + `","value":` +
+				formsText(t, given.Value)
+			if !strings.Contains(log, written) {
+				t.Errorf("`%s` in %s", written, log)
+			}
 		}
 	}
 }

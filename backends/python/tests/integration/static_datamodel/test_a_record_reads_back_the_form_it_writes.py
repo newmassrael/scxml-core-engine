@@ -390,8 +390,11 @@ def replays_to_the_values_it_holds(case: Any, inputs: List[TraceInput]) -> None:
     assert results[0].result.ended_at == 250
     log = results[0].canonical_log("forms_suite")
     for given in trace.inputs:
-        received = (
-            f'"kind":"message-received","port":"sut","type":"{given.message_type}",'
-            f'"value":{write_jcs(given.value)}'
-        )
-        assert received in log, f"`{received}` in {log}"
+        # docs/adr/0102, section 2.4: each value is written as it is queued and
+        # as it is received.
+        for kind in ("message-detected", "message-received"):
+            written = (
+                f'"kind":"{kind}","port":"sut","type":"{given.message_type}",'
+                f'"value":{write_jcs(given.value)}'
+            )
+            assert written in log, f"`{written}` in {log}"

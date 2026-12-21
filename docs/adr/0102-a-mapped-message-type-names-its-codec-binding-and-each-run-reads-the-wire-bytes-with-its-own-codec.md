@@ -597,7 +597,9 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    `every_manifest_the_export_writes_validates_against_the_wire_schema`, which C-4 names
    `a_types_manifest_is_held_to_its_wire_schema`.
 4. **`message-detected` on all seven writers at once**, with the expected log, the log's schema and its row, and TP
-   §12.5 amended. One landing, because the seven are held to one file. Tests: C-7.
+   §12.5 amended. One landing, because the seven are held to one file. Tests: C-7. Landed 2026-12-21: each runtime
+   writes the record where it appends an input to its port's queue, and an input it cannot queue writes only the
+   dynamic error; every expected log of the corpus whose trace delivers an input gains it.
 5. **The trace's octets and outputs, the codec door and the recorder, on Rust.** The trace schema, its reader and
    `check-trace` (`test-profile/trace-octets`, its rows); the codec message type generated on Rust (its record view's
    unit and the configuration unit's `decode_<type>` and `encode_<type>`); the octets path of the system adapter and

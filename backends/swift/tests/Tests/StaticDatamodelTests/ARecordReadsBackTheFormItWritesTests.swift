@@ -259,9 +259,12 @@ final class ARecordReadsBackTheFormItWritesTests: XCTestCase {
         let log = only.canonicalLog(suite: "forms_suite")
         for each in trace.inputs {
             let value = try text(each.value)
-            let received =
-                "\"kind\":\"message-received\",\"port\":\"sut\",\"type\":\"\(each.messageType)\",\"value\":\(value)"
-            XCTAssertTrue(log.contains(received), "`\(received)` in \(log)")
+            // docs/adr/0102, section 2.4: each value is written as it is queued and as it is received.
+            for kind in ["message-detected", "message-received"] {
+                let written =
+                    "\"kind\":\"\(kind)\",\"port\":\"sut\",\"type\":\"\(each.messageType)\",\"value\":\(value)"
+                XCTAssertTrue(log.contains(written), "`\(written)` in \(log)")
+            }
         }
     }
 }

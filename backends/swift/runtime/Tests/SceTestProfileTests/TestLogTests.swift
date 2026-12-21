@@ -146,6 +146,11 @@ struct TestLogRecordTests {
                 == bytes(
                     "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\","
                         + "\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"))
+        #expect(
+            try record(.messageDetected(component: "mtc", port: "sut", messageType: "job_reply", value: job))
+                == bytes(
+                    "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\","
+                        + "\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}"))
     }
 
     /// Every kind the runtime writes, each spelled as the schema names it.
@@ -157,6 +162,7 @@ struct TestLogRecordTests {
             .componentKilled(component: ""),
             .componentDone(component: "", verdict: .none),
             .messageSent(component: "", port: "", messageType: "", value: .text("")),
+            .messageDetected(component: "", port: "", messageType: "", value: .text("")),
             .messageReceived(component: "", port: "", messageType: "", value: .text("")),
             .timerStarted(component: "", timer: "", duration: 0),
             .timerStopped(component: "", timer: ""),
@@ -172,6 +178,7 @@ struct TestLogRecordTests {
                 "component-killed",
                 "component-done",
                 "message-sent",
+                "message-detected",
                 "message-received",
                 "timer-started",
                 "timer-stopped",

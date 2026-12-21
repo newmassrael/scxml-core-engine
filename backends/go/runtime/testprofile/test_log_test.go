@@ -60,6 +60,7 @@ func TestEveryKindIsOneTheSchemaNames(t *testing.T) {
 		ComponentKilled{},
 		ComponentDone{},
 		MessageSent{},
+		MessageDetected{},
 		MessageReceived{},
 		TimerStarted{},
 		TimerStopped{},
@@ -105,6 +106,15 @@ func TestARecordIsWrittenWithTheMembersOfItsKind(t *testing.T) {
 				Value:       canonical.Record(canonical.Field("job", canonical.Integer(uint32(7)))),
 			},
 			`{"at":"250","component":"mtc","kind":"message-received","port":"sut","type":"job_reply","value":{"job":"7"}}`,
+		},
+		{
+			MessageDetected{
+				Component:   "mtc",
+				Port:        "sut",
+				MessageType: "job_reply",
+				Value:       canonical.Record(canonical.Field("job", canonical.Integer(uint32(7)))),
+			},
+			`{"at":"250","component":"mtc","kind":"message-detected","port":"sut","type":"job_reply","value":{"job":"7"}}`,
 		},
 	} {
 		got, err := sce.WriteJCS(TestLogRecord{At: 250, Event: c.event}.ToValue())

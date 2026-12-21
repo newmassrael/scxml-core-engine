@@ -177,6 +177,7 @@ TEST(TheTestLog, EveryKindIsOneTheSchemaNames) {
         TestLog::ComponentKilled{""},
         TestLog::ComponentDone{"", Verdict::None},
         TestLog::MessageSent{"", "", "", JsonValue()},
+        TestLog::MessageDetected{"", "", "", JsonValue()},
         TestLog::MessageReceived{"", "", "", JsonValue()},
         TestLog::TimerStarted{"", "", 0},
         TestLog::TimerStopped{"", ""},
@@ -214,6 +215,10 @@ TEST(TheTestLog, ARecordIsWrittenWithTheMembersOfItsKind) {
     EXPECT_EQ(written(TestLog::MessageReceived{"mtc", "sut", "job_reply",
                                                Canonical::record({{"job", Canonical::integer(std::uint32_t{7})}})}),
               "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-received\","
+              "\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}");
+    EXPECT_EQ(written(TestLog::MessageDetected{"mtc", "sut", "job_reply",
+                                               Canonical::record({{"job", Canonical::integer(std::uint32_t{7})}})}),
+              "{\"at\":\"250\",\"component\":\"mtc\",\"kind\":\"message-detected\","
               "\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{\"job\":\"7\"}}");
 }
 

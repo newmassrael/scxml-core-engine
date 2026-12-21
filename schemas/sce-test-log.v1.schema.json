@@ -79,6 +79,7 @@
         { "$ref": "#/definitions/component-killed" },
         { "$ref": "#/definitions/component-done" },
         { "$ref": "#/definitions/message-sent" },
+        { "$ref": "#/definitions/message-detected" },
         { "$ref": "#/definitions/message-received" },
         { "$ref": "#/definitions/timer-started" },
         { "$ref": "#/definitions/timer-stopped" },
@@ -156,6 +157,20 @@
       "properties": {
         "at": { "$ref": "#/definitions/count" },
         "kind": { "const": "message-sent" },
+        "component": { "$ref": "#/definitions/name" },
+        "port": { "$ref": "#/definitions/name" },
+        "type": { "$ref": "#/definitions/message-type" },
+        "value": { "$ref": "#/definitions/value" }
+      }
+    },
+    "message-detected": {
+      "description": "A message of the system adapter was appended to the queue of the port its system port is mapped to, in the update of a round, after it was decoded and before any snapshot of the round (docs/SCE_TEST_PROFILE.md section 12.4 step 1; docs/adr/0102, section 2.4): the component and its port, and the decoded value. TCI's event of a message detected at a port (tliMDetected_m). Written for every input, an event schema's included.",
+      "type": "object",
+      "required": ["at", "kind", "component", "port", "type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "$ref": "#/definitions/count" },
+        "kind": { "const": "message-detected" },
         "component": { "$ref": "#/definitions/name" },
         "port": { "$ref": "#/definitions/name" },
         "type": { "$ref": "#/definitions/message-type" },

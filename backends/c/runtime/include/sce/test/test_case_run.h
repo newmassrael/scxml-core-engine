@@ -641,8 +641,8 @@ static inline void sce_test_run_kill_(sce_test_case_run_t *run, const char *kill
 /* ── Ports (§2.2, P6) ──────────────────────────────────────────────────── */
 
 /* `message` into the port `port` of `entity`, for `actor`, or the dynamic error
-   of a bound it meets. */
-static inline void sce_test_run_enqueue_(sce_test_case_run_t *run, const char *actor, sce_test_entity_t *entity,
+   of a bound it meets; false then. */
+static inline bool sce_test_run_enqueue_(sce_test_case_run_t *run, const char *actor, sce_test_entity_t *entity,
                                          const char *port, const sce_test_message_t *message) {
     sce_test_port_t *queue = sce_test_entity_port_(entity, port, true);
     if (queue == NULL) {
@@ -650,14 +650,16 @@ static inline void sce_test_run_enqueue_(sce_test_case_run_t *run, const char *a
                            "reaches the port '%s' of '%s', past the ports a component holds (%u, "
                            "SCE_TEST_MAX_PORTS)",
                            port, entity->name, (unsigned)SCE_TEST_MAX_PORTS);
-        return;
+        return false;
     }
     if (!sce_test_port_enqueue(queue, &run->pool, message)) {
         sce_test_run_fail_(run, actor,
                            "queues '%s' on the port '%s' of '%s', but the queues of a run hold no more than %u "
                            "messages (SCE_TEST_MAX_QUEUED_MESSAGES)",
                            message->event, port, entity->name, (unsigned)SCE_TEST_MAX_QUEUED_MESSAGES);
+        return false;
     }
+    return true;
 }
 
 static inline void sce_test_run_send_(sce_test_case_run_t *run, const char *sender, const char *port, const char *event,
@@ -698,7 +700,7 @@ static inline void sce_test_run_send_(sce_test_case_run_t *run, const char *send
             sce_test_run_fail_(run, sender, "sends on '%s', whose peer '%s' is not present", port, to->component);
             return;
         }
-        sce_test_run_enqueue_(run, sender, peer, to->port, &message);
+        (void)sce_test_run_enqueue_(run, sender, peer, to->port, &message);
         return;
     }
     for (size_t i = 0u; i < configuration->mapping_count; ++i) {
@@ -731,7 +733,12 @@ static inline void sce_test_run_deliver_input_(sce_test_case_run_t *run, const c
                                system_port);
             return;
         }
-        sce_test_run_enqueue_(run, SCE_TEST_MTC_NAME, component, mapping->endpoint.port, message);
+        /* docs/adr/0102, section 2.4: the input is recorded as it is queued,
+           before any snapshot of the round. */
+        if (sce_test_run_enqueue_(run, SCE_TEST_MTC_NAME, component, mapping->endpoint.port, message)) {
+            sce_test_trace_message(&run->result.trace, run->now, SCE_TEST_TRACE_MESSAGE_DETECTED,
+                                   mapping->endpoint.component, mapping->endpoint.port, message);
+        }
         return;
     }
     sce_test_run_fail_(run, SCE_TEST_MTC_NAME, "an input on system port '%s', which no port maps", system_port);

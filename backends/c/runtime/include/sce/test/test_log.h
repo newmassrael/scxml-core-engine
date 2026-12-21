@@ -89,6 +89,11 @@ typedef enum sce_test_trace_kind_e {
     SCE_TEST_TRACE_COMPONENT_DONE,
     /** A component sent a message on a port (P6). */
     SCE_TEST_TRACE_MESSAGE_SENT,
+    /** A message of the system adapter was appended to the queue of the port
+        its system port is mapped to, in the update of a round, before any
+        snapshot of it (docs/SCE_TEST_PROFILE.md §12.4 step 1; docs/adr/0102,
+        section 2.4): TCI's message detected at a port. */
+    SCE_TEST_TRACE_MESSAGE_DETECTED,
     /** A receive branch took the head of a port's queue: the message was
         received and matched (P4 step 1). */
     SCE_TEST_TRACE_MESSAGE_RECEIVED,
@@ -120,6 +125,8 @@ static inline const char *sce_test_trace_kind_name(sce_test_trace_kind_t kind) {
         return "component-done";
     case SCE_TEST_TRACE_MESSAGE_SENT:
         return "message-sent";
+    case SCE_TEST_TRACE_MESSAGE_DETECTED:
+        return "message-detected";
     case SCE_TEST_TRACE_MESSAGE_RECEIVED:
         return "message-received";
     case SCE_TEST_TRACE_TIMER_STARTED:
@@ -157,8 +164,8 @@ typedef struct sce_test_trace_record_s {
     sce_test_verdict_t verdict;
     /** The duration of a timer started, in microseconds. */
     sce_test_duration_t duration;
-    /** The record type's name of a message sent or received, of static
-        storage. */
+    /** The record type's name of a message sent, detected or received, of
+        static storage. */
     const char *message_type;
     /** The component type of a creation, the port of a message, or the timer. */
     sce_test_trace_text_t name;
@@ -294,9 +301,11 @@ static inline void sce_test_trace_done(sce_test_trace_t *trace, sce_test_instant
     }
 }
 
-/** `component` sent `message` on `port` (P6, `SCE_TEST_TRACE_MESSAGE_SENT`), or
- *  received it from `port` (P4, `SCE_TEST_TRACE_MESSAGE_RECEIVED`): its record
- *  type's name and its value in its canonical text. */
+/** `component` sent `message` on `port` (P6, `SCE_TEST_TRACE_MESSAGE_SENT`),
+ *  the run queued it on `port` of `component` from the system adapter
+ *  (`SCE_TEST_TRACE_MESSAGE_DETECTED`), or `component` received it from `port`
+ *  (P4, `SCE_TEST_TRACE_MESSAGE_RECEIVED`): its record type's name and its
+ *  value in its canonical text. */
 static inline void sce_test_trace_message(sce_test_trace_t *trace, sce_test_instant_t at, sce_test_trace_kind_t kind,
                                           const char *component, const char *port, const sce_test_message_t *message) {
     const size_t used = trace->text_used;
@@ -418,6 +427,7 @@ static inline void sce_test_trace_write_record(sce_jcs_t *jcs, const sce_test_tr
         sce_test_trace_member_(jcs, "type", trace, record->name);
         break;
     case SCE_TEST_TRACE_MESSAGE_SENT:
+    case SCE_TEST_TRACE_MESSAGE_DETECTED:
     case SCE_TEST_TRACE_MESSAGE_RECEIVED:
         sce_test_trace_member_(jcs, "port", trace, record->name);
         sce_jcs_key(jcs, "type");
