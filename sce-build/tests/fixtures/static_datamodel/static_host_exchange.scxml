@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.12, §2.15; the
+  standard host features, docs/SCE_HOST_FEATURES.md, "HTTP"; docs/adr/0150,
+  D3 and D6): one machine that asks its host for one exchange at a time, its
+  retry stated, and publishes the response and how many requests it took.
+
+  `host.http.exchange.request` is the library's request record itself. The
+  invoke carries the engine's deadline (`_sce_deadline_ms`), which the host
+  reads as the bound of its waits between attempts.
+
+    outcome   `done` when the host answered the request (any status), the
+              failure code (`network`, `outcome_unknown`, ...) when its
+              answer is a failure, `deadline` when the deadline passed,
+              `refused` when the host declined to start it
+    status, response_body   the response of a request done
+    attempts  the requests the host sent, a failure's included
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_host_exchange">
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="HttpExchangeResult"/>
+  <datamodel>
+    <data id="method" sce:type="string[8]" expr="''"/>
+    <data id="url" sce:type="string[2048]" expr="''"/>
+    <data id="request_headers" sce:type="string[2048]" expr="''"/>
+    <data id="request_body" sce:type="string[16384]" expr="''"/>
+    <data id="retry_max" sce:type="uint8" expr="0"/>
+    <data id="retry_initial_ms" sce:type="uint32" expr="0"/>
+    <data id="retry_max_ms" sce:type="uint32" expr="0"/>
+    <data id="retry_multiplier_milli" sce:type="uint16" expr="1000"/>
+    <data id="idempotent" sce:type="bool" expr="false"/>
+    <data id="outcome" sce:type="string[24]" expr="''" sce:direction="out"/>
+    <data id="status" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="response_body" sce:type="string[16384]" expr="''" sce:direction="out"/>
+    <data id="attempts" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+
+  <state id="idle">
+    <transition event="host.http.exchange.request" target="exchanging">
+      <assign location="method" expr="_event.data.method"/>
+      <assign location="url" expr="_event.data.url"/>
+      <assign location="request_headers" expr="_event.data.headers"/>
+      <assign location="request_body" expr="_event.data.body"/>
+      <assign location="retry_max" expr="_event.data.retry_max"/>
+      <assign location="retry_initial_ms" expr="_event.data.retry_initial_ms"/>
+      <assign location="retry_max_ms" expr="_event.data.retry_max_ms"/>
+      <assign location="retry_multiplier_milli" expr="_event.data.retry_multiplier_milli"/>
+      <assign location="idempotent" expr="_event.data.idempotent"/>
+    </transition>
+  </state>
+
+  <state id="exchanging">
+    <invoke type="sce-host-http-exchange" id="exchange" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+      <param name="method" expr="method"/>
+      <param name="url" expr="url"/>
+      <param name="headers" expr="request_headers"/>
+      <param name="body" expr="request_body"/>
+      <param name="retry_max" expr="retry_max"/>
+      <param name="retry_initial_ms" expr="retry_initial_ms"/>
+      <param name="retry_max_ms" expr="retry_max_ms"/>
+      <param name="retry_multiplier_milli" expr="retry_multiplier_milli"/>
+      <param name="idempotent" expr="idempotent"/>
+      <param name="_sce_deadline_ms" expr="5000"/>
+    </invoke>
+    <transition event="done.invoke.exchange" cond="_event.data.error === ''" target="idle">
+      <assign location="status" expr="_event.data.status"/>
+      <assign location="response_body" expr="_event.data.body"/>
+      <assign location="attempts" expr="_event.data.attempts"/>
+      <assign location="outcome" expr="'done'"/>
+    </transition>
+    <transition event="done.invoke.exchange" target="idle">
+      <assign location="attempts" expr="_event.data.attempts"/>
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.invoke.exchange" target="idle">
+      <assign location="outcome" expr="'deadline'"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+</scxml>
