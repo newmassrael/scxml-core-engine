@@ -302,6 +302,7 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         unserved,
         [
             "static_host_cose",
+            "static_host_exchange",
             "static_host_password",
             "static_host_totp"
         ],
