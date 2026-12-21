@@ -44,43 +44,101 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 18;
+const LAYOUT: i64 = 19;
 
-/// What layout 18 changed (ADR 0243, D3), undone in a file this build made so that it is left as a
-/// build of layout 17 left it: an entry of the journal with no version, and an observed entry one
-/// per stream and origin id. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_18: &str = "DROP INDEX journal_by_origin; \
+/// What layout 19 changed (ADR 0150, D6), undone in a file this build made so that it is left as a
+/// build of layout 18 left it: a put-if's first result and an append's sequence kept by an identity
+/// with no incarnation. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
+const WITHOUT_LAYOUT_19: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities;";
+
+/// What layouts 19 and 18 changed (ADR 0150, D6; ADR 0243, D3), undone in a file this build made so
+/// that it is left as a build of layout 17 left it: a put-if's first result and an append's sequence
+/// kept by an identity with no incarnation, an entry of the journal with no version, and an observed
+/// entry one per stream and origin id. Every `WITHOUT_LAYOUT_` below begins with it, the later
+/// layout's first.
+const WITHOUT_LAYOUT_18: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; \
      ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL;";
 
-/// What layouts 18 and 17 changed (ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
+/// What layouts 19 to 17 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
 /// that it is left as a build of layout 16 left it: no version of an observed change and no
 /// subscription of a member. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's
 /// first.
-const WITHOUT_LAYOUT_17: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_17: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions;";
 
-/// What layouts 18 to 16 changed (ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
+/// What layouts 19 to 16 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
 /// this build made so that it is left as a build of layout 15 left it: no version of an observed
 /// change, no subscription of a member, no queue of a store binding and no identity. Every `WITHOUT_LAYOUT_` below begins with it, the later
 /// layout's first.
-const WITHOUT_LAYOUT_16: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_16: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;";
 
-/// What layouts 18 to 15 changed (ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
+/// What layouts 19 to 15 changed (ADR 0150, D6; ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
 /// undone in a file this build made so that it is left as a build of layout 14 left it: no version,
 /// no subscription, no queue, no identity and no changelog of a published value. Every `WITHOUT_LAYOUT_` below begins with it,
 /// the later layout's first.
-const WITHOUT_LAYOUT_15: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_15: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -91,8 +149,18 @@ const WITHOUT_LAYOUT_15: &str =
 /// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
 /// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
 /// later layout's first.
-const WITHOUT_LAYOUT_14: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_14: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -103,8 +171,18 @@ const WITHOUT_LAYOUT_14: &str =
 /// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
 /// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
 /// and nothing it was decided having read.
-const WITHOUT_LAYOUT_13: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_13: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -121,8 +199,18 @@ const WITHOUT_LAYOUT_13: &str =
 /// left as a build of layout 11 left it: a session, its lease and its notes by the key alone, an
 /// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_12: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_12: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -151,8 +239,18 @@ const WITHOUT_LAYOUT_12: &str =
 
 /// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
 /// a build of layout 8 left it.
-const WITHOUT_LAYOUT_9: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_9: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -182,8 +280,18 @@ const WITHOUT_LAYOUT_9: &str =
 
 /// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
 /// that it is left as a build of layout 7 left it: the later layout's first.
-const WITHOUT_LAYOUT_8: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_8: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -214,8 +322,18 @@ const WITHOUT_LAYOUT_8: &str =
 
 /// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 6 left it: the later layouts' first.
-const WITHOUT_LAYOUT_7: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_7: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -248,8 +366,18 @@ const WITHOUT_LAYOUT_7: &str =
 
 /// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 5 left it: the later layouts' first.
-const WITHOUT_LAYOUT_6: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_6: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -283,8 +411,18 @@ const WITHOUT_LAYOUT_6: &str =
 
 /// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
-const WITHOUT_LAYOUT_5: &str =
-    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+const WITHOUT_LAYOUT_5: &str = "CREATE TABLE kv_first_results_18 (session TEXT NOT NULL, \
+     invoke TEXT NOT NULL, start INTEGER NOT NULL, outcome TEXT NOT NULL, \
+     version INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO kv_first_results_18 SELECT session, invoke, start, outcome, version \
+     FROM kv_first_results; \
+     DROP TABLE kv_first_results; ALTER TABLE kv_first_results_18 RENAME TO kv_first_results; \
+     CREATE TABLE audit_identities_18 (session TEXT NOT NULL, invoke TEXT NOT NULL, \
+     start INTEGER NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (session, invoke, start)); \
+     INSERT INTO audit_identities_18 SELECT session, invoke, start, sequence \
+     FROM audit_identities; \
+     DROP TABLE audit_identities; ALTER TABLE audit_identities_18 RENAME TO audit_identities; \
+     DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
      CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
      WHERE origin IS NOT NULL; \
      DROP TABLE subscription_heads; DROP TABLE subscriptions; \
@@ -997,15 +1135,20 @@ mod kv {
         Identity, KvEntry, KvStore, Put, PutIf, SessionStore, SqliteStore,
     };
 
-    use super::{LAYOUT, WITHOUT_LAYOUT_6};
+    use super::{LAYOUT, WITHOUT_LAYOUT_19, WITHOUT_LAYOUT_6};
     use crate::common::Scratch;
 
-    /// The identity of the first start of the put-if `putif` in the session `s-1`.
+    /// The identity of the first start of the put-if `putif` in the session `s-1`, a session
+    /// that holds no incarnation.
     const FIRST: Identity<'static> = Identity {
         session: "s-1",
+        incarnation: None,
         invoke: "putif",
         start: 1,
     };
+
+    /// The incarnation of the session `s-1` made again under its id (ADR 0150, D6).
+    const MADE_AGAIN: [u8; 16] = [0x1C; 16];
 
     /// ADR 0109, D13: a file of layout 5 is brought to this build's layout when it is opened, in
     /// place, its sessions kept, and the values of the key-value feature are then kept in it,
@@ -1051,6 +1194,76 @@ mod kv {
                 version: 1
             },
             "the feature's counter is its own, and starts at 0"
+        );
+    }
+
+    /// ADR 0150, D6: a file of layout 18 is brought to this build's layout when it is opened, and
+    /// the first result it kept is the first result of the identity with no incarnation, which a
+    /// session restored from a saved state that held none still starts under; the same session
+    /// made again under its id is another identity, whose first result is kept beside it. Red if
+    /// the upgrade loses the rows, or keeps them under an incarnation.
+    #[test]
+    fn a_file_of_layout_17_keeps_its_first_results_under_the_identity_with_no_incarnation() {
+        let scratch = Scratch::new("layout-17");
+        {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            assert_eq!(
+                store
+                    .put_if("k", b"first", Some(0), None, Some(&FIRST))
+                    .expect("a put-if"),
+                PutIf::Written { version: 1 }
+            );
+        }
+        {
+            let connection =
+                Connection::open(scratch.database()).expect("a connection of a build of layout 18");
+            connection
+                .execute_batch(WITHOUT_LAYOUT_19)
+                .expect("the file as layout 18 laid it out");
+            connection
+                .pragma_update(None, "user_version", 18)
+                .expect("the file as layout 18 left it");
+        }
+        let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 18");
+        let layout: i64 = Connection::open(scratch.database())
+            .expect("a second connection")
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("its layout");
+        assert_eq!(
+            layout, LAYOUT,
+            "the file was brought to this build's layout"
+        );
+        assert_eq!(
+            store.first_result(&FIRST).expect("its first result"),
+            Some(PutIf::Written { version: 1 }),
+            "kept under the identity with no incarnation"
+        );
+        let made_again = Identity {
+            incarnation: Some(&MADE_AGAIN),
+            ..FIRST
+        };
+        assert_eq!(
+            store.first_result(&made_again).expect("no first result"),
+            None,
+            "not under an incarnation"
+        );
+        assert_eq!(
+            store
+                .put_if("k", b"again", Some(0), None, Some(&made_again))
+                .expect("a put-if of the session made again"),
+            PutIf::Unwritten { version: 1 },
+            "judged against the store as it is"
+        );
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        assert_eq!(
+            reopened
+                .first_result(&made_again)
+                .expect("its first result"),
+            Some(PutIf::Unwritten { version: 1 })
+        );
+        assert_eq!(
+            reopened.first_result(&FIRST).expect("the first one's"),
+            Some(PutIf::Written { version: 1 })
         );
     }
 
@@ -1235,6 +1448,7 @@ mod audit {
         let scratch = Scratch::new("audit-reopen");
         let start = Identity {
             session: "s-1",
+            incarnation: None,
             invoke: "audit",
             start: 1,
         };
@@ -1291,6 +1505,7 @@ mod audit {
         .expect("the trigger");
         let start = Identity {
             session: "s-1",
+            incarnation: None,
             invoke: "audit",
             start: 1,
         };

@@ -10,10 +10,10 @@
  *
  * A statechart decides who gets a token; the host keeps it. A token is `sce1.` followed by the base64url,
  * without padding, of the HMAC-SHA-256, under the key ring's issuing key (`CoseFeature::issuingTag`), of the
- * deterministic CBOR array `[session id, invoke id, start, name]`: the invocation's identity (section 1) and
- * the name. A repeat under one identity, as a restore starts the invocation again, is the same token. The
- * host keeps the SHA-256 of each token with its name, the moment it was issued, its expiry and whether it is
- * revoked, never the token.
+ * deterministic CBOR array `[session id, incarnation, invoke id, start, name]`: the invocation's identity
+ * (section 1, `identityArray`) and the name. A repeat under one identity, as a restore starts the invocation again, is
+ * the same token. The host keeps the SHA-256 of each token with its name, the moment it was issued, its expiry and
+ * whether it is revoked, never the token.
  *
  * This host keeps its tokens in memory, for its own life, as it keeps its key ring: the durable credential
  * store, and the installation pins of the `https` server, are the Rust host core's (`sce-rust-session-store`).
@@ -133,15 +133,10 @@ private:
         return static_cast<uint32_t>(seconds);
     }
 
-    /// The message whose tag under the issuing key is the token: `[session id, invoke id, start, name]`.
+    /// The message whose tag under the issuing key is the token: `[session id, incarnation, invoke id, start,
+    /// name]`, the invocation's identity (identityArray) and the name.
     static Cose::Bytes issueMessage(const Invocation &invocation, const std::string &name) {
-        Cose::Bytes message;
-        Cose::Cbor::array(message, 4);
-        Cose::Cbor::textString(message, invocation.sessionId);
-        Cose::Cbor::textString(message, invocation.id);
-        Cose::Cbor::head(message, Cose::Cbor::Major::Unsigned, invocation.start);
-        Cose::Cbor::textString(message, name);
-        return message;
+        return identityArray(invocation, {name});
     }
 
     Outcome issue(const Invocation &invocation, const std::string &name, uint32_t ttlS) {
