@@ -409,6 +409,11 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // that numbering is one an author adds next, in any directory, and the
     // lanes that run `sce-build`'s suites filter on paths that do not name it.
     "a_documents_tables_are_its_tree_in_document_order",
+    // Asks `git ls-files` for every tracked `*.scxml` and holds the rows and
+    // the procedures the C++ machine of each document both backends write to
+    // the C11 machine's. The document whose rows would part the two is one an
+    // author adds next, in any directory no lane's filter names.
+    "the_cpp_rows_are_the_c11_rows",
     // Asks `git ls-files` for every tracked shell script and refuses a pipe
     // handed to a reader that leaves before its writer is done. The script
     // that writes the next one is any script, in any directory, and most of

@@ -200,6 +200,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # WASM pre-js, an interactive test, a Python test) shared no prefix, and the
 # next is written in a file that does not exist today.
 #
+# `the_cpp_rows_are_the_c11_rows` asks `git ls-files` for every tracked
+# `*.scxml` and holds the rows and the engine procedures the C++ machine of
+# each document both backends write to the C11 machine's (docs/adr/0242). The
+# document whose rows would part the two machines is one an author writes
+# next, in any directory.
+#
 # `an_adr_is_titled_by_a_number_no_other_adr_has` reads every decision record
 # under `docs/adr/` and refuses a number two records carry, or a title that
 # reads another number than its file's name. No lane that runs sce-build's
@@ -357,6 +363,7 @@ hygiene_part cargo test -p sce-build --features cli,ffi \
     --test a_tree_that_is_not_committed_is_in_no_commit \
     --test a_cpp_test_unit_compiles_a_bounded_number_of_machines \
     --test a_documents_tables_are_its_tree_in_document_order \
+    --test the_cpp_rows_are_the_c11_rows \
     --test a_workflow_names_the_image_it_runs_on \
     --test a_pipeline_has_no_reader_that_leaves_early \
     --test no_workflow_installs_a_package_at_job_time \
