@@ -52,6 +52,9 @@ on:
       - 'cmake/**'
       - 'sce/**'
       - 'backends/cpp/forge-runtime/include/**'
+      # The one engine's header the generated machines' policies hold their
+      # rows by (docs/adr/0064, decision 8), which sce_core names.
+      - 'backends/c/runtime/include/sce/engine/**'
       - 'tools/codegen/**'
       - 'sce-build/src/**'
       - 'sce-build/build.rs'
@@ -92,6 +95,9 @@ on:
       - 'cmake/**'
       - 'sce/**'
       - 'backends/cpp/forge-runtime/include/**'
+      # The one engine's header the generated machines' policies hold their
+      # rows by (docs/adr/0064, decision 8), which sce_core names.
+      - 'backends/c/runtime/include/sce/engine/**'
       - 'tools/codegen/**'
       - 'sce-build/src/**'
       - 'sce-build/build.rs'

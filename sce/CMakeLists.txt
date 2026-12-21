@@ -130,6 +130,19 @@ target_compile_features(sce_core INTERFACE cxx_std_17)
 # so a consumer compiles generated code by linking the tier it already links.
 target_link_libraries(sce_core INTERFACE sce_forge_runtime)
 
+# A generated machine's policy holds the document's rows as the one engine reads
+# them (docs/adr/0064, decision 8; docs/adr/0224), declared by the C runtime's
+# header <sce/engine/tables.h>, which is written to compile as C++ and holds
+# its accessors inline. Only that header tier is named here, not the engine's
+# library: a machine reads its rows, and links nothing for them. Installed, the
+# root is the C runtime's own below include/sce-c, where the Core component
+# places the engine's headers.
+target_include_directories(sce_core
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../backends/c/runtime/include>
+        $<INSTALL_INTERFACE:${SCE_C_INCLUDE_INSTALL_DIR}/runtime>
+)
+
 # ============================================================================
 # sce_mesh_common: Mesh transport abstractions + wire envelope (optional)
 # ============================================================================

@@ -499,6 +499,13 @@ else()
     endif()
 endif()
 
+# The root the C runtimes' headers are installed under, each runtime in a
+# directory of its own below it ("Installation Configuration" below). The
+# targets of the C runtimes' directories name it on their install interfaces,
+# and so does sce_core, whose machines read the one engine's rows through the
+# C runtime's header (docs/adr/0064, decision 8), so it is set before them all.
+set(SCE_C_INCLUDE_INSTALL_DIR "${CMAKE_INSTALL_INCLUDEDIR}/sce-c")
+
 # Modular Architecture - Add subdirectories
 add_subdirectory(backends/cpp/forge-runtime)  # sce_forge_runtime: headers generated C++ includes
 # Every upstream source comes from third_party/dependencies.json through one
@@ -511,11 +518,6 @@ add_subdirectory(sce)                 # Unified SCE library with integrated pars
 # sce_mesh_https_curl and sce_mesh_https_winhttp. After `sce`, which declares
 # SCE_ENABLE_MESH, and after the warning options above, which they compile with.
 include(cmake/SCEMeshHttps.cmake)
-# The root the C runtimes' headers are installed under, each runtime in a
-# directory of its own below it ("Installation Configuration" below). The
-# targets of the two directories that follow name it on their install
-# interfaces, so it is set before them.
-set(SCE_C_INCLUDE_INSTALL_DIR "${CMAKE_INSTALL_INCLUDEDIR}/sce-c")
 add_subdirectory(backends/c/runtime)       # C11 heapless runtime (RFC §5.J.1)
 add_subdirectory(backends/c/forge-runtime) # sce_forge_runtime_c: headers generated C11 includes
 add_subdirectory(backends/c/sim)           # C11 simulation host (docs/adr/0178)
@@ -770,6 +772,18 @@ install(TARGETS sce_core sce_base sce_forge_runtime
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Core
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Core
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# The rows a generated C++ machine's policy holds are the one engine's
+# (docs/adr/0064, decision 8): its unit includes <sce/engine/tables.h>, which
+# sce_core's install interface finds under the C runtime's root. The engine's
+# headers are installed there with the Core component, so a consumer of Core
+# alone compiles a machine; ForgeRuntimeC installs the same files with the rest
+# of the C runtime's headers.
+install(DIRECTORY backends/c/runtime/include/sce/engine
+    DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/runtime/sce
+    COMPONENT Core
+    FILES_MATCHING PATTERN "*.h"
 )
 
 # The Forge C++ runtime's headers, all of them and in every configuration:

@@ -109,6 +109,15 @@ done
 mkdir -p "${OUTPUT_DIR}/include/sce/forge"
 cp "${SCE_ROOT}"/backends/cpp/forge-runtime/include/sce/forge/*.h "${OUTPUT_DIR}/include/sce/forge/"
 
+# The one engine's tables header and the headers beside it (docs/adr/0064,
+# decision 8; docs/adr/0224): a generated C++ machine's policy holds the
+# document's rows as the engine reads them, declared by <sce/engine/tables.h>,
+# which is written to compile as C++. The directory, as the top-level
+# CMakeLists.txt installs it with the Core component; under include/, which
+# sce_core already puts on the include path, as the forge runtime above.
+mkdir -p "${OUTPUT_DIR}/include/sce/engine"
+cp "${SCE_ROOT}"/backends/c/runtime/include/sce/engine/*.h "${OUTPUT_DIR}/include/sce/engine/"
+
 # ============================================================================
 # 3. Sources — files listed in SCE_BASE_SOURCES + SCE_BASE_SPDLOG_SOURCES (SSOT)
 # ============================================================================
