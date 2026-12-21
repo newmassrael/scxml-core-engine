@@ -7,7 +7,9 @@
 
   `method` is GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS. `headers` is
   zero or more `Name: value` lines separated by a line feed. `body` is text:
-  empty for a request that sends none.
+  empty for a request that sends none. Each of `url`, `headers` and `body` is
+  bounded by a named bound, `http_url`, `http_request_headers` and
+  `http_request_body`, which a build moves (docs/adr/0150, D1).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -17,8 +19,8 @@
        sce:event-name="host.http.fetch.request">
   <datamodel>
     <data id="method" sce:type="string[8]" sce:direction="in"/>
-    <data id="url" sce:type="string[2048]" sce:direction="in"/>
-    <data id="headers" sce:type="string[2048]" sce:direction="in"/>
-    <data id="body" sce:type="string[16384]" sce:direction="in"/>
+    <data id="url" sce:type="string[http_url=2048]" sce:direction="in"/>
+    <data id="headers" sce:type="string[http_request_headers=2048]" sce:direction="in"/>
+    <data id="body" sce:type="string[http_request_body=16384]" sce:direction="in"/>
   </datamodel>
 </scxml>
