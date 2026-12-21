@@ -10,6 +10,8 @@
   by one walker (D3, D4, order step 6); an `error.execution` in a component is a dynamic error (D9), which closes the
   first question of the first text; the read has a check-only entry (D1); and the library builds hermetically, under
   a licence stated exactly (D12).
+- Amended: 2026-12-21, by the landing of order step 1. The C++ walk is the C11 engine's one body of procedures, which
+  C and C++ both compile; this closes Question 1 (the amendment below).
 - Requested by: a downstream consumer, an installed desktop program that has no compiler. A person states a test's
   purpose in prose, the host drafts the documents of the test profile from it, checks, traces and draws them, and is to
   run the suite at once against the device under test. The same suite built ahead of time later must give the same
@@ -552,6 +554,51 @@ What runs is the generator's output, on the runtime the C++ print runs, and noth
   a Rust printer and an image emitter; what the Rust printer writes does not change.
 - Two wire surfaces are added: the C header and the image.
 
+## Amendment (2026-12-21): the C++ walk is the C11 engine's one body
+
+Decided by the main session under the owner's standing rule for this line of records, at the landing of order step
+1, before its measurement: what decides is the structure, and the measurement records what the structure costs.
+
+**The decision.** ADR 0064 decision 8 for C++ is neither a second walk written in C++ nor the C11 engine's library
+reached from C++. The procedures of the C11 engine (ADR 0224: the microstep, the general walk, the row walk, the
+`<history>` and `<parallel>` procedures and isInFinalState) become one body, written once in headers under
+`sce/engine/`, in a dialect both languages compile:
+
+- The C11 engine's library `sce_c_engine` compiles each body once, as C, in the unit it was in, so a C11 image still
+  links only the units its tables name (ADR 0224, the amendment of 2026-12-14).
+- C++ reads the same bodies as `inline` procedures in the namespace `SCE::Engine`, so a C++ machine stays a header
+  and its program links no C library, and the C++ reading's names never meet the C library's `extern "C"` names in
+  a program that holds a machine of each language.
+- Where the two languages spell a construct apart (a cast, a null pointer, a procedure's linkage, a procedure that
+  does not return), the body names one macro that spells it for the language compiling it, as `sce/portability.h`
+  spells an assertion. The C++ reading holds the rule set of ADR 0236 (D1): no C-style cast, a fixed-width integer,
+  the result of a call used or cast to `void`.
+
+The reasons, each of which the two other spellings fail:
+
+1. **Zero Duplication.** One walk: Appendix D over the rows is written once for every engine that reads the rows. A
+   C++ walk of its own would be a second text of the same procedures, which the C11 engine, the Rust runtime and it
+   would then have to be held to by tests, where one text cannot disagree with itself.
+2. **No C in a C++ consumer's build.** Reaching the C11 library from C++ would make every C++ consumer compile and link
+   a C library: `enable_language(C)` in a CMake consumer, a C toolchain in every Bazel and embed consumer, and a
+   generated C++ machine that is no longer a header. The one body keeps all three as they are.
+3. **The rule set in the C++ reading.** The C++ reading is compiled in every unit that includes a machine, so it is a
+   header of ADR 0236's closure and is held to its rules; a C library behind `extern "C"` would be held to none of
+   them, and a second C++ walk would be held to them apart from the walk it duplicates.
+
+**The measurement, taken on landing.** ADR 0064 decision 8 asks each backend's move for its own measurement, and
+decision 7 says what it measures. For C++ the three figures are recorded in this record when the step lands, from
+one probe program built at `-Os` on the build machines, before and after the step:
+
+1. **What one more C++ machine costs:** the image with two generated C++ machines minus the image with one, in
+   `.text` plus `.rodata`. Before the step a machine brings its own instance of `MicrostepAlgorithms`; after it,
+   its rows and its behaviour.
+2. **What the program pays once:** the `.text` of the symbols under `SCE::Engine`.
+3. **The walk is not instantiated per machine:** no symbol under `SCE::Engine` carries a template argument. The
+   procedures have no template parameter, so the check fails only if one is added.
+
+**What closes.** Question 1. D4 holds as it stood: the read's components and the C++ print run on this walk.
+
 ## Order of work
 
 Each step lands with its own acceptance.
@@ -620,8 +667,8 @@ state, and the library builds as order step 9 states, with its size on each plat
 
 ## Questions
 
-1. **The spelling of the C++ walk.** Whether ADR 0064 decision 8 for C++ is a C++ walk over the rows or the C11
-   engine's walk reached from C++ is that landing's decision, by its own measurement. D4 holds either way.
+1. **The spelling of the C++ walk.** Closed by the amendment of 2026-12-21: the C11 engine's one body of procedures,
+   which C and C++ both compile, with the measurement that amendment names taken on landing.
 2. **Whether an image is Generated Output.** Section 3 of the Exception covers what a Tool produces, and section 1
    names as Tools `sce-codegen` and the authoring tools (`LICENSE-EXCEPTION.md:17-52`). The library is the generator
    but is named by neither. A host that makes images and runs them conveys none and needs section 2 alone; a host that
