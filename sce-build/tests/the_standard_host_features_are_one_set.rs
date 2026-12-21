@@ -1628,7 +1628,8 @@ fn each_relation_is_written_by_the_records_of_its_operations_at_todays_numbers()
 /// is named, at the number the fetch's held before it was named, so an
 /// exchange is bounded where a fetch is and a build moves both; the method and
 /// the error keep a bare number, the length of the longest member of a closed
-/// set.
+/// set, and an exchange's credential a bare 64, the longest name a deployment
+/// gives one (docs/adr/0150, D5).
 #[test]
 fn the_records_of_http_name_their_bounds_at_todays_numbers() {
     for (request, result) in [
@@ -1653,6 +1654,11 @@ fn the_records_of_http_name_their_bounds_at_todays_numbers() {
         assert!(request.contains(r#"<data id="method" sce:type="string[8]""#));
         assert!(result.contains(r#"<data id="error" sce:type="string[24]""#));
     }
+    assert!(
+        library_record("http_exchange_request")
+            .contains(r#"<data id="credential" sce:type="string[64]""#),
+        "an exchange names its credential in a bare number, the longest name a deployment gives"
+    );
 }
 
 /// docs/adr/0150, D3, D6 and D7: an outbound exchange retried under its
@@ -1677,6 +1683,7 @@ fn an_http_exchange_is_served_on_rust_and_refused_elsewhere() {
             ("retry_max_ms", "uint32", "5000"),
             ("retry_multiplier_milli", "uint16", "2000"),
             ("idempotent", "bool", "true"),
+            ("credential", "string[64]", "'orders'"),
         ],
     )];
     held_to(&["rust"], &operations);
