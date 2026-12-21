@@ -8926,3 +8926,25 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   `SiteAdmitted { shown, rank }`, and keeps it by `rule.placed(admitted.rank)`; `Rank::get` is the number, which
   `body_step` takes. Only the runtime makes a `Rank`, so the places are read with no test of their table's bound
   and no `unsafe` in the walk; a rank another admission made places the entry nowhere.
+
+## A C11 codec holds a group of two lists of one count, or of a chain's memberships, by its arms (ADR 0065 §6 R4, R5, R6a)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict does, except
+that a value whose two lists of one count differ in count is now refused by its check (`INCONSISTENT_SOURCE`), as
+the Rust and C++ codecs refuse it. What changes is the C11 type of a codec with such a group, which the C11
+printer now prints from the codec's plan instead of leaving to the template encode.
+
+- **A group is a kind and its arms.** Where a group of a codec `{codec}` is chosen by a condition, its member of the
+  codec's struct is `{group}` of `{codec}_{group}_t`: a `kind` of `{codec}_{group}_kind_t` (one enumerator per
+  arm, as `{CODEC}_{GROUP}_{ARM}`) and `arm`, a union of each arm's struct `{codec}_{group}_{arm}_t`, which holds
+  only the members present in that arm (`v.extensions_has_0x12.arm.has0x12.slices`). The flat members that each held `present` and `value` are gone. Read a member through the arm its
+  kind names; set the kind and that arm's members to write one.
+- **Two lists of one count are one pair.** An arm that holds both holds `{codec}_{group}_{first}_{second}_t` with
+  `first` and `second`; the count the frame writes once is their common `len`, and no count member is held.
+- **A group of a chain's memberships holds the chain as the arm says.** Where the arm says a bare entry of a kind is
+  present, it holds `{codec}_{group}_{chain}_placed_t`: `rest` (the other entries) and `place` (where the bare
+  entry stands among them). Where the arm says the chain may be absent, it holds an optional of the chain's list.
+  Elsewhere it holds the chain as it is, and the check refuses a chain whose kinds disagree with the arm
+  (`PRESENT_IF_MISMATCH`).
+- **A CBOR entry may be a record or a union,** which C11 refused before: a record is a struct of its fields and a
+  union a kind and its cases, written as the Rust codec writes them.
