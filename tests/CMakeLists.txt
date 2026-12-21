@@ -1641,7 +1641,7 @@ add_test(NAME JsonText COMMAND json_text_test)
 
 # ============================================================================
 # The saved-state model (SCE Accepted Subset §2.15, docs/adr/0045, docs/adr/0090): the
-# ordered JSON reader and writer, the model of formats 1 to 4, the value readers and
+# ordered JSON reader and writer, the model of formats 1 to 5, the value readers and
 # writers, and the session id, held to the shared texts under
 # sce-build/tests/fixtures/static_datamodel/saved/. Linked against googletest and sce_base
 # alone: the model reads and writes an event's origin through the SCXML processor's address
@@ -1652,9 +1652,12 @@ add_executable(saved_state_test
     saved/SavedStateTest.cpp
 )
 
+# The tests directory for the identity the shared fixtures give their root
+# (integration/SharedFixtureIdentity.h).
 target_include_directories(saved_state_test
     PRIVATE
         ${CMAKE_SOURCE_DIR}/sce/include
+        ${CMAKE_SOURCE_DIR}/tests
 )
 
 target_link_libraries(saved_state_test
