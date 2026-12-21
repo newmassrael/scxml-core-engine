@@ -6,7 +6,10 @@ import Testing
 @testable import SceRuntime
 
 // An invoked child session, driven the way a parent drives it: through `ChildEngine`,
-// by name, with the queue and the id the parent gave it.
+// by name, with the queue, the id and the incarnation the parent gave it.
+
+/// The incarnation of the parent's root, which every session of its tree holds (docs/adr/0150, D6).
+private let parentIncarnation = Incarnation.drawn()
 
 private func makeSession(
     _ script: (ScriptedPolicy) -> Void = { _ in }
@@ -16,13 +19,14 @@ private func makeSession(
     policy.transitions[.busy] = [FlatTransition(event: .again, target: .done)]
     script(policy)
     let queue = ParentEventQueue()
-    let session = InvokedSession(policy: policy, sessionID: "parent.child", queue: queue)
+    let session = InvokedSession(policy: policy, sessionID: "parent.child", incarnation: parentIncarnation, queue: queue)
     return (session, policy, queue)
 }
 
-@Test func aSessionIsGivenTheIdAndTheQueueItsParentDerived() {
+@Test func aSessionIsGivenTheIdTheIncarnationAndTheQueueItsParentDerived() {
     let (session, policy, queue) = makeSession()
     #expect(policy.sessionID == "parent.child")
+    #expect(policy.incarnation == parentIncarnation, "a child holds its root's incarnation")
     #expect(session.parentEventQueue === queue)
     #expect(policy.parentEventQueue === queue)
 }

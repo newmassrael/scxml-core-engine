@@ -19,7 +19,7 @@ private let sessionID = "fixture-root"
 /// A counter that has started on a clock the test holds.
 private func started() throws -> (StaticCounterPolicy, Engine<StaticCounterPolicy>) {
     let policy = StaticCounterPolicy()
-    try policy.setSessionID(sessionID)
+    try policy.setSessionIdentity(sessionID, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()
@@ -81,7 +81,8 @@ private func refusal(_ body: () throws -> Void) -> String? {
     #expect(
         try engine.save().toJSON()
             == """
-            {"format":4,"shape":"\(shape)","sessionid":"fixture-root","configuration":["counting"],\
+            {"format":5,"shape":"\(shape)","sessionid":"fixture-root","incarnation":"000102030405060708090a0b0c0d0e0f",\
+            "configuration":["counting"],\
             "current":"counting","variables":{"count":7,"ready":true,"step":1},"history":{},"pending":[],\
             "invokes":[],"invokestarts":{},"hostinvokes":[],"hostinvokestarts":{},"hostinvoketoken":"0",\
             "sendseq":"0","external":[]}
@@ -94,6 +95,28 @@ private func refusal(_ body: () throws -> Void) -> String? {
     #expect(restored.sessionID != sessionID, "a machine that has not started drew an id of its own")
     try restoredEngine.restore(engine.save())
     #expect(restored.sessionID == sessionID, "the session carries on, so the id the tree names it by does too")
+}
+
+/// docs/adr/0150, D6: a restore binds the incarnation the saved root holds with its id, and a state saved before
+/// format 5, which held none, binds none: the identity the session had.
+@Test func theIncarnationASavedStateCarriesIsTheOneARestoreBinds() throws {
+    let (_, engine) = try started()
+    let (restored, restoredEngine) = try unstarted()
+    #expect(restored.incarnation != nil, "a machine drew an incarnation with its id")
+    #expect(restored.incarnation != fixtureIncarnation, "a machine that has not started drew one of its own")
+    try restoredEngine.restore(throughJSON(engine.save()))
+    #expect(restored.incarnation == fixtureIncarnation, "the session carries on, so its root's incarnation does too")
+
+    var older = try engine.save()
+    older.incarnation = nil
+    let format4 = older.toJSON().replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":4,"#)
+    let (again, againEngine) = try unstarted()
+    try againEngine.restore(SavedState.fromJSON(format4))
+    #expect(again.incarnation == nil, "a root saved before format 5 keeps the identity it had, which held none")
+    #expect(again.sessionID == sessionID)
+    let resaved = try againEngine.save().toJSON()
+    #expect(resaved.hasPrefix(#"{"format":5,"#), "\(resaved)")
+    #expect(!resaved.contains("incarnation"), "\(resaved)")
 }
 
 @Test func theEventsStillOnTheExternalQueueAreSavedAndDeliveredAfterTheRestore() throws {
