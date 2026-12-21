@@ -628,6 +628,29 @@ Each step lands with a test that fails without it.
    `docs/SCE_SERVER_DEPLOY.md` replaced; held by the test of `sce-build`'s `forge::journal::documents`, extended to
    this record's list.
 
+## Decided while building
+
+What building the order of work decided that the decisions above leave open, each with its reason, by step.
+
+**Step 1, the model** (`docs/formal/OutsideStore.tla`, declared in `docs/formal/models.json` and judged by the gate
+`formal-models`, its modules read by SANY in `formal-parse`):
+
+1. **The two directions are two holding configurations of one module**, `OutsideStore.cfg` (two items of two versions
+   each, no fact) and `OutsideStore_carry.cfg` (two facts, no item), each with two processes and a stop, and
+   `OutsideStore_live.cfg` checks both together under `LiveSpec`. The directions share the store, the leases and the
+   stops and nothing else, so their product adds states and no behaviour either one lacks; two facts rather than one
+   are what lets the run without the readiness find a fact passed.
+2. **Each row of D9's table is a part**, a constant `TRUE` in the protocol whose run with it `FALSE` names the
+   violation: `CursorInWrite`, `Version`, `Identity`, `SourceHorizon`, `Readiness`, `FactKey`,
+   `KeyOutlivesSession` (the incarnation left out of the fact's key), `KeptUntilAnswered` and `AnswerInWrite`. A run
+   that takes one out is the smallest that shows it.
+3. **`AppliedOnce` counts by fact**, the server applying a key once and the model holding its keys for the whole run:
+   the window of ADR 0150 D6 is a premise (D7), and a start past it is not modelled. The settling time of a source is the
+   fairness of `Show`, which makes each change visible in the end; safety needs no bound on it.
+4. **A process that takes a lease loads the session again**, so a page it read or a call it ran under an earlier lease
+   is gone from it, while the runner of a process that lost the lease still sends what it held: the server meets it
+   under the same key and the same body.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:
