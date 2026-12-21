@@ -4275,15 +4275,18 @@
       "runs": [
         {
           "config": "OutsideStore.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 1905065
         },
         {
           "config": "OutsideStore_carry.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 703790
         },
         {
           "config": "OutsideStore_live.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 3491858
         },
         {
           "config": "OutsideStore_live_without_fairness.cfg",
