@@ -34,8 +34,15 @@
   attempt under the invocation's identity (`ExchangeStore`, the session store's layout 20, sealed under `Sealed`),
   sends a kept request on a repeat, waits by the Mesh's `retry_next_backoff` and `retry_jittered`, spells the
   `Idempotency-Key` from the key ring's idempotency key (`sce_rust_crypto::idempotency`), and serves the
-  operation only when given the deployment's `ExchangePolicy`; see "Amendment, 2026-12-22". Steps 6 to 9 are not
-  built.
+  operation only when given the deployment's `ExchangePolicy`; see "Amendment, 2026-12-22". Step 6 (2026-12-22), on
+  Rust: the request names a `credential` (`string[64]`) the deployment configured (`OutboundCredential`, one of the
+  five kinds, presented to the origins it names), whose secrets the operator provisions (`provision_credential`)
+  into the outbound credential store (`OutboundCredentialStore`, the session store's layout 21, sealed under
+  `Sealed`); the host writes its header at each attempt, refreshes an access token before `refresh_before_s` and
+  after a `401` with `invalid_token`, redeems a rotating refresh token once across the processes that share the
+  store, refuses a document's credential headers and leaves a server's `Set-Cookie` out of the result;
+  `credential_refused` and `credential_unavailable` join the exchange's and the metrics' failure codes; see
+  "Amendment, 2026-12-22, step 6". Steps 7 to 9 are not built.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):
@@ -150,6 +157,44 @@ Decided by the main session's delegate when step 5 was built; each item amends D
 6. **The records grow with the steps that serve them.** Step 5's records carry text bodies; `credential` (D5) joins
    the request in step 6, `body_blob`, `response_to_blob` and the result's `body_blob` (D2, D3) in step 7, and
    `form` (D4) in step 8, each with the host that serves it.
+
+## Amendment, 2026-12-22, step 6: a refresh is claimed before the token endpoint is called
+
+Decided by the main session's delegate when step 6 was built; each item amends D5 where it says.
+
+1. **A refresh claims the credential before it calls the endpoint.** D5's conditional write, made after the token
+   endpoint answered, does not keep two processes from both calling it with the token they both read: each would
+   redeem it, and only the second write would be refused. So the conditional write is made twice. The first claims the
+   row over the generation the process read, with a time until which it holds it (60 seconds, longer than a token
+   endpoint takes to answer); only a process whose claim is written calls the endpoint, and it writes the tokens the
+   endpoint answered over the generation of its claim. A process that finds the row claimed reads it again until the
+   claim's write moved it, and uses the token it wrote; a claim that lapses, its process stopped, is taken by the next
+   refresh. A process whose write over its claim is refused (its claim lapsed and another took it) reads the token the
+   other wrote. D5's window that cannot be closed is still there: a process that stops after the endpoint answered and
+   before its write leaves the spent token in the store.
+2. **The store keeps a credential as one opaque value by its name** (`OutboundCredentialStore`, layout 21): the
+   secrets as the host writes them (the provisioned secret, the refresh token it redeems next and the access token it
+   obtained last), when that access token expires, until when a refresh is claimed, and a generation every write but a
+   re-seal moves on, a number of the store's counter, so a credential removed and provisioned again takes none it
+   had. `Sealed` keeps the name as its entry and seals the secrets; the expiry, the claim and the generation stay in
+   the clear, as a conditional write needs them.
+3. **What the deployment configures and what the operator provisions.** A credential's name (at most 64 bytes, the
+   bound of the request's `credential`), kind, origins (each a scheme, a host and a port, no path), a `basic` user,
+   a `header` field and a token endpoint (`https`, its client id and `refresh_before_s`) are the host's
+   configuration; a configuration whose field is one the host writes, whose user holds a colon or whose endpoint is
+   not `https` is not made. The secrets are provisioned into the store. A client authenticates to its token endpoint
+   by HTTP Basic, its id and secret form-encoded (RFC 6749 section 2.3.1); an answer is taken only with
+   `token_type` `Bearer`, and one without `expires_in` is used until a server rejects it.
+4. **Which failure is which.** A name no credential is configured under, or a URL whose origin the credential does
+   not name, fails `credential_refused` before the request is kept, so a refused request is not the mark that it may
+   have been sent; a credential not provisioned, a store that could not be read, and a token endpoint that refused or
+   did not answer fail `credential_unavailable`. Both join the metrics' failure codes (Rust `HostFailure`, C++
+   `kHostFailureCodes`, `tests/metrics/metric_names.json`).
+5. **The refusals of D5 hold on every exchange.** `Authorization`, `Proxy-Authorization` and `Cookie` are refused
+   whether or not the request names a credential; the field of a `header` credential is refused when the request
+   names that credential, and is the document's otherwise.
+6. **Only a kind that obtains its token is refreshed on a `401`**: a static bearer token answered `invalid_token`
+   has nothing to obtain, and the `401` is the answer.
 
 ## Context
 
