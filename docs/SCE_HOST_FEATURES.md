@@ -99,6 +99,11 @@
   kept under it; section 13, a generation and an import are kept under it;
   section 14, a token's tag is the deterministic CBOR array
   `[session id, incarnation, invoke id, start, name]`.
+- Amended by: ADR 0150 (D1, step 4 of its order of work): section 5, the
+  bounds of the records of an exchange are named, the transport's bounds of a
+  response's head and of a streamed body are named beside them, a build holds
+  the two relations between them, and a host judges a request and its answer by
+  the numbers the build resolved.
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -372,7 +377,7 @@ what it saved.
 
 | Operation | `type` | Request | Result |
 |---|---|---|---|
-| One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (2048), `headers` (2048), `body` (16384) | `http_fetch_result`: `status` uint16, `headers` string (4096), `body` string (16384) |
+| One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (`http_url`=2048), `headers` (`http_request_headers`=2048), `body` (`http_request_body`=16384) | `http_fetch_result`: `status` uint16, `headers` string (`http_response_headers`=4096), `body` string (`http_response_body`=16384) |
 
 Failure codes: `network` (no response was received: name resolution, connection,
 TLS, a timeout, or the connection ended), `response_too_large` (the headers or the
@@ -397,7 +402,23 @@ is, since sending it again is the same as sending it once. The arguments are
 judged first and a failure the embedding injected comes before the rule, as for
 any start; a start the document makes is never answered `outcome_unknown`.
 
-Refusal (`invalid_argument`): a `method` that is not one of `GET`, `HEAD`, `POST`,
+**Named bounds** (docs/adr/0150, D1). The bounds of the records are named bounds
+(SCE Accepted Subset §2.15), which a build moves with `--limit`; the numbers in
+the table are the library's. The transport keeps two bounds of its own, named
+too, which no record names: `http_response_head` (65536), the most of a
+response's head it reads, its status line and every field with its framing; and
+`http_stream_body` (67108864), the most of a body it streams. A machine that runs
+the operation declares the seven bounds among its own, at the numbers the build
+resolved, and the embedding gives them to its host, which judges a request and an
+answer by them and builds its transport at them. The build holds two relations
+and refuses a machine that breaks one (`codegen/standard-host-bound-relation`,
+naming the `--limit` that repairs it): `http_response_headers` is at most
+`http_response_head`, since the header lines are made from the head; and
+`http_response_body` is at most `http_stream_body`, which is at most 2^30, the
+largest blob (docs/adr/0153, D7).
+
+Refusal (`invalid_argument`): a `url`, `headers` or `body` past its named bound,
+counted in UTF-8 bytes; a `method` that is not one of `GET`, `HEAD`, `POST`,
 `PUT`, `PATCH`, `DELETE`, `OPTIONS` (spelled in capitals); a `url` that is not an
 absolute `http` or `https` URL with a host, or that holds an ASCII space or control
 character (U+0000 to U+0020, U+007F); a header line without a colon, or whose name

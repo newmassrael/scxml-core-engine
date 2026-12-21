@@ -17,7 +17,18 @@
   restores with the identity it had, none; the Rust and C++ hosts agree byte for byte on the token of an identity
   with an incarnation (`backends/rust/host-features/tests/credentials.rs`, `AStandardHostCredentials`). The session
   store's layout 19 keys a put-if's first result and an audit append's sequence by the identity with its
-  incarnation, a row of an earlier layout by the identity with none. Steps 4 to 9 are not built.
+  incarnation, a row of an earlier layout by the identity with none. Step 4 (2026-12-21), on all seven lanes: the two
+  records name their five bounds; `http_response_head` (65536) and `http_stream_body` (67108864) are the transport's
+  bounds of the table `TRANSPORT_BOUNDS` (`sce-build/src/forge/standard_host.rs`), which a machine that runs a fetch
+  declares among its bounds beside its records' (Swift now declares its bounds too, as `<Machine>Limits`); the
+  relations `http_response_headers` at most `http_response_head` and `http_response_body` at most `http_stream_body`
+  at most 2^30 are rows of `BOUND_RELATIONS`, refused by `codegen/standard-host-bound-relation` with the `--limit`
+  that repairs them; each reference host holds the six numbers it judges by (Rust and C++ `NamedBounds`, Go
+  `NamedBounds`, Kotlin and Python `NamedBounds`, Swift `HostNamedBounds`, C `sce_hf_named_bounds_t`), refuses a
+  request past one and fails a response past one `response_too_large`; and the network transports read a body and,
+  where the client lets them, a head to those numbers (Rust `NetworkSettings::bounded_by`, C++
+  `CurlTransportSettings::boundedBy`, Go `NewNetTransportBoundedBy`, Kotlin `JavaHttpTransport`, Python
+  `HttpTransport`). Steps 5 to 9 are not built.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):
