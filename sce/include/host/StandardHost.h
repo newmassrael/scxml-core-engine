@@ -119,17 +119,25 @@ struct Outcome {
     std::string data;
 };
 
+/// The incarnation of a session's root (ADR 0150, D6): 16 bytes drawn when the root was created, kept by a
+/// restore and drawn anew for a session made again under the same id.
+using Incarnation = std::array<uint8_t, 16>;
+
 /// The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1, "Identity"): the session
-/// that started it, the `<invoke>`'s id, and which start of that `<invoke>` in that session it is. A restore
-/// starts a running invocation again under the identity it had, so two starts with one identity are one
-/// operation asked twice.
+/// that started it, the incarnation of that session's root, the `<invoke>`'s id, and which start of that
+/// `<invoke>` in that session it is. A restore starts a running invocation again under the identity it had,
+/// so two starts with one identity are one operation asked twice.
 struct Invocation {
     std::string sessionId;
     std::string id;
     uint64_t start = 0;
+    /// The incarnation of the session's root; empty for a session restored from a saved state that held
+    /// none, which keeps the identity it was started under, the other three alone.
+    std::optional<Incarnation> incarnation;
 
     bool operator<(const Invocation &other) const {
-        return std::tie(sessionId, id, start) < std::tie(other.sessionId, other.id, other.start);
+        return std::tie(sessionId, incarnation, id, start) <
+               std::tie(other.sessionId, other.incarnation, other.id, other.start);
     }
 };
 

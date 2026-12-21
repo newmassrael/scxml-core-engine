@@ -23,9 +23,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
-use sce_forge_runtime::cbor::{write_array_head, write_text, write_uint};
+use sce_forge_runtime::cbor::{write_array_head, write_bytes, write_text, write_uint};
 use sce_forge_runtime::codec::VecSink;
-use sce_rust_session_store::{Digest, TokenStore};
+use sce_rust_session_store::{Digest, Identity, TokenStore};
 use sha2::{Digest as _, Sha256};
 
 use crate::cose::put;
@@ -65,18 +65,35 @@ pub fn token_digest(text: &str) -> Digest {
     Sha256::digest(text.as_bytes()).into()
 }
 
-/// The message whose HMAC-SHA-256 under the issuing key is the token an issue gives: the
-/// deterministic CBOR array `[session_id, invoke_id, start, name]`, the invocation's identity
-/// (docs/SCE_HOST_FEATURES.md section 1) and the name the token proves.
-pub fn issue_message(session_id: &str, invoke_id: &str, start: u64, name: &str) -> Vec<u8> {
+/// The deterministic CBOR array of an invocation's identity (docs/SCE_HOST_FEATURES.md section 1;
+/// ADR 0150, D6) followed by the texts `after`: `[session id, incarnation, invoke id, start, ...]`,
+/// the incarnation a byte string of its 16 bytes. An identity with no incarnation, of a session
+/// restored from a saved state that held none, is the array without the member, the identity the
+/// session was started under, so a repeat after the change is tagged as the first start was.
+/// Every operation that tags an identity writes it here, so the Rust and C++ hosts
+/// (`SCE::StandardHost::identityArray`) give one byte string for one identity.
+pub fn identity_array(identity: &Identity<'_>, after: &[&str]) -> Vec<u8> {
     let mut message = Vec::new();
     let mut w = VecSink::new(&mut message);
-    put(write_array_head(&mut w, 4));
-    put(write_text(&mut w, session_id));
-    put(write_text(&mut w, invoke_id));
-    put(write_uint(&mut w, start));
-    put(write_text(&mut w, name));
+    let members = 3 + u64::from(identity.incarnation.is_some()) + after.len() as u64;
+    put(write_array_head(&mut w, members));
+    put(write_text(&mut w, identity.session));
+    if let Some(incarnation) = identity.incarnation {
+        put(write_bytes(&mut w, incarnation));
+    }
+    put(write_text(&mut w, identity.invoke));
+    put(write_uint(&mut w, identity.start));
+    for text in after {
+        put(write_text(&mut w, text));
+    }
     message
+}
+
+/// The message whose HMAC-SHA-256 under the issuing key is the token an issue gives: the
+/// deterministic CBOR array `[session id, incarnation, invoke id, start, name]`, the invocation's
+/// identity ([`identity_array`]) and the name the token proves.
+pub fn issue_message(identity: &Identity<'_>, name: &str) -> Vec<u8> {
+    identity_array(identity, &[name])
 }
 
 /// What a check reads the time from: milliseconds since the Unix epoch.
@@ -168,10 +185,33 @@ mod tests {
 
     #[test]
     fn the_issue_message_is_the_cbor_array_of_the_identity_and_the_name() {
+        let identity = Identity {
+            session: "s",
+            incarnation: None,
+            invoke: "op",
+            start: 24,
+        };
         assert_eq!(
-            crate::hex(&issue_message("s", "op", 24, "phone")),
-            // [ "s", "op", 24, "phone" ]
+            crate::hex(&issue_message(&identity, "phone")),
+            // [ "s", "op", 24, "phone" ]: an identity with no incarnation is the array without it
             "84617362 6f701818 6570686f6e65".replace(' ', "")
+        );
+        let incarnation: [u8; 16] = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            crate::hex(&issue_message(
+                &Identity {
+                    incarnation: Some(&incarnation),
+                    ..identity
+                },
+                "phone"
+            )),
+            // [ "s", h'000102030405060708090a0b0c0d0e0f', "op", 24, "phone" ]
+            "856173 50000102030405060708090a0b0c0d0e0f 626f70 1818 6570686f6e65".replace(' ', "")
+        );
+        assert_eq!(
+            crate::hex(&identity_array(&identity, &[])),
+            // [ "s", "op", 24 ]
+            "836173626f701818"
         );
     }
 

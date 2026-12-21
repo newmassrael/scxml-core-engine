@@ -32,13 +32,10 @@ pub(crate) fn valid_version(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// The identity a put-if's first result is kept under.
+/// The identity a put-if's first result is kept under: the invocation's, its
+/// incarnation included (ADR 0150, D6).
 pub(crate) fn identity(invocation: &Invocation) -> Identity<'_> {
-    Identity {
-        session: &invocation.session_id,
-        invoke: &invocation.id,
-        start: invocation.start,
-    }
+    invocation.identity()
 }
 
 /// The failure `unavailable` of `operation`, for a store that could not be

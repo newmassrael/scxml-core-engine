@@ -30,9 +30,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -215,6 +217,27 @@ inline std::string lowerHex(const Cose::Bytes &bytes, size_t count) {
     for (size_t k = 0; k < count && k < bytes.size(); ++k) {
         out += digits[bytes[k] >> 4];
         out += digits[bytes[k] & 0x0Fu];
+    }
+    return out;
+}
+
+/// The deterministic CBOR array of an invocation's identity (docs/SCE_HOST_FEATURES.md, section 1; ADR 0150,
+/// D6) followed by the texts `after`: `[session id, incarnation, invoke id, start, ...]`, the incarnation a
+/// byte string of its 16 bytes. An identity with no incarnation, of a session restored from a saved state that
+/// held none, is the array without the member, the identity the session was started under. Every operation
+/// that tags an identity writes it here, as the Rust host's `sce_rust_crypto::credential::identity_array`
+/// does, so the two hosts give one byte string for one identity.
+inline Cose::Bytes identityArray(const Invocation &invocation, std::initializer_list<std::string_view> after) {
+    Cose::Bytes out;
+    Cose::Cbor::array(out, uint64_t{3} + (invocation.incarnation ? 1U : 0U) + after.size());
+    Cose::Cbor::textString(out, invocation.sessionId);
+    if (invocation.incarnation) {
+        Cose::Cbor::byteString(out, Cose::Bytes(invocation.incarnation->begin(), invocation.incarnation->end()));
+    }
+    Cose::Cbor::textString(out, invocation.id);
+    Cose::Cbor::head(out, Cose::Cbor::Major::Unsigned, invocation.start);
+    for (const std::string_view text : after) {
+        Cose::Cbor::textString(out, text);
     }
     return out;
 }
@@ -595,10 +618,17 @@ private:
         return {&found->second, nullptr};
     }
 
-    /// The identity a generation is kept under: the invocation's, which a restore starts again.
+    /// The identity a generation is kept under: the invocation's, which a restore starts again, as the JSON
+    /// array `[session id, incarnation, invoke id, start]`, the incarnation its 16 bytes in lowercase
+    /// hexadecimal, the text the Rust host keeps. An identity with no incarnation is the array without it, the
+    /// text a generation of the session was kept under before the incarnation was (ADR 0150, D6).
     static std::string generationOf(const Invocation &invocation) {
-        return "[" + detail::jsonString(invocation.sessionId) + "," + detail::jsonString(invocation.id) + "," +
-               std::to_string(invocation.start) + "]";
+        std::string identity = "[" + detail::jsonString(invocation.sessionId) + ",";
+        if (invocation.incarnation) {
+            const Cose::Bytes bytes(invocation.incarnation->begin(), invocation.incarnation->end());
+            identity += detail::jsonString(lowerHex(bytes, bytes.size())) + ",";
+        }
+        return identity + detail::jsonString(invocation.id) + "," + std::to_string(invocation.start) + "]";
     }
 
     Outcome sign1(const std::string &id, const std::string &keyId, const Cose::Bytes &payload,

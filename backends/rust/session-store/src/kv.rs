@@ -30,17 +30,31 @@
 use crate::Failure;
 
 /// The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md section 1): the session that
-/// started it, the `<invoke>`'s id, and which start of that `<invoke>` in that session it is. A
-/// restore starts a running invocation again under the identity it had, so two starts of one
-/// identity are one operation asked twice.
+/// started it, the incarnation of that session's root, the `<invoke>`'s id, and which start of that
+/// `<invoke>` in that session it is. A restore starts a running invocation again under the identity
+/// it had, so two starts of one identity are one operation asked twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Identity<'a> {
     /// The id of the session that started it (`_sessionid`).
     pub session: &'a str,
+    /// The incarnation of the session's root (ADR 0150, D6): 16 bytes drawn when the root was
+    /// created, which a restore keeps and a session made again under the same id draws anew, so
+    /// no identity of one session is an identity of another. `None` for a session restored from
+    /// a saved state of a format that held none: it keeps the identity it was started under, the
+    /// other three alone, so a repeat answers what the first start was answered.
+    pub incarnation: Option<&'a [u8; 16]>,
     /// The `<invoke>`'s id.
     pub invoke: &'a str,
     /// Which start of the `<invoke>` in the session it is, counted from 1.
     pub start: u64,
+}
+
+impl<'a> Identity<'a> {
+    /// The incarnation as a store keeps it: its 16 bytes, or no bytes for an identity that has
+    /// none, which is not the identity of any incarnation.
+    pub fn kept_incarnation(&self) -> &'a [u8] {
+        self.incarnation.map_or(&[][..], |bytes| bytes.as_slice())
+    }
 }
 
 /// A value as a store keeps it, with the version its write gave the key.

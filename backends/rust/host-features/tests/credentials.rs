@@ -121,7 +121,7 @@ fn an_issued_token_proves_its_name_until_its_expiry() {
     let store = MemoryCredentials::new();
     let (mut reference, _clock) = host(&store);
     let token = issue(&mut reference, &first(), "phone", "3600");
-    let tag = hmac_sha256(&ISSUING_KEY, &issue_message("session", "issue", 1, "phone"));
+    let tag = hmac_sha256(&ISSUING_KEY, &issue_message(&first().identity(), "phone"));
     assert_eq!(token, token_text(&tag));
     assert_eq!(
         token, "sce1.KJG0XTyXotgk5bba3j0fmD5ZMWB6R6-oxTnxxKT8I8g",
@@ -186,6 +186,89 @@ fn a_token_issued_twice_under_one_identity_is_one_token() {
     let other = issue(&mut reference, &first(), "tablet", "60");
     assert_ne!(other, token, "another name under the same identity");
     assert_eq!(store.tokens().expect("the tokens").len(), 3);
+}
+
+/// The incarnation of a session's root the byte-for-byte case below names:
+/// the bytes 0 to 15.
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+];
+
+/// The key id a generation of a `mac` key answers as `invocation`.
+fn generate(host: &mut ReferenceHost<Unreachable>, invocation: &Invocation) -> String {
+    let fields = done(start(
+        host,
+        "sce-host-key-generate",
+        invocation,
+        &[("key_use", "mac"), ("label", "session key")],
+    ));
+    assert_eq!(fields["error"], "", "{fields}");
+    fields["key_id"].as_str().expect("a key id").to_string()
+}
+
+/// ADR 0150, D6: the identity of an invocation holds the incarnation of its
+/// session's root. The token of an identity with one is the tag of the array
+/// that holds it, the bytes the C++ host gives
+/// (`AStandardHostCredentials.ASessionMadeAgainUnderItsIdIssuesAnotherToken`).
+/// A session removed and made again under the same id draws another
+/// incarnation, so it issues another token and generates another key than the
+/// first under the same invoke id and start; a restore keeps the incarnation,
+/// and is answered as the first start was; and the identity with no
+/// incarnation, of a session restored from a saved state that held none, is an
+/// identity of its own.
+#[test]
+fn a_session_made_again_under_its_id_issues_another_token_and_generates_another_key() {
+    let store = MemoryCredentials::new();
+    let (mut reference, _clock) = host(&store);
+    let first_life = first().incarnated(INCARNATION);
+    let token = issue(&mut reference, &first_life, "phone", "3600");
+    assert_eq!(
+        token,
+        token_text(&hmac_sha256(
+            &ISSUING_KEY,
+            &issue_message(&first_life.identity(), "phone")
+        ))
+    );
+    assert_eq!(
+        token, "sce1.3z_UaGF8GxEz9GssgAX1S5ftdTX1BF7MeoB8jhsULQk",
+        "the token AStandardHostCredentials holds the C++ host to for the same key and identity"
+    );
+    let second_life = first().incarnated([0xA5; 16]);
+    assert_ne!(
+        issue(&mut reference, &second_life, "phone", "3600"),
+        token,
+        "the session made again under its id issues another token"
+    );
+    assert_eq!(
+        issue(&mut reference, &first_life, "phone", "3600"),
+        token,
+        "a restore keeps the incarnation, and the token"
+    );
+    assert_ne!(
+        issue(&mut reference, &first(), "phone", "3600"),
+        token,
+        "the identity with no incarnation is another identity"
+    );
+    let keygen = |life: &Invocation| Invocation {
+        id: "keygen".to_string(),
+        ..life.clone()
+    };
+    let key = generate(&mut reference, &keygen(&first_life));
+    assert_eq!(
+        generate(&mut reference, &keygen(&first_life)),
+        key,
+        "a generation repeated under one identity answers its first key"
+    );
+    let other = generate(&mut reference, &keygen(&second_life));
+    assert_ne!(
+        other, key,
+        "the session made again under its id generates another key"
+    );
+    let unincarnated = generate(&mut reference, &keygen(&first()));
+    assert!(
+        unincarnated != key && unincarnated != other,
+        "the identity with no incarnation generates a key of its own"
+    );
 }
 
 /// The issuing key is drawn once and kept in the key ring, so every issue

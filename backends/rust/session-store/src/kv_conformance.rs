@@ -18,7 +18,8 @@
 //!   refused and nothing is written; a replacement, and a put-if whose version does not match, are
 //!   not judged by it.
 //! * [`a_put_if_repeated_under_its_identity_answers_its_first_result`]: the first result of each
-//!   identity is kept, a failure the host kept included, and answers every repeat without a write.
+//!   identity is kept, a failure the host kept included, and answers every repeat without a write;
+//!   an identity under another incarnation of the session is another identity.
 //! * [`the_keys_are_walked_in_the_order_of_their_bytes`]: next-key walks keys in the order of their
 //!   UTF-8 bytes, which is not the order of their UTF-16 code units, within a prefix, after a key.
 //! * [`the_values_are_listed_a_page_at_a_time`]: every value is listed in the order of its key, a
@@ -49,6 +50,7 @@ pub trait KvHarness {
 fn identity<'a>(session: &'a str, invoke: &'a str, start: u64) -> Identity<'a> {
     Identity {
         session,
+        incarnation: None,
         invoke,
         start,
     }
@@ -292,6 +294,42 @@ pub fn a_put_if_repeated_under_its_identity_answers_its_first_result(harness: &i
         "answered by the failure, and the store not asked"
     );
     assert_eq!(value(&store, "k").map(|entry| entry.version), Some(1));
+    // ADR 0150, D6: a session made again under the same id is another incarnation, and its
+    // identity another identity, whatever the other three members say.
+    let incarnation = [0x1C; 16];
+    let made_again = Identity {
+        incarnation: Some(&incarnation),
+        ..first
+    };
+    assert_eq!(
+        store
+            .first_result(&made_again)
+            .expect("no first result of the new incarnation"),
+        None
+    );
+    assert_eq!(
+        store
+            .put_if("k", b"g", Some(0), None, Some(&made_again))
+            .expect("the start of the new incarnation"),
+        PutIf::Unwritten { version: 1 },
+        "judged against the store as it is, not answered with the first result"
+    );
+    let other = [0x2D; 16];
+    assert_eq!(
+        store
+            .first_result(&Identity {
+                incarnation: Some(&other),
+                ..first
+            })
+            .expect("no first result of a third incarnation"),
+        None,
+        "one incarnation's first result is not another's"
+    );
+    assert_eq!(
+        store.first_result(&first).expect("the first result kept"),
+        Some(PutIf::Written { version: 1 }),
+        "the identity with no incarnation keeps its own"
+    );
 }
 
 /// next-key walks the keys in the order of their UTF-8 bytes.

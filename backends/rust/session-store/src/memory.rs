@@ -141,14 +141,14 @@ struct Records {
     values: BTreeMap<String, KvEntry>,
     /// The last number a write or a removal of a value took: the feature's own counter.
     values_last: u64,
-    /// The first result of each put-if, by its identity: session, invoke, start.
-    first_results: BTreeMap<(String, String, u64), PutIf>,
+    /// The first result of each put-if, by its identity: session, incarnation, invoke, start.
+    first_results: BTreeMap<IdentityKey, PutIf>,
     /// The audit log (module [`crate::audit`]): each stream's head, its rows and its
     /// checkpoints by stream and sequence, and the sequence each identity was appended at.
     audit_heads: BTreeMap<String, AuditHead>,
     audit_rows: BTreeMap<(String, u64), AuditRow>,
     audit_checkpoints: BTreeMap<(String, u64), AuditCheckpoint>,
-    audit_identities: BTreeMap<(String, String, u64), u64>,
+    audit_identities: BTreeMap<IdentityKey, u64>,
     /// The journal (module [`crate::journal`]): each entry by its position, the positions of each
     /// stream, the position each origin id of an observed stream is kept at, and the last position
     /// and recorded moment given.
@@ -346,9 +346,9 @@ impl Records {
                 self.take_notes(&named, None);
                 self.drop_values_of(&named);
                 self.first_results
-                    .retain(|(session, _, _), _| !write.sessions.contains(&session.as_str()));
+                    .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 self.audit_identities
-                    .retain(|(session, _, _), _| !write.sessions.contains(&session.as_str()));
+                    .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 0
             }
         };
@@ -850,10 +850,15 @@ impl Records {
     }
 }
 
+/// The key a first result, or the sequence of an append, is kept under: the session, the
+/// incarnation as a store keeps it ([`Identity::kept_incarnation`]), the invoke and the start.
+type IdentityKey = (String, Vec<u8>, String, u64);
+
 /// The key a first result is kept under.
-fn identity_key(identity: &Identity<'_>) -> (String, String, u64) {
+fn identity_key(identity: &Identity<'_>) -> IdentityKey {
     (
         identity.session.to_string(),
+        identity.kept_incarnation().to_vec(),
         identity.invoke.to_string(),
         identity.start,
     )

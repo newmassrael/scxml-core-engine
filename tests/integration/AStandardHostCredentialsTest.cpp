@@ -41,6 +41,14 @@ const Bytes kIssuingKey(32, uint8_t{0x5D});
 /// kIssuingKey, which the Rust host gives for the same key and identity.
 const char *const kPhoneToken = "sce1.KJG0XTyXotgk5bba3j0fmD5ZMWB6R6-oxTnxxKT8I8g";
 
+/// The incarnation of a session's root the byte-for-byte case below names: the bytes 0 to 15.
+constexpr host::Incarnation kIncarnation = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                            0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+
+/// The token of `phone` issued as start 1 of the `<invoke>` `issue` of the session `session` of incarnation
+/// kIncarnation under kIssuingKey, which the Rust host gives for the same key and identity.
+const char *const kIncarnatedPhoneToken = "sce1.3z_UaGF8GxEz9GssgAX1S5ftdTX1BF7MeoB8jhsULQk";
+
 /// The moment the host's clock reads, in milliseconds since the Unix epoch.
 constexpr int64_t kNowMs = 1700000000000;
 
@@ -75,10 +83,21 @@ struct CredentialRig {
 
     /// The token an issue of `name` for `ttl` seconds answers as start `number` of the `<invoke>` `issue`.
     std::string issue(const std::string &name, const std::string &ttl, uint64_t number = 1) {
-        const json fields = done(host::CREDENTIAL_ISSUE, host::Invocation{"session", "issue", number},
-                                 {{"name", name}, {"ttl_s", ttl}});
+        return issueAs(host::Invocation{"session", "issue", number}, name, ttl);
+    }
+
+    /// The token an issue of `name` for `ttl` seconds answers as `invocation`.
+    std::string issueAs(const host::Invocation &invocation, const std::string &name, const std::string &ttl) {
+        const json fields = done(host::CREDENTIAL_ISSUE, invocation, {{"name", name}, {"ttl_s", ttl}});
         EXPECT_EQ(fields.at("error"), "") << fields.dump();
         return fields.value("token", std::string());
+    }
+
+    /// The key id a generation of a `mac` key answers as `invocation`.
+    std::string generate(const host::Invocation &invocation) {
+        const json fields = done(host::KEY_GENERATE, invocation, {{"key_use", "mac"}, {"label", "session key"}});
+        EXPECT_EQ(fields.at("error"), "") << fields.dump();
+        return fields.value("key_id", std::string());
     }
 
     host::ScriptedClock clock;
@@ -106,6 +125,37 @@ TEST(AStandardHostCredentials, ATokenIsTheTagOfTheIdentityAndTheNameUnderTheIssu
     EXPECT_EQ(kept.issuedMs, static_cast<uint64_t>(kNowMs));
     EXPECT_EQ(kept.expiresMs, static_cast<uint64_t>(kNowMs) + 3600000u);
     EXPECT_FALSE(kept.revoked);
+}
+
+/// ADR 0150, D6: the identity of an invocation holds the incarnation of its session's root. The token of an
+/// identity with one is the tag of the array that holds it, the bytes the Rust host gives
+/// (a_session_made_again_under_its_id_issues_another_token_and_generates_another_key). A session removed and
+/// made again under the same id draws another incarnation, so it issues another token and generates another
+/// key than the first under the same invoke id and start; a restore keeps the incarnation and is answered as the
+/// first start was; and the identity with no incarnation, of a session restored from a saved state that held
+/// none, is an identity of its own.
+TEST(AStandardHostCredentials, ASessionMadeAgainUnderItsIdIssuesAnotherToken) {
+    HostScenario::ScriptedRandomCrypto crypto;
+    CredentialRig rig(crypto);
+    crypto.queue(kIssuingKey);
+    const host::Invocation firstLife{"session", "issue", 1, kIncarnation};
+    const host::Invocation secondLife{"session", "issue", 1,
+                                      host::Incarnation{0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+                                                        0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5}};
+    const std::string token = rig.issueAs(firstLife, "phone", "3600");
+    EXPECT_EQ(token, kIncarnatedPhoneToken);
+    EXPECT_NE(rig.issueAs(secondLife, "phone", "3600"), token) << "the session made again issues another token";
+    EXPECT_EQ(rig.issueAs(firstLife, "phone", "3600"), token) << "a restore keeps the incarnation, and the token";
+    EXPECT_NE(rig.issue("phone", "3600"), token) << "the identity with no incarnation is another identity";
+    const host::Invocation firstGeneration{"session", "keygen", 1, firstLife.incarnation};
+    const host::Invocation secondGeneration{"session", "keygen", 1, secondLife.incarnation};
+    const std::string key = rig.generate(firstGeneration);
+    EXPECT_EQ(rig.generate(firstGeneration), key) << "a generation repeated under one identity answers its first key";
+    const std::string other = rig.generate(secondGeneration);
+    EXPECT_NE(other, key) << "the session made again generates another key";
+    const std::string unincarnated = rig.generate(host::Invocation{"session", "keygen", 1});
+    EXPECT_NE(unincarnated, key) << "the identity with no incarnation generates a key of its own";
+    EXPECT_NE(unincarnated, other);
 }
 
 /// A token issued twice under one identity, as a restore starts the invocation again, is one token, its

@@ -169,9 +169,22 @@ pub(crate) fn refuses(operation: &str, params: &Params, bounds: &NamedBounds) ->
 
 /// The identity a generation or an import is kept under: the invocation's,
 /// which a restore starts again (docs/SCE_HOST_FEATURES.md section 1,
-/// "Identity").
+/// "Identity"), as the JSON array `[session id, incarnation, invoke id,
+/// start]`, the incarnation its 16 bytes in lowercase hexadecimal. An identity
+/// with no incarnation is the array without it, the text a generation of the
+/// session was kept under before the incarnation was (ADR 0150, D6), so a
+/// repeat answers the key the first start made.
 fn generation_of(invocation: &Invocation) -> String {
-    json!([invocation.session_id, invocation.id, invocation.start]).to_string()
+    match &invocation.incarnation {
+        Some(incarnation) => json!([
+            invocation.session_id,
+            sce_rust_crypto::hex(incarnation),
+            invocation.id,
+            invocation.start
+        ]),
+        None => json!([invocation.session_id, invocation.id, invocation.start]),
+    }
+    .to_string()
 }
 
 /// Perform `operation` of `invocation`, a request [`refuses`] accepted.
