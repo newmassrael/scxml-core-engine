@@ -4809,8 +4809,8 @@ public:
      * kept for "no invoker ran it", asked first because it is the prior fact.
      */
     bool performHostInvoke(const ::SCE::HostInvokeRequest &request) {
-        const auto report =
-            hostInvokes_.start(*invokers_, request, ownSessionId(), scheduler_, [this] { return schedNowUs(); });
+        const auto report = hostInvokes_.start(*invokers_, request, ownSessionId(), ownIncarnation(), scheduler_,
+                                               [this] { return schedNowUs(); });
         if (!report.has_value()) {
             return false;
         }
@@ -4952,6 +4952,17 @@ private:
         }
     }
 
+    /// The incarnation of this session's root as the policy states it (docs/adr/0150, D6), or
+    /// none for a machine that holds no session id, or one restored from a saved state that
+    /// held none.
+    std::optional<::SCE::SessionId::Incarnation> ownIncarnation() const {
+        if constexpr (SCE::Core::HasSessionIncarnationTrait<StatePolicy>::value) {
+            return policy_.sessionIncarnation();
+        } else {
+            return std::nullopt;
+        }
+    }
+
     /**
      * @brief Start the invocations a restore re-armed, as the macrostep's start would
      *        start ones the document had just entered (§scxml-6.4)
@@ -4966,7 +4977,7 @@ private:
         if (!hostInvokes_.hasRestored()) {
             return;
         }
-        hostInvokes_.startRestored(*invokers_, ownSessionId(), scheduler_,
+        hostInvokes_.startRestored(*invokers_, ownSessionId(), ownIncarnation(), scheduler_,
                                    [this](const Core::HostInvokeReport &report) { raiseHostInvokeReport(report); });
     }
 

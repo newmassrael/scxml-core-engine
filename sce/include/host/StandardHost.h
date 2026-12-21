@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/SessionId.h"
 #include "common/StringUtils.h"
 #include "core/HostProcessor.h"
 #include "core/LogMacros.h"
@@ -120,8 +121,9 @@ struct Outcome {
 };
 
 /// The incarnation of a session's root (ADR 0150, D6): 16 bytes drawn when the root was created, kept by a
-/// restore and drawn anew for a session made again under the same id.
-using Incarnation = std::array<uint8_t, 16>;
+/// restore and drawn anew for a session made again under the same id. The engine's own type, which a
+/// request to a host invoker carries (`HostInvokeRequest::incarnation`).
+using Incarnation = ::SCE::SessionId::Incarnation;
 
 /// The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1, "Identity"): the session
 /// that started it, the incarnation of that session's root, the `<invoke>`'s id, and which start of that
@@ -1554,7 +1556,10 @@ template <typename Machine> void serve(Machine &machine, ReferenceHost &host) {
                     }
                 }
                 // docs/adr/0107, D4: the invocation's identity, which a restore starts it again under.
-                const Invocation invocation{event.start->sessionId, event.start->invokeId, event.start->start};
+                // docs/adr/0150, D6: with the incarnation of the session's root, none for a tree saved
+                // before format 5, which keeps the identity it was started under.
+                const Invocation invocation{event.start->sessionId, event.start->invokeId, event.start->start,
+                                            event.start->incarnation};
                 const auto outcome = event.start->restarted ? host.restart(operation, invocation, params)
                                                             : host.start(operation, invocation, params);
                 if (!outcome) {
