@@ -3,9 +3,32 @@
 
 package com.sce.hostfeatures
 
-/** The most bytes of response headers and of body a result record holds. */
-private const val HEADERS_BOUND = 4096
-private const val BODY_BOUND = 16384
+/**
+ * The numbers of the named bounds of the records the host judges an exchange by, in bytes, and
+ * of what a network transport reads of a response (docs/adr/0150, D1). Each record bound is one
+ * the library's records name (`string[http_url=2048]`), and [httpResponseHead] one of the
+ * transport no record names; a build moves each with `sce-codegen --limit name=N`, the machine
+ * it writes declares each in its `<Machine>Limits` (`HTTP_URL` and its neighbours), and the
+ * embedding gives the host those numbers. A value built with no argument holds the library's
+ * numbers.
+ */
+data class NamedBounds(
+    /** `http_url`: the URL a fetch sends its request to. */
+    val httpUrl: Int = 2048,
+    /** `http_request_headers`: the header lines of its request. */
+    val httpRequestHeaders: Int = 2048,
+    /** `http_request_body`: the body of its request. */
+    val httpRequestBody: Int = 16384,
+    /** `http_response_headers`: the header lines of the answer it gives. */
+    val httpResponseHeaders: Int = 4096,
+    /** `http_response_body`: the body of the answer it gives, the most a transport reads into a record. */
+    val httpResponseBody: Int = 16384,
+    /**
+     * `http_response_head`: the most of a response's head a transport reads. No record names
+     * it; the build holds `http_response_headers` to at most it.
+     */
+    val httpResponseHead: Int = 65536,
+)
 
 private val METHODS = listOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
@@ -71,9 +94,22 @@ private fun isHttpUrl(url: String): Boolean {
     return url.none { it.code <= 0x20 || it.code == 0x7F }
 }
 
-/** Whether the arguments of an exchange are ones the operation accepts. */
-internal fun acceptable(method: String, url: String, headers: String): Boolean =
-    method in METHODS && isHttpUrl(url) && headerLines(headers) != null
+/**
+ * Whether the arguments of an exchange are ones the operation accepts: each within the named
+ * bound of its field the host serves at (docs/adr/0150, D1), counted in UTF-8 bytes, a method of
+ * the operation, an `http` or `https` URL and header lines.
+ */
+internal fun acceptable(
+    method: String,
+    url: String,
+    headers: String,
+    body: String,
+    bounds: NamedBounds,
+): Boolean =
+    url.encodeToByteArray().size <= bounds.httpUrl &&
+        headers.encodeToByteArray().size <= bounds.httpRequestHeaders &&
+        body.encodeToByteArray().size <= bounds.httpRequestBody &&
+        method in METHODS && isHttpUrl(url) && headerLines(headers) != null
 
 /**
  * One exchange of `sce-host-http-fetch`, its arguments accepted. A [restarted] `POST` or
@@ -102,7 +138,8 @@ internal fun ReferenceHost.httpFetch(
     val joined = response.headers.joinToString("\n") { "${it.name.lowercase()}: ${it.value.trim()}" }
     // A response to HEAD has no body, whatever the transport carried.
     val payload = if (method == "HEAD") ByteArray(0) else response.body
-    if (joined.encodeToByteArray().size > HEADERS_BOUND || payload.size > BODY_BOUND) {
+    // docs/adr/0150, D1: the answer's record holds its fields to the bounds the build of the machine gave them.
+    if (joined.encodeToByteArray().size > bounds.httpResponseHeaders || payload.size > bounds.httpResponseBody) {
         return failure("sce-host-http-fetch", "response_too_large")
     }
     val text = try {
