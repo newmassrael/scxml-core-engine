@@ -36,6 +36,17 @@ type SavedPolicy[S comparable, E comparable] interface {
 	// and a peer's address name.
 	BindSessionID(id string)
 
+	// OwnIncarnation is the incarnation of this session's root, which this
+	// session holds (docs/adr/0150, D6). Nil for a session that holds none: one
+	// restored from a tree saved before format 5, or of a document whose root
+	// is given no id.
+	OwnIncarnation() *Incarnation
+
+	// BindIncarnation makes incarnation this session's: a restore of a tree
+	// binds the one it was saved with beside its id, nil for a tree saved before
+	// format 5, which held none.
+	BindIncarnation(incarnation *Incarnation)
+
 	// RunningInvokes is the id the document gives each `<invoke>` whose child
 	// session is running, in document order (§scxml-6.4).
 	RunningInvokes() []string
@@ -378,6 +389,7 @@ func SaveSession[S comparable, E comparable](
 		Pending:          pending,
 		Invokes:          SavedInvokes{Resumed: true, Children: children},
 		SessionID:        sessionID,
+		Incarnation:      policy.OwnIncarnation(),
 		InvokeStarts:     policy.InvokeStarts(),
 		HostInvokes:      saveHostInvokes(engine, wallNowMs),
 		HostInvokeStarts: savedHostInvokeStarts(engine.hostInvokeStarts),
@@ -827,6 +839,12 @@ func judgeChildEntry[S comparable, E comparable](
 		return refuse("%s.session's id is '%s', and a child of '%s' started under '%s' is '%s'",
 			what, child.Session.SessionID, parent.SessionID, child.InvokeID, derived)
 	}
+	// docs/adr/0150, D6: a child is of its root's incarnation, and the text holds
+	// it once, so a tree built otherwise holds a child of another tree.
+	if !SameIncarnation(child.Session.Incarnation, parent.Incarnation) {
+		return refuse("%s.session holds another incarnation than the session that started it, and every "+
+			"session of a tree holds its root's", what)
+	}
 	if err := policy.JudgeChild(child); err != nil {
 		return RefusalWithin(err, what+".session")
 	}
@@ -892,10 +910,12 @@ func EnterSession[S comparable, E comparable](
 	if err != nil {
 		return nil, err
 	}
-	// The session carries on under the id it was saved with; a format-1 state holds
-	// none, and the machine keeps the one it was created with.
+	// The session carries on under the id it was saved with, and the incarnation,
+	// none for a tree saved before format 5 (docs/adr/0150, D6); a format-1 state
+	// holds neither, and the machine keeps the ones it was created with.
 	if id, bound := saved.BoundSessionID(); bound {
 		policy.BindSessionID(id)
+		policy.BindIncarnation(saved.Incarnation)
 	}
 	engine.SetClock(clock)
 	if verdict := engine.EnterAt(judged.configuration, judged.current); !verdict.Accepted() {

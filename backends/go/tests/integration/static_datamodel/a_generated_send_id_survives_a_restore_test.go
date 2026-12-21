@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_send_idlocation"
 )
@@ -36,7 +37,7 @@ type sendIdEngine = sce.Engine[static_send_idlocation.StaticSendIdlocationState,
 func sendIdArmed(t *testing.T) (*sendIdEngine, *static_send_idlocation.StaticSendIdlocationPolicy) {
 	t.Helper()
 	policy := static_send_idlocation.NewStaticSendIdlocationPolicy()
-	if err := policy.SetSessionID("fixture-root"); err != nil {
+	if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[static_send_idlocation.StaticSendIdlocationState, static_send_idlocation.StaticSendIdlocationEvent](&policy)
