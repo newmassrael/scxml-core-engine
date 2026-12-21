@@ -255,6 +255,12 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
     /// the id it was started under (docs/adr/0045).
     public var sessionID: String
 
+    /// docs/adr/0150, D6: the incarnation of this session's root, drawn with a root's
+    /// id and held by every session of its tree, so a session made again under the id
+    /// an earlier one had is told apart from it. A restore binds the saved one; nil
+    /// for a tree restored from a saved state that held none.
+    public var incarnation: Incarnation?
+
     /// W3C SCXML 6.4: the queue the invoking parent installs, whose presence is
     /// the link to it. Unbounded; see `ParentEventQueue`.
     public var parentEventQueue: ParentEventQueue?
@@ -465,18 +471,21 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
         )
         self.actions = actions
         sessionID = drawSessionID()
+        incarnation = Incarnation.drawn()
     }
 {% else %}
     public init(actions: any {{ native_actions_interface }}) {
 {{ declare_static_variables(static_fields) }}
         self.actions = actions
         sessionID = drawSessionID()
+        incarnation = Incarnation.drawn()
     }
 {% endif %}
 {% else %}
     public init() {
 {{ declare_static_variables(static_fields) }}
         sessionID = drawSessionID()
+        incarnation = Incarnation.drawn()
     }
 {% endif %}
 
@@ -490,6 +499,15 @@ public final class {{ machine_name }}Policy: InvocablePolicy {
             throw SendArgumentError(reason)
         }
         sessionID = id
+    }
+
+    /// Gives this session the id and the incarnation its host has for it, in place of
+    /// the ones it drew (docs/adr/0150, D6): a host that draws its own, or a test that
+    /// fixes both, as the shared saved states do. The id is refused as
+    /// `setSessionID` refuses it, and then neither is given.
+    public func setSessionIdentity(_ id: String, incarnation: Incarnation) throws {
+        try setSessionID(id)
+        self.incarnation = incarnation
     }
 {% if model.has_parallel_states or model.uses_in_predicate %}
 
