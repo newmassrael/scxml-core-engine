@@ -99,7 +99,7 @@ private func expectNothingStarted(_ engine: Engine<ScriptedPolicy>, _ policy: Sc
 
     let childPolicy = ScriptedPolicy()
     childPolicy.sessionFailure = failure
-    let child = InvokedSession(policy: childPolicy, sessionID: "parent.probe", queue: ParentEventQueue())
+    let child = InvokedSession(policy: childPolicy, sessionID: "parent.probe", incarnation: nil, queue: ParentEventQueue())
     #expect(!startChildSession(child, invokeID: "probe", engine: parent), "the refused child did not start")
     #expect(!child.engine.isRunning)
     #expect(childPolicy.log.isEmpty, "the refused child ran nothing")
@@ -110,7 +110,7 @@ private func expectNothingStarted(_ engine: Engine<ScriptedPolicy>, _ policy: Sc
         "the parent raised error.execution with the 10.7.1 record of its code")
 
     let startedPolicy = ScriptedPolicy()
-    let started = InvokedSession(policy: startedPolicy, sessionID: "parent.other", queue: ParentEventQueue())
+    let started = InvokedSession(policy: startedPolicy, sessionID: "parent.other", incarnation: nil, queue: ParentEventQueue())
     #expect(startChildSession(started, invokeID: "other", engine: parent), "a child whose session is there starts")
     #expect(started.engine.isRunning)
     parent.step()
