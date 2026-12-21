@@ -585,7 +585,8 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    `test-port-type`, a `test-template`, a `test-component` and a `test-suite`, and `<sce:codec-binding>`; the derived
    record view of content-line and CBOR codecs, and its refusals (§1.1, §4); `test-profile/codec-binding` with its
    rows. TP §6.3 and §11.3 to §11.8 are amended. Tests: C-1, C-2 (Rust codec), C-3. A codec named as a message type is
-   refused by name on every backend until step 5 or 6 lifts the refusal for it (TP §11.9's pattern).
+   refused by name on every backend until step 5 or 6 lifts the refusal for it (TP §11.9's pattern). Landed
+   2026-12-21, with the record view of binary codecs pulled in from step 8 (amendment of 2026-12-21).
 3. **The export and the validator.** E1 for codec types with the `encode` attribute and the line records; codec
    functions for system-port types only; E16; the manifest's members and the witness's place `import`, with both
    schemas and their `SCE_WIRE_CONTRACTS.md` rows; the validator's reader, form check and rule table. TP §9.2 to §9.5
@@ -604,8 +605,8 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
 7. **The corpus.** Codec documents for the message types of the system ports of the runnable suites, CBOR and
    content-line; octets traces of each codec kind with a refused frame among them; value traces of a codec type; the
    expected logs and records. Tests: C-9.
-8. **Positional message types**, after ADR 0100 lands: the record view of a positional codec (§4.4) with its rows
-   written into TP §9.5, the native conversion on each backend in the order of step 6, and octets traces of a
+8. **Positional message types**, after ADR 0100 lands: the record view of a positional codec (§4.4), derived from step
+   2 since the amendment of 2026-12-21, with its rows written into TP §9.5, the native conversion on each backend in the order of step 6, and octets traces of a
    positional codec in the corpus.
 
 ### Downstream (`sce-ttcn3-titan`)
@@ -682,3 +683,58 @@ D6 and D7 need SCE's steps 3 and 5 at the `SCE_PIN` they move to; D8 needs step 
 None. Decided 2026-11-14; the first step is 2 above. The name `tliMDetected_m` and the shape of TRI's message
 operations are checked against ES 201 873-5 and -6 in the downstream's slice D1, as the lane's other TRI and TCI names
 are, and the downstream design is corrected there where the texts differ.
+
+## Amendment, 2026-12-21: a binary codec is a message type, and step 2 landed
+
+A consumer asked for a port of a `test-port-type` to carry its protocol's binary messages, written as its own codec
+documents. Until step 8 such a port needed a second schema written beside each codec, the duplication §1.1 rejects
+("an event schema for each message, and a codec document checked to agree with it"). The record view of §4.4 is a
+function of the codec document alone; what step 8 waits for is ADR 0100's descriptors and the export's rows, not the
+view. So the view is derived from step 2 for every codec whose value is read from its octets alone, and step 8 keeps
+the rest: the rows of TP §9.5, the native conversion on each backend, and the corpus.
+
+**One derivation.** `sce-build/src/forge/record_view.rs` derives the record view once, for the two readers of a
+codec's value: the row of a link (ADR 0111, D1), which reaches a positional codec's fields under the names
+`<Codec>View`, as before, its refusals in their words; and a message type, which reaches every value below, each
+record named by the codec's unit name. A link's row and a message type read one derivation, so a codec the two share
+has one view.
+
+**What a binary codec's view holds** (§4.4, as a message type reads it):
+
+- a presented field of its own type, a variable-length integer of its declared integer type, a field of an
+  enumeration a value of that enum, read in the scope of the codec's imports;
+- an embedded body a field of the body's record view, made once;
+- a chain of entries (`<sce:tlv-chain>`) a `list` of the entry's record view, bounded by its `max-depth`, the number
+  its limit takes; a gated list `optional<list<T>[N]>`;
+- a variant the field `arm` of the union `<codec>_arm`, one case per arm, named by the alias the codec reads the
+  arm's body by and numbered by its tag, holding the body's view, or nothing for a body of no field; the catch-all arm
+  (`<sce:default>`) the case `other`, numbered one past the largest tag, whose record `<codec>_other` holds the tag it
+  read and then the body's fields. The tag is a value of the enum `<codec>_arm_tag`, the narrowest unsigned integer
+  that holds every number. `other` and not `default`, which is a TTCN-3 keyword (§4.5);
+- no element the encoding derives: a length, a count, a tag, a flag a gate or an arm reads.
+
+**Refused by name** (`generate/unsupported-feature`, naming the element and why): a codec that takes a flag input
+or its variant's tag from its caller, whose value is not read from its octets alone; a field whose bound the build
+fixes; a flag the encoding derives from a field that holds other bits (a gate's flag, a fixed flag, a part of a tag),
+and a chain ended by a flag of its entries, since a record holds no part of a field; a catch-all arm whose tag is a part
+of a byte; two arms that read one body by one alias, whose cases would take one name (import the body once per arm);
+and a text read by a grammar (`sce:encoding="grammar"`), whose value no table of §4 gives a record. Two records the
+views derive under one name are `validation/duplicate-id`.
+
+**Step 2 as it landed.**
+
+- The xsd and the parser take `<sce:import kind="codec">` in a `test-port-type` (a `<sce:message>` names one), a
+  `test-template` (`record:<alias>` names one), a `test-component` (the view types the received message, as an
+  imported schema's record does) and a `test-suite`, and `<sce:codec-binding>` (`TestSuiteModel::codec_bindings`).
+- `test-profile/codec-binding` holds the rules of §1.3, with its rows in `SCE_ERROR_CONTRACT.md`, the diagnostic
+  schema and the acceptance document's appendix. A closure is every record, union and enum the bound types reach, each
+  told by its document; the types module's are what a message type no binding binds, a template and a component
+  variable reach outside the closures.
+- A codec named as a message type is refused by name where it would be generated: a template of one and a component
+  that uses it (every backend), a configuration whose system port carries one, and the export of a suite that imports
+  one.
+- C-1 and C-3 are `sce-build/tests/a_codec_is_a_message_type.rs`. C-2 holds every decoded case of the content-line
+  and CBOR codecs of `numerical_reference.json`, converted to the record view, to the reader of the canonical form a
+  trace's input is read by (`trace_check::read_canonical`); the Rust codec's own decode converted to the view is
+  generated with step 5, which writes the conversion, and holds C-2 through it from then. `codec_cbor_composed` is
+  outside C-2: a float has no type of the profile (TP §8.1).

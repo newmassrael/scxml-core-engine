@@ -352,8 +352,14 @@ parameter it takes is bound to a value. This is -1's rule for sending (-1 §22.2
 
 ### 6.3 Types
 
-The types of messages are those of `event-schema` and `enum` documents. The exporter writes them into the types
-module (ADR 0091 C2) as:
+The types of messages are those of `event-schema` and `enum` documents, and of `codec` documents, whose message type is
+the codec's record view (ADR 0102 §1.1): its presented entries, in declaration order, each of the type its encoding
+gives it, derived once by the build (`forge::record_view`). What each entry of a codec is, is ADR 0102 §4: content-line
+§4.1, CBOR §4.3 and binary §4.4 as amended 2026-12-21. A record the view derives that no document declares (a line
+record, the union of a variant's arms and its tag's enum, the record of a catch-all arm) is a record of this table as a
+declared one is. A codec whose value is not read from its octets alone, one that takes a flag input or its variant's
+tag from its caller, is no message type, and one an entry of which has no type of the profile is refused naming the
+entry (`generate/unsupported-feature`). The exporter writes them into the types module (ADR 0091 C2) as:
 
 | SCE type | TTCN-3 type | Note |
 |---|---|---|
@@ -368,6 +374,7 @@ module (ADR 0091 C2) as:
 | `union:X` | `union` with one alternative per case of `X`, named by its variant; a case that holds no record is an empty `record {}` | the tag is the alternative chosen, as ADR 0092 §1 makes it |
 | `float32`, `float64` | none | not in the profile (§8.1) |
 | an `event-schema` | `record` with one field per declared field, in declared order | |
+| a `codec` | the `record` of its record view | written from ADR 0102's step 3; until then the export refuses it by name (§11.9) |
 
 ## 7. The change to §scxml-D
 
@@ -922,8 +929,10 @@ names `sce-static`. Any other value is refused, in all six kinds.
 A port of `job_port` sends and receives a job's status, `job_status.scxml`, and sends a job's completion, the
 `event-schema` of `sce-build/kind-examples/event-schema.scxml`.
 
-- `<sce:message>` names an imported `event-schema` and its direction: `in`, `out` or `inout`, seen from the component
-  that owns a port of this type (-1 §6.2.9).
+- `<sce:message>` names an imported `event-schema` or `codec` and its direction: `in`, `out` or `inout`, seen from
+  the component that owns a port of this type (-1 §6.2.9). A codec's message is its record view (§6.3), and its event
+  name is the codec's unit name, the stem of its file; a codec that has no record view is refused here, in the words
+  of the view (ADR 0102 §1.1).
 - The `in` list of a port type is the set of messages with direction `in` or `inout`, and the `out` list is the set
   with `out` or `inout`. §11.6 checks ports against each other by these lists.
 - Refused: a port type with no message; one type listed twice; two types with the same event name, because a message
@@ -980,7 +989,10 @@ parameter `limit` bounds a range and is bound in turn to the parameter of `elaps
 number whose upper bound is its own parameter `limit`.
 
 - `sce:type` on the root is the template's type, written in the type grammar of `event-schema` fields. A template
-  used in a send or a receive has the type `record:<alias>` of a message.
+  used in a send or a receive has the type `record:<alias>` of a message. `<alias>` names an imported `event-schema`
+  or an imported `codec`, whose record is its record view (§6.3): a matcher reads the view's fields, so a template
+  matches the value a codec's octets say and none of what its encoding derives (a tag, a length, a count; ADR 0102
+  §1.1).
 - The root holds exactly one matcher, of the template's type.
 - **Formal parameters** are `<data sce:direction="in">` declarations with no `expr`. They are value parameters
   (-1 §5.4.1.1). A template parameter (-1 §5.4.1.2) is not in the profile (§8.1).
@@ -1113,7 +1125,8 @@ that passes leaves `running`, which removes the helper (P9). No status in time f
   and no template.
 - **The received message.** The message a receive branch takes is an event of its template's record, under that
   record's event name, as a send sends one. Its content reads it as `_event.data`, typed by the record, which the
-  component imports as an `event-schema` like any statechart that reads a payload: a value redirect stores into a
+  component imports as an `event-schema` like any statechart that reads a payload, or as a `codec`, whose record
+  view types it (ADR 0102 §1.1): a value redirect stores into a
   variable whose type the module sees (-1 §8.2.3, §22.2.2). A branch that reads the message of a record the component
   does not import is refused (`test-profile/message-read`), and a read of a field the record does not have is refused
   as any payload read of one is.
@@ -1172,6 +1185,8 @@ not, since `JobCompleted` is on its `out` list and not on its `in` list.
 - `<sce:map>` joins a component port to a system port (-1 §21.1.1 c): the component port's `out` list is contained in
   the system port's `out` list, the system port's `in` list in the component port's `in` list, and at least one of
   those two is not empty.
+- Two lists hold one message type where they name one document, an `event-schema` or a `codec`, whatever alias each
+  port type gives it.
 - **Ports are one-to-one** (§2.2): every component port and every system port takes part in exactly one `connect` or
   `map`.
 - **The PTCs are created by invocations.** Every `<sce:ptc>` is the `id` of exactly one `<invoke>` in the components
@@ -1226,6 +1241,16 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
 - At most one `feature-model` import. A `requires` names only its features
   (`validation/feature-undeclared`, the code ADR 0057 gives a condition that names a feature its model does not
   declare; ADR 0091 §3).
+- `<sce:codec-binding type ttcn3-module canonical>` binds a codec message type a system port of a configuration of the
+  suite carries to a consumer's TTCN-3 module, which defines the type and its codec functions (ADR 0102 §1.3).
+  `type` names an imported `codec`; `ttcn3-module` names the module; `canonical`, `false` where it is not written,
+  states that the module's encode writes the one encoding the codec document writes. A codec type with no binding has
+  its reference binding. The closure of a module is every record, union and enum its bound types reach. Refused, as
+  `test-profile/codec-binding`, on the binding, its `type` the `actual`: a `type` that names no codec the suite
+  imports, an event schema among them; one no system port of the suite carries; a type bound twice; a type in the
+  closures of two modules; and a type in the closure of a module that the types module defines, which is the record
+  view of a message type no binding binds, or a type a port's message, a template or a component variable reaches
+  outside the closures.
 
 ### 11.9 Generation
 
@@ -1235,6 +1260,12 @@ order of work step 3 lands in a backend for a kind, generating a document of tha
 `codegen_matrix::TEST_TEMPLATE_BACKENDS`, `codegen_matrix::TEST_COMPONENT_BACKENDS` and
 `codegen_matrix::TEST_SUITE_BACKENDS` list those that generate a template, a component, and the tables of a test
 with the port types they read.
+
+A codec message type (§6.3, ADR 0102 §1.1) is parsed and checked on every backend, and generated on none yet: a
+template whose type or a formal parameter's holds a codec's record view, a component that uses such a template, and a
+configuration whose system port carries a codec are refused by name (`generate/unsupported-feature`) on every
+backend, until ADR 0102's steps 5 and 6 lift the refusal for each; the TTCN-3 export refuses a suite that reaches an
+import of a codec until its step 3.
 
 C++ generates `test-template` (§12.6, slice 3). The unit is a header `<name>.h` in the namespace
 `SCE::Generated::<Name>`, which declares:
