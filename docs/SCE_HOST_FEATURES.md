@@ -104,6 +104,11 @@
   response's head and of a streamed body are named beside them, a build holds
   the two relations between them, and a host judges a request and its answer by
   the numbers the build resolved.
+- Amended by: ADR 0150 (D3 and D6, step 5 of its order of work): section 1, a
+  host repeats an operation only as its request states, and learns the
+  milliseconds its deadline left; section 5, `sce-host-http-exchange`, served
+  on Rust, keeps its request before it sends it and repeats it under its
+  invocation's key; section 9, the host's store of kept requests.
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -178,8 +183,9 @@ the order the host reports them, which for a host that answers while it is start
 is the order of the starts.
 
 **Idempotency.** Each operation says whether repeating it is the same as doing it
-once. A host does not repeat an operation by itself: an HTTP request that failed
-is not sent again unless the document sends it again. A restore that starts a
+once. A host does not repeat an operation by itself, except as the operation's
+request states (`sce-host-http-exchange`, section 5), and every request it sends
+is counted in the result's `attempts`; `sce-host-http-fetch` repeats nothing. A restore that starts a
 running invocation again (`restarted`, below) asks the host for one operation a
 second time; an operation whose repeat is not the same as doing it once says what
 a host answers such a start with (section 5, `outcome_unknown`).
@@ -213,7 +219,10 @@ report from the process that saved the state cannot complete the one that
 restored it.
 
 **Deadlines.** Any operation may carry `<param name="_sce_deadline_ms" expr="N"/>`.
-It is the engine's, not a field of the request, and a host does not receive it.
+It is the engine's, not a field of the request. A host receives the milliseconds
+it left when the invocation started (Rust `HostInvokeRequest::deadline_ms`; a
+restore hands what was left when it started it again), and an operation that
+waits within its run makes no wait that would end past it (section 5).
 
 **Text and numbers.** Every text is UTF-8. A bound written below is in UTF-8 bytes
 and is the `sce:max-size` of the field in the record: a value past it never
@@ -378,6 +387,7 @@ what it saved.
 | Operation | `type` | Request | Result |
 |---|---|---|---|
 | One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (`http_url`=2048), `headers` (`http_request_headers`=2048), `body` (`http_request_body`=16384) | `http_fetch_result`: `status` uint16, `headers` string (`http_response_headers`=4096), `body` string (`http_response_body`=16384) |
+| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8 |
 
 Failure codes: `network` (no response was received: name resolution, connection,
 TLS, a timeout, or the connection ended), `response_too_large` (the headers or the
@@ -439,7 +449,7 @@ operation an enum field of a request, so that no lane loses it.
   sorted by name, and the reference hosts say which they do).
 - Every response is a completion, an error status included: `404` and `500` are
   answers. The host does not follow redirects, so `301` arrives as `301` with its
-  `location` header, and it does not retry.
+  `location` header, and `sce-host-http-fetch` does not retry.
 - A body that does not fit, or headers that do not fit, are never cut: the exchange
   fails `response_too_large`; the size is judged before the encoding. A response to
   `HEAD` has an empty body.
@@ -454,6 +464,55 @@ operation an enum field of a request, so that no lane loses it.
 
 Left to the host: the trust store and certificate policy, proxies, connection
 reuse, compression, HTTP version, and the host's own timeout.
+
+**An exchange retried under its invocation's key** (docs/adr/0150, D3 and D6).
+`sce-host-http-exchange` is the exchange above, its arguments, refusals, bounds
+and failure codes those of `sce-host-http-fetch`, whose request states how a
+transient outcome is sent again. It is served on Rust (section 7).
+
+- **What is sent again**: no response (`network`), and the statuses `408`, `429`,
+  `502`, `503` and `504`; for a request with `idempotent` true, also `409`. Any
+  other status is the answer, `500`, `400` and `422` included. The outcome of
+  the last attempt is the operation's, and `attempts` counts every request
+  sent.
+- **The waits.** The first is `retry_initial_ms`, each next the one before times
+  `retry_multiplier_milli` thousandths, never past `retry_max_ms`, each spread
+  by the deployment's jitter: the standard library's `retry_next_backoff` and
+  `retry_jittered` (`sce:std/mesh`), which the Mesh's sends wait by. A
+  `Retry-After` (delay-seconds or an HTTP-date) longer than the wait and at most
+  `retry_max_ms` is waited instead. A `Retry-After` past `retry_max_ms`, or a
+  wait that would end past the invocation's deadline (section 1), is not
+  waited: the exchange completes with that attempt's outcome.
+- **Which requests are sent again**: `GET`, `HEAD`, `OPTIONS`, `PUT` and
+  `DELETE`, and a `POST` or a `PATCH` with `idempotent` true, by which the
+  document states that the server takes an idempotency key.
+- **The key.** Every attempt of a request with `idempotent` true carries
+  `Idempotency-Key` (`draft-ietf-httpapi-idempotency-key-header-07`): an RFC
+  9651 String of the base64url, without padding, of the HMAC-SHA-256, under the
+  key ring's idempotency key (section 13, drawn once and kept), of the
+  deterministic CBOR array `[session id, incarnation, invoke id, start]`. Every
+  attempt of one invocation sends one key, a restore that starts it again sends
+  it again, and another start sends another.
+- **The kept request.** Before its first attempt the host keeps the request,
+  the document's header lines and body as given, with the time of its clock,
+  under the invocation's identity, in the store that keeps the session's
+  checkpoints; it is kept until the session is removed. A start under an
+  identity that has a kept request is a repeat, `restarted` set or not, and
+  sends the kept request, not the one the start hands the host. A repeat of a
+  `POST` or a `PATCH` without a key is not sent and completes `outcome_unknown`.
+- **The window.** The deployment states `idempotency_window_ms`, how long the
+  servers it reaches keep a key, and a host given none does not serve the
+  operation. No attempt of a keyed request starts later than that after its
+  request was kept: a retry or a restore past it completes `outcome_unknown`
+  and sends nothing.
+
+Failure codes besides a fetch's: `unavailable` (the store of kept requests or
+the clock could not be read, or the key ring made no key, before anything was
+sent). Refusal (`invalid_argument`) besides a fetch's: a `retry_max` past 10;
+a `retry_multiplier_milli` below 1000; with `retry_max` above 0, a
+`retry_initial_ms` of 0, a `retry_max_ms` below it, or a `POST` or a `PATCH`
+with `idempotent` false; and a request with `idempotent` true whose header
+lines write `Idempotency-Key`, which the host writes.
 
 **Destination policy** (docs/adr/0109, D4). A transport that reaches the network
 for a server, where the URL a document fetches may come from a client, is built
@@ -572,10 +631,11 @@ records which fields left with each call.
   `<invoke>` of it as `codegen/standard-host-type-not-served`, on that
   `<invoke>`, naming the type, the lane and the lanes that serve it; a child the
   document carries is held to the same lane. Every type of sections 2 to 6 is
-  served on every lane; the types of sections 10 to 15 are served on Rust and
-  C++ (docs/adr/0109, D0), but for the import of a key of section 13, which is
-  served on Rust (docs/adr/0193, D7), as those of sections 16 and 17 are
-  (docs/adr/0114, D5; docs/adr/0183, D1).
+  served on every lane, but for `sce-host-http-exchange` of section 5, which
+  is served on Rust (docs/adr/0150, D7); the types of sections 10 to 15 are
+  served on Rust and C++ (docs/adr/0109, D0), but for the import of a key of
+  section 13, which is served on Rust (docs/adr/0193, D7), as those of
+  sections 16 and 17 are (docs/adr/0114, D5; docs/adr/0183, D1).
   That every lane serves every type stays the goal, and is
   not a precondition of adding one: a type is added with the lanes whose
   reference host it lands in, and a lane joins its entry in the change that
@@ -852,14 +912,15 @@ These are not built, and nothing here stands in for them:
   health checks, and the metrics port (`sce-rust-metrics`). The reference host
   of these features serves such a program's machine as it serves any other:
   - **Its stores.** One SQLite file holds every store a server keeps
-    (`sce_rust_session_store::SqliteStore`, layout 17): the sessions the pools
+    (`sce_rust_session_store::SqliteStore`, layout 20): the sessions the pools
     keep, each machine's through a handle of its own
     (`SqliteStore::of_machine`), the event journal their sessions say facts
     into and the pools that follow it read (section 16), and the host's
     key-value store (section 3), key ring (section 13), credentials (section
-    14) and audit log (section 15); `SqliteStore` is a `SessionStore`, a
-    `KvStore`, a `KeyStore`, a `CredentialStore`, an `AuditStore` and a
-    `JournalStore`. A server keeps it sealed at rest: `Sealed<S>`
+    14), audit log (section 15) and kept requests of exchanges (section 5);
+    `SqliteStore` is a `SessionStore`, a `KvStore`, a `KeyStore`, a
+    `CredentialStore`, an `AuditStore`, a `JournalStore` and an
+    `ExchangeStore`. A server keeps it sealed at rest: `Sealed<S>`
     (`sce_rust_crypto::sealed`, docs/SCE_SEALED_RECORD.md) implements each of
     those contracts over the file, every value a sealed record and every key
     its keyed digest, under keys of a key ring whose key-encryption key the
@@ -876,7 +937,10 @@ These are not built, and nothing here stands in for them:
     `set_named_bounds` the numbers of the named bounds its machine's build
     resolved (section 8); `set_metrics` the metrics port (section 8);
     `set_password_policy` the cost, the ceiling and the bound of its
-    passwords' hashes (section 17). A
+    passwords' hashes (section 17); `set_exchange_store` the store it keeps
+    the requests of its exchanges in, in memory until given, and
+    `set_exchange_policy` the window and the jitter without which it serves no
+    `sce-host-http-exchange` (section 5). A
     server's transport is `NetworkTransport` of `sce-rust-host-http`, built
     with a destination policy (section 5). The audit log's passes are the
     program's to call: `audit_retain` on its schedule and `audit_stop` at the
