@@ -226,7 +226,10 @@ keep = ["*.rs"]
 # tests/a_record_reads_back_the_form_it_writes.rs and
 # tests/the_corpus_replays_to_its_expected_logs.rs run (§11.6 to §11.8,
 # §12.2; docs/SCE_TTCN3_LANE.md §10, §12.2, §12.4), with every test case,
-# configuration, component, port type and record each reaches.
+# configuration, component, port type and record each reaches; and the suite
+# tests/a_codec_message_crosses_its_door.rs runs, whose system port carries a
+# codec message type (docs/adr/0102, sections 1.1 and 2.2), with its codecs
+# and the units of their record views.
 [[generation]]
 arguments = [
     "generate", "--with-imports",
@@ -252,6 +255,7 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/runtime/runtime_suite.scxml",
     "sce-build/tests/fixtures/test_profile/trace_forms/replays_every_form.scxml",
     "sce-build/tests/fixtures/test_profile/boundary/boundary_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/codec_message/codec_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/job_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/orders_suite.scxml",
     "sce-build/tests/fixtures/ttcn3_export/nested_suite.scxml",

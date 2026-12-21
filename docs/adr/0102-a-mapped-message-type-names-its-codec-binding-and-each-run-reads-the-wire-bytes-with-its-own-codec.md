@@ -612,6 +612,19 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    (C-6, held with a codec written by hand in the runtime's tests). Every generated configuration declares no codec
    type yet, so the octets of an input are refused as those of no codec type until the codec message type is
    generated on Rust.
+   Second landing 2026-12-22: the codec message type generated on Rust. Each record the record view of a codec a
+   template or a port type names derives is generated as a unit `<name>_message` of the set, with the union of the
+   arms and the enum of their tag (`forge/generator/message_units.rs`). The configuration's unit declares the codec
+   door of each codec type its system ports carry, planned once for every backend (`forge/codec_door.rs`) and spelled
+   in Rust (`forge/generator/rust_codec_door.rs`): the codec's own generated decode and encode at the default storage
+   profile, and a conversion each way between the codec's value and the view's, which refuses a value past the bound
+   of the other side; octets past the value are refused. A trace's octets input of a codec type is handed to the run
+   as its octets. A test component that imports the codec holds every record the view derives, the enum its fields
+   name and the enum of the tag of its arms. `codegen_matrix::CODEC_MESSAGE_BACKENDS` names Rust; every other backend
+   keeps the refusal of step 2. Tests: `backends/rust/tests/tests/a_codec_message_crosses_its_door.rs` runs the
+   fixture's suite AOT on the octets of a ping and of a catch-all frame (C-6 with a generated codec), and
+   `a_codec_is_a_message_type.rs` holds the configuration's door and the tester's generation. The recorder and the
+   runner's `--record-dir` (C-8) remain.
 6. **The other six backends, one at a time**, in the order S1 took (Kotlin, C++, Go, Swift, Python, C11), each lifting
    the refusal of step 2 for itself as it lands. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,
