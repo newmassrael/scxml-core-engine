@@ -65,6 +65,7 @@ from .saved_state import (
     ACT_INTERNAL,
     ACT_PARENT,
     ACT_RAISE,
+    SAVED_FORMAT_1,
     SavedAct,
     SavedChild,
     SavedEvent,
@@ -241,6 +242,7 @@ def save_session(
         ],
         host_invoke_token=engine._next_host_invoke_token,
         auto_send_seq=engine._auto_send_seq,
+        incarnation=engine._incarnation,
     )
     for queued in engine._external_queue:
         # §scxml-5.10: a queued event is saved under the name it ARRIVED under, so a
@@ -662,6 +664,13 @@ def _judge_child_entry(policy: Any, parent: SavedState, child: SavedChild, index
             f"{what}.session's id is '{child.session.session_id}', and a child of "
             f"'{parent.session_id}' started under '{child.invoke_id}' is '{derived}'"
         )
+    # docs/adr/0150, D6: a child is of its root's incarnation, and the text holds it
+    # once, so a tree built otherwise holds a child of another tree.
+    if child.session.incarnation != parent.incarnation:
+        raise StateRefusal(
+            f"{what}.session holds another incarnation than the session that started it, and every "
+            "session of a tree holds its root's"
+        )
     try:
         policy.judge_child(child)
     except StateRefusal as err:
@@ -702,7 +711,10 @@ def enter_session(engine: Any, saved: SavedState, wall_now_ms: int) -> None:
     ``ScriptSessionUnavailable`` its plain start raises (docs/adr/0096).
 
     The engine was built under the id `saved` names, a tree's own, which
-    every child's id and a peer's address name (docs/adr/0045). `wall_now_ms` is what
+    every child's id and a peer's address name (docs/adr/0045), and is bound to the
+    incarnation the tree was saved with, ``None`` for a tree saved before format 5,
+    which held none (docs/adr/0150, D6); a format-1 state holds neither, and the
+    machine keeps the incarnation it was created with. `wall_now_ms` is what
     time it is on the wall clock the saved ``due``s were written against: a waiting
     send is armed to come due ``due - wall_now_ms`` after now, and one already due is
     armed to come due now, behind the ones due before it.
@@ -714,6 +726,8 @@ def enter_session(engine: Any, saved: SavedState, wall_now_ms: int) -> None:
     (``policy.resume_children``)."""
     policy = engine.policy
     judged = _judge(policy, saved)
+    if saved.format() != SAVED_FORMAT_1:
+        engine._incarnation = saved.incarnation
     entered = engine.enter_at(judged.configuration, judged.current)
     # A machine whose script session cannot be established is refused for the
     # platform, not for the saved state (docs/adr/0096): the refusal its plain

@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 
 _HERE = Path(__file__).resolve().parent
+# The tests directory, so the `integration` package is importable by its name.
+sys.path.insert(0, str(_HERE.parents[1]))
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 # The checked operations a lowered expression calls are the forge runtime's.
@@ -34,6 +36,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 from sce_runtime import MESH_RPC_INVOKE_TYPE, saved_state_from_json  # noqa: E402 -- path inserted above
 
 import statechart_static_mesh_request_sm as _sm  # noqa: E402 -- path inserted above
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 _State = _sm.StatechartStaticMeshRequestState
 # The wall-clock moment the shared instance was saved at.
@@ -69,7 +72,7 @@ class _Router:
 def _asking():
     """A machine whose request to `#motor` is in flight, the router having been handed
     it, given the session id the shared fixtures name their root by."""
-    engine = _sm.create_engine(session_id="fixture-root")
+    engine = _sm.create_engine(session_id="fixture-root", incarnation=FIXTURE_INCARNATION)
     router = _Router().register(engine)
     engine.initialize()
     engine.send_event(engine.policy.resolve_event_by_name("go"))

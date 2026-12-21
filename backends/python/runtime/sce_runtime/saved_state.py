@@ -48,6 +48,7 @@ from .io_processors import (
     stored_origin_text,
 )
 from .saved_json import JsonError, JsonNumber, parse_json, write_json
+from .session_id import incarnation_of_text, incarnation_text
 from .session_id import refusal_of as session_id_refusal_of
 
 __all__ = [
@@ -62,6 +63,7 @@ __all__ = [
     "SAVED_FORMAT_2",
     "SAVED_FORMAT_3",
     "SAVED_FORMAT_4",
+    "SAVED_FORMAT_5",
     "SAVED_SCHEMA_STATUS",
     "SavedAct",
     "SavedChild",
@@ -99,16 +101,21 @@ SAVED_FORMAT_3 = 3
 # of those starts (docs/adr/0107, D4): a restore starts a running invocation
 # again under the number it had.
 SAVED_FORMAT_4 = 4
+# The tree of format 4, with the incarnation of its root, written once, at the
+# root, right after its id (docs/adr/0150, D6): every session of the tree holds
+# it.
+SAVED_FORMAT_5 = 5
 # The newest format version this runtime writes; it reads this one and formats 1,
-# 2 and 3.
-SAVED_FORMAT = SAVED_FORMAT_4
+# 2, 3 and 4.
+SAVED_FORMAT = SAVED_FORMAT_5
 
 # The stability status of the saved-state wire surface, held in lockstep with
 # ``x-sce-schema-status`` in ``schemas/sce-saved-state.v1.schema.json``,
 # ``schemas/sce-saved-state.v2.schema.json``,
-# ``schemas/sce-saved-state.v3.schema.json`` and
-# ``schemas/sce-saved-state.v4.schema.json`` (SCE_WIRE_CONTRACTS.md). A flip to
-# "stable" changes all five in one commit.
+# ``schemas/sce-saved-state.v3.schema.json``,
+# ``schemas/sce-saved-state.v4.schema.json`` and
+# ``schemas/sce-saved-state.v5.schema.json`` (SCE_WIRE_CONTRACTS.md). A flip to
+# "stable" changes all six in one commit.
 SAVED_SCHEMA_STATUS = "pre-release"
 
 # What a refusal inside a child session of a tree begins with, before the
@@ -344,7 +351,12 @@ class SavedState:
     ``host_invoke_starts`` how many times each host-run ``<invoke>`` has started in
     this session, ordered by the id's bytes (docs/adr/0107, D4), read from a state
     of format 1, 2 or 3, which counted none, as 1 for each invocation
-    ``host_invokes`` lists."""
+    ``host_invokes`` lists; ``incarnation`` the incarnation of the tree's root
+    (docs/adr/0150, D6), 16 bytes, which a restore binds with the id and every
+    session of the tree holds: read from the root of a format-5 text into each of
+    its sessions and written once, at the root, and ``None`` for a tree read from
+    a text before format 5, which held none and is written back without one, and
+    for a format-1 state."""
 
     shape: str = ""
     configuration: List[str] = field(default_factory=list)
@@ -362,6 +374,7 @@ class SavedState:
     features: Optional[List[str]] = None
     session_id: str = ""
     invoke_starts: List[SavedInvokeStart] = field(default_factory=list)
+    incarnation: Optional[bytes] = None
 
     def variable(self, id: str) -> Any:
         """The variable ``id``, or a refusal naming it."""
@@ -370,13 +383,14 @@ class SavedState:
         return self.variables[id]
 
     def format(self) -> int:
-        """The format this state is written in: 4 for a tree of sessions, 1 for a
+        """The format this state is written in: 5 for a tree of sessions, 1 for a
         state that names its running children by id alone. A tree read from a
         format-2 text holds the pairs its origins are read as (docs/adr/0090,
         section 7), one read from a format-2 or format-3 text the start numbers its
-        host-run invocations are read as (docs/adr/0107, D4), and each is written
-        back as format 4."""
-        return SAVED_FORMAT_4 if self.invokes.resumed else SAVED_FORMAT_1
+        host-run invocations are read as (docs/adr/0107, D4), one read from a text
+        before format 5 no incarnation (docs/adr/0150, D6), and each is written
+        back as format 5."""
+        return SAVED_FORMAT_5 if self.invokes.resumed else SAVED_FORMAT_1
 
     def bound_session_id(self) -> Optional[str]:
         """The id a restore binds the session to: the saved one, for a tree, since
@@ -410,22 +424,26 @@ class SavedState:
         child session states none and is written by the root's."""
         form = self.format()
         members: Dict[str, Any] = {"format": JsonNumber(str(form))}
-        self._write_session_members(members, form)
+        self._write_session_members(members, form, root=True)
         return write_json(members)
 
     def _session_members(self, form: int) -> Dict[str, Any]:
-        """The members of this session, in the order every backend writes them,
-        in a text of ``form``: format 1's, and in a tree ``sessionid`` after
-        ``shape`` and ``invokestarts`` after ``invokes``, each running child's
-        session written by the same rule."""
+        """The members of this session, a running child's, in the order every
+        backend writes them, in a text of ``form``: format 1's, and in a tree
+        ``sessionid`` after ``shape`` and ``invokestarts`` after ``invokes``, each
+        running child's session written by the same rule. A child writes no
+        incarnation: it holds its root's, which the text holds once."""
         members: Dict[str, Any] = {}
-        self._write_session_members(members, form)
+        self._write_session_members(members, form, root=False)
         return members
 
-    def _write_session_members(self, members: Dict[str, Any], form: int) -> None:
+    def _write_session_members(self, members: Dict[str, Any], form: int, root: bool) -> None:
         members["shape"] = self.shape
         if self.invokes.resumed:
             members["sessionid"] = self.session_id
+            # docs/adr/0150, D6: the tree's incarnation, once, at the root.
+            if root and self.incarnation is not None:
+                members["incarnation"] = incarnation_text(self.incarnation)
         members["configuration"] = list(self.configuration)
         members["current"] = self.current
         members["variables"] = self.variables
@@ -590,12 +608,46 @@ def saved_state_from_json(text: str) -> SavedState:
         form = SAVED_FORMAT_3
     elif written == JsonNumber("4"):
         form = SAVED_FORMAT_4
+    elif written == JsonNumber("5"):
+        form = SAVED_FORMAT_5
     else:
         raise StateRefusal(
             f"the saved state is format {write_json(written)}, and this runtime reads formats "
-            f"{SAVED_FORMAT_1}, {SAVED_FORMAT_2}, {SAVED_FORMAT_3} and {SAVED_FORMAT_4}"
+            f"{SAVED_FORMAT_1}, {SAVED_FORMAT_2}, {SAVED_FORMAT_3}, {SAVED_FORMAT_4} and {SAVED_FORMAT_5}"
         )
-    return _saved_session_from_json(value, form)
+    state = _saved_session_from_json(value, form)
+    _hold_incarnation(state, _saved_incarnation_from_json(value, form))
+    return state
+
+
+def _saved_incarnation_from_json(root: Dict[str, Any], form: int) -> Optional[bytes]:
+    """The incarnation ``root``, the root of a text of ``form``, holds
+    (docs/adr/0150, D6): its ``incarnation``, 32 lowercase hexadecimal digits, in
+    a text of format 5 or later, where a root saved before format 5 and written
+    again holds none; ``None`` in a text of an earlier format, which holds none,
+    and refused there: no writer of it wrote one."""
+    if "incarnation" not in root:
+        return None
+    if form < SAVED_FORMAT_5:
+        raise StateRefusal(
+            f"the saved state is format {form} and holds an 'incarnation', which a text of "
+            f"format {SAVED_FORMAT_5} or later holds"
+        )
+    text = root["incarnation"]
+    if not isinstance(text, str):
+        raise StateRefusal("'incarnation' is not a text")
+    incarnation = incarnation_of_text(text)
+    if incarnation is None:
+        raise StateRefusal(f"'incarnation' ({text}) is not 16 bytes written as 32 lowercase hexadecimal digits")
+    return incarnation
+
+
+def _hold_incarnation(state: SavedState, incarnation: Optional[bytes]) -> None:
+    """Make ``incarnation``, the root's, that of ``state`` and of every session of
+    the tree below it."""
+    state.incarnation = incarnation
+    for child in state.invokes.children:
+        _hold_incarnation(child.session, incarnation)
 
 
 def _saved_session_from_json(members: Dict[str, Any], form: int) -> SavedState:
@@ -772,6 +824,10 @@ def _saved_child_from_json(value: Any, index: int, form: int) -> SavedChild:
         raise StateRefusal(f"'{what}.session' is not an object")
     if "format" in session_members:
         raise StateRefusal(f"'{what}.session' states a format, which only the root of a tree does")
+    # docs/adr/0150, D6: a child holds its root's incarnation, which the text holds
+    # once, at the root.
+    if "incarnation" in session_members:
+        raise StateRefusal(f"'{what}.session' holds an incarnation, which only the root of a tree does")
     try:
         session = _saved_session_from_json(session_members, form)
     except StateRefusal as err:

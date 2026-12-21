@@ -192,6 +192,13 @@ class HostInvokeRequest:
     #: (`Engine.complete_host_invoke_in`), which reaches the session that started
     #: it wherever it stands in the tree.
     session_id: str = ""
+    #: The incarnation of the root of `session_id`'s tree (docs/adr/0150, D6),
+    #: 16 bytes, which a host keys what it keeps of the invocation by beside
+    #: `session_id`, `invoke_id` and `start`, so a session made again under an id
+    #: an earlier one had is not taken for it. ``None`` for a session restored
+    #: from a state saved before format 5, whose identity held none. The engine
+    #: fills it as it fills `session_id`.
+    incarnation: Optional[bytes] = None
     #: Whether this start is a restore starting the invocation again: the machine
     #: saved while it ran, and the process the host began for it did not outlive
     #: the one that saved. What the host does with that is its business; a host
