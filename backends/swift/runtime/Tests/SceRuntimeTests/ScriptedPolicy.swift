@@ -57,6 +57,7 @@ final class ScriptedPolicy: InvocablePolicy {
     /// What a parent gives the session it invokes (`InvokedSession`).
     var parentEventQueue: ParentEventQueue?
     var sessionID = ""
+    var incarnation: Incarnation?
 
     var transitions: [FlatState: [FlatTransition]] = [:]
     var onEntry: [FlatState: (Engine<ScriptedPolicy>) -> Void] = [:]

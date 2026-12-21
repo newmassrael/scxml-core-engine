@@ -62,6 +62,7 @@ try SavedValues.list({{ value }}, {{ what }}, capacity: {{ field.bound if field.
 {{ indent }}let session = InvokedSession(
 {{ indent }}    policy: childPolicy,
 {{ indent }}    sessionID: childSessionID,
+{{ indent }}    incarnation: child.session.incarnation,
 {{ indent }}    queue: ParentEventQueue(parentSessionID: parentSessionID)
 {{ indent }})
 {{ indent }}let resumeChild = try session.prepareSavedChild(child.session, index: index, wallNowMs: wallNowMs)
@@ -331,6 +332,12 @@ extension {{ machine_name }}Policy: SavedPolicy {
                     throw StateRefusal(
                         "invokes[\(index)].session's id is '\(child.session.sessionID)', and a child of "
                             + "'\(saved.boundSessionID ?? sessionID)' started under '\(child.invokeID)' is '\(derived)'")
+                }
+                // docs/adr/0150, D6: a child is of its root's incarnation, which the text holds once, at the root.
+                if child.session.incarnation != saved.incarnation {
+                    throw StateRefusal(
+                        "invokes[\(index)].session holds another incarnation than the session that started it, and "
+                            + "every session of a tree holds its root's")
                 }
                 switch child.id {
 {% for entry in saved_invokes %}

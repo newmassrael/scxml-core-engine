@@ -36,7 +36,7 @@ private func run(_ engine: Engine<StaticHistoryPolicy>, _ events: [String]) {
 
 private func started() throws -> (StaticHistoryPolicy, Engine<StaticHistoryPolicy>) {
     let policy = StaticHistoryPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()

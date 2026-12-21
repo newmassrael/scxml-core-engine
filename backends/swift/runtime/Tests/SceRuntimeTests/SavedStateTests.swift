@@ -6,9 +6,9 @@ import Testing
 
 @testable import SceRuntime
 
-// The saved-state document (`sce-saved-state`, formats 1 to 4): what one backend wrote, every backend reads,
-// and what a reader writes back is the text it was given, or, for a format-2 or 3 text, the format-4 text it is
-// read as (docs/adr/0090, section 7; docs/adr/0107, D4). The shared fixtures under `sce-build/tests/fixtures/static_datamodel/saved` are
+// The saved-state document (`sce-saved-state`, formats 1 to 5): what one backend wrote, every backend reads,
+// and what a reader writes back is the text it was given, or, for a format-2, 3 or 4 text, the format-5 text it is
+// read as (docs/adr/0090, section 7; docs/adr/0107, D4; docs/adr/0150, D6). The shared fixtures under `sce-build/tests/fixtures/static_datamodel/saved` are
 // the text every runtime writes and reads, so reading each and writing it again holds this runtime's reader and
 // writer to theirs, byte for byte.
 
@@ -65,16 +65,16 @@ private func format1(_ extra: String = "") -> String {
         do {
             let state = try SavedState.fromJSON(text)
             #expect(state.toJSON() + "\n" == text, "\(name) is written back as it was read")
-            #expect(state.formatVersion == (name.hasPrefix("format1/") ? 1 : 4), "\(name) is of the format it is in")
+            #expect(state.formatVersion == (name.hasPrefix("format1/") ? 1 : 5), "\(name) is of the format it is in")
         } catch {
             Issue.record("\(name) is not read: \(error)")
         }
     }
 }
 
-@Test func everyFormat2TextIsWrittenBackAsTheFormat4TextItIsReadAs() throws {
+@Test func everyFormat2TextIsWrittenBackAsTheFormat5TextItIsReadAs() throws {
     // docs/adr/0090, section 7: each origin of a format-2 text is read by the table of that section, and the
-    // state is written back as format 4. `format2/read_as/` holds, under the same name, the text each is read as.
+    // state is written back as format 5, with no incarnation, which it held none of. `format2/read_as/` holds, under the same name, the text each is read as.
     let directory = savedDirectory().appendingPathComponent("format2")
     let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         .filter { $0.hasSuffix(".json") }.sorted()
@@ -84,14 +84,15 @@ private func format1(_ extra: String = "") -> String {
         let readAs = try String(
             contentsOf: directory.appendingPathComponent("read_as").appendingPathComponent(name), encoding: .utf8)
         let state = try SavedState.fromJSON(text)
-        #expect(state.formatVersion == SavedState.format4, "\(name) is written as format 4")
+        #expect(state.formatVersion == SavedState.format5, "\(name) is written as format 5")
         #expect(state.toJSON() + "\n" == readAs, "\(name) is written as the text it is read as")
     }
 }
 
-@Test func everyFormat3TextIsWrittenBackAsTheFormat4TextOfItsName() throws {
+@Test func everyFormat3TextIsWrittenBackAsTheFormat5TextOfItsName() throws {
     // docs/adr/0107, D4: each running host-run invocation of a format-3 text is the first start of its `<invoke>`,
-    // counted once, and the state is written back as format 4: the shared text of the same name one folder up.
+    // counted once, and the state is written back as format 5: the shared text of the same name one folder up,
+    // which holds the incarnation the shared states are saved under and a format-3 text held none of.
     let directory = savedDirectory().appendingPathComponent("format3")
     let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         .filter { $0.hasSuffix(".json") }.sorted()
@@ -100,9 +101,97 @@ private func format1(_ extra: String = "") -> String {
         let text = try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
         let shared = try String(contentsOf: savedDirectory().appendingPathComponent(name), encoding: .utf8)
         let state = try SavedState.fromJSON(text)
-        #expect(state.formatVersion == SavedState.format4, "\(name) is written as format 4")
-        #expect(state.toJSON() + "\n" == shared, "\(name) is written as the shared text it is read as")
+        #expect(state.formatVersion == SavedState.format5, "\(name) is written as format 5")
+        #expect(state.incarnation == nil, "\(name) held no incarnation")
+        #expect(
+            state.toJSON() + "\n" == shared.replacingOccurrences(of: #""incarnation":"\#(fixtureIncarnationText)","#, with: ""),
+            "\(name) is written as the shared text it is read as, but for the incarnation")
     }
+}
+
+/// The incarnation the shared saved states give their root, beside its id `fixture-root` (docs/adr/0150, D6): the
+/// bytes 0 to 15.
+private let fixtureIncarnationText = "000102030405060708090a0b0c0d0e0f"
+
+@Test func everyFormat4TextIsWrittenBackAsTheFormat5TextItIsReadAs() throws {
+    // docs/adr/0150, D6: a format-4 text holds no incarnation, and is read as a tree that holds none, so the
+    // restore keeps the identity its invocations were started under; it is written back as format 5 without one.
+    // `format4/read_as/` holds, under the same name, the text each is read as.
+    let directory = savedDirectory().appendingPathComponent("format4")
+    let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        .filter { $0.hasSuffix(".json") }.sorted()
+    #expect(names.count == 1, "\(names.count) format-4 texts read: a test that read none would pass")
+    for name in names {
+        let text = try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+        let readAs = try String(
+            contentsOf: directory.appendingPathComponent("read_as").appendingPathComponent(name), encoding: .utf8)
+        let state = try SavedState.fromJSON(text)
+        #expect(state.incarnation == nil, "\(name) holds no incarnation")
+        #expect(state.formatVersion == SavedState.format5, "\(name) is written as format 5")
+        #expect(state.toJSON() + "\n" == readAs, "\(name) is written as the text it is read as")
+        #expect(!readAs.contains("incarnation"))
+    }
+}
+
+/// A tree of a root `root` that runs the child `kid`, each running nothing, the root of `incarnation`.
+private func rootOfOneChild(incarnation: Incarnation?) -> SavedState {
+    let child = SavedChild(id: "kid", start: 1, invokeID: "s.1.kid", document: "kid", session: leaf("root.kid"))
+    return SavedState(
+        shape: String(repeating: "a", count: 64), configuration: ["a"], current: "a", variables: [],
+        invokes: .resumed([child]), sessionID: "root", invokeStarts: [SavedEntry("kid", 1)], incarnation: incarnation)
+}
+
+@Test func aRootWritesItsIncarnationOnceAndEverySessionOfItsTreeHoldsIt() throws {
+    // docs/adr/0150, D6: the root writes it right after its id, its children write none, and a reader gives every
+    // session of the tree the root's.
+    let incarnation = try #require(Incarnation(text: fixtureIncarnationText))
+    let text = rootOfOneChild(incarnation: incarnation).toJSON()
+    #expect(text.hasPrefix(#"{"format":5,"shape":"\#(String(repeating: "a", count: 64))","sessionid":"root","incarnation":"\#(fixtureIncarnationText)","configuration""#))
+    #expect(text.components(separatedBy: #""incarnation""#).count == 2, "written once: \(text)")
+    let read = try SavedState.fromJSON(text)
+    #expect(read.incarnation == incarnation)
+    guard case .resumed(let children) = read.invokes else {
+        Issue.record("a tree is read as a tree")
+        return
+    }
+    #expect(children.map(\.session.incarnation) == [incarnation], "the child holds its root's")
+    #expect(read.toJSON() == text)
+    // A tree of no incarnation writes none.
+    #expect(!rootOfOneChild(incarnation: nil).toJSON().contains("incarnation"))
+}
+
+@Test func anIncarnationIsReadBackFromItsOneSpellingAndADrawnOneIsAnother() throws {
+    let bytes = (0..<UInt8(Incarnation.size)).map { $0 }
+    let incarnation = try #require(Incarnation(bytes: bytes))
+    #expect(incarnation.text == fixtureIncarnationText)
+    #expect(Incarnation(text: incarnation.text) == incarnation)
+    #expect(Incarnation(bytes: Array(bytes.dropLast())) == nil, "15 bytes are no incarnation")
+    let misspelled = [
+        fixtureIncarnationText.uppercased(), String(fixtureIncarnationText.dropLast()), fixtureIncarnationText + "0",
+        String(fixtureIncarnationText.dropLast()) + "g",
+    ]
+    for text in misspelled {
+        #expect(Incarnation(text: text) == nil, "\(text) is no spelling of an incarnation")
+    }
+    #expect(Incarnation.drawn() != Incarnation.drawn(), "two drawn incarnations differ")
+}
+
+@Test func anIncarnationThatIsNotTheRootsOfAFormat5TextIsRefused() {
+    let root = rootOfOneChild(incarnation: Incarnation(text: fixtureIncarnationText)).toJSON()
+    let member = #""incarnation":"\#(fixtureIncarnationText)""#
+    #expect(
+        refusal(root.replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":4,"#))
+            == "the saved state is format 4 and holds an 'incarnation', which a text of format 5 or later holds")
+    #expect(
+        refusal(root.replacingOccurrences(of: member, with: #""incarnation":"00""#))
+            == "'incarnation' (00) is not 16 bytes written as 32 lowercase hexadecimal digits")
+    #expect(
+        refusal(root.replacingOccurrences(of: member, with: #""incarnation":\#(fixtureIncarnationText.count)"#))
+            == "'incarnation' is not a text")
+    let inChild = root.replacingOccurrences(of: member + ",", with: "")
+        .replacingOccurrences(of: #""sessionid":"root.kid","#, with: #""sessionid":"root.kid",\#(member),"#)
+    #expect(inChild.contains(#""root.kid",\#(member)"#), "\(inChild)")
+    #expect(refusal(inChild) == "'invokes[0].session' holds an incarnation, which only the root of a tree does")
 }
 
 /// A session of a tree that runs no child: a child of a tree is one, with an id of its own.
@@ -120,24 +209,24 @@ private func leaf(_ id: String) -> SavedState {
     let two = SavedState(
         shape: one.shape, configuration: ["a"], current: "a", variables: [], invokes: .resumed([child]),
         sessionID: "root", invokeStarts: [SavedEntry("kid", 1)])
-    #expect(two.formatVersion == 4, "a tree is written as format 4")
+    #expect(two.formatVersion == 5, "a tree is written as format 5")
     #expect(two.boundSessionID == "root")
     #expect(two.invokeIDs == ["kid"])
     #expect(two.invokeStart("kid") == 1)
     #expect(two.invokeStart("other") == 0, "an invoke that never started has started none")
-    #expect(two.toJSON().hasPrefix(#"{"format":4,"#))
+    #expect(two.toJSON().hasPrefix(#"{"format":5,"#))
     let again = try SavedState.fromJSON(two.toJSON())
-    #expect(again.formatVersion == 4)
+    #expect(again.formatVersion == 5)
     #expect(again == two)
 }
 
 /// docs/adr/0107, D4: a format-3 host-run invocation is read as the first start of its `<invoke>` and counted so,
-/// and written back as format 4 with the number after its id and the count after `hostinvokes`; a format-4 text
-/// keeps each start number and each count, one of an `<invoke>` not running among them, as written.
+/// and written back as format 5 with the number after its id and the count after `hostinvokes`; a text of format 4
+/// or later keeps each start number and each count, one of an `<invoke>` not running among them, as written.
 @Test func aHostInvocationsStartNumberIsReadAndWrittenBack() throws {
     let host = #"{"type":"x-host","id":"h","src":"","params":{},"data":"","content":"","due":null}"#
     let format3Text = format3()
-        .replacingOccurrences(of: #"{"format":4,"#, with: #"{"format":3,"#)
+        .replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":3,"#)
         .replacingOccurrences(of: #""hostinvokestarts":{},"#, with: "")
         .replacingOccurrences(of: #""hostinvokes":[]"#, with: #""hostinvokes":[\#(host)]"#)
     let read = try SavedState.fromJSON(format3Text)
@@ -149,14 +238,14 @@ private func leaf(_ id: String) -> SavedState {
         .replacingOccurrences(of: #""hostinvokestarts":{}"#, with: #""hostinvokestarts":{"h":"1"}"#)
     #expect(read.toJSON() == want)
 
-    let format4Text = want
+    let numberedText = want
         .replacingOccurrences(of: #""start":"1""#, with: #""start":"3""#)
         .replacingOccurrences(of: #""hostinvokestarts":{"h":"1"}"#, with: #""hostinvokestarts":{"done":"2","h":"3"}"#)
-    let again = try SavedState.fromJSON(format4Text)
+    let again = try SavedState.fromJSON(numberedText)
     #expect(again.hostInvokes.first?.start == 3)
     #expect(again.hostInvokeStart("h") == 3 && again.hostInvokeStart("done") == 2)
-    #expect(again.toJSON() == format4Text)
-    #expect(refusal(format4Text.replacingOccurrences(of: #""start":"3","#, with: "")) == "'hostinvokes[0]' has no 'start'")
+    #expect(again.toJSON() == numberedText)
+    #expect(refusal(numberedText.replacingOccurrences(of: #""start":"3","#, with: "")) == "'hostinvokes[0]' has no 'start'")
 }
 
 @Test func aVariableIsAskedForByItsId() throws {
@@ -172,11 +261,11 @@ private func leaf(_ id: String) -> SavedState {
     #expect(refusal("{}") == "the saved state has no 'format'")
     // A format of the future is refused by its `format`, before anything else of the text is read.
     #expect(
-        refusal(#"{"format":5}"#)
-            == "the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4")
+        refusal(#"{"format":6}"#)
+            == "the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5")
     #expect(
         refusal(#"{"format":"3"}"#)
-            == #"the saved state is format "3", and this runtime reads formats 1, 2, 3 and 4"#)
+            == #"the saved state is format "3", and this runtime reads formats 1, 2, 3, 4 and 5"#)
     #expect(refusal(format1().replacingOccurrences(of: #""current":"a","#, with: "")) == "the saved state has no 'current'")
     #expect(refusal(format1().replacingOccurrences(of: #""configuration":["a"]"#, with: #""configuration":"a""#))
         == "'configuration' is not an array")
@@ -214,7 +303,7 @@ private func leaf(_ id: String) -> SavedState {
         shape: child.shape, configuration: ["a"], current: "a", variables: [], invokes: .resumed([grandchild]),
         sessionID: "root", invokeStarts: [SavedEntry("kid", 1)])
     // The child's session states a format of its own, which only the root of a tree does.
-    let text = root.toJSON().replacingOccurrences(of: #""session":{"#, with: #""session":{"format":4,"#)
+    let text = root.toJSON().replacingOccurrences(of: #""session":{"#, with: #""session":{"format":5,"#)
     #expect(refusal(text) == "'invokes[0].session' states a format, which only the root of a tree does")
     // A refusal inside the child's own session is named by the path to it.
     let broken = root.toJSON().replacingOccurrences(of: #""hostinvoketoken":"0""#, with: #""hostinvoketoken":"x""#)
@@ -294,7 +383,7 @@ private func leaf(_ id: String) -> SavedState {
 /// origin as format 3 does, with `pending` and `external` inside its two arrays.
 private func format3(pending: String = "", external: String = "") -> String {
     """
-    {"format":4,"shape":"\(String(repeating: "a", count: 64))","sessionid":"root","configuration":["a"],\
+    {"format":5,"shape":"\(String(repeating: "a", count: 64))","sessionid":"root","configuration":["a"],\
     "current":"a","variables":{},"history":{},"pending":[\(pending)],"invokes":[],"invokestarts":{},\
     "hostinvokes":[],"hostinvokestarts":{},"hostinvoketoken":"0","sendseq":"0","external":[\(external)]}
     """
@@ -479,7 +568,7 @@ private func queuedText(origin: String, sender: String) -> String {
         invokes: .resumed([]), sessionID: "root")
     func format2(_ origin: String) -> String {
         state.toJSON()
-            .replacingOccurrences(of: #"{"format":4,"#, with: #"{"format":2,"#)
+            .replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":2,"#)
             .replacingOccurrences(of: #""origin":\#(scxmlPairText("root")),"sender":"root""#, with: #""origin":"\#(origin)""#)
     }
     func format1Text(_ origin: String) -> String {
@@ -523,7 +612,7 @@ private func queuedText(origin: String, sender: String) -> String {
         sessionID: "root", invokeStarts: [SavedEntry("kid", 1)])
     let written = root.toJSON()
     let stored = written
-        .replacingOccurrences(of: #"{"format":4,"#, with: #"{"format":2,"#)
+        .replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":2,"#)
         .replacingOccurrences(of: #""origin":\#(scxmlPairText("root")),"sender":"root""#, with: #""origin":"""#)
         .replacingOccurrences(of: #""origin":\#(scxmlPairText("root.kid")),"sender":"root.kid""#, with: #""origin":"""#)
     #expect(stored.components(separatedBy: #""origin":"""#).count == 3, "both acts stored no origin: \(stored)")

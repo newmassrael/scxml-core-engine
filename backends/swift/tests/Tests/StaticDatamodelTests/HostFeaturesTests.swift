@@ -503,9 +503,12 @@ private func replayHost<Policy: StatePolicy>(
                     params[name] = value
                 }
             }
+            // docs/adr/0150, D6: under the identity `serve` names it by, its root's
+            // incarnation among it, which the restore keeps.
             _ = host.start(
                 operation: putIf,
-                invocation: Invocation(sessionID: start.sessionID, id: start.invokeID, start: start.start),
+                invocation: Invocation(
+                    sessionID: start.sessionID, id: start.invokeID, start: start.start, incarnation: start.incarnation),
                 params: params)
         }
         return nil

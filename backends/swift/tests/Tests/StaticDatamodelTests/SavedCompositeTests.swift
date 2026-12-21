@@ -34,8 +34,8 @@ private func refusal(_ body: () throws -> Void) -> String? {
     }
 }
 
-/// A machine started on a clock the test holds. Its session id is the one the shared fixtures give their root,
-/// which the caller binds first (`setSessionID` is each generated policy's own).
+/// A machine started on a clock the test holds. Its session id and incarnation are the ones the shared fixtures give
+/// their root, which the caller binds first (`setSessionIdentity` is each generated policy's own).
 private func started<P: SavedPolicy>(_ policy: P) -> Engine<P> {
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
@@ -54,7 +54,7 @@ private func unstarted<P: SavedPolicy>(_ policy: P) -> Engine<P> {
 
 @Test func aRecordIsSavedAsTheObjectOfItsFields() throws {
     let policy = StaticRecordPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = started(policy)
     engine.raiseDayPicked(year: 2027, month: 2, dayOfMonth: 27)
     engine.step()
@@ -94,7 +94,7 @@ private func pick(_ engine: Engine<StaticListPolicy>, _ dayOfMonth: UInt8) {
 
 @Test func aListIsSavedAsAnArrayInOrder() throws {
     let policy = StaticListPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = started(policy)
     pick(engine, 4)
     pick(engine, 2)
@@ -133,7 +133,7 @@ private func pick(_ engine: Engine<StaticListPolicy>, _ dayOfMonth: UInt8) {
 
 private func optionalRun() throws -> (StaticOptionalPolicy, Engine<StaticOptionalPolicy>) {
     let policy = StaticOptionalPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = started(policy)
     engine.raiseDueSet(id: 1, due: 12, title: nil, status: nil)
     engine.step()

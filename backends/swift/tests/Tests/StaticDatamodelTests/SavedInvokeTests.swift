@@ -38,7 +38,7 @@ private func refusal(_ body: () throws -> Void) -> String? {
 
 private func started() throws -> (StaticInvokePolicy, Engine<StaticInvokePolicy>) {
     let policy = StaticInvokePolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()
@@ -49,7 +49,7 @@ private func started() throws -> (StaticInvokePolicy, Engine<StaticInvokePolicy>
 /// shared format-2 text does.
 private func restored(_ text: String) throws -> (StaticInvokePolicy, Engine<StaticInvokePolicy>) {
     let policy = StaticInvokePolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.restore(SavedState.fromJSON(text))
@@ -136,6 +136,26 @@ private func send(_ engine: Engine<StaticInvokePolicy>, _ names: String...) {
         naming
             == "invokes[0].session's id is 'fixture-root.working.1.worker', and a child of 'fixture-root' started under 'working.7.worker' is 'fixture-root.working.7.worker'",
         "\(naming ?? "none")")
+}
+
+/// docs/adr/0150, D6: every session of a tree holds its root's incarnation, which the text holds once; a tree made in
+/// memory whose child holds another is refused before anything is built.
+@Test func aTreeWhoseChildIsOfAnotherIncarnationIsRefusedWhole() throws {
+    var saved = try SavedState.fromJSON(fixture("static_invoke_working"))
+    guard case .resumed(var children) = saved.invokes, !children.isEmpty else {
+        Issue.record("the shared state holds a running child")
+        return
+    }
+    #expect(children[0].session.incarnation == fixtureIncarnation, "the child holds its root's")
+    children[0].session.incarnation = Incarnation.drawn()
+    saved.invokes = .resumed(children)
+    let engine = Engine(policy: StaticInvokePolicy())
+    engine.setClock(ManualClock())
+    #expect(
+        refusal { try engine.restore(saved) }
+            == "invokes[0].session holds another incarnation than the session that started it, and every session of "
+            + "a tree holds its root's")
+    #expect(!engine.isRunning)
 }
 
 @Test func aChildWhoseOwnStateIsNotOneOfItsDocumentIsRefusedByItsPath() throws {

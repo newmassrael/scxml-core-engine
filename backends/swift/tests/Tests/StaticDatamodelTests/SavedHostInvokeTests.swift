@@ -124,6 +124,40 @@ private func refusal(_ body: () throws -> Void) -> String? {
     // docs/adr/0107, D4: the same invocation, under the identity it had.
     #expect(again.start == first.start, "the start it repeats")
     #expect(again.sessionID == first.sessionID)
+    // docs/adr/0150, D6: and under the incarnation of the root it was started in, which the restore bound in place
+    // of the one the restored machine drew.
+    #expect(first.incarnation != nil, "a root draws its incarnation with its id")
+    #expect(again.incarnation == first.incarnation)
+}
+
+/// docs/adr/0150, D6: a state saved before format 5 holds no incarnation, so the invocation is started again under the
+/// identity it was started under, which held none, and not under the incarnation the restored machine drew.
+@Test func aFormat4InvocationIsStartedAgainUnderTheIdentityItHad() throws {
+    let (_, _, engine) = try fetching()
+    var older = try engine.save(wallNowMs: savedAtMs)
+    older.incarnation = nil
+    let format4 = older.toJSON().replacingOccurrences(of: #"{"format":5,"#, with: #"{"format":4,"#)
+    #expect(format4.hasPrefix(#"{"format":4,"#) && !format4.contains("incarnation"))
+    let host = Host()
+    let (policy, restoredEngine) = try machine(host)
+    try restoredEngine.restore(SavedState.fromJSON(format4), wallNowMs: savedAtMs)
+    #expect(policy.incarnation == nil)
+    restoredEngine.step()
+    let again = try #require(host.starts.first)
+    #expect(again.restarted && again.sessionID == root && again.start == 1)
+    #expect(again.incarnation == nil, "the identity it had, which held no incarnation")
+}
+
+/// docs/adr/0150, D6: a session made again under the id an earlier one had is another incarnation, so a host that
+/// keys what it keeps of an invocation under the identity tells its first start from the earlier session's.
+@Test func aSessionMadeAgainUnderItsIdHandsItsHostAnotherIncarnation() throws {
+    let (earlierHost, _, _) = try fetching()
+    let (laterHost, _, _) = try fetching()
+    let earlier = try #require(earlierHost.starts.first)
+    let later = try #require(laterHost.starts.first)
+    #expect(earlier.sessionID == later.sessionID && earlier.invokeID == later.invokeID && earlier.start == later.start)
+    #expect(earlier.incarnation != nil && later.incarnation != nil)
+    #expect(earlier.incarnation != later.incarnation)
 }
 
 /// docs/adr/0107, D4: the first start of `fetch` is numbered 1, and the saved state holds the

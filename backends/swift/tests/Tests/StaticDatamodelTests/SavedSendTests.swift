@@ -33,7 +33,7 @@ private func sharedFixture(_ name: String) throws -> String {
 
 private func startedTimers() throws -> (StaticTimersPolicy, Engine<StaticTimersPolicy>, ManualClock) {
     let policy = StaticTimersPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     let clock = ManualClock()
     engine.setClock(clock)
@@ -137,7 +137,7 @@ private func refusal(_ body: () throws -> Void) -> String? {
     // `idlocation` ids come from a count the saved state holds, so the sends a restored machine arms are
     // never named as one the earlier run already handed to the document.
     let policy = StaticSendIdlocationPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()

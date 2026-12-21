@@ -272,14 +272,19 @@ public struct SavedState: Equatable, Sendable {
     /// running invocation again under the number it had.
     public static let format4 = 4
 
+    /// Format 5: format 4 with the incarnation of the tree's root, written once, at the root, right after its id
+    /// (docs/adr/0150, D6): every session of the tree holds it. The rest is format 4's.
+    public static let format5 = 5
+
     /// The newest format version this runtime writes, which it writes for every tree; it reads this one and
-    /// formats 1, 2 and 3.
-    public static let format = format4
+    /// formats 1, 2, 3 and 4.
+    public static let format = format5
 
     /// The stability status of the saved-state wire surface, held in lockstep with `x-sce-schema-status` in
     /// `schemas/sce-saved-state.v1.schema.json`, `schemas/sce-saved-state.v2.schema.json`,
-    /// `schemas/sce-saved-state.v3.schema.json` and `schemas/sce-saved-state.v4.schema.json`, the surface's four
-    /// formats (`SCE_WIRE_CONTRACTS.md`). A flip to `"stable"` changes all five in one commit.
+    /// `schemas/sce-saved-state.v3.schema.json`, `schemas/sce-saved-state.v4.schema.json` and
+    /// `schemas/sce-saved-state.v5.schema.json`, the surface's five formats (`SCE_WIRE_CONTRACTS.md`). A flip to
+    /// `"stable"` changes all six in one commit.
     public static let schemaStatus = "pre-release"
 
     /// The shape of the document the machine was generated from: a digest the generator computes of every
@@ -322,6 +327,12 @@ public struct SavedState: Equatable, Sendable {
     /// format-1 state, which holds none.
     public var invokeStarts: [SavedEntry<Int64>]
 
+    /// The incarnation of the tree's root (docs/adr/0150, D6), which a restore binds with the id and every session
+    /// of the tree holds: read from the root of a format-5 text into each of its sessions, and written once, at the
+    /// root. Nil for a tree read from a text before format 5, which held none and is written back without one, and
+    /// for a format-1 state.
+    public var incarnation: Incarnation?
+
     /// The `<invoke>`s a declared host invoker is running, by type and id. A restored machine starts each again
     /// from the request it was started with, with the deadline it had left.
     public var hostInvokes: [SavedHostInvoke]
@@ -361,9 +372,10 @@ public struct SavedState: Equatable, Sendable {
         invokes: SavedInvokes = .restarted([]), sessionID: String = "", invokeStarts: [SavedEntry<Int64>] = [],
         hostInvokes: [SavedHostInvoke] = [], hostInvokeToken: Int64 = 0, autoSendSeq: Int64 = 0,
         external: [SavedEvent] = [], revisions: [SavedEntry<SavedRevision>] = [], features: [String]? = nil,
-        hostInvokeStarts: [SavedEntry<Int64>] = []
+        hostInvokeStarts: [SavedEntry<Int64>] = [], incarnation: Incarnation? = nil
     ) {
         self.hostInvokeStarts = hostInvokeStarts
+        self.incarnation = incarnation
         self.shape = shape
         self.configuration = configuration
         self.current = current
@@ -381,8 +393,10 @@ public struct SavedState: Equatable, Sendable {
         self.features = features
     }
 
-    /// The format this state is written in: format 3 for a tree of sessions, whichever format it was read from
-    /// (docs/adr/0090, section 7), and format 1 for a state that names its running children by id alone.
+    /// The format this state is written in: the newest, `format`, for a tree of sessions, whichever format it was
+    /// read from (docs/adr/0090, section 7; docs/adr/0107, D4), a tree read before format 5 without an incarnation,
+    /// which it held none of (docs/adr/0150, D6); and format 1 for a state that names its running children by id
+    /// alone.
     public var formatVersion: Int {
         switch invokes {
         case .restarted: return Self.format1
@@ -549,7 +563,7 @@ extension SavedChild {
             (key: "start", value: counted(start)),
             (key: "invokeid", value: .text(invokeID)),
             (key: "document", value: .text(document)),
-            (key: "session", value: .object(session.sessionMembers(format: format))),
+            (key: "session", value: .object(session.sessionMembers(format: format, root: false))),
         ])
     }
 }
@@ -560,17 +574,21 @@ extension SavedState {
     public func toJSON() -> String {
         let format = formatVersion
         var members: Members = [(key: "format", value: number(Int64(format)))]
-        members.append(contentsOf: sessionMembers(format: format))
+        members.append(contentsOf: sessionMembers(format: format, root: true))
         return writeJSON(.object(members))
     }
 
     /// The members of this session, in a text of `format`, in the order every backend writes them: format 1's,
     /// and in a tree `sessionid` after `shape` and `invokestarts` after `invokes`, each running child's session
-    /// written by the same rule.
-    fileprivate func sessionMembers(format: Int) -> Members {
+    /// written by the same rule. `root` says whether it is the root of the text, which alone writes the tree's
+    /// incarnation, right after its id; a child holds its root's, which the text holds once (docs/adr/0150, D6).
+    fileprivate func sessionMembers(format: Int, root: Bool) -> Members {
         var members: Members = [(key: "shape", value: .text(shape))]
         if case .resumed = invokes {
             members.append((key: "sessionid", value: .text(sessionID)))
+            if root, let incarnation {
+                members.append((key: "incarnation", value: .text(incarnation.text)))
+            }
         }
         members.append((key: "configuration", value: texts(configuration)))
         members.append((key: "current", value: .text(current)))
@@ -925,6 +943,10 @@ extension SavedChild {
         if session.member("format") != nil {
             throw StateRefusal("'\(what).session' states a format, which only the root of a tree does")
         }
+        // docs/adr/0150, D6: a child holds its root's incarnation, which the text holds once, at the root.
+        if session.member("incarnation") != nil {
+            throw StateRefusal("'\(what).session' holds an incarnation, which only the root of a tree does")
+        }
         let read: SavedState
         do {
             read = try SavedState.readSession(session, format: format)
@@ -938,7 +960,7 @@ extension SavedChild {
 }
 
 extension SavedState {
-    /// Reads `sce-saved-state` JSON, of format 1, 2, 3 or 4, judged by its `format` before anything else. The shape
+    /// Reads `sce-saved-state` JSON, of format 1, 2, 3, 4 or 5, judged by its `format` before anything else. The shape
     /// is not judged here: the machine that restores it knows its own.
     public static func fromJSON(_ text: String) throws -> SavedState {
         let value: JSONValue
@@ -955,12 +977,42 @@ extension SavedState {
         case .number("2"): format = format2
         case .number("3"): format = format3
         case .number("4"): format = format4
+        case .number("5"): format = format5
         default:
             throw StateRefusal(
-                "the saved state is format \(writeJSON(written)), and this runtime reads formats \(format1), \(format2), \(format3) and \(format4)"
+                "the saved state is format \(writeJSON(written)), and this runtime reads formats \(format1), \(format2), \(format3), \(format4) and \(format5)"
             )
         }
-        return try readSession(value, format: format)
+        var state = try readSession(value, format: format)
+        state.hold(try readIncarnation(value, format: format))
+        return state
+    }
+
+    /// The incarnation `root`, the root of a text of `format`, holds (docs/adr/0150, D6): its `incarnation`, 32
+    /// lowercase hexadecimal digits, in a text of format 5 or later, where a root saved before format 5 and written
+    /// again holds none; nil in a text of an earlier format, which holds none, and refused there.
+    private static func readIncarnation(_ root: JSONValue, format: Int) throws -> Incarnation? {
+        guard let written = root.member("incarnation") else { return nil }
+        if format < format5 {
+            throw StateRefusal(
+                "the saved state is format \(format) and holds an 'incarnation', which a text of format \(format5) or later holds")
+        }
+        guard case .text(let text) = written else { throw StateRefusal("'incarnation' is not a text") }
+        guard let incarnation = Incarnation(text: text) else {
+            throw StateRefusal("'incarnation' (\(text)) is not 16 bytes written as 32 lowercase hexadecimal digits")
+        }
+        return incarnation
+    }
+
+    /// Makes `incarnation`, the root's, this session's and that of every session of the tree below it.
+    private mutating func hold(_ incarnation: Incarnation?) {
+        self.incarnation = incarnation
+        if case .resumed(var children) = invokes {
+            for at in children.indices {
+                children[at].session.hold(incarnation)
+            }
+            invokes = .resumed(children)
+        }
     }
 
     /// The session `object` holds, of a text of `format`: the root, or a child's `session`, which states no

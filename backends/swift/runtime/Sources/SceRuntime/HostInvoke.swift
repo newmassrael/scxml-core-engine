@@ -39,6 +39,14 @@ public struct HostInvokeRequest: Equatable {
     /// site fills it; the engine holds no session of its own.
     public var sessionID: String
 
+    /// The incarnation of the root of the session that started the invocation
+    /// (docs/adr/0150, D6), filled with `sessionID`: drawn when the root was created,
+    /// kept by a restore and drawn anew for a session made again under the same id, so
+    /// a host that keys what it keeps of an invocation under it tells the two apart.
+    /// Nil for a session restored from a saved state that held none, which keeps the
+    /// identity it was started under.
+    public var incarnation: Incarnation?
+
     /// Says this start is a restore starting the invocation again.
     public var restarted: Bool
 
@@ -71,6 +79,7 @@ public struct HostInvokeRequest: Equatable {
         eventData: String = "",
         content: String = "",
         sessionID: String = "",
+        incarnation: Incarnation? = nil,
         restarted: Bool = false,
         token: UInt64 = 0,
         start: UInt64 = 0
@@ -82,6 +91,7 @@ public struct HostInvokeRequest: Equatable {
         self.eventData = eventData
         self.content = content
         self.sessionID = sessionID
+        self.incarnation = incarnation
         self.restarted = restarted
         self.token = token
         self.start = start

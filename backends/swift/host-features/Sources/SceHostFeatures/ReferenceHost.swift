@@ -32,24 +32,32 @@ public enum HostOutcome: Equatable, Sendable {
 }
 
 /// The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1,
-/// "Identity"): the session that started it, the `<invoke>`'s id, and which start of
-/// that `<invoke>` in that session it is. A restore starts a running invocation again
-/// under the identity it had, so two starts with one identity are one operation asked
-/// twice. Compared and hashed by the UTF-8 bytes of its texts, as the store's keys are.
+/// "Identity"): the session that started it, the incarnation of that session's root, the
+/// `<invoke>`'s id, and which start of that `<invoke>` in that session it is. A restore
+/// starts a running invocation again under the identity it had, so two starts with one
+/// identity are one operation asked twice. Compared and hashed by the UTF-8 bytes of its
+/// texts, as the store's keys are.
 public struct Invocation: Hashable, Sendable {
     public var sessionID: String
     public var id: String
     public var start: UInt64
 
-    public init(sessionID: String, id: String, start: UInt64) {
+    /// The incarnation of the session's root (docs/adr/0150, D6): drawn when the root was
+    /// created, kept by a restore and drawn anew for a session made again under the same
+    /// id. Nil for a session restored from a saved state that held none, which keeps the
+    /// identity it was started under.
+    public var incarnation: Incarnation?
+
+    public init(sessionID: String, id: String, start: UInt64, incarnation: Incarnation? = nil) {
         self.sessionID = sessionID
         self.id = id
         self.start = start
+        self.incarnation = incarnation
     }
 
     public static func == (lhs: Invocation, rhs: Invocation) -> Bool {
-        lhs.start == rhs.start && lhs.sessionID.utf8.elementsEqual(rhs.sessionID.utf8)
-            && lhs.id.utf8.elementsEqual(rhs.id.utf8)
+        lhs.start == rhs.start && lhs.incarnation == rhs.incarnation
+            && lhs.sessionID.utf8.elementsEqual(rhs.sessionID.utf8) && lhs.id.utf8.elementsEqual(rhs.id.utf8)
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -61,6 +69,7 @@ public struct Invocation: Hashable, Sendable {
             }
         }
         hasher.combine(start)
+        hasher.combine(incarnation)
     }
 }
 

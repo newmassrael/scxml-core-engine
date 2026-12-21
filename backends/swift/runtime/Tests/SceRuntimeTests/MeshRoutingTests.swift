@@ -63,7 +63,7 @@ private func makeChild() -> InvokedSession<ScriptedPolicy> {
         FlatTransition(event: .errorExecution, target: .busy),
     ]
     policy.transitions[.busy] = [FlatTransition(event: .again, target: .done)]
-    return InvokedSession(policy: policy, sessionID: "parent.child", queue: ParentEventQueue())
+    return InvokedSession(policy: policy, sessionID: "parent.child", incarnation: nil, queue: ParentEventQueue())
 }
 
 private func makeParent(

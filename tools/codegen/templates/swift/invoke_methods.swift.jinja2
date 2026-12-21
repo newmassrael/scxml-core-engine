@@ -283,6 +283,7 @@
         let session = InvokedSession(
             policy: childPolicy,
             sessionID: childSessionID,
+            incarnation: incarnation,
             queue: ParentEventQueue(parentSessionID: sessionID)
         )
         // W3C SCXML 6.4.1: tracked before the child initializes.
@@ -379,6 +380,7 @@
         let stubSession = InvokedSession(
             policy: childPolicy,
             sessionID: childSessionID,
+            incarnation: incarnation,
             queue: ParentEventQueue(parentSessionID: sessionID)
         )
         stubSession.engine.setClock(engine.clock())
@@ -418,6 +420,7 @@
             let session = InvokedSession(
                 policy: childPolicy,
                 sessionID: childSessionID,
+                incarnation: incarnation,
                 queue: ParentEventQueue(parentSessionID: sessionID)
             )
             session.engine.setClock(engine.clock())
@@ -650,7 +653,8 @@
 {% elif invoke_info.content %}
             content: "{{ invoke_info.content | escape_swift }}",
 {% endif %}
-            sessionID: sessionID
+            sessionID: sessionID,
+            incarnation: incarnation
         )
         if !engine.performHostInvoke(request) {
 {% if 'error.execution' in model.events %}

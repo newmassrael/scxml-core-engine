@@ -337,8 +337,9 @@ private func putIf(
 }
 
 /// docs/adr/0107, D4: a put-if started again under the identity it had is answered with its
-/// first result and writes nothing, and a start of another number, of another session or of
-/// another `<invoke>` is an operation of its own.
+/// first result and writes nothing, and a start of another number, of another session, of
+/// another `<invoke>` or of another incarnation of its session's root (docs/adr/0150, D6) is an
+/// operation of its own.
 @Test func aPutIfRepeatedUnderItsIdentityIsAnsweredWithItsFirstResult() throws {
     let (host, _) = hostOn()
     let first = Invocation(sessionID: "s1", id: "putif", start: 1)
@@ -352,16 +353,19 @@ private func putIf(
     for other in [
         Invocation(sessionID: "s1", id: "putif", start: 2), Invocation(sessionID: "s2", id: "putif", start: 1),
         Invocation(sessionID: "s1", id: "other", start: 1),
+        Invocation(
+            sessionID: "s1", id: "putif", start: 1,
+            incarnation: try #require(Incarnation(bytes: [UInt8](repeating: 1, count: Incarnation.size)))),
     ] {
         let lost = try record(putIf(host, "k", "b", "0", other))
         #expect(lost.member("written") == .bool(false), "\(other)")
         #expect(lost.member("version") == .text("1"), "\(other)")
     }
     let starts = host.takeStarts()
-    #expect(starts.count == 5)
+    #expect(starts.count == 6)
     #expect(
         starts.map { "\($0.sessionID) \($0.id) \($0.number)" }
-            == ["s1 putif 1", "s1 putif 1", "s1 putif 2", "s2 putif 1", "s1 other 1"])
+            == ["s1 putif 1", "s1 putif 1", "s1 putif 2", "s2 putif 1", "s1 other 1", "s1 putif 1"])
 }
 
 /// A refusal is no result, and a failure is a result a repeat answers.
