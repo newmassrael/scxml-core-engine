@@ -146,6 +146,9 @@ type ReferenceHost struct {
 	// invocation: what a repeat of that identity is answered with
 	// (docs/adr/0107, D4).
 	firstResults map[invocationKey]Outcome
+	// bounds are the numbers of the named bounds an exchange is judged by: the
+	// library's until the embedding gives its build's.
+	bounds NamedBounds
 }
 
 // NewReferenceHost is a host reading clock and carrying HTTP over transport, with
@@ -158,8 +161,15 @@ func NewReferenceHost(clock ClockSource, transport Transport) *ReferenceHost {
 		faults:       map[string]string{},
 		provider:     NewScriptedProvider(),
 		firstResults: map[invocationKey]Outcome{},
+		bounds:       LibraryBounds(),
 	}
 }
+
+// SetNamedBounds judges an exchange by bounds from here on: the numbers the
+// build of the machine this host serves gave the records' named bounds, which
+// the machine declares as constants (docs/adr/0150, D1). A request past one is
+// refused and a response past one fails response_too_large.
+func (h *ReferenceHost) SetNamedBounds(bounds NamedBounds) { h.bounds = bounds }
 
 // SetFaults injects failures: each operation type named fails with the code it
 // maps to, once the request has been accepted. An empty map ends them.
@@ -265,7 +275,7 @@ func (h *ReferenceHost) perform(operation, id string, params Params, restarted b
 	case "sce-host-notify-post", "sce-host-notify-cancel":
 		refused = params["id"] == ""
 	case "sce-host-http-fetch":
-		refused = !acceptable(params["method"], params["url"], params["headers"])
+		refused = !acceptable(params["method"], params["url"], params["headers"], params["body"], h.bounds)
 	case ModelGenerate:
 		refused = h.refusesGeneration(id, params)
 	}
