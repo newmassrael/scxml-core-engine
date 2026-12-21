@@ -2644,6 +2644,10 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
     // saved state), bound when the machine is built and never empty
     // (docs/adr/0045): drawn, given by the host, or given by the parent.
     pub session_id: Option<String>,
+    // docs/adr/0150, D6: the incarnation of the session's root, drawn with its
+    // id or given with it, its parent's for a child, and the one a restore
+    // binds: none for a tree restored from a text saved before it was held.
+    pub incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>,
 {% endif %}
 {% if model.needs_script_engine %}
     // Engine DI Parity RFC (Path B+): per-instance script engine. The
@@ -2769,6 +2773,16 @@ pub struct {{ machine_name }}Policy{{ policy_slot_decl }} {
    draws a session id: the predicate `helpers::session_id::drawn` is compiled
    under. #}
 {% set draws_cfg = '#[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]' %}
+{# docs/adr/0150, D6: the incarnation of a root session, drawn with its id and
+   from the same source, so a constructor that is given the id draws it only
+   where `new` draws an id (`draws_given_cfg`), and `new_with_identity` is
+   given both everywhere. A `no_std` machine holds none: it runs no host-run
+   invocation and has no saved state, the two things that hand the identity on.
+   `build` takes it after the session id. #}
+{% set incarnation_type = "::sce_rust_runtime::helpers::session_id::Incarnation" %}
+{% set incarnation_param = "" if no_std else ", incarnation: Option<" ~ incarnation_type ~ ">" %}
+{% set drawn_incarnation = "" if no_std else ", Some(::sce_rust_runtime::helpers::session_id::drawn_incarnation())" %}
+{% set draws_given_cfg = "" if no_std else draws_cfg %}
 {# docs/SCE_TEST_PROFILE.md §11.5: what a module parameter starts at before its
    component fills it. It has no initial value of the document's, so it starts
    at its type's default, which nothing reads; the machine's own type for an
@@ -3046,6 +3060,9 @@ Default::default()
 {{ policy_field(form, "sce_algorithm_seed", "sce_map_seeds.draw()") }}
 {% endif %}
 {{ policy_field(form, "session_id", "session_id" if no_std else "Some(session_id)") }}
+{% if not no_std %}
+{{ policy_field(form, "incarnation", "incarnation") }}
+{% endif %}
 {% if model.needs_script_engine %}
 {{ policy_field(form, "script_engine_initialized", "false") }}
 {{ policy_field(form, "handed_values", "sce_rust_runtime::helpers::invoke_processing::HandedValues::default()") }}
@@ -3144,9 +3161,9 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 
 {% endif %}
 {% if open_values %}
-    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ incarnation_param }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
 {% else %}
-    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> &'s mut Self {
+    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ incarnation_param }}{{ ctor_rest_params }}) -> &'s mut Self {
 {% endif %}
 {# SCE Accepted Subset §2.15: each sce-static variable's initial value, in
    declaration order, after the values the deployment supplies (docs/adr/0109,
@@ -3285,6 +3302,17 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// A value outside its range{% if open_lifetime %}, a run whose length is past what an index
     /// counts, and a run lent shorter than the values need,{% endif %} is refused by
     /// name ([`::sce_rust_runtime::OpenRefused`]), and no machine is opened.
+{% if not no_std %}
+    ///
+    /// The session's incarnation is drawn with the runtime's randomness
+    /// (docs/adr/0150, D6), so this is absent on a target with no source of it
+    /// the runtime reads (`wasm32-unknown-unknown`): a host there gives the
+    /// incarnation with the id, through
+    /// [`open_with_identity`](Self::open_with_identity).
+{% endif %}
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn open(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::open_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3297,12 +3325,44 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     ///
     /// As [`open`](Self::open): every value and every run is judged before
     /// anything is written, and a refused open leaves the slot as it was.
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn open_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+        Self::build_in_place(slot, {{ proven_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }})
     }
+{% if not no_std %}
+
+    /// [`open`](Self::open) under the session id and the incarnation its host
+    /// gives (docs/adr/0150, D6): on every target, and the way a machine is
+    /// opened on one with no source of randomness the runtime reads. A test
+    /// that holds a saved text gives a fixed one, as it gives a fixed id.
+{% if has_native_duties %}
+    /// A host whose `REALIZATION` is `Simulates` does not compile here.
+{% endif %}
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_with_identity(session_id: ::sce_rust_runtime::helpers::session_id::SessionId, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::open_with_identity_in_place(slot, session_id, incarnation{{ ctor_rest_args }}))
+    }
+
+    /// [`open_with_identity`](Self::open_with_identity), opened in `slot`.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_with_identity_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+{% if has_native_duties %}
+        let () = Self::HOST_PERFORMS_DUTIES;
+{% endif %}
+        Self::build_in_place(slot, {{ proven_session_id }}, Some(incarnation){{ ctor_rest_args }})
+    }
+{% endif %}
 {% if has_native_duties %}
 
     /// [`open`](Self::open) with a host that only simulates its duties — a
@@ -3311,6 +3371,9 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`open`](Self::open).
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn open_simulated(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::open_simulated_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3320,9 +3383,35 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`open`](Self::open).
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn open_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
-        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+        Self::build_in_place(slot, {{ proven_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }})
     }
+{% if not no_std %}
+
+    /// [`open_with_identity`](Self::open_with_identity) with a host that only
+    /// simulates its duties — a recorder, a test double — as the caller's
+    /// statement that it means to.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_simulated_with_identity(session_id: ::sce_rust_runtime::helpers::session_id::SessionId, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::open_simulated_with_identity_in_place(slot, session_id, incarnation{{ ctor_rest_args }}))
+    }
+
+    /// [`open_simulated_with_identity`](Self::open_simulated_with_identity),
+    /// opened in `slot`.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_simulated_with_identity_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+        Self::build_in_place(slot, {{ proven_session_id }}, Some(incarnation){{ ctor_rest_args }})
+    }
+{% endif %}
 {% endif %}
 {% else %}
 {% if not no_std %}
@@ -3334,8 +3423,8 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% endif %}
     ///
     /// Absent on a target with no source of randomness the runtime reads
-    /// (`wasm32-unknown-unknown`): a host there gives the id, through
-    /// [`new_with_session_id`](Self::new_with_session_id).
+    /// (`wasm32-unknown-unknown`): a host there gives the id and the
+    /// incarnation, through [`new_with_identity`](Self::new_with_identity).
     {{ draws_cfg }}
     pub fn new({{ ctor_params }}) -> Self {
         ::sce_rust_runtime::place::by_value(|slot| Self::new_in_place(slot{{ ctor_rest_args }}))
@@ -3349,7 +3438,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ drawn_incarnation }}{{ ctor_rest_args }})
     }
 {% if has_native_duties %}
 
@@ -3363,7 +3452,7 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// [`new_simulated`](Self::new_simulated), built in `slot`.
     {{ draws_cfg }}
     pub fn new_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>{{ ctor_rest_params }}) -> &'s mut Self {
-        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ drawn_incarnation }}{{ ctor_rest_args }})
     }
 {% endif %}
 {% endif %}
@@ -3392,15 +3481,20 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// not trust hands a seed drawn from entropy.
 {% endif %}
 {% else %}
-    /// With [`new_with_checked_session_id`](Self::new_with_checked_session_id),
-    /// the way this machine is built on `wasm32-unknown-unknown`, which has no
-    /// source of randomness the runtime reads.
+    /// The session's incarnation is drawn with the runtime's randomness
+    /// (docs/adr/0150, D6), so this is absent on a target with no source of it
+    /// the runtime reads (`wasm32-unknown-unknown`): a host there gives the
+    /// incarnation with the id, through
+    /// [`new_with_identity`](Self::new_with_identity).
 {% endif %}
     ///
     /// # Errors
     ///
     /// An id that is not an XML Nmtoken (the empty text, a space, a `#`) is
     /// refused with the reason, and no machine is built.
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3414,12 +3508,50 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id): the id is judged
     /// before anything is written, and a refused one leaves the slot as it was.
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ ctor_rest_args }}))
+        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }}))
     }
+{% if not no_std %}
+
+    /// Build the machine under the session id and the incarnation its host
+    /// gives (docs/adr/0150, D6): on every target, and the way this machine is
+    /// built on one with no source of randomness the runtime reads
+    /// (`wasm32-unknown-unknown`). A host that keeps its sessions gives an
+    /// incarnation drawn from its own source when it creates a root, and a test
+    /// that holds a saved text gives a fixed one, as it gives a fixed id. A
+    /// restore binds the saved incarnation in its place.
+{% if has_native_duties %}
+    /// A host whose `REALIZATION` is `Simulates` does not compile here.
+{% endif %}
+    ///
+    /// # Errors
+    ///
+    /// An id that is not an XML Nmtoken (the empty text, a space, a `#`) is
+    /// refused with the reason, and no machine is built.
+    pub fn new_with_identity(session_id: {{ given_param_type }}, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_identity_in_place(slot, session_id, incarnation{{ ctor_rest_args }}))
+    }
+
+    /// [`new_with_identity`](Self::new_with_identity), built in `slot` with no
+    /// copy of it on any stack (docs/adr/0175).
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_identity`](Self::new_with_identity): the id is judged
+    /// before anything is written, and a refused one leaves the slot as it was.
+    pub fn new_with_identity_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+{% if has_native_duties %}
+        let () = Self::HOST_PERFORMS_DUTIES;
+{% endif %}
+        Ok(Self::build_in_place(slot, {{ given_session_id }}, Some(incarnation){{ ctor_rest_args }}))
+    }
+{% endif %}
 {% if has_native_duties %}
 
     /// [`new_with_session_id`](Self::new_with_session_id) with a host that only
@@ -3429,6 +3561,9 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id).
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_simulated_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
         ::sce_rust_runtime::place::try_by_value(|slot| Self::new_simulated_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
@@ -3439,9 +3574,35 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// # Errors
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id).
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_simulated_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
-        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ ctor_rest_args }}))
+        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }}))
     }
+{% if not no_std %}
+
+    /// [`new_with_identity`](Self::new_with_identity) with a host that only
+    /// simulates its duties — a recorder, a test double — as the caller's
+    /// statement that it means to.
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_session_id`](Self::new_with_session_id).
+    pub fn new_simulated_with_identity(session_id: {{ given_param_type }}, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_simulated_with_identity_in_place(slot, session_id, incarnation{{ ctor_rest_args }}))
+    }
+
+    /// [`new_simulated_with_identity`](Self::new_simulated_with_identity),
+    /// built in `slot`.
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_session_id`](Self::new_with_session_id).
+    pub fn new_simulated_with_identity_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}, incarnation: {{ incarnation_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        Ok(Self::build_in_place(slot, {{ given_session_id }}, Some(incarnation){{ ctor_rest_args }}))
+    }
+{% endif %}
 {% endif %}
 
     /// [`new_with_session_id`](Self::new_with_session_id) under an id already
@@ -3451,31 +3612,43 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% if has_native_duties %}
     /// A host whose `REALIZATION` is `Simulates` does not compile here.
 {% endif %}
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Self {
         ::sce_rust_runtime::place::by_value(|slot| Self::new_with_checked_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
 
     /// [`new_with_checked_session_id`](Self::new_with_checked_session_id), built
     /// in `slot` with no copy of it on any stack (docs/adr/0175).
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+        Self::build_in_place(slot, {{ proven_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }})
     }
 {% if has_native_duties %}
 
     /// [`new_with_checked_session_id`](Self::new_with_checked_session_id) with a
     /// host that only simulates its duties — a recorder, a test double — as the
     /// caller's statement that it means to.
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_simulated_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Self {
         ::sce_rust_runtime::place::by_value(|slot| Self::new_simulated_with_checked_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
     }
 
     /// [`new_simulated_with_checked_session_id`](Self::new_simulated_with_checked_session_id),
     /// built in `slot`.
+{% if not no_std %}
+    {{ draws_cfg }}
+{% endif %}
     pub fn new_simulated_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
-        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+        Self::build_in_place(slot, {{ proven_session_id }}{{ drawn_incarnation }}{{ ctor_rest_args }})
     }
 {% endif %}
 {% if const_buildable %}
@@ -3513,18 +3686,19 @@ impl{{ policy_slot_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
     /// The policy of a child its parent invokes, under the id the tree gives it,
     /// `<parent>.<invokeid>` (docs/adr/0045): formed by the parent from its own
     /// id and the invoke id, both held to the rule already, so it is not
-    /// judged again.
-    pub(crate) fn for_child(session_id: String{{ ctor_rest_params }}) -> Self {
-        ::sce_rust_runtime::place::by_value(|slot| Self::for_child_in_place(slot, session_id{{ ctor_rest_args }}))
+    /// judged again. `incarnation` is its root's, which the parent holds
+    /// (docs/adr/0150, D6): nothing is drawn for a child.
+    pub(crate) fn for_child(session_id: String{{ incarnation_param }}{{ ctor_rest_params }}) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::for_child_in_place(slot, session_id, incarnation{{ ctor_rest_args }}))
     }
 
     /// [`for_child`](Self::for_child), built in `slot`: the policy of a child
     /// its parent builds in the child's own box (docs/adr/0175, D5).
-    pub(crate) fn for_child_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String{{ ctor_rest_params }}) -> &'s mut Self {
+    pub(crate) fn for_child_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String{{ incarnation_param }}{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build_in_place(slot, session_id{{ ctor_rest_args }})
+        Self::build_in_place(slot, session_id, incarnation{{ ctor_rest_args }})
     }
 {% endif %}
 {% endif %}
@@ -4646,6 +4820,18 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     fn bind_session_id(&mut self, session_id: &str) {
         self.session_id = Some(session_id.to_string());
     }
+
+    // docs/adr/0150, D6: the incarnation of this session's root, which every
+    // identity it hands a host holds.
+    fn own_incarnation(&self) -> Option<::sce_rust_runtime::helpers::session_id::Incarnation> {
+        self.incarnation
+    }
+
+    // docs/adr/0150, D6: a restored session carries on under its saved
+    // incarnation, none for a tree saved before one was held.
+    fn bind_incarnation(&mut self, incarnation: Option<::sce_rust_runtime::helpers::session_id::Incarnation>) {
+        self.incarnation = incarnation;
+    }
 {% else %}
 
     // docs/adr/0045: this session's own id, the one its host gave.
@@ -4865,8 +5051,9 @@ pub struct {{ machine_name }}Component {
 
 impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component {
     fn start(&mut self, context: ::sce_rust_runtime::test::ComponentContext) {
-        // The session is named by the component, and named rather than drawn,
-        // so the component builds on a target with no randomness too. The name
+        // The session is named by the component rather than drawn, and its
+        // incarnation drawn with the runtime's randomness (docs/adr/0150, D6),
+        // as a test run starts each component afresh. The name
         // is `mtc` or the id of the `<invoke>` that creates the PTC
         // (`ComponentContext::create`, which creates nothing under a name its
         // configuration has no PTC of), and every `<invoke id>` is refused

@@ -4317,6 +4317,7 @@ mod tests {
                 pending,
                 invokes: SavedInvokes::Resumed(Vec::new()),
                 session_id: alloc::format!("room-{}", self.key),
+                incarnation: None,
                 invoke_starts: Vec::new(),
                 host_invokes: Vec::new(),
                 host_invoke_starts: Vec::new(),

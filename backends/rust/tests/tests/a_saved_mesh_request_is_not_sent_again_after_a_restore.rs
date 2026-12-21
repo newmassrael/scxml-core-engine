@@ -33,6 +33,12 @@ const SHARED_ASKING: &str = include_str!(
     "../../../../sce-build/tests/fixtures/host_processor/saved/statechart_static_mesh_request_asking.json"
 );
 
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
+
 /// The wall-clock moment the shared instance was saved at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
@@ -50,7 +56,8 @@ fn register(engine: &mut Engine<Policy>, log: &Log) {
 /// it, given the session id the shared tree fixtures name their root by.
 fn asking() -> (Engine<Policy>, Log) {
     let log = Log::default();
-    let mut engine = Engine::new(Policy::new_with_session_id("fixture-root").expect("an Nmtoken"));
+    let mut engine =
+        Engine::new(Policy::new_with_identity("fixture-root", INCARNATION).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
     register(&mut engine, &log);
     let Ok(()) = engine.initialize();

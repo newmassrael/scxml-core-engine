@@ -25,6 +25,12 @@ use sce_rust_tests::integration::static_datamodel::static_invoke_tree_sm::{
 /// The session id the shared tree fixtures give their root.
 const ROOT: &str = "fixture-root";
 
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
+
 /// The session `worker` is: the root's id and the id its first start is
 /// started under (`<state>.<start>.<invoke>`).
 const WORKER: &str = "fixture-root.working.1.worker";
@@ -56,8 +62,9 @@ fn serve(engine: &mut Engine<StaticInvokeTreePolicy>) -> Starts {
 
 /// A root built under `ROOT`, served, and initialized.
 fn started() -> (Engine<StaticInvokeTreePolicy>, Starts) {
-    let mut engine =
-        Engine::new(StaticInvokeTreePolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        StaticInvokeTreePolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
+    );
     engine.set_clock(SceClock::Manual(0));
     let starts = serve(&mut engine);
     let Ok(()) = engine.initialize();
@@ -89,6 +96,8 @@ fn a_childs_invocation_reaches_the_roots_invoker_and_is_ended_through_the_root()
         request.session_id, WORKER,
         "the request names the child session that made it"
     );
+    // docs/adr/0150, D6: a child is of its root's incarnation.
+    assert_eq!(request.incarnation, Some(INCARNATION));
     assert!(!request.restarted);
 
     engine
@@ -168,6 +177,9 @@ fn a_resumed_childs_invocation_starts_again_at_its_first_drive() {
     let request = only_start(&again);
     assert!(request.restarted, "started again from the saved request");
     assert_eq!(request.session_id, WORKER);
+    // docs/adr/0150, D6: the root's saved incarnation, which the restore bound
+    // before it built the child, and not the one the new policy drew.
+    assert_eq!(request.incarnation, Some(INCARNATION));
     assert_eq!(request.invoke_id, "clock");
     assert_ne!(request.token, first.token, "a new token");
 

@@ -1375,6 +1375,24 @@ pub trait StatePolicy: Sized {
     #[cfg(feature = "std")]
     fn bind_session_id(&mut self, _session_id: &str) {}
 
+    /// The incarnation of this session's root (ADR 0150, D6): drawn or given
+    /// when the root was created, its parent's for a child, or the one a
+    /// restore bound. Every identity the session hands a host holds it
+    /// ([`crate::HostInvokeRequest::incarnation`]). `None` for a session
+    /// restored from a saved state that held none, which keeps the identity it
+    /// was started under, and the default of a policy written by hand.
+    #[cfg(feature = "std")]
+    fn own_incarnation(&self) -> Option<crate::helpers::session_id::Incarnation> {
+        None
+    }
+
+    /// Bind this session to `incarnation`, the one a saved tree of sessions
+    /// holds for its root, in place of the one it was created with, `None`
+    /// included: a restored session carries on under the identity it had
+    /// (ADR 0150, D6). A policy that holds none has none to bind.
+    #[cfg(feature = "std")]
+    fn bind_incarnation(&mut self, _incarnation: Option<crate::helpers::session_id::Incarnation>) {}
+
     /// §scxml-C-1: deliver a send addressed to one of this machine's children
     /// by the session id its published location names.
     ///
