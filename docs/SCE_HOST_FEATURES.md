@@ -109,6 +109,11 @@
   milliseconds its deadline left; section 5, `sce-host-http-exchange`, served
   on Rust, keeps its request before it sends it and repeats it under its
   invocation's key; section 9, the host's store of kept requests.
+- Amended by: ADR 0150 (D5, step 6 of its order of work): section 5, an
+  exchange names a credential the deployment configured, which the host
+  presents only to its origins and refreshes, and a document writes no header
+  that carries one nor reads one a server hands back; section 9, the host's
+  store of outbound credentials.
 
 A statechart that runs under `datamodel="sce-static"` has no operating system to
 call. What it needs of one (the time, a place to keep a small value, a
@@ -387,7 +392,7 @@ what it saved.
 | Operation | `type` | Request | Result |
 |---|---|---|---|
 | One exchange | `sce-host-http-fetch` | `http_fetch_request`: `method` (8), `url` (`http_url`=2048), `headers` (`http_request_headers`=2048), `body` (`http_request_body`=16384) | `http_fetch_result`: `status` uint16, `headers` string (`http_response_headers`=4096), `body` string (`http_response_body`=16384) |
-| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8 |
+| An exchange retried under its invocation's key | `sce-host-http-exchange` | `http_exchange_request`: those of `http_fetch_request`, and `retry_max` uint8, `retry_initial_ms` uint32, `retry_max_ms` uint32, `retry_multiplier_milli` uint16, `idempotent` bool, `credential` (64) | `http_exchange_result`: those of `http_fetch_result`, and `attempts` uint8 |
 
 Failure codes: `network` (no response was received: name resolution, connection,
 TLS, a timeout, or the connection ended), `response_too_large` (the headers or the
@@ -506,13 +511,47 @@ transient outcome is sent again. It is served on Rust (section 7).
   request was kept: a retry or a restore past it completes `outcome_unknown`
   and sends nothing.
 
+- **The credential** (docs/adr/0150, D5). `credential` names one the
+  deployment configured, empty for none; a document holds the name, never a
+  secret. Its kind is one of five: `bearer` (a static token, `Authorization:
+  Bearer`), `basic` (a user and a password, RFC 7617), `header` (a field and
+  its value, for a key a service issues), `oauth2-client-credentials` (RFC 6749
+  section 4.4, with a scope and a resource of RFC 8707) and `oauth2-refresh`
+  (RFC 6749 section 6); the two that obtain an access token present it as a
+  bearer token, and authenticate to their token endpoint by HTTP Basic (RFC
+  6749 section 2.3.1). It is presented only to the origins (scheme, host, port)
+  the deployment names for it, its header written at each attempt, so neither
+  the kept request nor the result holds it.
+- **The refresh.** An access token is kept with its expiry and obtained again
+  once less than the credential's `refresh_before_s` remains (the deployment's,
+  with no default), or once a server answers `401` with a `Bearer` challenge
+  whose `error` is `invalid_token` (RFC 6750 section 3.1): the request is then
+  sent once more under the new token, which `attempts` counts and `retry_max`
+  does not; a second such `401` is the answer. A refresh claims the
+  credential by a write over the generation it read, calls the token endpoint
+  only once its claim is written, and writes the tokens the endpoint answered
+  over its claim, so of the processes that share the store one redeems a
+  rotating refresh token, and the others wait for its write and use what it
+  wrote. A claim lapses after 60 seconds, so a process that stopped while it
+  held one holds the credential up no longer; a wait for it ends at the
+  invocation's deadline.
+- **What a document does not write or read.** Its header lines write no
+  `Authorization`, `Proxy-Authorization` or `Cookie`, nor the field of the
+  `header` credential its request names; the result leaves out `Set-Cookie`,
+  `Authentication-Info` and `Proxy-Authentication-Info`.
+
 Failure codes besides a fetch's: `unavailable` (the store of kept requests or
 the clock could not be read, or the key ring made no key, before anything was
-sent). Refusal (`invalid_argument`) besides a fetch's: a `retry_max` past 10;
+sent); `credential_refused` (no credential of the name is configured, or the
+URL's origin is not one it names; nothing was sent); and
+`credential_unavailable` (the credential is not provisioned, or its token
+endpoint refused it, `invalid_grant` among the answers, or did not answer).
+Refusal (`invalid_argument`) besides a fetch's: a `retry_max` past 10;
 a `retry_multiplier_milli` below 1000; with `retry_max` above 0, a
 `retry_initial_ms` of 0, a `retry_max_ms` below it, or a `POST` or a `PATCH`
-with `idempotent` false; and a request with `idempotent` true whose header
-lines write `Idempotency-Key`, which the host writes.
+with `idempotent` false; a request with `idempotent` true whose header lines
+write `Idempotency-Key`, which the host writes; a `credential` longer than 64
+bytes; and header lines that write a field a credential carries (above).
 
 **Destination policy** (docs/adr/0109, D4). A transport that reaches the network
 for a server, where the URL a document fetches may come from a client, is built
@@ -912,19 +951,20 @@ These are not built, and nothing here stands in for them:
   health checks, and the metrics port (`sce-rust-metrics`). The reference host
   of these features serves such a program's machine as it serves any other:
   - **Its stores.** One SQLite file holds every store a server keeps
-    (`sce_rust_session_store::SqliteStore`, layout 20): the sessions the pools
+    (`sce_rust_session_store::SqliteStore`, layout 21): the sessions the pools
     keep, each machine's through a handle of its own
     (`SqliteStore::of_machine`), the event journal their sessions say facts
     into and the pools that follow it read (section 16), and the host's
     key-value store (section 3), key ring (section 13), credentials (section
-    14), audit log (section 15) and kept requests of exchanges (section 5);
-    `SqliteStore` is a `SessionStore`, a `KvStore`, a `KeyStore`, a
-    `CredentialStore`, an `AuditStore`, a `JournalStore` and an
-    `ExchangeStore`. A server keeps it sealed at rest: `Sealed<S>`
-    (`sce_rust_crypto::sealed`, docs/SCE_SEALED_RECORD.md) implements each of
-    those contracts over the file, every value a sealed record and every key
-    its keyed digest, under keys of a key ring whose key-encryption key the
-    program holds apart from the file.
+    14), audit log (section 15), and kept requests and outbound credentials of
+    exchanges (section 5); `SqliteStore` is a `SessionStore`, a `KvStore`, a
+    `KeyStore`, a `CredentialStore`, an `AuditStore`, a `JournalStore`, an
+    `ExchangeStore` and an `OutboundCredentialStore`. A server keeps it
+    sealed at rest: `Sealed<S>` (`sce_rust_crypto::sealed`,
+    docs/SCE_SEALED_RECORD.md) implements each of those contracts over the
+    file, every value a sealed record and every key its keyed digest, under
+    keys of a key ring whose key-encryption key the program holds apart from
+    the file.
   - **Its constructor and setters.** Rust's `ReferenceHost::new(clock,
     transport)` keeps its key-value store in memory, and
     `ReferenceHost::with_kv_store(clock, transport, store)` in the store it is
@@ -940,7 +980,10 @@ These are not built, and nothing here stands in for them:
     passwords' hashes (section 17); `set_exchange_store` the store it keeps
     the requests of its exchanges in, in memory until given, and
     `set_exchange_policy` the window and the jitter without which it serves no
-    `sce-host-http-exchange` (section 5). A
+    `sce-host-http-exchange` (section 5); `set_outbound_credentials` the
+    credentials its exchanges present and `set_outbound_credential_store` the
+    store of their secrets, in memory until given, which the operator
+    provisions (`provision_credential`, section 5). A
     server's transport is `NetworkTransport` of `sce-rust-host-http`, built
     with a destination policy (section 5). The audit log's passes are the
     program's to call: `audit_retain` on its schedule and `audit_stop` at the
