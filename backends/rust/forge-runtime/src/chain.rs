@@ -1867,12 +1867,38 @@ impl<T> core::fmt::Debug for Rank<T> {
 /// ([`ChainSiteRule::admit`]): whether it is shown to the hook, and the rank
 /// of its identity as the witness its view's places are read by, `None` for
 /// an identity the admission does not state or a site that states none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteAdmitted<T> {
     /// Whether the entry is shown to the hook.
     pub shown: bool,
     /// The rank of its identity ([`Rank`]).
     pub rank: Option<Rank<T>>,
+}
+
+// `T` only names the tables a rank's place is in, so these hold for every
+// `T`, as they do for `Rank`; a derive would bound `T` itself.
+impl<T> Clone for SiteAdmitted<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for SiteAdmitted<T> {}
+
+impl<T> PartialEq for SiteAdmitted<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.shown == other.shown && self.rank == other.rank
+    }
+}
+
+impl<T> Eq for SiteAdmitted<T> {}
+
+impl<T> core::fmt::Debug for SiteAdmitted<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SiteAdmitted")
+            .field("shown", &self.shown)
+            .field("rank", &self.rank)
+            .finish()
+    }
 }
 
 /// The scans and the admissions of the chains of a generated set
