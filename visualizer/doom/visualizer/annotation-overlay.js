@@ -30,9 +30,24 @@
  * SCE names a node `states.armed.transitions[0]`. The graph here is keyed
  * by state id and edge index. Parsing that string in JavaScript would put
  * a second copy of the path grammar in this file, free to fall behind the
- * Rust that writes it — so the producer publishes `state_id` and
- * `transition_index` beside `node_path`, and this file matches on those.
+ * Rust that writes it — so the producer publishes, beside `node_path`, the
+ * key of the element the node is (`key`), and this file matches on that.
+ *
+ * A key is an object whose fields name the kind of element it names —
+ * `{state_id}` a state, `{state_id, transition_index}` a transition,
+ * `{state_id, invoke_index}` an invoke — and two keys are equal when they
+ * have the same fields with the same values. The kind is in the key, so a
+ * lookup compares keys and never filters on `node_type`: no two nodes of a
+ * document carry the same one.
  */
+
+/**
+ * The one spelling of a key this file compares: its fields in name order,
+ * with their values.
+ */
+function overlayKeyText(key) {
+    return JSON.stringify(Object.keys(key).sort().map((field) => [field, key[field]]));
+}
 
 const SCE_ANNOTATION_UNCLAIMED = 'sce-unclaimed';
 const SCE_ANNOTATION_CLAIMED = 'sce-claimed';
@@ -47,7 +62,7 @@ class AnnotationOverlay {
         if (!overlay || typeof overlay !== 'object') {
             throw new Error('AnnotationOverlay: no overlay given');
         }
-        if (overlay.v !== 1) {
+        if (overlay.v !== 2) {
             // A deployed page outlives the build that produced its data,
             // so an unknown shape is reported rather than half-read.
             throw new Error(`AnnotationOverlay: unknown overlay version ${overlay.v}`);
@@ -56,29 +71,32 @@ class AnnotationOverlay {
         this.fragments = overlay.fragments || [];
 
         // node_path -> node, so a fragment's dependency resolves to the
-        // element it names without re-deriving anything.
+        // element it names without re-deriving anything; and key -> node,
+        // for the element a graph draws.
         this.byPath = new Map();
+        this.byKey = new Map();
         for (const node of this.nodes) {
             this.byPath.set(node.node_path, node);
+            if (node.key) {
+                this.byKey.set(overlayKeyText(node.key), node);
+            }
         }
+    }
+
+    /** Requirement ids the element `key` names claims, or [] when it claims none. */
+    requirementsFor(key) {
+        const node = this.byKey.get(overlayKeyText(key));
+        return node ? node.requirements : [];
     }
 
     /** Requirement ids a state claims, or [] when it claims none. */
     requirementsForState(stateId) {
-        const node = this.nodes.find(
-            (n) => n.node_type === 'state' && n.state_id === stateId
-        );
-        return node ? node.requirements : [];
+        return this.requirementsFor({ state_id: stateId });
     }
 
     /** Requirement ids a transition claims, by the key the graph uses. */
     requirementsForTransition(stateId, index) {
-        const node = this.nodes.find(
-            (n) => n.node_type === 'transition'
-                && n.state_id === stateId
-                && n.transition_index === index
-        );
-        return node ? node.requirements : [];
+        return this.requirementsFor({ state_id: stateId, transition_index: index });
     }
 
     /**
