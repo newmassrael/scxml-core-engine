@@ -25,15 +25,30 @@
 //!   `Retry-After` past `retry_max_ms`, or a wait that would end past the
 //!   invocation's deadline, is not waited: the exchange completes with the
 //!   attempt's outcome.
+//! - **A request names its credential** (docs/adr/0150, D5; module
+//!   `outbound`): the host refuses one whose URL's origin the credential does
+//!   not name (`credential_refused`) before anything is sent, writes its
+//!   header at each attempt, and sends a request a server answered `401` with
+//!   `error="invalid_token"` once more under a refreshed token, which
+//!   `attempts` counts and `retry_max` does not. A document writes no
+//!   `Authorization`, `Proxy-Authorization` or `Cookie` itself, nor the field
+//!   of the `header` credential it names, and the result leaves out
+//!   `Set-Cookie`, `Authentication-Info` and `Proxy-Authentication-Info`.
+
+use std::collections::BTreeMap;
 
 use sce_rust_crypto::idempotency::{idempotency_key, IDEMPOTENCY_KEY_FIELD};
 use sce_rust_mesh::generated::retry_jittered::retry_jittered;
 use sce_rust_mesh::generated::retry_next_backoff::retry_next_backoff;
 use sce_rust_session_store::{Keeping, KeptRequest};
 use serde_json::json;
+use zeroize::Zeroize;
 
 use crate::http::{
     acceptable, answered, header_lines, HttpRequest, HttpResponse, TransportFailure, NOT_IDEMPOTENT,
+};
+use crate::outbound::{
+    self, OutboundCredential, Secret, CREDENTIAL_NAME_MAX, FIELDS_LEFT_OUT, FIELDS_THE_HOST_WRITES,
 };
 use crate::{record, Invocation, NamedBounds, Outcome, Params, ReferenceHost, Transport};
 
@@ -97,10 +112,16 @@ struct Request {
     body: String,
     /// Whether every attempt carries the invocation's key.
     keyed: bool,
+    /// The name of the credential each attempt presents, empty for none: a
+    /// name, never a secret.
+    credential: String,
 }
 
+/// The members of a kept request, in the order the JSON array holds them.
+type KeptMembers = (String, String, String, String, bool, String);
+
 impl Request {
-    /// The bytes the store keeps: the JSON array of its five members.
+    /// The bytes the store keeps: the JSON array of its six members.
     fn kept(&self) -> Vec<u8> {
         serde_json::to_vec(&(
             &self.method,
@@ -108,13 +129,14 @@ impl Request {
             &self.headers,
             &self.body,
             self.keyed,
+            &self.credential,
         ))
         .expect("an array of texts and a boolean is JSON")
     }
 
     /// The request `bytes` keep, `None` for bytes that keep none.
     fn of_kept(bytes: &[u8]) -> Option<Self> {
-        let (method, url, headers, body, keyed): (String, String, String, String, bool) =
+        let (method, url, headers, body, keyed, credential): KeptMembers =
             serde_json::from_slice(bytes).ok()?;
         Some(Self {
             method,
@@ -122,6 +144,7 @@ impl Request {
             headers,
             body,
             keyed,
+            credential,
         })
     }
 }
@@ -141,12 +164,34 @@ struct Retry {
 /// `retry_multiplier_milli` below 1000; a number or a boolean that is none; a
 /// retry with a first wait of 0 or a longest wait below the first, which no
 /// wait is made from; a `POST` or a `PATCH` sent again without a key, which
-/// a server may apply twice; and a keyed request whose document writes the
-/// key's field itself, which the host writes.
-fn arguments(params: &Params, bounds: &NamedBounds) -> Option<(Request, Retry)> {
+/// a server may apply twice; a keyed request whose document writes the key's
+/// field itself, which the host writes; a credential's name longer than
+/// [`CREDENTIAL_NAME_MAX`]; and a header line the host writes for a
+/// credential, whichever the request names (`Authorization`,
+/// `Proxy-Authorization`, `Cookie`, and the field of the `header` credential
+/// in `credentials` it names).
+fn arguments(
+    params: &Params,
+    bounds: &NamedBounds,
+    credentials: &BTreeMap<String, OutboundCredential>,
+) -> Option<(Request, Retry)> {
     let text = |name: &str| params.get(name).map(String::as_str).unwrap_or("");
     let (method, url, headers, body) = (text("method"), text("url"), text("headers"), text("body"));
-    if !acceptable(method, url, headers, body, bounds) {
+    let credential = text("credential");
+    if !acceptable(method, url, headers, body, bounds) || credential.len() > CREDENTIAL_NAME_MAX {
+        return None;
+    }
+    let lines = header_lines(headers)?;
+    let field = credentials
+        .get(credential)
+        .and_then(OutboundCredential::field);
+    let written = |name: &str| {
+        FIELDS_THE_HOST_WRITES
+            .iter()
+            .chain(field.as_slice())
+            .any(|written| name.eq_ignore_ascii_case(written))
+    };
+    if lines.iter().any(|(name, _)| written(name)) {
         return None;
     }
     let retry = Retry {
@@ -170,7 +215,7 @@ fn arguments(params: &Params, bounds: &NamedBounds) -> Option<(Request, Retry)> 
         return None;
     }
     if keyed
-        && header_lines(headers)?
+        && lines
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_KEY_FIELD))
     {
@@ -183,14 +228,20 @@ fn arguments(params: &Params, bounds: &NamedBounds) -> Option<(Request, Retry)> 
             headers: headers.to_string(),
             body: body.to_string(),
             keyed,
+            credential: credential.to_string(),
         },
         retry,
     ))
 }
 
-/// Whether the host refuses an exchange of `params` before it starts it.
-pub(crate) fn refuses(params: &Params, bounds: &NamedBounds) -> bool {
-    arguments(params, bounds).is_none()
+/// Whether the host refuses an exchange of `params` before it starts it,
+/// `credentials` the ones the deployment configured.
+pub(crate) fn refuses(
+    params: &Params,
+    bounds: &NamedBounds,
+    credentials: &BTreeMap<String, OutboundCredential>,
+) -> bool {
+    arguments(params, bounds, credentials).is_none()
 }
 
 /// The fields of the result record at their zero, `attempts` the requests
@@ -226,7 +277,7 @@ pub(crate) fn perform<T: Transport>(
     let policy = host
         .exchange_policy
         .expect("a host that serves the exchange holds its policy");
-    let Some((given, retry)) = arguments(params, &host.bounds) else {
+    let Some((given, retry)) = arguments(params, &host.bounds, &host.outbound_credentials) else {
         unreachable!("the arguments were accepted")
     };
     let Some(began) = host.clock.read() else {
@@ -250,6 +301,12 @@ pub(crate) fn perform<T: Transport>(
     let (request, kept_ms, repeat) = match kept {
         Some(kept) => (Request::of_kept(&kept.request), kept.kept_ms, true),
         None => {
+            // A credential the host does not present to the URL refuses the
+            // exchange before its request is kept, the mark that it may have
+            // been sent.
+            if let Err(code) = outbound::admits(host, &given.credential, &given.url) {
+                return failed(code, 0);
+            }
             if given.keyed {
                 match key_of(host, invocation, now_ms) {
                     Some(made) => key = Some(made),
@@ -284,6 +341,10 @@ pub(crate) fn perform<T: Transport>(
         );
         return failed(OUTCOME_UNKNOWN, 0);
     }
+    if let Err(code) = outbound::admits(host, &request.credential, &request.url) {
+        return failed(code, 0);
+    }
+    let credential = host.outbound_credentials.get(&request.credential).cloned();
     if request.keyed && key.is_none() {
         match key_of(host, invocation, now_ms) {
             Some(made) => key = Some(made),
@@ -309,6 +370,10 @@ pub(crate) fn perform<T: Transport>(
     });
     let mut attempts: u8 = 0;
     let mut backoff: Option<i64> = None;
+    // The access token a server answered `invalid_token`, and whether the
+    // request was sent again for it, which happens once.
+    let mut rejected: Option<Secret> = None;
+    let mut resent = false;
     loop {
         if request.keyed {
             let now = host
@@ -324,14 +389,41 @@ pub(crate) fn perform<T: Transport>(
                 return failed(OUTCOME_UNKNOWN, attempts);
             }
         }
+        let mut attempt = sent.clone();
+        let mut presented = None;
+        if let Some(credential) = &credential {
+            match outbound::header(host, credential, rejected.as_ref(), deadline_at) {
+                Ok(header) => {
+                    attempt
+                        .headers
+                        .push((header.field, header.value.as_str().to_owned()));
+                    presented = header.access;
+                }
+                Err(code) => return failed(code, attempts),
+            }
+        }
         attempts += 1;
-        let answer = host.transport.exchange(&sent);
+        let answer = host.transport.exchange(&attempt);
+        for (_, value) in &mut attempt.headers {
+            value.zeroize();
+        }
+        let refresh = !resent
+            && credential
+                .as_ref()
+                .is_some_and(OutboundCredential::refreshes)
+            && matches!(&answer, Ok(Some(response)) if outbound::rejects_the_token(response));
+        if refresh {
+            // RFC 9110 section 15.5.2: the request was not applied.
+            resent = true;
+            rejected = presented;
+            continue;
+        }
         let again = match &answer {
             Err(TransportFailure::Network) => true,
             Ok(Some(response)) => transient(response.status, request.keyed),
             _ => false,
         };
-        if !again || attempts > retry.max {
+        if !again || attempts - u8::from(resent) > retry.max {
             return finish(host, id, &request.method, answer, attempts);
         }
         let next = match backoff {
@@ -414,13 +506,20 @@ fn finish<T: Transport>(
     attempts: u8,
 ) -> Outcome {
     match answer {
-        Ok(Some(response)) => match answered(method, response, &host.bounds) {
-            Ok(mut fields) => {
-                fields["attempts"] = json!(attempts);
-                record(fields)
+        Ok(Some(mut response)) => {
+            response.headers.retain(|(name, _)| {
+                !FIELDS_LEFT_OUT
+                    .iter()
+                    .any(|left| name.eq_ignore_ascii_case(left))
+            });
+            match answered(method, response, &host.bounds) {
+                Ok(mut fields) => {
+                    fields["attempts"] = json!(attempts);
+                    record(fields)
+                }
+                Err(code) => failed(code, attempts),
             }
-            Err(code) => failed(code, attempts),
-        },
+        }
         Ok(None) => {
             host.held.push(id.to_string());
             Outcome::Hold
@@ -658,6 +757,7 @@ mod tests {
             headers: "Content-Type: application/json".to_string(),
             body: "{\"n\":1}".to_string(),
             keyed: true,
+            credential: "orders".to_string(),
         };
         assert_eq!(Request::of_kept(&request.kept()), Some(request));
         assert_eq!(Request::of_kept(b"not json"), None);

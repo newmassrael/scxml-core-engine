@@ -37,6 +37,10 @@ sce-rust-session-store = { path = "../session-store", default-features = false }
 # The keys the embedding configures are held in memory that is wiped when they
 # are replaced or dropped.
 zeroize = "1"
+# The value of `Authorization: Basic` an outbound credential is presented
+# with (RFC 7617; docs/adr/0150, D5): base64 written in time that does not
+# depend on the secret's bytes, the encoder `sce-rust-crypto` links.
+base64ct = { version = "1.8", features = ["alloc"] }
 # The port the host reports how long its operations take, their failure codes
 # and its audit appends through (docs/adr/0109, D16): a crate of no dependency,
 # so the host links no metrics library.
