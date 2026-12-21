@@ -1,7 +1,9 @@
 # ADR 0243 — An outside store is kept in step both ways: a pulled change is appended once with its cursor in one write, and a fact is carried out once under a key drawn from its position
 
-- Status: Proposed (2026-12-21). Nothing of it is built. "Order of work" lists the steps, each with the test that
-  fails without it; step 1 is this record and its model (D9), checked before any code, as ADR 0114 D7 was.
+- Status: Accepted (2026-12-21) by the main session under the owner's standing rule (the most long-term correct,
+  textbook structure, cost ignored), after review of D1 (a waiting call is a host-run invocation of the saved state, its
+  completion an external event the environment may order after any other), D5 (the reader, not the document, holds an
+  entry a configuration does not take) and D6 (the fact's identity in place of the invocation's). Proposed the same day.
 - Date: 2026-12-21
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
