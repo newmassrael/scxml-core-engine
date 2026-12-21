@@ -15,8 +15,10 @@
 //! * **A stream is a session, and nobody else appends to it**: the machine and the key of the
 //!   session whose write made the entry ([`Stream::Session`]). The one other kind of stream is
 //!   **observed** ([`Stream::Observed`]): another system's facts, which only
-//!   [`JournalStore::observe`] appends, one entry for each id the other system gave, which holds at
-//!   most [`ORIGIN_BYTES`] bytes ([`OriginPastBound`]). A stream's
+//!   [`JournalStore::observe`] and a write's observations ([`Write::observed`]) append, one entry
+//!   for each id the other system gave and each version of it the source stated (ADR 0243, D3): the
+//!   id holds at most [`ORIGIN_BYTES`] bytes ([`OriginPastBound`]), the version, opaque and
+//!   compared for equality alone, at most [`VERSION_BYTES`] ([`VersionPastBound`]). A stream's
 //!   kind is part of what names it, so nobody says it twice; and one name is never both a machine's
 //!   and an observed stream's in one journal, so a name alone still says which it is: the store
 //!   refuses a write that would append under an observed stream's name ([`ObservedStream`]) and an
@@ -65,6 +67,7 @@
 //! * [`crate::journal_conformance`] is what every implementation is held to.
 //!
 //! [`Write::journal`]: crate::Write::journal
+//! [`Write::observed`]: crate::Write::observed
 //! [`Write::now_ms`]: crate::Write::now_ms
 
 use std::borrow::Cow;
@@ -80,7 +83,8 @@ use crate::{rules, Failure, SessionStore};
 pub enum Stream<'a> {
     /// The facts of the session of `machine` that `key` names, which its writes append.
     Session { machine: &'a str, key: &'a str },
-    /// The facts of another system that [`JournalStore::observe`] appends under `name`.
+    /// The facts of another system that [`JournalStore::observe`] and a write's observations
+    /// append under `name`.
     Observed { name: &'a str },
 }
 
@@ -285,6 +289,10 @@ pub struct JournalEntry {
     pub stream: StreamName,
     /// The id the other system gave an entry of an observed stream; `None` for a session's.
     pub origin: Option<String>,
+    /// The version of the change the source stated for an entry of an observed stream (ADR 0243,
+    /// D3), opaque; empty for an observation given none, and for every session's entry. In a store
+    /// that wraps another and seals what it keeps, the wrapped store holds a keyed digest of it.
+    pub version: Vec<u8>,
     pub schema: String,
     pub revision: u32,
     pub valid_ms: Option<i64>,
@@ -314,6 +322,14 @@ impl JournalEntry {
             valid_ms: self.holds_from(),
             position: self.position,
         }
+    }
+
+    /// Whether the entry is the one `observed` names by its identity: its stream, its origin id and
+    /// its version (ADR 0243, D3).
+    pub(crate) fn is_of(&self, observed: &Observed<'_>) -> bool {
+        matches!(&self.stream, StreamName::Observed { name } if name == observed.name)
+            && self.origin.as_deref() == Some(observed.origin)
+            && self.version == observed.version
     }
 }
 
@@ -387,17 +403,48 @@ impl AsOfCursor {
 pub enum Observation {
     /// The entry was kept, at `position`.
     Kept { position: u64 },
-    /// An entry of the stream and origin id is kept at `position` already; nothing was appended,
-    /// and what it holds was not compared with what was given.
+    /// An entry of the stream, origin id and version is kept at `position` already; nothing was
+    /// appended, and what it holds was not compared with what was given.
     Repeated { position: u64 },
 }
 
 impl Observation {
-    /// The position of the entry of the stream and origin id.
+    /// The position of the entry of the stream, origin id and version.
     pub fn position(&self) -> u64 {
         match *self {
             Self::Kept { position } | Self::Repeated { position } => position,
         }
+    }
+}
+
+/// One change of another system a write appends to an observed stream (ADR 0243, D2 and D3): what
+/// a pull's page held, appended by the write that keeps the checkpoint of the session that pulled
+/// it, with the cursor that checkpoint holds, so both are durable or neither is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observed<'a> {
+    /// The observed stream.
+    pub name: &'a str,
+    /// The id the other system gave the item that changed.
+    pub origin: &'a str,
+    /// The version of the change the source stated, opaque; empty for an observation given none.
+    pub version: &'a [u8],
+    pub fact: Fact<'a>,
+}
+
+impl Observed<'_> {
+    /// Refused as [`JournalStore::observe`] refuses an observation before it reads what the stream
+    /// holds: it names who it was said for ([`ObservedActor`]) or a journal it was decided having
+    /// read ([`ObservedRead`]), or its origin id or its version is past its bound
+    /// ([`OriginPastBound`], [`VersionPastBound`]).
+    pub fn admitted(&self) -> Result<(), Failure> {
+        if self.fact.actor.is_some() {
+            return Err(Failure::new(ObservedActor));
+        }
+        if !self.fact.read.is_empty() {
+            return Err(Failure::new(ObservedRead));
+        }
+        OriginPastBound::judge(self.origin).map_err(Failure::new)?;
+        VersionPastBound::judge(self.version).map_err(Failure::new)
     }
 }
 
@@ -540,6 +587,47 @@ impl fmt::Display for OriginPastBound {
 
 impl Error for OriginPastBound {}
 
+/// The most bytes the version of an observed change holds (ADR 0243, D3): an entity tag, or a
+/// SHA-256 in hexadecimal, fits it. The store compares a version for equality alone and never
+/// orders two; the build bounds the version of the record a machine reads a page into by
+/// `journal_version`, this number unless a deployment moves it.
+pub const VERSION_BYTES: usize = 128;
+
+/// Why a store refused an observation: the version the source stated holds more than
+/// [`VERSION_BYTES`] bytes (ADR 0243, D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VersionPastBound {
+    /// How many bytes the version holds.
+    pub bytes: usize,
+}
+
+impl VersionPastBound {
+    /// Refused when `version` holds more than [`VERSION_BYTES`] bytes: what every store asks of an
+    /// observation before it reads what the stream holds, so a version past the bound is refused
+    /// whatever the stream holds.
+    pub fn judge(version: &[u8]) -> Result<(), Self> {
+        if version.len() > VERSION_BYTES {
+            return Err(Self {
+                bytes: version.len(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for VersionPastBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the version is {} bytes, and the version a source states of an observed change holds \
+             at most {VERSION_BYTES}",
+            self.bytes
+        )
+    }
+}
+
+impl Error for VersionPastBound {}
+
 /// Why a store refused an observation: it names who it was said for, and another system's fact was
 /// said for no instance of this server (ADR 0116, D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -639,20 +727,28 @@ pub trait JournalStore: SessionStore {
         limit: usize,
     ) -> Result<JournalPage, AsOfError>;
 
-    /// Keep `fact`, which another system says under its id `origin`, as an entry of the observed
-    /// stream `name`, recorded at `now_ms`; or answer the position of the entry the stream holds
-    /// for that id, appending nothing ([`Observation::Repeated`]). The only way an observed stream
-    /// is written.
+    /// Keep `fact`, which another system says under its id `origin` at its version `version`, as
+    /// an entry of the observed stream `name`, recorded at `now_ms`; or answer the position of the
+    /// entry the stream holds for that id and version, appending nothing
+    /// ([`Observation::Repeated`]). An observed stream is written by this and by a write's
+    /// observations ([`Write::observed`](crate::Write::observed)), each judged as this judges it.
     ///
-    /// Refused ([`SessionsStream`]) when a machine of that name has entries in the journal,
-    /// ([`ObservedActor`]) when the fact names who it was said for ([`Fact::actor`]),
-    /// ([`ObservedRead`]) when it names a journal it was decided having read ([`Fact::read`]), and
-    /// ([`OriginPastBound`]) when `origin` holds more than [`ORIGIN_BYTES`] bytes, whatever the
-    /// stream holds.
+    /// The identity of an observed entry is (stream, origin id, version) (ADR 0243, D3): a second
+    /// version of one id is a second entry, and the empty version, an observation given none, keeps
+    /// one entry per (stream, origin id) among the entries of no version. The store never orders
+    /// versions.
+    ///
+    /// Refused ([`SessionsStream`]) when a machine of that name has entries in the journal, and as
+    /// [`Observed::admitted`] refuses, whatever the stream holds: ([`ObservedActor`]) when the fact
+    /// names who it was said for ([`Fact::actor`]), ([`ObservedRead`]) when it names a journal it
+    /// was decided having read ([`Fact::read`]), ([`OriginPastBound`]) when `origin` holds more
+    /// than [`ORIGIN_BYTES`] bytes, and ([`VersionPastBound`]) when `version` holds more than
+    /// [`VERSION_BYTES`].
     fn observe(
         &self,
         name: &str,
         origin: &str,
+        version: &[u8],
         fact: &Fact<'_>,
         now_ms: u64,
     ) -> Result<Observation, Failure>;
@@ -692,6 +788,7 @@ mod tests {
                 name: "s".to_string(),
             },
             origin: Some("o".to_string()),
+            version: Vec::new(),
             schema: "schema".to_string(),
             revision: 1,
             valid_ms,

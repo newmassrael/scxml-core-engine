@@ -25,7 +25,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::journal::Journal;
+use crate::journal::{Journal, Observation, Observed};
 use crate::membership::Under;
 use crate::queue::{Enqueue, Queued};
 use crate::values::ValueWrite;
@@ -140,6 +140,12 @@ pub struct Write<'a> {
     /// store that keeps no journal refuses a write that gives facts, as
     /// [`NoJournal`](crate::NoJournal).
     pub journal: Option<Journal<'a>>,
+    /// The changes of other systems the session's macrostep took from a pull (ADR 0243, D2), each
+    /// appended to its observed stream unless the stream holds its identity (D3), in the order
+    /// given and before the write's facts. The cursor of each stream pulled is in the state the
+    /// write keeps, so the entries and the cursor are durable together or not at all. A store that
+    /// keeps no journal refuses a write that gives one, as [`NoJournal`](crate::NoJournal).
+    pub observed: &'a [Observed<'a>],
     /// Every note of the session numbered at most this is removed: the notes whose rows the state
     /// written holds as raised. `0` takes none.
     pub notes_through: u64,
@@ -186,6 +192,7 @@ impl<'a> Write<'a> {
             fence,
             outbox: &[],
             journal: None,
+            observed: &[],
             notes_through: 0,
             now_ms: 0,
             sessions: &[],
@@ -203,6 +210,7 @@ impl<'a> Write<'a> {
             fence,
             outbox: &[],
             journal: None,
+            observed: &[],
             notes_through: 0,
             now_ms: 0,
             sessions: &[],
@@ -214,13 +222,14 @@ impl<'a> Write<'a> {
 }
 
 /// What a write answered: the session's new version (`0` once removed), where each of its appends
-/// to an outbox was kept and where each of its envelopes was queued (ADR 0182, D2), each in their
-/// order.
+/// to an outbox was kept, where each of its envelopes was queued (ADR 0182, D2) and what each of
+/// its observations did (ADR 0243, D2), each in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub version: u64,
     pub appended: Vec<Appended>,
     pub queued: Vec<Queued>,
+    pub observed: Vec<Observation>,
 }
 
 /// The refusal of a store that keeps no outbox: it serves no durable `https` binding. The store

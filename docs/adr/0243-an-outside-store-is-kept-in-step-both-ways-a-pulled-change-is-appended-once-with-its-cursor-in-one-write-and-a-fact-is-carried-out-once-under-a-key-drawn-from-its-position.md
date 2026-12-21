@@ -651,6 +651,32 @@ What building the order of work decided that the decisions above leave open, eac
    is gone from it, while the runner of a process that lost the lease still sends what it held: the server meets it
    under the same key and the same body.
 
+**Step 2, the store** (`sce-rust-session-store`, the sealing store of `sce-rust-crypto` and the committer of
+`sce-rust-mesh`; held by the journal kit's `an_observed_change_is_kept_once_per_origin_and_version` and
+`observations_are_appended_by_the_write_that_keeps_the_checkpoint`, which every store runs):
+
+1. **A write's observations are `Write::observed`**, a list of `Observed` (stream, origin id, version, fact) beside
+   `Write::journal`, answered one `Observation` each in `Written::observed`. They take their positions before the
+   write's facts, in the order given, so what a session says after a pull follows what it read. The cursor is in the
+   state the write keeps; the store knows nothing of it, which is what keeps one write the unit of durability.
+2. **An observation of a write is judged as `JournalStore::observe` judges one**, and one that `observe` would refuse
+   refuses the whole write, its state with it. A write whose facts are appended under the name of a stream it
+   observes is refused as one appending to an observed stream is (`ObservedStream`). Two observations of one
+   identity in one write keep one entry, the second answered as a repeat of the first. No refusal is new: each is a
+   `Failure` of the store, as before.
+3. **The version is bounded by `VERSION_BYTES`** (128, the default of `journal_version`), refused past it with
+   `VersionPastBound` beside `OriginPastBound`, and the empty version is no version: the entries of an earlier file
+   and an observation given none keep one entry per (stream, origin id) among themselves, as before.
+4. **SQLite keeps it from layout 18**: a column `version BLOB NOT NULL DEFAULT X''` of `journal_entries` and the unique
+   index `journal_by_origin` on (name, origin, version), so an entry of layout 17 is of no version and a file brought
+   up keeps answering its repeats.
+5. **The sealing store gives the wrapped store the keyed digest of a version** (32 bytes, the empty version left
+   empty) and seals the version itself in the record, a tenth payload item written where it is not empty; an entry
+   whose record's version does not digest to the wrapped store's is refused when it is opened. The bounds are judged
+   before the digests are made, since a digest is within them whatever it digests.
+6. **The committer holds an observation's bytes**, as it holds a fact's, and refuses one whose bytes are made at its
+   position.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:

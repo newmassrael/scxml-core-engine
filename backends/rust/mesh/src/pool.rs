@@ -3309,6 +3309,7 @@ where
                     fence,
                     outbox: &appends,
                     journal: self.journal_of(&facts),
+                    observed: &[],
                     notes_through: session.notes_through,
                     now_ms: now,
                     sessions: &[],

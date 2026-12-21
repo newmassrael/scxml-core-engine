@@ -19,8 +19,8 @@ use crate::credentials::{
 };
 use crate::journal::{
     holds_from, recorded, ActorName, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry,
-    JournalPage, JournalStore, Observation, ObservedActor, ObservedRead, ObservedStream,
-    OriginPastBound, PastHorizon, Read, SessionsStream, Stream, StreamName,
+    JournalPage, JournalStore, Observation, Observed, ObservedStream, PastHorizon, Read,
+    SessionsStream, Stream, StreamName,
 };
 use crate::keys::{KeyRow, KeyState, KeyStore, KeyUse};
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
@@ -48,7 +48,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 17;
+const LAYOUT_VERSION: i64 = 18;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -462,6 +462,17 @@ const LAYOUT_17: &str = "
     );
 ";
 
+/// What layout 18 changes in layout 17: the version of an observed change (ADR 0243, D3). An entry
+/// keeps the version the source stated, empty where it stated none, and an observed entry is one
+/// per stream, origin id and version; an entry of an earlier layout has the empty version, so what
+/// it held is one per stream and origin id as before.
+const LAYOUT_18: &str = "
+    ALTER TABLE journal_entries ADD COLUMN version BLOB NOT NULL DEFAULT X'';
+    DROP INDEX journal_by_origin;
+    CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin, version)
+        WHERE origin IS NOT NULL;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -564,9 +575,10 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 17] = [
+    const ADDITIONS: [&str; 18] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
+        LAYOUT_18,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1084,6 +1096,13 @@ fn write_in(
         }
     };
     let appended = append_in(connection, machine, write.outbox, write.now_ms)?;
+    // ADR 0243, D2: the observations before the facts, so a stream a write observes is one its
+    // facts cannot be appended under ([`journal_in`]).
+    let observed = write
+        .observed
+        .iter()
+        .map(|each| observed_in(connection, each, write.now_ms))
+        .collect::<Result<Vec<Observation>, Failure>>()?;
     if let Some(journal) = &write.journal {
         journal_in(connection, key, journal, write.now_ms)?;
     }
@@ -1097,6 +1116,7 @@ fn write_in(
         version,
         appended,
         queued,
+        observed,
     })
 }
 
@@ -2612,13 +2632,60 @@ fn journal_in(
         key,
     };
     for fact in journal.facts {
-        fact_in(connection, stream, None, fact, now_ms)?;
+        fact_in(connection, stream, None, &[], fact, now_ms)?;
     }
     Ok(())
 }
 
-/// Append `fact` to `stream`, observed under `origin` when it is an observed one, at `now_ms`, in
-/// the transaction `connection` holds; the position it was given.
+/// What `observed` does at `now_ms`, in the transaction `connection` holds: refused as
+/// [`Observed::admitted`] refuses it, then answered with the position of the entry its stream holds
+/// for its origin id and version (ADR 0243, D3), an observation before it in the same transaction
+/// among them, then refused when a machine of its stream's name has entries in the journal, and
+/// otherwise appended.
+fn observed_in(
+    connection: &Connection,
+    observed: &Observed<'_>,
+    now_ms: u64,
+) -> Result<Observation, Failure> {
+    observed.admitted()?;
+    let held: Option<u64> = connection
+        .prepare_cached(
+            "SELECT position FROM journal_entries \
+             WHERE name = ?1 AND origin = ?2 AND version = ?3",
+        )?
+        .query_row((observed.name, observed.origin, observed.version), |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(position) = held {
+        return Ok(Observation::Repeated { position });
+    }
+    let sessions: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM journal_entries \
+             WHERE name = ?1 AND key IS NOT NULL)",
+        )?
+        .query_row((observed.name,), |row| row.get(0))?;
+    if sessions {
+        return Err(Failure::new(SessionsStream {
+            name: observed.name.to_string(),
+        }));
+    }
+    let position = fact_in(
+        connection,
+        Stream::Observed {
+            name: observed.name,
+        },
+        Some(observed.origin),
+        observed.version,
+        &observed.fact,
+        now_ms,
+    )?;
+    Ok(Observation::Kept { position })
+}
+
+/// Append `fact` to `stream`, observed under `origin` at `version` when it is an observed one, at
+/// `now_ms`, in the transaction `connection` holds; the position it was given.
 ///
 /// The position is given inside that transaction, which holds the database's one write lock from
 /// its start to its end ([`begin`]): no other transaction gives one until this one has committed
@@ -2629,6 +2696,7 @@ fn fact_in(
     connection: &Connection,
     stream: Stream<'_>,
     origin: Option<&str>,
+    version: &[u8],
     fact: &Fact<'_>,
     now_ms: u64,
 ) -> Result<u64, Failure> {
@@ -2647,8 +2715,8 @@ fn fact_in(
         .prepare_cached(
             "INSERT INTO journal_entries (position, recorded_ms, name, key, origin, schema, \
              revision, valid_ms, holds_ms, data, actor_instance, actor_issuer, actor_subject, \
-             actor_proved_ms, actor_method) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             actor_proved_ms, actor_method, version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?
         .execute(rusqlite::params![
             position,
@@ -2666,6 +2734,7 @@ fn fact_in(
             actor.map(|actor| actor.subject),
             actor.map(|actor| actor.proved_ms),
             actor.map(|actor| actor.method),
+            version,
         ])?;
     // ADR 0116, D5: what the decision had read, in the order the write gave it.
     let mut read = connection.prepare_cached(
@@ -2717,7 +2786,7 @@ fn stream_columns(stream: Stream<'_>) -> (&str, Option<&str>) {
 
 /// An entry of the journal from its columns, read in the order `position, recorded_ms, name, key,
 /// origin, schema, revision, valid_ms, data, actor_instance, actor_issuer, actor_subject,
-/// actor_proved_ms, actor_method`.
+/// actor_proved_ms, actor_method, version`.
 fn journal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JournalEntry> {
     let name: String = row.get(2)?;
     let key: Option<String> = row.get(3)?;
@@ -2744,6 +2813,7 @@ fn journal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JournalEntry> {
             None => StreamName::Observed { name },
         },
         origin: row.get(4)?,
+        version: row.get(14)?,
         schema: row.get(5)?,
         revision: row.get(6)?,
         valid_ms: row.get(7)?,
@@ -2769,7 +2839,7 @@ impl JournalStore for SqliteStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = connection.prepare_cached(
             "SELECT position, recorded_ms, name, key, origin, schema, revision, valid_ms, data, \
-             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method \
+             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method, version \
              FROM journal_entries WHERE position >= ?1 AND position <= ?2 \
              ORDER BY position LIMIT ?3",
         )?;
@@ -2793,7 +2863,7 @@ impl JournalStore for SqliteStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = connection.prepare_cached(
             "SELECT position, recorded_ms, name, key, origin, schema, revision, valid_ms, data, \
-             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method \
+             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method, version \
              FROM journal_entries \
              WHERE name = ?1 AND key IS ?2 AND position >= ?3 AND position <= ?4 \
              ORDER BY position LIMIT ?5",
@@ -2843,7 +2913,7 @@ impl JournalStore for SqliteStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = connection.prepare_cached(
             "SELECT position, recorded_ms, name, key, origin, schema, revision, valid_ms, data, \
-             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method \
+             actor_instance, actor_issuer, actor_subject, actor_proved_ms, actor_method, version \
              FROM journal_entries \
              WHERE name = ?1 AND key IS ?2 AND position <= ?3 \
              AND holds_ms >= ?5 AND holds_ms <= ?4 AND (holds_ms > ?5 OR position > ?6) \
@@ -2872,45 +2942,25 @@ impl JournalStore for SqliteStore {
         &self,
         name: &str,
         origin: &str,
+        version: &[u8],
         fact: &Fact<'_>,
         now_ms: u64,
     ) -> Result<Observation, Failure> {
-        if fact.actor.is_some() {
-            return Err(Failure::new(ObservedActor));
-        }
-        if !fact.read.is_empty() {
-            return Err(Failure::new(ObservedRead));
-        }
-        OriginPastBound::judge(origin).map_err(Failure::new)?;
+        let observed = Observed {
+            name,
+            origin,
+            version,
+            fact: *fact,
+        };
+        // Before the transaction, so a refused observation takes no lock.
+        observed.admitted()?;
         let mut connection = self.connection();
         let transaction = begin(&mut connection)?;
-        let held: Option<u64> = transaction
-            .prepare_cached("SELECT position FROM journal_entries WHERE name = ?1 AND origin = ?2")?
-            .query_row((name, origin), |row| row.get(0))
-            .optional()?;
-        if let Some(position) = held {
-            return Ok(Observation::Repeated { position });
+        let observation = observed_in(&transaction, &observed, now_ms)?;
+        if let Observation::Kept { .. } = observation {
+            transaction.commit()?;
         }
-        let sessions: bool = transaction
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM journal_entries \
-                 WHERE name = ?1 AND key IS NOT NULL)",
-            )?
-            .query_row((name,), |row| row.get(0))?;
-        if sessions {
-            return Err(Failure::new(SessionsStream {
-                name: name.to_string(),
-            }));
-        }
-        let position = fact_in(
-            &transaction,
-            Stream::Observed { name },
-            Some(origin),
-            fact,
-            now_ms,
-        )?;
-        transaction.commit()?;
-        Ok(Observation::Kept { position })
+        Ok(observation)
     }
 
     fn reseal_journaled(&self, position: u64, held: &[u8], data: &[u8]) -> Result<bool, Failure> {

@@ -40,6 +40,7 @@ fn journal() -> Arc<MemoryStore> {
             .observe(
                 "directory",
                 origin,
+                b"",
                 &Fact {
                     schema: "member.joined",
                     revision: 1,
@@ -140,6 +141,7 @@ fn a_reading_is_pages_of_one_moment_in_the_order_facts_hold() {
         .observe(
             "directory",
             "d",
+            b"",
             &Fact {
                 schema: "member.joined",
                 revision: 1,
@@ -244,6 +246,7 @@ fn an_origin_id_is_answered_within_its_bound() {
         .observe(
             "directory",
             &longest,
+            b"",
             &Fact {
                 schema: "member.joined",
                 revision: 1,

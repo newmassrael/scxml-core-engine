@@ -15,12 +15,12 @@
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
-    Fact, Failure, Journal, Lease, LeaseError, NoValues, Note, Outbox, SessionStore, Stored, Under,
-    Write, WriteError, Written,
+    Fact, Failure, Journal, Lease, LeaseError, NoValues, Note, Observed, Outbox, SessionStore,
+    Stored, Under, Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
-use super::journal::SealedJournal;
+use super::journal::{SealedJournal, SealedObserved};
 use super::outbox::SealedAppend;
 use super::queue::SealedEnqueue;
 use super::{decoded, encoded, expect_items, Reseal, Resealed, SealError, Sealed, STORE_SESSIONS};
@@ -49,8 +49,9 @@ fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
 }
 
 /// A write as the wrapped store keeps it: the entry of its session's key, the session's record
-/// when it keeps one, its appends sealed (module `outbox`), the facts it appends to the journal, to
-/// be sealed at their positions (module `journal`), the envelopes it queues, to be sealed at
+/// when it keeps one, its appends sealed (module `outbox`), the facts it appends to the journal and
+/// the changes of other systems it observes (ADR 0243, D2), each to be sealed at its position
+/// (module `journal`), the envelopes it queues, to be sealed at
 /// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
 /// their identities (module `kv`), and the incarnations the write was made under, each with its
 /// member's entry (module `membership`).
@@ -59,6 +60,7 @@ struct SealedWrite<'s, S> {
     record: Option<Vec<u8>>,
     appends: Vec<SealedAppend>,
     journal: Option<SealedJournal<'s, S>>,
+    observed: Vec<SealedObserved<'s, S>>,
     queue: Vec<SealedEnqueue<'s, S>>,
     ended: Vec<String>,
     under: Vec<(String, u64)>,
@@ -79,6 +81,11 @@ impl<S: SessionStore> SealedWrite<'_, S> {
         self.journal
             .as_ref()
             .map_or_else(Vec::new, SealedJournal::facts)
+    }
+
+    /// The observations the wrapped store is given.
+    fn observed(&self) -> Vec<Observed<'_>> {
+        self.observed.iter().map(SealedObserved::given).collect()
     }
 
     /// The envelopes the wrapped store is given.
@@ -103,7 +110,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
     }
 
     /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `queue`, `ended` and `under` in place of what it names in the clear.
+    /// `observed`, `queue`, `ended` and `under` in place of what it names in the clear.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
@@ -119,6 +126,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
                 machine: journal.machine(),
                 facts: held.facts,
             }),
+            observed: held.observed,
             queue: held.queue,
             sessions: held.ended,
             under: held.under,
@@ -133,6 +141,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
 struct Held<'a> {
     appends: &'a [Append<'a>],
     facts: &'a [Fact<'a>],
+    observed: &'a [Observed<'a>],
     queue: &'a [Enqueue<'a>],
     ended: &'a [&'a str],
     under: &'a [Under<'a>],
@@ -195,6 +204,7 @@ impl<S: SessionStore> Sealed<S> {
                 .journal
                 .as_ref()
                 .map(|journal| self.seal_journal(key, journal)),
+            observed: self.seal_observed(write.observed)?,
             queue: self.seal_queue(key, write.queue),
             ended: write
                 .sessions
@@ -347,12 +357,14 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let sealed = self.seal_write(key, write)?;
         let appends = sealed.appends(write);
         let facts = sealed.facts();
+        let observed = sealed.observed();
         let queue = sealed.enqueued();
         let ended = sealed.ended();
         let under = sealed.unders();
         let held = Held {
             appends: &appends,
             facts: &facts,
+            observed: &observed,
             queue: &queue,
             ended: &ended,
             under: &under,
@@ -364,6 +376,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             version: written.version,
             appended: Self::named(written.appended, write.outbox),
             queued: Self::named_queued(written.queued, write.queue),
+            observed: written.observed,
         })
     }
 
@@ -386,6 +399,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             .iter()
             .map(|item| match item {
                 SealedItem::Write { held, .. } => held.facts(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
+        let observed: Vec<Vec<Observed<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.observed(),
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
@@ -421,6 +441,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                         Held {
                             appends: &appends[at],
                             facts: &facts[at],
+                            observed: &observed[at],
                             queue: &queues[at],
                             ended: &ended[at],
                             under: &under[at],
@@ -457,6 +478,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                         version: written.version,
                         appended: Self::named(written.appended, write.outbox),
                         queued: Self::named_queued(written.queued, write.queue),
+                        observed: written.observed,
                     }))
                 }
                 (decided, _) => decided,

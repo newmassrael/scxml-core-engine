@@ -44,25 +44,46 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 17;
+const LAYOUT: i64 = 18;
 
-/// What layout 17 added (ADR 0152, D3), dropped from a file this build made so that it is left as a
-/// build of layout 16 left it: no subscription of a member. Every `WITHOUT_LAYOUT_` below begins
-/// with it, the later layout's first.
-const WITHOUT_LAYOUT_17: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions;";
+/// What layout 18 changed (ADR 0243, D3), undone in a file this build made so that it is left as a
+/// build of layout 17 left it: an entry of the journal with no version, and an observed entry one
+/// per stream and origin id. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
+const WITHOUT_LAYOUT_18: &str = "DROP INDEX journal_by_origin; \
+     ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL;";
 
-/// What layouts 17 and 16 added (ADR 0152, D3; ADR 0182, D1 to D3), dropped from a file this build
-/// made so that it is left as a build of layout 15 left it: no subscription of a member, no queue of
-/// a store binding and no identity. Every `WITHOUT_LAYOUT_` below begins with it, the later
+/// What layouts 18 and 17 changed (ADR 0243, D3; ADR 0152, D3), undone in a file this build made so
+/// that it is left as a build of layout 16 left it: no version of an observed change and no
+/// subscription of a member. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's
+/// first.
+const WITHOUT_LAYOUT_17: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions;";
+
+/// What layouts 18 to 16 changed (ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3), undone in a file
+/// this build made so that it is left as a build of layout 15 left it: no version of an observed
+/// change, no subscription of a member, no queue of a store binding and no identity. Every `WITHOUT_LAYOUT_` below begins with it, the later
 /// layout's first.
-const WITHOUT_LAYOUT_16: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_16: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;";
 
-/// What layouts 17 to 15 added (ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2), dropped from a file
-/// this build made so that it is left as a build of layout 14 left it: no subscription, no queue, no
-/// identity and no changelog of a published value. Every `WITHOUT_LAYOUT_` below begins with it,
+/// What layouts 18 to 15 changed (ADR 0243, D3; ADR 0152, D3; ADR 0182, D1 to D3; ADR 0152, D2),
+/// undone in a file this build made so that it is left as a build of layout 14 left it: no version,
+/// no subscription, no queue, no identity and no changelog of a published value. Every `WITHOUT_LAYOUT_` below begins with it,
 /// the later layout's first.
-const WITHOUT_LAYOUT_15: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_15: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;";
 
@@ -70,7 +91,11 @@ const WITHOUT_LAYOUT_15: &str = "DROP TABLE subscription_heads; DROP TABLE subsc
 /// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
 /// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
 /// later layout's first.
-const WITHOUT_LAYOUT_14: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_14: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads;";
@@ -78,7 +103,11 @@ const WITHOUT_LAYOUT_14: &str = "DROP TABLE subscription_heads; DROP TABLE subsc
 /// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
 /// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
 /// and nothing it was decided having read.
-const WITHOUT_LAYOUT_13: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_13: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -92,7 +121,11 @@ const WITHOUT_LAYOUT_13: &str = "DROP TABLE subscription_heads; DROP TABLE subsc
 /// left as a build of layout 11 left it: a session, its lease and its notes by the key alone, an
 /// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_12: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_12: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -118,7 +151,11 @@ const WITHOUT_LAYOUT_12: &str = "DROP TABLE subscription_heads; DROP TABLE subsc
 
 /// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
 /// a build of layout 8 left it.
-const WITHOUT_LAYOUT_9: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_9: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -145,7 +182,11 @@ const WITHOUT_LAYOUT_9: &str = "DROP TABLE subscription_heads; DROP TABLE subscr
 
 /// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
 /// that it is left as a build of layout 7 left it: the later layout's first.
-const WITHOUT_LAYOUT_8: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_8: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -173,7 +214,11 @@ const WITHOUT_LAYOUT_8: &str = "DROP TABLE subscription_heads; DROP TABLE subscr
 
 /// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 6 left it: the later layouts' first.
-const WITHOUT_LAYOUT_7: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_7: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -203,7 +248,11 @@ const WITHOUT_LAYOUT_7: &str = "DROP TABLE subscription_heads; DROP TABLE subscr
 
 /// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 5 left it: the later layouts' first.
-const WITHOUT_LAYOUT_6: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_6: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -234,7 +283,11 @@ const WITHOUT_LAYOUT_6: &str = "DROP TABLE subscription_heads; DROP TABLE subscr
 
 /// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
-const WITHOUT_LAYOUT_5: &str = "DROP TABLE subscription_heads; DROP TABLE subscriptions; \
+const WITHOUT_LAYOUT_5: &str =
+    "DROP INDEX journal_by_origin; ALTER TABLE journal_entries DROP COLUMN version; \
+     CREATE UNIQUE INDEX journal_by_origin ON journal_entries (name, origin) \
+     WHERE origin IS NOT NULL; \
+     DROP TABLE subscription_heads; DROP TABLE subscriptions; \
      DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
      DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
@@ -1559,7 +1612,7 @@ mod journal {
                 .expect("a write that appends")
                 .version;
             let observed = store
-                .observe("bank", "tx-1", &fact(b"two"), 6_000)
+                .observe("bank", "tx-1", b"", &fact(b"two"), 6_000)
                 .expect("an observation");
             (lease.fence, version, observed)
         };
@@ -1571,7 +1624,7 @@ mod journal {
         assert_eq!(store.after(0, 0).expect("the horizon").horizon, 2);
         assert_eq!(
             store
-                .observe("bank", "tx-1", &fact(b"again"), 7_000)
+                .observe("bank", "tx-1", b"", &fact(b"again"), 7_000)
                 .expect("the observation repeated"),
             Observation::Repeated {
                 position: observed.position()
@@ -2392,6 +2445,103 @@ mod subscriptions {
                 .subscribe("phone/a1", incarnation, 1, BOARD, 4, 30)
                 .expect("a subscribe again"),
             Subscribing::Held
+        );
+    }
+}
+
+/// ADR 0243, D3: the version of an observed change, from layout 18.
+mod versions {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{Fact, FactData, JournalStore, Observation, SqliteStore, Stream};
+
+    use super::{LAYOUT, WITHOUT_LAYOUT_18};
+    use crate::common::Scratch;
+
+    fn fact(data: &[u8]) -> Fact<'_> {
+        Fact {
+            schema: "transfer.seen",
+            revision: 1,
+            data: FactData::Bytes(data),
+            valid_ms: None,
+            actor: None,
+            read: &[],
+        }
+    }
+
+    /// A file of layout 17 is brought to this build's layout when it is opened, in place: what it
+    /// observed is kept, each entry of no version, so an observation of the same id and no version
+    /// is still a repeat, and a version of that id is then a second entry, there when the file is
+    /// opened again. Red if the upgrade adds no column for the version, or leaves the identity of
+    /// an observed entry its stream and origin id.
+    #[test]
+    fn a_file_of_layout_17_is_brought_to_this_layout_and_keeps_versions() {
+        let scratch = Scratch::new("layout-17");
+        let observed = {
+            SqliteStore::open(scratch.database())
+                .expect("making the store")
+                .observe("bank", "tx-1", b"", &fact(b"seen before versions"), 1_000)
+                .expect("an observation")
+        };
+        {
+            let connection =
+                Connection::open(scratch.database()).expect("a connection of a build of layout 17");
+            connection
+                .execute_batch(WITHOUT_LAYOUT_18)
+                .expect("the file as layout 17 laid it out");
+            connection
+                .pragma_update(None, "user_version", 17)
+                .expect("the file as layout 17 left it");
+        }
+        let versioned = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 17");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            assert_eq!(
+                store
+                    .observe("bank", "tx-1", b"", &fact(b"seen again"), 2_000)
+                    .expect("an observation of no version"),
+                Observation::Repeated {
+                    position: observed.position()
+                },
+                "an entry of layout 17 is of no version"
+            );
+            let versioned = store
+                .observe("bank", "tx-1", b"v2", &fact(b"seen at v2"), 3_000)
+                .expect("an observation of a version");
+            assert!(
+                matches!(versioned, Observation::Kept { .. }),
+                "{versioned:?}"
+            );
+            versioned
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        let entries = reopened
+            .stream(Stream::Observed { name: "bank" }, 0, 10)
+            .expect("a read")
+            .entries;
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.position, entry.version.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (observed.position(), Vec::new()),
+                (versioned.position(), b"v2".to_vec()),
+            ]
+        );
+        assert_eq!(
+            reopened
+                .observe("bank", "tx-1", b"v2", &fact(b"seen at v2 again"), 4_000)
+                .expect("an observation repeated"),
+            Observation::Repeated {
+                position: versioned.position()
+            }
         );
     }
 }

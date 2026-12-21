@@ -73,9 +73,10 @@
 //! The facts the sessions made are kept in the **journal**, behind [`JournalStore`] (ADR 0114;
 //! module [`journal`]): appended by the write that keeps the checkpoint that holds them
 //! ([`Write::journal`]), in one order of positions a reader reads up to the horizon, and read as of
-//! an earlier position and a valid time; beside them, what another system's adapter observed, once
-//! for each id the other system gave. [`MemoryStore`] in memory, and `SqliteStore` in the same file
-//! (layout 8), held to [`journal_conformance`]. A removal of a session removes none of it. How far
+//! an earlier position and a valid time; beside them, what another system's adapter observed or a
+//! session's write appended of a pull ([`Write::observed`], ADR 0243), once for each id the other
+//! system gave and each version of it. [`MemoryStore`] in memory, and `SqliteStore` in the same
+//! file (layout 8, the version from layout 18), held to [`journal_conformance`]. A removal of a session removes none of it. How far
 //! each of its readers has taken it in is kept beside it ([`JournalStore::keep_read`], layout 12).
 //!
 //! The members of an open machine (ADR 0113, D4 and D5; module [`membership`]) are kept behind
@@ -168,9 +169,9 @@ pub use credentials::{
 };
 pub use journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,
-    JournalEntry, JournalPage, JournalStore, NoJournal, NoPositionLeft, Observation, ObservedActor,
-    ObservedRead, ObservedStream, OriginPastBound, PastHorizon, Read, SessionsStream, Stream,
-    StreamName, ORIGIN_BYTES,
+    JournalEntry, JournalPage, JournalStore, NoJournal, NoPositionLeft, Observation, Observed,
+    ObservedActor, ObservedRead, ObservedStream, OriginPastBound, PastHorizon, Read,
+    SessionsStream, Stream, StreamName, VersionPastBound, ORIGIN_BYTES, VERSION_BYTES,
 };
 pub use keys::{KeyRow, KeyState, KeyStore, KeyUse, MemoryKeys};
 pub use kv::{Identity, KvEntry, KvStore, Put, PutIf};
@@ -256,6 +257,14 @@ pub trait SessionStore: Send + Sync {
     /// An append to a client whose outbox the store holds none of opens one in the append's
     /// incarnation; an outbox it holds keeps its own. Each append takes the next number of its
     /// outbox, in the order given, and is kept at [`Write::now_ms`].
+    ///
+    /// Each of [`Write::observed`] is kept as [`JournalStore::observe`] keeps an observation, or
+    /// answered as a repeat of the entry the stream holds for its identity, an earlier observation
+    /// of the same write among them (ADR 0243, D2 and D3), each judged as `observe` judges it, and
+    /// a write that gives one `observe` would refuse is refused whole, writing nothing; so is one
+    /// whose facts are appended under the name of a stream it observes ([`ObservedStream`]).
+    /// Its observations take their positions before its facts, in the order given, and the write
+    /// answers what each did ([`Written::observed`]).
     ///
     /// Each fact takes a position above every one the journal gave before, in the order given. A
     /// store that keeps no journal fails a write that gives facts with [`NoJournal`], writing

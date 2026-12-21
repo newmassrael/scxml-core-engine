@@ -752,7 +752,8 @@ pub fn a_batch_is_decided_item_by_item(harness: &impl Harness) {
         &Written {
             version: 0,
             appended: Vec::new(),
-            queued: Vec::new()
+            queued: Vec::new(),
+            observed: Vec::new()
         },
         "a removal"
     );
