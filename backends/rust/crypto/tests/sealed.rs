@@ -23,6 +23,7 @@ use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_session_store::audit_conformance::{self, AuditHarness};
 use sce_rust_session_store::conformance::{self, Harness};
 use sce_rust_session_store::credential_conformance::{self, CredentialHarness};
+use sce_rust_session_store::exchange_conformance::{self, ExchangeHarness};
 use sce_rust_session_store::journal_conformance::{self, JournalHarness};
 use sce_rust_session_store::key_conformance::{self, KeyHarness};
 use sce_rust_session_store::kv_conformance::{self, KvHarness};
@@ -334,6 +335,24 @@ impl KeyHarness for SealedOnSqlite {
 }
 
 impl KvHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
+    }
+}
+
+/// The requests of outbound exchanges are kept beside the sessions, so that a removal of a session
+/// deletes its identities' requests: one store serves both kits.
+impl ExchangeHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl ExchangeHarness for SealedOnSqlite {
     type Store = Sealed<SqliteStore>;
 
     fn handle(&self) -> Sealed<SqliteStore> {
@@ -689,6 +708,178 @@ mod values_on_sqlite {
             a_removal_of_a_session_deletes_its_identities_first_results,
         ]
     );
+}
+
+mod exchanges_in_memory {
+    use super::exchange_conformance;
+    kit!(
+        exchange_conformance,
+        in_memory,
+        [
+            a_request_is_kept_once_under_its_identity,
+            the_requests_are_listed_a_page_at_a_time,
+            a_request_is_replaced_only_from_the_bytes_it_holds,
+            handles_share_the_requests,
+            a_removal_of_a_session_deletes_its_identities_requests,
+        ]
+    );
+}
+
+mod exchanges_on_sqlite {
+    use super::exchange_conformance;
+    kit!(
+        exchange_conformance,
+        on_sqlite,
+        [
+            a_request_is_kept_once_under_its_identity,
+            the_requests_are_listed_a_page_at_a_time,
+            a_request_is_replaced_only_from_the_bytes_it_holds,
+            handles_share_the_requests,
+            a_removal_of_a_session_deletes_its_identities_requests,
+        ]
+    );
+}
+
+/// ADR 0150, D6 under ADR 0109, D8: the file of a sealed store holds none of a kept request nor
+/// the session and invoke its identity names; a request moved to another identity does not open;
+/// and a re-seal pass moves every request to the active key, its time kept.
+mod exchanges_sealed {
+    use sce_rust_crypto::sealed::{record_key_id, Sealed};
+    use sce_rust_session_store::{
+        ExchangeStore, Identity, Keeping, KeptIdentity, KeptRequest, SqliteStore,
+    };
+
+    use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
+
+    /// The first start of an exchange of alice's in the session of alice.
+    const FIRST: Identity<'static> = Identity {
+        session: "session-of-alice",
+        incarnation: None,
+        invoke: "exchange-of-alice",
+        start: 1,
+    };
+
+    /// The second start of the same exchange.
+    const SECOND: Identity<'static> = Identity { start: 2, ..FIRST };
+
+    /// A request of `text` kept at `kept_ms`.
+    fn request(text: &[u8], kept_ms: u64) -> KeptRequest {
+        KeptRequest {
+            request: text.to_vec(),
+            kept_ms,
+        }
+    }
+
+    #[test]
+    fn a_file_read_without_the_key_holds_none_of_a_kept_request() {
+        let harness = on_sqlite("exchange-medium");
+        let store = harness.sealed();
+        assert_eq!(
+            store
+                .keep_request(&FIRST, &request(b"POST a pizza for alice", 1_000))
+                .expect("a keep"),
+            Keeping::Kept
+        );
+        drop(store);
+        let medium = harness.0.every_byte();
+        for clear in [
+            &b"POST a pizza for alice"[..],
+            b"session-of-alice",
+            b"exchange-of-alice",
+        ] {
+            assert!(
+                !medium.windows(clear.len()).any(|window| window == clear),
+                "{} is in the clear on the medium",
+                String::from_utf8_lossy(clear)
+            );
+        }
+        let store = harness.sealed();
+        assert_eq!(
+            store.kept_request(&FIRST).expect("read back"),
+            Some(request(b"POST a pizza for alice", 1_000))
+        );
+    }
+
+    #[test]
+    fn a_request_moved_to_another_identity_does_not_open() {
+        let harness = on_sqlite("exchange-moved");
+        let store = harness.sealed();
+        store
+            .keep_request(&FIRST, &request(b"first", 1))
+            .expect("a keep");
+        let inner = store.inner();
+        let indexed_first = inner
+            .requests_after(None, 1)
+            .expect("the wrapped listing")
+            .remove(0);
+        let second_entry = Identity {
+            start: 2,
+            ..indexed_first.0.identity()
+        };
+        assert_eq!(
+            inner
+                .keep_request(&second_entry, &indexed_first.1)
+                .expect("the record copied under another identity"),
+            Keeping::Kept
+        );
+        assert!(
+            store.kept_request(&SECOND).is_err(),
+            "a record moved to another identity is refused"
+        );
+        assert!(
+            store.kept_request(&FIRST).is_ok(),
+            "the identity it came from still opens"
+        );
+    }
+
+    #[test]
+    fn a_reseal_pass_moves_every_request_to_the_active_key() {
+        let harness = on_sqlite("exchange-reseal");
+        let first = harness.sealed();
+        first
+            .keep_request(&FIRST, &request(b"1", 10))
+            .expect("a request");
+        first
+            .keep_request(&SECOND, &request(b"2", 20))
+            .expect("another");
+        drop(first);
+        let rotated = Sealed::new(
+            SqliteStore::open(harness.0.database()).expect("the store"),
+            keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)]),
+        );
+        let resealed = rotated.reseal_requests().expect("a pass");
+        assert_eq!(
+            (resealed.resealed, resealed.left, resealed.refused),
+            (2, 0, 0)
+        );
+        for (_, row) in rotated
+            .inner()
+            .requests_after(None, 10)
+            .expect("the wrapped rows")
+        {
+            assert_eq!(record_key_id(&row.request).expect("a record"), ID_2);
+        }
+        assert_eq!(
+            rotated.kept_request(&SECOND).expect("read back"),
+            Some(request(b"2", 20)),
+            "a pass keeps the time"
+        );
+        assert_eq!(
+            rotated
+                .requests_after(Some(&KeptIdentity::of(&FIRST)), 10)
+                .expect("the listing after the first")
+                .into_iter()
+                .map(|(identity, _)| identity)
+                .collect::<Vec<_>>(),
+            vec![KeptIdentity::of(&SECOND)],
+            "the sealing store lists the identities, not their entries"
+        );
+        assert_eq!(
+            rotated.reseal_requests().expect("a second pass").resealed,
+            0,
+            "nothing is left under the retired key"
+        );
+    }
 }
 
 mod audit_in_memory {

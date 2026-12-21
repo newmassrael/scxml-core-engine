@@ -17,6 +17,7 @@ use crate::batch::{Batched, Committed, Decided};
 use crate::credentials::{
     CredentialStore, Digest, PinRow, PinStore, Revoked, TokenRow, TokenStore, DIGEST_BYTES,
 };
+use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest};
 use crate::journal::{
     holds_from, recorded, ActorName, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry,
     JournalPage, JournalStore, Observation, Observed, ObservedStream, PastHorizon, Read,
@@ -48,7 +49,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 19;
+const LAYOUT_VERSION: i64 = 20;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -506,6 +507,21 @@ const LAYOUT_19: &str = "
     ALTER TABLE audit_identities_19 RENAME TO audit_identities;
 ";
 
+/// What layout 20 adds to layout 19: the request each outbound exchange kept before its first
+/// attempt was sent (ADR 0150, D6; module [`crate::exchanges`]), by the identity of its invocation,
+/// with the time of the host's clock it was kept at, which a removal of its session deletes.
+const LAYOUT_20: &str = "
+    CREATE TABLE exchange_requests (
+        session TEXT NOT NULL,
+        incarnation BLOB NOT NULL,
+        invoke TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        request BLOB NOT NULL,
+        kept_ms INTEGER NOT NULL,
+        PRIMARY KEY (session, incarnation, invoke, start)
+    ) WITHOUT ROWID;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -608,10 +624,10 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 19] = [
+    const ADDITIONS: [&str; 20] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
-        LAYOUT_18, LAYOUT_19,
+        LAYOUT_18, LAYOUT_19, LAYOUT_20,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1123,6 +1139,9 @@ fn write_in(
                     .execute((session,))?;
                 connection
                     .prepare_cached("DELETE FROM audit_identities WHERE session = ?1")?
+                    .execute((session,))?;
+                connection
+                    .prepare_cached("DELETE FROM exchange_requests WHERE session = ?1")?
                     .execute((session,))?;
             }
             0
@@ -1979,6 +1998,171 @@ fn keep_first_in(
             result.version(),
         ))?;
     Ok(())
+}
+
+/// The requests of outbound exchanges, in the same file as the sessions, so that a removal of a
+/// session deletes its identities' requests in its transaction.
+impl ExchangeStore for SqliteStore {
+    fn keep_request(
+        &self,
+        identity: &Identity<'_>,
+        request: &KeptRequest,
+    ) -> Result<Keeping, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        if let Some(held) = kept_request_of(&transaction, identity)? {
+            return Ok(Keeping::Held(held));
+        }
+        transaction
+            .prepare_cached(
+                "INSERT INTO exchange_requests \
+                 (session, incarnation, invoke, start, request, kept_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute((
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+                &request.request,
+                request.kept_ms,
+            ))?;
+        transaction.commit()?;
+        Ok(Keeping::Kept)
+    }
+
+    fn kept_request(&self, identity: &Identity<'_>) -> Result<Option<KeptRequest>, Failure> {
+        kept_request_of(&self.connection(), identity)
+    }
+
+    fn requests_after(
+        &self,
+        after: Option<&KeptIdentity>,
+        limit: usize,
+    ) -> Result<Vec<(KeptIdentity, KeptRequest)>, Failure> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let connection = self.connection();
+        let rows: Vec<KeptRow> = match after {
+            None => connection
+                .prepare_cached(
+                    "SELECT session, incarnation, invoke, start, request, kept_ms \
+                     FROM exchange_requests \
+                     ORDER BY session, incarnation, invoke, start LIMIT ?1",
+                )?
+                .query_map((limit,), kept_row)?
+                .collect::<rusqlite::Result<_>>()?,
+            // The identities after `after` in the order of the key, written out rather than as a
+            // row value, which the SQLite this store links from 3.14 does not read.
+            Some(after) => connection
+                .prepare_cached(
+                    "SELECT session, incarnation, invoke, start, request, kept_ms \
+                     FROM exchange_requests \
+                     WHERE session > ?1 OR (session = ?1 AND (incarnation > ?2 \
+                         OR (incarnation = ?2 AND (invoke > ?3 \
+                             OR (invoke = ?3 AND start > ?4))))) \
+                     ORDER BY session, incarnation, invoke, start LIMIT ?5",
+                )?
+                .query_map(
+                    (
+                        &after.session,
+                        after.identity().kept_incarnation(),
+                        &after.invoke,
+                        after.start,
+                        limit,
+                    ),
+                    kept_row,
+                )?
+                .collect::<rusqlite::Result<_>>()?,
+        };
+        rows.into_iter()
+            .map(|(session, incarnation, invoke, start, request, kept_ms)| {
+                let incarnation = if incarnation.is_empty() {
+                    None
+                } else {
+                    Some(<[u8; 16]>::try_from(incarnation.as_slice()).map_err(|_| {
+                        Failure::new("a kept request names an incarnation that is not 16 bytes")
+                    })?)
+                };
+                Ok((
+                    KeptIdentity {
+                        session,
+                        incarnation,
+                        invoke,
+                        start,
+                    },
+                    KeptRequest { request, kept_ms },
+                ))
+            })
+            .collect()
+    }
+
+    fn reseal_request(
+        &self,
+        identity: &Identity<'_>,
+        held: &[u8],
+        request: &[u8],
+    ) -> Result<bool, Failure> {
+        let changed = self
+            .connection()
+            .prepare_cached(
+                "UPDATE exchange_requests SET request = ?5 \
+                 WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4 \
+                 AND request = ?6",
+            )?
+            .execute((
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+                request,
+                held,
+            ))?;
+        Ok(changed == 1)
+    }
+}
+
+/// A row of `exchange_requests` as a listing reads it: the session, the
+/// incarnation (empty for none), the invoke id, the start, the request and the
+/// moment it was kept.
+type KeptRow = (String, Vec<u8>, String, u64, Vec<u8>, u64);
+
+/// A row of `exchange_requests` as a listing reads it.
+fn kept_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
+}
+
+/// The request `connection` keeps under `identity`, if it keeps one.
+fn kept_request_of(
+    connection: &Connection,
+    identity: &Identity<'_>,
+) -> Result<Option<KeptRequest>, Failure> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT request, kept_ms FROM exchange_requests \
+             WHERE session = ?1 AND incarnation = ?2 AND invoke = ?3 AND start = ?4",
+        )?
+        .query_row(
+            (
+                identity.session,
+                identity.kept_incarnation(),
+                identity.invoke,
+                identity.start,
+            ),
+            |row| {
+                Ok(KeptRequest {
+                    request: row.get(0)?,
+                    kept_ms: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 /// The members, in the same file as the sessions, so that a write made under an incarnation is

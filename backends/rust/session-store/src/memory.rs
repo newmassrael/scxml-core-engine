@@ -3,6 +3,7 @@
 
 //! A session store that keeps nothing past the process.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, RangeInclusive};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +14,7 @@ use crate::audit::{
     NoCheckpointAt,
 };
 use crate::batch::{Batched, Committed, Decided};
+use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
     JournalStore, Observation, Observed, ObservedStream, PastHorizon, SessionsStream, Stream,
@@ -143,6 +145,8 @@ struct Records {
     values_last: u64,
     /// The first result of each put-if, by its identity: session, incarnation, invoke, start.
     first_results: BTreeMap<IdentityKey, PutIf>,
+    /// The request each outbound exchange kept, by its identity (module [`crate::exchanges`]).
+    exchange_requests: BTreeMap<IdentityKey, KeptRequest>,
     /// The audit log (module [`crate::audit`]): each stream's head, its rows and its
     /// checkpoints by stream and sequence, and the sequence each identity was appended at.
     audit_heads: BTreeMap<String, AuditHead>,
@@ -371,6 +375,8 @@ impl Records {
                 self.take_notes(&named, None);
                 self.drop_values_of(&named);
                 self.first_results
+                    .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
+                self.exchange_requests
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 self.audit_identities
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
@@ -1591,6 +1597,90 @@ impl KvStore for MemoryStore {
             _ => false,
         })
     }
+}
+
+/// The requests of outbound exchanges, kept beside the sessions so that a removal of a session
+/// deletes its identities' requests under the one lock that is its transaction.
+impl ExchangeStore for MemoryStore {
+    fn keep_request(
+        &self,
+        identity: &Identity<'_>,
+        request: &KeptRequest,
+    ) -> Result<Keeping, Failure> {
+        let mut records = self.records();
+        Ok(
+            match records.exchange_requests.entry(identity_key(identity)) {
+                Entry::Occupied(held) => Keeping::Held(held.get().clone()),
+                Entry::Vacant(place) => {
+                    place.insert(request.clone());
+                    Keeping::Kept
+                }
+            },
+        )
+    }
+
+    fn kept_request(&self, identity: &Identity<'_>) -> Result<Option<KeptRequest>, Failure> {
+        Ok(self
+            .records()
+            .exchange_requests
+            .get(&identity_key(identity))
+            .cloned())
+    }
+
+    fn requests_after(
+        &self,
+        after: Option<&KeptIdentity>,
+        limit: usize,
+    ) -> Result<Vec<(KeptIdentity, KeptRequest)>, Failure> {
+        let from = after.map_or(Bound::Unbounded, |after| {
+            Bound::Excluded(identity_key(&after.identity()))
+        });
+        self.records()
+            .exchange_requests
+            .range((from, Bound::Unbounded))
+            .take(limit)
+            .map(|((session, incarnation, invoke, start), request)| {
+                Ok((
+                    KeptIdentity {
+                        session: session.clone(),
+                        incarnation: kept_incarnation_of(incarnation)?,
+                        invoke: invoke.clone(),
+                        start: *start,
+                    },
+                    request.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    fn reseal_request(
+        &self,
+        identity: &Identity<'_>,
+        held: &[u8],
+        request: &[u8],
+    ) -> Result<bool, Failure> {
+        let mut records = self.records();
+        Ok(
+            match records.exchange_requests.get_mut(&identity_key(identity)) {
+                Some(kept) if kept.request == held => {
+                    kept.request = request.to_vec();
+                    true
+                }
+                _ => false,
+            },
+        )
+    }
+}
+
+/// The incarnation an identity's key holds as a store keeps it: no bytes for none, its 16 bytes
+/// for one ([`Identity::kept_incarnation`]).
+fn kept_incarnation_of(bytes: &[u8]) -> Result<Option<[u8; 16]>, Failure> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    <[u8; 16]>::try_from(bytes)
+        .map(Some)
+        .map_err(|_| Failure::new("an identity is kept with an incarnation that is not 16 bytes"))
 }
 
 /// The audit log, kept beside the sessions so that a removal of a session deletes its
