@@ -1,7 +1,7 @@
-value = "ebd5e001e2a10368b59da6e8c45f15bc7d9a45ad"
-at = 1797753865
+value = "93b4de733b180de3e3809d1e5401ff76d6ee4e0e"
+at = 1797851223
 
 [[prefixes]]
-items = [951]
-verdict = "fail"
-said = "nostd-mcu: bx: job 20261220T075328Z-worktree-a1d443: bx ended and left processes of its group running; each is given a TERM to end its part"
+items = [967]
+verdict = "derive-failed"
+said = "the derive actions regen-trees regen-embed-manifest: regen-embed-manifest failed (exit 1)"
