@@ -20,6 +20,7 @@
 
 #include "common/SceClock.h"
 #include "core/HostProcessor.h"
+#include "integration/SharedFixtureIdentity.h"
 #include "saved/SavedState.h"
 #include "static_invoke_tree_sm.h"
 #include "static_invoke_tree_sm_saved.h"
@@ -49,7 +50,7 @@ using Machine = ::SCE::Generated::static_invoke_tree::static_invoke_tree;
 constexpr std::int64_t kSavedAtMs = 1'700'000'000'000;
 
 /// The session id the shared format-3 fixtures give their root.
-constexpr const char *kRoot = "fixture-root";
+constexpr const char *kRoot = kFixtureRootId;
 /// The session `worker` is: the root's id and the id its first start is started under
 /// (`<state>.<start>.<invoke>`).
 constexpr const char *kWorker = "fixture-root.working.1.worker";
@@ -102,10 +103,10 @@ std::unique_ptr<Machine> fresh() {
     return machine;
 }
 
-/// A root built under the fixtures' id, served, and initialized.
+/// A root built under the fixtures' id and incarnation, served, and initialized.
 std::unique_ptr<Machine> started(Starts &starts) {
     auto machine = fresh();
-    machine->bindSessionId(kRoot);
+    machine->bindSessionIdentity(kRoot, fixtureIncarnation());
     starts.serve(*machine);
     EXPECT_EQ(machine->initialize(), std::nullopt);
     drive(*machine);
@@ -173,6 +174,11 @@ TEST(ASavedTreeHoldsEverySessionWhereItStood, TheTreeARunReachesHoldsEverySessio
     EXPECT_EQ(worker.invokeId, "working.2.worker");
     const auto &child = *worker.session;
     EXPECT_EQ(child.sessionId, "fixture-root.working.2.worker");
+    // docs/adr/0150, D6: every session of the tree holds its root's incarnation.
+    EXPECT_EQ(root.incarnation, std::optional<::SCE::SessionId::Incarnation>(fixtureIncarnation()));
+    EXPECT_EQ(child.incarnation, root.incarnation);
+    ASSERT_EQ(child.invokes.children.size(), 1u);
+    EXPECT_EQ(child.invokes.children[0].session->incarnation, root.incarnation);
     EXPECT_EQ(child.current, "second") << "the child took `go`";
     EXPECT_EQ(child.variable("steps").asNumber().text, "1");
     EXPECT_EQ(child.variable("pick").asString(), "static_hybrid_holder.scxml")

@@ -20,6 +20,7 @@
 
 #include "common/SceClock.h"
 #include "core/HostProcessor.h"
+#include "integration/SharedFixtureIdentity.h"
 #include "saved/SavedState.h"
 #include "statechart_static_delayed_host_send_sm.h"
 #include "statechart_static_delayed_host_send_sm_saved.h"
@@ -49,7 +50,7 @@ using SendId = ::SCE::Generated::static_send_idlocation::static_send_idlocation;
 using HostSend = ::SCE::Generated::statechart_static_delayed_host_send::statechart_static_delayed_host_send;
 
 constexpr std::int64_t kSavedAtMs = 1'700'000'000'000;
-constexpr const char *kRoot = "fixture-root";
+constexpr const char *kRoot = kFixtureRootId;
 constexpr const char *kDeclaredType = "x-sce-host";
 
 std::string textOf(const std::filesystem::path &path) {
@@ -89,7 +90,7 @@ template <typename Machine> void send(Machine &machine, const std::string &name)
 /// A machine that has run `arm` once, on a clock the test owns.
 std::unique_ptr<SendId> armed() {
     auto machine = fresh<SendId>();
-    machine->bindSessionId(kRoot);
+    machine->bindSessionIdentity(kRoot, fixtureIncarnation());
     EXPECT_EQ(machine->initialize(), std::nullopt);
     send(*machine, "arm");
     return machine;
@@ -174,7 +175,7 @@ struct Host {
 /// A machine that armed its send with `job` 7, saw `bump`, and has waited 100 of the 500 ms.
 std::unique_ptr<HostSend> waiting() {
     auto machine = fresh<HostSend>();
-    machine->bindSessionId(kRoot);
+    machine->bindSessionIdentity(kRoot, fixtureIncarnation());
     machine->registerEventProcessor(
         kDeclaredType, [](const ::SCE::HostSendRequest &) { return std::vector<::SCE::HostSendResponse>{}; });
     EXPECT_EQ(machine->initialize(), std::nullopt);
