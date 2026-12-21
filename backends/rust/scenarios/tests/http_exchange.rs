@@ -6,14 +6,16 @@
 // a session restored from a checkpoint taken before its exchange started, its
 // data changed, starts the exchange again under the number it had, and the host
 // sends the request it kept, under the key it sent it with, so a server that
-// keeps the key writes once.
+// keeps the key writes once; and a machine that names a credential (D5) keeps
+// none of its secrets in what it saves.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_host_features::{
-    serve, ClockSource, ExchangePolicy, HttpRequest, HttpResponse, ReferenceHost, ScriptedClock,
-    Shared, Transport, TransportFailure,
+    provision_credential, serve, ClockSource, CredentialKind, ExchangePolicy, ExchangeStore,
+    HttpRequest, HttpResponse, MemoryStore, OutboundCredential, OutboundCredentialStore,
+    ReferenceHost, ScriptedClock, Secret, Shared, TokenEndpoint, Transport, TransportFailure,
 };
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{Engine, SceClock, StatePolicy};
@@ -92,6 +94,11 @@ fn published(saved: &SavedState) -> Value {
 /// The request the document makes: a keyed `POST` of `body`, sent again up
 /// to three times.
 fn order(body: &str) -> String {
+    order_with(body, "")
+}
+
+/// [`order`], presenting the credential `credential`.
+fn order_with(body: &str, credential: &str) -> String {
     serde_json::json!({
         "method": "POST",
         "url": "https://api.example.com/orders",
@@ -102,6 +109,7 @@ fn order(body: &str) -> String {
         "retry_max_ms": 1000,
         "retry_multiplier_milli": 2000,
         "idempotent": true,
+        "credential": credential,
     })
     .to_string()
 }
@@ -172,4 +180,133 @@ fn a_restored_exchange_sends_the_request_it_kept_and_the_server_writes_once() {
         "the kept request, not the restored data"
     );
     assert!(key_of(again).is_some());
+}
+
+/// The token endpoint of the credential the document names.
+const TOKEN_URL: &str = "https://auth.example.com/token";
+
+/// The secrets of the credential, each of which no record of the machine
+/// holds: the client's, the refresh token the operator provisioned, and the
+/// access token and the rotated refresh token the endpoint issues.
+const SECRETS: [&str; 4] = [
+    "client-secret-0001",
+    "refresh-token-0001",
+    "access-token-0001",
+    "refresh-token-0002",
+];
+
+/// A token endpoint that issues one access token and rotates the refresh
+/// token, and a server that takes every other request; each request kept.
+struct Issuing(Arc<Mutex<Vec<HttpRequest>>>);
+
+impl Transport for Issuing {
+    fn exchange(
+        &mut self,
+        request: &HttpRequest,
+    ) -> Result<Option<HttpResponse>, TransportFailure> {
+        self.0.lock().expect("the requests").push(request.clone());
+        let body = if request.url == TOKEN_URL {
+            serde_json::json!({
+                "access_token": SECRETS[2],
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "refresh_token": SECRETS[3],
+            })
+            .to_string()
+        } else {
+            "ordered".to_string()
+        };
+        Ok(Some(HttpResponse {
+            status: 200,
+            headers: vec![("Set-Cookie".to_string(), format!("session={}", SECRETS[2]))],
+            body: body.into_bytes(),
+        }))
+    }
+}
+
+/// docs/adr/0150, D5: a machine names a credential, and the host presents it,
+/// refreshed from its token endpoint; neither the machine's saved state, nor
+/// the request the host kept for a restore, nor what the host records of the
+/// start, holds a secret of it, the cookie the server set among them. Red if
+/// the host wrote a credential's header into the request it keeps, or handed
+/// the machine a `Set-Cookie`.
+#[test]
+fn no_saved_state_log_or_snapshot_holds_a_credential() {
+    let requests: Arc<Mutex<Vec<HttpRequest>>> = Arc::default();
+    let mut reference = ReferenceHost::new(
+        Box::new(ScriptedClock::new()) as Box<dyn ClockSource + Send>,
+        Issuing(Arc::clone(&requests)),
+    );
+    reference.set_exchange_policy(ExchangePolicy::new(60_000, 0).expect("a policy"));
+    let credentials = Arc::new(MemoryStore::new());
+    provision_credential(
+        &*credentials,
+        "orders",
+        &Secret::new(SECRETS[0]),
+        Some(&Secret::new(SECRETS[1])),
+    )
+    .expect("a provisioning");
+    reference
+        .set_outbound_credential_store(Arc::clone(&credentials) as Arc<dyn OutboundCredentialStore>);
+    reference.set_outbound_credentials([OutboundCredential::new(
+        "orders",
+        CredentialKind::Refresh {
+            endpoint: TokenEndpoint {
+                url: TOKEN_URL.to_string(),
+                client_id: "orders-client".to_string(),
+                refresh_before_s: 300,
+            },
+        },
+        &["https://api.example.com"],
+    )
+    .expect("a credential")]);
+    let exchanges = Arc::new(MemoryStore::new());
+    reference.set_exchange_store(Arc::clone(&exchanges) as Arc<dyn ExchangeStore>);
+    let host: Shared<Issuing> = Arc::new(Mutex::new(reference));
+
+    let mut engine = Engine::new(StaticHostExchangePolicy::new());
+    serve(&mut engine, &host);
+    engine.set_clock(SceClock::Manual(0));
+    engine.initialize().expect("the machine starts");
+    settle(&mut engine);
+    engine.raise_external_by_name(
+        "host.http.exchange.request",
+        &order_with("one pizza", "orders"),
+    );
+    settle(&mut engine);
+    let saved = engine.save_at(0).expect("saves");
+    let variables = published(&saved);
+    assert_eq!(variables["outcome"], "done");
+    assert_eq!(variables["status"], 200);
+
+    let requests = requests.lock().expect("the requests");
+    let [refresh, sent] = requests.as_slice() else {
+        panic!("a refresh and the order: {} requests", requests.len())
+    };
+    assert_eq!(refresh.url, TOKEN_URL);
+    assert!(
+        sent.headers
+            .iter()
+            .any(|(name, value)| name == "Authorization"
+                && value == &format!("Bearer {}", SECRETS[2]))
+    );
+
+    let snapshot = saved.to_json();
+    let kept = exchanges
+        .requests_after(None, 10)
+        .expect("the kept requests");
+    assert_eq!(kept.len(), 1);
+    let starts = format!("{:?}", host.lock().expect("the host").take_starts());
+    for secret in SECRETS {
+        assert!(!snapshot.contains(secret), "the saved state holds {secret}");
+        assert!(!starts.contains(secret), "a start holds {secret}");
+        assert!(
+            !kept[0]
+                .1
+                .request
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes()),
+            "the kept request holds {secret}"
+        );
+    }
 }
