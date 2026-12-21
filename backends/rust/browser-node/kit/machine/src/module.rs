@@ -21,8 +21,8 @@ pub fn kit_machine(settings: &str, seed: &[u8], now_ms: f64) -> Result<Machine, 
         settings,
         seed,
         now_ms,
-        |slot, session_id| {
-            KitPagePolicy::new_with_session_id_in_place(slot, session_id)
+        |slot, session_id, incarnation| {
+            KitPagePolicy::new_with_identity_in_place(slot, session_id, incarnation)
                 .map_err(|refusal| refusal.to_string())
         },
         |_| {},

@@ -225,6 +225,67 @@ pub fn drawn() -> String {
     uuid_v4(bytes)
 }
 
+/// The incarnation of a root session (ADR 0150, D6): 16 bytes drawn when the
+/// root is created, with its id and from the same source. A restore keeps it; a
+/// session made again, under any id, draws another, so an invocation's identity
+/// (its session's id, this, the `<invoke>`'s id and its start number) is
+/// unique over time and not only within one life of the session. A child
+/// session holds its root's, since its id is unique within one incarnation of
+/// its root.
+pub type Incarnation = [u8; 16];
+
+/// An incarnation drawn from the operating system's randomness, the source
+/// [`drawn`] draws an id from, for a root session whose host gave none.
+/// Absent where [`drawn`] is: a host there gives the incarnation with the id
+/// (the generated `new_with_identity`).
+///
+/// # Panics
+///
+/// When the operating system gives no randomness at all, as [`drawn`] does:
+/// an incarnation made up in its place could be one another session holds.
+#[cfg(all(
+    feature = "std",
+    not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown")))
+))]
+pub fn drawn_incarnation() -> Incarnation {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes)
+        .expect("the operating system gave no randomness to draw an incarnation from");
+    bytes
+}
+
+/// `incarnation` as a saved state writes it (docs/adr/0150, D6): 32 lowercase
+/// hexadecimal digits, the spelling every backend writes.
+#[cfg(feature = "std")]
+pub fn incarnation_text(incarnation: &Incarnation) -> String {
+    use fmt::Write as _;
+    let mut text = String::with_capacity(32);
+    for byte in incarnation {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// The incarnation `text` writes, when it is 32 lowercase hexadecimal digits
+/// ([`incarnation_text`]); `None` for any other text, an uppercase digit
+/// included, so one incarnation has one spelling.
+pub fn incarnation_of_text(text: &str) -> Option<Incarnation> {
+    let digits = text.as_bytes();
+    if digits.len() != 32 {
+        return None;
+    }
+    let digit = |d: u8| match d {
+        b'0'..=b'9' => Some(d - b'0'),
+        b'a'..=b'f' => Some(d - b'a' + 10),
+        _ => None,
+    };
+    let mut bytes = [0u8; 16];
+    for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
+        *byte = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    Some(bytes)
+}
+
 /// `bytes` as a UUID version 4 (RFC 9562, section 5.4): the version in the
 /// high half of the seventh byte, the variant in the top two bits of the
 /// ninth, written in lowercase hexadecimal in groups of 8, 4, 4, 4 and 12.
@@ -323,6 +384,36 @@ mod tests {
         let bytes: [u8; 16] = core::array::from_fn(|i| i as u8);
         assert_eq!(uuid_v4(bytes), "00010203-0405-4607-8809-0a0b0c0d0e0f");
         assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+    }
+
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    #[test]
+    fn two_drawn_incarnations_differ() {
+        assert_ne!(
+            drawn_incarnation(),
+            drawn_incarnation(),
+            "128 bits drawn twice from the operating system"
+        );
+    }
+
+    #[test]
+    fn an_incarnation_is_read_back_from_its_one_spelling() {
+        let incarnation: Incarnation = core::array::from_fn(|i| (i as u8) * 17);
+        let text = incarnation_text(&incarnation);
+        assert_eq!(text, "00112233445566778899aabbccddeeff");
+        assert_eq!(incarnation_of_text(&text), Some(incarnation));
+        // One incarnation has one spelling: uppercase digits, a short text, a
+        // long one and a text that is not hexadecimal are none.
+        assert_eq!(
+            incarnation_of_text("00112233445566778899AABBCCDDEEFF"),
+            None
+        );
+        assert_eq!(incarnation_of_text(&text[..30]), None);
+        assert_eq!(incarnation_of_text(&format!("{text}00")), None);
+        assert_eq!(
+            incarnation_of_text("0011223344556677889gaabbccddeeff"),
+            None
+        );
     }
 
     #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]

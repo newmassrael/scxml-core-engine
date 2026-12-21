@@ -47,6 +47,12 @@ const FORMAT1_WAITING: &str = include_str!(
 /// The session id the shared tree fixtures give their root.
 const ROOT: &str = "fixture-root";
 
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
+
 /// The wall-clock moment the shared instance was saved at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
@@ -101,7 +107,7 @@ fn drive(engine: &mut Engine<Policy>, event: &str) {
 /// A machine that armed its send with `job` 7, saw `bump`, and has waited
 /// `WAITED_MS` of the `WAIT_MS`.
 fn waiting() -> Engine<Policy> {
-    let mut engine = Engine::new(Policy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine = Engine::new(Policy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
     engine.register_event_processor(DECLARED_TYPE, |_| Vec::new());
     let Ok(()) = engine.initialize();
