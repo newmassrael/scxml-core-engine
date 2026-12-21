@@ -241,6 +241,8 @@ standard `sce:std/seam/init_outcome.scxml`:
   `s`, `m`), held as microseconds ("Amended in order step 2", item 7); `stock.scxml`'s `restock` returns within
   `500us`;
 - `<sce:require cond>`, preconditions over the parameters and the abstract state;
+- an optional `waits="true"`, which declares that a call of the operation ends off the engine's thread (ADR 0243,
+  D1; section 3.7); `false` where it is not written;
 - `<sce:modifies field>` for each field the operation may change, its frame: a field of the abstract state by its
   name, a field of the world state as `world.<field>`, and a field of a seam below by the path its contracts read it
   by (section 2.7, "The frame");
@@ -665,6 +667,31 @@ version, the input schema, and whether the input was sent). Its world state says
 sent the document's input to the provider it named, once, and an `answered` call carries the text the host's check
 found a value of the schema. The answer is a personal value. Under the havoc of this contract a document's rules hold
 whatever the model answers (ADR 0169, D11), which is the point of the seam: the model decides nothing.
+
+### 3.7 An operation that waits
+
+An operation declared `waits="true"` (ADR 0243, D1) is called from an `<invoke type="sce:seam">` alone, and its call
+is a host-run invocation, not a call that ends where it starts. The start site checks the preconditions that read only
+the parameters, through the function `admit_<operation>` of the seam's Rust unit (a breach is `error.seam.contract`
+and nothing starts), and hands the call to the runner the host gave the engine; the body runs there, and its result or
+its breach arrives through the engine's inbox. A saved state holds the call while it runs, and a restore starts it
+again with `restarted` set under the identity it had, `[session id, invoke id, start]`. The exit of the state cancels
+it and tells the runner, and what the call answers after that is dropped. `<sce:returns within>` is the call's
+deadline on the engine's clock: a call not completed within it ends with `error.seam.timeout` and is cancelled.
+
+The seam's world holds a handle `call` beside the handles it declares, which the world makes of the call's identity
+(`fn call(&mut self, identity: &[u8]) -> Self::Call`) and the body is handed after the world, so the body passes it to
+the world calls that name the call, an exchange's idempotency key among them, and never reads it. The host serves the
+calls with `Engine::serve_seam_calls`: its `<Machine>Seams` behind an `Arc<Mutex<_>>`, the machine's generated
+`<machine>_seam_call_bodies` table, and a `SeamCallRunner` of its own, handed each `SeamCall` to run off the
+engine's thread (`SeamCall::run`) and told each cancel. A machine with no runner serving it raises `error.execution`
+where the call starts.
+
+What a start again cannot repeat is refused: an operation that waits takes no parameter a request does not carry
+(`validation/seam-call`), an `<sce:action>` calls none (`validation/seam-call`), and a seam below another has none.
+It is generated for Rust alone: C11 and C++ refuse a call of one, and the C11 header and harness of a seam of one,
+with `generate/unsupported-feature` (D10). The model of a machine that calls one is not written yet: the document
+model refuses it by name (section 7).
 
 ## 4. What is generated
 
@@ -1409,6 +1436,9 @@ calls; its fixture is `sce-build/tests/fixtures/formal_seam_call`, a chart `door
   that each seam keeps its contract; a run with it holds the chart's properties under it, and a run without it shows
   what they rest on (item 3). `error.seam.timeout` stays an outcome of every call of an operation that declares
   `within`, since no proof of a body bounds its time.
+- **A call of an operation that waits is not modelled yet.** Its completion comes after any other external event,
+  where `Call` reads it in the start, so the document model refuses a statechart that makes one, by name, until the
+  environment step of ADR 0243 D1 is written.
 - **The contract is the contract module's.** A clause is translated once, as the contract module writes it
   (`sce-build/src/formal/seam_model.rs`), and an integer is explored over `IntValues` within its type's range
   (item 4). `sce-codegen contract-module <seam>` writes a seam's contract module on standard output, and `--config` the

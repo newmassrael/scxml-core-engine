@@ -677,6 +677,41 @@ What building the order of work decided that the decisions above leave open, eac
 6. **The committer holds an observation's bytes**, as it holds a fact's, and refuses one whose bytes are made at its
    position.
 
+**Step 3, a seam operation that waits** (`sce-build`'s seam reader, the Rust seam unit and the Rust machine;
+`sce-rust-runtime`'s `seam_call`; held by `a_seam_call_that_waits_is_started_again_after_a_restore` in
+`sce-rust-tests`, over `backends/rust/seam-conformance/documents/asker.scxml` and `lookup.scxml`):
+
+1. **The handle of a call is the world's `call`.** A seam of an operation that waits holds a handle `call` before any it
+   declares, so a world call takes it as `handle:call` and the name is refused for a handle, a field or a call of the
+   world. The world makes it, `fn call(&mut self, identity: &[u8]) -> Self::Call`, and the body of the operation is
+   handed it as its first argument after the world; the body cannot read the identity, only move the handle.
+2. **The identity is `[session id, invoke id, start]`**, the CBOR array `seam_call_identity` writes, the same for a
+   start and its start again after a restore, and never the token. ADR 0150 D6 adds the session's incarnation, which the
+   tree does not hold until its step 3; the identity takes it then, and no saved state changes for it.
+3. **The checks of a call are split where the call crosses threads.** The preconditions that read only the
+   parameters are a free function of the seam's unit, `admit_<operation>`, which the start site asks before it hands
+   the call over (a breach is `error.seam.contract` and nothing is started) and the checked caller asks again before
+   the body runs. The checked caller of an operation that waits does not time the call: `within` is the deadline
+   the engine arms on its clock, and a call past it ends with `error.seam.timeout` whose `took_us` is the bound,
+   the engine having stopped waiting there.
+4. **The host serves the calls**: `Engine::serve_seam_calls(seams, bodies, runner)` registers the session's invoker of
+   `sce:seam`, where `seams` is the host's `<Machine>Seams` behind an `Arc<Mutex<_>>`, `bodies` the machine's
+   generated `<machine>_seam_call_bodies` table, and `runner` a `SeamCallRunner` the host owns, handed each
+   `SeamCall` (its identity, `restarted`, its token) to run off the engine's thread and told each cancel. A call's
+   completion or breach enters through the inbox, and the engine's token check drops one that arrives after a cancel or
+   a deadline. A restore starts a waiting call again, `restarted` set, where a request SCE sends is told it was
+   interrupted. A runner over an executor of the host features crate (D10) is not built in this step: the runtime gives
+   the trait, and a host implements it over its own executor.
+5. **What a restart cannot repeat is refused.** A parameter the start site hands the operation in its own type is no
+   field of the request a saved state holds, so an operation that waits takes none (`validation/seam-call`); an action
+   ends where it starts, so it calls no operation that waits (`validation/seam-call`); a seam above another calls the
+   seam below on its own thread, so a seam below has no operation that waits (`validation/attribute-rule-violated` on
+   the import). C11 and C++ refuse a call of one (`generate/unsupported-feature`), and the C11 interface and harness
+   of a seam of one are not written.
+6. **The model of D1 is not built in this step.** The document model refuses a statechart that calls an operation that
+   waits, by name (`Construct::SeamCall`), so no model is checked of a call whose completion it reads in its start;
+   the environment step of D1 that puts the completion on the external queue is still owed.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:
