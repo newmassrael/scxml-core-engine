@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "dd3c5a5",
+  "embed_version": "3b814b2",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 953,
+  "symbol_count": 952,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1628,24 +1628,6 @@
       "kind": "class",
       "members": [],
       "name": "SCE::Core::InvokeHelper"
-    },
-    {
-      "header": "core/MicrostepAlgorithms.h",
-      "kind": "struct",
-      "members": [
-        "template FunctionTemplateDecl computeStatesToExit",
-        "template FunctionTemplateDecl effectiveTargets",
-        "template FunctionTemplateDecl enterStates",
-        "template FunctionTemplateDecl executeTransitionContent",
-        "template FunctionTemplateDecl exitStates",
-        "template FunctionTemplateDecl isCompound",
-        "template FunctionTemplateDecl microstep",
-        "template FunctionTemplateDecl parentOf",
-        "template FunctionTemplateDecl removeConflictingTransitions",
-        "template FunctionTemplateDecl selectTransitions",
-        "template FunctionTemplateDecl takeTransitions"
-      ],
-      "name": "SCE::Core::MicrostepAlgorithms"
     },
     {
       "header": "core/ParallelCompletionHelper.h",
