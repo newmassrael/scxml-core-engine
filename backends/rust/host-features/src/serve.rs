@@ -43,10 +43,13 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                     .iter()
                     .filter_map(|(name, values)| Some((name.clone(), values.first()?.clone())))
                     .collect();
-                // docs/adr/0107, D4: the invocation's identity, which a restore
+                // docs/adr/0107, D4, and docs/adr/0150, D6: the invocation's
+                // identity, its root's incarnation among it, which a restore
                 // starts it again under.
-                let invocation =
-                    Invocation::new(&request.session_id, &request.invoke_id, request.start);
+                let invocation = Invocation {
+                    incarnation: request.incarnation,
+                    ..Invocation::new(&request.session_id, &request.invoke_id, request.start)
+                };
                 let asked = if request.restarted {
                     Asked::Restarted
                 } else {

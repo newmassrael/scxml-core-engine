@@ -40,10 +40,16 @@ use crate::integration::static_datamodel::router_table_sm::RouterTablePolicy as 
 /// (docs/adr/0045).
 const SESSION_ID: &str = "router";
 
+/// The incarnation each machine is built under, given with its id for the same
+/// reason (docs/adr/0150, D6).
+const INCARNATION: sce_rust_runtime::helpers::session_id::Incarnation = [0x3c; 16];
+
 /// The policy written into `slot`, as a host builds it.
 fn built(slot: &mut MaybeUninit<Policy>) -> Result<&mut Policy, StateRefusal> {
-    Ok(Policy::new_with_session_id_in_place(slot, SESSION_ID)
-        .expect("the session id is an Nmtoken"))
+    Ok(
+        Policy::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
+            .expect("the session id is an Nmtoken"),
+    )
 }
 
 /// A started machine that knows no router and no link, its origin the router 1.
@@ -56,8 +62,10 @@ fn started() -> Box<Engine<Policy>> {
 
 /// The policy of the machine that holds a view, written into `slot`.
 fn built_nearest(slot: &mut MaybeUninit<Nearest>) -> Result<&mut Nearest, StateRefusal> {
-    Ok(Nearest::new_with_session_id_in_place(slot, SESSION_ID)
-        .expect("the session id is an Nmtoken"))
+    Ok(
+        Nearest::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
+            .expect("the session id is an Nmtoken"),
+    )
 }
 
 /// Hand the machine the event `event` with the data `data`, the empty text

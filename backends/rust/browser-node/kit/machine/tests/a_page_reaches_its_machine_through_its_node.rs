@@ -42,20 +42,31 @@ fn started_under(
     settings: &Value,
     seed: [u8; 32],
 ) -> Result<(Page<KitPagePolicy>, String), PageError> {
+    started_with_identity(settings, seed).map(|(page, given, _)| (page, given))
+}
+
+/// The page's machine, its ids drawn from `seed`, with the session id and the incarnation its
+/// build was given.
+fn started_with_identity(
+    settings: &Value,
+    seed: [u8; 32],
+) -> Result<(Page<KitPagePolicy>, String, [u8; 16]), PageError> {
     let mut given = String::new();
+    let mut given_incarnation = [0u8; 16];
     let page = Page::start(
         &VIEWER,
         &settings.to_string(),
         seed,
-        |slot, session_id| {
+        |slot, session_id, incarnation| {
             given.push_str(session_id);
-            KitPagePolicy::new_with_session_id_in_place(slot, session_id)
+            given_incarnation = incarnation;
+            KitPagePolicy::new_with_identity_in_place(slot, session_id, incarnation)
                 .map_err(|refusal| refusal.to_string())
         },
         |_| {},
         1_000,
     )?;
-    Ok((page, given))
+    Ok((page, given, given_incarnation))
 }
 
 fn effects(answered: &str) -> Vec<Value> {
@@ -276,6 +287,28 @@ fn a_node_whose_settings_subscribe_to_another_value_is_refused() {
 /// UUID in the text a session id is written in, the same for one seed and another for another,
 /// and none of the envelopes it sends carries that id as its own. Red if `Page::start` draws the
 /// id from anything but the seed, or hands the endpoint a clock that draws it again.
+/// docs/adr/0150, D6: the machine's incarnation is drawn from the node's seed with its id, the
+/// same for one seed and another for another, and it is not the id's bytes. Red if
+/// `Page::start` hands the build an incarnation drawn from anything but the seed.
+#[test]
+fn a_machine_is_built_under_an_incarnation_drawn_from_its_seed() {
+    let (_, given, incarnation) =
+        started_with_identity(&settings(), [7; 32]).expect("the page's machine");
+    let (_, _, again) = started_with_identity(&settings(), [7; 32]).expect("the page's machine");
+    let (_, _, other) = started_with_identity(&settings(), [8; 32]).expect("the page's machine");
+    assert_eq!(incarnation, again, "one seed draws one incarnation");
+    assert_ne!(incarnation, other, "another seed draws another");
+    let text: String = incarnation
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_ne!(
+        text,
+        given.replace('-', ""),
+        "the incarnation is not the id"
+    );
+}
+
 #[test]
 fn a_machine_is_built_under_a_session_id_drawn_from_its_seed() {
     let (mut page, given) = started_under(&settings(), [7; 32]).expect("the page's machine");

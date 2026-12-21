@@ -3,8 +3,9 @@
 //
 // The saved-state wire surface (`schemas/sce-saved-state.v1.schema.json`,
 // `schemas/sce-saved-state.v2.schema.json`,
-// `schemas/sce-saved-state.v3.schema.json` and
-// `schemas/sce-saved-state.v4.schema.json`, SCE Accepted Subset §2.15) held to
+// `schemas/sce-saved-state.v3.schema.json`,
+// `schemas/sce-saved-state.v4.schema.json` and
+// `schemas/sce-saved-state.v5.schema.json`, SCE Accepted Subset §2.15) held to
 // its instances.
 //
 // The shared fixtures under `tests/fixtures/static_datamodel/saved/` are the
@@ -15,18 +16,23 @@
 // here.
 //
 // Format 3 (docs/adr/0090, section 7) is format 2's tree of sessions with an
-// event's origin held as one pair, and format 4 (docs/adr/0107, D4) is format 3
+// event's origin held as one pair, format 4 (docs/adr/0107, D4) is format 3
 // with each host-run invocation's start number and each session's count of
-// those starts: the texts directly under `saved/` are format 4, the format
-// every backend writes, and are held to the format-4 schema and to the one text
-// form the ADRs fix. The format-1 texts every backend saved before trees are in
-// `saved/format1/` and are held to the format-1 schema. The format-2 reading
-// fixtures are in `saved/format2/`, held to the format-2 schema, and beside
-// them in `saved/format2/read_as/` the format-4 text each one is read as, which
-// is held to the table of section 7 applied to its fixture. The format-3
-// reading fixtures are in `saved/format3/`, held to the format-3 schema, and
-// each is read as the shared format-4 text of its name. Hand-written trees
-// below exercise every member formats 2, 3 and 4 add.
+// those starts, and format 5 (docs/adr/0150, D6) is format 4 with the root's
+// incarnation: the texts directly under `saved/` are format 5, the format
+// every backend writes, each of a root made under the fixtures' incarnation,
+// and are held to the format-5 schema and to the one text form the ADRs fix.
+// The format-1 texts every backend saved before trees are in `saved/format1/`
+// and are held to the format-1 schema. The format-2 reading fixtures are in
+// `saved/format2/`, held to the format-2 schema, and beside them in
+// `saved/format2/read_as/` the format-5 text each one is read as, which is
+// held to the table of section 7 applied to its fixture. The format-4 reading
+// fixtures are in `saved/format4/`, held to the format-4 schema, and beside
+// them in `saved/format4/read_as/` the format-5 text each one is read as: the
+// shared instance of its name without its incarnation. The format-3 reading
+// fixtures are in `saved/format3/`, held to the format-3 schema, and each is
+// read as the format-4 reading of its name. Hand-written trees below exercise
+// every member formats 2, 3, 4 and 5 add.
 
 use std::path::{Path, PathBuf};
 
@@ -96,6 +102,14 @@ fn validator_v4() -> jsonschema::JSONSchema {
     compile(include_str!("../../schemas/sce-saved-state.v4.schema.json"))
 }
 
+fn validator_v5() -> jsonschema::JSONSchema {
+    compile(include_str!("../../schemas/sce-saved-state.v5.schema.json"))
+}
+
+/// The incarnation every root of a shared instance is made under, as its id is
+/// `fixture-root` (docs/adr/0150, D6).
+const FIXTURE_INCARNATION: &str = "000102030405060708090a0b0c0d0e0f";
+
 /// The directory of the shared saved states of the static data model.
 fn shared_saved() -> PathBuf {
     repo_root().join("sce-build/tests/fixtures/static_datamodel/saved")
@@ -106,7 +120,7 @@ fn format_2_readings() -> PathBuf {
     shared_saved().join("format2")
 }
 
-/// The format-4 text each format-2 reading fixture is read as, under its name.
+/// The format-5 text each format-2 reading fixture is read as, under its name.
 fn format_2_read_as() -> PathBuf {
     format_2_readings().join("read_as")
 }
@@ -116,16 +130,52 @@ fn host_saved() -> PathBuf {
     repo_root().join("sce-build/tests/fixtures/host_processor/saved")
 }
 
-/// The directories whose texts are format 4: the shared instances every
-/// backend writes, and what each format-2 reading fixture is read as.
-fn format_4_directories() -> [PathBuf; 3] {
-    [shared_saved(), host_saved(), format_2_read_as()]
+/// The directories of the shared instances every backend writes, each root
+/// of the fixtures' incarnation.
+fn shared_directories() -> [PathBuf; 2] {
+    [shared_saved(), host_saved()]
+}
+
+/// The format-4 reading fixtures (docs/adr/0150, D6), each the format-4 text
+/// of a shared instance of its name in the directory above it.
+fn format_4_readings() -> [PathBuf; 2] {
+    [shared_saved().join("format4"), host_saved().join("format4")]
+}
+
+/// What each format-4 reading fixture of `readings`, a directory of
+/// [`format_4_readings`], is read as, under its name.
+fn format_4_read_as(readings: &Path) -> PathBuf {
+    readings.join("read_as")
+}
+
+/// The directories whose texts are format 5: the shared instances every
+/// backend writes, and what each format-2 and format-4 reading fixture is read
+/// as.
+fn format_5_directories() -> Vec<PathBuf> {
+    let mut directories = shared_directories().to_vec();
+    directories.push(format_2_read_as());
+    directories.extend(format_4_readings().iter().map(|d| format_4_read_as(d)));
+    directories
 }
 
 /// The format-3 reading fixtures (docs/adr/0107, D4), each the format-3 text
-/// of a shared instance of its name in the directory above it.
+/// of a shared instance of its name in the directory above it, read as the
+/// format-4 reading of its name.
 fn format_3_readings() -> [PathBuf; 2] {
     [shared_saved().join("format3"), host_saved().join("format3")]
+}
+
+/// `text`, a shared instance, without the incarnation of its root: what a
+/// tree of a format before 5 that is that instance otherwise is read as, and
+/// written again (docs/adr/0150, D6).
+fn without_incarnation(text: &str) -> String {
+    let member = format!(r#""incarnation":"{FIXTURE_INCARNATION}","#);
+    assert_eq!(
+        text.matches(&member).count(),
+        1,
+        "a shared instance holds the fixtures' incarnation once: {text}"
+    );
+    text.replacen(&member, "", 1)
 }
 
 /// `path`'s text without the line end a file closes with: the text a backend
@@ -160,18 +210,21 @@ fn every_shared_saved_state_fixture_is_a_saved_state() {
     ];
     let format2 = [format_2_readings()];
     let format3 = format_3_readings();
-    let format4 = format_4_directories();
-    let (first, second, third, fourth) = (
+    let format4 = format_4_readings();
+    let format5 = format_5_directories();
+    let (first, second, third, fourth, fifth) = (
         instances(&format1),
         instances(&format2),
         instances(&format3),
         instances(&format4),
+        instances(&format5),
     );
     // A sweep over nothing certifies nothing: the sixteen texts every backend
     // saved before trees moved to `format1/`, the four format-2 reading
-    // fixtures, the two format-3 reading fixtures, and the fifteen shared
-    // format-4 instances with the four texts the format-2 fixtures are read
-    // as, when these floors were set.
+    // fixtures, the two format-3 reading fixtures, the two format-4 reading
+    // fixtures, and the fifteen shared format-5 instances with the four texts
+    // the format-2 fixtures and the two the format-4 fixtures are read as,
+    // when these floors were set.
     assert!(
         first.len() >= 16,
         "swept only {} format-1 fixture(s) in {format1:?}",
@@ -188,14 +241,20 @@ fn every_shared_saved_state_fixture_is_a_saved_state() {
         third.len()
     );
     assert!(
-        fourth.len() >= 19,
+        fourth.len() >= 2,
         "swept only {} format-4 fixture(s) in {format4:?}",
         fourth.len()
+    );
+    assert!(
+        fifth.len() >= 21,
+        "swept only {} format-5 fixture(s) in {format5:?}",
+        fifth.len()
     );
     each_is_a_saved_state(&validator(), first);
     each_is_a_saved_state(&validator_v2(), second);
     each_is_a_saved_state(&validator_v3(), third);
     each_is_a_saved_state(&validator_v4(), fourth);
+    each_is_a_saved_state(&validator_v5(), fifth);
 }
 
 /// The canonical type of the SCXML Event I/O Processor (docs/adr/0090,
@@ -530,11 +589,95 @@ fn read_format_3_child(child: &json::Value) -> json::Value {
     )
 }
 
+/// A format-4 text as format 5 writes it (docs/adr/0150, D6): format 4 held no
+/// incarnation, so the root is read with none and written without one, and
+/// every other member is as it was. Only the root states the format.
+fn read_format_4_session(session: &json::Value) -> json::Value {
+    json::Value::Object(
+        members(session)
+            .iter()
+            .map(|(key, value)| match key.as_str() {
+                "format" => (key.clone(), json::Value::Number("5".to_string())),
+                _ => (key.clone(), value.clone()),
+            })
+            .collect(),
+    )
+}
+
+/// The names of the files of `paths`.
+fn names(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .expect("a file")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
 #[test]
-fn each_format_3_reading_fixture_is_read_as_its_shared_instance() {
-    // docs/adr/0107, D4: every backend restores each format-3 reading fixture
-    // and saves at once the shared format-4 text of its name. That text is held
-    // here to the reading, applied to the fixture, byte for byte.
+fn each_format_4_reading_fixture_is_read_as_the_shared_instance_with_no_incarnation() {
+    // docs/adr/0150, D6: every backend restores each format-4 reading fixture
+    // and saves at once the format-5 text `read_as/` holds under its name, with
+    // no incarnation: the identity the restored tree hands a host is the one it
+    // had. That text is held here to the reading, applied to the fixture, and to
+    // the shared instance of its name, which is the same tree made under the
+    // fixtures' incarnation.
+    let mut read = 0usize;
+    for readings in format_4_readings() {
+        let fixtures = instances(std::slice::from_ref(&readings));
+        let read_as = instances(&[format_4_read_as(&readings)]);
+        assert_eq!(
+            names(&fixtures),
+            names(&read_as),
+            "every format-4 reading fixture in {} has the text it is read as, and only those",
+            readings.display()
+        );
+        for (fixture, reading) in fixtures.iter().zip(&read_as) {
+            let stored = ordered(&saved_text(fixture), fixture);
+            assert_eq!(
+                stored.member("format"),
+                Some(&json::Value::Number("4".to_string())),
+                "{} is a format-4 text",
+                fixture.display()
+            );
+            assert!(
+                !saved_text(fixture).contains("\"incarnation\""),
+                "{} holds an incarnation, which format 4 did not",
+                fixture.display()
+            );
+            assert_eq!(
+                json::write(&read_format_4_session(&stored)),
+                saved_text(reading),
+                "{} is not what {} is read as",
+                reading.display(),
+                fixture.display()
+            );
+            let shared = readings
+                .parent()
+                .expect("a reading directory sits below its shared directory")
+                .join(fixture.file_name().expect("a file"));
+            assert_eq!(
+                saved_text(reading),
+                without_incarnation(&saved_text(&shared)),
+                "{} is not {} without its incarnation",
+                reading.display(),
+                shared.display()
+            );
+            read += 1;
+        }
+    }
+    assert!(read >= 2, "read only {read} format-4 fixture(s)");
+}
+
+#[test]
+fn each_format_3_reading_fixture_is_read_as_the_format_4_reading_of_its_name() {
+    // docs/adr/0107, D4, and docs/adr/0150, D6: every backend restores each
+    // format-3 reading fixture and saves at once the format-5 text the format-4
+    // reading fixture of its name is read as, with no incarnation. That text is
+    // held here to the readings, applied to the fixture, byte for byte.
     let fixtures = instances(&format_3_readings());
     assert!(
         fixtures.len() >= 2,
@@ -553,13 +696,14 @@ fn each_format_3_reading_fixture_is_read_as_its_shared_instance() {
         let shared = fixture
             .parent()
             .and_then(Path::parent)
-            .expect("a format-3 fixture sits below its shared directory")
-            .join(fixture.file_name().expect("a file"));
+            .expect("a format-3 fixture sits below its shared directory");
+        let reading =
+            format_4_read_as(&shared.join("format4")).join(fixture.file_name().expect("a file"));
         assert_eq!(
-            json::write(&read_format_3_session(&stored)),
-            saved_text(&shared),
+            json::write(&read_format_4_session(&read_format_3_session(&stored))),
+            saved_text(&reading),
             "{} is not what {} is read as",
-            shared.display(),
+            reading.display(),
             fixture.display()
         );
         host_invokes += saved_text(&fixture).matches("\"hostinvokes\":[{").count();
@@ -574,22 +718,11 @@ fn each_format_3_reading_fixture_is_read_as_its_shared_instance() {
 #[test]
 fn each_format_2_reading_fixture_is_read_as_the_table_of_section_7_says() {
     // docs/adr/0090, section 7: every backend restores each format-2 reading
-    // fixture and saves at once the format-4 text `read_as/` holds under its
+    // fixture and saves at once the format-5 text `read_as/` holds under its
     // name. That text is held here to the table, applied row by row to the
-    // fixture, then to the reading of format 3 (docs/adr/0107, D4), byte for
-    // byte, so the backends are held to the table and not to a text written by
-    // hand.
-    fn names(paths: &[PathBuf]) -> Vec<String> {
-        paths
-            .iter()
-            .map(|p| {
-                p.file_name()
-                    .expect("a file")
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect()
-    }
+    // fixture, then to the reading of format 3 (docs/adr/0107, D4) and of
+    // format 4 (docs/adr/0150, D6), byte for byte, so the backends are held to
+    // the table and not to a text written by hand.
     let fixtures = instances(&[format_2_readings()]);
     let readings = instances(&[format_2_read_as()]);
     assert_eq!(
@@ -611,7 +744,9 @@ fn each_format_2_reading_fixture_is_read_as_the_table_of_section_7_says() {
             fixture.display()
         );
         assert_eq!(
-            json::write(&read_format_3_session(&read_format_2_session(&stored))),
+            json::write(&read_format_4_session(&read_format_3_session(
+                &read_format_2_session(&stored)
+            ))),
             saved_text(reading),
             "{} is not what {} is read as",
             reading.display(),
@@ -619,7 +754,8 @@ fn each_format_2_reading_fixture_is_read_as_the_table_of_section_7_says() {
         );
     }
     // The tree as C11 stored it and as the other backends stored it mean one
-    // tree, and the timers one timers: each reading is the shared instance.
+    // tree, and the timers one timers: each reading is the shared instance,
+    // without the incarnation format 2 held none of.
     for (reading, shared) in [
         (
             "static_invoke_tree_working.json",
@@ -633,7 +769,7 @@ fn each_format_2_reading_fixture_is_read_as_the_table_of_section_7_says() {
     ] {
         assert_eq!(
             saved_text(&format_2_read_as().join(reading)),
-            saved_text(&shared_saved().join(shared)),
+            without_incarnation(&saved_text(&shared_saved().join(shared))),
             "{reading} is read as the shared {shared}"
         );
     }
@@ -892,14 +1028,53 @@ fn holds_the_text_form(session: &json::Value, what: &str) {
     }
 }
 
+/// Where `state`, a root, holds its incarnation (docs/adr/0150, D6): the
+/// member after `sessionid`, 32 lowercase hexadecimal digits, or none. No
+/// session below the root holds one.
+fn incarnation_of(state: &json::Value, what: &str) -> Option<String> {
+    fn none_below(session: &json::Value, what: &str) {
+        if let Some(json::Value::Array(children)) = session.member("invokes") {
+            for (i, child) in children.iter().enumerate() {
+                let child_session = child.member("session").expect("a child's session");
+                assert!(
+                    child_session.member("incarnation").is_none(),
+                    "{what}invokes[{i}].session holds an incarnation, which only the root does"
+                );
+                none_below(child_session, &format!("{what}invokes[{i}].session."));
+            }
+        }
+    }
+    none_below(state, what);
+    let keys: Vec<&str> = members(state).iter().map(|(k, _)| k.as_str()).collect();
+    let at = keys.iter().position(|k| *k == "incarnation")?;
+    assert_eq!(
+        keys.get(at.wrapping_sub(1)),
+        Some(&"sessionid"),
+        "{what}: `incarnation` follows `sessionid`"
+    );
+    let incarnation = member_text(state, "incarnation").to_string();
+    assert!(
+        incarnation.len() == 32
+            && incarnation
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{what}: the incarnation {incarnation} is not 32 lowercase hexadecimal digits"
+    );
+    Some(incarnation)
+}
+
 #[test]
-fn every_format_4_instance_is_written_in_the_one_text_form() {
-    // docs/adr/0090, section 7, "Text form", and docs/adr/0107, D4: the bytes
-    // every backend writes. The schema cannot say the order of members, the
-    // spelling of the text or that a running invocation is the latest start of
-    // its `<invoke>`, so each format-4 instance is held to them here.
-    let paths = instances(&format_4_directories());
-    assert!(paths.len() >= 19, "swept only {} instance(s)", paths.len());
+fn every_format_5_instance_is_written_in_the_one_text_form() {
+    // docs/adr/0090, section 7, "Text form", docs/adr/0107, D4, and
+    // docs/adr/0150, D6: the bytes every backend writes. The schema cannot say
+    // the order of members, the spelling of the text or that a running
+    // invocation is the latest start of its `<invoke>`, so each format-5
+    // instance is held to them here. A shared instance is a root made under
+    // the fixtures' incarnation; a text an earlier format is read as holds
+    // none.
+    let shared: Vec<PathBuf> = instances(&shared_directories());
+    let paths = instances(&format_5_directories());
+    assert!(paths.len() >= 21, "swept only {} instance(s)", paths.len());
     let mut origins = 0usize;
     let mut host_invokes = 0usize;
     for path in paths {
@@ -911,8 +1086,16 @@ fn every_format_4_instance_is_written_in_the_one_text_form() {
         assert_eq!(json::write(&state), written, "{what} is not compact JSON");
         assert_eq!(
             members(&state).first().map(|(k, v)| (k.as_str(), v)),
-            Some(("format", &json::Value::Number("4".to_string()))),
-            "{what}: `format` is 4, the root's first member"
+            Some(("format", &json::Value::Number("5".to_string()))),
+            "{what}: `format` is 5, the root's first member"
+        );
+        let wanted = shared
+            .contains(&path)
+            .then(|| FIXTURE_INCARNATION.to_string());
+        assert_eq!(
+            incarnation_of(&state, &format!("{what}: ")),
+            wanted,
+            "{what}: a shared instance holds the fixtures' incarnation, and a reading none"
         );
         host_invokes += written.matches("\"hostinvokestarts\":{\"").count();
         assert!(
@@ -1840,6 +2023,91 @@ fn the_format_4_schema_refuses_what_no_backend_writes() {
         assert!(
             !errors(&validator, &instance).is_empty(),
             "the format-4 schema admitted {what}"
+        );
+    }
+}
+
+/// `a_format_4_tree` written as format 5, its root of the fixtures'
+/// incarnation (docs/adr/0150, D6).
+fn a_format_5_tree() -> serde_json::Value {
+    let mut tree = a_format_4_tree();
+    tree["format"] = serde_json::json!(5);
+    tree["incarnation"] = serde_json::json!(FIXTURE_INCARNATION);
+    tree
+}
+
+#[test]
+fn a_tree_of_sessions_is_a_format_5_saved_state() {
+    let tree = a_format_5_tree();
+    let found = errors(&validator_v5(), &tree);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    // A root restored from an earlier format holds no incarnation and is
+    // written as format 5 without one.
+    let mut without = tree.clone();
+    without
+        .as_object_mut()
+        .expect("a session")
+        .remove("incarnation");
+    let found = errors(&validator_v5(), &without);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    // `format` tells the formats apart before anything else: a reader of
+    // formats 1 to 4 refuses a format-5 text rather than read part of it, and
+    // a format-4 text is not a format-5 one.
+    for (format, older) in [
+        (1, validator()),
+        (2, validator_v2()),
+        (3, validator_v3()),
+        (4, validator_v4()),
+    ] {
+        assert!(
+            !errors(&older, &tree).is_empty(),
+            "the format-{format} schema admitted a format-5 tree"
+        );
+    }
+    assert!(
+        !errors(&validator_v5(), &a_format_4_tree()).is_empty(),
+        "the format-5 schema admitted a format-4 tree"
+    );
+}
+
+#[test]
+fn the_format_5_schema_refuses_what_no_backend_writes() {
+    // The control: the tree is a saved state, so each refusal below is the
+    // one change it makes.
+    let validator = validator_v5();
+    let good = a_format_5_tree();
+    assert!(
+        errors(&validator, &good).is_empty(),
+        "{:?}",
+        errors(&validator, &good)
+    );
+
+    type Change = fn(&mut serde_json::Value);
+    let broken: [(&str, Change); 6] = [
+        ("format 4", |t| t["format"] = serde_json::json!(4)),
+        ("an incarnation in uppercase digits", |t| {
+            t["incarnation"] = serde_json::json!("000102030405060708090A0B0C0D0E0F")
+        }),
+        ("an incarnation of 15 bytes", |t| {
+            t["incarnation"] = serde_json::json!("000102030405060708090a0b0c0d0e")
+        }),
+        ("an incarnation written as a number", |t| {
+            t["incarnation"] = serde_json::json!(7)
+        }),
+        ("a child that holds an incarnation", |t| {
+            t["invokes"][0]["session"]["incarnation"] = serde_json::json!(FIXTURE_INCARNATION)
+        }),
+        ("a grandchild that holds an incarnation", |t| {
+            t["invokes"][0]["session"]["invokes"][0]["session"]["incarnation"] =
+                serde_json::json!(FIXTURE_INCARNATION)
+        }),
+    ];
+    for (what, change) in broken {
+        let mut instance = good.clone();
+        change(&mut instance);
+        assert!(
+            !errors(&validator, &instance).is_empty(),
+            "the format-5 schema admitted {what}"
         );
     }
 }

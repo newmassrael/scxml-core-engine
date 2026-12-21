@@ -163,7 +163,7 @@ pub struct Machine {
 
 /// The machine of `P`'s document, for an application's module to export: bound as `table`, the
 /// peer table of its deployment, binds it, built around the policy `build` writes under the session
-/// id it is given and served by the operations `register` registers, with the node's `settings`
+/// id and the incarnation it is given and served by the operations `register` registers, with the node's `settings`
 /// (JSON), its ids drawn from `seed` (32 random bytes) and started at the page's `now_ms`
 /// (`Date.now()`). Refused, as a JavaScript `Error` that says why, as `Page::start` refuses it.
 pub fn host<P: PersistentPolicy + 'static>(
@@ -171,7 +171,11 @@ pub fn host<P: PersistentPolicy + 'static>(
     settings: &str,
     seed: &[u8],
     now_ms: f64,
-    build: impl for<'s> FnOnce(&'s mut MaybeUninit<P>, &str) -> Result<&'s mut P, String>,
+    build: impl for<'s> FnOnce(
+        &'s mut MaybeUninit<P>,
+        &str,
+        sce_rust_runtime::helpers::session_id::Incarnation,
+    ) -> Result<&'s mut P, String>,
     register: impl FnOnce(&mut Engine<P>),
 ) -> Result<Machine, JsError> {
     report_panics();

@@ -15,10 +15,11 @@
 //
 // Driven entirely on `SceClock::Manual`: no case sleeps, and none can be decided
 // by how loaded the build machine is. The shared instance
-// `saved/statechart_static_host_invoke_running.json` is the format-4 text every
-// backend writes (docs/adr/0107, D4); the format-3 text of the same run, under
-// `saved/format3/`, and the format-1 text, under `saved/format1/`, still
-// restore.
+// `saved/statechart_static_host_invoke_running.json` is the format-5 text every
+// backend writes (docs/adr/0107, D4; docs/adr/0150, D6); the format-4 text of the
+// same run, under `saved/format4/`, restores under the identity it had, with no
+// incarnation, and the format-3 text, under `saved/format3/`, and the format-1
+// text, under `saved/format1/`, still restore.
 
 use std::sync::{Arc, Mutex};
 
@@ -35,11 +36,28 @@ const SHARED_RUNNING: &str = include_str!(
     "../../../../sce-build/tests/fixtures/host_processor/saved/statechart_static_host_invoke_running.json"
 );
 
+/// The same run as format 4 wrote it, before a root held its incarnation.
+const FORMAT4_RUNNING: &str = include_str!(
+    "../../../../sce-build/tests/fixtures/host_processor/saved/format4/statechart_static_host_invoke_running.json"
+);
+
+/// What every backend writes when it restores [`FORMAT4_RUNNING`] and saves
+/// at once: format 5, with no incarnation.
+const FORMAT4_READ_AS: &str = include_str!(
+    "../../../../sce-build/tests/fixtures/host_processor/saved/format4/read_as/statechart_static_host_invoke_running.json"
+);
+
 /// The same run as format 3 wrote it, before a host-run invocation held its
 /// start number.
 const FORMAT3_RUNNING: &str = include_str!(
     "../../../../sce-build/tests/fixtures/host_processor/saved/format3/statechart_static_host_invoke_running.json"
 );
+
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
 
 /// The wall-clock moment the shared instance was saved at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
@@ -90,10 +108,16 @@ fn starts(log: &Log) -> Vec<HostInvokeRequest> {
 }
 
 /// A machine standing in `working`, its invocation started with token 0, given
-/// the session id the shared tree fixtures name their root by.
+/// the session id and the incarnation the shared tree fixtures give their root.
 fn working() -> (Engine<Policy>, Log) {
+    working_under(Policy::new_with_identity("fixture-root", INCARNATION).expect("an Nmtoken"))
+}
+
+/// A machine of `policy` standing in `working`, its invocation started with
+/// token 0.
+fn working_under(policy: Policy) -> (Engine<Policy>, Log) {
     let log = Log::default();
-    let mut engine = Engine::new(Policy::new_with_session_id("fixture-root").expect("an Nmtoken"));
+    let mut engine = Engine::new(policy);
     engine.set_clock(SceClock::Manual(0));
     register(&mut engine, &log);
     let Ok(()) = engine.initialize();
@@ -162,9 +186,14 @@ fn a_restore_asks_nothing_of_the_host_until_the_machine_is_driven() {
     const FORMAT1_RUNNING: &str = include_str!(
         "../../../../sce-build/tests/fixtures/host_processor/saved/format1/statechart_static_host_invoke_running.json"
     );
-    // From the format-4 text, and from the format-3 and format-1 texts of the
-    // same run.
-    for text in [SHARED_RUNNING, FORMAT3_RUNNING, FORMAT1_RUNNING] {
+    // From the format-5 text, and from the format-4, format-3 and format-1
+    // texts of the same run.
+    for text in [
+        SHARED_RUNNING,
+        FORMAT4_RUNNING,
+        FORMAT3_RUNNING,
+        FORMAT1_RUNNING,
+    ] {
         let (mut engine, log) = restored(text, 1000);
         assert!(told(&log).is_empty(), "the restore itself calls nobody");
         assert_eq!(standing_in(&engine), [State::Working]);
@@ -194,17 +223,67 @@ fn a_restored_invocation_is_started_again_from_the_request_it_was_saved_with() {
         same_request(again, &first),
         "the same request, not one evaluated again:\n{again:?}\n{first:?}"
     );
-    // docs/adr/0107, D4: the same invocation, under the identity it had.
+    // docs/adr/0107, D4, and docs/adr/0150, D6: the same invocation, under the
+    // identity it had, its root's incarnation among it.
     assert_eq!(again.start, first.start, "the start it repeats");
     assert_eq!(again.session_id, first.session_id);
+    assert_eq!(first.incarnation, Some(INCARNATION));
+    assert_eq!(again.incarnation, first.incarnation);
+}
+
+/// docs/adr/0150, D6: a state saved before a root held its incarnation restores
+/// under the identity it had, which held none, and is saved again without one.
+#[test]
+fn a_format_4_invocation_is_started_again_under_the_identity_it_had() {
+    let (engine, _) = restored(FORMAT4_RUNNING, 1000);
+    let again = engine.save_at(SAVED_AT_MS + 1000).expect("saves");
+    assert_eq!(again.incarnation, None);
+    assert_eq!(again.to_json(), FORMAT4_READ_AS.trim());
+
+    let (mut engine, log) = restored(FORMAT4_RUNNING, 1000);
+    engine.tick();
+    let [request] = starts(&log).try_into().expect("one start");
+    assert!(request.restarted);
+    assert_eq!(request.session_id, "fixture-root");
+    assert_eq!(request.start, 1);
+    assert_eq!(
+        request.incarnation, None,
+        "no incarnation is made up for it"
+    );
+}
+
+/// docs/adr/0150, D6: a session made again under the id it had, as a host whose
+/// process started again makes it, draws another incarnation, so the identity
+/// its invocation hands the host is not its earlier life's.
+#[test]
+fn a_session_made_again_under_its_id_hands_its_host_another_incarnation() {
+    let life = || {
+        let (_, log) =
+            working_under(Policy::new_with_session_id("fixture-root").expect("an Nmtoken"));
+        let [request] = starts(&log).try_into().expect("one start");
+        request
+    };
+    let (first, second) = (life(), life());
+    assert_eq!(
+        (first.session_id.as_str(), first.start),
+        ("fixture-root", 1)
+    );
+    assert_eq!(
+        (second.session_id.as_str(), second.start),
+        ("fixture-root", 1)
+    );
+    let (Some(one), Some(two)) = (first.incarnation, second.incarnation) else {
+        panic!("a root drawn on a target with randomness holds an incarnation")
+    };
+    assert_ne!(one, two, "each life draws its own");
 }
 
 /// docs/adr/0107, D4: a restore repeats a running start under its number, and a
 /// start the document makes afterwards is numbered on from the count the saved
-/// state carried, from the format-4 text and from the format-3 text alike.
+/// state carried, from the format-5, format-4 and format-3 texts alike.
 #[test]
 fn a_start_after_the_restored_one_takes_the_next_number() {
-    for text in [SHARED_RUNNING, FORMAT3_RUNNING] {
+    for text in [SHARED_RUNNING, FORMAT4_RUNNING, FORMAT3_RUNNING] {
         let (mut engine, log) = restored(text, 1000);
         engine.tick();
         // Leaving cancels the restarted invocation; starting again is a new start.

@@ -228,6 +228,7 @@ mod tests {
             pending: Vec::new(),
             invokes: SavedInvokes::Resumed(Vec::new()),
             session_id: "room".to_string(),
+            incarnation: None,
             invoke_starts: Vec::new(),
             host_invokes: Vec::new(),
             host_invoke_starts: Vec::new(),

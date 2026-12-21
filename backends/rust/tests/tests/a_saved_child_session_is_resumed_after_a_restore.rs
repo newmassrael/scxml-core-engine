@@ -36,12 +36,18 @@ const FORMAT1_WORKING: &str = include_str!(
 /// The session id the shared tree fixtures give their root.
 const ROOT: &str = "fixture-root";
 
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
+
 /// The wall-clock moment the shared instance was saved at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
 fn started() -> Engine<StaticInvokePolicy> {
     let mut engine =
-        Engine::new(StaticInvokePolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+        Engine::new(StaticInvokePolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
     let Ok(()) = engine.initialize();
     engine
@@ -268,6 +274,38 @@ fn a_tree_whose_child_is_not_one_the_document_could_run_is_refused_whole() {
             .unwrap_or_else(|| panic!("{what} restored"));
         assert!(refusal.reason().contains(expected), "{what}: {refusal}");
     }
+}
+
+/// docs/adr/0150, D6: every session of a tree is of its root's incarnation,
+/// which the text holds once and each child is read with, so a tree whose
+/// child holds another is refused whole.
+#[test]
+fn a_tree_whose_child_is_of_another_incarnation_is_refused_whole() {
+    let mut saved = SavedState::from_json(SHARED_WORKING.trim()).expect("reads");
+    assert_eq!(saved.incarnation, Some(INCARNATION));
+    let SavedInvokes::Resumed(children) = &mut saved.invokes else {
+        panic!("a tree: {:?}", saved.invokes)
+    };
+    assert_eq!(
+        children[0].session.incarnation,
+        Some(INCARNATION),
+        "a child is read with its root's"
+    );
+    children[0].session.incarnation = Some([0xee; 16]);
+    let refusal = Engine::<StaticInvokePolicy>::restore_with(
+        StaticInvokePolicy::new(),
+        &saved,
+        SceClock::Manual(0),
+        SAVED_AT_MS,
+    )
+    .err()
+    .expect("a child of another incarnation is refused");
+    assert!(
+        refusal
+            .reason()
+            .contains("holds another incarnation than the session that started it"),
+        "{refusal}"
+    );
 }
 
 // ── format 1: a child named by its id is started again ─────────────────────
