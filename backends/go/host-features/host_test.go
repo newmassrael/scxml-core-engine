@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	sce "github.com/newmassrael/sce-go-runtime"
 )
 
 type unreachable struct{}
@@ -54,18 +56,23 @@ func startAs(t *testing.T, h *ReferenceHost, operation string, invocation Invoca
 
 // docs/adr/0107, D4: a put-if started again under the identity it had is
 // answered with its first result and writes nothing, and a start of another
-// number, of another session or of another `<invoke>` is an operation of its
-// own.
+// number, of another session, of another incarnation of its session's root
+// (docs/adr/0150, D6) or of another `<invoke>` is an operation of its own.
 func TestAPutIfRepeatedUnderItsIdentityIsAnsweredWithItsFirstResult(t *testing.T) {
 	h := NewReferenceHost(NewScriptedClock(), unreachable{})
-	first := Invocation{SessionID: "s1", ID: "putif", Start: 1}
+	incarnation := sce.Incarnation{1}
+	first := Invocation{SessionID: "s1", Incarnation: &incarnation, ID: "putif", Start: 1}
 	wrote := startAs(t, h, "sce-host-kv-put-if", first, Params{"key": "k", "value": "a", "expected_version": "0"})
 	if fields := decode(t, wrote); fields["written"] != true || fields["version"] != "1" {
 		t.Fatalf("the first put-if answered %v", fields)
 	}
 	// The repeat finds the key at version 1, which would answer written false; it
 	// is answered as the first start was, and the store is as it was.
-	again := startAs(t, h, "sce-host-kv-put-if", first, Params{"key": "k", "value": "a", "expected_version": "0"})
+	// The incarnation is the same one held elsewhere: an identity is its value.
+	repeat := first
+	sameIncarnation := incarnation
+	repeat.Incarnation = &sameIncarnation
+	again := startAs(t, h, "sce-host-kv-put-if", repeat, Params{"key": "k", "value": "a", "expected_version": "0"})
 	if again != wrote {
 		t.Fatalf("the repeat answered %+v, the first %+v", again, wrote)
 	}
@@ -73,10 +80,13 @@ func TestAPutIfRepeatedUnderItsIdentityIsAnsweredWithItsFirstResult(t *testing.T
 		t.Fatalf("the store holds %v", entries)
 	}
 	// Each of these is a new identity, judged against the store as it is.
+	another := sce.Incarnation{2}
 	for _, other := range []Invocation{
-		{SessionID: "s1", ID: "putif", Start: 2},
-		{SessionID: "s2", ID: "putif", Start: 1},
-		{SessionID: "s1", ID: "other", Start: 1},
+		{SessionID: "s1", Incarnation: &incarnation, ID: "putif", Start: 2},
+		{SessionID: "s2", Incarnation: &incarnation, ID: "putif", Start: 1},
+		{SessionID: "s1", Incarnation: &incarnation, ID: "other", Start: 1},
+		{SessionID: "s1", Incarnation: &another, ID: "putif", Start: 1},
+		{SessionID: "s1", ID: "putif", Start: 1},
 	} {
 		lost := decode(t, startAs(t, h, "sce-host-kv-put-if", other,
 			Params{"key": "k", "value": "b", "expected_version": "0"}))
@@ -86,7 +96,7 @@ func TestAPutIfRepeatedUnderItsIdentityIsAnsweredWithItsFirstResult(t *testing.T
 	}
 	// The host was told every start, the repeat among them, with its identity.
 	starts := h.TakeStarts()
-	if len(starts) != 5 || starts[1].SessionID != "s1" || starts[1].ID != "putif" || starts[1].Number != 1 {
+	if len(starts) != 7 || starts[1].SessionID != "s1" || starts[1].ID != "putif" || starts[1].Number != 1 {
 		t.Fatalf("the starts are %+v", starts)
 	}
 }

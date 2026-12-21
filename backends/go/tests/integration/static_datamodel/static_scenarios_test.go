@@ -31,6 +31,7 @@ import (
 
 	"github.com/newmassrael/sce-forge-runtime/optional"
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 
 	_ "github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_history"
 	_ "github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_timers"
@@ -2561,7 +2562,7 @@ func staticInvokeTree(t *testing.T) machine {
 	type tree = static_invoke_tree.StaticInvokeTreePolicy
 	start := func() (*tree, *sce.Engine[static_invoke_tree.StaticInvokeTreeState, static_invoke_tree.StaticInvokeTreeEvent]) {
 		policy := static_invoke_tree.NewStaticInvokeTreePolicy()
-		if err := policy.SetSessionID("fixture-root"); err != nil {
+		if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 			t.Fatal(err)
 		}
 		engine := sce.NewEngine[static_invoke_tree.StaticInvokeTreeState, static_invoke_tree.StaticInvokeTreeEvent](&policy)
@@ -2664,7 +2665,7 @@ func staticInvokeChannels(t *testing.T) machine {
 	type channels = static_invoke_channels.StaticInvokeChannelsPolicy
 	start := func() (*channels, *sce.Engine[static_invoke_channels.StaticInvokeChannelsState, static_invoke_channels.StaticInvokeChannelsEvent]) {
 		policy := static_invoke_channels.NewStaticInvokeChannelsPolicy()
-		if err := policy.SetSessionID("fixture-root"); err != nil {
+		if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 			t.Fatal(err)
 		}
 		engine := sce.NewEngine[static_invoke_channels.StaticInvokeChannelsState, static_invoke_channels.StaticInvokeChannelsEvent](&policy)
