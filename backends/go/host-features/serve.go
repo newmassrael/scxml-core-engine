@@ -12,8 +12,9 @@ import (
 // A start is answered with its completion (a failure is a completion whose error
 // is a code) or its refusal, or not at all when the host holds it, and reaches the
 // host with the invocation's identity: the session that started it, the invoke's
-// id and the start number the engine gave it. The cancel the engine delivers when
-// a state exits or a deadline passes reaches the host too.
+// id and the start number the engine gave it. A start a restore makes again
+// (Restarted) reaches it as Restart (docs/adr/0150, D6). The cancel the engine
+// delivers when a state exits or a deadline passes reaches the host too.
 func Serve[S comparable, E comparable](engine *sce.Engine[S, E], host *ReferenceHost) {
 	for _, operation := range Types {
 		engine.RegisterInvoker(operation, func(event sce.HostInvokeEvent) *sce.HostInvokeResponse {
@@ -35,7 +36,11 @@ func Serve[S comparable, E comparable](engine *sce.Engine[S, E], host *Reference
 			invocation := Invocation{
 				SessionID: event.Start.SessionID, ID: event.Start.InvokeID, Start: event.Start.Start,
 			}
-			outcome, served := host.Start(operation, invocation, params)
+			start := host.Start
+			if event.Start.Restarted {
+				start = host.Restart
+			}
+			outcome, served := start(operation, invocation, params)
 			if !served {
 				return nil
 			}

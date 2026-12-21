@@ -1041,12 +1041,16 @@ public:
     /// asked for was made once. The store keeps the first result in the step of the write (docs/adr/0109,
     /// D13), so a durable store answers it after the host's process stopped.
     std::optional<Outcome> start(const std::string &operation, const Invocation &invocation, const Params &params) {
-        const auto began = std::chrono::steady_clock::now();
-        std::optional<Outcome> outcome = answer(operation, invocation, params);
-        if (outcome) {
-            report(operation, *outcome, began);
-        }
-        return outcome;
+        return begin(operation, invocation, params, false);
+    }
+
+    /// `start` for the start a restore makes of an invocation that was running when its session was saved
+    /// (`restarted`, SCE Accepted Subset §2.15): the same invocation asked a second time, which the process
+    /// that saved the session may already have carried out. An exchange of `sce-host-http-fetch` whose
+    /// method is `POST` or `PATCH` is not sent again and completes `outcome_unknown`; every other start is
+    /// answered as `start` answers it (docs/adr/0150, D6).
+    std::optional<Outcome> restart(const std::string &operation, const Invocation &invocation, const Params &params) {
+        return begin(operation, invocation, params, true);
     }
 
     /// Report what the host does to `metrics`, which outlives the host, from here on (docs/adr/0109,
@@ -1064,6 +1068,17 @@ public:
     }
 
 private:
+    /// A start, as `start` and `restart` describe it, `restarted` by a restore or not.
+    std::optional<Outcome> begin(const std::string &operation, const Invocation &invocation, const Params &params,
+                                 bool restarted) {
+        const auto began = std::chrono::steady_clock::now();
+        std::optional<Outcome> outcome = answer(operation, invocation, params, restarted);
+        if (outcome) {
+            report(operation, *outcome, began);
+        }
+        return outcome;
+    }
+
     /// Report what the start of `operation`, begun at `began`, came to (docs/adr/0109, D16): how long it
     /// took to answer and, for a failure or a refusal, its code, read from the answer itself. A start the
     /// host holds is answered later or never, and is not measured; nor is a type that is no standard host
@@ -1088,7 +1103,8 @@ private:
     }
 
     /// The answer to a start, as `start` describes it.
-    std::optional<Outcome> answer(const std::string &operation, const Invocation &invocation, const Params &params) {
+    std::optional<Outcome> answer(const std::string &operation, const Invocation &invocation, const Params &params,
+                                  bool restarted) {
         const std::string &id = invocation.id;
         if (std::find(TYPES.begin(), TYPES.end(), operation) == TYPES.end()) {
             Feature *feature = featureServing(operation);
@@ -1111,7 +1127,7 @@ private:
                 return putIfOutcome(first->result);
             }
         }
-        return perform(operation, invocation, params);
+        return perform(operation, invocation, params, restarted);
     }
 
     /// The operation whose first result a repeat of its invocation is answered with.
@@ -1135,7 +1151,7 @@ private:
     }
 
     /// The operation itself, as `start` describes it, for a standard type and a start that is not a repeat.
-    Outcome perform(const std::string &operation, const Invocation &invocation, const Params &params) {
+    Outcome perform(const std::string &operation, const Invocation &invocation, const Params &params, bool restarted) {
         const std::string &id = invocation.id;
         const auto argument = [&params](const char *name) {
             const auto found = params.find(name);
@@ -1213,7 +1229,7 @@ private:
         if (operation == "sce-host-notify-cancel") {
             return detail::record({detail::boolean("existed", withdraw(argument("id")))});
         }
-        return httpFetch(id, argument("method"), argument("url"), argument("headers"), argument("body"));
+        return httpFetch(id, argument("method"), argument("url"), argument("headers"), argument("body"), restarted);
     }
 
     /// The added feature that serves `operation`, or none.
@@ -1352,8 +1368,17 @@ private:
         return detail::record({detail::text("status", "posted")});
     }
 
+    /// One exchange of `sce-host-http-fetch`, its arguments accepted. A `restarted` `POST` or `PATCH` may
+    /// follow one the server already applied, and the host keeps no request to tell (docs/adr/0150, D6): it
+    /// is not sent a second time and completes `outcome_unknown`, the one failure that does not say nothing
+    /// changed. A request of another method is sent as a first start sends it.
     Outcome httpFetch(const std::string &id, const std::string &method, const std::string &url,
-                      const std::string &headers, const std::string &body) {
+                      const std::string &headers, const std::string &body, bool restarted) {
+        // RFC 9110 section 9.2.2: the methods a server may apply again when they are sent again.
+        if (restarted && (method == "POST" || method == "PATCH")) {
+            SCE_LOG_INFO("sce-host-http-fetch {}: a {} started again by a restore is not sent again", id, method);
+            return detail::failure("sce-host-http-fetch", "outcome_unknown");
+        }
         const Exchange exchange = transport_.exchange({method, url, detail::headerLines(headers).value(), body});
         switch (exchange.kind) {
         case Exchange::Kind::Response:
@@ -1499,8 +1524,9 @@ private:
  * type, and those of the features added to it before this call.
  *
  * A start is answered with its completion (a failure is a completion whose `error` is a code) or its
- * refusal, or not at all when the host holds it. The cancel the engine delivers when a state exits or a
- * deadline passes reaches the host too.
+ * refusal, or not at all when the host holds it. A start a restore makes again (`restarted`) reaches the
+ * host as `restart` (docs/adr/0150, D6). The cancel the engine delivers when a state exits or a deadline
+ * passes reaches the host too.
  */
 template <typename Machine> void serve(Machine &machine, ReferenceHost &host) {
     for (const std::string &operation : host.types()) {
@@ -1521,7 +1547,8 @@ template <typename Machine> void serve(Machine &machine, ReferenceHost &host) {
                 }
                 // docs/adr/0107, D4: the invocation's identity, which a restore starts it again under.
                 const Invocation invocation{event.start->sessionId, event.start->invokeId, event.start->start};
-                const auto outcome = host.start(operation, invocation, params);
+                const auto outcome = event.start->restarted ? host.restart(operation, invocation, params)
+                                                            : host.start(operation, invocation, params);
                 if (!outcome) {
                     return std::nullopt;
                 }

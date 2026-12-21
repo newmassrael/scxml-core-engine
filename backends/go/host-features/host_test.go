@@ -239,3 +239,75 @@ func TestTheNetTransportCarriesAnExchangeToALocalServer(t *testing.T) {
 		t.Fatalf("a server that is not there was %v", gone)
 	}
 }
+
+// kept answers every exchange 200 and keeps the method of each request it was
+// given, in order.
+type kept struct{ sent []string }
+
+func (k *kept) Exchange(request HTTPRequest) (*HTTPResponse, error) {
+	k.sent = append(k.sent, request.Method)
+	return &HTTPResponse{Status: 200, Body: []byte("done")}, nil
+}
+
+// exchangeOf is an exchange's request of method to url, with a body.
+func exchangeOf(method, url string) Params {
+	return Params{"method": method, "url": url, "headers": "Content-Type: text/plain", "body": "one"}
+}
+
+// restartAs starts operation as invocation again, as a restore starts it.
+func restartAs(t *testing.T, h *ReferenceHost, operation string, invocation Invocation, params Params) Outcome {
+	t.Helper()
+	outcome, served := h.Restart(operation, invocation, params)
+	if !served {
+		t.Fatalf("%s is a standard type and was not served", operation)
+	}
+	return outcome
+}
+
+// docs/adr/0150, D6: a POST or a PATCH started again by a restore may follow one
+// the server applied, so it is not sent a second time and completes
+// outcome_unknown with every other field at its zero; a refusal is judged first,
+// as for any start.
+func TestAPostOrAPatchStartedAgainByARestoreIsNotSentAgain(t *testing.T) {
+	transport := &kept{}
+	h := NewReferenceHost(NewScriptedClock(), transport)
+	for n, method := range []string{"POST", "PATCH"} {
+		started := Invocation{SessionID: "session", ID: "fetch", Start: uint64(n + 1)}
+		sent := decode(t, startAs(t, h, "sce-host-http-fetch", started, exchangeOf(method, "https://api.example.com/items")))
+		if sent["status"] != float64(200) || sent["error"] != "" {
+			t.Fatalf("%s: the first start answered %v", method, sent)
+		}
+		again := decode(t, restartAs(t, h, "sce-host-http-fetch", started, exchangeOf(method, "https://api.example.com/items")))
+		if again["error"] != "outcome_unknown" || again["status"] != float64(0) || again["headers"] != "" || again["body"] != "" {
+			t.Fatalf("%s: the restart answered %v", method, again)
+		}
+	}
+	refused := restartAs(t, h, "sce-host-http-fetch", Invocation{SessionID: "session", ID: "fetch", Start: 3},
+		exchangeOf("POST", "ftp://api.example.com/items"))
+	if refused.Kind != Refuse {
+		t.Fatalf("an unaccepted request was answered %+v", refused)
+	}
+	if strings.Join(transport.sent, ",") != "POST,PATCH" {
+		t.Fatalf("the transport was given %v, each once by its first start", transport.sent)
+	}
+	if starts := h.TakeStarts(); len(starts) != 5 {
+		t.Fatalf("%d starts were recorded, not 5", len(starts))
+	}
+}
+
+// docs/adr/0150, D6: a request of an idempotent method (RFC 9110 section 9.2.2)
+// started again by a restore is sent again, as its first start sent it.
+func TestARequestOfAnIdempotentMethodStartedAgainByARestoreIsSentAgain(t *testing.T) {
+	for _, method := range []string{"GET", "HEAD", "PUT", "DELETE", "OPTIONS"} {
+		transport := &kept{}
+		h := NewReferenceHost(NewScriptedClock(), transport)
+		again := decode(t, restartAs(t, h, "sce-host-http-fetch", Invocation{SessionID: "session", ID: "fetch", Start: 1},
+			exchangeOf(method, "https://api.example.com/items")))
+		if again["status"] != float64(200) || again["error"] != "" {
+			t.Fatalf("%s: the restart answered %v", method, again)
+		}
+		if strings.Join(transport.sent, ",") != method {
+			t.Fatalf("%s: the transport was given %v", method, transport.sent)
+		}
+	}
+}

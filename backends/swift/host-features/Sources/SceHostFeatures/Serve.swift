@@ -27,7 +27,12 @@ public func serve<Policy: StatePolicy>(
                 // docs/adr/0107, D4: the invocation's identity, which a restore starts it
                 // again under.
                 let invocation = Invocation(sessionID: start.sessionID, id: start.invokeID, start: start.start)
-                switch host.start(operation: operation, invocation: invocation, params: params) {
+                // docs/adr/0150, D6: a start a restore makes again reaches the host as one.
+                let outcome =
+                    start.restarted
+                    ? host.restart(operation: operation, invocation: invocation, params: params)
+                    : host.start(operation: operation, invocation: invocation, params: params)
+                switch outcome {
                 case .done(let data)?:
                     return .done(data)
                 case .refuse(let reason)?:

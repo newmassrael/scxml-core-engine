@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, HostInvokeEvent, HostInvokeResponse, StatePolicy};
 
-use crate::{Invocation, Outcome, Params, ReferenceHost, Transport, TYPES};
+use crate::{Asked, Invocation, Outcome, Params, ReferenceHost, Transport, TYPES};
 
 /// A host the engine's invokers and its embedding both hold.
 pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
@@ -18,7 +18,9 @@ pub type Shared<T> = Arc<Mutex<ReferenceHost<T>>>;
 /// `error` is a code) or its refusal, or not at all when the host holds it, and
 /// reaches the host with the invocation's identity: the session that started
 /// it, the invoke's id and the start number the engine gave it, and with the
-/// person the run that started it acts for (docs/adr/0116, D7). The
+/// person the run that started it acts for (docs/adr/0116, D7). A start a
+/// restore makes again (`restarted`) reaches it as [`ReferenceHost::restart`]
+/// (docs/adr/0150, D6). The
 /// cancel the engine delivers when a state exits or a deadline passes reaches
 /// the host too.
 ///
@@ -45,12 +47,17 @@ pub fn serve<P: StatePolicy, T: Transport + Send + 'static>(
                 // starts it again under.
                 let invocation =
                     Invocation::new(&request.session_id, &request.invoke_id, request.start);
+                let asked = if request.restarted {
+                    Asked::Restarted
+                } else {
+                    Asked::First
+                };
                 // The guard is a temporary of this statement, so the lock is
                 // let go before the work a password's start began is computed.
                 let begun = host
                     .lock()
                     .expect("the host is not left mid-update")
-                    .begin_for(operation, &invocation, &params, acting)?;
+                    .begin_as(operation, &invocation, &params, acting, asked)?;
                 match begun.finish() {
                     Outcome::Done(data) => Some(HostInvokeResponse {
                         done_data: Some(data),

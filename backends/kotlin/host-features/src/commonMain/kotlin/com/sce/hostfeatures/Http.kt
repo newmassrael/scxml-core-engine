@@ -9,6 +9,9 @@ private const val BODY_BOUND = 16384
 
 private val METHODS = listOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
+/** The methods of [METHODS] RFC 9110 section 9.2.2 does not name idempotent: a server may apply each again. */
+private val NOT_IDEMPOTENT = listOf("POST", "PATCH")
+
 /** One header field: its name and its value. */
 data class HttpHeader(val name: String, val value: String)
 
@@ -72,7 +75,21 @@ private fun isHttpUrl(url: String): Boolean {
 internal fun acceptable(method: String, url: String, headers: String): Boolean =
     method in METHODS && isHttpUrl(url) && headerLines(headers) != null
 
-internal fun ReferenceHost.httpFetch(id: String, method: String, url: String, headers: String, body: String): Outcome {
+/**
+ * One exchange of `sce-host-http-fetch`, its arguments accepted. A [restarted] `POST` or
+ * `PATCH` may follow one the server already applied, and the host keeps no request to tell
+ * (docs/adr/0150, D6): it is not sent a second time and completes `outcome_unknown`. A
+ * request of another method is sent as a first start sends it.
+ */
+internal fun ReferenceHost.httpFetch(
+    id: String,
+    method: String,
+    url: String,
+    headers: String,
+    body: String,
+    restarted: Boolean,
+): Outcome {
+    if (restarted && method in NOT_IDEMPOTENT) return failure("sce-host-http-fetch", "outcome_unknown")
     val response = try {
         transport.exchange(HttpRequest(method, url, headerLines(headers) ?: emptyList(), body))
     } catch (_: TransportFailure) {

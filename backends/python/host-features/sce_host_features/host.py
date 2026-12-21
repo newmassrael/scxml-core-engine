@@ -147,6 +147,23 @@ class ReferenceHost:
         running invocation again under the same identity when it restores a state
         saved before the answer was taken (docs/adr/0107, D4), and the write it
         asked for was made once."""
+        return self._begin(operation, invocation, params, restarted=False)
+
+    def restart(self, operation: str, invocation: Invocation, params: Dict[str, str]) -> Optional[Outcome]:
+        """`start` for the start a restore makes of an invocation that was running
+        when its session was saved (`restarted`, SCE Accepted Subset §2.15): the
+        same invocation asked a second time, which the process that saved the
+        session may already have carried out. An exchange of
+        `sce-host-http-fetch` whose method is `POST` or `PATCH` is not sent again
+        and completes `outcome_unknown`; every other start is answered as `start`
+        answers it (docs/adr/0150, D6)."""
+        return self._begin(operation, invocation, params, restarted=True)
+
+    def _begin(
+        self, operation: str, invocation: Invocation, params: Dict[str, str], restarted: bool
+    ) -> Optional[Outcome]:
+        """A start, as `start` and `restart` describe it, restarted by a restore or
+        not."""
         if operation not in TYPES:
             return None
         self._starts.append(
@@ -155,12 +172,12 @@ class ReferenceHost:
         keeps_first = operation == "sce-host-kv-put-if"
         if keeps_first and invocation in self._first_results:
             return self._first_results[invocation]
-        outcome = self._perform(operation, invocation.id, params)
+        outcome = self._perform(operation, invocation.id, params, restarted)
         if keeps_first and outcome.kind == DONE:
             self._first_results[invocation] = outcome
         return outcome
 
-    def _perform(self, operation: str, invoke_id: str, params: Dict[str, str]) -> Outcome:
+    def _perform(self, operation: str, invoke_id: str, params: Dict[str, str], restarted: bool) -> Outcome:
         """The operation itself, as `start` describes it, for a start that is not a
         repeat."""
 
@@ -212,7 +229,13 @@ class ReferenceHost:
         if operation == MODEL_GENERATE:
             return model.generate(self, invoke_id, params)
         return http.fetch(
-            self, invoke_id, argument("method"), argument("url"), argument("headers"), argument("body")
+            self,
+            invoke_id,
+            argument("method"),
+            argument("url"),
+            argument("headers"),
+            argument("body"),
+            restarted,
         )
 
     def cancel(self, invoke_id: str) -> None:

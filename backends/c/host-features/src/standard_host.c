@@ -901,8 +901,19 @@ static bool http_acceptable(const char *method, const char *url, const char *hea
     return true;
 }
 
+/* One exchange of `sce-host-http-fetch`, its arguments accepted. A `restarted` `POST` or `PATCH` may follow one
+   the server already applied, and the host keeps no request to tell (docs/adr/0150, D6): it is not sent a second
+   time and completes `outcome_unknown`, the one failure that does not say nothing changed. A request of another
+   method is sent as a first start sends it. */
 static void http_fetch(sce_hf_host_t *host, const char *id, const char *method, const char *url, const char *headers,
-                       const char *body, sce_hf_outcome_t *out) {
+                       const char *body, bool restarted, sce_hf_outcome_t *out) {
+    /* RFC 9110 section 9.2.2: the methods a server may apply again when they are sent again. */
+    if (restarted && (strcmp(method, "POST") == 0 || strcmp(method, "PATCH") == 0)) {
+        (void)fprintf(stderr, "[sce] sce-host-http-fetch %s: a %s started again by a restore is not sent again\n", id,
+                      method);
+        failure("sce-host-http-fetch", "outcome_unknown", out);
+        return;
+    }
     sce_hf_header_t *lines = NULL;
     size_t line_count = 0;
     (void)header_lines(headers, &lines, &line_count);
@@ -1299,10 +1310,11 @@ static void keep_first_result(sce_hf_host_t *host, const sce_hf_invocation_t *in
 }
 
 static void perform(sce_hf_host_t *host, const char *operation, const char *invoke_id,
-                    const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out);
+                    const sce_host_send_param_t *params, size_t param_count, bool restarted, sce_hf_outcome_t *out);
 
-bool sce_hf_start(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
-                  const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out) {
+/* A start, as `sce_hf_start` and `sce_hf_restart` describe it, `restarted` by a restore or not. */
+static bool begin(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
+                  const sce_host_send_param_t *params, size_t param_count, bool restarted, sce_hf_outcome_t *out) {
     bool known = false;
     for (size_t i = 0; i < SCE_HF_TYPE_COUNT; ++i) {
         known = known || strcmp(operation, sce_hf_types[i]) == 0;
@@ -1324,16 +1336,26 @@ bool sce_hf_start(sce_hf_host_t *host, const char *operation, const sce_hf_invoc
             return true;
         }
     }
-    perform(host, operation, invocation->id, params, param_count, out);
+    perform(host, operation, invocation->id, params, param_count, restarted, out);
     if (keeps_first && out->kind == SCE_HF_DONE) {
         keep_first_result(host, invocation, out);
     }
     return true;
 }
 
+bool sce_hf_start(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
+                  const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out) {
+    return begin(host, operation, invocation, params, param_count, false, out);
+}
+
+bool sce_hf_restart(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
+                    const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out) {
+    return begin(host, operation, invocation, params, param_count, true, out);
+}
+
 /* The operation itself, as `sce_hf_start` describes it, for a start that is not a repeat. */
 static void perform(sce_hf_host_t *host, const char *operation, const char *invoke_id,
-                    const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out) {
+                    const sce_host_send_param_t *params, size_t param_count, bool restarted, sce_hf_outcome_t *out) {
 #define ARG(name) param_of(params, param_count, name)
     bool refused = false;
     if (strcmp(operation, "sce-host-kv-get") == 0 || strcmp(operation, "sce-host-kv-delete") == 0 ||
@@ -1395,7 +1417,7 @@ static void perform(sce_hf_host_t *host, const char *operation, const char *invo
     } else if (strcmp(operation, "sce-host-notify-cancel") == 0) {
         notify_cancel(host, ARG("id"), out);
     } else {
-        http_fetch(host, invoke_id, ARG("method"), ARG("url"), ARG("headers"), ARG("body"), out);
+        http_fetch(host, invoke_id, ARG("method"), ARG("url"), ARG("headers"), ARG("body"), restarted, out);
     }
 #undef ARG
 }
@@ -1416,7 +1438,9 @@ void sce_hf_invoker(void *user_data, const sce_host_invoke_event_t *event, sce_h
     sce_hf_outcome_t outcome;
     /* docs/adr/0107, D4: the invocation's identity, which a restore starts it again under. */
     const sce_hf_invocation_t invocation = {event->session_id, event->invoke_id, event->start};
-    if (!sce_hf_start(host, event->processor_type, &invocation, event->params, (size_t)event->param_count, &outcome)) {
+    /* docs/adr/0150, D6: a start a restore makes again reaches the host as one. */
+    if (!begin(host, event->processor_type, &invocation, event->params, (size_t)event->param_count, event->restarted,
+               &outcome)) {
         return;
     }
     if (outcome.kind == SCE_HF_DONE) {

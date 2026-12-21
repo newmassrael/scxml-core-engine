@@ -615,6 +615,7 @@ label_set! {
         ResponseTooLarge => "response_too_large",
         InvalidBody => "invalid_body",
         DestinationRefused => "destination_refused",
+        OutcomeUnknown => "outcome_unknown",
         Busy => "busy",
         ContextExceeded => "context_exceeded",
         AnswerTooLarge => "answer_too_large",

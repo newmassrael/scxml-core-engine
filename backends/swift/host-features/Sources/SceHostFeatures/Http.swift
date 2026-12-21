@@ -14,6 +14,10 @@ let httpBodyBound = 16384
 /// The methods an exchange may use.
 private let httpMethods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
+/// The methods of `httpMethods` RFC 9110 section 9.2.2 does not name idempotent: a server may
+/// apply each of them again when it is sent again.
+private let httpNotIdempotent = ["POST", "PATCH"]
+
 /// One header field: its name and its value.
 public struct HostHTTPHeader: Equatable, Sendable {
     public var name: String
@@ -136,6 +140,11 @@ private func isHTTPURL(_ url: String) -> Bool {
         return false
     }
     return !bytes.contains { $0 <= 0x20 || $0 == 0x7F }
+}
+
+/// Whether `method` is one a server may apply again when it is sent again (docs/adr/0150, D6).
+func httpMethodIsNotIdempotent(_ method: String) -> Bool {
+    httpNotIdempotent.contains { $0.utf8.elementsEqual(method.utf8) }
 }
 
 /// Whether the arguments of an exchange are ones the operation accepts.

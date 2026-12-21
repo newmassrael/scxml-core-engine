@@ -163,18 +163,38 @@ class ReferenceHost(internal val clock: ClockSource, internal val transport: Tra
      * the answer was taken (docs/adr/0107, D4), and the write it asked for was made
      * once.
      */
-    fun start(operation: String, invocation: Invocation, params: Map<String, String>): Outcome? {
+    fun start(operation: String, invocation: Invocation, params: Map<String, String>): Outcome? =
+        begin(operation, invocation, params, restarted = false)
+
+    /**
+     * [start] for the start a restore makes of an invocation that was running when its
+     * session was saved (`restarted`, SCE Accepted Subset §2.15): the same invocation
+     * asked a second time, which the process that saved the session may already have
+     * carried out. An exchange of `sce-host-http-fetch` whose method is `POST` or
+     * `PATCH` is not sent again and completes `outcome_unknown`; every other start is
+     * answered as [start] answers it (docs/adr/0150, D6).
+     */
+    fun restart(operation: String, invocation: Invocation, params: Map<String, String>): Outcome? =
+        begin(operation, invocation, params, restarted = true)
+
+    /** A start, as [start] and [restart] describe it, [restarted] by a restore or not. */
+    private fun begin(
+        operation: String,
+        invocation: Invocation,
+        params: Map<String, String>,
+        restarted: Boolean,
+    ): Outcome? {
         if (operation !in TYPES) return null
         starts.add(Start(operation, invocation.id, params.toMap(), invocation.sessionId, invocation.start))
         val keepsFirst = operation == "sce-host-kv-put-if"
         if (keepsFirst) firstResults[invocation]?.let { return it }
-        val outcome = perform(operation, invocation.id, params)
+        val outcome = perform(operation, invocation.id, params, restarted)
         if (keepsFirst && outcome is Outcome.Done) firstResults[invocation] = outcome
         return outcome
     }
 
     /** The operation itself, as [start] describes it, for a start that is not a repeat. */
-    private fun perform(operation: String, id: String, params: Map<String, String>): Outcome {
+    private fun perform(operation: String, id: String, params: Map<String, String>, restarted: Boolean): Outcome {
         fun argument(name: String): String = params[name] ?: ""
         val refused = when (operation) {
             "sce-host-kv-get", "sce-host-kv-delete", "sce-host-kv-put" -> !validKey(argument("key"))
@@ -200,7 +220,8 @@ class ReferenceHost(internal val clock: ClockSource, internal val transport: Tra
                 notifyPost(argument("id"), argument("title"), argument("body"), argument("at_ms"))
             "sce-host-notify-cancel" -> notifyCancel(argument("id"))
             MODEL_GENERATE -> modelGenerate(id, params)
-            else -> httpFetch(id, argument("method"), argument("url"), argument("headers"), argument("body"))
+            else ->
+                httpFetch(id, argument("method"), argument("url"), argument("headers"), argument("body"), restarted)
         }
     }
 

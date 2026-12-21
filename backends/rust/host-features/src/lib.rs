@@ -171,6 +171,18 @@ fn recorded(operation: &str, params: &Params) -> Params {
     recorded
 }
 
+/// How a start reaches the host: as the first start of its invocation, or as
+/// the start a restore makes again of an invocation that was running when its
+/// session was saved (`restarted`, SCE Accepted Subset §2.15). Not a member of
+/// the identity: both name one invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// The start the engine made when the `<invoke>`'s state was entered.
+    First,
+    /// The start a restore made again, with `restarted` set.
+    Restarted,
+}
+
 /// What a host answers a start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -594,6 +606,25 @@ impl<T: Transport> ReferenceHost<T> {
         self.start_for(operation, invocation, params, None)
     }
 
+    /// [`Self::start`] for the start a restore makes of an invocation that was
+    /// running when its session was saved (`restarted`, SCE Accepted Subset
+    /// §2.15): the same invocation asked a second time, which the process that
+    /// saved the session may already have carried out. An exchange of
+    /// `sce-host-http-fetch` whose method is `POST` or `PATCH` is not sent
+    /// again and completes `outcome_unknown`; every other start is answered as
+    /// [`Self::start`] answers it (docs/adr/0150, D6).
+    pub fn restart(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+    ) -> Option<Outcome> {
+        Some(
+            self.begin_as(operation, invocation, params, None, Asked::Restarted)?
+                .finish(),
+        )
+    }
+
     /// [`Self::start`] for an invocation started in a run made for `acting`, the
     /// person the engine lends its invoker as it starts it
     /// (`EngineState::register_invoker_for`, docs/adr/0116, D7), or for nobody:
@@ -636,11 +667,24 @@ impl<T: Transport> ReferenceHost<T> {
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
     ) -> Option<Begun> {
+        self.begin_as(operation, invocation, params, acting, Asked::First)
+    }
+
+    /// [`Self::begin_for`] for a start asked as `asked` says: a first start, or
+    /// the start a restore makes again ([`Self::restart`]).
+    pub(crate) fn begin_as(
+        &mut self,
+        operation: &str,
+        invocation: &Invocation,
+        params: &Params,
+        acting: Option<&sce_rust_runtime::Principal>,
+        asked: Asked,
+    ) -> Option<Begun> {
         if !TYPES.contains(&operation) {
             return None;
         }
         let began = Instant::now();
-        let begun = self.answer(operation, invocation, params, acting, began);
+        let begun = self.answer(operation, invocation, params, acting, asked, began);
         if let Begun::Answered(outcome) = &begun {
             report_to(self.metrics.as_ref(), operation, outcome, began);
         }
@@ -655,6 +699,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
+        asked: Asked,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -675,7 +720,7 @@ impl<T: Transport> ReferenceHost<T> {
                 return Begun::Answered(first);
             }
         }
-        self.perform(operation, invocation, params, acting, began)
+        self.perform(operation, invocation, params, acting, asked, began)
     }
 
     /// The operation itself, as [`Self::start`] describes it, for a start that is
@@ -686,6 +731,7 @@ impl<T: Transport> ReferenceHost<T> {
         invocation: &Invocation,
         params: &Params,
         acting: Option<&sce_rust_runtime::Principal>,
+        asked: Asked,
         began: Instant,
     ) -> Begun {
         let id = invocation.id.as_str();
@@ -763,6 +809,7 @@ impl<T: Transport> ReferenceHost<T> {
                 argument("url"),
                 argument("headers"),
                 argument("body"),
+                asked,
             ),
             MODEL_GENERATE => model::generate(self, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {

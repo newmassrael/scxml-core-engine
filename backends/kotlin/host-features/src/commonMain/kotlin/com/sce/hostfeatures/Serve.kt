@@ -11,8 +11,9 @@ import com.sce.runtime.StateMachineEngine
  * Register [host] as the invoker of every standard type on [engine], before it starts.
  *
  * A start is answered with its completion (a failure is a completion whose `error` is a code)
- * or its refusal, or not at all when the host holds it. The cancel the engine delivers when a
- * state exits or a deadline passes reaches the host too.
+ * or its refusal, or not at all when the host holds it. A start a restore makes again
+ * (`restarted`) reaches the host as [ReferenceHost.restart] (docs/adr/0150, D6). The cancel the
+ * engine delivers when a state exits or a deadline passes reaches the host too.
  */
 fun <S : State, E : Event> serve(engine: StateMachineEngine<S, E>, host: ReferenceHost) {
     for (operation in TYPES) {
@@ -29,7 +30,12 @@ fun <S : State, E : Event> serve(engine: StateMachineEngine<S, E>, host: Referen
                     // docs/adr/0107, D4: the invocation's identity, which a restore
                     // starts it again under.
                     val invocation = Invocation(start.sessionId, start.invokeId, start.start)
-                    when (val outcome = host.start(operation, invocation, params)) {
+                    val outcome = if (start.restarted) {
+                        host.restart(operation, invocation, params)
+                    } else {
+                        host.start(operation, invocation, params)
+                    }
+                    when (outcome) {
                         is Outcome.Done -> StateMachineEngine.HostInvokeResponse(doneData = outcome.data)
                         is Outcome.Refuse -> StateMachineEngine.HostInvokeResponse(refusal = outcome.data)
                         else -> null

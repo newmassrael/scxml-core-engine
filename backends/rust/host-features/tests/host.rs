@@ -154,6 +154,108 @@ fn a_transport_failure_is_answered_with_its_own_code() {
     }
 }
 
+/// A transport that answers every exchange `200` and keeps each request it was
+/// given, in order.
+#[derive(Default)]
+struct Kept {
+    sent: Vec<HttpRequest>,
+}
+
+impl Transport for Kept {
+    fn exchange(
+        &mut self,
+        request: &HttpRequest,
+    ) -> Result<Option<HttpResponse>, TransportFailure> {
+        self.sent.push(request.clone());
+        Ok(Some(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: b"done".to_vec(),
+        }))
+    }
+}
+
+/// An exchange's request of `method` to `url`, with a body.
+fn exchange(method: &str, url: &str) -> Params {
+    [
+        ("method".to_string(), method.to_string()),
+        ("url".to_string(), url.to_string()),
+        (
+            "headers".to_string(),
+            "Content-Type: text/plain".to_string(),
+        ),
+        ("body".to_string(), "one".to_string()),
+    ]
+    .into()
+}
+
+/// docs/adr/0150, D6: a `POST` or a `PATCH` started again by a restore may
+/// follow one the server applied, and the host keeps nothing to tell, so it is
+/// not sent a second time: it completes `outcome_unknown` with every other
+/// field at its zero. A refusal is judged first, as for any start.
+#[test]
+fn a_post_or_a_patch_started_again_by_a_restore_is_not_sent_again() {
+    let mut host = ReferenceHost::new(Box::new(ScriptedClock::new()), Kept::default());
+    for (n, method) in ["POST", "PATCH"].into_iter().enumerate() {
+        let started = Invocation::new("session", "fetch", n as u64 + 1);
+        let request = exchange(method, "https://api.example.com/items");
+        let sent = done(host.start("sce-host-http-fetch", &started, &request));
+        assert_eq!(
+            (sent["error"].as_str(), sent["status"].as_u64()),
+            (Some(""), Some(200))
+        );
+        let again = done(host.restart("sce-host-http-fetch", &started, &request));
+        assert_eq!(again["error"], "outcome_unknown", "{method}");
+        assert_eq!(again["status"], 0, "{method}");
+        assert_eq!(again["headers"], "", "{method}");
+        assert_eq!(again["body"], "", "{method}");
+    }
+    assert!(matches!(
+        host.restart(
+            "sce-host-http-fetch",
+            &Invocation::new("session", "fetch", 3),
+            &exchange("POST", "ftp://api.example.com/items"),
+        ),
+        Some(Outcome::Refuse(_))
+    ));
+    let sent: Vec<&str> = host
+        .transport_mut()
+        .sent
+        .iter()
+        .map(|request| request.method.as_str())
+        .collect();
+    assert_eq!(
+        sent,
+        ["POST", "PATCH"],
+        "each sent once, by its first start"
+    );
+    assert_eq!(host.take_starts().len(), 5, "every start is recorded");
+}
+
+/// docs/adr/0150, D6: a request of an idempotent method (RFC 9110 section
+/// 9.2.2) started again by a restore is sent again, as its first start sent it.
+#[test]
+fn a_request_of_an_idempotent_method_started_again_by_a_restore_is_sent_again() {
+    for method in ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"] {
+        let mut host = ReferenceHost::new(Box::new(ScriptedClock::new()), Kept::default());
+        let request = exchange(method, "https://api.example.com/items");
+        let again = done(host.restart(
+            "sce-host-http-fetch",
+            &Invocation::new("session", "fetch", 1),
+            &request,
+        ));
+        assert_eq!(again["error"], "", "{method}");
+        assert_eq!(again["status"], 200, "{method}");
+        let sent: Vec<&str> = host
+            .transport_mut()
+            .sent
+            .iter()
+            .map(|request| request.method.as_str())
+            .collect();
+        assert_eq!(sent, [method]);
+    }
+}
+
 /// The system clock's monotonic reading never goes below one already answered.
 #[test]
 fn the_system_clock_answers_a_monotonic_reading_that_does_not_decrease() {

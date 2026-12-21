@@ -264,6 +264,23 @@ public final class ReferenceHost {
     /// again under the same identity when it restores a state saved before the answer was
     /// taken (docs/adr/0107, D4), and the write it asked for was made once.
     public func start(operation: String, invocation: Invocation, params: HostParams) -> HostOutcome? {
+        begin(operation: operation, invocation: invocation, params: params, restarted: false)
+    }
+
+    /// `start` for the start a restore makes of an invocation that was running when its
+    /// session was saved (`restarted`, SCE Accepted Subset §2.15): the same invocation asked
+    /// a second time, which the process that saved the session may already have carried out.
+    /// An exchange of `sce-host-http-fetch` whose method is `POST` or `PATCH` is not sent
+    /// again and completes `outcome_unknown`; every other start is answered as `start`
+    /// answers it (docs/adr/0150, D6).
+    public func restart(operation: String, invocation: Invocation, params: HostParams) -> HostOutcome? {
+        begin(operation: operation, invocation: invocation, params: params, restarted: true)
+    }
+
+    /// A start, as `start` and `restart` describe it, restarted by a restore or not.
+    private func begin(
+        operation: String, invocation: Invocation, params: HostParams, restarted: Bool
+    ) -> HostOutcome? {
         guard Self.types.contains(operation) else {
             return nil
         }
@@ -275,7 +292,7 @@ public final class ReferenceHost {
         if keepsFirst, let first = firstResults[invocation] {
             return first
         }
-        let outcome = perform(operation: operation, id: invocation.id, params: params)
+        let outcome = perform(operation: operation, id: invocation.id, params: params, restarted: restarted)
         if keepsFirst, case .done = outcome {
             firstResults[invocation] = outcome
         }
@@ -283,7 +300,7 @@ public final class ReferenceHost {
     }
 
     /// The operation itself, as `start` describes it, for a start that is not a repeat.
-    private func perform(operation: String, id: String, params: HostParams) -> HostOutcome {
+    private func perform(operation: String, id: String, params: HostParams, restarted: Bool) -> HostOutcome {
         let refused: Bool
         switch operation {
         case "sce-host-kv-get", "sce-host-kv-delete", "sce-host-kv-put":
@@ -352,7 +369,8 @@ public final class ReferenceHost {
                 method: params["method"] ?? "",
                 url: params["url"] ?? "",
                 headers: params["headers"] ?? "",
-                body: params["body"] ?? ""
+                body: params["body"] ?? "",
+                restarted: restarted
             )
         }
     }
@@ -629,7 +647,18 @@ public final class ReferenceHost {
 
     // MARK: - HTTP
 
-    private func httpFetch(id: String, method: String, url: String, headers: String, body: String) -> HostOutcome {
+    /// One exchange of `sce-host-http-fetch`, its arguments accepted. A `restarted` `POST` or
+    /// `PATCH` may follow one the server already applied, and the host keeps no request to tell
+    /// (docs/adr/0150, D6): it is not sent a second time and completes `outcome_unknown`, the
+    /// one failure that does not say nothing changed. A request of another method is sent as a
+    /// first start sends it.
+    private func httpFetch(
+        id: String, method: String, url: String, headers: String, body: String, restarted: Bool
+    ) -> HostOutcome {
+        if restarted, httpMethodIsNotIdempotent(method) {
+            sceLog("sce-host-http-fetch \(id): a \(method) started again by a restore is not sent again")
+            return failure("sce-host-http-fetch", code: "outcome_unknown")
+        }
         let lines = httpHeaderLines(headers) ?? []
         let request = HostHTTPRequest(method: method, url: url, headers: lines, body: body)
         guard let transport else {

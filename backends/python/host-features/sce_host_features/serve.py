@@ -23,7 +23,11 @@ def _invoker(operation: str, host: ReferenceHost) -> Callable[[HostInvokeEvent],
         # docs/adr/0107, D4: the invocation's identity, which a restore starts it
         # again under.
         invocation = Invocation(event.start.session_id, event.start.invoke_id, event.start.start)
-        outcome = host.start(operation, invocation, params)
+        # docs/adr/0150, D6: a start a restore makes again reaches the host as one.
+        if event.start.restarted:
+            outcome = host.restart(operation, invocation, params)
+        else:
+            outcome = host.start(operation, invocation, params)
         if outcome is None:
             return None
         if outcome.kind == DONE:

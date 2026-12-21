@@ -212,6 +212,17 @@ typedef struct sce_hf_invocation_s {
 bool sce_hf_start(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
                   const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out);
 
+/** `sce_hf_start` for the start a restore makes of an invocation that was
+    running when its session was saved (`restarted`, SCE Accepted Subset
+    §2.15): the same invocation asked a second time, which the process that
+    saved the session may already have carried out.
+ *
+ * An exchange of `sce-host-http-fetch` whose method is `POST` or `PATCH` is
+ * not sent again and completes `outcome_unknown`; every other start is
+ * answered as `sce_hf_start` answers it (docs/adr/0150, D6). */
+bool sce_hf_restart(sce_hf_host_t *host, const char *operation, const sce_hf_invocation_t *invocation,
+                    const sce_host_send_param_t *params, size_t param_count, sce_hf_outcome_t *out);
+
 /** The host is told to stop invocation `invoke_id`, because its state exited
     or its deadline passed. What it held for it is dropped. */
 void sce_hf_cancel(sce_hf_host_t *host, const char *invoke_id);

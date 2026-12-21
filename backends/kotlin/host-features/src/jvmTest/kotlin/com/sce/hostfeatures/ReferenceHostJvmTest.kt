@@ -71,6 +71,56 @@ class ReferenceHostJvmTest {
         assertTrue(host.storeEntries().isEmpty())
     }
 
+    /** Answers every exchange `200` and keeps the method of each request it was given, in order. */
+    private class Kept : Transport {
+        val sent = mutableListOf<String>()
+
+        override fun exchange(request: HttpRequest): HttpResponse {
+            sent.add(request.method)
+            return HttpResponse(200, emptyList(), "done".encodeToByteArray())
+        }
+    }
+
+    private fun exchange(method: String, url: String = "https://api.example.com/items") =
+        mapOf("method" to method, "url" to url, "headers" to "Content-Type: text/plain", "body" to "one")
+
+    /**
+     * docs/adr/0150, D6: a `POST` or a `PATCH` started again by a restore may follow one the
+     * server applied, so it is not sent a second time and completes `outcome_unknown` with
+     * every other field at its zero; a refusal is judged first, as for any start.
+     */
+    @Test
+    fun aPostOrAPatchStartedAgainByARestoreIsNotSentAgain() {
+        val transport = Kept()
+        val host = ReferenceHost(ScriptedClock(), transport)
+        for (method in listOf("POST", "PATCH")) {
+            val started = invocation("fetch")
+            val sent = done(host.start("sce-host-http-fetch", started, exchange(method)))
+            assertTrue("\"status\":200" in sent && "\"error\":\"\"" in sent, sent)
+            val again = done(host.restart("sce-host-http-fetch", started, exchange(method)))
+            for (field in listOf("\"status\":0", "\"headers\":\"\"", "\"body\":\"\"", "\"error\":\"outcome_unknown\"")) {
+                assertTrue(field in again, "$method: $again")
+            }
+        }
+        val refused =
+            host.restart("sce-host-http-fetch", invocation("fetch"), exchange("POST", "ftp://api.example.com/items"))
+        assertTrue(refused is Outcome.Refuse, "$refused")
+        assertEquals(listOf("POST", "PATCH"), transport.sent, "each sent once, by its first start")
+        assertEquals(5, host.takeStarts().size, "every start is recorded")
+    }
+
+    /** docs/adr/0150, D6: a request of an idempotent method started again by a restore is sent again. */
+    @Test
+    fun aRequestOfAnIdempotentMethodStartedAgainByARestoreIsSentAgain() {
+        for (method in listOf("GET", "HEAD", "PUT", "DELETE", "OPTIONS")) {
+            val transport = Kept()
+            val host = ReferenceHost(ScriptedClock(), transport)
+            val again = done(host.restart("sce-host-http-fetch", invocation("fetch"), exchange(method)))
+            assertTrue("\"status\":200" in again && "\"error\":\"\"" in again, "$method: $again")
+            assertEquals(listOf(method), transport.sent)
+        }
+    }
+
     /** The system clock's monotonic reading never goes below one already answered. */
     @Test
     fun theSystemClockAnswersAMonotonicReadingThatDoesNotDecrease() {

@@ -4,7 +4,7 @@
 //! HTTP (docs/SCE_HOST_FEATURES.md, section 5): the semantics over a transport
 //! the embedding supplies.
 
-use crate::{failure, record, Outcome, ReferenceHost};
+use crate::{failure, record, Asked, Outcome, ReferenceHost};
 use serde_json::json;
 
 /// The most bytes of response headers and of body a result record holds.
@@ -14,6 +14,10 @@ const HEADERS_BOUND: usize = 4096;
 pub const HTTP_BODY_MAX_BYTES: usize = 16384;
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+/// The methods of [`METHODS`] RFC 9110 section 9.2.2 does not name idempotent:
+/// a server may apply each of them again when it is sent again.
+const NOT_IDEMPOTENT: [&str; 2] = ["POST", "PATCH"];
 
 /// What the host hands its transport: the request, its header lines already
 /// split into name and value.
@@ -115,6 +119,14 @@ pub(crate) fn acceptable(method: &str, url: &str, headers: &str) -> bool {
     METHODS.contains(&method) && is_http_url(url) && header_lines(headers).is_some()
 }
 
+/// One exchange of `sce-host-http-fetch`, its arguments accepted.
+///
+/// The start a restore makes again of an exchange that was running when the
+/// session was saved may follow one the server already applied, and the host
+/// keeps no request to tell (docs/adr/0150, D6): a `POST` or a `PATCH` is not
+/// sent a second time and completes `outcome_unknown`, the one failure that
+/// does not say nothing changed; a request of another method is sent as a
+/// first start sends it, since sending it twice is the same as sending it once.
 pub(crate) fn fetch<T: Transport>(
     host: &mut ReferenceHost<T>,
     id: &str,
@@ -122,7 +134,14 @@ pub(crate) fn fetch<T: Transport>(
     url: &str,
     headers: &str,
     body: &str,
+    asked: Asked,
 ) -> Outcome {
+    if asked == Asked::Restarted && NOT_IDEMPOTENT.contains(&method) {
+        sce_rust_runtime::sce_log_info!(
+            "sce-host-http-fetch {id}: a {method} started again by a restore is not sent again"
+        );
+        return failure("sce-host-http-fetch", "outcome_unknown");
+    }
     let request = HttpRequest {
         method: method.to_string(),
         url: url.to_string(),

@@ -1916,6 +1916,84 @@ static bool judges_a_generation_before_its_provider(void) {
 
 // What the host holds apart from the scenarios: its system clock, what it does not serve, and the order of
 // its keys. A C string holds no U+0000, so a key with one cannot arrive.
+// The methods of each request \`log\` holds, in order, joined by commas, into \`out\` of \`cap\` bytes.
+static void sent_methods(const jn_t *log, char *out, size_t cap) {
+    out[0] = '\0';
+    for (size_t i = 0; i < log->count; ++i) {
+        const size_t at = strlen(out);
+        (void)snprintf(out + at, cap - at, "%s%s", i == 0 ? "" : ",", jn_get(log->items[i], "method")->s);
+    }
+}
+
+// docs/adr/0150, D6: a \`POST\` or a \`PATCH\` started again by a restore may follow one the server applied, so it
+// is not sent a second time and completes \`outcome_unknown\` with every other field at its zero; a refusal is
+// judged first, as for any start; and a request of an idempotent method (RFC 9110 section 9.2.2) started again
+// is sent again, as its first start sent it.
+static bool a_restarted_post_or_patch_is_not_sent_again(void) {
+    bool ok = true;
+    script_t script;
+    memset(&script, 0, sizeof(script));
+    script.log = jn_new(J_ARR);
+    script.set = true;
+    script.status = 200;
+    script.body = (unsigned char *)must(strdup("done"));
+    script.body_len = 4u;
+    sce_hf_transport_t transport = {scripted_exchange, &script};
+    sce_hf_host_t *host = sce_hf_host_new(sce_hf_system_clock(), transport);
+    const char *methods[] = {"POST", "PATCH", "GET", "HEAD", "PUT", "DELETE", "OPTIONS"};
+    for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) {
+        const sce_host_send_param_t params[4] = {{"method", methods[i]},
+                                                 {"url", "https://api.example.com/items"},
+                                                 {"headers", "Content-Type: text/plain"},
+                                                 {"body", "one"}};
+        const sce_hf_invocation_t started = {"session", "fetch", (uint64_t)i + 1u};
+        sce_hf_outcome_t outcome;
+        const bool idempotent = i >= 2u;
+        if (!idempotent) {
+            // The first start is sent.
+            if (!sce_hf_start(host, "sce-host-http-fetch", &started, params, 4u, &outcome) ||
+                outcome.kind != SCE_HF_DONE || strstr(outcome.data, "\"error\":\"\"") == NULL) {
+                (void)fprintf(stderr, "host_features: the first start of a %s is not answered\n", methods[i]);
+                ok = false;
+            }
+            sce_hf_outcome_free(&outcome);
+        }
+        if (!sce_hf_restart(host, "sce-host-http-fetch", &started, params, 4u, &outcome) ||
+            outcome.kind != SCE_HF_DONE ||
+            strstr(outcome.data, idempotent ? "\"error\":\"\"" : "\"error\":\"outcome_unknown\"") == NULL ||
+            strstr(outcome.data, idempotent ? "\"status\":200" : "\"status\":0") == NULL) {
+            (void)fprintf(stderr, "host_features: a restarted %s is answered %s\n", methods[i],
+                          outcome.data != NULL ? outcome.data : "(nothing)");
+            ok = false;
+        }
+        sce_hf_outcome_free(&outcome);
+    }
+    const sce_host_send_param_t unaccepted[4] = {
+        {"method", "POST"}, {"url", "ftp://api.example.com/items"}, {"headers", ""}, {"body", ""}};
+    sce_hf_outcome_t refused;
+    if (!sce_hf_restart(host, "sce-host-http-fetch", &(sce_hf_invocation_t){"session", "fetch", 8u}, unaccepted, 4u,
+                        &refused) ||
+        refused.kind != SCE_HF_REFUSE) {
+        (void)fprintf(stderr, "host_features: a restarted request the operation does not accept is not refused\n");
+        ok = false;
+    }
+    sce_hf_outcome_free(&refused);
+    char sent[128];
+    sent_methods(script.log, sent, sizeof(sent));
+    if (strcmp(sent, "POST,PATCH,GET,HEAD,PUT,DELETE,OPTIONS") != 0) {
+        (void)fprintf(stderr, "host_features: the transport was given %s\n", sent);
+        ok = false;
+    }
+    if (sce_hf_start_count(host) != 10u) {
+        (void)fprintf(stderr, "host_features: %zu starts were recorded, not 10\n", sce_hf_start_count(host));
+        ok = false;
+    }
+    sce_hf_host_free(host);
+    script_clear_response(&script);
+    jn_free(script.log);
+    return ok;
+}
+
 static bool serves_only_the_standard_set_and_a_monotonic_clock(void) {
     bool ok = true;
     sce_hf_transport_t transport = {scripted_exchange, NULL};
@@ -2065,6 +2143,9 @@ int main(void) {
         bad = 1;
     }
     if (!a_restored_put_if_is_answered_with_the_first_result_of_its_invocation()) {
+        bad = 1;
+    }
+    if (!a_restarted_post_or_patch_is_not_sent_again()) {
         bad = 1;
     }
     if (!judges_a_generation_before_its_provider()) {

@@ -22,6 +22,10 @@ BODY_BOUND = 16384
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
+#: The methods of `METHODS` RFC 9110 section 9.2.2 does not name idempotent: a
+#: server may apply each of them again when it is sent again.
+NOT_IDEMPOTENT = ("POST", "PATCH")
+
 #: An RFC 9110 token: what a header name is made of.
 _TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+\Z")
 
@@ -136,7 +140,23 @@ def acceptable(method: str, url: str, headers: str) -> bool:
     return method in METHODS and _is_http_url(url) and _header_lines(headers) is not None
 
 
-def fetch(host: "ReferenceHost", invoke_id: str, method: str, url: str, headers: str, body: str) -> Outcome:
+def fetch(
+    host: "ReferenceHost",
+    invoke_id: str,
+    method: str,
+    url: str,
+    headers: str,
+    body: str,
+    restarted: bool,
+) -> Outcome:
+    """One exchange of `sce-host-http-fetch`, its arguments accepted.
+
+    A `restarted` `POST` or `PATCH` may follow one the server already applied, and
+    the host keeps no request to tell (docs/adr/0150, D6): it is not sent a second
+    time and completes `outcome_unknown`, the one failure that does not say nothing
+    changed. A request of another method is sent as a first start sends it."""
+    if restarted and method in NOT_IDEMPOTENT:
+        return failure("sce-host-http-fetch", "outcome_unknown")
     lines = _header_lines(headers) or []
     try:
         response = host.transport.exchange(HttpRequest(method, url, lines, body))

@@ -720,6 +720,57 @@ def test_a_put_if_is_refused_for_a_nul_key_and_for_a_digit_of_another_script() -
     assert host.store_entries() == []
 
 
+class _Kept:
+    """Answers every exchange ``200`` and keeps the method of each request it was
+    given, in order."""
+
+    def __init__(self) -> None:
+        self.sent: List[str] = []
+
+    def exchange(self, request: HttpRequest):
+        self.sent.append(request.method)
+        return HttpResponse(200, [], b"done")
+
+
+def _exchange(method: str, url: str = "https://api.example.com/items") -> Dict[str, str]:
+    return {"method": method, "url": url, "headers": "Content-Type: text/plain", "body": "one"}
+
+
+def test_a_post_or_a_patch_started_again_by_a_restore_is_not_sent_again() -> None:
+    """docs/adr/0150, D6: a ``POST`` or a ``PATCH`` started again by a restore may
+    follow one the server applied, so it is not sent a second time and completes
+    ``outcome_unknown`` with every other field at its zero; a refusal is judged
+    first, as for any start."""
+    from sce_host_features import DONE, REFUSE
+
+    transport = _Kept()
+    host = ReferenceHost(ScriptedClock(), transport)
+    for method in ("POST", "PATCH"):
+        started = _invocation("fetch")
+        sent = host.start("sce-host-http-fetch", started, _exchange(method))
+        assert sent is not None and sent.kind == DONE
+        assert (json.loads(sent.data)["status"], json.loads(sent.data)["error"]) == (200, "")
+        again = host.restart("sce-host-http-fetch", started, _exchange(method))
+        assert again is not None and again.kind == DONE
+        assert json.loads(again.data) == {"status": 0, "headers": "", "body": "", "error": "outcome_unknown"}
+    refused = host.restart("sce-host-http-fetch", _invocation("fetch"), _exchange("POST", "ftp://api.example.com/items"))
+    assert refused is not None and refused.kind == REFUSE
+    assert transport.sent == ["POST", "PATCH"], "each sent once, by its first start"
+    assert len(host.take_starts()) == 5, "every start is recorded"
+
+
+def test_a_request_of_an_idempotent_method_started_again_by_a_restore_is_sent_again() -> None:
+    """docs/adr/0150, D6: a request of an idempotent method (RFC 9110 section
+    9.2.2) started again by a restore is sent again, as its first start sent it."""
+    for method in ("GET", "HEAD", "PUT", "DELETE", "OPTIONS"):
+        transport = _Kept()
+        host = ReferenceHost(ScriptedClock(), transport)
+        again = host.restart("sce-host-http-fetch", _invocation("fetch"), _exchange(method))
+        assert again is not None
+        assert (json.loads(again.data)["status"], json.loads(again.data)["error"]) == (200, ""), method
+        assert transport.sent == [method]
+
+
 def test_keys_are_ordered_by_their_utf8_bytes() -> None:
     host = ReferenceHost(ScriptedClock(), _ScriptTransport())
     for key in ("～", "\U0001f600"):

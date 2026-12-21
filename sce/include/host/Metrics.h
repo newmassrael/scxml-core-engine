@@ -227,6 +227,7 @@ enum class HostFailure : std::uint8_t {
     ResponseTooLarge,
     InvalidBody,
     DestinationRefused,
+    OutcomeUnknown,
     Busy,
     ContextExceeded,
     AnswerTooLarge,
@@ -239,10 +240,11 @@ enum class HostFailure : std::uint8_t {
 };
 
 /// The code of every HostFailure, in the order of the enum.
-inline constexpr std::array<const char *, 15> kHostFailureCodes = {
-    "unavailable",         "quota_exceeded", "network",          "response_too_large", "invalid_body",
-    "destination_refused", "busy",           "context_exceeded", "answer_too_large",   "declined",
-    "unknown_key",         "key_retired",    "unknown_stream",   "invalid_argument",   "other",
+inline constexpr std::array<const char *, 16> kHostFailureCodes = {
+    "unavailable",      "quota_exceeded",      "network",          "response_too_large",
+    "invalid_body",     "destination_refused", "outcome_unknown",  "busy",
+    "context_exceeded", "answer_too_large",    "declined",         "unknown_key",
+    "key_retired",      "unknown_stream",      "invalid_argument", "other",
 };
 
 /// The label value `failure` is: its code.

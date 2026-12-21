@@ -154,6 +154,51 @@ private func httpHost(_ answer: HostExchange) -> (ReferenceHost, OneAnswer) {
     return (ReferenceHost(clock: ScriptedClockSource(), transport: transport), transport)
 }
 
+/// An exchange's request of `method` to `url`, with a body.
+private func exchange(_ method: String, url: String = "https://api.example.com/items") -> HostParams {
+    ["method": method, "url": url, "headers": "Content-Type: text/plain", "body": "one"]
+}
+
+/// docs/adr/0150, D6: a `POST` or a `PATCH` started again by a restore may follow one the
+/// server applied, so it is not sent a second time and completes `outcome_unknown` with every
+/// other field at its zero; a refusal is judged first, as for any start.
+@Test func aPostOrAPatchStartedAgainByARestoreIsNotSentAgain() throws {
+    let (host, transport) = httpHost(.response(HostHTTPResponse(status: 200, headers: [], body: Array("done".utf8))))
+    for (n, method) in ["POST", "PATCH"].enumerated() {
+        let started = invocation("fetch", start: UInt64(n + 1))
+        let sent = try record(host.start(operation: "sce-host-http-fetch", invocation: started, params: exchange(method)))
+        #expect(sent.member("status") == .number("200"))
+        #expect(sent.member("error") == .text(""))
+        let again = try record(
+            host.restart(operation: "sce-host-http-fetch", invocation: started, params: exchange(method)))
+        #expect(again.member("error") == .text("outcome_unknown"))
+        #expect(again.member("status") == .number("0"))
+        #expect(again.member("headers") == .text(""))
+        #expect(again.member("body") == .text(""))
+    }
+    let refused = host.restart(
+        operation: "sce-host-http-fetch", invocation: invocation("fetch", start: 3),
+        params: exchange("POST", url: "ftp://api.example.com/items"))
+    guard case .refuse? = refused else {
+        throw HostTestError(description: "an unaccepted request was answered \(String(describing: refused))")
+    }
+    #expect(transport.asked.map(\.method) == ["POST", "PATCH"])
+    #expect(host.takeStarts().count == 5)
+}
+
+/// docs/adr/0150, D6: a request of an idempotent method (RFC 9110 section 9.2.2) started again
+/// by a restore is sent again, as its first start sent it.
+@Test func aRequestOfAnIdempotentMethodStartedAgainByARestoreIsSentAgain() throws {
+    for method in ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"] {
+        let (host, transport) = httpHost(.response(HostHTTPResponse(status: 200, headers: [], body: Array("done".utf8))))
+        let again = try record(
+            host.restart(operation: "sce-host-http-fetch", invocation: invocation("fetch"), params: exchange(method)))
+        #expect(again.member("status") == .number("200"))
+        #expect(again.member("error") == .text(""))
+        #expect(transport.asked.map(\.method) == [method])
+    }
+}
+
 @Test func aResponseIsItsStatusItsLowercasedHeadersAndItsBody() throws {
     let (host, transport) = httpHost(
         .response(

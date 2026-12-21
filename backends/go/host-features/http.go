@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -21,6 +23,10 @@ const (
 )
 
 var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+// notIdempotent is the methods of methods RFC 9110 section 9.2.2 does not name
+// idempotent: a server may apply each of them again when it is sent again.
+var notIdempotent = []string{"POST", "PATCH"}
 
 // HTTPHeader is one header field: its name and its value.
 type HTTPHeader struct{ Name, Value string }
@@ -117,7 +123,17 @@ func acceptable(method, url, headers string) bool {
 	return listed && isHTTPURL(url) && lines
 }
 
-func (h *ReferenceHost) httpFetch(id, method, url, headers, body string) Outcome {
+// httpFetch is one exchange of sce-host-http-fetch, its arguments accepted.
+//
+// A restarted POST or PATCH may follow one the server already applied, and the
+// host keeps no request to tell (docs/adr/0150, D6): it is not sent a second
+// time and completes outcome_unknown, the one failure that does not say nothing
+// changed. A request of another method is sent as a first start sends it.
+func (h *ReferenceHost) httpFetch(id, method, url, headers, body string, restarted bool) Outcome {
+	if restarted && slices.Contains(notIdempotent, method) {
+		log.Printf("[sce] sce-host-http-fetch %s: a %s started again by a restore is not sent again", id, method)
+		return failure("sce-host-http-fetch", "outcome_unknown")
+	}
 	lines, _ := headerLines(headers)
 	response, err := h.transport.Exchange(HTTPRequest{Method: method, URL: url, Headers: lines, Body: body})
 	if err != nil {

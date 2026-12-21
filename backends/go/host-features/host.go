@@ -185,6 +185,21 @@ func (h *ReferenceHost) TakeStarts() []Start {
 // the answer was taken (docs/adr/0107, D4), and the write it asked for was made
 // once.
 func (h *ReferenceHost) Start(operation string, invocation Invocation, params Params) (Outcome, bool) {
+	return h.begin(operation, invocation, params, false)
+}
+
+// Restart is Start for the start a restore makes of an invocation that was
+// running when its session was saved (Restarted, SCE Accepted Subset §2.15):
+// the same invocation asked a second time, which the process that saved the
+// session may already have carried out. An exchange of sce-host-http-fetch whose
+// method is POST or PATCH is not sent again and completes outcome_unknown; every
+// other start is answered as Start answers it (docs/adr/0150, D6).
+func (h *ReferenceHost) Restart(operation string, invocation Invocation, params Params) (Outcome, bool) {
+	return h.begin(operation, invocation, params, true)
+}
+
+// begin is a start, as Start and Restart describe it, restarted by a restore or not.
+func (h *ReferenceHost) begin(operation string, invocation Invocation, params Params, restarted bool) (Outcome, bool) {
 	known := false
 	for _, t := range Types {
 		known = known || t == operation
@@ -206,7 +221,7 @@ func (h *ReferenceHost) Start(operation string, invocation Invocation, params Pa
 			operation, invocation.ID, invocation.Start, invocation.SessionID)
 		return first, true
 	}
-	outcome := h.perform(operation, invocation.ID, params)
+	outcome := h.perform(operation, invocation.ID, params, restarted)
 	if keepsFirst && outcome.Kind == Done {
 		h.firstResults[invocation] = outcome
 	}
@@ -215,7 +230,7 @@ func (h *ReferenceHost) Start(operation string, invocation Invocation, params Pa
 
 // perform is the operation itself, as Start describes it, for a start that is
 // not a repeat.
-func (h *ReferenceHost) perform(operation, id string, params Params) Outcome {
+func (h *ReferenceHost) perform(operation, id string, params Params, restarted bool) Outcome {
 	refused := false
 	switch operation {
 	case "sce-host-kv-get", "sce-host-kv-delete", "sce-host-kv-put":
@@ -262,7 +277,7 @@ func (h *ReferenceHost) perform(operation, id string, params Params) Outcome {
 	case ModelGenerate:
 		return h.modelGenerate(id, params)
 	default:
-		return h.httpFetch(id, params["method"], params["url"], params["headers"], params["body"])
+		return h.httpFetch(id, params["method"], params["url"], params["headers"], params["body"], restarted)
 	}
 }
 
