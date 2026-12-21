@@ -724,3 +724,314 @@ fn a_margin_is_counted_in_the_fit_and_a_margin_no_page_holds_is_refused() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The file name the SVG set gives the figure `name` names, as the JSON
+/// form spells it: `document`, or `inside-<state>`.
+fn stem_of(name: &serde_json::Value) -> String {
+    match name["kind"].as_str() {
+        Some("document") => "document".to_string(),
+        Some("inside") => format!("inside-{}", name["state"].as_str().expect("a state")),
+        other => panic!("a figure of no kind: {other:?} in {name}"),
+    }
+}
+
+/// A number an SVG attribute holds.
+fn number(node: roxmltree::Node<'_, '_>, name: &str) -> f64 {
+    node.attribute(name)
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("{node:?} has no number {name}"))
+}
+
+/// The rectangle of the first `<rect>` in a group: x, y, width, height.
+fn first_rect(group: roxmltree::Node<'_, '_>) -> Rect {
+    let rect = group
+        .children()
+        .find(|c| c.has_tag_name("rect"))
+        .unwrap_or_else(|| panic!("{group:?} draws no rectangle"));
+    ["x", "y", "width", "height"].map(|a| number(rect, a))
+}
+
+fn point(v: &serde_json::Value) -> (f64, f64) {
+    (v[0].as_f64().expect("an x"), v[1].as_f64().expect("a y"))
+}
+
+/// A rectangle: x, y, width, height.
+type Rect = [f64; 4];
+
+/// A box by its role and key, with its rectangle.
+type KeyedBox = (String, serde_json::Value, Rect);
+
+/// An arrow by the keys of its transitions, with its path and its label's
+/// rectangle.
+type KeyedArrow = (serde_json::Value, Vec<(f64, f64)>, Rect);
+
+/// What one figure draws, read from its SVG or from its JSON: the canvas,
+/// where the drawing stands on it, each box by its role and key with its
+/// rectangle, each arrow by the keys of its transitions with its path and
+/// its label's rectangle, and each table row by its number and key.
+#[derive(Debug, PartialEq)]
+struct Drawn {
+    canvas: (f64, f64),
+    drawing_at: (f64, f64),
+    boxes: Vec<KeyedBox>,
+    arrows: Vec<KeyedArrow>,
+    rows: Vec<(u64, serde_json::Value)>,
+}
+
+fn drawn_in_svg(path: &Path) -> Drawn {
+    let svg = std::fs::read_to_string(path).expect("read svg");
+    let doc = roxmltree::Document::parse(&svg).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    let root = doc.root_element();
+    let size = |name: &str| {
+        root.attribute(name)
+            .and_then(|v| v.strip_suffix("pt"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("{path:?} declares no {name}"))
+    };
+    let drawing = root
+        .children()
+        .find(|c| c.has_tag_name("g") && c.attribute("transform").is_some())
+        .expect("the drawing's group");
+    let (dx, dy) = drawing
+        .attribute("transform")
+        .and_then(|t| t.strip_prefix("translate("))
+        .and_then(|t| t.strip_suffix(')'))
+        .and_then(|t| t.split_once(','))
+        .map(|(x, y)| (x.parse::<f64>().expect("x"), y.parse::<f64>().expect("y")))
+        .expect("a translation");
+    let key = |node: roxmltree::Node<'_, '_>, name: &str| -> serde_json::Value {
+        serde_json::from_str(node.attribute(name).expect("a key")).expect("a key is JSON")
+    };
+    let mut boxes: Vec<KeyedBox> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-sce-box").is_some())
+        .map(|g| {
+            (
+                g.attribute("data-sce-box").expect("a role").to_string(),
+                key(g, "data-sce-key"),
+                first_rect(g),
+            )
+        })
+        .collect();
+    boxes.sort_by(|a, b| (&a.0, a.1.to_string()).cmp(&(&b.0, b.1.to_string())));
+    let arrows = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-sce-transitions").is_some())
+        .map(|g| {
+            let line = g
+                .children()
+                .find(|c| c.has_tag_name("polyline"))
+                .expect("an arrow's line");
+            let path = line
+                .attribute("points")
+                .expect("points")
+                .split(' ')
+                .map(|p| {
+                    let (x, y) = p.split_once(',').expect("x,y");
+                    (x.parse().expect("x"), y.parse().expect("y"))
+                })
+                .collect();
+            (key(g, "data-sce-transitions"), path, first_rect(g))
+        })
+        .collect();
+    let rows = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-sce-row").is_some())
+        .map(|g| {
+            (
+                g.attribute("data-sce-row")
+                    .and_then(|r| r.parse().ok())
+                    .expect("a row number"),
+                key(g, "data-sce-key"),
+            )
+        })
+        .collect();
+    Drawn {
+        canvas: (size("width"), size("height")),
+        drawing_at: (dx, dy),
+        boxes,
+        arrows,
+        rows,
+    }
+}
+
+fn drawn_in_json(figure: &serde_json::Value) -> Drawn {
+    let list = |name: &str| figure[name].as_array().expect("a list").clone();
+    let rect = |at: (f64, f64), size: (f64, f64)| [at.0, at.1, size.0, size.1];
+    let mut boxes: Vec<KeyedBox> = list("boxes")
+        .iter()
+        .map(|b| {
+            (
+                b["role"].as_str().expect("a role").to_string(),
+                serde_json::json!({ "state_id": b["state_id"] }),
+                rect(
+                    (b["x"].as_f64().expect("x"), b["y"].as_f64().expect("y")),
+                    (
+                        b["width"].as_f64().expect("width"),
+                        b["height"].as_f64().expect("height"),
+                    ),
+                ),
+            )
+        })
+        .collect();
+    boxes.sort_by(|a, b| (&a.0, a.1.to_string()).cmp(&(&b.0, b.1.to_string())));
+    let arrows = list("arrows")
+        .iter()
+        .map(|a| {
+            let keys: Vec<serde_json::Value> = a["transitions"]
+                .as_array()
+                .expect("transitions")
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "state_id": t["state_id"],
+                        "transition_index": t["transition_index"],
+                        "target": t["target"],
+                    })
+                })
+                .collect();
+            let path = a["path"]
+                .as_array()
+                .expect("a path")
+                .iter()
+                .map(point)
+                .collect();
+            (
+                serde_json::Value::Array(keys),
+                path,
+                rect(point(&a["label_at"]), point(&a["label_size"])),
+            )
+        })
+        .collect();
+    let rows = list("rows")
+        .iter()
+        .map(|r| {
+            (
+                r["number"].as_u64().expect("a number"),
+                serde_json::json!({
+                    "state_id": r["state_id"],
+                    "transition_index": r["transition_index"],
+                }),
+            )
+        })
+        .collect();
+    Drawn {
+        canvas: (
+            figure["width"].as_f64().expect("width"),
+            figure["height"].as_f64().expect("height"),
+        ),
+        drawing_at: point(&figure["drawing_at"]),
+        boxes,
+        arrows,
+        rows,
+    }
+}
+
+/// The JSON form of a run holds the figures its SVG form draws: the same
+/// pages, and in each the same boxes, arrows and rows under the same keys at
+/// the same coordinates, read from the two outputs of the command. The
+/// document validates against its wire schema. Swept over a statechart that
+/// folds, reaches other figures and has a brief arrow, and over the test
+/// profile's main test component.
+#[test]
+fn the_json_form_holds_the_figures_the_svg_form_draws() {
+    let dir = scratch("diagram-json");
+    let lock = dir.join("lock.scxml");
+    std::fs::write(&lock, LOCK).expect("write fixture");
+    let tester =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile/job_tester.scxml");
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../schemas/sce-diagram.v1.schema.json"),
+        )
+        .expect("read the schema"),
+    )
+    .expect("the schema is JSON");
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft7)
+        .compile(&schema)
+        .expect("the schema compiles");
+
+    let mut seen = (0usize, 0usize, 0usize);
+    for (label, doc) in [("lock", lock.as_path()), ("job_tester", tester.as_path())] {
+        let svg_out = dir.join(format!("{label}-svg"));
+        let json_out = dir.join(format!("{label}-json"));
+        let svg_run = diagram_with(doc, &svg_out, &["--page", "a3-landscape"]);
+        assert_eq!(svg_run.status.code(), Some(0), "{label}: {svg_run:?}");
+        let json_run = diagram_with(
+            doc,
+            &json_out,
+            &["--page", "a3-landscape", "--format", "json"],
+        );
+        assert_eq!(json_run.status.code(), Some(0), "{label}: {json_run:?}");
+        assert_eq!(written(&json_run), vec![json_out.join("diagram.json")]);
+
+        let document: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(json_out.join("diagram.json")).expect("read the document"),
+        )
+        .expect("the document is JSON");
+        if let Err(errors) = validator.validate(&document) {
+            let errors: Vec<String> = errors.map(|e| e.to_string()).collect();
+            panic!("{label}: {errors:?}");
+        }
+        assert_eq!(document["paper"]["page"], "a3-landscape");
+
+        let figures = document["figures"].as_array().expect("figures");
+        let files: Vec<PathBuf> = figures
+            .iter()
+            .map(|f| svg_out.join(format!("{}.svg", stem_of(&f["name"]))))
+            .collect();
+        assert_eq!(written(&svg_run), files, "{label}: the same pages");
+        for (figure, file) in figures.iter().zip(&files) {
+            let from_svg = drawn_in_svg(file);
+            let from_json = drawn_in_json(figure);
+            assert_eq!(from_svg, from_json, "{label}: {file:?}");
+            seen.0 += from_json.boxes.len();
+            seen.1 += from_json.arrows.len();
+            seen.2 += from_json.rows.len();
+        }
+    }
+    assert!(
+        seen.0 > 0 && seen.1 > 0 && seen.2 > 0,
+        "the sweep compared boxes, arrows and rows: {seen:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The JSON form holds a statechart's figures: a document of another kind,
+/// set as tables, and the requirement checklist are refused with it by
+/// name, and nothing is written.
+#[test]
+fn the_json_form_refuses_what_is_set_as_a_table() {
+    let dir = scratch("diagram-json-refused");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/requirement_closure/iso13400_2_nl_socket_handling.manifest.json");
+    let statechart = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/requirement_closure/doip_nl_connection_states.scxml");
+    for (label, doc, extra, says) in [
+        ("kind", kind_example("lookup"), vec![], "lookup document"),
+        (
+            "manifest",
+            statechart,
+            vec!["--manifest", manifest.to_str().expect("utf-8")],
+            "annotation-overlay",
+        ),
+    ] {
+        let out = dir.join(label);
+        let mut options = vec!["--format", "json", "--page", "a3-landscape"];
+        options.extend(extra);
+        let run = diagram_with(&doc, &out, &options);
+        assert_eq!(run.status.code(), Some(20), "{label}: {run:?}");
+        assert!(run.stdout.is_empty());
+        let stderr = String::from_utf8(run.stderr).expect("utf-8");
+        let record: serde_json::Value =
+            serde_json::from_str(stderr.lines().next().expect("one record")).expect("json");
+        assert_eq!(record["code"], "cli/diagram-unavailable", "{record}");
+        assert!(
+            record["message"].as_str().is_some_and(|m| m.contains(says)),
+            "{label}: the message says why: {record}"
+        );
+        assert!(!out.exists(), "a refusal writes nothing");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

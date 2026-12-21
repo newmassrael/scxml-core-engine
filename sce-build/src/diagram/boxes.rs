@@ -54,6 +54,15 @@ pub enum BoxKind {
     Elsewhere(String),
 }
 
+impl BoxKind {
+    /// The state the box stands for, whichever way it is drawn.
+    pub fn state(&self) -> &str {
+        match self {
+            BoxKind::State(s) | BoxKind::Folded(s) | BoxKind::Elsewhere(s) => s,
+        }
+    }
+}
+
 /// How a box is outlined — decided here, so no renderer re-reads the model
 /// and two renderers cannot draw one state two ways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

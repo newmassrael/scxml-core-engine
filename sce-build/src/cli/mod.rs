@@ -3612,15 +3612,34 @@ enum Commands {
     /// also gets it, as `<out>/<picture>.svg` beside the table: the picture
     /// is an aid to reading, the table is the reading.
     ///
+    /// With `--format json` the same figures are written as one document,
+    /// `<out>/diagram.json` (`schemas/sce-diagram.v1.schema.json`), for a
+    /// host that draws them itself: every figure's boxes, arrow paths, label
+    /// places, folded compounds, the boxes standing for states of other
+    /// figures and the table, each keyed by the document's identifiers as
+    /// `annotation-overlay` keys its nodes, so a requirement or a step of a
+    /// run joins the element that draws it. The figures are split, fitted and
+    /// routed once, by the code that draws the SVG, so both forms of one
+    /// document on one page hold the same coordinates.
+    ///
     /// ⚠ Exits with `cli/diagram-does-not-fit` when a figure or a table is
     /// larger than the page at `--min-pt`. It is never shrunk below that
     /// size: the minimum is what the reader was promised.
     Diagram {
         /// Document path: a statechart, or a document of any other kind
         document: String,
-        /// Directory the SVG files are written into
+        /// Directory the files are written into
         #[arg(short, long, value_name = "DIR")]
         out: String,
+        /// What is written: `svg`, one picture per figure (and the
+        /// checklist and field sheets), or `json`, the figures' model and
+        /// geometry as one document, `diagram.json`.
+        ///
+        /// `json` holds a statechart's figures: a document of another kind,
+        /// which is set as tables, and `--manifest`, whose checklist is a
+        /// table too, are refused with it as `cli/diagram-unavailable`.
+        #[arg(long, value_enum, default_value_t = DiagramFormat::Svg)]
+        format: DiagramFormat,
         /// The page each figure has to fit, margins included. `fit` draws
         /// the set on the smallest of A4 portrait, A4 landscape, A3 portrait
         /// and A3 landscape that holds it at `--min-pt`, for a reader with no
@@ -5595,6 +5614,7 @@ pub fn main() {
         Commands::Diagram {
             document,
             out,
+            format,
             page,
             min_pt,
             margin,
@@ -5603,6 +5623,7 @@ pub fn main() {
         } => cmd_diagram(
             &document,
             &out,
+            format,
             SheetOptions {
                 page: &page,
                 min_pt,
@@ -14753,6 +14774,15 @@ fn write_diagram_files(out: &str, files: &[(String, String)]) {
     });
 }
 
+/// What one `diagram` run writes (`--format`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum DiagramFormat {
+    /// One SVG file per figure, sheet and checklist page.
+    Svg,
+    /// One JSON document of every figure (`diagram::json`).
+    Json,
+}
+
 /// The sheet every figure of one `diagram` run is set on: which page, the
 /// smallest type the figures may be shrunk to, and the paper kept around
 /// each figure.
@@ -14770,12 +14800,16 @@ struct SheetOptions<'a> {
 /// the table of every value it states, on as many `fields-<n>.svg` pages as
 /// it takes.
 ///
+/// With `--format json` a statechart's figures — the same ones, fitted to
+/// the same page — are written as one document instead (`diagram::json`).
+///
 /// Refused whole — nothing written — when any figure or checklist page
 /// cannot be drawn or does not fit: a set of figures missing one reads
 /// like a complete set.
 fn cmd_diagram(
     document: &str,
     out: &str,
+    format: DiagramFormat,
     sheet: SheetOptions<'_>,
     lexicon: &str,
     manifest: Option<&str>,
@@ -14817,9 +14851,9 @@ fn cmd_diagram(
     } else {
         std::slice::from_ref(&page)
     };
-    let pages: Vec<Page> = names
+    let pages: Vec<(&str, Page)> = names
         .iter()
-        .map(|name| {
+        .map(|&name| {
             let page = Page::named(name, min_pt)
                 .unwrap_or_else(|| {
                     cli_exit(CliError::DiagramUnavailable {
@@ -14835,7 +14869,7 @@ fn cmd_diagram(
                     ),
                 });
             }
-            page
+            (name, page)
         })
         .collect();
 
@@ -14917,9 +14951,34 @@ fn cmd_diagram(
         });
     }
 
+    // The JSON form holds a statechart's figures, keyed by its states and
+    // transitions. What is set as a table — a document of another kind, the
+    // requirement checklist — has no such figure to hold, and a document
+    // that left it out would read as the whole set.
+    if format == DiagramFormat::Json {
+        if let Design::Forge(parsed) = &design {
+            let kind = parsed.document.kind().as_attr();
+            cli_exit(CliError::DiagramUnavailable {
+                feature: format!(
+                    "--format json holds the figures of a statechart, and this is a {kind} \
+                     document, which is set as tables; draw it with --format svg"
+                ),
+            });
+        }
+        if manifest.is_some() {
+            cli_exit(CliError::DiagramUnavailable {
+                feature: "--format json holds the figures of a statechart, and the requirement \
+                          checklist --manifest adds is a table set as SVG pages; a host reads \
+                          what each element claims from sce-codegen annotation-overlay, on the \
+                          keys the figures carry"
+                    .to_string(),
+            });
+        }
+    }
+
     // Every file of the set, on one page. A refusal is returned rather than
     // exited on, so that `fit` can try the next page when it is of a size.
-    let draw = |page: Page| -> Result<Vec<(String, String)>, Refusal> {
+    let draw = |name: &str, page: Page| -> Result<Vec<(String, String)>, Refusal> {
         let model = match &design {
             Design::Statechart(model) => model.as_ref(),
             Design::Forge(parsed) => {
@@ -14960,6 +15019,23 @@ fn cmd_diagram(
             }
         };
         let printed = fit::print(model, lexicon, page)?;
+
+        // The same figures as one document: the model and the geometry the
+        // SVG below would draw, keyed by the document's identifiers.
+        if format == DiagramFormat::Json {
+            use crate::diagram::json;
+            let document = json::document(
+                &printed,
+                json::Paper {
+                    page: name.to_string(),
+                    min_pt,
+                    margin_pt,
+                },
+            );
+            let text = serde_json::to_string_pretty(&document)
+                .expect("the diagram document serialises: it holds strings and numbers");
+            return Ok(vec![(json::FILE_NAME.to_string(), format!("{text}\n"))]);
+        }
 
         // The checklist, when the specification's list was given: every
         // requirement, its outcome, and where these figures show it.
@@ -15008,10 +15084,16 @@ fn cmd_diagram(
     // refusal of what the document is ends the run at once; one of a size is
     // kept, and the largest page's is the one said when no page holds it.
     let mut too_large = None;
-    for page in pages {
-        match draw(page) {
+    for (name, page) in pages {
+        match draw(name, page) {
             Ok(files) => {
-                write_diagram_files(out, &framed(files));
+                // The paper round a figure is written into its SVG; the JSON
+                // form states it (`paper.margin_pt`) for a host to keep.
+                let files = match format {
+                    DiagramFormat::Svg => framed(files),
+                    DiagramFormat::Json => files,
+                };
+                write_diagram_files(out, &files);
                 return;
             }
             Err(refusal) if refusal.is_too_large() => too_large = Some(refusal),

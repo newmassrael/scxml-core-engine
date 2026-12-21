@@ -91,6 +91,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-grandfathered.v1.schema.json",
     "schemas/sce-discharge-judgment.v1.schema.json",
     "schemas/sce-formal-executors.v1.schema.json",
+    "schemas/sce-diagram.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -531,6 +532,16 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "an_executors_file_validates_against_the_wire_schema",
         "sce-build/src/formal/attestation.rs",
     ),
+    (
+        "schemas/sce-diagram.v1.schema.json",
+        "every_document_the_product_writes_validates_against_the_wire_schema",
+        "sce-build/src/diagram/json.rs",
+    ),
+    (
+        "schemas/sce-diagram.v1.schema.json",
+        "the_json_form_holds_the_figures_the_svg_form_draws",
+        "sce-build/tests/diagram_cli.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -790,6 +801,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-executors.v1.schema.json",
         "the_executors_schema_rejects_what_the_reader_refuses",
         "sce-build/src/formal/attestation.rs",
+    ),
+    (
+        "schemas/sce-diagram.v1.schema.json",
+        "the_wire_schema_rejects_what_the_producer_does_not_write",
+        "sce-build/src/diagram/json.rs",
     ),
 ];
 

@@ -11,10 +11,17 @@
 //! Units are points throughout — the unit the fit was measured in — and
 //! numbers are written with two decimals, so the same figure is the same
 //! bytes on every machine.
+//!
+//! Each box, arrow and table row is written as a group keyed by the
+//! document's identifiers — `data-sce-key` (and `data-sce-box`, its role)
+//! on a box and a row, `data-sce-transitions` on an arrow — with the keys
+//! [`super::json`] writes on the same elements, from the same functions, so
+//! a reader of either output finds the same element under the same key.
 
 use super::boxes::{Line, Outline};
 use super::checklist::ChecklistPage;
 use super::fit::Printed;
+use super::json::{arrow_keys, box_key, row_key, BoxRole};
 use super::layout::Placed;
 use super::metrics::Face;
 use super::sheet::{Ink, Mark, Sheet};
@@ -70,6 +77,7 @@ pub fn render(printed: &Printed) -> String {
     let _ = writeln!(out, r#"<g transform="translate({},{})">"#, n(dx), n(dy));
     let laid = &printed.laid;
     if let Some(frame) = &laid.frame {
+        open_box(&mut out, BoxRole::Frame, &frame.sized.kind);
         outline(
             &mut out,
             frame.sized.outline,
@@ -85,8 +93,10 @@ pub fn render(printed: &Printed) -> String {
             w = n(laid.body_width),
             sw = n(stroke),
         );
+        out.push_str("</g>\n");
     }
     for p in laid.inner.iter().chain(&laid.edge) {
+        open_box(&mut out, BoxRole::of(&p.sized.kind), &p.sized.kind);
         outline(
             &mut out,
             p.sized.outline,
@@ -95,6 +105,7 @@ pub fn render(printed: &Printed) -> String {
             s.padding,
         );
         write_lines(&mut out, p, s.padding, s.leading);
+        out.push_str("</g>\n");
     }
     if let Some(m) = &printed.marker {
         let _ = writeln!(
@@ -106,7 +117,14 @@ pub fn render(printed: &Printed) -> String {
         );
         polyline(&mut out, &m.path, INK, stroke);
     }
-    for a in &printed.arrows {
+    // `figure.arrows` and `arrows` are one list in one order: the routed
+    // arrow of each arrow the split made.
+    for (a, arrow) in printed.arrows.iter().zip(&printed.figure.arrows) {
+        let _ = writeln!(
+            out,
+            r#"<g data-sce-transitions="{}">"#,
+            key_attr(&arrow_keys(arrow))
+        );
         let ink = if a.brief { BRIEF_INK } else { INK };
         polyline(&mut out, &a.path, ink, stroke);
         let _ = writeln!(
@@ -130,6 +148,7 @@ pub fn render(printed: &Printed) -> String {
                 s.leading,
             );
         }
+        out.push_str("</g>\n");
     }
     out.push_str("</g>\n");
 
@@ -140,6 +159,12 @@ pub fn render(printed: &Printed) -> String {
         size_pt: s.body_pt,
     };
     for row in &printed.table {
+        let _ = writeln!(
+            out,
+            r#"<g data-sce-row="{}" data-sce-key="{}">"#,
+            row.number,
+            key_attr(&row_key(row))
+        );
         let y = printed.table_top + row.top;
         let [number_x, source_x, lines_x] = printed.columns;
         write_line(
@@ -159,9 +184,27 @@ pub fn render(printed: &Printed) -> String {
                 s.leading,
             );
         }
+        out.push_str("</g>\n");
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// Open the group a box is drawn in, keyed by the state it stands for and
+/// marked with its role, as [`super::json`] keys the same box.
+fn open_box(out: &mut String, role: BoxRole, kind: &super::boxes::BoxKind) {
+    let _ = writeln!(
+        out,
+        r#"<g data-sce-box="{}" data-sce-key="{}">"#,
+        role.as_str(),
+        key_attr(&box_key(kind))
+    );
+}
+
+/// A key as the text of an attribute: its JSON, the spelling the JSON form
+/// writes it in, so a reader parses either with one parser.
+fn key_attr<T: serde::Serialize>(key: &T) -> String {
+    attr(&serde_json::to_string(key).expect("a key serialises: it holds strings and numbers"))
 }
 
 /// One page of the requirement checklist as a standalone SVG document —
@@ -368,6 +411,13 @@ pub fn render_sheet(sheet: &Sheet) -> String {
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// The number [`n`] writes, as a number: what the JSON form carries, so a
+/// coordinate read from the SVG and from the JSON is the same value.
+pub(super) fn coordinate(v: f64) -> f64 {
+    n(v).parse()
+        .expect("a number written with two decimals reads back as a number")
 }
 
 /// Two decimals: enough for print, and the same bytes everywhere.

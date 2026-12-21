@@ -1,0 +1,563 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-diagram.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE print diagram (wire schema v1)",
+  "description": "The document `sce-codegen diagram --format json` writes as `<out>/diagram.json`: the print figures of a statechart, one figure per container (the document's top level and each compound or parallel state), split, laid out, routed and fitted to the page by the same pipeline that writes them as SVG, so the two outputs of one run draw the same figures with the same coordinates. For each figure it holds its boxes (the frame of the container it opens, the states drawn as themselves, the compounds drawn folded with the figure that opens each, and the states of other figures it reaches with the figure each is drawn in), its arrows (their transitions, paths, labels and whether each is a brief arrow for transitions described in another figure), its initial marker and the table of the transitions it describes. Every element is keyed by the document's identifiers, with the key the annotation overlay (`sce-codegen annotation-overlay`) writes on its nodes: a box by `state_id`, an arrow's transition and a table row by `state_id` and `transition_index`, the position of the transition among those of its state in document order (a `<history>`'s default transition is the history's transition 0). A host joins a requirement to what draws it by matching an overlay node of `node_type` `state` or `transition` on those fields; the SVG writes the same keys on the same elements (`data-sce-key`, `data-sce-transitions`). Lengths are points, written with two decimals as the SVG writes them. A figure's size, title and table are measured from its top-left corner; its boxes, arrows and initial marker from the drawing's origin, which `drawing_at` places in the figure. Authoritative producer is sce-build/src/diagram/json.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "generator",
+    "paper",
+    "figures"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "description": "The version of this document's shape.",
+      "const": 1
+    },
+    "generator": {
+      "description": "Digest of the sources of the generator that drew the figures, or `unavailable` for a build that could not read them. A version number identifies nothing here: the crate version is frozen pre-1.0.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$"
+    },
+    "paper": {
+      "description": "The paper the figures were fitted to: the page every figure fits (the one `--page` named, or for `fit` the smallest that held the set), the smallest type size on it, and the paper kept around each figure.",
+      "type": "object",
+      "required": [
+        "page",
+        "min_pt",
+        "margin_pt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "enum": [
+            "a4-portrait",
+            "a4-landscape",
+            "a3-portrait",
+            "a3-landscape",
+            "letter-portrait",
+            "letter-landscape"
+          ]
+        },
+        "min_pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "margin_pt": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "figures": {
+      "description": "Every figure, in the order the SVG set writes them: the document's first, then each container in the order the split opens it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/figure"
+      }
+    }
+  },
+  "definitions": {
+    "length": {
+      "type": "number",
+      "minimum": 0
+    },
+    "point": {
+      "description": "An x and a y, in points.",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "polyline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/point"
+      },
+      "minItems": 2
+    },
+    "state_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transition_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "figure_name": {
+      "description": "Which figure, named by the state it opens and never by a number.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "document"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "state"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "inside"
+            },
+            "state": {
+              "$ref": "#/definitions/state_id"
+            }
+          }
+        }
+      ]
+    },
+    "end": {
+      "description": "One end of an arrow: a state drawn in this figure (`shown`, as itself or folded), or one drawn in another figure and stood in for at this figure's edge (`elsewhere`).",
+      "type": "object",
+      "required": [
+        "kind",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "shown",
+            "elsewhere"
+          ]
+        },
+        "state": {
+          "$ref": "#/definitions/state_id"
+        }
+      }
+    },
+    "transition_key": {
+      "type": "object",
+      "required": [
+        "state_id",
+        "transition_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "$ref": "#/definitions/state_id"
+        },
+        "transition_index": {
+          "$ref": "#/definitions/transition_index"
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": [
+        "text",
+        "face",
+        "size_pt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "face": {
+          "enum": [
+            "proportional",
+            "mono"
+          ]
+        },
+        "size_pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "style": {
+      "description": "The figure's type sizes and spacing: a box's title line, every other line, the line advance as a multiple of the type size, and the room a box keeps between its border and its lines.",
+      "type": "object",
+      "required": [
+        "title_pt",
+        "body_pt",
+        "leading",
+        "padding"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title_pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "body_pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "leading": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "padding": {
+          "$ref": "#/definitions/length"
+        }
+      }
+    },
+    "box": {
+      "description": "One box, keyed by the state it stands for. `frame` is the container the figure opens, drawn round the others with its own box as the header; `state` a state drawn as itself (a `<history>` among them); `folded` a compound opened in the figure `opens` names; `elsewhere` a state drawn in the figure `home` names. Its lines are set from its top-left corner a padding in, one under another.",
+      "type": "object",
+      "required": [
+        "role",
+        "state_id",
+        "outline",
+        "x",
+        "y",
+        "width",
+        "height",
+        "lines"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "frame",
+            "state",
+            "folded",
+            "elsewhere"
+          ]
+        },
+        "state_id": {
+          "$ref": "#/definitions/state_id"
+        },
+        "outline": {
+          "enum": [
+            "plain",
+            "final",
+            "parallel",
+            "folded",
+            "history",
+            "elsewhere"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "$ref": "#/definitions/length"
+        },
+        "height": {
+          "$ref": "#/definitions/length"
+        },
+        "header_height": {
+          "$ref": "#/definitions/length"
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/line"
+          }
+        },
+        "in_place": {
+          "description": "The targetless transitions of the state, described in the box's lines rather than drawn as arrows.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/transition_key"
+          }
+        },
+        "opens": {
+          "$ref": "#/definitions/figure_name"
+        },
+        "home": {
+          "$ref": "#/definitions/figure_name"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "frame"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "header_height"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "header_height"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "folded"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "opens"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "opens"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "elsewhere"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "in_place"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "home"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "arrow_transition": {
+      "description": "One transition an arrow stands for: its key, the target this arrow reaches (a transition of several targets is one arrow per target), the figure whose table describes it, and, when that is this figure, the number of its row there, which the arrow's label carries.",
+      "type": "object",
+      "required": [
+        "state_id",
+        "transition_index",
+        "target",
+        "described_in"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "$ref": "#/definitions/state_id"
+        },
+        "transition_index": {
+          "$ref": "#/definitions/transition_index"
+        },
+        "target": {
+          "$ref": "#/definitions/state_id"
+        },
+        "described_in": {
+          "$ref": "#/definitions/figure_name"
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "arrow": {
+      "description": "One arrow. An arrow that describes its transition is its own; a brief one stands for every transition described in other figures that joins the same two ends.",
+      "type": "object",
+      "required": [
+        "transitions",
+        "from",
+        "to",
+        "brief",
+        "path",
+        "label",
+        "label_at",
+        "label_size"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/arrow_transition"
+          }
+        },
+        "from": {
+          "$ref": "#/definitions/end"
+        },
+        "to": {
+          "$ref": "#/definitions/end"
+        },
+        "from_inside": {
+          "description": "The state inside the folded box `from` names that the arrow really leaves.",
+          "$ref": "#/definitions/state_id"
+        },
+        "brief": {
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/definitions/polyline"
+        },
+        "label": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "label_at": {
+          "$ref": "#/definitions/point"
+        },
+        "label_size": {
+          "$ref": "#/definitions/point"
+        }
+      }
+    },
+    "marker": {
+      "description": "The initial marker: a dot, and a short arrow from it to the container's default entry.",
+      "type": "object",
+      "required": [
+        "dot",
+        "radius",
+        "path"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dot": {
+          "$ref": "#/definitions/point"
+        },
+        "radius": {
+          "$ref": "#/definitions/length"
+        },
+        "path": {
+          "$ref": "#/definitions/polyline"
+        }
+      }
+    },
+    "row": {
+      "description": "One row of the table under the figure: one transition the figure describes, numbered as its arrows are, written as the statechart page writes it.",
+      "type": "object",
+      "required": [
+        "number",
+        "state_id",
+        "transition_index",
+        "lines",
+        "top"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state_id": {
+          "$ref": "#/definitions/state_id"
+        },
+        "transition_index": {
+          "$ref": "#/definitions/transition_index"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "top": {
+          "$ref": "#/definitions/length"
+        }
+      }
+    },
+    "figure": {
+      "description": "One figure: one page of the set, the one an SVG file of the same run holds.",
+      "type": "object",
+      "required": [
+        "name",
+        "title",
+        "width",
+        "height",
+        "style",
+        "drawing_at",
+        "boxes",
+        "arrows",
+        "table_top",
+        "columns",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/figure_name"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "$ref": "#/definitions/length"
+        },
+        "height": {
+          "$ref": "#/definitions/length"
+        },
+        "style": {
+          "$ref": "#/definitions/style"
+        },
+        "drawing_at": {
+          "$ref": "#/definitions/point"
+        },
+        "boxes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/box"
+          }
+        },
+        "arrows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/arrow"
+          }
+        },
+        "initial": {
+          "$ref": "#/definitions/marker"
+        },
+        "table_top": {
+          "type": "number"
+        },
+        "columns": {
+          "description": "Where the table's three columns start: number, source, the transition's lines.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/row"
+          }
+        }
+      }
+    }
+  }
+}

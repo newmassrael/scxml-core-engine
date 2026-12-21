@@ -27,7 +27,7 @@ use super::layout::{self, Laid};
 use super::metrics::{self, Face};
 use super::route::{self, Marker, Point, Routed};
 use super::words;
-use super::{split, FigureName, TransitionRef};
+use super::{split, Figure, FigureName, TransitionRef};
 use crate::forge::page::Lexicon;
 use crate::model::SCXMLModel;
 
@@ -149,6 +149,11 @@ impl Row {
 /// `drawing_at` — then the table from `table_top`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Printed {
+    /// What the figure shows: its states, folded compounds, the states of
+    /// other figures it reaches and the transitions each arrow stands for,
+    /// in the order `laid.ends` and `arrows` keep. A renderer keys what it
+    /// draws by it, and reads no model.
+    pub figure: Figure,
     pub laid: Laid,
     pub arrows: Vec<Routed>,
     pub marker: Option<Marker>,
@@ -383,6 +388,7 @@ fn print_figure(
         let width = (x1 - x0).max(table_width).max(title_width);
         let height = table_top + rows_height;
         Ok(Printed {
+            figure: figure.clone(),
             laid,
             arrows,
             marker,

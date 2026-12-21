@@ -45,9 +45,11 @@
 //! fall behind the one that writes it.
 //!
 //! So the bridge is published from the side that owns the identity: every
-//! node carries the coordinates the browser already has ([`OverlayNode::state_id`],
-//! [`OverlayNode::transition_index`]) next to the path SCE knows it by.
-//! The browser matches on those and never parses a path.
+//! node carries the coordinates the browser already has ([`NodeKey`]) next
+//! to the path SCE knows it by. The browser matches on those and never
+//! parses a path. The print diagram's JSON form ([`crate::diagram::json`])
+//! keys its boxes and arrows by the same type, so a host joins a
+//! requirement to the element that draws it on these two fields alone.
 
 use serde::Serialize;
 
@@ -78,6 +80,47 @@ fn relation_slug(relation: Relation) -> &'static str {
     }
 }
 
+/// Where a node of a document sits, in the document's own identifiers: the
+/// coordinates a drawing of the document is keyed by.
+///
+/// The one key every drawing of a document shares. The overlay writes it on
+/// each node it ships; the print diagram's JSON form writes it on each box,
+/// arrow and table row it draws. A host that holds both joins them on these
+/// two fields, so a second spelling of the key, in either, would be a join
+/// that silently matches nothing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct NodeKey {
+    /// The state this node is, or sits in. A browser's graph is keyed by
+    /// this, so it is what a lookup matches on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_id: Option<String>,
+    /// Position of the transition within its state, where the node is a
+    /// transition or sits in one. With `state_id` this is the whole key of
+    /// an edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transition_index: Option<usize>,
+}
+
+impl NodeKey {
+    /// The key of the state `id`, or of a node that sits in it and in none
+    /// of its transitions.
+    pub fn state(id: &str) -> Self {
+        Self {
+            state_id: Some(id.to_string()),
+            transition_index: None,
+        }
+    }
+
+    /// The key of the `index`-th transition of the state `id`, or of a
+    /// node inside that transition.
+    pub fn transition(id: &str, index: usize) -> Self {
+        Self {
+            state_id: Some(id.to_string()),
+            transition_index: Some(index),
+        }
+    }
+}
+
 /// One node of the diagram, and what it claims.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OverlayNode {
@@ -86,15 +129,10 @@ pub struct OverlayNode {
     /// `state` / `transition` / `action` / `invoke` — the short tag the
     /// requirements report routes on.
     pub node_type: &'static str,
-    /// The state this node is, or sits in. The browser's graph is keyed
-    /// by this, so it is what a lookup matches on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state_id: Option<String>,
-    /// Position of the transition within its state, where the node is a
-    /// transition or sits in one. With `state_id` this is the browser's
-    /// whole key for an edge.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transition_index: Option<usize>,
+    /// Where the node sits, written inline as `state_id` and
+    /// `transition_index`.
+    #[serde(flatten)]
+    pub key: NodeKey,
     /// Requirement ids the node claims, verbatim and in document order.
     ///
     /// ⚠ Empty is the POINT of this field, not a missing value: an
@@ -162,8 +200,8 @@ impl AnnotationOverlay {
 ///
 /// Derived from the walk's own [`NodeSubject`], so this is a projection of
 /// the shared walk rather than a second opinion about where a node is.
-fn coordinates(subject: &NodeSubject<'_>) -> (Option<String>, Option<usize>) {
-    match subject {
+fn coordinates(subject: &NodeSubject<'_>) -> NodeKey {
+    let (state_id, transition_index) = match subject {
         NodeSubject::State(state) => (Some(state.id.clone()), None),
         NodeSubject::Transition { state, index, .. } => (Some(state.id.clone()), Some(*index)),
         NodeSubject::Invoke { state, index, .. } => (Some(state.id.clone()), Some(*index)),
@@ -185,6 +223,10 @@ fn coordinates(subject: &NodeSubject<'_>) -> (Option<String>, Option<usize>) {
         // A <data> belongs to the state whose <datamodel> declares it,
         // and to no state at the document's top level.
         NodeSubject::Variable { state, .. } => (state.map(|s| s.id.clone()), None),
+    };
+    NodeKey {
+        state_id,
+        transition_index,
     }
 }
 
@@ -199,15 +241,14 @@ pub fn overlay(model: &SCXMLModel) -> AnnotationOverlay {
     let mut claimed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
     for node in &walked {
-        let (state_id, transition_index) = coordinates(&node.subject);
+        let key = coordinates(&node.subject);
         for id in &node.record.requirement_ids {
             claimed.insert((*id).to_string());
         }
         nodes.push(OverlayNode {
             node_path: node.record.node_path.clone(),
             node_type: node.record.node_type,
-            state_id,
-            transition_index,
+            key,
             requirements: node
                 .record
                 .requirement_ids

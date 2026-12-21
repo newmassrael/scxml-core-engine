@@ -38,6 +38,7 @@
 //! typed model, and is an aid beside that table, never a replacement for
 //! it.
 
+use crate::annotation_overlay::NodeKey;
 use crate::model::SCXMLModel;
 
 pub mod boxes;
@@ -45,6 +46,7 @@ pub mod canvas;
 pub mod checklist;
 pub mod fields;
 pub mod fit;
+pub mod json;
 pub mod kinds;
 pub mod layout;
 pub mod metrics;
@@ -99,6 +101,38 @@ pub struct TransitionRef {
     /// `None` for a targetless transition, which stays in its state and is
     /// described in that state's body rather than as an arrow.
     pub target: Option<String>,
+}
+
+/// One transition an arrow stands for, as a drawing of the figure names it:
+/// the key of the transition ([`NodeKey`], the annotation overlay's own) and
+/// the target this arrow of it reaches, since a transition of several
+/// targets is one arrow per target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct TransitionKey {
+    /// `state_id` and `transition_index`, written inline.
+    #[serde(flatten)]
+    pub key: NodeKey,
+    /// The target this arrow reaches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+impl TransitionRef {
+    /// The key a drawing of this transition carries: its state (or
+    /// `<history>`) and its position there, as the annotation overlay keys
+    /// the same transition, so a requirement it claims joins the arrow that
+    /// draws it.
+    pub fn key(&self) -> NodeKey {
+        NodeKey::transition(&self.source, self.index)
+    }
+
+    /// [`Self::key`] with the target this arrow of the transition reaches.
+    pub fn arrow_key(&self) -> TransitionKey {
+        TransitionKey {
+            key: self.key(),
+            target: self.target.clone(),
+        }
+    }
 }
 
 /// One end of an arrow in a figure.
