@@ -538,6 +538,44 @@ public:
     virtual Exchange exchange(const HttpRequest &request) = 0;
 };
 
+/// The numbers of the named bounds of the records the host and its features judge a request and its answer
+/// by, in bytes (docs/adr/0109, D17; docs/adr/0150, D1), and of what a network transport reads of a
+/// response. Each is a bound the library's records name (`bytes[cose_payload=4096]`,
+/// `string[http_url=2048]`), or a bound of the transport no record names (`http_response_head`), which a
+/// build moves with `sce-codegen --limit name=N`; the machine the build writes declares each it is served at
+/// as a static member of `<Machine>Limits` (`COSE_PAYLOAD`, `HTTP_URL` and their neighbours), and the
+/// embedding gives the host and its features those numbers. A value built by default holds the library's
+/// numbers, the bounds of a build given no limit.
+struct NamedBounds {
+    /// `cose_payload`: what a signing signs and a verification answers.
+    size_t cosePayload = 4096;
+    /// `cose_signed`: the object a signing makes and a verification reads.
+    size_t coseSigned = 4352;
+    /// `cose_plaintext`: what a seal seals and an opening answers.
+    size_t cosePlaintext = 4352;
+    /// `cose_sealed`: the object a seal makes and an opening reads.
+    size_t coseSealed = 4480;
+    /// `mac_message`: the message a keyed digest tags or verifies.
+    size_t macMessage = 4096;
+    /// `random_bytes`: the most bytes a draw gives.
+    size_t randomBytes = 256;
+    /// `http_url`: the URL `sce-host-http-fetch` sends its request to.
+    size_t httpUrl = 2048;
+    /// `http_request_headers`: the header lines of its request.
+    size_t httpRequestHeaders = 2048;
+    /// `http_request_body`: the body of its request.
+    size_t httpRequestBody = 16384;
+    /// `http_response_headers`: the header lines of the answer it gives.
+    size_t httpResponseHeaders = 4096;
+    /// `http_response_body`: the body of the answer it gives, the most of a body a network transport reads
+    /// into a record.
+    size_t httpResponseBody = 16384;
+    /// `http_response_head`: the most of a response's head, its status line and every field with its
+    /// framing, a network transport reads. No record names it; the build holds `http_response_headers` to at
+    /// most it, since the answer's header lines are made from the head.
+    size_t httpResponseHead = 65536;
+};
+
 // ── Generated text (docs/SCE_HOST_FEATURES.md, section 6; docs/adr/0087, section 4) ──
 //
 // The host judges the request (an empty prompt, `max_tokens` zero, a temperature past 2000
@@ -956,6 +994,14 @@ public:
         quota_ = keys;
     }
 
+    /// Judge an exchange by `bounds` from here on: the numbers the build of the machine this host serves gave
+    /// the records' named bounds, which the machine declares as `<Machine>Limits` (docs/adr/0150, D1). A
+    /// request past one is refused and a response past one fails `response_too_large`. A host given none
+    /// holds the library's numbers.
+    void setNamedBounds(const NamedBounds &bounds) {
+        bounds_ = bounds;
+    }
+
     /// The notification permission, as the platform says it: `granted`, `denied` or `undetermined`.
     void setPermission(std::string state) {
         permission_ = std::move(state);
@@ -1178,7 +1224,11 @@ private:
             static const std::array<const char *, 7> methods = {"GET",   "HEAD",   "POST",   "PUT",
                                                                 "PATCH", "DELETE", "OPTIONS"};
             const std::string method = argument("method");
-            refused = std::find(methods.begin(), methods.end(), method) == methods.end() ||
+            // docs/adr/0150, D1: each argument within the named bound of its field the host serves at.
+            refused = argument("url").size() > bounds_.httpUrl ||
+                      argument("headers").size() > bounds_.httpRequestHeaders ||
+                      argument("body").size() > bounds_.httpRequestBody ||
+                      std::find(methods.begin(), methods.end(), method) == methods.end() ||
                       !detail::isHttpUrl(argument("url")) || !detail::headerLines(argument("headers")).has_value();
         } else if (operation == MODEL_GENERATE) {
             std::string why;
@@ -1412,7 +1462,9 @@ private:
         }
         // A response to HEAD has no body, whatever the transport carried.
         const std::string payload = method == "HEAD" ? std::string() : exchange.response.body;
-        if (joined.size() > 4096 || payload.size() > 16384) {
+        // docs/adr/0150, D1: the answer's record holds its fields to the bounds the build of the machine gave
+        // them.
+        if (joined.size() > bounds_.httpResponseHeaders || payload.size() > bounds_.httpResponseBody) {
             return detail::failure("sce-host-http-fetch", "response_too_large");
         }
         if (!::SCE::Forge::is_well_formed_utf8(payload.data(), payload.size())) {
@@ -1522,6 +1574,9 @@ private:
     std::vector<std::string> cancelled_;
     std::optional<int64_t> monotonicFloor_;
     std::vector<Start> starts_;
+    /// The numbers of the named bounds an exchange is judged by: the library's until the embedding gives its
+    /// build's.
+    NamedBounds bounds_;
     /// The features the embedding added, in the order added; each outlives the host.
     std::vector<Feature *> features_;
     /// What the host reports to (docs/adr/0109, D16): none until the embedding gives one, which outlives

@@ -25,7 +25,8 @@
  *   sending on, and the whole transfer each have a bound (CurlTimeouts); one that passes fails `network`.
  *   libcurl tells the head's wait about once a second, so that bound is kept to about a second.
  * - How much it reads. A body past maxResponseBytes or a head past maxHeaderBytes fails
- *   `response_too_large`, and nothing of it is kept.
+ *   `response_too_large`, and nothing of it is kept. Each is a named bound the host serves at,
+ *   `http_response_body` and `http_response_head` (CurlTransportSettings::boundedBy; docs/adr/0150, D1).
  * - What it writes. The request's own header lines, and `host` and `content-length`, which it writes
  *   itself; none of libcurl's defaults (`accept`, a form's `content-type`, `expect`). A request that
  *   names a field that frames or routes the message (CURL_TRANSPORT_FIELDS) is not sent and fails
@@ -151,14 +152,26 @@ struct CurlProxy {
 /// What a transport is built with besides its policy.
 struct CurlTransportSettings {
     CurlTimeouts timeouts;
-    /// The most bytes of a response's body read; the default is the bound of the result record's `body`.
-    size_t maxResponseBytes = 16384;
-    /// The most bytes of a response's head read, the status line and every field line counted.
-    size_t maxHeaderBytes = 65536;
+    /// The most bytes of a response's body read: the named bound `http_response_body`, the bound of the result
+    /// record's `body`.
+    size_t maxResponseBytes = NamedBounds{}.httpResponseBody;
+    /// The most bytes of a response's head read, the status line and every field line counted: the named bound
+    /// `http_response_head`.
+    size_t maxHeaderBytes = NamedBounds{}.httpResponseHead;
     /// A file of authorities believed in place of the CA bundle libcurl was built with; empty for that.
     std::string caBundle;
     /// The proxy every exchange is tunnelled through; nothing to connect directly.
     std::optional<CurlProxy> proxy;
+
+    /// The settings of a transport that reads a response to the named bounds `bounds` its host serves at
+    /// (docs/adr/0150, D1): a body to `http_response_body` and a head to `http_response_head`, the numbers
+    /// the build of the machine gave them; every other setting its default.
+    static CurlTransportSettings boundedBy(const NamedBounds &bounds) {
+        CurlTransportSettings settings;
+        settings.maxResponseBytes = bounds.httpResponseBody;
+        settings.maxHeaderBytes = bounds.httpResponseHead;
+        return settings;
+    }
 };
 
 namespace detail {

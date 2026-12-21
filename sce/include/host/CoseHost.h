@@ -88,26 +88,6 @@ inline constexpr size_t TAG = 32;
 inline constexpr size_t LABEL = 64;
 }  // namespace CoseBounds
 
-/// The numbers of the named bounds of the records the feature judges a request and its answer by, in bytes
-/// (docs/adr/0109, D17). Each is a bound the library's records name (`bytes[cose_payload=4096]`), which a
-/// build moves with `sce-codegen --limit name=N`; the machine the build writes declares each it names as a
-/// static member of `<Machine>Limits` (`COSE_PAYLOAD` and its neighbours), and the embedding gives the feature
-/// those numbers. A value built by default holds the library's numbers, the bounds of a build given no limit.
-struct NamedBounds {
-    /// `cose_payload`: what a signing signs and a verification answers.
-    size_t cosePayload = 4096;
-    /// `cose_signed`: the object a signing makes and a verification reads.
-    size_t coseSigned = 4352;
-    /// `cose_plaintext`: what a seal seals and an opening answers.
-    size_t cosePlaintext = 4352;
-    /// `cose_sealed`: the object a seal makes and an opening reads.
-    size_t coseSealed = 4480;
-    /// `mac_message`: the message a keyed digest tags or verifies.
-    size_t macMessage = 4096;
-    /// `random_bytes`: the most bytes a draw gives.
-    size_t randomBytes = 256;
-};
-
 /// The length of an Ed25519 seed, of a ChaCha20/Poly1305 key and of a generated or derived key.
 inline constexpr size_t COSE_KEY_BYTES = 32;
 
