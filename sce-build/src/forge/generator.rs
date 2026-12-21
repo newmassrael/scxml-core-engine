@@ -1837,13 +1837,18 @@ pub struct ImportContext {
 
 /// A test port type a configuration declares a system port of, as the
 /// configuration's unit reads it (docs/SCE_TEST_PROFILE.md §11.3,
-/// docs/SCE_TTCN3_LANE.md §10.2): the records on its `in` list, by the aliases
-/// its own imports give them, and the scope those imports name them in. A port
-/// type writes no unit, so what a configuration needs of it rides here.
+/// docs/SCE_TTCN3_LANE.md §10.2): the records on its `in` and `out` lists, by
+/// the aliases its own imports give them, and the scope those imports name
+/// them in. A port type writes no unit, so what a configuration needs of it
+/// rides here.
 #[derive(Debug, Clone)]
 pub struct TestPortTypeImport {
     /// The aliases of the event schemas on its `in` list, in document order.
     pub inputs: Vec<String>,
+    /// The aliases of the event schemas on its `out` list, in document order,
+    /// which a recorder's outputs of a trace are held to (docs/adr/0102,
+    /// section 2.6).
+    pub outputs: Vec<String>,
     /// The aliases of its message types that are codecs, whose value is the
     /// record view (docs/adr/0102, section 1.1), in document order.
     pub codecs: Vec<String>,
@@ -1866,6 +1871,7 @@ impl TestPortTypeImport {
         };
         Self {
             inputs: port_type.in_list().map(str::to_string).collect(),
+            outputs: port_type.out_list().map(str::to_string).collect(),
             codecs: port_type
                 .messages
                 .iter()

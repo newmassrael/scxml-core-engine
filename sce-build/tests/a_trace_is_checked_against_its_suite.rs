@@ -14,6 +14,9 @@
 //!     take, or whose value does not belong to its type, each value refused
 //!     in the words of the Rust runtime's reader at the JSON pointer of the
 //!     place it is about;
+//!   * octets of a type that is no codec type are `test-profile/trace-octets`,
+//!     and a recorder's outputs are held to the system ports, their `out`
+//!     lists and the same octets rule (docs/adr/0102, section 2.6);
 //!   * every refusal of one trace is reported, not only the first;
 //!   * an input that is not read leaves with the status its record has
 //!     (SCE_ERROR_CONTRACT.md §6): a trace file not read, a suite missing.
@@ -739,6 +742,73 @@ fn a_value_that_does_not_belong_to_its_type_is_refused() {
         "test-profile/trace-value",
         "/inputs/0/value: input 0, at 500: job_reply.code: the field is absent, and its type is \
          not optional",
+        None,
+    );
+}
+
+/// docs/adr/0102, section 2.6: an input that holds octets of a type that is
+/// no codec type is refused at its octets, in the words of the runtime's
+/// reader; the outputs a recorder wrote are held to the system ports, to the
+/// `out` list of each port's type and to the same octets rule, each refusal at
+/// its place, and an output that fits, its value unread, is not refused.
+#[test]
+fn octets_of_no_codec_and_outputs_that_do_not_fit_are_refused() {
+    let dir = tempfile::tempdir().expect("a directory of the test's own");
+    let text = concat!(
+        "{\"inputs\":[{\"at\":\"500\",\"octets\":\"0A\",\"port\":\"sut\",",
+        "\"type\":\"job_reply\"}],\"outputs\":[",
+        "{\"at\":\"0\",\"port\":\"oracle\",\"type\":\"job_request\",\"value\":{}},",
+        "{\"at\":\"0\",\"port\":\"sut\",\"type\":\"job_reply\",\"value\":{}},",
+        "{\"at\":\"0\",\"octets\":\"\",\"port\":\"sut\",\"type\":\"job_request\"},",
+        "{\"at\":\"0\",\"port\":\"sut\",\"type\":\"job_request\",\"value\":{\"job\":\"7\"}}",
+        "],\"schema\":\"sce-test-trace.v1\",\"suite\":\"runtime_suite\",",
+        "\"test_case\":\"answers_the_job\"}"
+    );
+    let trace = written(dir.path(), "octets_and_outputs", text);
+    let checked = check_trace(&runtime_suite(), &trace);
+    assert_eq!(checked.status, 1, "{}", checked.stderr);
+    assert_eq!(
+        checked.codes(),
+        [
+            "test-profile/trace-octets",
+            "test-profile/trace-port",
+            "test-profile/trace-type",
+            "test-profile/trace-octets",
+        ],
+        "{}",
+        checked.stderr
+    );
+    let records = checked.records();
+    assert_record(
+        &records[0],
+        &trace,
+        "test-profile/trace-octets",
+        "/inputs/0/octets: input 0, at 500: 'job_reply' is no codec type, and only a message of a \
+         codec type is given as its octets",
+        Some("0A"),
+    );
+    assert_record(
+        &records[1],
+        &trace,
+        "test-profile/trace-port",
+        "/outputs/0/port: output 0, at 0: 'oracle' is not a system port of the test case's \
+         configuration",
+        Some("oracle"),
+    );
+    assert_record(
+        &records[2],
+        &trace,
+        "test-profile/trace-type",
+        "/outputs/1/type: output 1, at 0: 'job_reply' is not on the `out` list of the type of \
+         the system port 'sut'",
+        Some("job_reply"),
+    );
+    assert_record(
+        &records[3],
+        &trace,
+        "test-profile/trace-octets",
+        "/outputs/2/octets: output 2, at 0: 'job_request' is no codec type, and only a message \
+         of a codec type is given as its octets",
         None,
     );
 }

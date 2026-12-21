@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
-    run_suite, run_suite_with_traces, CaseResult, Duration, Features, Instant, LogKind, Message,
-    ModuleParameters, SystemAdapter, Trace, Verdict,
+    run_suite, run_suite_with_traces, CaseResult, Crossing, Duration, Features, Instant, LogKind,
+    Message, ModuleParameters, SystemAdapter, Trace, Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     answers_the_job, asking_configuration, job_reply, job_request, reply_ok, runtime_suite,
@@ -51,8 +51,11 @@ struct Responder {
 }
 
 impl SystemAdapter for Responder {
-    fn send(&mut self, system_port: &str, message: &Message, now: Instant) {
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
         assert_eq!(system_port, "sut");
+        let Crossing::Value(message) = crossing else {
+            panic!("no codec type crosses the port sut: {crossing:?}");
+        };
         let request = message
             .value_as::<Request>()
             .expect("a request travels as its record's value");
@@ -81,11 +84,11 @@ impl SystemAdapter for Responder {
         self.pending.first().map(|(at, _)| *at)
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
         let due = self.pending.iter().take_while(|(at, _)| *at <= now).count();
         self.pending
             .drain(..due)
-            .map(|(_, message)| ("sut".to_string(), message))
+            .map(|(_, message)| ("sut".to_string(), Crossing::Value(message)))
             .collect()
     }
 }

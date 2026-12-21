@@ -766,12 +766,16 @@ pub enum TraceRule {
     /// `test_case` names no test case the suite runs. Wire code
     /// `test-profile/trace-test-case`.
     TestCase,
-    /// An input's `port` is no system port of the test case's configuration.
-    /// Wire code `test-profile/trace-port`.
+    /// An input's or an output's `port` is no system port of the test case's
+    /// configuration. Wire code `test-profile/trace-port`.
     Port,
     /// An input's `type` is not on the `in` list of the type of its system
-    /// port. Wire code `test-profile/trace-type`.
+    /// port, or an output's not on its `out` list. Wire code
+    /// `test-profile/trace-type`.
     Type,
+    /// An input or an output holds `octets` for a type that is no codec type
+    /// (docs/adr/0102, section 2.6). Wire code `test-profile/trace-octets`.
+    Octets,
     /// An input's `value` does not belong to its type, read in the value form
     /// of docs/SCE_TEST_PROFILE.md §12.5. Wire code `test-profile/trace-value`.
     Value,

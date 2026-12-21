@@ -163,12 +163,14 @@ pub(crate) struct TraceInputRow<'a> {
     pub(crate) record: &'a ScopedRecord,
 }
 
-/// A system port of a configuration (docs/SCE_TEST_PROFILE.md §11.6): its id
-/// and the records on the `in` list of its type, which a trace may carry on it,
-/// in document order.
+/// A system port of a configuration (docs/SCE_TEST_PROFILE.md §11.6): its id,
+/// the records on the `in` list of its type, which a trace may carry on it as
+/// inputs, and the records on its `out` list, which a recorder's outputs of a
+/// trace may carry, each in document order.
 pub(super) struct SystemPortRow<'a> {
     pub(super) id: &'a str,
     pub(super) inputs: Vec<TraceInputRow<'a>>,
+    pub(super) outputs: Vec<&'a ScopedRecord>,
 }
 
 /// Each system port of the test configuration `m` with the records a trace may
@@ -176,8 +178,8 @@ pub(super) struct SystemPortRow<'a> {
 /// the configuration imports under an alias.
 ///
 /// Refused by name where a system port's type names no test port type the
-/// configuration imports, and where its `in` list names a record the port
-/// type's own imports do not.
+/// configuration imports, and where its `in` or `out` list names a record
+/// the port type's own imports do not.
 fn system_port_rows<'a>(
     m: &'a TestConfigurationModel,
     port_type_of: &impl Fn(&str) -> Option<&'a TestPortTypeImport>,
@@ -214,22 +216,25 @@ fn system_port_rows<'a>(
                     ),
                 ));
             }
+            let record_of = |alias: &str, carries: &str| {
+                port_type.scope.records.get(alias).ok_or_else(|| {
+                    refused(
+                        kind,
+                        &m.name,
+                        at,
+                        format!(
+                            "the type '{}' of the system port '{}' {carries} '{alias}', which \
+                             names no event schema the port type imports",
+                            port.port_type, port.id
+                        ),
+                    )
+                })
+            };
             let inputs = port_type
                 .inputs
                 .iter()
                 .map(|alias| {
-                    let record = port_type.scope.records.get(alias).ok_or_else(|| {
-                        refused(
-                            kind,
-                            &m.name,
-                            at,
-                            format!(
-                                "the type '{}' of the system port '{}' takes '{alias}', which \
-                                 names no event schema the port type imports",
-                                port.port_type, port.id
-                            ),
-                        )
-                    })?;
+                    let record = record_of(alias, "takes")?;
                     Ok(TraceInputRow {
                         record_type: ValueType::Record {
                             alias: alias.clone(),
@@ -239,9 +244,15 @@ fn system_port_rows<'a>(
                     })
                 })
                 .collect::<Result<Vec<_>, ForgeError>>()?;
+            let outputs = port_type
+                .outputs
+                .iter()
+                .map(|alias| record_of(alias, "sends"))
+                .collect::<Result<Vec<_>, ForgeError>>()?;
             Ok(SystemPortRow {
                 id: port.id.as_str(),
                 inputs,
+                outputs,
             })
         })
         .collect()
@@ -263,14 +274,24 @@ pub(crate) struct TraceArm<'a> {
     pub(crate) record: &'a ScopedRecord,
 }
 
+/// A system port and the name of a record its type's `out` list names: an
+/// output a recorder may write of it (docs/adr/0102, section 2.6).
+pub(crate) struct TraceOutputArm<'a> {
+    pub(crate) port: &'a str,
+    pub(crate) type_name: String,
+}
+
 /// What the unit of a configuration writes of the inputs a recorded trace may
-/// carry ([`trace_records`]).
+/// carry ([`trace_records`]), and the outputs it may hold.
 pub(crate) struct TraceRecords<'a> {
     /// Each system port's id, in document order.
     pub(crate) system_ports: Vec<&'a str>,
     /// An arm of `input` per system port and record its type's `in` list
     /// names, in document order.
     pub(crate) arms: Vec<TraceArm<'a>>,
+    /// An output per system port and record its type's `out` list names, in
+    /// document order, which no unit writes and the check of a trace reads.
+    pub(crate) outputs: Vec<TraceOutputArm<'a>>,
     /// Each record once, in the order the arms first name it: the unit
     /// declares its reader and its writer once.
     pub(crate) records: Vec<TraceRecord<'a>>,
@@ -341,9 +362,19 @@ pub(crate) fn trace_records_of<'a>(
             });
         }
     }
+    let outputs = ports
+        .iter()
+        .flat_map(|port| {
+            port.outputs.iter().map(|record| TraceOutputArm {
+                port: port.id,
+                type_name: log_type_name(record),
+            })
+        })
+        .collect();
     Ok(TraceRecords {
         system_ports: ports.iter().map(|port| port.id).collect(),
         arms,
+        outputs,
         records,
     })
 }

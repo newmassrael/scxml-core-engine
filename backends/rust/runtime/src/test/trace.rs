@@ -4,31 +4,39 @@
 //! The recorded input trace of a test case and its replay
 //! (docs/SCE_TTCN3_LANE.md §10; docs/SCE_TEST_PROFILE.md §3.2, §3.3, §12.4):
 //! the inputs of one run from the system under test, each at its logical
-//! instant, `schemas/sce-test-trace.v1.schema.json`, and the system adapter
-//! that plays them, [`TraceAdapter`].
+//! instant, and the outputs a recorder saw the run send,
+//! `schemas/sce-test-trace.v1.schema.json`, and the system adapter that plays
+//! the inputs, [`TraceAdapter`].
 //!
 //! A trace is one text of the JSON Canonicalization Scheme, so that it has one
 //! spelling and two traces are equal exactly when their bytes are:
-//! `{"inputs":[{"at","port","type","value"}, …],"schema","suite","test_case"}`.
+//! `{"inputs":[{"at","port","type","value"|"octets"}, …],"outputs":[…],"schema","suite","test_case"}`.
 //! `at` is `NOW` in microseconds as the text of its digits, `port` a system
-//! port of the test case's configuration, and `type` and `value` the record
-//! type's name and the value in the canonical form a message record of the
-//! test log writes (§12.5). The inputs stand in order of `at`; the inputs of
-//! one instant in the order they are appended to their ports' queues (§3.2
-//! step 2).
+//! port of the test case's configuration, and `type` the record type's name as
+//! a message record of the test log writes it (§12.5). A message holds its
+//! `value`, in the canonical form that record writes, or, of a codec type
+//! only, its `octets` as they were on the wire, upper-case hex, two digits each
+//! (docs/adr/0102, section 2.1). The inputs stand in order of `at`; the inputs
+//! of one instant in the order they are appended to their ports' queues (§3.2
+//! step 2). `outputs`, which a recorder writes, are the messages the run sent
+//! to its system ports, in the order it sent them; a trace written by hand has
+//! none, and a player does not deliver them.
 //!
-//! The value of an input is read by its type: the reader of the test case's
+//! The message of an input is read by its type: the reader of the test case's
 //! configuration ([`InputReader`], generated as `input` in the configuration's
-//! unit) knows which records each system port takes and reads each with the
-//! reader of its record ([`super::from_canonical`]). A trace that does not fit
-//! is refused whole before the run starts, which then ends with `error` (P13).
+//! unit) knows which records each system port takes and reads each value with
+//! the reader of its record ([`super::from_canonical`]); the octets of a codec
+//! type are decoded by the run, at the input's instant, through the
+//! configuration's codec door ([`super::Codecs`]). A trace that does not fit is
+//! refused whole before the run starts, which then ends with `error` (P13).
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::crossing::Crossing;
 use super::from_canonical::decimal;
-use super::port::{Instant, Message};
+use super::port::Instant;
 use super::run::SystemAdapter;
 use crate::json::{self, Value};
 
@@ -61,9 +69,23 @@ impl TraceRefusal {
     /// port is none of them, or its type's `in` list does not name the type
     /// (docs/SCE_TTCN3_LANE.md §10.2).
     pub fn not_an_input(system_port: &str, type_name: &str, system_ports: &[&str]) -> Self {
+        Self::not_carried("in", system_port, type_name, system_ports)
+    }
+
+    /// An output of the record type `type_name` on `system_port`, which the
+    /// configuration whose system ports are `system_ports` does not send: the
+    /// port is none of them, or its type's `out` list does not name the type
+    /// (docs/adr/0102, section 2.6).
+    pub fn not_an_output(system_port: &str, type_name: &str, system_ports: &[&str]) -> Self {
+        Self::not_carried("out", system_port, type_name, system_ports)
+    }
+
+    /// A message of `type_name` on `system_port` that the list `list` of the
+    /// port's type does not name, or on a port that is no system port.
+    fn not_carried(list: &str, system_port: &str, type_name: &str, system_ports: &[&str]) -> Self {
         if system_ports.contains(&system_port) {
             Self(format!(
-                "'{type_name}' is not on the `in` list of the type of the system port \
+                "'{type_name}' is not on the `{list}` list of the type of the system port \
                  '{system_port}'"
             ))
         } else {
@@ -71,6 +93,16 @@ impl TraceRefusal {
                 "'{system_port}' is not a system port of the test case's configuration"
             ))
         }
+    }
+
+    /// A message of `type_name` given as octets, which is no codec type: only
+    /// the message of a codec type crosses the system adapter as octets
+    /// (docs/adr/0102, section 2.1).
+    pub fn octets_of_no_codec(type_name: &str) -> Self {
+        Self(format!(
+            "'{type_name}' is no codec type, and only a message of a codec type is given as \
+             its octets"
+        ))
     }
 }
 
@@ -82,35 +114,57 @@ impl fmt::Display for TraceRefusal {
 
 impl std::error::Error for TraceRefusal {}
 
-/// The reader of the inputs of a test case's configuration: the message an
-/// input of the record type `type_name` on the system port `system_port`
-/// carries, its value read from the canonical form, or why it is not one.
+/// What a message of a trace holds: its value in the canonical form, or the
+/// octets it was on the wire (docs/adr/0102, section 2.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TracePayload {
+    /// The value, in the canonical form of the test log.
+    Value(Value),
+    /// The octets, of a message of a codec type.
+    Octets(Vec<u8>),
+}
+
+impl TracePayload {
+    /// The value of a message of `type_name`, which is no codec type: refused
+    /// where the message holds octets.
+    pub fn value_of(&self, type_name: &str) -> Result<&Value, TraceRefusal> {
+        match self {
+            TracePayload::Value(value) => Ok(value),
+            TracePayload::Octets(_) => Err(TraceRefusal::octets_of_no_codec(type_name)),
+        }
+    }
+}
+
+/// The reader of the inputs of a test case's configuration: what crosses the
+/// system adapter for an input of the record type `type_name` on the system
+/// port `system_port` that holds `payload`, a value read from the canonical
+/// form or the octets of a codec type, or why it is not one.
 ///
 /// Generated as `input` in the unit of a test configuration, which names the
 /// records each of its system ports takes.
-pub type InputReader = fn(&str, &str, &Value) -> Result<Message, TraceRefusal>;
+pub type InputReader = fn(&str, &str, &TracePayload) -> Result<Crossing, TraceRefusal>;
 
 /// The reader of a configuration with no system port: it refuses every input,
 /// naming its port.
 pub fn no_inputs(
     system_port: &str,
     type_name: &str,
-    _value: &Value,
-) -> Result<Message, TraceRefusal> {
+    _payload: &TracePayload,
+) -> Result<Crossing, TraceRefusal> {
     Err(TraceRefusal::not_an_input(system_port, type_name, &[]))
 }
 
-/// One input of a trace.
+/// One message of a trace: an input, or an output a recorder saw sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TraceInput {
-    /// `NOW` when it is due.
+pub struct TraceMessage {
+    /// `NOW` when it is due, or was sent.
     pub at: Instant,
-    /// The system port it arrives on.
+    /// The system port it arrives on, or was sent to.
     pub port: String,
     /// The name of its record type, as the test log names it.
     pub message_type: String,
-    /// Its value, in the canonical form of the test log.
-    pub value: Value,
+    /// Its value, or the octets of a codec type.
+    pub payload: TracePayload,
 }
 
 /// A recorded input trace of one test case of one suite.
@@ -122,19 +176,24 @@ pub struct Trace {
     pub test_case: String,
     /// The inputs, in order of `at`, those of one instant in the order they
     /// are appended to their ports.
-    pub inputs: Vec<TraceInput>,
+    pub inputs: Vec<TraceMessage>,
+    /// The outputs a recorder saw the run send, in the order it sent them;
+    /// none for a trace no recorder wrote.
+    pub outputs: Option<Vec<TraceMessage>>,
 }
 
 /// What a slot of [`members`] holds until its member is read.
 static UNREAD: Value = Value::Null;
 
 /// The members of `value`, an object whose members are `names` exactly, each
-/// in the order of `names`; refused, naming `what`, otherwise.
+/// in the order of `names`; refused, naming `what`, otherwise. A name in
+/// `optional` may be absent, and its slot is then `None`.
 fn members<'v, const N: usize>(
     value: &'v Value,
     names: [&str; N],
+    optional: &[&str],
     what: &str,
-) -> Result<[&'v Value; N], TraceRefusal> {
+) -> Result<[Option<&'v Value>; N], TraceRefusal> {
     let Value::Object(members) = value else {
         return Err(TraceRefusal::new(format!("{what} is not an object")));
     };
@@ -144,13 +203,19 @@ fn members<'v, const N: usize>(
     {
         return Err(TraceRefusal::new(format!("{what} has no member '{stray}'")));
     }
-    let mut found = [&UNREAD; N];
+    let mut found = [None; N];
     for (slot, name) in found.iter_mut().zip(names) {
-        *slot = value
-            .member(name)
-            .ok_or_else(|| TraceRefusal::new(format!("{what} has no '{name}'")))?;
+        *slot = value.member(name);
+        if slot.is_none() && !optional.contains(&name) {
+            return Err(TraceRefusal::new(format!("{what} has no '{name}'")));
+        }
     }
     Ok(found)
+}
+
+/// The member `member` read by [`members`] as required, which is there.
+fn required(member: Option<&Value>) -> &Value {
+    member.unwrap_or(&UNREAD)
 }
 
 /// The text `value`, which is not empty, at `what`.
@@ -182,56 +247,119 @@ fn instant_of(value: &Value, what: &str) -> Result<Instant, TraceRefusal> {
     })
 }
 
+/// The octets `value` spells: upper-case hex, two digits each, the empty text
+/// for none (docs/SCE_TEST_PROFILE.md §12.5, the byte form).
+fn octets_of(value: &Value, what: &str) -> Result<Vec<u8>, TraceRefusal> {
+    let refused = || {
+        TraceRefusal::new(format!(
+            "{what} are not octets, upper-case hex of two digits each"
+        ))
+    };
+    let Value::Text(hex) = value else {
+        return Err(refused());
+    };
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    if hex.len() % 2 != 0 {
+        return Err(refused());
+    }
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?))
+        .collect::<Option<Vec<u8>>>()
+        .ok_or_else(refused)
+}
+
+/// `octets` as the trace spells them: upper-case hex, two digits each.
+fn hex_of(octets: &[u8]) -> String {
+    octets.iter().map(|octet| format!("{octet:02X}")).collect()
+}
+
+/// The messages of the array `items`, the trace's `list`, each named
+/// `<what> <index>`, in order of their instants.
+fn messages_of(items: &Value, list: &str, what: &str) -> Result<Vec<TraceMessage>, TraceRefusal> {
+    let Value::Array(items) = items else {
+        return Err(TraceRefusal::new(format!(
+            "the trace's {list} are not an array"
+        )));
+    };
+    let mut read: Vec<TraceMessage> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let named = format!("{what} {index}");
+        let [at, port, message_type, value, octets] = members(
+            item,
+            ["at", "port", "type", "value", "octets"],
+            &["value", "octets"],
+            &named,
+        )?;
+        let at = instant_of(required(at), &format!("the instant of {named}"))?;
+        if let Some(before) = read.last().filter(|before| before.at > at) {
+            return Err(TraceRefusal::new(format!(
+                "{what} {index}, at {at}, comes after an {what} at {}: the {list} stand in \
+                 order of their instants",
+                before.at
+            )));
+        }
+        let payload = match (value, octets) {
+            (Some(value), None) => TracePayload::Value(value.clone()),
+            (None, Some(octets)) => {
+                TracePayload::Octets(octets_of(octets, &format!("the octets of {named}"))?)
+            }
+            (Some(_), Some(_)) => {
+                return Err(TraceRefusal::new(format!(
+                    "{named} holds both a 'value' and 'octets', and a message holds one of them"
+                )))
+            }
+            (None, None) => {
+                return Err(TraceRefusal::new(format!(
+                    "{named} holds neither a 'value' nor 'octets'"
+                )))
+            }
+        };
+        read.push(TraceMessage {
+            at,
+            port: name_of(required(port), &format!("the port of {named}"))?,
+            message_type: name_of(required(message_type), &format!("the type of {named}"))?,
+            payload,
+        });
+    }
+    Ok(read)
+}
+
 impl Trace {
     /// The trace `text` holds: the JSON Canonicalization Scheme of one trace,
     /// which a file may follow with one line feed, as a text file ends.
     ///
     /// Refused, naming why, where the text is not JSON, the shape is not
-    /// `sce-test-trace.v1`, the inputs are out of the order of their instants,
-    /// or the text is not the trace's one canonical spelling. Whether each
-    /// input fits the suite is the configuration's to read
-    /// ([`TraceAdapter::replaying`]).
+    /// `sce-test-trace.v1`, a message holds both a value and octets or neither,
+    /// the inputs or the outputs are out of the order of their instants, or the
+    /// text is not the trace's one canonical spelling. Whether each input fits
+    /// the suite is the configuration's to read ([`TraceAdapter::replaying`]).
     pub fn parse(text: &str) -> Result<Self, TraceRefusal> {
         let body = text.strip_suffix('\n').unwrap_or(text);
         let value = json::parse(body)
             .map_err(|refused| TraceRefusal::new(format!("the trace is {refused}")))?;
-        let [schema, suite, test_case, inputs] = members(
+        let [schema, suite, test_case, inputs, outputs] = members(
             &value,
-            ["schema", "suite", "test_case", "inputs"],
+            ["schema", "suite", "test_case", "inputs", "outputs"],
+            &["outputs"],
             "the trace",
         )?;
-        if *schema != Value::Text(TEST_TRACE_SCHEMA.to_string()) {
+        if *required(schema) != Value::Text(TEST_TRACE_SCHEMA.to_string()) {
             return Err(TraceRefusal::new(format!(
                 "the trace's schema is not {TEST_TRACE_SCHEMA}"
             )));
         }
-        let Value::Array(items) = inputs else {
-            return Err(TraceRefusal::new("the trace's inputs are not an array"));
-        };
-        let mut read: Vec<TraceInput> = Vec::with_capacity(items.len());
-        for (index, item) in items.iter().enumerate() {
-            let what = format!("input {index}");
-            let [at, port, message_type, value] =
-                members(item, ["at", "port", "type", "value"], &what)?;
-            let at = instant_of(at, &format!("the instant of {what}"))?;
-            if let Some(before) = read.last().filter(|before| before.at > at) {
-                return Err(TraceRefusal::new(format!(
-                    "{what}, at {at}, comes after an input at {}: the inputs stand in order of \
-                     their instants",
-                    before.at
-                )));
-            }
-            read.push(TraceInput {
-                at,
-                port: name_of(port, &format!("the port of {what}"))?,
-                message_type: name_of(message_type, &format!("the type of {what}"))?,
-                value: value.clone(),
-            });
-        }
         let trace = Trace {
-            suite: name_of(suite, "the trace's suite")?,
-            test_case: name_of(test_case, "the trace's test case")?,
-            inputs: read,
+            suite: name_of(required(suite), "the trace's suite")?,
+            test_case: name_of(required(test_case), "the trace's test case")?,
+            inputs: messages_of(required(inputs), "inputs", "input")?,
+            outputs: outputs
+                .map(|outputs| messages_of(outputs, "outputs", "output"))
+                .transpose()?,
         };
         // A value with no canonical text, a number past the range of a double
         // among them, is a trace not written in it either: it is refused here
@@ -267,36 +395,51 @@ impl Trace {
     /// The trace as the one JSON value its canonical text writes.
     fn canonical_value(&self) -> Value {
         let text = |text: &str| Value::Text(text.to_string());
-        let inputs = self
-            .inputs
-            .iter()
-            .map(|input| {
-                Value::Object(vec![
-                    ("at".to_string(), text(&input.at.to_string())),
-                    ("port".to_string(), text(&input.port)),
-                    ("type".to_string(), text(&input.message_type)),
-                    ("value".to_string(), input.value.clone()),
-                ])
-            })
-            .collect();
-        Value::Object(vec![
+        let messages = |messages: &[TraceMessage]| {
+            Value::Array(
+                messages
+                    .iter()
+                    .map(|message| {
+                        let held = match &message.payload {
+                            TracePayload::Value(value) => ("value".to_string(), value.clone()),
+                            TracePayload::Octets(octets) => {
+                                ("octets".to_string(), text(&hex_of(octets)))
+                            }
+                        };
+                        Value::Object(vec![
+                            ("at".to_string(), text(&message.at.to_string())),
+                            ("port".to_string(), text(&message.port)),
+                            ("type".to_string(), text(&message.message_type)),
+                            held,
+                        ])
+                    })
+                    .collect(),
+            )
+        };
+        let mut members = vec![
             ("schema".to_string(), text(TEST_TRACE_SCHEMA)),
             ("suite".to_string(), text(&self.suite)),
             ("test_case".to_string(), text(&self.test_case)),
-            ("inputs".to_string(), Value::Array(inputs)),
-        ])
+            ("inputs".to_string(), messages(&self.inputs)),
+        ];
+        if let Some(outputs) = &self.outputs {
+            members.push(("outputs".to_string(), messages(outputs)));
+        }
+        Value::Object(members)
     }
 }
 
-/// What a component sent to a system port, as a [`TraceAdapter`] records it.
+/// What a component sent to a system port, as a [`TraceAdapter`] records it:
+/// the value of a message of an event schema, the octets of one of a codec
+/// type.
 #[derive(Clone, Debug)]
 pub struct SystemOutput {
     /// `NOW` when it was sent.
     pub at: Instant,
     /// The system port it was sent to.
     pub system_port: String,
-    /// The message.
-    pub message: Message,
+    /// The message, as it crossed the system adapter.
+    pub crossing: Crossing,
 }
 
 /// The record of what the components of a run sent to the system ports,
@@ -314,28 +457,30 @@ pub type SystemOutputs = Arc<Mutex<Vec<SystemOutput>>>;
 /// the run is the same whenever it is played.
 #[derive(Debug)]
 pub struct TraceAdapter {
-    inputs: VecDeque<(Instant, String, Message)>,
+    inputs: VecDeque<(Instant, String, Crossing)>,
     sent: SystemOutputs,
 }
 
 impl TraceAdapter {
-    /// The player of `trace`, each input's value read by `read`, the reader of
-    /// the test case's configuration. Refused whole, naming the input, where
-    /// one does not fit the configuration: its port is no system port of it,
-    /// its type is not on the `in` list of that port's type, or its value does
-    /// not belong to its type (docs/SCE_TTCN3_LANE.md §10.2).
+    /// The player of `trace`, each input read by `read`, the reader of the
+    /// test case's configuration. Refused whole, naming the input, where one
+    /// does not fit the configuration: its port is no system port of it, its
+    /// type is not on the `in` list of that port's type, its value does not
+    /// belong to its type (docs/SCE_TTCN3_LANE.md §10.2), or it holds octets
+    /// and its type is no codec type (docs/adr/0102, section 2.1). The
+    /// trace's outputs are not played.
     pub fn replaying(trace: &Trace, read: InputReader) -> Result<Self, TraceRefusal> {
         let mut inputs = VecDeque::with_capacity(trace.inputs.len());
         for (index, input) in trace.inputs.iter().enumerate() {
-            let message =
-                read(&input.port, &input.message_type, &input.value).map_err(|refused| {
+            let crossing =
+                read(&input.port, &input.message_type, &input.payload).map_err(|refused| {
                     TraceRefusal::new(format!(
                         "input {index}, at {}: {}",
                         input.at,
                         refused.reason()
                     ))
                 })?;
-            inputs.push_back((input.at, input.port.clone(), message));
+            inputs.push_back((input.at, input.port.clone(), crossing));
         }
         Ok(TraceAdapter {
             inputs,
@@ -351,14 +496,14 @@ impl TraceAdapter {
 }
 
 impl SystemAdapter for TraceAdapter {
-    fn send(&mut self, system_port: &str, message: &Message, now: Instant) {
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
         self.sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(SystemOutput {
                 at: now,
                 system_port: system_port.to_string(),
-                message: message.clone(),
+                crossing: crossing.clone(),
             });
     }
 
@@ -366,11 +511,11 @@ impl SystemAdapter for TraceAdapter {
         self.inputs.front().map(|(at, _, _)| *at)
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
         let mut due = Vec::new();
         while self.inputs.front().is_some_and(|(at, _, _)| *at <= now) {
-            if let Some((_, port, message)) = self.inputs.pop_front() {
-                due.push((port, message));
+            if let Some((_, port, crossing)) = self.inputs.pop_front() {
+                due.push((port, crossing));
             }
         }
         due
@@ -419,18 +564,19 @@ mod tests {
         assert_eq!(trace.test_case, "answers_the_job");
         assert_eq!(
             trace.inputs,
-            [TraceInput {
+            [TraceMessage {
                 at: 500,
                 port: "sut".to_string(),
                 message_type: "job_reply".to_string(),
                 // The members in the order the text writes them, which the
                 // value read keeps.
-                value: canonical::record([
+                payload: TracePayload::Value(canonical::record([
                     ("code", Some(canonical::integer(0_u32))),
                     ("job", Some(canonical::integer(7_u32))),
-                ]),
+                ])),
             }]
         );
+        assert_eq!(trace.outputs, None);
         assert_eq!(trace.canonical_text(), ONE_INPUT);
         assert_eq!(Trace::parse(&format!("{ONE_INPUT}\n")), Ok(trace));
     }
@@ -473,6 +619,35 @@ mod tests {
             ),
             (changed("{\"inputs\"", "{ \"inputs\""), "one canonical text"),
             (changed("[{", "{"), "not JSON"),
+            (
+                changed(
+                    "\"value\":{\"code\":\"0\",\"job\":\"7\"}",
+                    "\"octets\":\"0A\",\"value\":{\"code\":\"0\",\"job\":\"7\"}",
+                ),
+                "input 0 holds both a 'value' and 'octets'",
+            ),
+            (
+                changed(",\"value\":{\"code\":\"0\",\"job\":\"7\"}", ""),
+                "input 0 holds neither a 'value' nor 'octets'",
+            ),
+            (
+                changed(
+                    "\"value\":{\"code\":\"0\",\"job\":\"7\"}",
+                    "\"octets\":\"0a\"",
+                ),
+                "the octets of input 0 are not octets",
+            ),
+            (
+                changed(
+                    "\"value\":{\"code\":\"0\",\"job\":\"7\"}",
+                    "\"octets\":\"0A1\"",
+                ),
+                "the octets of input 0 are not octets",
+            ),
+            (
+                changed("\"schema\"", "\"outputs\":{},\"schema\""),
+                "the trace's outputs are not an array",
+            ),
         ] {
             let reason = refused(text);
             assert!(reason.contains(expected), "{expected}: {reason}");
@@ -484,6 +659,84 @@ mod tests {
         );
         assert!(
             refused(out_of_order.to_string()).contains("input 1, at 4, comes after an input at 5")
+        );
+        let outputs_out_of_order = concat!(
+            "{\"inputs\":[],\"outputs\":[{\"at\":\"5\",\"port\":\"sut\",\"type\":\"t\",",
+            "\"value\":{}},{\"at\":\"4\",\"port\":\"sut\",\"type\":\"t\",\"value\":{}}],",
+            "\"schema\":\"sce-test-trace.v1\",\"suite\":\"s\",\"test_case\":\"c\"}"
+        );
+        assert!(refused(outputs_out_of_order.to_string())
+            .contains("output 1, at 4, comes after an output at 5: the outputs stand"));
+    }
+
+    /// docs/adr/0102, section 2.1: a message of a codec type holds its octets,
+    /// upper-case hex of two digits each and the empty text for none, and a
+    /// recorder's outputs follow the inputs; both read back from the text
+    /// they are written as.
+    #[test]
+    fn octets_and_outputs_are_read_from_their_canonical_text_and_written_back() {
+        let text = concat!(
+            "{\"inputs\":[{\"at\":\"0\",\"octets\":\"00FF0A\",\"port\":\"sut\",",
+            "\"type\":\"frame\"},{\"at\":\"0\",\"octets\":\"\",\"port\":\"sut\",",
+            "\"type\":\"frame\"}],\"outputs\":[{\"at\":\"250\",\"octets\":\"7F\",",
+            "\"port\":\"sut\",\"type\":\"frame\"},{\"at\":\"250\",\"port\":\"sut\",",
+            "\"type\":\"job_request\",\"value\":{\"job\":\"7\"}}],",
+            "\"schema\":\"sce-test-trace.v1\",\"suite\":\"s\",\"test_case\":\"c\"}"
+        );
+        let trace = Trace::parse(text).expect("a canonical trace");
+        let message = |at: i64, message_type: &str, payload: TracePayload| TraceMessage {
+            at,
+            port: "sut".to_string(),
+            message_type: message_type.to_string(),
+            payload,
+        };
+        assert_eq!(
+            trace.inputs,
+            [
+                message(0, "frame", TracePayload::Octets(vec![0x00, 0xff, 0x0a])),
+                message(0, "frame", TracePayload::Octets(Vec::new())),
+            ]
+        );
+        assert_eq!(
+            trace.outputs,
+            Some(vec![
+                message(250, "frame", TracePayload::Octets(vec![0x7f])),
+                message(
+                    250,
+                    "job_request",
+                    TracePayload::Value(canonical::record([(
+                        "job",
+                        Some(canonical::integer(7_u32))
+                    )]))
+                ),
+            ])
+        );
+        assert_eq!(trace.canonical_text(), text);
+    }
+
+    /// The value of a message of an event schema is read; its octets are
+    /// refused, naming the type, since only a codec type crosses as octets.
+    #[test]
+    fn the_octets_of_a_type_that_is_no_codec_are_refused_by_name() {
+        let value = Value::Text("x".to_string());
+        assert_eq!(
+            TracePayload::Value(value.clone()).value_of("job_reply"),
+            Ok(&value)
+        );
+        assert_eq!(
+            TracePayload::Octets(vec![1]).value_of("job_reply"),
+            Err(TraceRefusal::new(
+                "'job_reply' is no codec type, and only a message of a codec type is given as \
+                 its octets"
+            ))
+        );
+        assert_eq!(
+            TraceRefusal::not_an_output("sut", "job_reply", &["sut"]).reason(),
+            "'job_reply' is not on the `out` list of the type of the system port 'sut'"
+        );
+        assert_eq!(
+            TraceRefusal::not_an_output("oracle", "job_reply", &["sut"]).reason(),
+            "'oracle' is not a system port of the test case's configuration"
         );
     }
 

@@ -1138,8 +1138,11 @@ text that is no trace, out of the order of its instants or not its one canonical
 `test-profile/trace-text`; a trace of another suite, or of a test case the suite does not
 run, is `test-profile/trace-test-case`; an input on a port that is no system port of the
 test case's configuration is `test-profile/trace-port`; an input of a type its port's `in`
-list does not name is `test-profile/trace-type`; and a value that does not belong to its
-type is `test-profile/trace-value`.
+list does not name is `test-profile/trace-type`; a value that does not belong to its
+type is `test-profile/trace-value`; and an input that holds octets of a type that is no
+codec type is `test-profile/trace-octets` (docs/adr/0102, section 2.6). An output a
+recorder wrote is held to the same port, to the `out` list of its port's type and to the
+same octets rule, under the same codes; its octets are not decoded.
 
 `union` (docs/adr/0092, section 1) is a value that is exactly one of several shapes,
 told apart by a tag of a closed enum. Its `<datamodel>` holds exactly one `<data>`, the
@@ -14962,7 +14965,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (758 codes)
+## Appendix — `DiagnosticCode` index (759 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15111,6 +15114,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `test-profile/trace-port` | Validation |
 | `test-profile/trace-type` | Validation |
 | `test-profile/trace-value` | Validation |
+| `test-profile/trace-octets` | Validation |
 | `validation/mesh-rpc-reserved-param` | Validation |
 | `validation/mesh-rpc-missing-target` | Validation |
 | `validation/mesh-rpc-duplicate-target` | Validation |

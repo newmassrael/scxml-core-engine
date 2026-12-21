@@ -9,7 +9,9 @@
 // player delivers each input at its instant, in the trace's order, and the run
 // writes the one test log the trace and the document determine. A trace that
 // does not fit the configuration ends the test case with `error` before it
-// starts, naming why.
+// starts, naming why. A message of a codec type crosses as its octets, which
+// the run decodes and encodes through the configuration's codec door, written
+// here by hand as a codec of one octet (docs/adr/0102, sections 2.2 and 2.3).
 
 // The test profile's runtime is the `std` profile's.
 #![cfg(feature = "std")]
@@ -18,9 +20,10 @@ use std::sync::Arc;
 
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::test::{
-    canonical, from_canonical, run_suite_with_traces, CaseResult, ComponentContext,
-    ComponentMachine, Configuration, Endpoint, Execute, Features, LogKind, MachineFactory, Message,
-    ModuleParameters, Suite, TestCase, TestCaseRun, Trace, TraceAdapter, TraceRefusal, Verdict,
+    canonical, from_canonical, run_suite_with_traces, CaseResult, CodecRefusal, Codecs,
+    ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Execute, Features,
+    LogKind, MachineFactory, Message, ModuleParameters, Suite, TestCase, TestCaseRun, Trace,
+    TraceAdapter, TracePayload, TraceRefusal, Verdict,
 };
 
 /// The deadline the asker waits for its last reply within.
@@ -70,17 +73,87 @@ fn reply_canonical(n: &u32) -> Value {
 /// The reader of the inputs of the asker's configuration, as the unit of a
 /// test configuration generates it: the system port `sut` takes the record
 /// `reply`, read from its canonical form.
-fn read_input(system_port: &str, type_name: &str, value: &Value) -> Result<Message, TraceRefusal> {
+fn read_input(
+    system_port: &str,
+    type_name: &str,
+    payload: &TracePayload,
+) -> Result<Crossing, TraceRefusal> {
     match (system_port, type_name) {
         ("sut", "reply") => {
-            let record = from_canonical::record(value, &["n"], "reply")?;
-            let n: u32 =
-                from_canonical::integer(from_canonical::field(record, "n", "reply.n")?, "reply.n")?;
-            Ok(Message::new("reply", n, "reply", reply_canonical))
+            let n = read_n(payload.value_of(type_name)?, "reply")?;
+            Ok(Crossing::Value(Message::new(
+                "reply",
+                n,
+                "reply",
+                reply_canonical,
+            )))
         }
         _ => Err(TraceRefusal::not_an_input(system_port, type_name, &["sut"])),
     }
 }
+
+/// The number `n` of a record of the type `what`, read from its canonical
+/// form.
+fn read_n(value: &Value, what: &str) -> Result<u32, TraceRefusal> {
+    let record = from_canonical::record(value, &["n"], what)?;
+    let at = format!("{what}.n");
+    from_canonical::integer(from_canonical::field(record, "n", &at)?, &at)
+}
+
+/// A frame of `n`, the message of the codec type `frame`: its record view is
+/// the record of one number, as a reply's is.
+fn frame(n: u32) -> Message {
+    Message::new("frame", n, "frame", reply_canonical)
+}
+
+/// The reader of the inputs of the configuration whose system port `sut`
+/// carries the codec type `frame`: a value read from its canonical form, or
+/// the octets as the trace gives them, which the run decodes.
+fn read_frame_input(
+    system_port: &str,
+    type_name: &str,
+    payload: &TracePayload,
+) -> Result<Crossing, TraceRefusal> {
+    match (system_port, type_name) {
+        ("sut", "frame") => Ok(match payload {
+            TracePayload::Value(value) => Crossing::Value(frame(read_n(value, "frame")?)),
+            TracePayload::Octets(octets) => Crossing::Octets {
+                type_name: type_name.to_string(),
+                octets: octets.clone(),
+            },
+        }),
+        _ => Err(TraceRefusal::not_an_input(system_port, type_name, &["sut"])),
+    }
+}
+
+/// The decode of a frame: one octet, its number; 0xFF is no frame. Fewer
+/// octets are a frame cut short, and more leave an octet unread.
+fn decode_frame(type_name: &str, octets: &[u8]) -> Option<Result<Message, CodecRefusal>> {
+    (type_name == "frame").then(|| match octets {
+        [] => Err("the frame is cut short".to_string()),
+        [0xff] => Err("0xFF is no frame".to_string()),
+        [n] => Ok(frame(u32::from(*n))),
+        _ => Err("an octet is left over".to_string()),
+    })
+}
+
+/// The encode of a frame: its number as one octet, below 0xFF.
+fn encode_frame(message: &Message) -> Option<Result<Vec<u8>, CodecRefusal>> {
+    (message.type_name() == "frame").then(|| {
+        let n = *message.value_as::<u32>().expect("a frame holds its number");
+        u8::try_from(n)
+            .ok()
+            .filter(|octet| *octet != 0xff)
+            .map(|octet| vec![octet])
+            .ok_or_else(|| format!("{n} is past the octets of a frame"))
+    })
+}
+
+/// The codec door of the configuration that carries frames.
+const FRAMES: Codecs = Codecs {
+    decode: decode_frame,
+    encode: encode_frame,
+};
 
 /// The asker sends its request and waits for the reply of 8 within its
 /// deadline, taking each reply as it comes: the reply of 8 passes, the
@@ -147,6 +220,7 @@ fn suite() -> Suite {
                 machines: factory(),
                 module_parameters: Vec::new(),
                 inputs: read_input,
+                codecs: Codecs::NONE,
             },
             guard: None,
             selection: None,
@@ -244,7 +318,8 @@ fn the_clock_advances_to_the_earlier_of_the_next_input_and_the_next_expiry() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].at, 0);
     assert_eq!(sent[0].system_port, "sut");
-    assert_eq!(sent[0].message.type_name(), "request");
+    assert_eq!(sent[0].crossing.type_name(), "request");
+    assert!(matches!(&sent[0].crossing, Crossing::Value(_)));
 }
 
 /// P13, docs/SCE_TTCN3_LANE.md §10.2: a trace whose value does not belong to
@@ -312,4 +387,222 @@ fn a_trace_that_does_not_fit_the_test_case_is_refused_by_name() {
         unread[0].result.log[0].detail,
         "the trace is refused: no trace of asks_twice"
     );
+}
+
+/// docs/adr/0102, section 2.1: only a message of a codec type is given as its
+/// octets; an input of an event schema that holds octets is refused before the
+/// run, naming its type.
+#[test]
+fn the_octets_of_an_event_schema_are_refused_by_name() {
+    let results = replayed(&trace_of(&[
+        "{\"at\":\"0\",\"octets\":\"08\",\"port\":\"sut\",\"type\":\"reply\"}",
+    ]));
+    assert_eq!(results[0].result.verdict, Verdict::Error);
+    assert_eq!(
+        results[0].result.log[0].detail,
+        "the trace is refused: input 0, at 0: 'reply' is no codec type, and only a message of a \
+         codec type is given as its octets"
+    );
+}
+
+/// A component of the type `Asker` that starts with `on_start` and waits for
+/// a frame of 8 within its deadline.
+fn framing(on_start: Step) -> MachineFactory {
+    Arc::new(move |component_type: &str| {
+        (component_type == "Asker").then(|| {
+            Box::new(Scripted {
+                on_start,
+                on_snapshot: waits,
+                context: None,
+                ended: false,
+            }) as Box<dyn ComponentMachine>
+        })
+    })
+}
+
+/// The suite of the one test case `asks_twice`, whose system port carries the
+/// codec type `frame`, its components started with `on_start`.
+fn frame_suite(on_start: Step) -> Suite {
+    Suite {
+        name: "traced_suite".to_string(),
+        module_parameters: ModuleParameters::default(),
+        executes: vec![Execute {
+            test_case: TestCase {
+                name: "asks_twice".to_string(),
+                configuration: configuration(),
+                machines: framing(on_start),
+                module_parameters: Vec::new(),
+                inputs: read_frame_input,
+                codecs: FRAMES,
+            },
+            guard: None,
+            selection: None,
+        }],
+    }
+}
+
+/// An input of the codec type `frame` at 300 on `sut` that holds `held`, a
+/// member of an input as the trace writes it.
+fn frame_at_300(held: &str) -> String {
+    trace_of(&[&format!(
+        "{{\"at\":\"300\",{held},\"port\":\"sut\",\"type\":\"frame\"}}"
+    )])
+}
+
+/// The run of the frame suite against `trace`, its asker sending its request
+/// first.
+fn replayed_frames(trace: &str) -> CaseResult {
+    run_suite_with_traces(
+        &frame_suite(asks),
+        &Features::default(),
+        |_: &str| Trace::parse(trace),
+        &ModuleParameters::default(),
+    )
+    .expect("no override is given")
+    .remove(0)
+}
+
+/// docs/adr/0102, sections 2.2 and 2.4 (C-6): an input of a codec type given
+/// as its octets is decoded at its instant and replays to the log the same
+/// input given as its value writes, which the run encodes and decodes; both
+/// are recorded as they are queued and as they are received.
+#[test]
+fn an_octets_input_replays_to_the_log_its_value_writes() {
+    let by_octets = replayed_frames(&frame_at_300("\"octets\":\"08\""));
+    assert_eq!(
+        by_octets.result.verdict,
+        Verdict::Pass,
+        "{:?}",
+        by_octets.result.log
+    );
+    let by_value = replayed_frames(&trace_of(&[
+        "{\"at\":\"300\",\"port\":\"sut\",\"type\":\"frame\",\"value\":{\"n\":\"8\"}}",
+    ]));
+    let log = by_octets.canonical_log("traced_suite");
+    assert_eq!(log, by_value.canonical_log("traced_suite"));
+    for kind in ["message-detected", "message-received"] {
+        let record = format!(
+            "{{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"{kind}\",\"port\":\"p\",\
+             \"type\":\"frame\",\"value\":{{\"n\":\"8\"}}}}"
+        );
+        assert!(log.contains(&record), "{record} in {log}");
+    }
+}
+
+/// docs/adr/0102, section 2.3 (C-6): octets the codec refuses, octets cut
+/// short and octets with one left over, and a value its encode refuses, each
+/// end the test case with `error` at the input's instant, the error the
+/// component's the port is mapped to; nothing of it is delivered.
+#[test]
+fn an_input_its_codec_refuses_ends_the_test_case_with_error() {
+    for (held, why) in [
+        (
+            "\"octets\":\"FF\"",
+            "is octets its codec refuses: 0xFF is no frame",
+        ),
+        (
+            "\"octets\":\"\"",
+            "is octets its codec refuses: the frame is cut short",
+        ),
+        (
+            "\"octets\":\"0809\"",
+            "is octets its codec refuses: an octet is left over",
+        ),
+    ] {
+        let refused = replayed_frames(&frame_at_300(held));
+        assert_refused_at_300(&refused, why);
+    }
+    let refused = replayed_frames(&trace_of(&[
+        "{\"at\":\"300\",\"port\":\"sut\",\"type\":\"frame\",\"value\":{\"n\":\"300\"}}",
+    ]));
+    assert_refused_at_300(
+        &refused,
+        "is a value its codec refuses: 300 is past the octets of a frame",
+    );
+}
+
+/// The run `refused` ended with `error` at 300, the error written for the MTC
+/// with no reason, its log line ending in `why`, and no message delivered.
+fn assert_refused_at_300(refused: &CaseResult, why: &str) {
+    assert_eq!(refused.result.verdict, Verdict::Error);
+    assert_eq!(refused.result.ended_at, 300);
+    let error = refused
+        .result
+        .log
+        .iter()
+        .find(|line| line.kind == LogKind::Error)
+        .expect("the error's line");
+    assert_eq!(error.component, "mtc");
+    assert!(error.detail.ends_with(why), "{}", error.detail);
+    let log = refused.canonical_log("traced_suite");
+    assert!(
+        log.contains(
+            "{\"at\":\"300\",\"component\":\"mtc\",\"kind\":\"verdict-set\",\"verdict\":\"error\"}"
+        ),
+        "{log}"
+    );
+    assert!(!log.contains("message-detected"), "{log}");
+    assert!(!log.contains("message-received"), "{log}");
+}
+
+/// The asker sends a frame of 7 and waits.
+fn sends_seven(context: &ComponentContext) -> bool {
+    context.send("p", frame(7));
+    context.start_timer("deadline", DEADLINE);
+    false
+}
+
+/// The asker sends a frame of 300, which no octet holds.
+fn sends_three_hundred(context: &ComponentContext) -> bool {
+    context.send("p", frame(300));
+    false
+}
+
+/// docs/adr/0102, sections 2.2 and 2.3 (C-6): a send of a codec type crosses
+/// the system adapter as the octets its codec encodes; a send the codec
+/// refuses ends the test case with `error` after its `message-sent`.
+#[test]
+fn a_send_of_a_codec_type_crosses_as_its_octets() {
+    let trace = Trace::parse(&trace_of(&[])).expect("a trace");
+    let adapter = TraceAdapter::replaying(&trace, read_frame_input).expect("the trace fits");
+    let sent = adapter.sent();
+    let result = TestCaseRun::new(
+        configuration(),
+        framing(sends_seven),
+        Box::new(adapter),
+        None,
+        ModuleParameters::default(),
+    )
+    .with_codecs(FRAMES)
+    .run();
+    assert_eq!(result.verdict, Verdict::Fail, "{:?}", result.log);
+    let sent = sent.lock().expect("the record of what was sent");
+    assert_eq!(sent.len(), 1);
+    match &sent[0].crossing {
+        Crossing::Octets { type_name, octets } => {
+            assert_eq!(type_name, "frame");
+            assert_eq!(octets, &[7]);
+        }
+        Crossing::Value(message) => panic!("a frame crossed as its value: {message:?}"),
+    }
+
+    let refused = run_suite_with_traces(
+        &frame_suite(sends_three_hundred),
+        &Features::default(),
+        |_: &str| Trace::parse(&trace_of(&[])),
+        &ModuleParameters::default(),
+    )
+    .expect("no override is given")
+    .remove(0);
+    assert_eq!(refused.result.verdict, Verdict::Error);
+    let log = refused.canonical_log("traced_suite");
+    let sent_at = log
+        .find(
+            "\"kind\":\"message-sent\",\"port\":\"p\",\"type\":\"frame\",\"value\":{\"n\":\"300\"}",
+        )
+        .expect("the send is written");
+    let error_at = log
+        .find("{\"at\":\"0\",\"component\":\"mtc\",\"kind\":\"verdict-set\",\"verdict\":\"error\"}")
+        .expect("the error is written");
+    assert!(sent_at < error_at, "{log}");
 }

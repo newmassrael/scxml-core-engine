@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use super::crossing::Codecs;
 use super::module_parameters::ModuleParameters;
 use super::port::Duration;
 use super::run::{
@@ -58,6 +59,10 @@ pub struct TestCase {
     /// is read with ([`run_suite_with_traces`]): which records each system port
     /// takes, and each record's value from its canonical form.
     pub inputs: InputReader,
+    /// The codec door of its configuration (docs/adr/0102, section 2.2): the
+    /// decode and the encode of each codec type its system ports carry,
+    /// [`Codecs::NONE`] where they carry none.
+    pub codecs: Codecs,
 }
 
 /// A selection (§11.8): whether a world of the suite's features runs a test
@@ -262,7 +267,8 @@ fn run_selected(
             adapter,
             execute.guard,
             parameters.clone(),
-        );
+        )
+        .with_codecs(test_case.codecs);
         results.push(CaseResult {
             test_case: test_case.name.clone(),
             result: run.run(),

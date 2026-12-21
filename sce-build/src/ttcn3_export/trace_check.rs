@@ -22,6 +22,13 @@
 //!   table every backend's unit of the configuration writes its `input` from
 //!   (`trace_records_of`), and said in the words of the Rust runtime's
 //!   refusal (`TraceRefusal::not_an_input`);
+//! - an input holds `octets` and its type is no codec type
+//!   (`test-profile/trace-octets`, docs/adr/0102, section 2.6), said in the
+//!   words of the Rust runtime's refusal (`TraceRefusal::octets_of_no_codec`);
+//!   octets are not decoded, since a codec failure is an outcome of the run;
+//! - an output's `port` is no system port, its `type` is not on the `out`
+//!   list of that port's type (`TraceRefusal::not_an_output`), or it holds
+//!   `octets` and its type is no codec type;
 //! - an input's `value` does not belong to its record type. The value is read
 //!   as the generated Rust reader of the record reads it, by the runtime's own
 //!   reader of each form (`sce_rust_runtime::test::from_canonical`), in the
@@ -40,7 +47,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use sce_rust_runtime::json::Value;
-use sce_rust_runtime::test::{from_canonical, Trace, TraceRefusal};
+use sce_rust_runtime::test::{from_canonical, Trace, TracePayload, TraceRefusal};
 
 use super::behaviour::configurations;
 use super::execution::{executed_case, run_in};
@@ -214,6 +221,18 @@ pub fn check_trace(
             ));
             continue;
         };
+        let value = match &input.payload {
+            TracePayload::Value(value) => value,
+            TracePayload::Octets(octets) => {
+                refusals.push(placed(
+                    TraceRule::Octets,
+                    format!("/inputs/{index}/octets"),
+                    hex(octets),
+                    of_input(TraceRefusal::octets_of_no_codec(&arm.type_name).reason()),
+                ));
+                continue;
+            }
+        };
         // Every type an arm names is one of the records, each once
         // (`trace_records_of`).
         if let Some(record) = traced
@@ -222,7 +241,7 @@ pub fn check_trace(
             .find(|record| record.type_name == arm.type_name)
         {
             let at = Place {
-                value: &input.value,
+                value,
                 what: record.type_name.clone(),
                 pointer: format!("/inputs/{index}/value"),
             };
@@ -238,7 +257,49 @@ pub fn check_trace(
             }
         }
     }
+    // docs/adr/0102, section 2.6: the outputs a recorder wrote are held to
+    // the system ports and their `out` lists, and their octets to a codec
+    // type; the player does not read them, so the words are the check's.
+    for (index, output) in parsed.outputs.iter().flatten().enumerate() {
+        let of_output = |why: &str| format!("output {index}, at {}: {why}", output.at);
+        if !traced
+            .outputs
+            .iter()
+            .any(|arm| arm.port == output.port && arm.type_name == output.message_type)
+        {
+            let refusal = TraceRefusal::not_an_output(
+                &output.port,
+                &output.message_type,
+                &traced.system_ports,
+            );
+            let (rule, member, written) = if traced.system_ports.contains(&output.port.as_str()) {
+                (TraceRule::Type, "type", &output.message_type)
+            } else {
+                (TraceRule::Port, "port", &output.port)
+            };
+            refusals.push(placed(
+                rule,
+                format!("/outputs/{index}/{member}"),
+                spelled(written),
+                of_output(refusal.reason()),
+            ));
+            continue;
+        }
+        if let TracePayload::Octets(octets) = &output.payload {
+            refusals.push(placed(
+                TraceRule::Octets,
+                format!("/outputs/{index}/octets"),
+                hex(octets),
+                of_output(TraceRefusal::octets_of_no_codec(&output.message_type).reason()),
+            ));
+        }
+    }
     Ok(refusals)
+}
+
+/// `octets` as the trace spells them: upper-case hex, two digits each.
+fn hex(octets: &[u8]) -> String {
+    octets.iter().map(|octet| format!("{octet:02X}")).collect()
 }
 
 /// The refusal of a trace for `rule`, at `pointer`, where it spells `actual`,

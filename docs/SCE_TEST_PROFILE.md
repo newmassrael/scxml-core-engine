@@ -1996,7 +1996,7 @@ lands.
 | A template's matcher and a specific template's value | generated from the `test-template`, over the record types the statechart generator already writes for an `event-schema` | matching is on values, not on encoded bytes, so no codec takes part (C2) |
 | Which port is connected or mapped to which, and the MTC and PTC of each component | generated tables from the `test-configuration` and `test-case` | they are data |
 | The test cases a world of the features runs, with guards and module parameters | a generated table from the `test-suite` | it is data |
-| The SUT's side of a mapped port | a system adapter: an interface the runtime calls, shaped after TRI's `triSend` and `triEnqueueMsg` (ADR 0091 answer 1) | the codec and the transport are the adapter's |
+| The SUT's side of a mapped port | a system adapter: an interface the runtime calls, shaped after TRI's `triSend` and `triEnqueueMsg` (ADR 0091 answer 1); a message of an event schema crosses it as its value, and one of a codec type as its octets, which the runtime decodes and encodes through the codec door the unit of the configuration generates (docs/adr/0102, section 2.2; Rust: `Crossing`, `Codecs`) | the transport is the adapter's; a codec of SCE's is the document's own, generated once and called by the runtime |
 
 Every generated unit states the runtime it names (`Runtime:` in its header), the tier of its document. A component's
 machine and the tables of a configuration, a test case and a suite are on the SCE runtime. A template over a record,
@@ -2038,7 +2038,11 @@ its queue before it returns.
 
 A round:
 
-1. Deliver every input of the system adapter and every timer expiry due at `NOW` (§3.2 step 2).
+1. Deliver every input of the system adapter and every timer expiry due at `NOW` (§3.2 step 2). An input of a codec
+   type is decoded first, and a value of one handed by the adapter is encoded and then decoded; a codec failure is a
+   dynamic error of the component the system port is mapped to, and nothing more is delivered (docs/adr/0102,
+   sections 2.2 and 2.3). A send of a codec type to a system port is encoded after its `message-sent`, and the
+   sender's codec failure is a dynamic error the same way.
 2. Take every waiting component's snapshot, then deliver the snapshot event to each, in that order, skipping a
    component removed or terminated earlier in the round. Once the MTC has terminated, or the run has met a dynamic
    error, nothing more is delivered.
@@ -2070,10 +2074,11 @@ player (Rust: `TraceAdapter`), which reads every input before the run through th
 configuration, whose unit generates it (`input`, with the reader of each record a system port takes, over the walk of
 the canonical form its writer shares), delivers the inputs due at each instant in the trace's order in step 1, and
 announces the instant of its next one, which step 4 advances to when it is the least. A trace that does not fit the
-test case, an input on a port that is no system port of it, of a type its port does not take, or with a value that
-does not belong to its type, ends the test case with `error` (P13) before it starts. Each generated suite is also a
-program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4; Rust: the suite unit's `main`,
-over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
+test case, an input on a port that is no system port of it, of a type its port does not take, with a value that
+does not belong to its type, or with octets of a type that is no codec type, ends the test case with `error` (P13)
+before it starts; the octets of a codec type are decoded in step 1, and the trace's outputs are not delivered.
+Each generated suite is also a program that runs so and writes each test case's test log (docs/SCE_TTCN3_LANE.md §4;
+Rust: the suite unit's `main`, over `sce_rust_runtime::test::runner`). The other six runtimes follow the Rust one.
 
 ### 12.5 Verdicts, the result and the test log
 

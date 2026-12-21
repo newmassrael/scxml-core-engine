@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sce_rust_runtime::test::{
-    canonical, ComponentContext, ComponentMachine, Configuration, Endpoint, Instant,
+    canonical, ComponentContext, ComponentMachine, Configuration, Crossing, Endpoint, Instant,
     MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseRun, Verdict,
     TEST_LOG_SCHEMA,
 };
@@ -169,16 +169,16 @@ impl Prompt {
 }
 
 impl SystemAdapter for Prompt {
-    fn send(&mut self, _system_port: &str, _message: &Message, _now: Instant) {}
+    fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
 
     fn next_input(&self) -> Option<Instant> {
         self.pending.as_ref().map(|_| 0)
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
         self.pending
             .take()
-            .map(|message| ("sut".to_string(), message))
+            .map(|message| ("sut".to_string(), Crossing::Value(message)))
             .into_iter()
             .collect()
     }

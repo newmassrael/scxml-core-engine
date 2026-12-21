@@ -20,8 +20,8 @@
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::test::{
-    ComponentMachine, Configuration, Duration, Endpoint, Instant, LogKind, MachineFactory, Message,
-    ModuleParameters, SystemAdapter, TestCaseResult, TestCaseRun, Verdict,
+    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Instant, LogKind,
+    MachineFactory, Message, ModuleParameters, SystemAdapter, TestCaseResult, TestCaseRun, Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     answerer_sm, asker_sm, coordinator_sm, idler_sm, job_reply, job_request, ptc_keeper_sm,
@@ -89,7 +89,10 @@ impl Responder {
 }
 
 impl SystemAdapter for Responder {
-    fn send(&mut self, system_port: &str, message: &Message, now: Instant) {
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+        let Crossing::Value(message) = crossing else {
+            panic!("no codec type crosses the port sut: {crossing:?}");
+        };
         let mut seen = self.seen.lock().expect("the record of sends");
         seen.sent
             .push((system_port.to_string(), message.event.clone()));
@@ -118,11 +121,11 @@ impl SystemAdapter for Responder {
         self.pending.first().map(|(at, _)| *at)
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
         let due = self.pending.iter().take_while(|(at, _)| *at <= now).count();
         self.pending
             .drain(..due)
-            .map(|(_, message)| ("sut".to_string(), message))
+            .map(|(_, message)| ("sut".to_string(), Crossing::Value(message)))
             .collect()
     }
 }
@@ -131,11 +134,11 @@ impl SystemAdapter for Responder {
 struct Silent;
 
 impl SystemAdapter for Silent {
-    fn send(&mut self, system_port: &str, message: &Message, _now: Instant) {
+    fn send(&mut self, system_port: &str, crossing: &Crossing, _now: Instant) {
         panic!(
             "no port is mapped, so nothing reaches the system adapter, yet {} was sent on \
              {system_port}",
-            message.event
+            crossing.type_name()
         );
     }
 
@@ -143,7 +146,7 @@ impl SystemAdapter for Silent {
         None
     }
 
-    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, _now: Instant) -> Vec<(String, Crossing)> {
         Vec::new()
     }
 }

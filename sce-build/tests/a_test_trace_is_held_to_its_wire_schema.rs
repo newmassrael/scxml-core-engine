@@ -4,7 +4,9 @@
 //! The recorded input trace's wire schema (`schemas/sce-test-trace.v1.schema.json`;
 //! docs/SCE_TTCN3_LANE.md §10), held to the traces its reader reads: every
 //! committed trace of the runtime's suite, and a trace written here by hand
-//! whose values take every form the canonical form has. The negative half
+//! whose values take every form the canonical form has, with the octets of a
+//! codec type and a recorder's outputs (docs/adr/0102, section 2.1). The
+//! negative half
 //! changes one member of a trace the reader first reads at a time, and both
 //! the schema and the reader refuse each.
 //!
@@ -16,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use sce_rust_runtime::json::Value;
-use sce_rust_runtime::test::{canonical, Trace, TraceInput, TEST_TRACE_SCHEMA};
+use sce_rust_runtime::test::{canonical, Trace, TraceMessage, TracePayload, TEST_TRACE_SCHEMA};
 
 fn schema() -> serde_json::Value {
     serde_json::from_str(include_str!("../../schemas/sce-test-trace.v1.schema.json"))
@@ -62,7 +64,9 @@ fn committed() -> Vec<(String, String)> {
 /// A trace written by hand whose values take every form of the canonical form:
 /// an integer at both ends of 64 bits, a truth value, a text, a byte string, a
 /// value of an enum, a list with an absent element, a record within a record
-/// and the two shapes of a case of a union; two inputs share an instant.
+/// and the two shapes of a case of a union; two inputs share an instant. An
+/// input and an output of a codec type hold their octets, one of them none,
+/// and the outputs hold a value too.
 fn every_form() -> Trace {
     let value = canonical::record([
         ("widest", Some(canonical::integer(u64::MAX))),
@@ -98,16 +102,28 @@ fn every_form() -> Trace {
         ("refund", Some(canonical::union_case("cash", None))),
         ("absent", None),
     ]);
-    let input = |at: i64, port: &str| TraceInput {
+    let input = |at: i64, port: &str| TraceMessage {
         at,
         port: port.to_string(),
         message_type: "order_placed".to_string(),
-        value: value.clone(),
+        payload: TracePayload::Value(value.clone()),
+    };
+    let octets = |at: i64, octets: &[u8]| TraceMessage {
+        at,
+        port: "wire".to_string(),
+        message_type: "frame".to_string(),
+        payload: TracePayload::Octets(octets.to_vec()),
     };
     Trace {
         suite: "held_suite".to_string(),
         test_case: "orders".to_string(),
-        inputs: vec![input(0, "shop"), input(250, "shop"), input(250, "audit")],
+        inputs: vec![
+            input(0, "shop"),
+            input(250, "shop"),
+            input(250, "audit"),
+            octets(300, &[0x00, 0xab, 0x7f]),
+        ],
+        outputs: Some(vec![octets(300, &[]), input(400, "shop")]),
     }
 }
 
@@ -158,9 +174,19 @@ fn every_form_as_read(written: &str) -> Trace {
     let Some(Value::Array(inputs)) = read.member("inputs") else {
         panic!("the trace has inputs");
     };
+    let Some(Value::Array(outputs)) = read.member("outputs") else {
+        panic!("the trace has outputs");
+    };
     let mut trace = every_form();
-    for (input, read) in trace.inputs.iter_mut().zip(inputs) {
-        input.value = read.member("value").expect("a value").clone();
+    let messages = trace
+        .inputs
+        .iter_mut()
+        .zip(inputs)
+        .chain(trace.outputs.iter_mut().flatten().zip(outputs));
+    for (message, read) in messages {
+        if let TracePayload::Value(value) = &mut message.payload {
+            *value = read.member("value").expect("a value").clone();
+        }
     }
     trace
 }
@@ -230,6 +256,44 @@ fn the_trace_schema_rejects_what_the_reader_does_not_accept() {
         (
             "an input with a member another record has",
             changed(&|t| t["inputs"][0]["verdict"] = serde_json::json!("pass")),
+        ),
+        (
+            "an input that holds both a value and octets",
+            changed(&|t| t["inputs"][0]["octets"] = serde_json::json!("00")),
+        ),
+        (
+            "an input that holds neither a value nor octets",
+            changed(&|t| {
+                t["inputs"][0]
+                    .as_object_mut()
+                    .expect("an input")
+                    .remove("value");
+            }),
+        ),
+        (
+            "octets in lower-case hex",
+            changed(&|t| t["inputs"][3]["octets"] = serde_json::json!("00ab7f")),
+        ),
+        (
+            "octets of an odd count of digits",
+            changed(&|t| t["inputs"][3]["octets"] = serde_json::json!("00A")),
+        ),
+        (
+            "octets as an array of numbers",
+            changed(&|t| t["inputs"][3]["octets"] = serde_json::json!([0, 171])),
+        ),
+        (
+            "outputs that are no array",
+            changed(&|t| t["outputs"] = serde_json::json!({})),
+        ),
+        (
+            "an output of no port",
+            changed(&|t| {
+                t["outputs"][0]
+                    .as_object_mut()
+                    .expect("an output")
+                    .remove("port");
+            }),
         ),
     ];
     for (what, instance) in changes {

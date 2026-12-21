@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
+use super::crossing::{Codecs, Crossing};
 use super::module_parameters::ModuleParameters;
 use super::port::{Duration, Instant, Message, Port};
 use super::test_log::{TestLogEvent, TestLogRecord};
@@ -148,22 +149,26 @@ pub struct TestCaseResult {
 /// The SUT's side of the mapped ports (§12.2).
 ///
 /// Shaped after TRI (ES 201 873-5): `send` is `triSend`, and the inputs it
-/// returns are what `triEnqueueMsg` would enqueue. The adapter owns the codec
-/// and the transport; the run sees values only (ADR 0091 C2). The instants are
-/// the logical clock's, so a recorded trace replays to the same run (§3.1).
+/// returns are what `triEnqueueMsg` would enqueue. A message of an event
+/// schema crosses as its value (ADR 0091 C2); one of a codec type crosses as
+/// its octets, which the run decodes and encodes with the codec door of the
+/// configuration (docs/adr/0102, section 2.2). The adapter owns the transport.
+/// The instants are the logical clock's, so a recorded trace replays to the
+/// same run (§3.1).
 ///
 /// `Send` because the run's state, which holds it, is shared with the
 /// components' host processors (see the module's documentation).
 pub trait SystemAdapter: Send {
-    /// A component sent `message` on a port mapped to `system_port`.
-    fn send(&mut self, system_port: &str, message: &Message, now: Instant);
+    /// A component sent a message on a port mapped to `system_port`, which
+    /// crossed as `crossing`.
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant);
 
     /// The instant of the earliest input not yet taken, if any.
     fn next_input(&self) -> Option<Instant>;
 
     /// Every input due at or before `now`, in arrival order, each with the
     /// system port it arrives on.
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)>;
+    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)>;
 }
 
 /// A component's machine, as the run drives it (§12.3).
@@ -218,6 +223,7 @@ struct RunState {
     configuration: Configuration,
     factory: MachineFactory,
     adapter: Box<dyn SystemAdapter>,
+    codecs: Codecs,
     guard: Option<Duration>,
     module_parameters: ModuleParameters,
 
@@ -255,8 +261,13 @@ impl RunState {
     /// that took it, in creation order, each with its serial.
     fn update_and_snapshot(&mut self) -> Vec<(String, u64)> {
         let now = self.now;
-        for (system_port, message) in self.adapter.take_inputs_due(now) {
-            self.deliver_input(&system_port, message);
+        for (system_port, crossing) in self.adapter.take_inputs_due(now) {
+            // docs/adr/0102, section 2.3: nothing more is delivered once a
+            // dynamic error ended the run.
+            if self.error {
+                break;
+            }
+            self.deliver_input(&system_port, crossing);
         }
         for entity in self.entities.values_mut() {
             for timer in entity.state.timers.values_mut() {
@@ -537,8 +548,28 @@ impl RunState {
             .find(|(endpoint, _)| endpoint.is(sender, port))
             .map(|(_, system_port)| system_port.clone());
         if let Some(system_port) = mapped {
+            // docs/adr/0102, sections 2.2 and 2.3: a message of a codec type
+            // crosses as the octets its codec encodes it to, after its
+            // `message-sent`; a value the codec refuses ends the run.
+            let crossing = match (self.codecs.encode)(&message) {
+                None => Crossing::Value(message),
+                Some(Ok(octets)) => Crossing::Octets {
+                    type_name: message.type_name().to_string(),
+                    octets,
+                },
+                Some(Err(why)) => {
+                    self.fail(
+                        sender,
+                        format!(
+                            "sends '{}' on '{port}', a value its codec refuses: {why}",
+                            message.type_name()
+                        ),
+                    );
+                    return;
+                }
+            };
             let now = self.now;
-            self.adapter.send(&system_port, &message, now);
+            self.adapter.send(&system_port, &crossing, now);
             return;
         }
         self.fail(
@@ -547,7 +578,7 @@ impl RunState {
         );
     }
 
-    fn deliver_input(&mut self, system_port: &str, message: Message) {
+    fn deliver_input(&mut self, system_port: &str, crossing: Crossing) {
         let endpoint = self
             .configuration
             .mappings
@@ -561,11 +592,17 @@ impl RunState {
             );
             return;
         };
-        let Some(entity) = self.entities.get_mut(&endpoint.component) else {
+        if !self.entities.contains_key(&endpoint.component) {
             self.fail(
                 &endpoint.component,
                 format!("an input on system port '{system_port}' found no component"),
             );
+            return;
+        }
+        let Some(message) = self.decoded(&endpoint.component, system_port, crossing) else {
+            return;
+        };
+        let Some(entity) = self.entities.get_mut(&endpoint.component) else {
             return;
         };
         // docs/adr/0102, section 2.4: the input is recorded as it is queued,
@@ -583,6 +620,62 @@ impl RunState {
             .or_default()
             .enqueue(message);
         self.trace(detected);
+    }
+
+    /// The message an input that crossed as `crossing` on `system_port`
+    /// delivers (docs/adr/0102, section 2.2): the value of an event schema as
+    /// it is; of a codec type, the decode of its octets, a value handed for
+    /// it encoded first. None where its codec refuses it, which ends the run
+    /// with `error` for `component`, the component the port is mapped to
+    /// (section 2.3), and where octets come for a type that is no codec type
+    /// of the configuration.
+    fn decoded(
+        &mut self,
+        component: &str,
+        system_port: &str,
+        crossing: Crossing,
+    ) -> Option<Message> {
+        let (type_name, octets) = match crossing {
+            Crossing::Value(message) => match (self.codecs.encode)(&message) {
+                None => return Some(message),
+                Some(Ok(octets)) => (message.type_name().to_string(), octets),
+                Some(Err(why)) => {
+                    self.fail(
+                        component,
+                        format!(
+                            "the input of '{}' on system port '{system_port}' is a value its \
+                             codec refuses: {why}",
+                            message.type_name()
+                        ),
+                    );
+                    return None;
+                }
+            },
+            Crossing::Octets { type_name, octets } => (type_name, octets),
+        };
+        match (self.codecs.decode)(&type_name, &octets) {
+            Some(Ok(message)) => Some(message),
+            Some(Err(why)) => {
+                self.fail(
+                    component,
+                    format!(
+                        "the input of '{type_name}' on system port '{system_port}' is octets its \
+                         codec refuses: {why}"
+                    ),
+                );
+                None
+            }
+            None => {
+                self.fail(
+                    component,
+                    format!(
+                        "an input of '{type_name}' on system port '{system_port}' comes as \
+                         octets, and '{type_name}' is no codec type of the configuration"
+                    ),
+                );
+                None
+            }
+        }
     }
 
     // ── A component's own state, through its context ─────────────────
@@ -997,6 +1090,7 @@ impl TestCaseRun {
                 configuration,
                 factory,
                 adapter,
+                codecs: Codecs::NONE,
                 guard,
                 module_parameters,
                 now: 0,
@@ -1010,6 +1104,15 @@ impl TestCaseRun {
                 result: TestCaseResult::default(),
             })),
         }
+    }
+
+    /// This run, with the messages of each codec type its configuration's
+    /// system ports carry decoded and encoded through `codecs`, the codec door
+    /// of the configuration (docs/adr/0102, section 2.2); a run made by
+    /// [`TestCaseRun::new`] has none, and every message crosses as its value.
+    pub fn with_codecs(self, codecs: Codecs) -> Self {
+        lock(&self.run, MTC_NAME).codecs = codecs;
+        self
     }
 
     /// Runs the test case to its end and returns its verdict and logs.

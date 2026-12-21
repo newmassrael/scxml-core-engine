@@ -21,8 +21,8 @@
 use sce_portable_bytes::{BoundedList, Inline, SceString};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::test::{
-    run_suite_with_traces, Execute, Features, ModuleParameters, Suite, Trace, TraceInput,
-    TraceRefusal, Verdict,
+    run_suite_with_traces, Execute, Features, ModuleParameters, Suite, Trace, TraceMessage,
+    TracePayload, TraceRefusal, Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
     card_payment, form_extras, forms_configuration, job_status, order_customer, order_line,
@@ -365,11 +365,11 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     let [card, _, _] = payments();
     let [status, _] = statuses();
     let [extra, _] = extras();
-    let input = |at: i64, message_type: &str, value: Value| TraceInput {
+    let input = |at: i64, message_type: &str, value: Value| TraceMessage {
         at,
         port: "sut".to_string(),
         message_type: message_type.to_string(),
-        value,
+        payload: TracePayload::Value(value),
     };
     let trace = Trace {
         suite: "forms_suite".to_string(),
@@ -391,6 +391,7 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
                 forms_configuration::canonical_form_extras(&extra),
             ),
         ],
+        outputs: None,
     };
     let text = trace.canonical_text();
     let suite = Suite {
@@ -419,7 +420,10 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
     assert_eq!(results[0].result.ended_at, 250);
     let log = results[0].canonical_log("forms_suite");
     for input in &trace.inputs {
-        let value = json::write_canonical(&input.value).expect("a canonical value");
+        let TracePayload::Value(value) = &input.payload else {
+            panic!("no input of the trace is octets");
+        };
+        let value = json::write_canonical(value).expect("a canonical value");
         for kind in ["message-detected", "message-received"] {
             let written = format!(
                 "\"kind\":\"{kind}\",\"port\":\"sut\",\"type\":\"{}\",\"value\":{value}",

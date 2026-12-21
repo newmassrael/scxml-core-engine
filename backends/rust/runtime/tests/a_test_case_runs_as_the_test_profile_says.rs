@@ -26,10 +26,10 @@ use std::sync::{Arc, Mutex};
 use sce_rust_runtime::json::Value;
 use sce_rust_runtime::saved_state::SavedValue;
 use sce_rust_runtime::test::{
-    canonical, enabled, no_inputs, receives, run_suite, worse, ComponentContext, ComponentMachine,
-    Configuration, Duration, Endpoint, Execute, Features, Instant, LogKind, MachineFactory,
-    Message, ModuleParameters, Port, Suite, SystemAdapter, TestCase, TestCaseResult, TestCaseRun,
-    Timer, TimerStatus, Verdict,
+    canonical, enabled, no_inputs, receives, run_suite, worse, Codecs, ComponentContext,
+    ComponentMachine, Configuration, Crossing, Duration, Endpoint, Execute, Features, Instant,
+    LogKind, MachineFactory, Message, ModuleParameters, Port, Suite, SystemAdapter, TestCase,
+    TestCaseResult, TestCaseRun, Timer, TimerStatus, Verdict,
 };
 
 const SECOND: Duration = 1_000_000;
@@ -142,7 +142,10 @@ impl TraceAdapter {
 }
 
 impl SystemAdapter for TraceAdapter {
-    fn send(&mut self, system_port: &str, message: &Message, now: Instant) {
+    fn send(&mut self, system_port: &str, crossing: &Crossing, now: Instant) {
+        let Crossing::Value(message) = crossing else {
+            panic!("no codec type crosses this adapter: {crossing:?}");
+        };
         self.sent
             .lock()
             .unwrap()
@@ -153,10 +156,13 @@ impl SystemAdapter for TraceAdapter {
         self.trace.get(self.next).map(|input| input.at)
     }
 
-    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)> {
+    fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
         let mut due = Vec::new();
         while let Some(input) = self.trace.get(self.next).filter(|input| input.at <= now) {
-            due.push((input.system_port.clone(), message(&input.event)));
+            due.push((
+                input.system_port.clone(),
+                Crossing::Value(message(&input.event)),
+            ));
             self.next += 1;
         }
         due
@@ -573,13 +579,13 @@ mod test_case_run_test {
     }
 
     impl SystemAdapter for FourInputs {
-        fn send(&mut self, _system_port: &str, _message: &Message, _now: Instant) {}
+        fn send(&mut self, _system_port: &str, _crossing: &Crossing, _now: Instant) {}
 
         fn next_input(&self) -> Option<Instant> {
             None
         }
 
-        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Message)> {
+        fn take_inputs_due(&mut self, now: Instant) -> Vec<(String, Crossing)> {
             if now != 0 || self.given {
                 return Vec::new();
             }
@@ -589,19 +595,19 @@ mod test_case_run_test {
             vec![
                 (
                     "sut".to_string(),
-                    Message::new("number", "7".to_string(), "text", written),
+                    Crossing::Value(Message::new("number", "7".to_string(), "text", written)),
                 ),
                 (
                     "sut".to_string(),
-                    Message::new("other", 7_i32, "number", number),
+                    Crossing::Value(Message::new("other", 7_i32, "number", number)),
                 ),
                 (
                     "sut".to_string(),
-                    Message::new("number", 6_i32, "number", number),
+                    Crossing::Value(Message::new("number", 6_i32, "number", number)),
                 ),
                 (
                     "sut".to_string(),
-                    Message::new("number", 7_i32, "number", number),
+                    Crossing::Value(Message::new("number", 7_i32, "number", number)),
                 ),
             ]
         }
@@ -782,6 +788,7 @@ mod test_suite_run {
             machines: machines.factory(),
             module_parameters: Vec::new(),
             inputs: no_inputs,
+            codecs: Codecs::NONE,
         }
     }
 
@@ -864,6 +871,7 @@ mod test_suite_run {
             machines: waiting.factory(),
             module_parameters: Vec::new(),
             inputs: no_inputs,
+            codecs: Codecs::NONE,
         };
         let suite = Suite {
             name: "guarded".to_string(),
@@ -914,6 +922,7 @@ mod test_suite_run {
                 machines: machines.factory(),
                 module_parameters: ids(&["job"]),
                 inputs: no_inputs,
+                codecs: Codecs::NONE,
             },
             None,
         ));
@@ -1346,6 +1355,7 @@ mod the_test_log {
             machines: pinging_machines().factory(),
             module_parameters: Vec::new(),
             inputs: no_inputs,
+            codecs: Codecs::NONE,
         });
         let results = run_suite(
             &suite,
@@ -1464,6 +1474,7 @@ mod the_test_log {
             machines: pinging_machines().factory(),
             module_parameters: Vec::new(),
             inputs: no_inputs,
+            codecs: Codecs::NONE,
         });
         let results = run_suite(
             &suite,

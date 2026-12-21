@@ -345,6 +345,14 @@ JSON pointer (`/inputs/0/value/code`); `sce-build/tests/a_trace_is_checked_again
 holds every committed trace of `runtime_suite`, one for each of its test cases, and a trace of every form of the
 every-form fixtures, to fit.
 
+A message of a codec type may be given as its `octets` instead of its value, and a recorder's trace holds the
+`outputs` the run sent (docs/adr/0102, section 2.1). The check reads both with the Rust reader, which refuses a message
+that holds both or neither and octets that are not upper-case hex of two digits each, and refuses beside the above:
+an input or an output that holds octets for a type that is no codec type (`test-profile/trace-octets`, at
+`/inputs/<n>/octets` or `/outputs/<n>/octets`); an output on a port that is no system port, or of a type the `out`
+list of that port's type does not name (`trace-port`, `trace-type`, at `/outputs/<n>`). It decodes no octets: a codec
+failure is an outcome of the run that both sides reach alike (docs/adr/0102, section 2.3), not a malformed trace.
+
 ### 10.5 Native trace replay
 
 Every backend's test runtime already has a system adapter shaped after TRI (TP §12.2), and it is pulled by the run:
@@ -373,9 +381,14 @@ What is in place, on Rust:
   each port's type names the records a trace may carry on it, which the configuration reads through its import of
   the port type (a port type writes no unit). So the configuration's unit declares, per record a system port takes,
   `read_<record>`, which reads the record from its canonical form or refuses it by name, and `canonical_<record>`,
-  its writer, both over the walk, and `input(system_port, type_name, value)`, which refuses a port that is no system
-  port of the configuration and a type the port's `in` list does not name, and otherwise reads the value into the
-  message the run delivers. The test case's unit hands `input` to the runner (`TestCase::inputs`). The readers of each
+  its writer, both over the walk, and `input(system_port, type_name, payload)`, which refuses a port that is no system
+  port of the configuration, a type the port's `in` list does not name and octets of a type that is no codec type,
+  and otherwise reads the value into the message that crosses the system adapter (`Crossing`). Beside it the unit
+  declares `CODECS`, the codec door of the configuration (`Codecs`): the decode and the encode of each codec type its
+  system ports carry, through which the run decodes the octets of an input at its instant, encodes and decodes a value
+  of a codec type, and encodes a send of one to a system port, a codec failure ending the test case with `error`
+  (docs/adr/0102, sections 2.2 and 2.3). The test case's unit hands `input` and `CODECS` to the runner
+  (`TestCase::inputs`, `TestCase::codecs`). The readers of each
   form are `sce_rust_runtime::test::from_canonical`, the inverse of `sce_rust_runtime::test::canonical`, each of
   which accepts the one spelling its writer gives.
 - The player. `TraceAdapter` (`backends/rust/runtime/src/test/trace.rs`) is a system adapter: it reads every input of

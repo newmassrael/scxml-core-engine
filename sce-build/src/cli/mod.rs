@@ -4401,8 +4401,12 @@ enum Commands {
     /// (`test-profile/trace-test-case`), and, for each input, where its port
     /// is no system port of the test case's configuration
     /// (`test-profile/trace-port`), its type is not on the `in` list of that
-    /// port's type (`test-profile/trace-type`), or its value does not belong
-    /// to its type (`test-profile/trace-value`). Every refusal is reported, in
+    /// port's type (`test-profile/trace-type`), its value does not belong to
+    /// its type (`test-profile/trace-value`), or it holds octets and its type
+    /// is no codec type (`test-profile/trace-octets`); for each output, where
+    /// its port is no system port, its type is not on the `out` list of that
+    /// port's type, or it holds octets of no codec type. It does not decode:
+    /// a codec failure is an outcome of the run. Every refusal is reported, in
     /// the words of the runtime's reader, placed in the trace file with the
     /// JSON pointer of what it is about.
     ///

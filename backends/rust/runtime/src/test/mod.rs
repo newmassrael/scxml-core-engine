@@ -25,7 +25,10 @@
 //! wire surface `schemas/sce-test-trace.v1.schema.json`: a [`Trace`], played
 //! by a [`TraceAdapter`], each value read back from its canonical form by
 //! [`from_canonical`] through the reader of the test case's configuration
-//! ([`TestCase::inputs`]). [`run_suite_with_traces`] runs a suite so, and
+//! ([`TestCase::inputs`]). A message of a codec type crosses the system
+//! adapter as its octets ([`Crossing`]), which the run decodes and encodes
+//! through the configuration's codec door ([`Codecs`], [`TestCase::codecs`];
+//! docs/adr/0102, section 2.2). [`run_suite_with_traces`] runs a suite so, and
 //! [`runner`] is the program of a generated suite that does.
 //!
 //! ⚠ `std` only: a run holds its components' values, queues and log on the heap.
@@ -33,6 +36,7 @@
 #![cfg(feature = "std")]
 
 pub mod canonical;
+mod crossing;
 pub mod from_canonical;
 mod module_parameters;
 mod port;
@@ -44,6 +48,7 @@ mod timer;
 mod trace;
 mod verdict;
 
+pub use crossing::{CodecRefusal, Codecs, Crossing, Decode, Encode};
 pub use module_parameters::{ModuleParameterValue, ModuleParameters};
 pub use port::{message_value, Duration, Instant, Message, MessageValue, Port, TestValue};
 pub use run::{
@@ -57,7 +62,7 @@ pub use suite::{
 pub use test_log::{TestLogEvent, TestLogRecord, TEST_LOG_SCHEMA, TEST_LOG_SCHEMA_STATUS};
 pub use timer::{Timer, TimerStatus};
 pub use trace::{
-    no_inputs, InputReader, SystemOutput, SystemOutputs, Trace, TraceAdapter, TraceInput,
-    TraceRefusal, TEST_TRACE_SCHEMA, TEST_TRACE_SCHEMA_STATUS,
+    no_inputs, InputReader, SystemOutput, SystemOutputs, Trace, TraceAdapter, TraceMessage,
+    TracePayload, TraceRefusal, TEST_TRACE_SCHEMA, TEST_TRACE_SCHEMA_STATUS,
 };
 pub use verdict::{worse, Verdict};

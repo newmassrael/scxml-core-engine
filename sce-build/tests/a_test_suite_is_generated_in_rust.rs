@@ -181,10 +181,13 @@ fn a_configuration_reads_the_inputs_of_a_recorded_trace() {
         "fn canonical_job_reply(value: &super::job_reply::JobReplyPayload) -> \
          ::sce_rust_runtime::json::Value {",
         "::sce_rust_runtime::test::canonical::integer(value.code)",
-        "pub fn input(system_port: &str, type_name: &str, value: &::sce_rust_runtime::json::Value) \
-         -> Result<::sce_rust_runtime::test::Message, ::sce_rust_runtime::test::TraceRefusal> {",
-        "(\"sut\", \"job_reply\") => Ok(::sce_rust_runtime::test::Message::new(\
-         super::job_reply::EVENT_NAME, read_job_reply(value)?, \"job_reply\", canonical_job_reply)),",
+        "pub fn input(system_port: &str, type_name: &str, payload: \
+         &::sce_rust_runtime::test::TracePayload) -> Result<::sce_rust_runtime::test::Crossing, \
+         ::sce_rust_runtime::test::TraceRefusal> {",
+        "(\"sut\", \"job_reply\") => Ok(::sce_rust_runtime::test::Crossing::Value(\
+         ::sce_rust_runtime::test::Message::new(super::job_reply::EVENT_NAME, \
+         read_job_reply(payload.value_of(type_name)?)?, \"job_reply\", canonical_job_reply))),",
+        "pub const CODECS: ::sce_rust_runtime::test::Codecs = ::sce_rust_runtime::test::Codecs::NONE;",
         "_ => Err(::sce_rust_runtime::test::TraceRefusal::not_an_input(system_port, type_name, \
          &[\"sut\"])),",
     ] {
@@ -206,9 +209,9 @@ fn a_configuration_reads_the_inputs_of_a_recorded_trace() {
     let keeping = unit("keeping_configuration");
     assert!(
         keeping.contains(
-            "(\"quiet\", \"job_reply\") => Ok(::sce_rust_runtime::test::Message::new(\
-             super::job_reply::EVENT_NAME, read_job_reply(value)?, \"job_reply\", \
-             canonical_job_reply)),"
+            "(\"quiet\", \"job_reply\") => Ok(::sce_rust_runtime::test::Crossing::Value(\
+             ::sce_rust_runtime::test::Message::new(super::job_reply::EVENT_NAME, \
+             read_job_reply(payload.value_of(type_name)?)?, \"job_reply\", canonical_job_reply))),"
         ),
         "{keeping}"
     );
@@ -216,8 +219,8 @@ fn a_configuration_reads_the_inputs_of_a_recorded_trace() {
     let serving = unit("serving_configuration");
     assert!(
         serving.contains(
-            "pub fn input(system_port: &str, type_name: &str, _value: \
-             &::sce_rust_runtime::json::Value) -> Result<::sce_rust_runtime::test::Message, \
+            "pub fn input(system_port: &str, type_name: &str, _payload: \
+             &::sce_rust_runtime::test::TracePayload) -> Result<::sce_rust_runtime::test::Crossing, \
              ::sce_rust_runtime::test::TraceRefusal> {\n    \
              Err(::sce_rust_runtime::test::TraceRefusal::not_an_input(system_port, type_name, \
              &[]))\n}"
@@ -240,7 +243,10 @@ fn a_configuration_reads_a_record_of_every_form() {
         for needle in [
             format!("pub fn read_{record}(value: &::sce_rust_runtime::json::Value)"),
             format!("pub fn canonical_{record}(value: &"),
-            format!("(\"sut\", \"{record}\") => Ok(::sce_rust_runtime::test::Message::new("),
+            format!(
+                "(\"sut\", \"{record}\") => Ok(::sce_rust_runtime::test::Crossing::Value(\
+                 ::sce_rust_runtime::test::Message::new("
+            ),
         ] {
             assert!(forms.contains(&needle), "`{needle}` in\n{forms}");
         }
@@ -275,6 +281,7 @@ fn a_test_case_names_its_configurations_tables() {
         "machines: ::std::sync::Arc::new(super::asking_configuration::machine),",
         "module_parameters: super::asking_configuration::module_parameters(),",
         "inputs: super::asking_configuration::input,",
+        "codecs: super::asking_configuration::CODECS,",
     ] {
         assert!(case.contains(needle), "answers_the_job holds `{needle}`");
     }

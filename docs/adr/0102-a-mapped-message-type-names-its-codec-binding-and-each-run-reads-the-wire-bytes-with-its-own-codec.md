@@ -605,6 +605,13 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
    unit and the configuration unit's `decode_<type>` and `encode_<type>`); the octets path of the system adapter and
    the trace player; the recording adapter and the runner's `--record-dir`. The trace's row of `SCE_WIRE_CONTRACTS.md`,
    the lane's §4 and §10 and TP §12.2 and §12.4 are amended. Tests: C-5, C-6 and C-8 on Rust.
+   First landing 2026-12-21: the trace's `octets` and `outputs` in its schema and its Rust reader, `check-trace`'s
+   `test-profile/trace-octets` and its `/outputs/<n>` refusals, and the codec door of the Rust runtime: what crosses
+   the system adapter (`Crossing`, a value or the octets of a codec type) and the decode and the encode a
+   configuration's unit declares (`Codecs`, `CODECS`), with a codec failure ending the test case with `error`
+   (C-6, held with a codec written by hand in the runtime's tests). Every generated configuration declares no codec
+   type yet, so the octets of an input are refused as those of no codec type until the codec message type is
+   generated on Rust.
 6. **The other six backends, one at a time**, in the order S1 took (Kotlin, C++, Go, Swift, Python, C11), each lifting
    the refusal of step 2 for itself as it lands. A backend whose test profile matches no union yet
    (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`) refuses by name a codec message type whose record view reaches one,

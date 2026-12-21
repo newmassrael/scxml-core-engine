@@ -1264,6 +1264,10 @@ pub enum DiagnosticCode {
     /// (docs/SCE_TTCN3_LANE.md §10.2, docs/SCE_TEST_PROFILE.md §12.5).
     #[serde(rename = "test-profile/trace-value")]
     TestProfileTraceValue,
+    /// A trace's input or output that holds octets for a type that is no
+    /// codec type (docs/adr/0102, section 2.6).
+    #[serde(rename = "test-profile/trace-octets")]
+    TestProfileTraceOctets,
     #[serde(rename = "validation/mesh-rpc-reserved-param")]
     ValidationMeshRpcReservedParam,
     #[serde(rename = "validation/mesh-rpc-missing-target")]
@@ -5168,6 +5172,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TestProfileTracePort,
         TestProfileTraceType,
         TestProfileTraceValue,
+        TestProfileTraceOctets,
         ValidationMeshRpcReservedParam,
         ValidationMeshRpcMissingTarget,
         ValidationMeshRpcDuplicateTarget,
@@ -6377,7 +6382,8 @@ impl DiagnosticCode {
             | TestProfileTraceTestCase
             | TestProfileTracePort
             | TestProfileTraceType
-            | TestProfileTraceValue => Some("SCE TTCN-3 Lane §10.2"),
+            | TestProfileTraceValue
+            | TestProfileTraceOctets => Some("SCE TTCN-3 Lane §10.2"),
 
             // ── Mesh-RPC invoke reserved params (SCE_MESH.md §9.5) ──
             ValidationMeshRpcReservedParam
@@ -7456,6 +7462,7 @@ impl DiagnosticCode {
             | TestProfileTracePort
             | TestProfileTraceType
             | TestProfileTraceValue
+            | TestProfileTraceOctets
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -8216,6 +8223,7 @@ impl DiagnosticCode {
             TestProfileTracePort => "test-profile/trace-port",
             TestProfileTraceType => "test-profile/trace-type",
             TestProfileTraceValue => "test-profile/trace-value",
+            TestProfileTraceOctets => "test-profile/trace-octets",
             ValidationMeshRpcReservedParam => "validation/mesh-rpc-reserved-param",
             ValidationMeshRpcMissingTarget => "validation/mesh-rpc-missing-target",
             ValidationMeshRpcDuplicateTarget => "validation/mesh-rpc-duplicate-target",
@@ -12040,6 +12048,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 TraceRule::Port => DiagnosticCode::TestProfileTracePort,
                 TraceRule::Type => DiagnosticCode::TestProfileTraceType,
                 TraceRule::Value => DiagnosticCode::TestProfileTraceValue,
+                TraceRule::Octets => DiagnosticCode::TestProfileTraceOctets,
             },
             stage: Stage::Validation,
             expected: None,
@@ -19903,6 +19912,21 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:eb49e49a6862e47d","code":"test-profile/trace-value","stage":"validation","spec":"SCE TTCN-3 Lane §10.2","message":"/inputs/0/value/code: input 0, at 500: job_reply.code: '007' is not the text of an integer's decimal digits","actual":"007"}"#,
+            ),
+            (
+                // Octets of a type that is no codec type: the octets are
+                // `actual`.
+                "forge/test-profile-trace-octets",
+                ValidationError::TestTrace {
+                    rule: TraceRule::Octets,
+                    pointer: "/inputs/0/octets".into(),
+                    actual: "0A".into(),
+                    detail: "input 0, at 500: 'job_reply' is no codec type, and only a message \
+                             of a codec type is given as its octets"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2a56b612fbc9a196","code":"test-profile/trace-octets","stage":"validation","spec":"SCE TTCN-3 Lane §10.2","message":"/inputs/0/octets: input 0, at 500: 'job_reply' is no codec type, and only a message of a codec type is given as its octets","actual":"0A"}"#,
             ),
             (
                 "forge/mesh-rpc-reserved-param",
@@ -27916,6 +27940,7 @@ mod tests {
             | TestProfileTracePort
             | TestProfileTraceType
             | TestProfileTraceValue
+            | TestProfileTraceOctets
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
@@ -29184,6 +29209,7 @@ mod tests {
                 | TestProfileTracePort
                 | TestProfileTraceType
                 | TestProfileTraceValue
+                | TestProfileTraceOctets
                 | ValidationMeshRpcReservedParam
                 | ValidationMeshRpcMissingTarget
                 | ValidationMeshRpcDuplicateTarget
@@ -29785,9 +29811,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            758,
+            759,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 758 distinct variants to match the DiagnosticCode \
+             expected 759 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30497,6 +30523,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TestProfileTracePort
             | TestProfileTraceType
             | TestProfileTraceValue
+            | TestProfileTraceOctets
             | ValidationMeshRpcReservedParam
             | ValidationMeshRpcMissingTarget
             | ValidationMeshRpcDuplicateTarget
