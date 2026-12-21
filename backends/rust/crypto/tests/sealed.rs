@@ -1647,6 +1647,7 @@ mod values_sealed {
         let store = harness.sealed();
         let start = Identity {
             session: "session-of-alice",
+            incarnation: None,
             invoke: "claim",
             start: 1,
         };
