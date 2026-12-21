@@ -32139,6 +32139,22 @@ impl StaticTarget for SwiftTarget {
              private func {from}(_ v: {document}) -> {ty} {{\n    return {back}\n}}"
         ))
     }
+    // A caseless `enum` of the machine's bounds, a namespace no value is made of.
+    fn limits_def(&self, machine: &str, limits: &[(String, u32)]) -> Option<String> {
+        let constants: String = limits
+            .iter()
+            .map(|(name, value)| {
+                format!(
+                    "    /// {}\n    public static let {}: UInt32 = {value}\n",
+                    limit_doc(name),
+                    name.to_uppercase()
+                )
+            })
+            .collect();
+        Some(format!(
+            "/// {LIMITS_DOC}\npublic enum {machine}Limits {{\n{constants}}}"
+        ))
+    }
     // An `Array` of the element: a value, so a host that reads one holds a copy and
     // cannot write through it into what the machine keeps.
     fn list_type(&self, elem: &SceType) -> String {

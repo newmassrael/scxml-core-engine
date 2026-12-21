@@ -8705,8 +8705,10 @@ fn lane_names(lanes: &[crate::forge::standard_host::HostLane]) -> String {
 
 /// The message of [`GenerateError::CodegenStandardHostBoundRelation`]: the
 /// `<invoke>`, the two bounds by their names and the numbers the build gave
-/// them, the bytes an object adds, and the least number the object's bound
-/// takes, which is the `--limit` that repairs the build.
+/// them, why one is held to the other, and the `--limit` that repairs the
+/// build: the least number the object's bound takes, or, past the object's
+/// ceiling, the ceiling, or the most the content's bound may be when no object
+/// under the ceiling holds it.
 fn bound_relation_message(
     invoke_id: &str,
     invoke_type: &str,
@@ -8715,13 +8717,30 @@ fn bound_relation_message(
     object: u32,
 ) -> String {
     let least = relation.least_object(content);
-    format!(
-        "<invoke id=\"{invoke_id}\"> runs the standard host type '{invoke_type}', whose records \
-         hold {content} bytes under `{}` and {object} under `{}`: an object takes up to {} bytes \
-         more than what it holds, so `{}` is at least {least}; build with --limit {}={least} or \
-         more",
-        relation.content, relation.object, relation.overhead, relation.object, relation.object
-    )
+    let held = format!(
+        "<invoke id=\"{invoke_id}\"> runs the standard host type '{invoke_type}', which this \
+         build serves at {content} bytes under `{}` and {object} under `{}`: {}",
+        relation.content, relation.object, relation.reason
+    );
+    match relation.ceiling {
+        Some(ceiling) if least > u64::from(ceiling) => format!(
+            "{held}, and `{}` is at most {ceiling}, so `{}` is at most {}; build with \
+             --limit {}={} or less",
+            relation.object,
+            relation.content,
+            u64::from(ceiling) - u64::from(relation.overhead),
+            relation.content,
+            u64::from(ceiling) - u64::from(relation.overhead)
+        ),
+        Some(ceiling) if object > ceiling => format!(
+            "{held}, and `{}` is at most {ceiling}; build with --limit {}={ceiling} or less",
+            relation.object, relation.object
+        ),
+        _ => format!(
+            "{held}, so `{}` is at least {least}; build with --limit {}={least} or more",
+            relation.object, relation.object
+        ),
+    }
 }
 
 /// The message of [`GenerateError::ExternUnused`]: the name as given, and the
