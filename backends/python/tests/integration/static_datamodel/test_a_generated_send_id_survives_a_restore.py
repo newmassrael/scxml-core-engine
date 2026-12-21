@@ -32,6 +32,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "runtime"))
 sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 
 from sce_runtime import saved_state_from_json  # noqa: E402 -- path inserted above
+from integration.shared_fixture_identity import FIXTURE_INCARNATION  # noqa: E402 -- path inserted above
 
 _SAVED_AT_MS = 1_700_000_000_000
 _SAVED = _HERE.parents[4] / "sce-build" / "tests" / "fixtures" / "static_datamodel" / "saved"
@@ -50,7 +51,7 @@ def _send(engine, name: str) -> None:
 
 def _armed():
     """A machine that has run `arm` once, on a clock the test owns."""
-    engine = _SEND_ID.create_engine(session_id="fixture-root")
+    engine = _SEND_ID.create_engine(session_id="fixture-root", incarnation=FIXTURE_INCARNATION)
     engine.initialize()
     _send(engine, "arm")
     return engine

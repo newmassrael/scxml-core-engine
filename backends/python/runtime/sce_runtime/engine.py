@@ -116,6 +116,7 @@ from .saved_state import StateRefusal
 from .scheduler import ScheduledRoute, Scheduler
 from .script_session import ScriptSessionFailure, ScriptSessionUnavailable
 from .session_id import draw as _draw_session_id
+from .session_id import draw_incarnation as _draw_incarnation
 from .trace_port import Recorder, StepKind, TracePort, said_data
 
 S = TypeVar("S")
@@ -279,6 +280,7 @@ class Engine(Generic[S, E]):
         policy: StatePolicy[S, E],
         script_engine: "IScriptEngine",
         session_id: Optional[str] = None,
+        incarnation: Optional[bytes] = None,
     ) -> None:
         self._policy = policy
         # §scxml-5.10 — each engine owns one script-engine session.
@@ -298,6 +300,12 @@ class Engine(Generic[S, E]):
         # backend draws (docs/adr/0045, "Questions the owner answered" 2), unless
         # the host gives it.
         self._session_id: str = session_id if session_id is not None else _draw_session_id()
+        # docs/adr/0150, D6: the incarnation of this session's root, drawn with
+        # the id from the same source unless the host gives it, which a host keys
+        # an invocation by. A child holds its parent's, handed to it with the
+        # tree (`share_tree_with`), and a restore binds the saved one, `None` for
+        # a tree saved before format 5, which held none (`enter_session`).
+        self._incarnation: Optional[bytes] = incarnation if incarnation is not None else _draw_incarnation()
         # The id of the session that invoked this one, told by that parent when
         # it starts or resumes this one (`share_tree_with`); `None` for a machine
         # a host started. The location the parent publishes is a target, so a
@@ -1951,10 +1959,15 @@ class Engine(Generic[S, E]):
         And who its parent is: the child is told this session's id, so a send
         it makes to the location this session publishes, the origin of an event
         this session sent it, reaches this session as `#_parent` does
-        (docs/adr/0090)."""
+        (docs/adr/0090).
+
+        And the incarnation of the tree's root, which every session of the tree
+        holds (docs/adr/0150, D6)."""
         child.adopt_host_invokers(self._tree())
         child._join_inboxes(self._inbox_state.tree())
         child._parent_session_id = self._session_id
+        # docs/adr/0150, D6: every session of a tree holds its root's incarnation.
+        child._incarnation = self._incarnation
 
     def adopt_host_invokers(self, invokers: TreeInvokers) -> None:
         """Be served by `invokers`, the tree's, and hand them on to every child
@@ -2146,6 +2159,9 @@ class Engine(Generic[S, E]):
         # docs/adr/0045: the session that starts it, which the host may serve or
         # refuse it by, and names again to end it.
         request.session_id = self._session_id
+        # docs/adr/0150, D6: and its root's incarnation, which the host keys the
+        # invocation by with it.
+        request.incarnation = self._incarnation
         # What a save writes is the request as the host was handed it, so the run
         # keeps its own copy of the parameters the host may go on to change.
         kept = dataclasses.replace(
