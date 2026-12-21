@@ -17,10 +17,11 @@
 //
 // Driven entirely on `ManualClock`: no case sleeps, and none can be decided by
 // how loaded the build machine is. The shared instance
-// `saved/statechart_static_host_invoke_running.json` is the format-4 text the
-// Rust suite writes and restores too (docs/adr/0107, D4); the format-3 text of
-// the same run, under `saved/format3/`, still restores, and a restarted
-// invocation keeps the start number it had.
+// `saved/statechart_static_host_invoke_running.json` is the format-5 text the
+// Rust suite writes and restores too (docs/adr/0107, D4; docs/adr/0150, D6); the
+// format-4 text of the same run, under `saved/format4/`, restores under the
+// identity it had, with no incarnation, the format-3 text, under `saved/format3/`,
+// still restores, and a restarted invocation keeps the start number it had.
 
 package com.sce.integration
 
@@ -48,6 +49,18 @@ class ASavedHostInvocationIsStartedAgainAfterARestoreTest {
     private val shared: String = File(
         repoRoot(),
         "sce-build/tests/fixtures/host_processor/saved/statechart_static_host_invoke_running.json",
+    ).readText().trim()
+
+    /** The same run as format 4 wrote it, before a root held its incarnation. */
+    private val format4: String = File(
+        repoRoot(),
+        "sce-build/tests/fixtures/host_processor/saved/format4/statechart_static_host_invoke_running.json",
+    ).readText().trim()
+
+    /** What every backend writes when it restores [format4] and saves at once: format 5, with no incarnation. */
+    private val format4ReadAs: String = File(
+        repoRoot(),
+        "sce-build/tests/fixtures/host_processor/saved/format4/read_as/statechart_static_host_invoke_running.json",
     ).readText().trim()
 
     /** The same run as format 3 wrote it, before a host-run invocation held its start number. */
@@ -87,14 +100,16 @@ class ASavedHostInvocationIsStartedAgainAfterARestoreTest {
 
     private fun machine(): StatechartStaticHostInvokeStateMachine {
         // The id the shared fixtures give their root.
-        val sm = StatechartStaticHostInvokeStateMachine(sessionId = "fixture-root")
+        val sm = StatechartStaticHostInvokeStateMachine(sessionId = "fixture-root", incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         return sm
     }
 
-    /** A machine standing in `working`, its invocation started with token 0. */
-    private fun <T> withWorking(body: (StatechartStaticHostInvokeStateMachine, Host) -> T): T {
-        val sm = machine()
+    /** A machine standing in `working`, [sm] when given, its invocation started with token 0. */
+    private fun <T> withWorking(
+        sm: StatechartStaticHostInvokeStateMachine = machine(),
+        body: (StatechartStaticHostInvokeStateMachine, Host) -> T,
+    ): T {
         val host = Host()
         try {
             host.registerOn(sm)
@@ -157,8 +172,8 @@ class ASavedHostInvocationIsStartedAgainAfterARestoreTest {
 
     @Test
     fun aRestoreAsksNothingOfTheHostUntilTheMachineIsDriven() {
-        // From the format-4 text, and from the format-3 text of the same run.
-        for (text in listOf(shared, format3)) withRestored(text, 1000) { sm, host ->
+        // From the format-5 text, and from the format-4 and format-3 texts of the same run.
+        for (text in listOf(shared, format4, format3)) withRestored(text, 1000) { sm, host ->
             assertTrue(host.told.isEmpty(), "the restore itself calls nobody")
             assertEquals(setOf<Any>(StatechartStaticHostInvokeState.Working), standingIn(sm))
 
@@ -179,21 +194,59 @@ class ASavedHostInvocationIsStartedAgainAfterARestoreTest {
             assertTrue(again.restarted, "the host is told this is a resumption")
             assertEquals(1L, again.token, "the next token the saved state carried on")
             assertTrue(sameRequest(again, first), "the same request, not one evaluated again:\n$again\n$first")
-            // docs/adr/0107, D4: the same invocation, under the identity it had.
+            // docs/adr/0107, D4, and docs/adr/0150, D6: the same invocation, under
+            // the identity it had, its root's incarnation among it.
             assertEquals(first.start, again.start, "the start it repeats")
             assertEquals(first.sessionId, again.sessionId)
+            assertEquals(FIXTURE_INCARNATION, first.incarnation)
+            assertEquals(first.incarnation, again.incarnation)
         }
+    }
+
+    /**
+     * docs/adr/0150, D6: a state saved before a root held its incarnation restores
+     * under the identity it had, which held none, and is saved again without one.
+     */
+    @Test
+    fun aFormat4InvocationIsStartedAgainUnderTheIdentityItHad() {
+        withRestored(format4, 1000) { sm, host ->
+            assertEquals(format4ReadAs, sm.save(savedAtMs + 1000).toJson())
+            sm.tick()
+            val again = host.starts.single()
+            assertTrue(again.restarted)
+            assertEquals("fixture-root", again.sessionId)
+            assertEquals(1L, again.start)
+            assertNull(again.incarnation, "no incarnation is made up for it")
+        }
+    }
+
+    /**
+     * docs/adr/0150, D6: a session made again under the id it had, as a host whose
+     * process started again makes it, draws another incarnation, so the identity
+     * its invocation hands the host is not its earlier life's.
+     */
+    @Test
+    fun aSessionMadeAgainUnderItsIdHandsItsHostAnotherIncarnation() {
+        fun life(): HostInvokeRequest {
+            val sm = StatechartStaticHostInvokeStateMachine(sessionId = "fixture-root")
+            sm.clock = ManualClock(0)
+            return withWorking(sm) { _, host -> host.starts.single() }
+        }
+        val (first, second) = life() to life()
+        assertEquals("fixture-root" to 1L, first.sessionId to first.start)
+        assertEquals("fixture-root" to 1L, second.sessionId to second.start)
+        assertTrue(first.incarnation != null && second.incarnation != null, "each life draws one")
+        assertTrue(first.incarnation != second.incarnation, "each life draws its own")
     }
 
     /**
      * docs/adr/0107, D4: a restore repeats a running start under its number, and
      * a start the document makes afterwards is numbered on from the count the
-     * saved state carried, from the format-4 text and from the format-3 text
-     * alike.
+     * saved state carried, from the format-5, format-4 and format-3 texts alike.
      */
     @Test
     fun aStartAfterTheRestoredOneTakesTheNextNumber() {
-        for (text in listOf(shared, format3)) withRestored(text, 1000) { sm, host ->
+        for (text in listOf(shared, format4, format3)) withRestored(text, 1000) { sm, host ->
             sm.tick()
             // Leaving cancels the restarted invocation; starting again is a new start.
             sm.send(StatechartStaticHostInvokeEvent.Leave)

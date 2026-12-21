@@ -125,6 +125,11 @@ class StateRefusal(message: String) : Exception(message) {
  *   once, ordered by the id's UTF-8 bytes: a start after a restore is numbered
  *   on from it (docs/adr/0107, D4). Read from a state of format 1, 2 or 3, which
  *   counted none, as 1 for each invocation [hostInvokes] lists.
+ * @property incarnation the incarnation of the tree's root (docs/adr/0150, D6),
+ *   held by every session of the tree and written once, at the root, after its
+ *   `sessionid`. `null` for a tree saved before format 5, which held none: a
+ *   restore binds none, so the session keeps the identity it was started under,
+ *   and it is written again without one.
  */
 class SavedState(
     val shape: String,
@@ -143,6 +148,7 @@ class SavedState(
     val invokeStarts: Map<String, Long> = emptyMap(),
     val features: List<String>? = null,
     val hostInvokeStarts: Map<String, Long> = emptyMap(),
+    val incarnation: Incarnation? = null,
 ) {
     /** The variable [id], or a refusal naming it. */
     fun variable(id: String): Any? {
@@ -155,8 +161,8 @@ class SavedState(
      * [FORMAT_1] for a state that names its running children by id alone.
      *
      * A tree read from a format-2 text holds each origin as the pair the table
-     * of docs/adr/0090, section 7 reads it as, and it is written back as format
-     * 3: the two formats hold the same tree, and only format 3 holds the pair.
+     * of docs/adr/0090, section 7 reads it as, and it is written back as [FORMAT]:
+     * the formats hold the same tree, and only the newest holds all of it.
      */
     val format: Int
         get() = when (invokes) {
@@ -185,21 +191,25 @@ class SavedState(
     /** The state as `sce-saved-state` JSON, in the format it is of: the root of the text, with its `format`. */
     fun toJson(): String {
         val members = linkedMapOf<String, Any?>("format" to Json.Number(format.toString()))
-        members.putAll(sessionMembers(format))
+        members.putAll(sessionMembers(format, root = true))
         return Json.write(members)
     }
 
     /**
      * The members of this session, in the order every backend writes them:
-     * format 1's, and in a tree `sessionid` after `shape` and `invokestarts`
-     * after `invokes`, each running child's session written by the same rule.
+     * format 1's, and in a tree `sessionid` after `shape`, the root's
+     * `incarnation` after it when it holds one ([root]), and `invokestarts` after
+     * `invokes`, each running child's session written by the same rule.
      * Each event and each waiting send holds its origin as the text of
      * [format] spells it (docs/adr/0090, section 7), the one format of the text.
      */
-    internal fun sessionMembers(format: Int): LinkedHashMap<String, Any?> {
+    internal fun sessionMembers(format: Int, root: Boolean): LinkedHashMap<String, Any?> {
         val members = linkedMapOf<String, Any?>("shape" to shape)
         val resumed = invokes as? SavedInvokes.Resumed
         if (resumed != null) members["sessionid"] = sessionId
+        // docs/adr/0150, D6: every session of the tree holds its root's
+        // incarnation, which the text holds once.
+        if (root && resumed != null && incarnation != null) members["incarnation"] = incarnation.text
         members["configuration"] = configuration
         members["current"] = current
         members["variables"] = variables
@@ -241,12 +251,12 @@ class SavedState(
             other.hostInvokeToken == hostInvokeToken && other.autoSendSeq == autoSendSeq &&
             other.external == external && other.revisions == revisions && other.sessionId == sessionId &&
             other.invokeStarts == invokeStarts && other.features == features &&
-            other.hostInvokeStarts == hostInvokeStarts
+            other.hostInvokeStarts == hostInvokeStarts && other.incarnation == incarnation
 
     override fun hashCode(): Int =
         listOf(
             shape, configuration, current, variables, history, pending, invokes, hostInvokes, hostInvokeToken,
-            autoSendSeq, external, revisions, sessionId, invokeStarts, features, hostInvokeStarts,
+            autoSendSeq, external, revisions, sessionId, invokeStarts, features, hostInvokeStarts, incarnation,
         ).hashCode()
 
     /**
@@ -281,25 +291,32 @@ class SavedState(
         const val FORMAT_4: Int = 4
 
         /**
-         * The newest format version this runtime writes; it reads this one,
-         * [FORMAT_3], [FORMAT_2] and [FORMAT_1].
+         * Format 5: format 4's tree with its root's incarnation, which every
+         * session of the tree is of (docs/adr/0150, D6).
          */
-        const val FORMAT: Int = FORMAT_4
+        const val FORMAT_5: Int = 5
+
+        /**
+         * The newest format version this runtime writes; it reads this one,
+         * [FORMAT_4], [FORMAT_3], [FORMAT_2] and [FORMAT_1].
+         */
+        const val FORMAT: Int = FORMAT_5
 
         /**
          * The stability status of the saved-state wire surface, held in
          * lockstep with `x-sce-schema-status` in
          * `schemas/sce-saved-state.v1.schema.json`,
          * `schemas/sce-saved-state.v2.schema.json`,
-         * `schemas/sce-saved-state.v3.schema.json` and
-         * `schemas/sce-saved-state.v4.schema.json`, the surface's four formats
-         * (`SCE_WIRE_CONTRACTS.md`). A flip to `"stable"` changes all five in
+         * `schemas/sce-saved-state.v3.schema.json`,
+         * `schemas/sce-saved-state.v4.schema.json` and
+         * `schemas/sce-saved-state.v5.schema.json`, the surface's five formats
+         * (`SCE_WIRE_CONTRACTS.md`). A flip to `"stable"` changes all six in
          * one commit.
          */
         const val SCHEMA_STATUS: String = "pre-release"
 
         /**
-         * Read `sce-saved-state` JSON, of format 1, 2, 3 or 4. The format is judged
+         * Read `sce-saved-state` JSON, of format 1, 2, 3, 4 or 5. The format is judged
          * first, so a text of another format is refused for that and for nothing
          * it holds. The shape is not judged here — the machine that restores it
          * knows its own.
@@ -318,18 +335,40 @@ class SavedState(
                 Json.Number(FORMAT_2.toString()) -> FORMAT_2
                 Json.Number(FORMAT_3.toString()) -> FORMAT_3
                 Json.Number(FORMAT_4.toString()) -> FORMAT_4
+                Json.Number(FORMAT_5.toString()) -> FORMAT_5
                 else -> throw StateRefusal(
                     "the saved state is format ${Json.write(written)}, and this runtime reads formats " +
-                        "$FORMAT_1, $FORMAT_2, $FORMAT_3 and $FORMAT_4")
+                        "$FORMAT_1, $FORMAT_2, $FORMAT_3, $FORMAT_4 and $FORMAT_5")
             }
-            return fromSession(members, format)
+            return fromSession(members, format, readIncarnation(members, format))
+        }
+
+        /**
+         * The incarnation the root of a text of [format] holds (docs/adr/0150, D6):
+         * its `incarnation`, 32 lowercase hexadecimal digits, in a text of
+         * [FORMAT_5]; none in one that leaves it out, which a root restored from an
+         * earlier format does, and none in a text of an earlier format, whose
+         * identity held none. An earlier format that names one is refused: no
+         * writer of it wrote one, so the text is not what its `format` says.
+         */
+        private fun readIncarnation(root: Map<*, *>, format: Int): Incarnation? {
+            if (!root.containsKey("incarnation")) return null
+            if (format < FORMAT_5) {
+                throw StateRefusal(
+                    "the saved state is format $format and holds an 'incarnation', which a text of " +
+                        "format $FORMAT_5 or later holds")
+            }
+            val text = root["incarnation"] as? String ?: throw StateRefusal("'incarnation' is not a text")
+            return Incarnation.ofText(text)
+                ?: throw StateRefusal("'incarnation' ($text) is not 16 bytes written as 32 lowercase hexadecimal digits")
         }
 
         /**
          * The session [members] hold, of a text of [format]: the root, or a child's
-         * `session`, which states no `format` of its own.
+         * `session`, which states no `format` of its own. Every session of the
+         * tree is read with [incarnation], its root's.
          */
-        internal fun fromSession(members: Map<*, *>, format: Int): SavedState {
+        internal fun fromSession(members: Map<*, *>, format: Int, incarnation: Incarnation?): SavedState {
             fun field(name: String): Any? {
                 if (!members.containsKey(name)) throw StateRefusal("the saved state has no '$name'")
                 return members[name]
@@ -370,7 +409,9 @@ class SavedState(
             val invokes = if (format == FORMAT_1) {
                 SavedInvokes.Restarted(listed.map { text(it, "invokes") })
             } else {
-                SavedInvokes.Resumed(listed.mapIndexed { i, item -> SavedChild.fromJsonValue(item, i, format) })
+                SavedInvokes.Resumed(
+                    listed.mapIndexed { i, item -> SavedChild.fromJsonValue(item, i, format, incarnation) },
+                )
             }
             val hostInvokes = (field("hostinvokes") as? List<*> ?: throw StateRefusal("'hostinvokes' is not an array"))
                 .mapIndexed { i, item -> SavedHostInvoke.fromJsonValue(item, "hostinvokes[$i]", format) }
@@ -445,6 +486,7 @@ class SavedState(
                 invokeStarts = invokeStarts,
                 features = features,
                 hostInvokeStarts = hostInvokeStarts,
+                incarnation = incarnation,
             )
         }
 
@@ -623,6 +665,7 @@ class SavedState(
                 invokeStarts = saved.invokeStarts,
                 features = saved.features,
                 hostInvokeStarts = saved.hostInvokeStarts,
+                incarnation = saved.incarnation,
             )
         }
 
@@ -791,16 +834,17 @@ data class SavedChild(
         "start" to start.toString(),
         "invokeid" to invokeId,
         "document" to document,
-        "session" to session.sessionMembers(format),
+        "session" to session.sessionMembers(format, root = false),
     )
 
     internal companion object {
         /**
-         * The [index]th running child of a session of a text of [format], 2 or 3,
-         * which the child's session is read in too. A refusal inside the child's
-         * own session names it by its path ([StateRefusal.within]).
+         * The [index]th running child of a session of a text of [format], 2 or
+         * later, which the child's session is read in too, with its root's
+         * [incarnation]. A refusal inside the child's own session names it by its
+         * path ([StateRefusal.within]).
          */
-        fun fromJsonValue(value: Any?, index: Int, format: Int): SavedChild {
+        fun fromJsonValue(value: Any?, index: Int, format: Int, incarnation: Incarnation?): SavedChild {
             val what = "invokes[$index]"
             val members = value as? Map<*, *> ?: throw StateRefusal("'$what' is not an object")
             fun text(key: String): String {
@@ -816,8 +860,13 @@ data class SavedChild(
             if (sessionMembers.containsKey("format")) {
                 throw StateRefusal("'$what.session' states a format, which only the root of a tree does")
             }
+            // docs/adr/0150, D6: a child holds its root's incarnation, which the
+            // text holds once, at the root.
+            if (sessionMembers.containsKey("incarnation")) {
+                throw StateRefusal("'$what.session' holds an incarnation, which only the root of a tree does")
+            }
             val session = try {
-                SavedState.fromSession(sessionMembers, format)
+                SavedState.fromSession(sessionMembers, format, incarnation)
             } catch (refusal: StateRefusal) {
                 throw refusal.within("$what.session")
             }

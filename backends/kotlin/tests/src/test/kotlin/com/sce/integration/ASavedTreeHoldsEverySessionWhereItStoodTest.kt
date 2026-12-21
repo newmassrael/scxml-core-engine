@@ -70,7 +70,7 @@ class ASavedTreeHoldsEverySessionWhereItStoodTest {
      */
     private fun working(): StaticInvokeTreeStateMachine {
         asked = 0
-        val sm = StaticInvokeTreeStateMachine(sessionId = root)
+        val sm = StaticInvokeTreeStateMachine(sessionId = root, incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         sm.registerInvoker(clock) { event ->
             if (event.start != null) asked++
@@ -251,7 +251,7 @@ class ASavedTreeHoldsEverySessionWhereItStoodTest {
         // at once, a delayed one armed, a forwarded event, a tick, a start again),
         // the tree saves, the text it saves restores, and the restored tree saves
         // that text again.
-        val sm = StaticInvokeTreeStateMachine(sessionId = root)
+        val sm = StaticInvokeTreeStateMachine(sessionId = root, incarnation = FIXTURE_INCARNATION)
         try {
             sm.clock = ManualClock(0)
             sm.registerInvoker(clock) { _ -> null }

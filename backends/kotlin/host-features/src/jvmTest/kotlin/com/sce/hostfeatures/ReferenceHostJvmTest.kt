@@ -3,6 +3,7 @@
 
 package com.sce.hostfeatures
 
+import com.sce.runtime.Incarnation
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlin.test.Test
@@ -34,8 +35,8 @@ class ReferenceHostJvmTest {
     /**
      * docs/adr/0107, D4: a put-if started again under the identity it had is
      * answered with its first result and writes nothing, and a start of another
-     * number, of another session or of another `<invoke>` is an operation of its
-     * own.
+     * number, of another session, of another `<invoke>` or of another incarnation
+     * of its session's root (docs/adr/0150, D6) is an operation of its own.
      */
     @Test
     fun aPutIfRepeatedUnderItsIdentityIsAnsweredWithItsFirstResult() {
@@ -47,12 +48,18 @@ class ReferenceHostJvmTest {
         // answered as the first start was, and the store is as it was.
         assertEquals(wrote, done(host.start("sce-host-kv-put-if", first, putIf("k", "a", "0"))))
         assertEquals(listOf("k" to "a"), host.storeEntries())
-        for (other in listOf(Invocation("s1", "putif", 2), Invocation("s2", "putif", 1), Invocation("s1", "other", 1))) {
+        val others = listOf(
+            Invocation("s1", "putif", 2),
+            Invocation("s2", "putif", 1),
+            Invocation("s1", "other", 1),
+            Invocation("s1", "putif", 1, Incarnation.of(ByteArray(Incarnation.SIZE) { 1 })),
+        )
+        for (other in others) {
             val lost = done(host.start("sce-host-kv-put-if", other, putIf("k", "b", "0")))
             assertTrue("\"written\":false" in lost && "\"version\":\"1\"" in lost, "$other: $lost")
         }
         val starts = host.takeStarts()
-        assertEquals(5, starts.size)
+        assertEquals(6, starts.size)
         assertEquals(Triple("s1", "putif", 1L), Triple(starts[1].sessionId, starts[1].id, starts[1].number))
     }
 

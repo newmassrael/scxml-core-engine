@@ -71,7 +71,7 @@ class AGeneratedMachinesWaitingHostSendSurvivesARestoreTest {
 
     private fun machine(): StatechartStaticDelayedHostSendStateMachine {
         // The id the shared fixtures give their root.
-        val sm = StatechartStaticDelayedHostSendStateMachine(sessionId = "fixture-root")
+        val sm = StatechartStaticDelayedHostSendStateMachine(sessionId = "fixture-root", incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         return sm
     }

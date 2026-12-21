@@ -1133,7 +1133,7 @@ class StaticScenarioTest {
     // one the closures name, so a restore puts the new one in its place.
     @Test
     fun staticInvokeTreeRestoresBetweenItsSteps() {
-        var sm = StaticInvokeTreeStateMachine(sessionId = "fixture-root")
+        var sm = StaticInvokeTreeStateMachine(sessionId = "fixture-root", incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         sm.initialize()
         try {

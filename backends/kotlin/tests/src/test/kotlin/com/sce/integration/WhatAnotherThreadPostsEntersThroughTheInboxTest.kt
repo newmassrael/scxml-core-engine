@@ -1265,7 +1265,7 @@ class WhatAnotherThreadPostsEntersThroughTheInboxTest {
     @Test
     fun anEndingPostedForAChildBeforeItsParentSendsToItIsTakenByTheChildFirst() {
         val host = AskingHost()
-        val sm = StaticInvokeEndingOrderStateMachine(host, sessionId = treeRoot)
+        val sm = StaticInvokeEndingOrderStateMachine(host, sessionId = treeRoot, incarnation = FIXTURE_INCARNATION)
         val tokens = CopyOnWriteArrayList<Long>()
         // Records each start's token and does not answer, so `clock` keeps running.
         sm.registerInvoker(clockType) { event ->
@@ -1293,7 +1293,7 @@ class WhatAnotherThreadPostsEntersThroughTheInboxTest {
     @Test
     fun anEndingPostedForAChildRunningItsOwnLoopBeforeItsParentSendsToItIsTakenByTheChildFirst() {
         val host = AskingHost()
-        val sm = StaticInvokeEndingOrderStateMachine(host, sessionId = treeRoot)
+        val sm = StaticInvokeEndingOrderStateMachine(host, sessionId = treeRoot, incarnation = FIXTURE_INCARNATION)
         val tokens = CopyOnWriteArrayList<Long>()
         val started = CountDownLatch(1)
         sm.registerInvoker(clockType) { event ->

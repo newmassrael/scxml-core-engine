@@ -4,6 +4,7 @@
 package com.sce.hostfeatures
 
 import com.sce.runtime.AnswerSchema
+import com.sce.runtime.Incarnation
 
 /** Every operation type of the standard host features, in the order the specification lists them. */
 val TYPES: List<String> = listOf(
@@ -39,12 +40,17 @@ sealed class Outcome {
 
 /**
  * The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1,
- * "Identity"): the session that started it, the `<invoke>`'s id, and which start
- * of that `<invoke>` in that session it is. A restore starts a running invocation
- * again under the identity it had, so two starts with one identity are one
- * operation asked twice.
+ * "Identity"): the session that started it, the incarnation of that session's
+ * root, the `<invoke>`'s id, and which start of that `<invoke>` in that session
+ * it is. A restore starts a running invocation again under the identity it had,
+ * so two starts with one identity are one operation asked twice.
+ *
+ * @property incarnation the incarnation of the session's root (docs/adr/0150,
+ *   D6): drawn when the root was created, kept by a restore and drawn anew for a
+ *   session made again under the same id. `null` for a session restored from a
+ *   saved state that held none, which keeps the identity it was started under.
  */
-data class Invocation(val sessionId: String, val id: String, val start: Long)
+data class Invocation(val sessionId: String, val id: String, val start: Long, val incarnation: Incarnation? = null)
 
 /**
  * A start the host was given: the operation, the invocation's id and the

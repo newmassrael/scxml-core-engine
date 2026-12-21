@@ -80,7 +80,7 @@ class AChildSessionsHostInvocationIsServedByTheTreesHostTest {
 
     /** A root built under the fixtures' root id, served, and initialized. */
     private fun started(): Pair<StaticInvokeTreeStateMachine, Starts> {
-        val sm = StaticInvokeTreeStateMachine(sessionId = root)
+        val sm = StaticInvokeTreeStateMachine(sessionId = root, incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         val starts = serve(sm)
         sm.initialize()
@@ -292,7 +292,7 @@ class AChildSessionsHostInvocationIsServedByTheTreesHostTest {
      */
     @Test
     fun whatIsPostedForAChildRunningItsOwnLoopIsHandedToThatChild() = runBlocking {
-        val sm = StaticInvokeTreeStateMachine(sessionId = root)
+        val sm = StaticInvokeTreeStateMachine(sessionId = root, incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         val asked = CompletableDeferred<StateMachineEngine.HostInvokeRequest>()
         sm.registerInvoker(clock) { event ->

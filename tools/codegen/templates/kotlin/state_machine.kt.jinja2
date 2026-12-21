@@ -290,6 +290,14 @@ class {{ machine_name }}StateMachine(
      * child is given the id its parent derives for it, and this is not read.
      */
     sessionId: String? = null,
+    /**
+     * docs/adr/0150, D6: the incarnation of this machine's session, which the
+     * identity of every host-run invocation of its tree carries, given by a host
+     * that draws its own, or fixed by a test that holds a saved text as it fixes
+     * the id. Drawn from the platform's randomness with the id when the host
+     * gives none. A restore binds the saved one in its place.
+     */
+    incarnation: Incarnation? = null,
 {% endif %}
 {% if model.needs_script_engine %}
 ) : StateMachineEngine<{{ machine_name }}State, {{ machine_name }}Event>(scriptEngine) {
@@ -299,7 +307,7 @@ class {{ machine_name }}StateMachine(
 {% if model.datamodel == "sce-static" %}
 
     init {
-        bindRootSessionId(sessionId)
+        bindRootSessionId(sessionId, incarnation)
     }
 {% endif %}
 {% if native_actions_trace_calls %}

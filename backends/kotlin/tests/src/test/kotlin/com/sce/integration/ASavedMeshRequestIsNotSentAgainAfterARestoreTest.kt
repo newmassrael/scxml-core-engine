@@ -62,7 +62,7 @@ class ASavedMeshRequestIsNotSentAgainAfterARestoreTest {
 
     private fun machine(): StatechartStaticMeshRequestStateMachine {
         // The id the shared fixtures give their root.
-        val sm = StatechartStaticMeshRequestStateMachine(sessionId = "fixture-root")
+        val sm = StatechartStaticMeshRequestStateMachine(sessionId = "fixture-root", incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         return sm
     }

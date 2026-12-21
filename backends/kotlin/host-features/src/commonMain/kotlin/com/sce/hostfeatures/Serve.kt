@@ -27,9 +27,10 @@ fun <S : State, E : Event> serve(engine: StateMachineEngine<S, E>, host: Referen
                 }
                 start != null -> {
                     val params = start.params.mapNotNull { (name, values) -> values.firstOrNull()?.let { name to it } }.toMap()
-                    // docs/adr/0107, D4: the invocation's identity, which a restore
+                    // docs/adr/0107, D4, and docs/adr/0150, D6: the invocation's
+                    // identity, its root's incarnation among it, which a restore
                     // starts it again under.
-                    val invocation = Invocation(start.sessionId, start.invokeId, start.start)
+                    val invocation = Invocation(start.sessionId, start.invokeId, start.start, start.incarnation)
                     val outcome = if (start.restarted) {
                         host.restart(operation, invocation, params)
                     } else {

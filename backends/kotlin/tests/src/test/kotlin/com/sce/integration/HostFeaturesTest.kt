@@ -345,7 +345,13 @@ class HostFeaturesTest {
             first.registerInvoker("sce-host-kv-put-if") { event ->
                 event.start?.let { start ->
                     val params = start.params.mapNotNull { (name, values) -> values.firstOrNull()?.let { name to it } }.toMap()
-                    host.start("sce-host-kv-put-if", Invocation(start.sessionId, start.invokeId, start.start), params)
+                    // docs/adr/0150, D6: under the identity serve names it by, its
+                    // root's incarnation among it, which the restore keeps.
+                    host.start(
+                        "sce-host-kv-put-if",
+                        Invocation(start.sessionId, start.invokeId, start.start, start.incarnation),
+                        params,
+                    )
                 }
                 null
             }
