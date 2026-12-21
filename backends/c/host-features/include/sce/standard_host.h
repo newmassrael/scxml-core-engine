@@ -40,8 +40,10 @@ extern "C" {
     specification lists them. */
 extern const char *const sce_hf_types[SCE_HF_TYPE_COUNT];
 
-/** The data slot a result of the largest record needs: a body of 16384 bytes
-    and headers of 4096, as JSON text. */
+/** The data slot a result of the largest record needs at the library's
+    bounds: a body of 16384 bytes and headers of 4096, as JSON text. A build
+    that moves `http_response_body` or `http_response_headers` sets
+    `SCE_MAX_DATA_LEN` larger as they grow. */
 #define SCE_HF_MIN_DATA_LEN 40000
 
 /** What a host answers a start with. */
@@ -140,6 +142,35 @@ typedef struct sce_hf_transport_s {
 
 typedef struct sce_hf_host_s sce_hf_host_t;
 
+/** The numbers of the named bounds of the records the host judges an exchange
+    by, in bytes, and of what a network transport reads of a response
+    (docs/adr/0150, D1). Each record bound is one the library's records name
+    (`string[http_url=2048]`), and `http_response_head` one of the transport no
+    record names; a build moves each with `sce-codegen --limit name=N`, the
+    machine it writes declares each as `<MACHINE>_LIMIT_HTTP_URL` and its
+    neighbours, and the embedding gives the host those numbers. */
+typedef struct sce_hf_named_bounds_s {
+    /** `http_url`: the URL a fetch sends its request to. */
+    size_t http_url;
+    /** `http_request_headers`: the header lines of its request. */
+    size_t http_request_headers;
+    /** `http_request_body`: the body of its request. */
+    size_t http_request_body;
+    /** `http_response_headers`: the header lines of the answer it gives. */
+    size_t http_response_headers;
+    /** `http_response_body`: the body of the answer it gives, the most of a
+        body a network transport reads into a record. */
+    size_t http_response_body;
+    /** `http_response_head`: the most of a response's head a network
+        transport reads. No record names it; the build holds
+        `http_response_headers` to at most it. */
+    size_t http_response_head;
+} sce_hf_named_bounds_t;
+
+/** The numbers the library's records write, which a build given no limit
+    keeps and a host given none judges by. */
+sce_hf_named_bounds_t sce_hf_library_bounds(void);
+
 /** A host reading `clock` and carrying HTTP over `transport`, with an empty
     store, nothing posted, and the notification permission undetermined. */
 sce_hf_host_t *sce_hf_host_new(sce_hf_clock_t clock, sce_hf_transport_t transport);
@@ -153,6 +184,11 @@ void sce_hf_clear_faults(sce_hf_host_t *host);
 /** Bound the store to `keys` keys; a write of a new key past it fails
     `quota_exceeded`. */
 void sce_hf_set_quota(sce_hf_host_t *host, size_t keys);
+/** Judge an exchange by `bounds` from here on: the numbers the build of the
+    machine this host serves gave the records' named bounds (docs/adr/0150,
+    D1). A request past one is refused and a response past one fails
+    `response_too_large`. */
+void sce_hf_set_named_bounds(sce_hf_host_t *host, const sce_hf_named_bounds_t *bounds);
 /** The notification permission, as the platform says it: `granted`, `denied`
     or `undetermined`. */
 void sce_hf_set_permission(sce_hf_host_t *host, const char *state);
