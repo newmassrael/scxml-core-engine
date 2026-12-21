@@ -863,7 +863,7 @@ fn drawn_in_json(figure: &serde_json::Value) -> Drawn {
         .map(|b| {
             (
                 b["role"].as_str().expect("a role").to_string(),
-                serde_json::json!({ "state_id": b["state_id"] }),
+                b["key"].clone(),
                 rect(
                     (b["x"].as_f64().expect("x"), b["y"].as_f64().expect("y")),
                     (
@@ -882,13 +882,7 @@ fn drawn_in_json(figure: &serde_json::Value) -> Drawn {
                 .as_array()
                 .expect("transitions")
                 .iter()
-                .map(|t| {
-                    serde_json::json!({
-                        "state_id": t["state_id"],
-                        "transition_index": t["transition_index"],
-                        "target": t["target"],
-                    })
-                })
+                .map(|t| serde_json::json!({ "key": t["key"], "target": t["target"] }))
                 .collect();
             let path = a["path"]
                 .as_array()
@@ -905,15 +899,7 @@ fn drawn_in_json(figure: &serde_json::Value) -> Drawn {
         .collect();
     let rows = list("rows")
         .iter()
-        .map(|r| {
-            (
-                r["number"].as_u64().expect("a number"),
-                serde_json::json!({
-                    "state_id": r["state_id"],
-                    "transition_index": r["transition_index"],
-                }),
-            )
-        })
+        .map(|r| (r["number"].as_u64().expect("a number"), r["key"].clone()))
         .collect();
     Drawn {
         canvas: (

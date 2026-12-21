@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-diagram.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE print diagram (wire schema v1)",
-  "description": "The document `sce-codegen diagram --format json` writes as `<out>/diagram.json`: the print figures of a statechart, one figure per container (the document's top level and each compound or parallel state), split, laid out, routed and fitted to the page by the same pipeline that writes them as SVG, so the two outputs of one run draw the same figures with the same coordinates. For each figure it holds its boxes (the frame of the container it opens, the states drawn as themselves, the compounds drawn folded with the figure that opens each, and the states of other figures it reaches with the figure each is drawn in), its arrows (their transitions, paths, labels and whether each is a brief arrow for transitions described in another figure), its initial marker and the table of the transitions it describes. Every element is keyed by the document's identifiers, with the key the annotation overlay (`sce-codegen annotation-overlay`) writes on its nodes: a box by `state_id`, an arrow's transition and a table row by `state_id` and `transition_index`, the position of the transition among those of its state in document order (a `<history>`'s default transition is the history's transition 0). A host joins a requirement to what draws it by matching an overlay node of `node_type` `state` or `transition` on those fields; the SVG writes the same keys on the same elements (`data-sce-key`, `data-sce-transitions`). Lengths are points, written with two decimals as the SVG writes them. A figure's size, title and table are measured from its top-left corner; its boxes, arrows and initial marker from the drawing's origin, which `drawing_at` places in the figure. Authoritative producer is sce-build/src/diagram/json.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "description": "The document `sce-codegen diagram --format json` writes as `<out>/diagram.json`: the print figures of a statechart, one figure per container (the document's top level and each compound or parallel state), split, laid out, routed and fitted to the page by the same pipeline that writes them as SVG, so the two outputs of one run draw the same figures with the same coordinates. For each figure it holds its boxes (the frame of the container it opens, the states drawn as themselves, the compounds drawn folded with the figure that opens each, and the states of other figures it reaches with the figure each is drawn in), its arrows (their transitions, paths, labels and whether each is a brief arrow for transitions described in another figure), its initial marker and the table of the transitions it describes. Every element is keyed by the document's identifiers as `key`, with the object the annotation overlay (`sce-codegen annotation-overlay`, `schemas/sce-annotation-overlay.v2.schema.json`) writes on its nodes, whose fields name the kind of element: a box by `state_id`, or by `history_id` for a `<history>`; an arrow's transition and a table row by `state_id` and `transition_index`, the position of the transition among those of its state in document order, or, for a history's default transition, by `history_id` and `transition_index` 0, the history's one transition. Two keys are equal when they have the same fields with the same values, and no two different elements of a document share one, so a host joins a requirement to what draws it by finding the overlay node whose `key` (or, for an action, whose `within`) equals the element's key; the SVG writes the same keys on the same elements (`data-sce-key`, `data-sce-transitions`). Lengths are points, written with two decimals as the SVG writes them. A figure's size, title and table are measured from its top-left corner; its boxes, arrows and initial marker from the drawing's origin, which `drawing_at` places in the figure. Authoritative producer is sce-build/src/diagram/json.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -86,10 +86,6 @@
       "type": "string",
       "minLength": 1
     },
-    "transition_index": {
-      "type": "integer",
-      "minimum": 0
-    },
     "figure_name": {
       "description": "Which figure, named by the state it opens and never by a number.",
       "oneOf": [
@@ -124,7 +120,7 @@
       ]
     },
     "end": {
-      "description": "One end of an arrow: a state drawn in this figure (`shown`, as itself or folded), or one drawn in another figure and stood in for at this figure's edge (`elsewhere`).",
+      "description": "One end of an arrow: a box drawn in this figure (`shown`, as itself or folded), or one drawn in another figure and stood in for at this figure's edge (`elsewhere`), named by the id of the state or `<history>` the box stands for.",
       "type": "object",
       "required": [
         "kind",
@@ -143,7 +139,22 @@
         }
       }
     },
+    "state_key": {
+      "description": "A `<state>`, `<parallel>` or `<final>`, by its id.",
+      "type": "object",
+      "required": [
+        "state_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "transition_key": {
+      "description": "A `<transition>` of the state `state_id`, by its position among the state's transitions in document order, counted from 0.",
       "type": "object",
       "required": [
         "state_id",
@@ -152,12 +163,68 @@
       "additionalProperties": false,
       "properties": {
         "state_id": {
-          "$ref": "#/definitions/state_id"
+          "type": "string",
+          "minLength": 1
         },
         "transition_index": {
-          "$ref": "#/definitions/transition_index"
+          "type": "integer",
+          "minimum": 0
         }
       }
+    },
+    "history_key": {
+      "description": "A `<history>`, by its id.",
+      "type": "object",
+      "required": [
+        "history_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "history_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "history_default_key": {
+      "description": "The default transition of the `<history>` `history_id`: the one `<transition>` the history holds, so `transition_index` is always 0.",
+      "type": "object",
+      "required": [
+        "history_id",
+        "transition_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "history_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transition_index": {
+          "const": 0
+        }
+      }
+    },
+    "box_key": {
+      "description": "What a box stands for: a state, or a `<history>`.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/state_key"
+        },
+        {
+          "$ref": "#/definitions/history_key"
+        }
+      ]
+    },
+    "drawn_transition_key": {
+      "description": "A transition a figure draws or describes: a state's, or a history's default.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/transition_key"
+        },
+        {
+          "$ref": "#/definitions/history_default_key"
+        }
+      ]
     },
     "line": {
       "type": "object",
@@ -212,11 +279,11 @@
       }
     },
     "box": {
-      "description": "One box, keyed by the state it stands for. `frame` is the container the figure opens, drawn round the others with its own box as the header; `state` a state drawn as itself (a `<history>` among them); `folded` a compound opened in the figure `opens` names; `elsewhere` a state drawn in the figure `home` names. Its lines are set from its top-left corner a padding in, one under another.",
+      "description": "One box, keyed by the state or `<history>` it stands for. `frame` is the container the figure opens, drawn round the others with its own box as the header; `state` a state drawn as itself (a `<history>` among them); `folded` a compound opened in the figure `opens` names; `elsewhere` a state drawn in the figure `home` names. Its lines are set from its top-left corner a padding in, one under another.",
       "type": "object",
       "required": [
         "role",
-        "state_id",
+        "key",
         "outline",
         "x",
         "y",
@@ -234,8 +301,8 @@
             "elsewhere"
           ]
         },
-        "state_id": {
-          "$ref": "#/definitions/state_id"
+        "key": {
+          "$ref": "#/definitions/box_key"
         },
         "outline": {
           "enum": [
@@ -356,18 +423,14 @@
       "description": "One transition an arrow stands for: its key, the target this arrow reaches (a transition of several targets is one arrow per target), the figure whose table describes it, and, when that is this figure, the number of its row there, which the arrow's label carries.",
       "type": "object",
       "required": [
-        "state_id",
-        "transition_index",
+        "key",
         "target",
         "described_in"
       ],
       "additionalProperties": false,
       "properties": {
-        "state_id": {
-          "$ref": "#/definitions/state_id"
-        },
-        "transition_index": {
-          "$ref": "#/definitions/transition_index"
+        "key": {
+          "$ref": "#/definitions/drawn_transition_key"
         },
         "target": {
           "$ref": "#/definitions/state_id"
@@ -459,8 +522,7 @@
       "type": "object",
       "required": [
         "number",
-        "state_id",
-        "transition_index",
+        "key",
         "lines",
         "top"
       ],
@@ -470,11 +532,8 @@
           "type": "integer",
           "minimum": 1
         },
-        "state_id": {
-          "$ref": "#/definitions/state_id"
-        },
-        "transition_index": {
-          "$ref": "#/definitions/transition_index"
+        "key": {
+          "$ref": "#/definitions/drawn_transition_key"
         },
         "lines": {
           "type": "array",

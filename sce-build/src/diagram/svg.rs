@@ -15,13 +15,14 @@
 //! Each box, arrow and table row is written as a group keyed by the
 //! document's identifiers — `data-sce-key` (and `data-sce-box`, its role)
 //! on a box and a row, `data-sce-transitions` on an arrow — with the keys
-//! [`super::json`] writes on the same elements, from the same functions, so
-//! a reader of either output finds the same element under the same key.
+//! [`super::json`] writes on the same elements, read from the same fields of
+//! [`Printed`], so a reader of either output finds the same element under
+//! the same key.
 
 use super::boxes::{Line, Outline};
 use super::checklist::ChecklistPage;
 use super::fit::Printed;
-use super::json::{arrow_keys, box_key, row_key, BoxRole};
+use super::json::{arrow_keys, BoxRole};
 use super::layout::Placed;
 use super::metrics::Face;
 use super::sheet::{Ink, Mark, Sheet};
@@ -77,7 +78,7 @@ pub fn render(printed: &Printed) -> String {
     let _ = writeln!(out, r#"<g transform="translate({},{})">"#, n(dx), n(dy));
     let laid = &printed.laid;
     if let Some(frame) = &laid.frame {
-        open_box(&mut out, BoxRole::Frame, &frame.sized.kind);
+        open_box(&mut out, BoxRole::Frame, &frame.sized.key);
         outline(
             &mut out,
             frame.sized.outline,
@@ -96,7 +97,7 @@ pub fn render(printed: &Printed) -> String {
         out.push_str("</g>\n");
     }
     for p in laid.inner.iter().chain(&laid.edge) {
-        open_box(&mut out, BoxRole::of(&p.sized.kind), &p.sized.kind);
+        open_box(&mut out, BoxRole::of(&p.sized.kind), &p.sized.key);
         outline(
             &mut out,
             p.sized.outline,
@@ -163,7 +164,7 @@ pub fn render(printed: &Printed) -> String {
             out,
             r#"<g data-sce-row="{}" data-sce-key="{}">"#,
             row.number,
-            key_attr(&row_key(row))
+            key_attr(&row.key())
         );
         let y = printed.table_top + row.top;
         let [number_x, source_x, lines_x] = printed.columns;
@@ -190,14 +191,14 @@ pub fn render(printed: &Printed) -> String {
     out
 }
 
-/// Open the group a box is drawn in, keyed by the state it stands for and
-/// marked with its role, as [`super::json`] keys the same box.
-fn open_box(out: &mut String, role: BoxRole, kind: &super::boxes::BoxKind) {
+/// Open the group a box is drawn in, keyed by what it stands for and marked
+/// with its role, as [`super::json`] keys the same box.
+fn open_box(out: &mut String, role: BoxRole, key: &crate::annotation_overlay::NodeKey) {
     let _ = writeln!(
         out,
         r#"<g data-sce-box="{}" data-sce-key="{}">"#,
         role.as_str(),
-        key_attr(&box_key(kind))
+        key_attr(key)
     );
 }
 

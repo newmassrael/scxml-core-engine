@@ -91,11 +91,33 @@ impl FigureName {
     }
 }
 
-/// One transition of the document, as the model holds it: the state that
-/// carries it, its position in that state's list, and one target (a
-/// multi-target transition is one arrow per target).
+/// What carries a transition: a state, or a `<history>`, whose one
+/// `<transition>` is its default (§scxml-3.10.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Carrier {
+    State,
+    History,
+}
+
+impl Carrier {
+    /// The key of the `index`-th transition `source` carries: a state's
+    /// transition by its position, a history's default by the history alone,
+    /// since a history holds one transition and `index` is 0.
+    pub fn key(self, source: &str, index: usize) -> NodeKey {
+        match self {
+            Carrier::State => NodeKey::transition(source, index),
+            Carrier::History => NodeKey::history_default(source),
+        }
+    }
+}
+
+/// One transition of the document, as the model holds it: the state (or
+/// `<history>`) that carries it, its position in that state's list, and one
+/// target (a multi-target transition is one arrow per target).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct TransitionRef {
+    pub carrier: Carrier,
     pub source: String,
     pub index: usize,
     /// `None` for a targetless transition, which stays in its state and is
@@ -109,8 +131,7 @@ pub struct TransitionRef {
 /// targets is one arrow per target.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct TransitionKey {
-    /// `state_id` and `transition_index`, written inline.
-    #[serde(flatten)]
+    /// The transition's key: a state's transition, or a history's default.
     pub key: NodeKey,
     /// The target this arrow reaches.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,12 +139,12 @@ pub struct TransitionKey {
 }
 
 impl TransitionRef {
-    /// The key a drawing of this transition carries: its state (or
-    /// `<history>`) and its position there, as the annotation overlay keys
-    /// the same transition, so a requirement it claims joins the arrow that
-    /// draws it.
+    /// The key a drawing of this transition carries: its state and its
+    /// position there, or the history it is the default of — the key the
+    /// annotation overlay places the same transition's nodes by, so a
+    /// requirement it claims joins the arrow that draws it.
     pub fn key(&self) -> NodeKey {
-        NodeKey::transition(&self.source, self.index)
+        self.carrier.key(&self.source, self.index)
     }
 
     /// [`Self::key`] with the target this arrow of the transition reaches.
@@ -354,11 +375,12 @@ impl Tree {
             arrows: Vec::new(),
             in_place: Vec::new(),
         };
-        for (source, index, targets) in transitions(model) {
+        for (carrier, source, index, targets) in transitions(model) {
             let owner = &home[source];
             if targets.is_empty() {
                 if owner == name {
                     fig.in_place.push(TransitionRef {
+                        carrier,
                         source: source.to_string(),
                         index,
                         target: None,
@@ -394,6 +416,7 @@ impl Tree {
                 let from = end(src_v, source, &mut fig);
                 let to = end(tgt_v, target, &mut fig);
                 let r = TransitionRef {
+                    carrier,
                     source: source.to_string(),
                     index,
                     target: Some(target.clone()),
@@ -422,23 +445,29 @@ impl Tree {
     }
 }
 
-/// Every transition of the document, as (source, index, targets): each
-/// state's transitions in document order, then each `<history>`'s default
-/// transition (§scxml-3.10.2), by history id — the order the page writes
-/// them in. A history's default is a transition like any other: it has a
-/// source and targets, so it is drawn and described once too.
-pub fn transitions(model: &SCXMLModel) -> Vec<(&str, usize, &[String])> {
+/// Every transition of the document, as (carrier, source, index, targets):
+/// each state's transitions in document order, then each `<history>`'s
+/// default transition (§scxml-3.10.2), by history id — the order the page
+/// writes them in. A history's default is a transition like any other: it
+/// has a source and targets, so it is drawn and described once too; it is
+/// the history's one transition, at index 0.
+pub fn transitions(model: &SCXMLModel) -> Vec<(Carrier, &str, usize, &[String])> {
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by(|a, b| (a.document_order, &a.id).cmp(&(b.document_order, &b.id)));
-    let mut out: Vec<(&str, usize, &[String])> = Vec::new();
+    let mut out: Vec<(Carrier, &str, usize, &[String])> = Vec::new();
     for s in states {
         for (index, t) in s.transitions.iter().enumerate() {
-            out.push((s.id.as_str(), index, t.targets.as_slice()));
+            out.push((Carrier::State, s.id.as_str(), index, t.targets.as_slice()));
         }
     }
     for (id, h) in &model.history_states {
         if !h.default_targets.is_empty() {
-            out.push((id.as_str(), 0, h.default_targets.as_slice()));
+            out.push((
+                Carrier::History,
+                id.as_str(),
+                0,
+                h.default_targets.as_slice(),
+            ));
         }
     }
     out
@@ -454,18 +483,22 @@ impl TransitionRef {
         lexicon: &crate::forge::page::Lexicon,
     ) -> Result<Vec<String>, boxes::BoxError> {
         use crate::forge::pseudo::{history_lines, transition_lines};
-        if let Some(t) = model
-            .states
-            .get(&self.source)
-            .and_then(|s| s.transitions.get(self.index))
-        {
-            return transition_lines(t, lexicon).map_err(boxes::BoxError::Unsupported);
-        }
-        match model.history_states.get(&self.source) {
-            Some(h) if self.index == 0 => {
-                history_lines(&self.source, h, lexicon).map_err(boxes::BoxError::Unsupported)
+        let missing = || boxes::BoxError::NotInModel(self.source.clone());
+        match self.carrier {
+            Carrier::State => {
+                let t = model
+                    .states
+                    .get(&self.source)
+                    .and_then(|s| s.transitions.get(self.index))
+                    .ok_or_else(missing)?;
+                transition_lines(t, lexicon).map_err(boxes::BoxError::Unsupported)
             }
-            _ => Err(boxes::BoxError::NotInModel(self.source.clone())),
+            Carrier::History => match model.history_states.get(&self.source) {
+                Some(h) if self.index == 0 => {
+                    history_lines(&self.source, h, lexicon).map_err(boxes::BoxError::Unsupported)
+                }
+                _ => Err(missing()),
+            },
         }
     }
 }
@@ -512,6 +545,7 @@ mod tests {
             for (index, t) in s.transitions.iter().enumerate() {
                 if t.targets.is_empty() {
                     expected.push(TransitionRef {
+                        carrier: Carrier::State,
                         source: s.id.clone(),
                         index,
                         target: None,
@@ -519,6 +553,7 @@ mod tests {
                 }
                 for target in &t.targets {
                     expected.push(TransitionRef {
+                        carrier: Carrier::State,
                         source: s.id.clone(),
                         index,
                         target: Some(target.clone()),
@@ -533,6 +568,7 @@ mod tests {
         for (id, h) in &m.history_states {
             for target in &h.default_targets {
                 expected.push(TransitionRef {
+                    carrier: Carrier::History,
                     source: id.clone(),
                     index: 0,
                     target: Some(target.clone()),

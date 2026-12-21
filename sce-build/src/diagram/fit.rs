@@ -27,7 +27,8 @@ use super::layout::{self, Laid};
 use super::metrics::{self, Face};
 use super::route::{self, Marker, Point, Routed};
 use super::words;
-use super::{split, Figure, FigureName, TransitionRef};
+use super::{split, Carrier, Figure, FigureName, TransitionRef};
+use crate::annotation_overlay::NodeKey;
 use crate::forge::page::Lexicon;
 use crate::model::SCXMLModel;
 
@@ -122,8 +123,9 @@ impl Page {
 pub struct Row {
     /// The number its arrows carry, 1-based within the figure.
     pub number: usize,
-    /// The state (or history) the transition belongs to, and its position
-    /// there — the same two fields as [`TransitionRef`].
+    /// What carries the transition, the state (or history) that does, and
+    /// its position there — the same three fields as [`TransitionRef`].
+    pub carrier: Carrier,
     pub source: String,
     pub index: usize,
     /// The transition as the statechart page writes it: its head, then its
@@ -136,7 +138,12 @@ pub struct Row {
 impl Row {
     /// Whether `t` is one of this row's arrows.
     pub fn describes(&self, t: &TransitionRef) -> bool {
-        self.source == t.source && self.index == t.index
+        self.carrier == t.carrier && self.source == t.source && self.index == t.index
+    }
+
+    /// The key of the transition the row describes, as its arrows carry it.
+    pub fn key(&self) -> NodeKey {
+        self.carrier.key(&self.source, self.index)
     }
 }
 
@@ -326,6 +333,7 @@ fn print_figure(
                 let height = line * lines.len().max(1) as f64;
                 table.push(Row {
                     number: table.len() + 1,
+                    carrier: t.carrier,
                     source: t.source.clone(),
                     index: t.index,
                     lines,
@@ -445,6 +453,7 @@ mod tests {
             for (i, r) in p.table.iter().enumerate() {
                 assert_eq!(r.number, i + 1, "numbers run 1.. within a figure");
                 let t = TransitionRef {
+                    carrier: r.carrier,
                     source: r.source.clone(),
                     index: r.index,
                     target: None,
@@ -455,8 +464,8 @@ mod tests {
         }
         let expected: Vec<(String, usize)> = crate::diagram::transitions(&m)
             .into_iter()
-            .filter(|(_, _, targets)| !targets.is_empty())
-            .map(|(s, i, _)| (s.to_string(), i))
+            .filter(|(_, _, _, targets)| !targets.is_empty())
+            .map(|(_, s, i, _)| (s.to_string(), i))
             .collect();
         let (mut got, mut want) = (rows.clone(), expected.clone());
         got.sort();

@@ -3683,7 +3683,11 @@ enum Commands {
     /// `nodes` is every node the shared walk yields with the requirement
     /// ids it claims — empty where nothing claims it, which is the
     /// element a reviewer is looking for. `fragments` is, per
-    /// requirement, the dependency closure its evidence rests on.
+    /// requirement, the dependency closure its evidence rests on. A node
+    /// that is an element a drawing shows carries that element's key as
+    /// `key`, one no other node shares; a node inside one carries the key
+    /// of the element it sits in as `within`
+    /// (`schemas/sce-annotation-overlay.v2.schema.json`).
     ///
     /// ⚠ The closure is the acceptance report's own, not a second
     /// derivation: it CONTAINS nodes that carry no `sce:req` (the arming

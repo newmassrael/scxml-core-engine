@@ -1,0 +1,311 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-annotation-overlay.v2.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE annotation overlay (wire schema v2)",
+  "description": "The object `sce-codegen annotation-overlay` prints and the codegen WASM's `annotation_overlay()` returns: every node of a statechart the requirements walk yields, each with the requirements it claims (empty where it claims none), and for each requirement the document claims the dependency closure its evidence rests on, exactly as the acceptance report derives it — including nodes that carry no requirement id. Every node is placed by the document's identifiers: a node that is an element a drawing shows (a state, a transition, an invoke) carries that element's key as `key`, and no two nodes of a document share one; a node that sits inside such an element (an action, a `<data>`) carries the key of the element it sits in as `within`; a top-level `<script>` or `<data>` carries neither. A key is an object whose fields name the kind of element it names — a state by `state_id`; a transition by `state_id` and `transition_index`; an invoke by `state_id` and `invoke_index`; a `<history>` by `history_id`; a history's default transition by `history_id` and `transition_index` 0 — and two keys are equal when they have the same fields with the same values. The print diagram (`schemas/sce-diagram.v1.schema.json`) and its SVG key what they draw with the same objects, so a host joins a requirement to the element that draws it by comparing keys, never by filtering on `node_type`. No overlay node is a `<history>` or its default transition: a history carries no requirement, and the content of its default transition is placed `within` that transition's key. Authoritative producer is sce-build/src/annotation_overlay.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "generator",
+    "nodes",
+    "fragments"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "description": "The version of this object's shape. A page that reads an overlay refuses one of a version it does not know.",
+      "const": 2
+    },
+    "generator": {
+      "description": "Digest of the sources of the generator that wrote the overlay, or `unavailable` for a build that could not read them. A version number identifies nothing here: the crate version is frozen pre-1.0.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$"
+    },
+    "nodes": {
+      "description": "Every node the requirements walk yields, claimed or not, in the walk's order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/node"
+      }
+    },
+    "fragments": {
+      "description": "One per requirement the document claims, in sorted order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/fragment"
+      }
+    }
+  },
+  "definitions": {
+    "state_key": {
+      "description": "A `<state>`, `<parallel>` or `<final>`, by its id.",
+      "type": "object",
+      "required": [
+        "state_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "transition_key": {
+      "description": "A `<transition>` of the state `state_id`, by its position among the state's transitions in document order, counted from 0.",
+      "type": "object",
+      "required": [
+        "state_id",
+        "transition_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transition_index": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "invoke_key": {
+      "description": "An `<invoke>` of the state `state_id`, by its position among the state's invokes in document order, counted from 0.",
+      "type": "object",
+      "required": [
+        "state_id",
+        "invoke_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invoke_index": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "history_key": {
+      "description": "A `<history>`, by its id.",
+      "type": "object",
+      "required": [
+        "history_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "history_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "history_default_key": {
+      "description": "The default transition of the `<history>` `history_id`: the one `<transition>` the history holds, so `transition_index` is always 0.",
+      "type": "object",
+      "required": [
+        "history_id",
+        "transition_index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "history_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transition_index": {
+          "const": 0
+        }
+      }
+    },
+    "node_key": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/state_key"
+        },
+        {
+          "$ref": "#/definitions/transition_key"
+        },
+        {
+          "$ref": "#/definitions/invoke_key"
+        },
+        {
+          "$ref": "#/definitions/history_key"
+        },
+        {
+          "$ref": "#/definitions/history_default_key"
+        }
+      ]
+    },
+    "node": {
+      "description": "One node, and the requirement ids it claims, verbatim and in document order.",
+      "type": "object",
+      "required": [
+        "node_path",
+        "node_type",
+        "requirements"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "node_path": {
+          "description": "SCE's identity for the node, as the requirements report writes it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "node_type": {
+          "enum": [
+            "state",
+            "transition",
+            "invoke",
+            "action",
+            "data"
+          ]
+        },
+        "key": {
+          "$ref": "#/definitions/node_key"
+        },
+        "within": {
+          "$ref": "#/definitions/node_key"
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "node_type": {
+                "const": "state"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/state_key"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "node_type": {
+                "const": "transition"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/transition_key"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "node_type": {
+                "const": "invoke"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/definitions/invoke_key"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "node_type": {
+                "enum": [
+                  "action",
+                  "data"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "key"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "within"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "fragment": {
+      "description": "One requirement, and the closure its evidence depends on.",
+      "type": "object",
+      "required": [
+        "requirement",
+        "dependencies"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requirement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "node_path",
+              "relation"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "node_path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "relation": {
+                "enum": [
+                  "cited",
+                  "arming-send",
+                  "cancel-of-arming-send",
+                  "target-entry",
+                  "source-exit",
+                  "transition-action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

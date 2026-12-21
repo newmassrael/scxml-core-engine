@@ -13,6 +13,7 @@
 use super::metrics::{self, Face, Unmeasured};
 use super::words::{self, Phrase};
 use super::{Diagram, End, Figure, FigureName};
+use crate::annotation_overlay::NodeKey;
 use crate::forge::page::{Lexicon, Word};
 use crate::forge::pseudo::{action_lines, Unsupported};
 use crate::model::SCXMLModel;
@@ -95,6 +96,10 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct SizedBox {
     pub kind: BoxKind,
+    /// The key of what the box stands for — a state, or a `<history>` —
+    /// decided here, where the model is read, so a renderer keys the box
+    /// without reading it.
+    pub key: NodeKey,
     pub outline: Outline,
     pub lines: Vec<Line>,
     pub width: f64,
@@ -173,6 +178,7 @@ pub fn boxes(
             let head = format!("{sid}  {} {}", word(Word::History), h.history_type);
             out.push(sized(
                 BoxKind::State(sid.clone()),
+                NodeKey::history(sid),
                 Outline::History,
                 vec![title(head)],
                 style,
@@ -211,7 +217,13 @@ pub fn boxes(
                 lines.push(code(l));
             }
         }
-        out.push(sized(BoxKind::State(sid.clone()), outline, lines, style)?);
+        out.push(sized(
+            BoxKind::State(sid.clone()),
+            NodeKey::state(sid),
+            outline,
+            lines,
+            style,
+        )?);
     }
     for f in &figure.folded {
         let opens = format!(
@@ -221,6 +233,7 @@ pub fn boxes(
         );
         out.push(sized(
             BoxKind::Folded(f.clone()),
+            NodeKey::state(f),
             Outline::Folded,
             vec![title(f.clone()), prose(opens)],
             style,
@@ -231,8 +244,15 @@ pub fn boxes(
         if let Some(home) = diagram.home_of(e) {
             lines.push(prose(format!("({})", title_of(home)?)));
         }
+        // An arrow may reach a `<history>` drawn in another figure.
+        let key = if model.history_states.contains_key(e) {
+            NodeKey::history(e)
+        } else {
+            NodeKey::state(e)
+        };
         out.push(sized(
             BoxKind::Elsewhere(e.clone()),
+            key,
             Outline::Elsewhere,
             lines,
             style,
@@ -243,6 +263,7 @@ pub fn boxes(
 
 fn sized(
     kind: BoxKind,
+    key: NodeKey,
     outline: Outline,
     lines: Vec<Line>,
     style: Style,
@@ -256,6 +277,7 @@ fn sized(
     }
     Ok(SizedBox {
         kind,
+        key,
         outline,
         lines,
         width: width + 2.0 * style.padding,
@@ -320,6 +342,7 @@ mod tests {
             "{text:?}"
         );
         let tick = crate::diagram::TransitionRef {
+            carrier: crate::diagram::Carrier::State,
             source: "unlocked".into(),
             index: 0,
             target: None,

@@ -24,14 +24,15 @@
 //! # Keys
 //!
 //! Every element is keyed by the document's identifiers through
-//! [`NodeKey`], the annotation overlay's own key: a box by the id of the
-//! state it stands for; an arrow by each transition it stands for, the id of
-//! the state (or `<history>`) that carries it and its position there in
-//! document order, with the target this arrow reaches; a table row by the
-//! transition it describes. The SVG writes the same keys on the same
-//! elements, from the functions below. A host joins a requirement to what
-//! draws it by matching an overlay node of `node_type` `state` or
-//! `transition` on `state_id` and `transition_index`.
+//! [`NodeKey`], the annotation overlay's own key, written as the same object
+//! the overlay writes: a box by the state or `<history>` it stands for; an
+//! arrow by each transition it stands for — a state's by the state and its
+//! position there in document order, a history's default by the history —
+//! with the target this arrow reaches; a table row by the transition it
+//! describes. The SVG writes the same keys on the same elements. A key names
+//! one element of the document, so a host joins a requirement to what draws
+//! it by finding the overlay node whose `key` (or, for an action, whose
+//! `within`) is equal to the element's key.
 //!
 //! # Coordinates
 //!
@@ -44,7 +45,7 @@
 use serde::Serialize;
 
 use super::boxes::{BoxKind, Line, Outline, Style};
-use super::fit::{Printed, Row};
+use super::fit::Printed;
 use super::metrics::Face;
 use super::route::Point;
 use super::svg::coordinate;
@@ -125,11 +126,6 @@ impl Serialize for BoxRole {
     }
 }
 
-/// The key of a box: the state it stands for.
-pub fn box_key(kind: &BoxKind) -> NodeKey {
-    NodeKey::state(kind.state())
-}
-
 /// The keys of an arrow: each transition it stands for, with the target it
 /// reaches, in the arrow's own order.
 pub fn arrow_keys(arrow: &Arrow) -> Vec<TransitionKey> {
@@ -138,11 +134,6 @@ pub fn arrow_keys(arrow: &Arrow) -> Vec<TransitionKey> {
         .iter()
         .map(super::TransitionRef::arrow_key)
         .collect()
-}
-
-/// The key of a table row: the transition it describes.
-pub fn row_key(row: &Row) -> NodeKey {
-    NodeKey::transition(&row.source, row.index)
 }
 
 /// Type sizes and spacing of a figure, in points.
@@ -184,8 +175,7 @@ pub struct FigureJson {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoxJson {
     pub role: BoxRole,
-    /// The state the box stands for, as `state_id`.
-    #[serde(flatten)]
+    /// What the box stands for: a state, or a `<history>`.
     pub key: NodeKey,
     pub outline: Outline,
     /// The outline's rectangle; for the frame, the whole container.
@@ -244,7 +234,7 @@ pub struct ArrowJson {
 /// One transition an arrow stands for.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ArrowTransition {
-    /// `state_id`, `transition_index` and `target`, written inline.
+    /// `key` and `target`, written inline.
     #[serde(flatten)]
     pub key: TransitionKey,
     /// The figure whose table describes it.
@@ -267,8 +257,7 @@ pub struct MarkerJson {
 pub struct RowJson {
     /// The number its arrows carry.
     pub number: usize,
-    /// The transition it describes, as `state_id` and `transition_index`.
-    #[serde(flatten)]
+    /// The transition it describes.
     pub key: NodeKey,
     /// The transition as the statechart page writes it.
     pub lines: Vec<String>,
@@ -332,7 +321,7 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
         // the drawing's origin, and the container's own box as its header.
         boxes.push(BoxJson {
             role: BoxRole::Frame,
-            key: box_key(kind),
+            key: frame.sized.key.clone(),
             outline: frame.sized.outline,
             x: coordinate(frame.x),
             y: coordinate(frame.y),
@@ -350,7 +339,7 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
         let role = BoxRole::of(kind);
         boxes.push(BoxJson {
             role,
-            key: box_key(kind),
+            key: placed.sized.key.clone(),
             outline: placed.sized.outline,
             x: coordinate(placed.x),
             y: coordinate(placed.y),
@@ -425,7 +414,7 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
             .iter()
             .map(|r| RowJson {
                 number: r.number,
-                key: row_key(r),
+                key: r.key(),
                 lines: r.lines.clone(),
                 top: coordinate(r.top),
             })
@@ -443,6 +432,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     const SCHEMA: &str = include_str!("../../../schemas/sce-diagram.v1.schema.json");
+    const OVERLAY_SCHEMA: &str =
+        include_str!("../../../schemas/sce-annotation-overlay.v2.schema.json");
 
     /// A machine whose figures reach every role a box has, a brief arrow, a
     /// box describing a targetless transition, a `<history>` and its
@@ -600,7 +591,7 @@ mod tests {
             arrows
                 .iter()
                 .flat_map(|a| a["transitions"].as_array().expect("transitions"))
-                .any(|t| t["state_id"] == "back"),
+                .any(|t| t["key"]["history_id"] == "back"),
             "a history's default is an arrow too"
         );
         assert!(doc["figures"][0].get("initial").is_some());
@@ -657,11 +648,16 @@ mod tests {
             changed("a document of no figure", &|d| {
                 d["figures"] = serde_json::json!([])
             }),
-            changed("a box without its state", &|d| {
+            changed("a box without its key", &|d| {
                 d["figures"][sf]["boxes"][sb]
                     .as_object_mut()
                     .expect("a box")
-                    .remove("state_id");
+                    .remove("key");
+            }),
+            changed("a box keyed as an invoke", &|d| {
+                let id = d["figures"][sf]["boxes"][sb]["key"]["state_id"].clone();
+                d["figures"][sf]["boxes"][sb]["key"] =
+                    serde_json::json!({"state_id": id, "invoke_index": 0});
             }),
             changed("a box of a role the diagram does not have", &|d| {
                 d["figures"][sf]["boxes"][sb]["role"] = serde_json::json!("junction")
@@ -684,10 +680,10 @@ mod tests {
             changed("a figure named by a number", &|d| {
                 d["figures"][0]["name"] = serde_json::json!({"kind": "figure", "state": "4"})
             }),
-            changed("an arrow's transition without its position", &|d| {
-                d["figures"][af]["arrows"][aa]["transitions"][0]
+            changed("an arrow's transition keyed as a state", &|d| {
+                d["figures"][af]["arrows"][aa]["transitions"][0]["key"]
                     .as_object_mut()
-                    .expect("a transition")
+                    .expect("a key")
                     .remove("transition_index");
             }),
             changed("an arrow's transition without its target", &|d| {
@@ -703,11 +699,14 @@ mod tests {
             changed("a point of three numbers", &|d| {
                 d["figures"][af]["arrows"][aa]["label_at"] = serde_json::json!([1.0, 2.0, 3.0])
             }),
-            changed("a row without its state", &|d| {
+            changed("a row without its key", &|d| {
                 d["figures"][rf]["rows"][rr]
                     .as_object_mut()
                     .expect("a row")
-                    .remove("state_id");
+                    .remove("key");
+            }),
+            changed("a row keyed as a history", &|d| {
+                d["figures"][rf]["rows"][rr]["key"] = serde_json::json!({"history_id": "back"})
             }),
         ];
         for (what, instance) in changes {
@@ -718,11 +717,49 @@ mod tests {
         }
     }
 
+    /// The keys the overlay places its nodes by: each node's `key`, and the
+    /// `within` of each node that sits in an element.
+    fn overlay_keys(
+        overlay: &crate::annotation_overlay::AnnotationOverlay,
+    ) -> (Vec<NodeKey>, BTreeSet<NodeKey>) {
+        use crate::annotation_overlay::Place;
+        let mut is = Vec::new();
+        let mut within = BTreeSet::new();
+        for node in &overlay.nodes {
+            match &node.place {
+                Some(Place::Is(key)) => is.push(key.clone()),
+                Some(Place::Within(key)) => {
+                    within.insert(key.clone());
+                }
+                None => {}
+            }
+        }
+        (is, within)
+    }
+
+    /// The keys a document's figures draw: every box's, and every
+    /// transition's an arrow, a row or a box's own lines stand for.
+    fn drawn_keys(doc: &DiagramDocument) -> (BTreeSet<NodeKey>, BTreeSet<NodeKey>) {
+        let mut boxes = BTreeSet::new();
+        let mut transitions = BTreeSet::new();
+        for figure in &doc.figures {
+            for b in &figure.boxes {
+                boxes.insert(b.key.clone());
+                transitions.extend(b.in_place.iter().cloned());
+            }
+            for a in &figure.arrows {
+                transitions.extend(a.transitions.iter().map(|t| t.key.key.clone()));
+            }
+            transitions.extend(figure.rows.iter().map(|r| r.key.clone()));
+        }
+        (boxes, transitions)
+    }
+
     /// Every element is keyed as the annotation overlay keys the node it
-    /// draws: the states the figures box are the overlay's state nodes, and
-    /// the transitions the arrows, the rows and the boxes' own lines stand
-    /// for are its transition nodes — so a requirement a node claims joins
-    /// the element that draws it.
+    /// draws: the states the figures box and the transitions the arrows, the
+    /// rows and the boxes' own lines stand for are exactly the overlay's
+    /// keys — compared as keys, with no filter on what kind of node each is —
+    /// so a requirement a node claims joins the element that draws it.
     #[test]
     fn every_key_joins_the_annotation_overlay() {
         let model = parse(
@@ -739,29 +776,10 @@ mod tests {
 </scxml>"#,
         );
         let overlay = crate::annotation_overlay::overlay(&model);
-        let of_type = |t: &str| -> BTreeSet<NodeKey> {
-            overlay
-                .nodes
-                .iter()
-                .filter(|n| n.node_type == t)
-                .map(|n| n.key.clone())
-                .collect()
-        };
-        let doc = drawn(&model);
-        let mut states = BTreeSet::new();
-        let mut transitions = BTreeSet::new();
-        for figure in &doc.figures {
-            for b in &figure.boxes {
-                states.insert(b.key.clone());
-                transitions.extend(b.in_place.iter().cloned());
-            }
-            for a in &figure.arrows {
-                transitions.extend(a.transitions.iter().map(|t| t.key.key.clone()));
-            }
-            transitions.extend(figure.rows.iter().map(|r| r.key.clone()));
-        }
-        assert_eq!(states, of_type("state"));
-        assert_eq!(transitions, of_type("transition"));
+        let (is, _) = overlay_keys(&overlay);
+        let (boxes, transitions) = drawn_keys(&drawn(&model));
+        let drawn: BTreeSet<NodeKey> = boxes.union(&transitions).cloned().collect();
+        assert_eq!(drawn, is.iter().cloned().collect::<BTreeSet<NodeKey>>());
 
         let claimed: Vec<&crate::annotation_overlay::OverlayNode> = overlay
             .nodes
@@ -770,9 +788,135 @@ mod tests {
             .collect();
         assert_eq!(claimed.len(), 4, "{claimed:?}");
         for node in claimed {
+            let Some(crate::annotation_overlay::Place::Is(key)) = &node.place else {
+                panic!("{node:?} is no element");
+            };
             assert!(
-                states.contains(&node.key) || transitions.contains(&node.key),
+                drawn.contains(key),
                 "{node:?} joins nothing the figures draw"
+            );
+        }
+    }
+
+    /// No two different elements of a document share a key, in the overlay
+    /// or in the figures: an invoke and a transition of the same state, a
+    /// `<history>` and its default transition, a state and its transitions
+    /// are each told apart by the key alone. And the keys of the two outputs
+    /// are one key: the history's default the figures draw is the element the
+    /// overlay places the default's content in.
+    #[test]
+    fn no_two_elements_of_a_document_share_a_key() {
+        let model = parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle">
+  <state id="idle">
+    <transition event="go" target="busy" sce:req="REQ-T"/>
+    <invoke type="scxml" src="child.scxml" sce:req="REQ-I"/>
+  </state>
+  <state id="busy" initial="work">
+    <history id="back"><transition target="work"><raise event="resumed"/></transition></history>
+    <state id="work"><transition event="pause" target="back"/></state>
+  </state>
+</scxml>"#,
+        );
+        let overlay = crate::annotation_overlay::overlay(&model);
+        let (is, within) = overlay_keys(&overlay);
+        let unique: BTreeSet<&NodeKey> = is.iter().collect();
+        assert_eq!(
+            unique.len(),
+            is.len(),
+            "two overlay nodes share a key: {is:?}"
+        );
+        let invoke = NodeKey::invoke("idle", 0);
+        let transition = NodeKey::transition("idle", 0);
+        assert!(is.contains(&invoke) && is.contains(&transition), "{is:?}");
+        for (key, claim) in [(&invoke, "REQ-I"), (&transition, "REQ-T")] {
+            let claims: Vec<&Vec<String>> = overlay
+                .nodes
+                .iter()
+                .filter(|n| n.place == Some(crate::annotation_overlay::Place::Is(key.clone())))
+                .map(|n| &n.requirements)
+                .collect();
+            assert_eq!(claims, [&vec![claim.to_string()]], "{key:?}");
+        }
+
+        let doc = drawn(&model);
+        for figure in &doc.figures {
+            let boxes: Vec<&NodeKey> = figure.boxes.iter().map(|b| &b.key).collect();
+            let rows: Vec<&NodeKey> = figure.rows.iter().map(|r| &r.key).collect();
+            let arrows: Vec<&TransitionKey> = figure
+                .arrows
+                .iter()
+                .flat_map(|a| a.transitions.iter().map(|t| &t.key))
+                .collect();
+            for (what, count, distinct) in [
+                (
+                    "boxes",
+                    boxes.len(),
+                    boxes.iter().collect::<BTreeSet<_>>().len(),
+                ),
+                (
+                    "rows",
+                    rows.len(),
+                    rows.iter().collect::<BTreeSet<_>>().len(),
+                ),
+                (
+                    "arrows",
+                    arrows.len(),
+                    arrows.iter().collect::<BTreeSet<_>>().len(),
+                ),
+            ] {
+                assert_eq!(count, distinct, "{:?}: two {what} share a key", figure.name);
+            }
+        }
+        let (boxes, transitions) = drawn_keys(&doc);
+        assert!(
+            boxes.is_disjoint(&transitions),
+            "a box and a transition share a key: {:?}",
+            boxes.intersection(&transitions).collect::<Vec<_>>()
+        );
+        let history = NodeKey::history("back");
+        let default = NodeKey::history_default("back");
+        assert!(boxes.contains(&history), "{boxes:?}");
+        assert!(transitions.contains(&default), "{transitions:?}");
+        assert!(
+            within.contains(&default),
+            "the default's content is placed in the default the figures draw: {within:?}"
+        );
+        // Every element the figures draw that the overlay holds a node for
+        // is that node's key; a history, which the model keeps no
+        // requirement on, is the one element no overlay node is.
+        for key in boxes.iter().chain(&transitions) {
+            match key {
+                NodeKey::History { .. } | NodeKey::HistoryDefault { .. } => {
+                    assert!(!is.contains(key), "{key:?}")
+                }
+                _ => assert!(is.contains(key), "{key:?} is no overlay node"),
+            }
+        }
+    }
+
+    /// The overlay and the figures write one key: each kind of key the
+    /// figures draw is defined in the diagram's schema exactly as the
+    /// overlay's schema defines it.
+    #[test]
+    fn the_diagram_and_the_overlay_schemas_define_one_key() {
+        let overlay: serde_json::Value =
+            serde_json::from_str(OVERLAY_SCHEMA).expect("the overlay schema is JSON");
+        let diagram = schema();
+        for kind in [
+            "state_key",
+            "transition_key",
+            "history_key",
+            "history_default_key",
+        ] {
+            assert!(
+                diagram["definitions"][kind].is_object(),
+                "the diagram schema has no {kind}"
+            );
+            assert_eq!(
+                diagram["definitions"][kind], overlay["definitions"][kind],
+                "{kind}"
             );
         }
     }
