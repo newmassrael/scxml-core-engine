@@ -339,7 +339,9 @@ def test_a_restored_put_if_is_answered_with_the_first_result_of_its_invocation()
     def carried_out(event):
         if event.start is not None:
             params = {name: values[0] for name, values in event.start.params.items() if values}
-            invocation = Invocation(event.start.session_id, event.start.invoke_id, event.start.start)
+            invocation = Invocation(
+                event.start.session_id, event.start.invoke_id, event.start.start, event.start.incarnation
+            )
             host.start("sce-host-kv-put-if", invocation, params)
         return None
 
@@ -368,6 +370,23 @@ def test_a_restored_put_if_is_answered_with_the_first_result_of_its_invocation()
     starts = host.take_starts()
     assert [(start.id, start.number) for start in starts] == [("putif", 1), ("putif", 1), ("putif", 2)]
     assert {start.session_id for start in starts} == {saved.session_id}
+
+
+def test_a_put_if_of_another_incarnation_is_an_operation_of_its_own() -> None:
+    """docs/adr/0150, D6: a session made again under the id an earlier one had
+    holds another incarnation, so its first start of an ``<invoke>`` is not the
+    earlier session's repeated and the host judges the store for it; the same
+    incarnation, held in another object, is the same identity."""
+    host = ReferenceHost(ScriptedClock(), _ScriptTransport())
+    params = {"key": "k", "value": "a", "expected_version": "0"}
+    wrote = host.start("sce-host-kv-put-if", Invocation("session", "putif", 1, bytes(range(16))), params)
+    assert wrote is not None and json.loads(wrote.data)["written"] is True
+    again = host.start("sce-host-kv-put-if", Invocation("session", "putif", 1, bytes(bytearray(range(16)))), params)
+    assert again == wrote, "the repeat is answered with the first result"
+    for incarnation in (bytes([0xEE] * 16), None):
+        other = host.start("sce-host-kv-put-if", Invocation("session", "putif", 1, incarnation), params)
+        assert other is not None and json.loads(other.data)["written"] is False, incarnation
+    assert host.store_entries() == [("k", "a")]
 
 
 def test_a_machine_reads_the_clock_of_its_host() -> None:

@@ -13,17 +13,37 @@ draws one (:func:`draw`), a UUID version 4 in lowercase hexadecimal with hyphens
 the one spelling every backend draws, so no reader can tell which backend drew
 it. A restore binds the saved id instead of either, since the session carries on.
 
+A root also has an incarnation (docs/adr/0150, D6): 16 bytes drawn with its id
+when it is created, from the source the id is drawn from (``os.urandom``), so a
+session made again under the id an earlier one had is told apart from it. A
+restore keeps it, every session of a tree holds its root's, and a host keys what
+it keeps of an invocation under it beside the session id, the invoke id and the
+start. A saved state writes it once, at its root, as :func:`incarnation_text`.
+
 Cross-language siblings: ``backends/go/runtime/session_id.go``,
-``com.sce.runtime.SessionId`` (Kotlin) and ``sce_rust_runtime::helpers::session_id``
-(Rust).
+``com.sce.runtime.SessionId`` and ``com.sce.runtime.Incarnation`` (Kotlin) and
+``sce_rust_runtime::helpers::session_id`` (Rust).
 """
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Optional
 
-__all__ = ["draw", "is_nmtoken", "refusal_of"]
+__all__ = [
+    "INCARNATION_SIZE",
+    "draw",
+    "draw_incarnation",
+    "incarnation_of_text",
+    "incarnation_refusal_of",
+    "incarnation_text",
+    "is_nmtoken",
+    "refusal_of",
+]
+
+# How many bytes an incarnation is.
+INCARNATION_SIZE = 16
 
 
 def refusal_of(session_id: str) -> Optional[str]:
@@ -52,6 +72,34 @@ def draw() -> str:
     (RFC 9562, section 5.4) in lowercase hexadecimal in groups of 8, 4, 4, 4 and
     12, for a session whose host gave none."""
     return str(uuid.uuid4())
+
+
+def draw_incarnation() -> bytes:
+    """An incarnation drawn from the platform's randomness, the source :func:`draw`
+    draws from, for a root whose host gives none."""
+    return os.urandom(INCARNATION_SIZE)
+
+
+def incarnation_refusal_of(incarnation: bytes) -> Optional[str]:
+    """Why ``incarnation`` is not an incarnation a host may give a root, or
+    ``None`` when it is one: 16 bytes."""
+    if not isinstance(incarnation, bytes) or len(incarnation) != INCARNATION_SIZE:
+        return f"an incarnation is {INCARNATION_SIZE} bytes, and {incarnation!r} is not"
+    return None
+
+
+def incarnation_text(incarnation: bytes) -> str:
+    """``incarnation`` in 32 lowercase hexadecimal digits, the one spelling a saved
+    state writes and :func:`incarnation_of_text` reads back."""
+    return incarnation.hex()
+
+
+def incarnation_of_text(text: str) -> Optional[bytes]:
+    """The incarnation ``text`` spells in 32 lowercase hexadecimal digits, or
+    ``None`` for any other text."""
+    if len(text) != 2 * INCARNATION_SIZE or any(c not in "0123456789abcdef" for c in text):
+        return None
+    return bytes.fromhex(text)
 
 
 def _is_name_start_char(c: int) -> bool:
