@@ -71,6 +71,10 @@ const NAMING_CONTEXT: &[u8] = b"sce-key-naming";
 pub const ISSUING_KEY_ID: &str = "issuing:credentials";
 /// What the issuing key is labelled, for the operator who lists the store's keys.
 const ISSUING_LABEL: &str = "the key bearer tokens are issued under";
+/// The id of the key a host tags the identity of an outbound exchange under, the key its
+/// `Idempotency-Key` is spelled from (ADR 0150, D6; `crate::idempotency`): a MAC key of the ring
+/// no statechart names.
+pub const IDEMPOTENCY_KEY_ID: &str = "idempotency:exchanges";
 /// The id of the key a host signs its audit log's checkpoints under (ADR 0109, D7 and D14): a
 /// signing key of the ring no statechart names.
 pub const AUDIT_SIGNING_KEY_ID: &str = "audit:sign";
@@ -550,6 +554,32 @@ impl Keyring {
             random,
         )?;
         let key = self.material(ISSUING_KEY_ID, Purpose::Tag)?;
+        Ok(hmac_sha256(&key[..], message))
+    }
+
+    /// The HMAC-SHA-256 of `message` under the idempotency key ([`IDEMPOTENCY_KEY_ID`]), the key a
+    /// host spells the `Idempotency-Key` of an outbound exchange from (ADR 0150, D6;
+    /// `crate::idempotency`). The key is drawn as the issuing key is, at the store's first tag,
+    /// and is the same in every process that shares the store, so a repeat of an invocation in
+    /// another process sends the key the first attempt sent. Retired by the operator, it tags
+    /// nothing more ([`KeyError::Retired`]).
+    pub fn idempotency_tag(
+        &self,
+        message: &[u8],
+        now_ms: u64,
+        random: &mut dyn RandomSource,
+    ) -> Result<[u8; TAG_BYTES], KeyError> {
+        self.keep_drawn(
+            &Reserved {
+                id: IDEMPOTENCY_KEY_ID,
+                key_use: KeyUse::Mac,
+                algorithm: algorithm_of(KeyUse::Mac),
+                label: "the key the idempotency keys of outbound exchanges are tagged under",
+            },
+            now_ms,
+            random,
+        )?;
+        let key = self.material(IDEMPOTENCY_KEY_ID, Purpose::Tag)?;
         Ok(hmac_sha256(&key[..], message))
     }
 
