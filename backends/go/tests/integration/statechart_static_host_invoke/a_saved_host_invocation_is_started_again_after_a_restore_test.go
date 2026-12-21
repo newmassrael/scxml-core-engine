@@ -17,10 +17,11 @@
 //
 // Driven entirely on a manual clock: no case sleeps, and none can be decided by
 // how loaded the build machine is. The shared instance
-// `saved/statechart_static_host_invoke_running.json` is the format-4 text every
-// backend writes (docs/adr/0107, D4); the format-3 text of the same run, under
-// `saved/format3/`, and the format-1 text, under `saved/format1/`, still
-// restore.
+// `saved/statechart_static_host_invoke_running.json` is the format-5 text every
+// backend writes (docs/adr/0107, D4; docs/adr/0150, D6); the format-4 text of
+// the same run, under `saved/format4/`, restores under the identity it had, with
+// no incarnation, and the format-3 text, under `saved/format3/`, and the
+// format-1 text, under `saved/format1/`, still restore.
 
 package statechart_static_host_invoke
 
@@ -32,6 +33,7 @@ import (
 	"testing"
 
 	sce "github.com/newmassrael/sce-go-runtime"
+	scegotest "github.com/newmassrael/sce-go-tests/harness"
 )
 
 const (
@@ -59,10 +61,30 @@ func sharedText(t *testing.T, format1 bool) string {
 // invocation held its start number.
 func format3Text(t *testing.T) string {
 	t.Helper()
+	return savedText(t, "format3")
+}
+
+// format4Text is the same run as format 4 wrote it, before a root held its
+// incarnation, and format4ReadAs what every backend writes when it restores
+// that text and saves at once: format 5, with no incarnation.
+func format4Text(t *testing.T) string {
+	t.Helper()
+	return savedText(t, "format4")
+}
+
+func format4ReadAs(t *testing.T) string {
+	t.Helper()
+	return savedText(t, filepath.Join("format4", "read_as"))
+}
+
+// savedText is the run's saved text in the directory dir of the shared host
+// fixtures.
+func savedText(t *testing.T, dir string) string {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "sce-build", "tests", "fixtures",
-		"host_processor", "saved", "format3", "statechart_static_host_invoke_running.json"))
+		"host_processor", "saved", dir, "statechart_static_host_invoke_running.json"))
 	if err != nil {
-		t.Fatalf("the format-3 saved state: %v", err)
+		t.Fatalf("the saved state in %s: %v", dir, err)
 	}
 	return strings.TrimSpace(string(raw))
 }
@@ -109,7 +131,7 @@ func sameRequest(a, b sce.HostInvokeRequest) bool {
 func working(t *testing.T) (*Engine, *StatechartStaticHostInvokePolicy, *host) {
 	t.Helper()
 	policy := NewStatechartStaticHostInvokePolicy()
-	if err := policy.SetSessionID("fixture-root"); err != nil {
+	if err := policy.SetSessionIdentity("fixture-root", scegotest.FixtureIncarnation); err != nil {
 		t.Fatal(err)
 	}
 	engine := sce.NewEngine[StatechartStaticHostInvokeState, StatechartStaticHostInvokeEvent](&policy)
@@ -197,9 +219,9 @@ func TestAMachineIsSavedWithTheRequestItsInvocationWasStartedWith(t *testing.T) 
 }
 
 func TestARestoreAsksNothingOfTheHostUntilTheMachineIsDriven(t *testing.T) {
-	// From the format-4 text, and from the format-3 and format-1 texts of the
-	// same run.
-	for _, text := range []string{sharedText(t, false), format3Text(t), sharedText(t, true)} {
+	// From the format-5 text, and from the format-4, format-3 and format-1 texts
+	// of the same run.
+	for _, text := range []string{sharedText(t, false), format4Text(t), format3Text(t), sharedText(t, true)} {
 		engine, _, log := restored(t, text, 1000)
 		if len(log.log) != 0 {
 			t.Error("the restore itself calls nobody")
@@ -236,18 +258,82 @@ func TestARestoredInvocationIsStartedAgainFromTheRequestItWasSavedWith(t *testin
 	if !sameRequest(again, first) {
 		t.Errorf("the same request, not one evaluated again:\n%+v\n%+v", again, first)
 	}
-	// docs/adr/0107, D4: the same invocation, under the identity it had.
+	// docs/adr/0107, D4, and docs/adr/0150, D6: the same invocation, under the
+	// identity it had, its root's incarnation among it.
 	if again.Start != first.Start || again.SessionID != first.SessionID {
 		t.Errorf("restarted as start %d of %q, and it was start %d of %q",
 			again.Start, again.SessionID, first.Start, first.SessionID)
+	}
+	if first.Incarnation == nil || *first.Incarnation != scegotest.FixtureIncarnation {
+		t.Errorf("the first start was handed the incarnation %v", first.Incarnation)
+	}
+	if !sce.SameIncarnation(again.Incarnation, first.Incarnation) {
+		t.Errorf("restarted under the incarnation %v, and it was %v", again.Incarnation, first.Incarnation)
+	}
+}
+
+// docs/adr/0150, D6: a state saved before a root held its incarnation restores
+// under the identity it had, which held none, and is saved again without one.
+func TestAFormat4InvocationIsStartedAgainUnderTheIdentityItHad(t *testing.T) {
+	engine, _, log := restored(t, format4Text(t), 1000)
+	saved, err := StatechartStaticHostInvokeSaveAt(engine, savedAtMs+1000)
+	if err != nil {
+		t.Fatalf("saves: %v", err)
+	}
+	if got, want := saved.ToJSON(), format4ReadAs(t); got != want {
+		t.Errorf("saved as\n%s\nread_as/ holds\n%s", got, want)
+	}
+	engine.Tick()
+	all := log.starts()
+	if len(all) != 1 {
+		t.Fatalf("one start: %+v", all)
+	}
+	again := all[0]
+	if !again.Restarted || again.SessionID != "fixture-root" || again.Start != 1 {
+		t.Errorf("restarted as %+v", again)
+	}
+	if again.Incarnation != nil {
+		t.Errorf("an incarnation was made up for it: %s", again.Incarnation.Text())
+	}
+}
+
+// docs/adr/0150, D6: a session made again under the id it had, as a host whose
+// process started again makes it, draws another incarnation, so the identity its
+// invocation hands the host is not its earlier life's.
+func TestASessionMadeAgainUnderItsIDHandsItsHostAnotherIncarnation(t *testing.T) {
+	life := func() sce.HostInvokeRequest {
+		policy := NewStatechartStaticHostInvokePolicy()
+		if err := policy.SetSessionID("fixture-root"); err != nil {
+			t.Fatal(err)
+		}
+		engine := sce.NewEngine[StatechartStaticHostInvokeState, StatechartStaticHostInvokeEvent](&policy)
+		engine.SetClock(sce.NewManualClock(0))
+		log := &host{}
+		log.register(engine)
+		if err := engine.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		engine.RaiseExternalByName("start", "")
+		engine.Tick()
+		return log.starts()[0]
+	}
+	first, second := life(), life()
+	if first.SessionID != "fixture-root" || second.SessionID != "fixture-root" || first.Start != 1 || second.Start != 1 {
+		t.Fatalf("the lives started %+v and %+v", first, second)
+	}
+	if first.Incarnation == nil || second.Incarnation == nil {
+		t.Fatalf("a life drew no incarnation: %v, %v", first.Incarnation, second.Incarnation)
+	}
+	if *first.Incarnation == *second.Incarnation {
+		t.Errorf("both lives drew the incarnation %s", first.Incarnation.Text())
 	}
 }
 
 // docs/adr/0107, D4: a restore repeats a running start under its number, and a
 // start the document makes afterwards is numbered on from the count the saved
-// state carried, from the format-4 text and from the format-3 text alike.
+// state carried, from the format-5, format-4 and format-3 texts alike.
 func TestAStartAfterTheRestoredOneTakesTheNextNumber(t *testing.T) {
-	for _, text := range []string{sharedText(t, false), format3Text(t)} {
+	for _, text := range []string{sharedText(t, false), format4Text(t), format3Text(t)} {
 		engine, _, log := restored(t, text, 1000)
 		engine.Tick()
 		// Leaving cancels the restarted invocation; starting again is a new start.
