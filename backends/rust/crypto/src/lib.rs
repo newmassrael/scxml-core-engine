@@ -39,6 +39,7 @@ pub mod cose;
 pub mod credential;
 pub mod ed25519;
 pub mod equal;
+pub mod idempotency;
 pub mod keyring;
 pub mod mac;
 pub mod password;
