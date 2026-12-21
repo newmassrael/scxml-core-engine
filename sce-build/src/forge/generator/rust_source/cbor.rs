@@ -1306,6 +1306,7 @@ mod tests {
         CborUnion {
             alias: "Payment".to_string(),
             name: "order_payment".to_string(),
+            tag_enum: "order_method".to_string(),
             cases: vec![
                 case("card", 0, Some(card)),
                 case("cash", 1, None),

@@ -2031,6 +2031,11 @@ pub struct CborUnion {
     pub alias: String,
     /// The name of its document.
     pub name: String,
+    /// The name of the document of its tag's enum, whose variants name the
+    /// cases in the type the union's unit declares: the constant a C11 value's
+    /// tag holds for each case. The alias itself where the union's scope holds
+    /// no document of it, as a scope built by hand may not.
+    pub tag_enum: String,
     /// Its cases, in the declaration order of its tag's enum.
     pub cases: Vec<CborCase>,
 }
@@ -2348,6 +2353,11 @@ fn union_shape(
 ) -> Result<CborUnion, String> {
     let union = crate::forge::value_type::enter_union(alias, env, records)
         .map_err(|_| alias.to_string())?;
+    let tag_enum = union
+        .scope
+        .enums
+        .get(&union.tag_enum)
+        .map_or_else(|| union.tag_enum.clone(), |e| e.name.clone());
     let mut cases = Vec::with_capacity(union.cases.len());
     let mut unresolved = None;
     for case in &union.cases {
@@ -2373,6 +2383,7 @@ fn union_shape(
         None => Ok(CborUnion {
             alias: alias.to_string(),
             name: union.name.clone(),
+            tag_enum,
             cases,
         }),
     }

@@ -14679,6 +14679,19 @@ pub(crate) fn cpp_cbor_printed(
     )
 }
 
+/// What the C11 template of the CBOR codec of `plan` reads of the printer
+/// (docs/adr/0081 step 4, docs/adr/0101 Landing order step 4f): the
+/// declarations of the compositions its entries hold, the read, write and check
+/// of each record and union they reach, and the statements of each entry the
+/// template does not spell. Every CBOR map is printed.
+pub(crate) fn c11_cbor_printed(
+    plan: &crate::forge::encode_plan::CborPlan<'_>,
+    imports: &[ImportContext],
+) -> c11_source::cbor::C11CborPrinted {
+    let l = LangCtx::new(crate::generator::Language::C11, imports);
+    c11_source::cbor::render(plan, &l, imports)
+}
+
 /// For each element of a printed Python value, by its id, the type its field
 /// is declared as and the default it takes.
 pub(crate) type PythonDeclared = std::collections::BTreeMap<String, (String, String)>;

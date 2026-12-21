@@ -621,6 +621,103 @@ fn cpp_prints_an_entry_of_every_type_of_the_language() {
     }
 }
 
+/// The C11 map of an entry of each shape of section 5.1 (docs/adr/0101,
+/// Landing order step 4f), read and written in its one form of section 2.1 by
+/// statements the printer writes from the plan, held in the type section 5.3
+/// names for C11: a list in the runtime's list of its bound, a record in its
+/// schema's payload type and a union in its unit's type, each in place in the
+/// value, with no allocation. A value its type holds and no encoding carries is
+/// refused before the map's head.
+///
+/// Turns red where `c11_source::cbor` reads a signed integer as an unsigned
+/// one, a float of one width as the other, an absent element otherwise than as
+/// `null`, a list's lower count after its elements, or a record or a union
+/// through a function the codec does not name after its document.
+#[test]
+fn c11_prints_an_entry_of_every_type_of_the_language() {
+    let cases: &[(&str, bool, &[&str])] = &[
+        (
+            "int8",
+            false,
+            &[
+                "s = sce_forge_cbor_read_int_within(&c, (int64_t)INT8_MIN, (int64_t)INT8_MAX, &raw0);",
+                "v->v = (int8_t)raw0;",
+                "s = sce_forge_cbor_write_int(w, (int64_t)self->v);",
+            ],
+        ),
+        (
+            "float32",
+            false,
+            &[
+                "s = sce_forge_cbor_read_float32(&c, &v->v);",
+                "s = sce_forge_cbor_write_float(w, (double)self->v);",
+            ],
+        ),
+        (
+            "optional<float64>",
+            false,
+            &["s = sce_forge_cbor_read_float(&c, &v->v.value);"],
+        ),
+        (
+            "list<optional<uint16>>[3]",
+            false,
+            &[
+                "s = sce_forge_cbor_take_null(&c, &null1);",
+                "s = sce_forge_cbor_write_null(w);",
+            ],
+        ),
+        (
+            "list<list<uint8>[2]>[2]",
+            false,
+            &[
+                "s = sce_forge_cbor_read_array_len(&c, &len1);",
+                "for (uint32_t n1 = 0; n1 < v->v.items[n0].len; ++n1) {",
+            ],
+        ),
+        (
+            "list<bool>[1..2]",
+            true,
+            &[
+                "if (len0 > 2U || len0 < 1U) {",
+                "if (self->v.len > 2U || self->v.len < 1U) {",
+            ],
+        ),
+        (
+            "record:Customer",
+            false,
+            &[
+                "s = probe_any_decode_record_order_customer(&c, &v->v);",
+                "static inline sce_forge_codec_status_t probe_any_encode_record_order_customer(\
+                 const OrderCustomerPayload_t *record, sce_forge_writer_t *w);",
+            ],
+        ),
+        (
+            "list<record:Line>[4]",
+            false,
+            &["s = sce_forge_cbor_write_uint(w, (uint64_t)paint_color_to_underlying(record->color));"],
+        ),
+        (
+            "union:Payment",
+            true,
+            &[
+                "static const char *const cases[] = {\"card\", \"cash\", \"voucher\"};",
+                "return sce_forge_cbor_read_empty_case(c);",
+                "if (value->tag == PAYMENT_KIND_CASH) {",
+                "s = sce_forge_cbor_write_variant(w, \"cash\", 4U);",
+                "s = probe_any_check_union_order_payment(&self->v);",
+            ],
+        ),
+    ];
+    for &(ty, may_fail, expected) in cases {
+        let c = printed(Language::C11, ty, may_fail);
+        for expected in expected {
+            assert!(c.contains(expected), "{ty}: missing `{expected}`:\n{c}");
+        }
+        // No allocation: the runtime's heap is no part of a C11 map.
+        assert!(!c.contains("malloc("), "{ty}: allocates:\n{c}");
+    }
+}
+
 #[test]
 fn a_record_of_no_field_is_refused_at_any_depth_alike_for_every_language() {
     // docs/adr/0101, section 5.3: a record is held in its schema's payload

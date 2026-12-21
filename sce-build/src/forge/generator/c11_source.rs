@@ -34,6 +34,7 @@ use crate::forge::encode_plan::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod cbor;
 mod group;
 pub(super) mod source_case;
 

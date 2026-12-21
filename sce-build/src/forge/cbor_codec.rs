@@ -76,8 +76,8 @@ pub fn lowers_record_list(lang: Language) -> bool {
 /// ([`unlowered_part`]), and every record of a list whose field is of any other
 /// type ([`record_list_unlowered`]). One arm per backend, so a backend's landing
 /// flips its own line (docs/adr/0101, section 5.4). Rust, the reference, prints
-/// every shape from the plan (Landing order step 4a), and so does C++ (step
-/// 4b).
+/// every shape from the plan (Landing order step 4a), and so do C++ (step 4b)
+/// and C11 (step 4f).
 #[allow(clippy::match_like_matches_macro)]
 pub fn lowers_every_entry_type(lang: Language) -> bool {
     match lang {
@@ -86,7 +86,7 @@ pub fn lowers_every_entry_type(lang: Language) -> bool {
         Language::Cpp => true,
         Language::Go => false,
         Language::Python => false,
-        Language::C11 => false,
+        Language::C11 => true,
         Language::Swift => false,
     }
 }
@@ -1024,31 +1024,21 @@ fn render_c(
 ) -> Result<String, ForgeError> {
     let m = plan.model;
     let l = LangCtx::new(Language::C11, imports);
-    let mut ctx = common_context(&l, m, imports, |e| match e.leaf_type() {
-        Some(present) => l.type_name(present).into_owned(),
-        None => record_type_of(&l, imports, e),
-    })?;
-    // Each field of a record as the schema's C11 unit holds it: a number as its
-    // type, a text in the buffer of its bound, ended by its terminator, and a
-    // byte string in the buffer of its bound beside its length
-    // (`generator::c11_schema_bytes_capacity`).
-    insert_cbor_records(&l, plan, imports, &mut ctx, &|ty| match ty {
-        ValueType::Text { max } | ValueType::Regexp { max } => {
-            crate::forge::static_lowering::c_string_storage_type(max.max)
-        }
-        ValueType::Bytes { max } => crate::forge::static_lowering::c_bytes_storage_type(max.max),
-        other @ (ValueType::Scalar(_)
-        | ValueType::Optional { .. }
-        | ValueType::Record { .. }
-        | ValueType::Union { .. }
-        | ValueType::List { .. }
-        | ValueType::Map { .. }
-        | ValueType::Set { .. }
-        | ValueType::Decimal(_)
-        | ValueType::Param { .. }
-        | ValueType::Inductive { .. }) => scalar_record_field_type(&l, other),
+    // A number, a `bool`, a text, a byte string and an enum are each its
+    // language's type; what any other entry is held in the printer spells.
+    let mut ctx = common_context(&l, m, imports, |e| {
+        e.leaf_type()
+            .map(|present| l.type_name(present).into_owned())
+            .unwrap_or_default()
     })?;
     crate::forge::generator::insert_c_codec_symbols(&mut ctx, &m.name);
+    // docs/adr/0081 step 4, docs/adr/0101 Landing order step 4f: a signed
+    // integer, a float, a list, a record and a union are printed from the plan,
+    // each read in place into the type a schema unit holds it in, a list a
+    // fixed array of its bound beside its length, a record its schema's payload
+    // struct and a union its unit's struct; the records and unions the entries
+    // reach are read, written and checked by functions of the codec's own.
+    let printed = crate::forge::generator::c11_cbor_printed(plan, imports);
     // A required text or byte string is a fixed array of its capacity beside
     // its length (the capacity is the deployment's or the bound its type
     // states, docs/adr/0101 section 1.3), an exact-length one an array of that
@@ -1062,9 +1052,10 @@ fn render_c(
     // its bound and a byte string that buffer and its length. The template
     // reads each entry through the member paths set here, so the one place
     // that knows how an entry is held is this one.
-    let mut declarations: Vec<String> = Vec::new();
+    let mut declarations: Vec<String> = printed.declarations;
     if let Some(serde_json::Value::Array(entries)) = ctx.get_mut("entries") {
-        for (entry, e) in entries.iter_mut().zip(&m.cbor_entries) {
+        for ((entry, e), statements) in entries.iter_mut().zip(&m.cbor_entries).zip(printed.entries)
+        {
             let name = entry["name"].as_str().unwrap_or_default().to_string();
             let capacity = e.storage_bytes();
             entry["capacity"] = capacity.into();
@@ -1073,23 +1064,17 @@ fn render_c(
                 .map_or_else(|| "SIZE_MAX".to_string(), |max| format!("{max}U"))
                 .into();
             let optional = !e.is_required();
-            // A list of records is its length beside a fixed array of its
-            // bound, each item the schema's payload; one that may be absent
-            // carries `present` beside them.
-            if let Some(list) = record_list(e) {
-                entry["field_type"] = format!(
-                    "struct {{\n        {}uint32_t len;\n        {} items[{}];\n    }}",
-                    if optional {
-                        "bool present;\n        "
-                    } else {
-                        ""
-                    },
-                    record_type_of(&l, imports, e),
-                    list.max
-                )
-                .into();
-                entry["present_ref"] = format!("{name}.present").into();
-                continue;
+            entry["present_ref"] = format!("{name}.present").into();
+            if let Some(statements) = statements {
+                entry["decode_stmts"] = statements.decode.into();
+                entry["encode_stmts"] = statements.encode.into();
+                entry["check_stmts"] = statements.check.into();
+                // A list, a record and a union are held in the type the
+                // printer spells, an optional one's `present` flag inside it.
+                if let Some(field_type) = statements.field_type {
+                    entry["field_type"] = field_type.into();
+                    continue;
+                }
             }
             let value = if optional {
                 let held = l.c11_codec_optional(leaf(e), capacity);
@@ -1112,7 +1097,6 @@ fn render_c(
             entry["value_ref"] = value.clone().into();
             entry["data_ref"] = data.into();
             entry["len_ref"] = len.into();
-            entry["present_ref"] = format!("{name}.present").into();
             // C11's encode reads the value in place rather than binding it,
             // so the conversion is spelled over the struct member.
             if matches!(leaf(e), SceType::Enum(_)) {
@@ -1123,6 +1107,7 @@ fn render_c(
         }
     }
     ctx.insert("optional_declarations".into(), declarations.into());
+    ctx.insert("cbor_composites".into(), printed.composites.into());
     // What this node's encode writes at most, `C` of the codec (docs/adr/0101,
     // section 4.1): each string at what it holds, the deployment's capacity
     // where it gives one.

@@ -129,8 +129,8 @@ fn a_list_of_records_is_read_by_the_one_type_grammar() {
 #[test]
 fn a_list_of_anything_but_a_record_is_read_and_refused_by_name_where_it_is_generated() {
     // docs/adr/0101, section 1: a list of integers is a value of the language.
-    // A backend that prints every entry type (Rust and C++, Landing order
-    // steps 4a and 4b) generates it, holding it in its list of the bound; every
+    // A backend that prints every entry type (Rust, C++ and C11, Landing order
+    // steps 4a, 4b and 4f) generates it, holding it in its list of the bound; every
     // other one prints only the shapes of docs/adr/0085 step 3a, and refuses
     // the codec by name (section 5.4), the entry and the list named in the one
     // clause every refusal of the kind says.
@@ -154,11 +154,8 @@ fn a_list_of_anything_but_a_record_is_read_and_refused_by_name_where_it_is_gener
                 let held = match lang {
                     Language::Rust => "pub n: ::sce_forge_runtime::codec::BoundedList<u8, 4, ::sce_forge_runtime::portable::Inline>,",
                     Language::Cpp => "::SCE::Forge::OwnedList<uint8_t, 4> n_{};",
-                    Language::Kotlin
-                    | Language::Go
-                    | Language::Python
-                    | Language::C11
-                    | Language::Swift => {
+                    Language::C11 => "    sce_list_4_uint8_t n;\n",
+                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
                         panic!("{lang:?} prints a list of integers this test names no type of")
                     }
                 };
@@ -176,8 +173,9 @@ fn a_list_of_anything_but_a_record_is_read_and_refused_by_name_where_it_is_gener
     }
     assert!(cbor_codec::lowers_every_entry_type(Language::Rust));
     assert!(cbor_codec::lowers_every_entry_type(Language::Cpp));
-    // Every backend but the reference and C++ still refuses it.
-    assert_eq!(refused, Language::ALL.len() - 2);
+    assert!(cbor_codec::lowers_every_entry_type(Language::C11));
+    // Every backend but the reference, C++ and C11 still refuses it.
+    assert_eq!(refused, Language::ALL.len() - 3);
 }
 
 #[test]
@@ -579,18 +577,21 @@ fn the_c11_map_holds_each_list_in_a_fixed_array_of_the_schemas_payload() {
             "CborCausalEntryPayload_t items[2];",
             "CborCausalEntryPayload_t items[3];",
             // A read past the bound is refused before any record is read.
-            "if (raw > 2U) {",
-            "if (raw > 3U) {",
-            "s = codec_cbor_record_list_decode_record_causal_entry(&c, &v->seen.items[item]);",
-            "s = sce_forge_cbor_read_text(c, 16U, 16U, out->author.data, &text_len);",
+            "if (len0 > 2U) {",
+            "if (len0 > 3U) {",
+            "s = codec_cbor_record_list_decode_record_cbor_causal_entry(&c, &v->seen.items[n0]);",
+            "s = codec_cbor_record_list_decode_record_cbor_causal_entry(&c, &v->context.value.items[n0]);",
+            "s = sce_forge_cbor_read_text(c, 16U, 16U, out->author.data, &text0);",
             // The length is a number the array does not bound, so the encode
-            // refuses one past it.
+            // refuses one past it before the map's head is written.
             "if (self->seen.len > 2U) {",
+            "if (self->context.present) {\n        if (self->context.value.len > 3U) {",
             "s = sce_forge_cbor_write_array_head(w, (uint64_t)self->seen.len);",
-            "s = codec_cbor_record_list_encode_record_causal_entry(&self->seen.items[item], w);",
+            "s = codec_cbor_record_list_encode_record_cbor_causal_entry(&self->seen.items[n0], w);",
             "if (record->author.data[16] != '\\0') {",
         ],
-        "static inline sce_forge_codec_status_t codec_cbor_record_list_encode_record_causal_entry(",
+        "static inline sce_forge_codec_status_t codec_cbor_record_list_encode_record_cbor_causal_entry(\
+         const CborCausalEntryPayload_t *record, sce_forge_writer_t *w) {",
         [
             "sce_forge_cbor_write_text(w, \"seq\", 3U)",
             "sce_forge_cbor_write_text(w, \"author\", 6U)",
@@ -704,11 +705,8 @@ fn a_record_with_a_field_of_another_type_is_refused_by_name_where_it_is_not_lowe
                         "if (auto _e = cbor::write_int(w, static_cast<std::int64_t>(record.delta)); \
                          _e) return _e;"
                     }
-                    Language::Kotlin
-                    | Language::Go
-                    | Language::Python
-                    | Language::C11
-                    | Language::Swift => {
+                    Language::C11 => "s = sce_forge_cbor_write_int(w, (int64_t)record->delta);",
+                    Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
                         panic!("{lang:?} prints a signed field this test names no write of")
                     }
                 };

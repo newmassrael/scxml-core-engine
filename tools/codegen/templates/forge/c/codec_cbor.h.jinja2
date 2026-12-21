@@ -10,7 +10,10 @@
     terminator and with no length beside it, so a text that carries the byte the
     terminator is does not fit its entry. #}
 {% macro decode_value(e) %}
-{% if e.kind == "bool" %}
+{% if e.decode_stmts %}
+{#- A signed integer, a float, a list, a record and a union, read in place by
+    the printer's walk of the plan, which returns each refusal itself. #}
+{{ e.decode_stmts }}{% elif e.kind == "bool" %}
             s = sce_forge_cbor_read_bool(&c, &v->{{ e.value_ref }});
 {% elif e.kind == "text" %}
             s = sce_forge_codec_note_capacity(sce_forge_cbor_read_text(&c, {{ e.bound }}, {{ e.capacity }}, v->{{ e.data_ref }}, &{{ ("v->" ~ e.len_ref) if e.len_ref else "text_len" }}), &over);
@@ -48,27 +51,13 @@
                 return SCE_FORGE_CODEC_UNDECLARED_ENUM_VALUE;
             }
 {% endif %}
-{% elif e.kind == "record_list" %}
-            /* A definite-length array within the list's counts, each item one
-             * record's map, held in the list's fixed array. */
-            s = sce_forge_cbor_read_array_len(&c, &raw);
-            if (s != SCE_FORGE_CODEC_OK) {
-                return s;
-            }
-            if (raw > {{ e.list_max }}U{% if e.list_min > 0 %} || raw < {{ e.list_min }}U{% endif %}) {
-                return SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE;
-            }
-            v->{{ e.name }}.len = (uint32_t)raw;
-            for (item = 0; s == SCE_FORGE_CODEC_OK && item < v->{{ e.name }}.len; ++item) {
-                s = {{ e.record_decode_fn }}(&c, &v->{{ e.name }}.items[item]);
-            }
 {% elif e.value_type == "uint64_t" %}
             s = sce_forge_cbor_read_uint(&c, &v->{{ e.value_ref }});
 {% else %}
             s = sce_forge_cbor_read_uint_upto(&c, {{ e.max }}U, &raw);
             v->{{ e.value_ref }} = ({{ e.value_type }})raw;
 {% endif %}
-{% if e.kind != "enum" %}
+{% if e.kind != "enum" and not e.decode_stmts %}
             if (s != SCE_FORGE_CODEC_OK) {
                 return s;
             }
@@ -85,7 +74,8 @@
 {{ i }}if (s != SCE_FORGE_CODEC_OK) {
 {{ i }}    return s;
 {{ i }}}
-{% if e.kind == "bool" %}
+{% if e.encode_stmts %}
+{{ e.encode_stmts }}{% elif e.kind == "bool" %}
 {{ i }}s = sce_forge_cbor_write_bool(w, self->{{ e.value_ref }});
 {% elif e.kind == "text" and e.len_ref %}
 {{ i }}if (self->{{ e.len_ref }} > {{ e.capacity }}U) {
@@ -114,43 +104,13 @@
 {% else %}
 {{ i }}s = sce_forge_cbor_write_uint(w, (uint64_t){{ e.enum_to_underlying }});
 {% endif %}
-{% elif e.kind == "record_list" %}
-{#- The list's length is a number its fixed array does not bound, so one past
-    the list's bound, or short of its lower count, is refused before anything
-    of the list is written. #}
-{{ i }}if (self->{{ e.name }}.len > {{ e.list_max }}U{% if e.list_min > 0 %} || self->{{ e.name }}.len < {{ e.list_min }}U{% endif %}) {
-{{ i }}    return SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE;
-{{ i }}}
-{{ i }}s = sce_forge_cbor_write_array_head(w, (uint64_t)self->{{ e.name }}.len);
-{{ i }}for (item = 0; s == SCE_FORGE_CODEC_OK && item < self->{{ e.name }}.len; ++item) {
-{{ i }}    s = {{ e.record_encode_fn }}(&self->{{ e.name }}.items[item], w);
-{{ i }}}
 {% else %}
 {{ i }}s = sce_forge_cbor_write_uint(w, (uint64_t)self->{{ e.value_ref }});
 {% endif %}
+{% if not e.encode_stmts %}
 {{ i }}if (s != SCE_FORGE_CODEC_OK) {
 {{ i }}    return s;
 {{ i }}}
-{% endmacro %}
-{#- The read of one field `f` of a record a list holds into `*out`, from the
-    cursor `c`, each line indented by `i`, leaving its status in `s`: the
-    input's cursor in the loop over the map, or a cursor over the bytes of the
-    field's default. #}
-{% macro read_record_field(f, c, i) %}
-{% if f.kind == "bool" %}
-{{ i }}s = sce_forge_cbor_read_bool({{ c }}, &out->{{ f.name }});
-{% elif f.kind == "text" %}
-{{ i }}s = sce_forge_cbor_read_text({{ c }}, {{ f.max }}U, {{ f.max }}U, out->{{ f.name }}.data, &text_len);
-{{ i }}if (s == SCE_FORGE_CODEC_OK && sce_text_length(out->{{ f.name }}.data) != text_len) {
-{{ i }}    s = SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE;
-{{ i }}}
-{% elif f.kind == "bytes" %}
-{{ i }}s = sce_forge_cbor_read_bytes({{ c }}, {{ f.max }}U, {{ f.max }}U, out->{{ f.name }}.data, &out->{{ f.name }}.len);
-{% elif f.value_type == "uint64_t" %}
-{{ i }}s = sce_forge_cbor_read_uint({{ c }}, &out->{{ f.name }});
-{% else %}
-{{ i }}s = sce_forge_cbor_read_uint_upto({{ c }}, {{ f.int_max }}U, &raw);
-{{ i }}out->{{ f.name }} = ({{ f.value_type }})raw;
 {% endif %}
 {% endmacro %}
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
@@ -199,12 +159,16 @@ extern "C" {
  * (sce/c/forge/optional.h), present when its `present` member is true: its
  * `value` is a number, a `bool` or an enum as it is, a text the buffer of its
  * bound ended by its terminator, and a byte string that buffer and its length.
+ * A list, a record and a union are held in the type a schema unit holds one in
+ * (docs/adr/0101, section 5.3): a list its length beside a fixed array of its
+ * bound, a record its schema's payload struct and a union its unit's struct,
+ * and one that may be absent in a struct of its `present` flag and its value.
  * A zero-initialised value is the infallible starting value: every entry at
  * its zero, every optional one absent. */
 typedef struct {
 {% for e in entries %}
     /* Map key {{ e.key }}{% if e.required %}, required{% endif %}. */
-{% if not e.required or e.kind == "record_list" %}
+{% if not e.required or e.kind == "record_list" or e.kind == "composed" %}
     {{ e.field_type }} {{ e.name }};
 {% elif e.kind == "text" %}
     char {{ e.name }}[{{ e.capacity }}];
@@ -222,110 +186,9 @@ typedef struct {
 {% endif %}
 {% endfor %}
 } {{ c_struct_typedef }};
-{% for r in cbor_records %}
+{% if cbor_composites %}
 
-/* Read one record of the event schema `{{ r.schema }}` (`record:{{ r.alias }}`)
- * from `c` into `*out`, as a list of this map holds it (docs/adr/0085, Landing
- * order step 3a), the payload type the schema's own unit declares: one CBOR map
- * of every field, each under its id as text (docs/adr/0086, section 9.2). Its
- * keys in any order, a key the schema does not declare skipped whole; a key
- * given twice is SCE_FORGE_CODEC_CBOR_DUPLICATE_KEY, a field missing
- * SCE_FORGE_CODEC_CBOR_REQUIRED_KEY_MISSING, and a text or a byte string past
- * its bound, or a text that carries the byte its terminator is,
- * SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE. A byte string is read into the buffer the
- * unit holds it in, beside its length. */
-static inline sce_forge_codec_status_t {{ r.decode_fn }}(sce_forge_cursor_t *c, {{ r.type_name }} *out) {
-    uint64_t count = 0;
-    uint64_t i;
-    uint64_t raw = 0;
-    size_t text_len = 0;
-{% for f in r.fields %}
-    bool seen_{{ f.name }} = false;
-{% endfor %}
-    sce_forge_codec_status_t s = sce_forge_cbor_read_map_len(c, &count);
-    (void)raw;
-    (void)text_len;
-    if (s != SCE_FORGE_CODEC_OK) {
-        return s;
-    }
-    memset(out, 0, sizeof *out);
-    for (i = 0; i < count; ++i) {
-        const char *key = NULL;
-        size_t key_len = 0;
-        s = sce_forge_cbor_read_text_in_place(c, &key, &key_len);
-        if (s != SCE_FORGE_CODEC_OK) {
-            return s;
-        }
-{% for f in r.fields %}
-        {{ "} else " if not loop.first else "" }}if (key_len == {{ f.key_len }}U && memcmp(key, {{ f.key_literal }}, {{ f.key_len }}U) == 0) {
-            /* A key given twice is not one map entry. */
-            if (seen_{{ f.name }}) {
-                return SCE_FORGE_CODEC_CBOR_DUPLICATE_KEY;
-            }
-            seen_{{ f.name }} = true;
-{{ read_record_field(f, "c", "            ") }}{% endfor %}
-        } else {
-            s = sce_forge_cbor_skip(c);
-        }
-        if (s != SCE_FORGE_CODEC_OK) {
-            return s;
-        }
-    }
-{% for f in r.fields %}
-    if (!seen_{{ f.name }}) {
-{% if f.default_cbor is not none %}
-        /* A map of a revision before the field was added lacks its key, and
-         * reads its default (docs/adr/0044). */
-        static const uint8_t lacked_bytes[] = { {%- for b in f.default_cbor %}{{ b }}{{ ", " if not loop.last }}{% endfor -%} };
-        sce_forge_cursor_t lacked = sce_forge_cursor_init(lacked_bytes, sizeof lacked_bytes);
-{{ read_record_field(f, "&lacked", "        ") }}        if (s != SCE_FORGE_CODEC_OK) {
-            return s;
-        }
-{% else %}
-        return SCE_FORGE_CODEC_CBOR_REQUIRED_KEY_MISSING;
-{% endif %}
-    }
-{% endfor %}
-    return SCE_FORGE_CODEC_OK;
-}
-
-/* Write one record of `{{ r.schema }}` as one map of every field, the keys in
- * the order RFC 8949 §4.2.1 sorts their encodings: a shorter key first. A text
- * whose buffer holds no terminator at its bound, or a byte string whose length
- * is past its bound, is past the bound, refused with
- * SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE rather than written. */
-static inline sce_forge_codec_status_t {{ r.encode_fn }}(const {{ r.type_name }} *record, sce_forge_writer_t *w) {
-    sce_forge_codec_status_t s = sce_forge_cbor_write_map_head(w, {{ r.field_count }}U);
-    if (s != SCE_FORGE_CODEC_OK) {
-        return s;
-    }
-{% for f in r.fields_by_key %}
-    s = sce_forge_cbor_write_text(w, {{ f.key_literal }}, {{ f.key_len }}U);
-    if (s != SCE_FORGE_CODEC_OK) {
-        return s;
-    }
-{% if f.kind == "bool" %}
-    s = sce_forge_cbor_write_bool(w, record->{{ f.name }});
-{% elif f.kind == "text" %}
-    if (record->{{ f.name }}.data[{{ f.max }}] != '\0') {
-        return SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE;
-    }
-    s = sce_forge_cbor_write_text(w, record->{{ f.name }}.data, sce_text_length(record->{{ f.name }}.data));
-{% elif f.kind == "bytes" %}
-    if (record->{{ f.name }}.len > {{ f.max }}U) {
-        return SCE_FORGE_CODEC_CBOR_OUT_OF_RANGE;
-    }
-    s = sce_forge_cbor_write_bytes(w, record->{{ f.name }}.data, record->{{ f.name }}.len);
-{% else %}
-    s = sce_forge_cbor_write_uint(w, (uint64_t)record->{{ f.name }});
-{% endif %}
-    if (s != SCE_FORGE_CODEC_OK) {
-        return s;
-    }
-{% endfor %}
-    return SCE_FORGE_CODEC_OK;
-}
-{% endfor %}
+{{ cbor_composites }}{% endif %}
 
 /* Decode one map from `cursor` into `*out`. On SCE_FORGE_CODEC_OK the cursor
  * has advanced past it; on any other status the cursor is where it was and
@@ -339,10 +202,6 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     uint64_t i;
     uint64_t raw = 0;
     size_t text_len = 0;
-{% if cbor_records %}
-    /* The index of a record of a list being read. */
-    uint32_t item = 0;
-{% endif %}
     /* A string past what this node holds: read on, and answered last
      * (docs/adr/0077 §7). */
     bool over = false;
@@ -402,10 +261,10 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
 static inline sce_forge_codec_status_t {{ c_encode_func }}(const {{ c_struct_typedef }} *self, sce_forge_writer_t *w) {
     uint64_t count = {{ required_count }}U;
     sce_forge_codec_status_t s;
-{% if cbor_records %}
-    /* The index of a record of a list being written. */
-    uint32_t item;
-{% endif %}
+{#- What the struct holds and no encoding carries, refused before the first
+    byte is written, each entry's in the order the encode meets it. #}
+{% for e in entries_by_key if e.check_stmts %}
+{{ e.check_stmts }}{% endfor %}
 {% for e in entries if not e.required %}
     if (self->{{ e.present_ref }}) {
         count++;
