@@ -8911,3 +8911,15 @@ the hook changes: a hook none of whose `BodyHook` impls looks at a body instanti
   `codec_number` answers `NO_PLACE` for a name `B` reads by no codec, and such a body reads as a set that names
   none. `AdmissionSet::body_codec(site, id)` is `AdmissionSet::body_number(&site, id)`, which answers the number,
   and `ChainAdmit::known_body` takes `B::NUMBERS` in place of `(B::CODECS, B::NUMBERS)`.
+- **A keep's judge and first entry are its types (ADR 0225, D7, seventh amendment):**
+  `Kept<'n, E, K, J = (), F = NoFirst>`. `.judging(judge)` and `.heading(&mut first)` change the type, so a
+  binding of a keep that calls them states `Kept<'_, E, K, _, _>`. `walk_chain`, `walk_chain_with` and an
+  override of `ChainHook::walk` take `keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>>`. A judge
+  written by hand keeps `Judge::judges` at its default, `true`. `keep_judged` is gone.
+- **`ChainBodies::judge(number, reader: &mut SceReader<'_>) -> bool`** reads the body `reader` holds by the codec
+  of `number` and answers whether a codec has it. A hand-written impl's arms are `judge_known_body::<W>(reader)`
+  and `_ => false`. `ChainBodies::CHOSEN_BY_SETS` (default `true`) is `false` where no admission set names a
+  body's codec, and then the read asks no set. `ChainAdmit::known_body::<B>(reader, entry_of, rank, entry)` reads
+  `B::NUMBERS` itself.
+- **`ChainSiteRule::placed(rank)` and `Admits::placed` are `unsafe fn`:** the rank is `None` or one the site's
+  admission answered, below the count of identities it states. They read the set's table with no test of its bound.

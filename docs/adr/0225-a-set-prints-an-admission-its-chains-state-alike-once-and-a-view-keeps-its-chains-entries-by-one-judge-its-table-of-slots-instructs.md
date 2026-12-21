@@ -718,6 +718,59 @@ the walks larger than the judgement and the three reads of a body were (1,695 an
 
 No verdict moves, and no byte a codec reads or writes.
 
+Seventh amendment of 2026-12-21, at the same consumer's request: after the sixth amendment the consumer measured its
+`no_std` x86_64 image 1,734 bytes larger than before the amendments of 2026-12-20. Its walk over the extension entry
+was 1,401 bytes (818 before) and over the query's 1,075 (1,015 before). Beside the walks it held `keep_judged` for
+each entry type (413 and 773 bytes), called by every walk. The read of a known body was `read_known_body` three
+times (715 bytes), `known_body` (248), `judge_entry_body` (224), `AdmissionSet::body_number` (152) and
+`refuse_body` (64), 1,403 bytes where the three reads of a body and their two callers were 512. Its disassembly
+showed why. The keep was a value in memory holding a trait object for its judge and an `Option` for where the first
+entry is held, so every walk tested both, spilled the keep and called `keep_judged`. The old walk handed its judge
+as an argument, which the optimizer folded away. And each kept entry's slot was read from the set's table with a test
+of the table's bound.
+
+- **Whether a keep judges and holds the first entry apart are its types.** `Kept<'n, E, K, J = (), F = NoFirst>`:
+  `Kept::judging(judge)` makes `J` the judge's type, `Kept::heading(&mut first)` makes `F` `&mut Option<E>`.
+  `Judge::judges()` answers `false` for `()` alone, and `HoldsFirst::HOLDS` `false` for `NoFirst` alone, so
+  a walk whose view does neither holds no test of them, no call of a judge and no copy of an entry. A view that
+  judges calls its judge by its type. `keep_judged` is gone. `walk_chain`, `walk_chain_with` and `ChainHook::walk`
+  take the keep as `&mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>>`, and a generated read binds its keep as
+  `Kept<'_, E, K, _, _>`. No view the consumer's set prints both judges and holds its first entry apart, so this
+  adds no instance of a walk to it. `Judge` stays a trait an object can be made of.
+- **A known body is read in one function for the set's bodies.** `ChainBodies::judge(number, reader)` reads the
+  body `reader` holds by the codec of the number and drops the view, answering whether a codec has the number. Each
+  arm is `judge_known_body::<W>(reader)`, the read of the codec's view and nothing else, as the old `read_body` was.
+  `judge_entry_body::<B>` holds the finding of the body (`ChainAdmit::known_body`, now `#[inline(always)]` and
+  generic over `B`) and makes the body's frame. It judges what the codec refused and the bytes it left unread
+  (`body_verdict`) once for every codec, and calls `refuse_body` only where the body is refused.
+  `read_known_body` is the read of a body a hook is shown, and only that.
+- **Bodies no set chooses ask no set.** `ChainBodies::CHOSEN_BY_SETS` is `true` by default. The generator prints
+  `false` on the bodies of a set or codec none of whose admission sets names a body's codec, and `()` says
+  `false`. Where it is `false`, `known_body` reads the number the chain's table holds for the rank and calls no
+  `AdmissionSet::body_number`, so an image whose sets name no body holds no call of it. A set made by hand that
+  names a body of such a chain reads as a set that names none.
+- **A kept entry's places and its rule's admission are read with no test of a bound.** `AdmitsReading::new`
+  asserts its admission lies in `T::ADMITS`, and `placing` asserts each run holds a place for every rank the
+  admission states. The fields are private, so `Admits::admission` and `Admits::placed` read the tables unchecked.
+  `Admits::placed` and `ChainSiteRule::placed` are `unsafe fn`: the rank is `None`, or, where the chain states an
+  admission, below the count of identities it states. Every rank `ChainAdmit::admit` answers is, since the rank of
+  an identity is the count of the known identities before it. The walker calls them with such ranks alone.
+  `Admits` is sealed, so no impl outside the runtime meets the contract.
+- **A view is not made `Copy`.** The consumer asked for entry views copied as memory. An entry's arms are mostly
+  views of codecs with no list, body or variant, and such a view is the codec's value (`pub type XView = X`).
+  Making them `Copy` would make the value `Copy` exactly where its codec holds no list or body. Whether a value is
+  `Copy` would then follow the shape of its schema, so a codec that gains a list or a body would break its
+  consumers' source, and each `.clone()` of such a value, generated or written by a consumer, would trip
+  `clippy::clone_on_copy`. A value API that unstable is not worth the size. After the first decision a walk copies
+  an entry only where its view holds the chain's first entry apart (one walk of the consumer's). If that walk is
+  still too large when measured, the remedy is to move the entry and not copy it: fill the slot from the entry held
+  apart, or the other way round, so that no entry needs two owned copies.
+- **What it costs.** A hand-written walk or `ChainHook::walk` override states the keep's two types as above, a
+  hand-written `ChainBodies` implements `judge(number, reader) -> bool` with `judge_known_body::<W>(reader)`
+  arms and `_ => false`, and a hand-written walk reads `rule.placed(rank)` in an `unsafe` block.
+
+No verdict moves, and no byte a codec reads or writes.
+
 ## Alternatives
 
 - **Hold the one body of a shape in each arm's form held in place, or call it from there (D4, amendment of
