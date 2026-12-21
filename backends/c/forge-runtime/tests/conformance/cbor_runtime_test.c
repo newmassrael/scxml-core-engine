@@ -493,6 +493,57 @@ static void a_union_is_a_map_of_one_entry_named_by_its_case(void) {
     }
 }
 
+static void an_absent_element_is_null_and_an_empty_case_any_map_of_text_keys(void) {
+    /* docs/adr/0101 §2.1: [7, null] is 82 07 f6. */
+    static const uint8_t null_item[] = {0xf6};
+    static const uint8_t seven[] = {0x07};
+    static const uint8_t empty[] = {0xa0};
+    /* An empty case's map that carries a key the case does not declare,
+     * stepped over with its value. */
+    static const item_t keyed = {{0xa1, 0x61, 'k', 0x82, 0x01, 0x02}, 6};
+    static const item_t refused[] = {
+        /* A key that is no text, a key that is no UTF-8, an array where the
+         * map stands, and a map whose entry the input ends inside. */
+        {{0xa1, 0x01, 0x00}, 3},
+        {{0xa1, 0x61, 0xff, 0x00}, 4},
+        {{0x80}, 1},
+        {{0xa1, 0x61, 'k'}, 3},
+    };
+    static const sce_forge_codec_status_t why[] = {
+        SCE_FORGE_CODEC_CBOR_WRONG_TYPE,
+        SCE_FORGE_CODEC_INVALID_UTF8,
+        SCE_FORGE_CODEC_CBOR_WRONG_TYPE,
+        SCE_FORGE_CODEC_NEED_MORE_BYTES,
+    };
+    uint8_t buf[4];
+    bool is_null = false;
+    size_t i;
+    sce_forge_writer_t w = sce_forge_writer_init_buf(buf, sizeof buf);
+    sce_forge_cursor_t c;
+    CHECK(sce_forge_cbor_write_null(&w) == SCE_FORGE_CODEC_OK, "write_null");
+    CHECK(written_is(buf, sce_forge_writer_position(&w), null_item, sizeof null_item), "null is f6");
+    /* null is taken; any other item is left where it stands. */
+    c = sce_forge_cursor_init(null_item, sizeof null_item);
+    CHECK(sce_forge_cbor_take_null(&c, &is_null) == SCE_FORGE_CODEC_OK && is_null, "null taken");
+    CHECK(sce_forge_cursor_remaining(&c) == 0U, "null read");
+    c = sce_forge_cursor_init(seven, sizeof seven);
+    CHECK(sce_forge_cbor_take_null(&c, &is_null) == SCE_FORGE_CODEC_OK && !is_null, "7 is no null");
+    CHECK(sce_forge_cursor_remaining(&c) == 1U, "7 left where it stands");
+    c = sce_forge_cursor_init(seven, 0);
+    CHECK(sce_forge_cbor_take_null(&c, &is_null) == SCE_FORGE_CODEC_NEED_MORE_BYTES, "no item at all");
+    /* The empty map, and a map of a key the case does not declare. */
+    c = sce_forge_cursor_init(empty, sizeof empty);
+    CHECK(sce_forge_cbor_read_empty_case(&c) == SCE_FORGE_CODEC_OK, "the empty case's map");
+    CHECK(sce_forge_cursor_remaining(&c) == 0U, "the empty map read");
+    c = cursor_of(&keyed);
+    CHECK(sce_forge_cbor_read_empty_case(&c) == SCE_FORGE_CODEC_OK, "an undeclared key stepped over");
+    CHECK(sce_forge_cursor_remaining(&c) == 0U, "the undeclared entry read whole");
+    for (i = 0; i < sizeof refused / sizeof refused[0]; ++i) {
+        c = cursor_of(&refused[i]);
+        CHECK(sce_forge_cbor_read_empty_case(&c) == why[i], "an empty case refused by its kind");
+    }
+}
+
 int main(void) {
     every_head_is_written_in_its_shortest_form();
     a_head_is_read_in_any_valid_length();
@@ -507,6 +558,7 @@ int main(void) {
     an_item_that_is_not_well_formed_or_not_in_the_profile_is_malformed();
     an_item_the_place_does_not_take_is_of_the_wrong_type();
     a_union_is_a_map_of_one_entry_named_by_its_case();
+    an_absent_element_is_null_and_an_empty_case_any_map_of_text_keys();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

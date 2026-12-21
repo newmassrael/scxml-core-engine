@@ -282,6 +282,13 @@ static inline sce_forge_codec_status_t sce_forge_cbor_write_variant(sce_forge_wr
     return sce_forge_cbor_write_text(w, name, len);
 }
 
+/* Write `null`, an absent element of a list (docs/adr/0101 §2.1). An absent
+ * field of a record and an absent entry of the codec's own map are not
+ * written at all: their key is left out. */
+static inline sce_forge_codec_status_t sce_forge_cbor_write_null(sce_forge_writer_t *w) {
+    return sce_forge_writer_write_u8(w, (uint8_t)((SCE_FORGE_CBOR_MAJOR_SIMPLE << 5) | 22U));
+}
+
 /* ── Reading ───────────────────────────────────────────────────────── */
 
 static inline sce_forge_codec_status_t sce_forge_cbor_read_be(sce_forge_cursor_t *c, size_t n, uint64_t *out) {
@@ -670,6 +677,23 @@ static inline sce_forge_codec_status_t sce_forge_cbor_read_variant(sce_forge_cur
     return SCE_FORGE_CODEC_CBOR_UNKNOWN_VARIANT;
 }
 
+/* Take `null` where a list's element that may be absent stands (docs/adr/0101
+ * §2.1): `*out` is whether the item there is `null`, which is then read. Any
+ * other item is left where it is, for the element's own read, which refuses
+ * what is no value of the element; an input that ends there is
+ * NEED_MORE_BYTES. */
+static inline sce_forge_codec_status_t sce_forge_cbor_take_null(sce_forge_cursor_t *c, bool *out) {
+    const uint8_t *p = sce_forge_cursor_peek(c, 1);
+    if (p == NULL) {
+        return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    }
+    *out = *p == (uint8_t)((SCE_FORGE_CBOR_MAJOR_SIMPLE << 5) | 22U);
+    if (*out) {
+        (void)sce_forge_cursor_advance(c, 1);
+    }
+    return SCE_FORGE_CODEC_OK;
+}
+
 /* Skip one item — the value of a key the codec does not declare — and
  * everything nested in it, refusing one nested deeper than
  * SCE_FORGE_CBOR_MAX_SKIP_DEPTH and one the profile does not hold (an
@@ -739,6 +763,32 @@ static inline sce_forge_codec_status_t sce_forge_cbor_skip(sce_forge_cursor_t *c
             return SCE_FORGE_CODEC_CBOR_MALFORMED;
         }
     }
+}
+
+/* Read the value of a union's case that holds no record: a map, the empty map
+ * as an encode writes it (docs/adr/0101 §2.1). Read as a record's map is
+ * (§3.2): every key a text string (CBOR_WRONG_TYPE, INVALID_UTF8), and each
+ * stepped over with its value, since the case declares none. */
+static inline sce_forge_codec_status_t sce_forge_cbor_read_empty_case(sce_forge_cursor_t *c) {
+    uint64_t count = 0;
+    uint64_t i;
+    sce_forge_codec_status_t s = sce_forge_cbor_read_map_len(c, &count);
+    if (s != SCE_FORGE_CODEC_OK) {
+        return s;
+    }
+    for (i = 0; i < count; ++i) {
+        const char *key = NULL;
+        size_t key_len = 0;
+        s = sce_forge_cbor_read_text_in_place(c, &key, &key_len);
+        if (s != SCE_FORGE_CODEC_OK) {
+            return s;
+        }
+        s = sce_forge_cbor_skip(c);
+        if (s != SCE_FORGE_CODEC_OK) {
+            return s;
+        }
+    }
+    return SCE_FORGE_CODEC_OK;
 }
 
 #ifdef __cplusplus
