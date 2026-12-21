@@ -910,6 +910,95 @@ fn a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant() {
             "{language}: `--limit room=9` moves the constant to `{moved}`:\n{built}"
         );
     }
+    // docs/adr/0150, D1: a machine that fetches over HTTP declares the five
+    // bounds its records name and the two of the transport its host reads, on
+    // every backend, and `--limit` moves the one it names.
+    for language in ["rust", "kotlin", "cpp", "go", "python", "c", "swift"] {
+        let as_written = generated_machine(FETCHING, language, &[]);
+        let built = generated_machine(FETCHING, language, &["http_response_body=65536"]);
+        for (name, number) in HTTP_BOUNDS {
+            let written = limit_constant(language, name, number);
+            assert!(
+                as_written.contains(&written),
+                "{language}: the machine declares `{written}`:\n{as_written}"
+            );
+            let moved = if name == "http_response_body" {
+                limit_constant(language, name, 65536)
+            } else {
+                written
+            };
+            assert!(
+                built.contains(&moved),
+                "{language}: `--limit http_response_body=65536` declares `{moved}`:\n{built}"
+            );
+        }
+    }
+}
+
+/// The bounds a machine that fetches over HTTP is served at, with the numbers
+/// the library gives them (docs/adr/0150, D1).
+const HTTP_BOUNDS: [(&str, u32); 7] = [
+    ("http_url", 2048),
+    ("http_request_headers", 2048),
+    ("http_request_body", 16384),
+    ("http_response_headers", 4096),
+    ("http_response_body", 16384),
+    ("http_response_head", 65536),
+    ("http_stream_body", 67_108_864),
+];
+
+/// A statechart that fetches over HTTP with the library's records.
+const FETCHING: &str = r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="probe">
+  <sce:import kind="event-schema" src="sce:std/host/http_fetch_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_fetch_result.scxml" as="Result"/>
+  <datamodel>
+    <data id="status" sce:type="uint16" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="go" target="asking"/>
+  </state>
+  <state id="asking">
+    <invoke type="sce-host-http-fetch" id="fetch" sce:request="Request" sce:result="Result">
+      <param name="method" expr="'GET'"/>
+      <param name="url" expr="'https://api.example.com/items'"/>
+      <param name="headers" expr="''"/>
+      <param name="body" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.fetch" target="idle">
+      <assign location="status" expr="_event.data.status"/>
+    </transition>
+  </state>
+</scxml>
+"##;
+
+/// The declaration of the bound `name` at `number` that `language` writes
+/// for the machine `probe` ([`a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant`]).
+fn limit_constant(language: &str, name: &str, number: u32) -> String {
+    let upper = name.to_uppercase();
+    match language {
+        "rust" => format!("pub const {upper}: u32 = {number};"),
+        "kotlin" => format!("const val {upper}: UInt = {number}u"),
+        "cpp" => format!("static constexpr std::uint32_t {upper} = {number};"),
+        "go" => {
+            let pascal: String = name
+                .split('_')
+                .map(|word| {
+                    let mut chars = word.chars();
+                    chars
+                        .next()
+                        .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                        .unwrap_or_default()
+                })
+                .collect();
+            format!("const ProbeLimit{pascal} uint32 = {number}")
+        }
+        "python" => format!("{upper}: int = {number}"),
+        "c" => format!("#define PROBE_LIMIT_{upper} UINT32_C({number})"),
+        "swift" => format!("public static let {upper}: UInt32 = {number}"),
+        other => panic!("{other} is no backend of this test"),
+    }
 }
 
 /// A read of a name no element of the statechart names is refused, naming the ones

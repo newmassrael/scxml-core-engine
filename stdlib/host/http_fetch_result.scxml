@@ -6,6 +6,12 @@
   (docs/SCE_HOST_FEATURES.md, "HTTP"): the response as it came, a redirect or
   an error status included. `headers` holds one `name: value` line per field,
   names in lower case, in the order received, separated by a line feed.
+  `headers` and `body` are bounded by the named bounds
+  `http_response_headers` and `http_response_body`, which a build moves; the
+  header lines are made from the response's head, so `http_response_headers`
+  is at most `http_response_head`, the most of a head a transport reads, and
+  `http_response_body` at most `http_stream_body`, the most of a body it
+  streams (docs/adr/0150, D1).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -16,7 +22,7 @@
   <datamodel>
     <data id="error" sce:type="string[24]" sce:direction="in"/>
     <data id="status" sce:type="uint16" sce:direction="in"/>
-    <data id="headers" sce:type="string[4096]" sce:direction="in"/>
-    <data id="body" sce:type="string[16384]" sce:direction="in"/>
+    <data id="headers" sce:type="string[http_response_headers=4096]" sce:direction="in"/>
+    <data id="body" sce:type="string[http_response_body=16384]" sce:direction="in"/>
   </datamodel>
 </scxml>
