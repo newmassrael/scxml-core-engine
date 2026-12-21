@@ -13,6 +13,7 @@
 // tables of its `<history>` elements:
 //
 //   sessionIdText()                    the id of the session, which a saved state names it by
+//   sessionIncarnation()               the incarnation of the session's root (docs/adr/0150, D6)
 //   runningInvokes()                   the id the document gives each `<invoke>` whose child
 //                                      session is running, in document order (§scxml-6.4)
 //   invokeStarts()                     how many times each `<invoke>` has started in this
@@ -312,6 +313,9 @@ struct EngineAccess {
         state.invokes.resumed = true;
         state.invokes.children = std::move(children);
         state.sessionId = sessionId;
+        // docs/adr/0150, D6: the incarnation of the tree's root, which this session holds and the
+        // text writes once, at the root.
+        state.incarnation = policy.sessionIncarnation();
         state.invokeStarts = policy.invokeStarts();
         state.hostInvokes = saveHostInvokes(engine, wallNowMs);
         // docs/adr/0107, D4: the ledger's map is ordered by the id's bytes, the order every
@@ -674,8 +678,8 @@ private:
     /// Refuse `child`, the `index`-th running child of the format-2 session `parent`, unless it is
     /// the child that session could be running (docs/adr/0045, section 3, step 1): its start is the
     /// count the session holds for its `<invoke>`, its session id is the session's and the id it
-    /// was started under, and its own session is a state of the document it names
-    /// (`Policy::judgeChild`).
+    /// was started under, it holds the incarnation the session holds (docs/adr/0150, D6), and its
+    /// own session is a state of the document it names (`Policy::judgeChild`).
     template <typename Policy>
     static void judgeChildEntry(const SavedState &parent, const SavedChild &child, std::size_t index) {
         const std::string what = "invokes[" + std::to_string(index) + "]";
@@ -690,6 +694,11 @@ private:
         if (child.session->sessionId != derived) {
             throw StateRefusal(what + ".session's id is '" + child.session->sessionId + "', and a child of '" +
                                parent.sessionId + "' started under '" + child.invokeId + "' is '" + derived + "'");
+        }
+        // docs/adr/0150, D6: a child is of its root's incarnation, which the text holds once, at the root.
+        if (child.session->incarnation != parent.incarnation) {
+            throw StateRefusal(what + ".session holds another incarnation than the session that started it, and every "
+                                      "session of a tree holds its root's");
         }
         try {
             Policy::judgeChild(child);

@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SCE::Tests {
@@ -156,6 +157,44 @@ TEST(AStandardHostCredentials, ASessionMadeAgainUnderItsIdIssuesAnotherToken) {
     const std::string unincarnated = rig.generate(host::Invocation{"session", "keygen", 1});
     EXPECT_NE(unincarnated, key) << "the identity with no incarnation generates a key of its own";
     EXPECT_NE(unincarnated, other);
+}
+
+/// The invokers a machine was given by `serve`, by type: what `serve` asks of a machine, and nothing else.
+struct RegisteredInvokers {
+    void registerInvoker(const std::string &type, SCE::HostInvokeHandler handler) {
+        handlers[type] = std::move(handler);
+    }
+
+    std::map<std::string, SCE::HostInvokeHandler> handlers;
+};
+
+/// ADR 0150, D6: a machine hands its host the incarnation of the session's root with the session's id
+/// (`HostInvokeRequest::incarnation`), and `serve` keys the invocation by it, so a token issued through a
+/// machine's start is the one the identity with that incarnation is issued.
+TEST(AStandardHostCredentials, AStartAMachineMakesIsKeyedByTheIncarnationItCarries) {
+    HostScenario::ScriptedRandomCrypto crypto;
+    CredentialRig rig(crypto);
+    crypto.queue(kIssuingKey);
+    RegisteredInvokers machine;
+    host::serve(machine, rig.reference);
+    ASSERT_EQ(machine.handlers.count(host::CREDENTIAL_ISSUE), 1u);
+    const auto issued = [&machine](const std::optional<host::Incarnation> &incarnation) {
+        SCE::HostInvokeEvent event;
+        SCE::HostInvokeRequest start;
+        start.processorType = host::CREDENTIAL_ISSUE;
+        start.invokeId = "issue";
+        start.sessionId = "session";
+        start.start = 1;
+        start.incarnation = incarnation;
+        start.params = {{"name", {"phone"}}, {"ttl_s", {"3600"}}};
+        event.start = start;
+        const auto response = machine.handlers.at(host::CREDENTIAL_ISSUE)(event);
+        EXPECT_TRUE(response.has_value() && response->doneData.has_value()) << "the issue did not complete";
+        return response.has_value() ? json::parse(response->doneData.value_or("{}")).value("token", std::string())
+                                    : std::string();
+    };
+    EXPECT_EQ(issued(kIncarnation), kIncarnatedPhoneToken);
+    EXPECT_EQ(issued(std::nullopt), kPhoneToken) << "a start with no incarnation is keyed as the identity without one";
 }
 
 /// A token issued twice under one identity, as a restore starts the invocation again, is one token, its

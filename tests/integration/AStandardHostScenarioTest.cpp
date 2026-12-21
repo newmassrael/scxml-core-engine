@@ -178,22 +178,25 @@ TEST(AStandardHostScenario, ARestoredPutIfIsAnsweredWithTheFirstResultOfItsInvoc
     // machine takes it.
     M first;
     host::serve(first, reference);
-    first.registerInvoker(
-        "sce-host-kv-put-if",
-        [&reference](const SCE::HostInvokeEvent &event) -> std::optional<SCE::HostInvokeResponse> {
-            if (event.start.has_value()) {
-                host::Params params;
-                for (const auto &[name, values] : event.start->params) {
-                    if (!values.empty()) {
-                        params[name] = values.front();
-                    }
-                }
-                static_cast<void>(reference.start(
-                    "sce-host-kv-put-if",
-                    host::Invocation{event.start->sessionId, event.start->invokeId, event.start->start}, params));
-            }
-            return std::nullopt;
-        });
+    first.registerInvoker("sce-host-kv-put-if",
+                          [&reference](const SCE::HostInvokeEvent &event) -> std::optional<SCE::HostInvokeResponse> {
+                              if (event.start.has_value()) {
+                                  host::Params params;
+                                  for (const auto &[name, values] : event.start->params) {
+                                      if (!values.empty()) {
+                                          params[name] = values.front();
+                                      }
+                                  }
+                                  // docs/adr/0150, D6: under the identity host::serve names it by, its root's
+                                  // incarnation among it, which the restore keeps.
+                                  static_cast<void>(
+                                      reference.start("sce-host-kv-put-if",
+                                                      host::Invocation{event.start->sessionId, event.start->invokeId,
+                                                                       event.start->start, event.start->incarnation},
+                                                      params));
+                              }
+                              return std::nullopt;
+                          });
     first.setClock(std::make_shared<SCE::ManualClock>(0));
     EXPECT_EQ(first.initialize(), std::nullopt);
     settle(first);
