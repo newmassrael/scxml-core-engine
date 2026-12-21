@@ -128,6 +128,73 @@ class ReferenceHostJvmTest {
         }
     }
 
+    /** Answers every exchange `200` with the header lines and the body it holds, and counts the exchanges asked. */
+    private class Answering(private val headers: List<HttpHeader>, private val body: ByteArray) : Transport {
+        var asked = 0
+
+        override fun exchange(request: HttpRequest): HttpResponse {
+            asked++
+            return HttpResponse(200, headers, body)
+        }
+    }
+
+    private fun get(url: String, headers: String = "", body: String = "") =
+        mapOf("method" to "GET", "url" to url, "headers" to headers, "body" to body)
+
+    /**
+     * docs/adr/0150, D1: a host judges an exchange by the named bounds of its records as the
+     * build of its machine resolved them, given as [NamedBounds], in place of numbers of its own.
+     * A body of 20000 bytes, past the library's `http_response_body` of 16384, fails
+     * `response_too_large` at the library's numbers and is answered whole by a host given 65536;
+     * so are header lines past `http_response_headers`; and a request past `http_url`,
+     * `http_request_headers` or `http_request_body` is refused at the library's numbers and sent
+     * at the moved ones.
+     */
+    @Test
+    fun aBuildMovesTheHttpBoundsAndTheHostJudgesByThem() {
+        val url = "https://api.example.com/items"
+        val body = "b".repeat(20000)
+        val bodyMoved = NamedBounds(httpResponseBody = 65536)
+
+        val library = ReferenceHost(ScriptedClock(), Answering(emptyList(), body.encodeToByteArray()))
+        val past = done(library.start("sce-host-http-fetch", invocation("fetch"), get(url)))
+        assertTrue("\"error\":\"response_too_large\"" in past, past)
+        val moved = ReferenceHost(ScriptedClock(), Answering(emptyList(), body.encodeToByteArray()))
+        moved.setNamedBounds(bodyMoved)
+        val whole = done(moved.start("sce-host-http-fetch", invocation("fetch"), get(url)))
+        assertTrue("\"error\":\"\"" in whole && "\"body\":\"$body\"" in whole, whole.take(200))
+
+        // Header lines of 5008 bytes, past the library's 4096.
+        val line = listOf(HttpHeader("X-Long", "v".repeat(5000)))
+        val headersPast = ReferenceHost(ScriptedClock(), Answering(line, body.encodeToByteArray()))
+        headersPast.setNamedBounds(bodyMoved)
+        val pastHeaders = done(headersPast.start("sce-host-http-fetch", invocation("fetch"), get(url)))
+        assertTrue("\"error\":\"response_too_large\"" in pastHeaders, pastHeaders)
+        val headersMoved = ReferenceHost(ScriptedClock(), Answering(line, body.encodeToByteArray()))
+        headersMoved.setNamedBounds(bodyMoved.copy(httpResponseHeaders = 8192))
+        val withHeaders = done(headersMoved.start("sce-host-http-fetch", invocation("fetch"), get(url)))
+        assertTrue("\"error\":\"\"" in withHeaders && "x-long: ${"v".repeat(5000)}" in withHeaders, withHeaders.take(200))
+
+        // A request one byte past each of its three bounds.
+        val requests = listOf(
+            get(url + "?q=" + "u".repeat(2049 - url.length - 3)) to NamedBounds(httpUrl = 4096),
+            get(url, headers = "X-Long: " + "h".repeat(2049 - "X-Long: ".length)) to NamedBounds(httpRequestHeaders = 4096),
+            get(url, body = "r".repeat(16385)) to NamedBounds(httpRequestBody = 32768),
+        )
+        for ((request, bounds) in requests) {
+            val refusing = Answering(emptyList(), "done".encodeToByteArray())
+            val refused = ReferenceHost(ScriptedClock(), refusing).start("sce-host-http-fetch", invocation("fetch"), request)
+            assertTrue(refused is Outcome.Refuse, "$bounds: $refused")
+            assertEquals(0, refusing.asked, "$bounds")
+            val sending = Answering(emptyList(), "done".encodeToByteArray())
+            val host = ReferenceHost(ScriptedClock(), sending)
+            host.setNamedBounds(bounds)
+            val sent = done(host.start("sce-host-http-fetch", invocation("fetch"), request))
+            assertTrue("\"error\":\"\"" in sent, "$bounds: $sent")
+            assertEquals(1, sending.asked, "$bounds")
+        }
+    }
+
     /** The system clock's monotonic reading never goes below one already answered. */
     @Test
     fun theSystemClockAnswersAMonotonicReadingThatDoesNotDecrease() {

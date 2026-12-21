@@ -17,8 +17,15 @@ import java.time.Duration
  * they are given sorted by name, which is the order a transport that cannot give the received
  * one gives. A request header the client reserves (`host`, `content-length`, `connection`,
  * `expect`, `upgrade`) cannot be carried, and a request that names one fails as `network`.
+ *
+ * It reads a body to `http_response_body` of [bounds], the numbers its host serves at
+ * (docs/adr/0150, D1), one byte past it being enough to see it passed; the client holds a head
+ * to its own bound.
  */
-class JavaHttpTransport(private val timeout: Duration = Duration.ofSeconds(30)) : Transport {
+class JavaHttpTransport(
+    private val timeout: Duration = Duration.ofSeconds(30),
+    private val bounds: NamedBounds = NamedBounds(),
+) : Transport {
     private val client: HttpClient = HttpClient.newBuilder()
         .followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(timeout)
@@ -34,11 +41,12 @@ class JavaHttpTransport(private val timeout: Duration = Duration.ofSeconds(30)) 
             val builder = JavaRequest.newBuilder(URI.create(request.url)).timeout(timeout)
                 .method(request.method, publisher)
             for (header in request.headers) builder.header(header.name, header.value)
-            val response = client.send(builder.build(), JavaResponse.BodyHandlers.ofByteArray())
+            val response = client.send(builder.build(), JavaResponse.BodyHandlers.ofInputStream())
+            val body = response.body().use { it.readNBytes(bounds.httpResponseBody + 1) }
             val headers = response.headers().map().entries
                 .sortedBy { it.key.lowercase() }
                 .flatMap { (name, values) -> values.map { HttpHeader(name, it) } }
-            return HttpResponse(response.statusCode(), headers, response.body())
+            return HttpResponse(response.statusCode(), headers, body)
         } catch (error: IOException) {
             throw TransportFailure(error.message ?: "no response")
         } catch (error: IllegalArgumentException) {
