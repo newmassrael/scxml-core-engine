@@ -1808,8 +1808,10 @@ fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
 fn a_std_machine_draws_its_session_id_only_where_the_target_can() {
     // On a std target the host may give the id or have one drawn; `new`, which
     // draws, and the `Default` that calls it are compiled only where the runtime
-    // has a source of randomness, so on `wasm32-unknown-unknown` the machine is
-    // built through `new_with_session_id` alone.
+    // has a source of randomness. A constructor given the id draws the root's
+    // incarnation with it (docs/adr/0150, D6), so it is compiled only there too,
+    // and on `wasm32-unknown-unknown` the machine is built through
+    // `new_with_identity`, which is given both.
     let model = parse(PLAIN_FSM, "plain_std_session_id");
     let code = generate(&model, &template_dir(), false).expect("template render must succeed");
     assert!(
@@ -1824,6 +1826,39 @@ fn a_std_machine_draws_its_session_id_only_where_the_target_can() {
     if code.contains("impl Default for") {
         assert_eq!(line_above(&code, "impl Default for"), DRAWS);
     }
+    for draws in [
+        "pub fn new_with_session_id(",
+        "pub fn new_with_session_id_in_place<'s>(",
+        "pub fn new_with_checked_session_id(",
+        "pub fn new_with_checked_session_id_in_place<'s>(",
+    ] {
+        assert_eq!(
+            line_above(&code, draws),
+            DRAWS,
+            "{draws} draws the incarnation"
+        );
+    }
+    assert!(
+        code.contains(
+            "pub fn new_with_identity(session_id: &str, incarnation: \
+             ::sce_rust_runtime::helpers::session_id::Incarnation"
+        ),
+        "a host on any target may give the id and the incarnation:\n{code}"
+    );
+    for given in [
+        "pub fn new_with_identity(",
+        "pub fn new_with_identity_in_place<'s>(",
+    ] {
+        assert_ne!(
+            line_above(&code, given),
+            DRAWS,
+            "{given} is on every target"
+        );
+    }
+    assert!(
+        code.contains("Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::given(session_id)?, Some(incarnation)"),
+        "the incarnation given is the one the policy holds:\n{code}"
+    );
     assert!(
         !code.contains("pub fn with_session_id("),
         "an id is given where the machine is built, not bound afterwards:\n{code}"

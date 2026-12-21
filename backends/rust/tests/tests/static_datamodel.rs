@@ -404,7 +404,7 @@ fn day(year: u16, month: u8, day_of_month: u8) -> StaticRecordDayRecord {
 
 fn record() -> Engine<StaticRecordPolicy> {
     let mut engine =
-        Engine::new(StaticRecordPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+        Engine::new(StaticRecordPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     let Ok(()) = engine.initialize();
     engine
 }
@@ -497,7 +497,8 @@ fn a_delivery_without_the_payload_runs_none_of_the_content() {
 // ── static_list: a list variable, appended to, cleared, held to its bound ──
 
 fn list() -> Engine<StaticListPolicy> {
-    let mut engine = Engine::new(StaticListPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine =
+        Engine::new(StaticListPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     let Ok(()) = engine.initialize();
     engine
 }
@@ -661,6 +662,12 @@ fn the_snapshot_names_the_state_a_guard_held_the_machine_in() {
 
 /// The session id the shared tree fixtures give their root.
 const ROOT: &str = "fixture-root";
+
+/// The incarnation the shared fixtures give their root, beside its id
+/// (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+];
 
 fn through_json(saved: &SavedState) -> SavedState {
     SavedState::from_json(&saved.to_json()).expect("a saved state reads back")
@@ -834,14 +841,28 @@ fn a_restored_machine_carries_on_under_the_session_id_it_was_saved_with() {
         &SavedState::from_json(SHARED_LIST).expect("reads"),
     )
     .expect("restores");
-    assert_eq!(restored.save().expect("saves").session_id, ROOT);
+    let saved = restored.save().expect("saves");
+    assert_eq!(saved.session_id, ROOT);
+    // docs/adr/0150, D6: and the saved incarnation with it.
+    assert_eq!(saved.incarnation, Some(INCARNATION));
 
+    let another = StaticListPolicy::new_with_session_id("another-host").expect("an Nmtoken");
+    let drawn = another.incarnation;
     let restored = Engine::<StaticListPolicy>::restore(
-        StaticListPolicy::new_with_session_id("another-host").expect("an Nmtoken"),
+        another,
         &SavedState::from_json(FORMAT1_LIST).expect("reads"),
     )
     .expect("restores");
-    assert_eq!(restored.save().expect("saves").session_id, "another-host");
+    let saved = restored.save().expect("saves");
+    assert_eq!(saved.session_id, "another-host");
+    assert_eq!(
+        saved.incarnation, drawn,
+        "a format-1 text binds no identity"
+    );
+    assert!(
+        drawn.is_some(),
+        "a policy given its id draws its incarnation"
+    );
 }
 
 #[test]
@@ -856,6 +877,13 @@ fn a_machine_a_host_creates_draws_a_session_id_and_one_it_gives_is_held_to_the_r
     let mut other = Engine::new(StaticListPolicy::new());
     let Ok(()) = other.initialize();
     assert_ne!(other.save().expect("saves").session_id, drawn);
+    // docs/adr/0150, D6: each draws an incarnation of its own with its id.
+    let (one, two) = (
+        engine.save().expect("saves").incarnation,
+        other.save().expect("saves").incarnation,
+    );
+    assert!(one.is_some() && two.is_some(), "{one:?} {two:?}");
+    assert_ne!(one, two);
 
     // An id a host gives where it builds the machine is the one the session
     // runs and saves under.
@@ -911,7 +939,7 @@ const SHARED_REVISED_FIRST_QUEUED: &str = include_str!(
 /// which holds no id, saves again as the shared format-3 text does.
 fn revised_restored(text: &str) -> Engine<StaticSchemaRevisionPolicy> {
     Engine::<StaticSchemaRevisionPolicy>::restore(
-        StaticSchemaRevisionPolicy::new_with_session_id(ROOT).expect("an Nmtoken"),
+        StaticSchemaRevisionPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
         &SavedState::from_json(text).expect("reads"),
     )
     .expect("restores")
@@ -935,8 +963,9 @@ fn json_value(text: &str) -> sce_rust_runtime::json::Value {
 fn a_record_of_a_schema_that_grew_saves_the_text_every_backend_saves() {
     // A delivery of the first revision, as the scenario's first step: the
     // machine is at the third, so it names that revision and the revised shape.
-    let mut engine =
-        Engine::new(StaticSchemaRevisionPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        StaticSchemaRevisionPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
+    );
     let Ok(()) = engine.initialize();
     engine.raise_external_by_name("reading.revised", r#"{"level":4}"#);
     engine.step();
@@ -1129,7 +1158,8 @@ const FORMAT1_ENUM: &str = include_str!(
 );
 
 fn layouts() -> Engine<StaticEnumPolicy> {
-    let mut engine = Engine::new(StaticEnumPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine =
+        Engine::new(StaticEnumPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     let Ok(()) = engine.initialize();
     engine
 }
@@ -1450,7 +1480,7 @@ const HISTORY_RUN: [&str; 7] = [
 
 fn history_machine() -> Engine<StaticHistoryPolicy> {
     let mut engine =
-        Engine::new(StaticHistoryPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+        Engine::new(StaticHistoryPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     let Ok(()) = engine.initialize();
     engine
 }
@@ -1675,7 +1705,7 @@ const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
 fn timers() -> Engine<StaticTimersPolicy> {
     let mut engine =
-        Engine::new(StaticTimersPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+        Engine::new(StaticTimersPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"));
     engine.set_clock(SceClock::Manual(0));
     let Ok(()) = engine.initialize();
     engine
@@ -1851,8 +1881,9 @@ const FORMAT1_OPTIONAL: &str = include_str!(
 /// day. Each element stands absent and present in its variables, in its record
 /// and in its list of records.
 fn optional_run() -> Engine<StaticOptionalPolicy> {
-    let mut engine =
-        Engine::new(StaticOptionalPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        StaticOptionalPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
+    );
     let Ok(()) = engine.initialize();
     for data in [
         r#"{"id":1,"due":"12","title":null,"status":null}"#,
@@ -1921,7 +1952,7 @@ fn a_saved_absent_value_is_restored_absent_and_a_present_one_present() {
     }
     // What was restored is saved as it was read.
     let restored = Engine::<StaticOptionalPolicy>::restore(
-        StaticOptionalPolicy::new_with_session_id(ROOT).expect("an Nmtoken"),
+        StaticOptionalPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
         &SavedState::from_json(SHARED_OPTIONAL).expect("reads"),
     )
     .expect("restores");
@@ -2051,7 +2082,7 @@ fn a_saved_optional_record_is_restored_absent_or_present_and_saved_as_it_was_rea
     }
     // What was restored is saved as it was read.
     let restored = Engine::<StaticOptionalRecordPolicy>::restore(
-        StaticOptionalRecordPolicy::new_with_session_id(ROOT).expect("an Nmtoken"),
+        StaticOptionalRecordPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
         &SavedState::from_json(SHARED_OPTIONAL_RECORD).expect("reads"),
     )
     .expect("restores");
@@ -2069,7 +2100,7 @@ fn a_saved_absent_record_is_restored_absent_and_saved_as_null() {
     );
     assert_ne!(text, SHARED_OPTIONAL_RECORD, "the record is made absent");
     let restored = Engine::<StaticOptionalRecordPolicy>::restore(
-        StaticOptionalRecordPolicy::new_with_session_id(ROOT).expect("an Nmtoken"),
+        StaticOptionalRecordPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
         &SavedState::from_json(&text).expect("reads"),
     )
     .expect("restores");
@@ -2126,8 +2157,9 @@ fn a_variable_named_session_id_is_held_beside_the_sessions_own_id() {
     // policy and through the snapshot's data, and the session's id where it
     // always did. Generated with the variable as the field `session_id`, the
     // machine does not compile (two fields of one name).
-    let mut engine =
-        Engine::new(StaticSessionNamedPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let mut engine = Engine::new(
+        StaticSessionNamedPolicy::new_with_identity(ROOT, INCARNATION).expect("an Nmtoken"),
+    );
     let Ok(()) = engine.initialize();
     assert_eq!(engine.get_current_state(), StaticSessionNamedState::Idle);
     assert_eq!(

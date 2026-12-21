@@ -547,6 +547,15 @@ pub struct HostInvokeRequest {
     ///
     /// [`Engine::complete_host_invoke_in`]: crate::Engine::complete_host_invoke_in
     pub session_id: String,
+    /// The incarnation of the root of [`Self::session_id`]'s tree (ADR 0150,
+    /// D6; docs/SCE_HOST_FEATURES.md, section 1, "Identity"): with the session's
+    /// id, the invoke's id and [`Self::start`] it names the invocation over
+    /// time, so a session made again under the id it had (a new process, the
+    /// same id) is not answered with what its earlier life was given. A restore
+    /// keeps it. `None` for a session restored from a saved state that held
+    /// none (format 4 and before), whose identity is the one it had then. The
+    /// engine fills it as it starts the invocation.
+    pub incarnation: Option<crate::helpers::session_id::Incarnation>,
 }
 
 /// How a host ends a host-run invocation of some session of a tree
