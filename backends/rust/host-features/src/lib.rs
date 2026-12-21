@@ -60,7 +60,7 @@ pub use audit::{AuditStreams, Personal, StreamPolicy};
 pub use bounds::NamedBounds;
 pub use clock::{ClockSource, Reading, ScriptedClock, SystemClock, Zone};
 pub use cose::{CoseKeys, NonceSource, ReservedKeyId, SystemNonces, TrustedKey};
-pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure, HTTP_BODY_MAX_BYTES};
+pub use http::{HttpRequest, HttpResponse, Transport, TransportFailure};
 pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
     ScriptedProvider, ANSWER_MAX_BYTES, TEMPERATURE_MAX_MILLI,
@@ -521,10 +521,11 @@ impl<T: Transport> ReferenceHost<T> {
 
     /// Judge requests and answers by `bounds` from here on: the numbers the
     /// build of the machine this host serves gave the records' named bounds,
-    /// which the machine declares as `<Machine>Limits` (docs/adr/0109, D17).
-    /// A request past one is refused, and a verification or an opening whose
-    /// payload or plaintext is past one answers as one that does not verify
-    /// or open. A host given none holds [`NamedBounds::LIBRARY`].
+    /// which the machine declares as `<Machine>Limits` (docs/adr/0109, D17;
+    /// docs/adr/0150, D1). A request past one is refused, a verification or an
+    /// opening whose payload or plaintext is past one answers as one that does
+    /// not verify or open, and a response past one fails `response_too_large`.
+    /// A host given none holds [`NamedBounds::LIBRARY`].
     pub fn set_named_bounds(&mut self, bounds: NamedBounds) {
         self.bounds = bounds;
     }
@@ -770,9 +771,13 @@ impl<T: Transport> ReferenceHost<T> {
                 !kv::valid_key(argument("key")) || !kv::valid_version(argument("expected_version"))
             }
             "sce-host-notify-post" | "sce-host-notify-cancel" => argument("id").is_empty(),
-            "sce-host-http-fetch" => {
-                !http::acceptable(argument("method"), argument("url"), argument("headers"))
-            }
+            "sce-host-http-fetch" => !http::acceptable(
+                argument("method"),
+                argument("url"),
+                argument("headers"),
+                argument("body"),
+                &self.bounds,
+            ),
             MODEL_GENERATE => model::refuses(&self.answer_schemas, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
                 cose::refuses(signing_or_sealing, params, &self.bounds)
