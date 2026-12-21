@@ -9,7 +9,15 @@
   other method again; `outcome_unknown` joins the metrics' failure codes; a host-features scenario step may
   `restore` the machine, and `tests/host_features/scenarios/static_host_http.json` restores a held `POST`, `GET` and
   `PATCH`, replayed by the Rust, Kotlin, Go, Python, Swift, C++ and C drivers (the Interpreter, which keeps no saved
-  state, replays it up to its first restore). Steps 3 to 9 are not built.
+  state, replays it up to its first restore). Step 3 (2026-12-21), on all seven lanes: the incarnation of a root
+  session, drawn with its id or given by its host with the id (see "Amendment, 2026-12-21"), is held by every session
+  of its tree, carried by every request to a host, written once at the root of the saved state (format 5, read beside
+  formats 1 to 4), and taken by each reference host's first result of a put-if, and by a key's generation and a
+  token's tag on the hosts that serve sections 13 and 14; a format-4 state
+  restores with the identity it had, none; the Rust and C++ hosts agree byte for byte on the token of an identity
+  with an incarnation (`backends/rust/host-features/tests/credentials.rs`, `AStandardHostCredentials`). The session
+  store's layout 18 keys a put-if's first result and an audit append's sequence by the identity with its
+  incarnation, a row of an earlier layout by the identity with none. Steps 4 to 9 are not built.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):
@@ -69,6 +77,32 @@ Each line is one amendment of the independent review of 2026-11-28, decided by t
     RFC 9110 section 9.2.2's sentence quoted (review item 11).
 12. D7 cites the owner's Rust-first scope rule of 2026-11-22, under which C++ is deferred against ADR 0109 D0 (review,
     "Conflicts with other records").
+
+## Amendment, 2026-12-21: the incarnation is drawn with the id, by the seam that gives the id
+
+Decided by the main session when step 3 was built; D6 already says the substance, and this records how each lane
+holds it and corrects a premise of the brief that built it.
+
+1. **One source, one seam.** The incarnation is part of a root session's identity and is drawn with its id, from the
+   source the id is drawn from, and a host that gives the id gives it through the same entry: Rust
+   `new_with_identity` and `open_with_identity` (a target without the operating system's randomness has no drawing
+   constructor, and its host gives both), Kotlin the machine's constructor parameter `incarnation` beside `sessionId`, Go
+   `SetSessionIdentity`, Python `create_engine(..., incarnation=)`, Swift `setSessionIdentity`, C++
+   `bindSessionIdentity`, and C11 `<machine>_init_with_session_identity`. The C11 runtime reads no source of
+   randomness, so a C11 root given an id alone holds no incarnation, as one restored from a state saved before
+   format 5 holds none. No second random source is added, and no test-only member enters the saved state.
+2. **A test fixes the incarnation as it fixes the id.** The shared saved texts name their root `fixture-root` with the
+   incarnation of the bytes 0 to 15, `000102030405060708090a0b0c0d0e0f`, and a test that holds a run to those texts
+   gives both through the lane's identity entry. Nothing is seeded.
+3. **Nothing is drawn for a key or a token.** An idempotency key (D6) and a token (section 14) are HMAC-SHA-256 tags,
+   under a key of the key ring, of the deterministic CBOR identity array; the only bytes drawn are the incarnation's,
+   when the session is made. The array has one encoding, `sce_rust_crypto::credential::identity_array` in Rust and
+   `SCE::StandardHost::identityArray` in C++ (`sce/include/host/CoseHost.h`), and an identity without an
+   incarnation is the array without the member, so a token issued before is issued again as it was.
+4. **Format 5.** The saved-state surface is `pre-release` (SCE_WIRE_CONTRACTS.md), so the format moves to 5: the root
+   writes `incarnation` after `sessionid`, a child writes none and is refused if it holds one, and every backend
+   reads formats 1 to 4 as before, a format-4 text as format 5 with no incarnation
+   (`sce-build/tests/fixtures/static_datamodel/saved/format4/` and `host_processor/saved/format4/`).
 
 ## Context
 

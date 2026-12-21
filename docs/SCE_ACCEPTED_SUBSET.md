@@ -5342,6 +5342,10 @@ refuses none.
   `<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`,
   `<sce:topological-order>` and `<sce:prune>` read it and write named variables
   whole, on the Rust lane ("A graph over a machine's tables", below).
+- Amended by: ADR 0150 (D6, step 3 of its order of work): the saved state holds
+  the incarnation of a tree's root, written once at the root, and a restore keeps
+  it; a state saved before holds none, and is restored with the identity it had
+  ("Format 5: the incarnation of a tree's root", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -10551,7 +10555,31 @@ one of those is read as the first start of its `<invoke>`, and the count as 1
 for each one listed, since they counted none. The shared instances under
 `saved/` are format 4, the format-2 reading fixtures are read as format-4 texts,
 and the format-3 reading fixtures under `saved/format3/` are each read as the
-shared instance of their name.
+shared instance of their name. Format 5, below, takes the place of format 4 as
+the one every backend writes.
+
+**Format 5: the incarnation of a tree's root.** Format 5 is format 4's tree with
+the incarnation of its root (docs/adr/0150, D6; docs/SCE_HOST_FEATURES.md,
+section 1; `schemas/sce-saved-state.v5.schema.json`): 16 bytes drawn with the
+root's id, or given by its host with the id, which tell a session made again
+under an id an earlier one had from it, and which every request to a host
+carries beside the session's id. The root writes `incarnation`, the 16 bytes in
+32 lowercase hexadecimal digits, right after `sessionid`; a child writes none,
+since every session of a tree holds its root's, and a child that holds one is
+refused, as is a session of a tree whose incarnation is another than its root's.
+A restore keeps the incarnation, so an invocation a restore starts again is
+asked under the identity it had. A root that holds none (one restored from a
+text of an earlier format, or one whose host gave it an id alone on a target with
+no source of randomness) writes none: format 5 without the member, whose
+sessions keep the identity they were started under, their id, the invoke's id and
+the start number alone. A text of an earlier format that holds `incarnation` is refused, and so
+is one that is not 16 bytes in that spelling. Every backend writes format 5 and
+reads formats 1 to 4. The shared instances under `saved/` are format 5, their
+root given the id `fixture-root` and the incarnation
+`000102030405060708090a0b0c0d0e0f` by the test, as a host gives them; the
+format-2 reading fixtures are read as format-5 texts with no incarnation; and the
+format-4 reading fixtures under `saved/format4/` are each read as the format-5
+text of their name in `saved/format4/read_as/`, which holds none.
 
 **Running host invocations.** An `<invoke>` a declared host invoker serves
 (§scxml-6.4.1) is part of the state for the same reason, and what is lost with
