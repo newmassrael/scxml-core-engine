@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import clock, http, kv, model, notify
 from .clock import ClockSource
-from .http import Transport
+from .http import NamedBounds, Transport
 from .model import MODEL_GENERATE, ModelProvider, ScriptedProvider
 from .records import DONE, HOLD, INVALID_ARGUMENT, REFUSE, Outcome, failure
 
@@ -89,6 +89,16 @@ class ReferenceHost:
         #: The first result of each put-if, by the identity of its invocation: what
         #: a repeat of that identity is answered with (docs/adr/0107, D4).
         self._first_results: Dict[Invocation, Outcome] = {}
+        #: The numbers of the named bounds an exchange is judged by: the
+        #: library's until the embedding gives its build's.
+        self.bounds = NamedBounds()
+
+    def set_named_bounds(self, bounds: NamedBounds) -> None:
+        """Judge an exchange by `bounds` from here on: the numbers the build of
+        the machine this host serves gave the records' named bounds, which the
+        machine declares as its ``<Machine>Limits`` (docs/adr/0150, D1). A request
+        past one is refused and a response past one fails `response_too_large`."""
+        self.bounds = bounds
 
     def set_model_provider(self, provider: ModelProvider) -> None:
         """Generate texts with `provider` from here on."""
@@ -196,7 +206,9 @@ class ReferenceHost:
         elif operation in ("sce-host-notify-post", "sce-host-notify-cancel"):
             refused = argument("id") == ""
         elif operation == "sce-host-http-fetch":
-            refused = not http.acceptable(argument("method"), argument("url"), argument("headers"))
+            refused = not http.acceptable(
+                argument("method"), argument("url"), argument("headers"), argument("body"), self.bounds
+            )
         elif operation == MODEL_GENERATE:
             refused = model.judge(self.answer_schemas, params) is None
         else:

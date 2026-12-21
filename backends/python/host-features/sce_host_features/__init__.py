@@ -14,7 +14,7 @@ a `Transport`, both the embedding's to supply.
 
 from .clock import ClockSource, Reading, ScriptedClock, SystemClock, Zone
 from .host import DONE, HOLD, REFUSE, TYPES, Invocation, Outcome, ReferenceHost, Start
-from .http import HttpRequest, HttpResponse, HttpTransport, Transport, TransportFailure
+from .http import HttpRequest, HttpResponse, HttpTransport, NamedBounds, Transport, TransportFailure
 from .model import (
     ANSWER_MAX_BYTES,
     ANSWERED,
@@ -55,6 +55,7 @@ __all__ = [
     "HttpResponse",
     "HttpTransport",
     "Invocation",
+    "NamedBounds",
     "Outcome",
     "REFUSE",
     "Reading",

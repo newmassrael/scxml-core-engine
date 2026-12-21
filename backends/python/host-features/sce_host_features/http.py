@@ -16,9 +16,6 @@ from .records import HOLD, Outcome, failure, record
 if TYPE_CHECKING:
     from .host import ReferenceHost
 
-#: The most bytes of response headers and of body a result record holds.
-HEADERS_BOUND = 4096
-BODY_BOUND = 16384
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
@@ -28,6 +25,34 @@ NOT_IDEMPOTENT = ("POST", "PATCH")
 
 #: An RFC 9110 token: what a header name is made of.
 _TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+\Z")
+
+
+@dataclass(frozen=True)
+class NamedBounds:
+    """The numbers of the named bounds of the records the host judges an exchange
+    by, in bytes, and of what a network transport reads of a response
+    (docs/adr/0150, D1). Each record bound is one the library's records name
+    (``string[http_url=2048]``), and ``http_response_head`` one of the transport
+    no record names; a build moves each with ``sce-codegen --limit name=N``, the
+    machine it writes declares each in its ``<Machine>Limits`` (``HTTP_URL`` and
+    its neighbours), and the embedding gives the host those numbers. A value
+    built with no argument holds the library's numbers."""
+
+    #: ``http_url``: the URL a fetch sends its request to.
+    http_url: int = 2048
+    #: ``http_request_headers``: the header lines of its request.
+    http_request_headers: int = 2048
+    #: ``http_request_body``: the body of its request.
+    http_request_body: int = 16384
+    #: ``http_response_headers``: the header lines of the answer it gives.
+    http_response_headers: int = 4096
+    #: ``http_response_body``: the body of the answer it gives, the most of a
+    #: body a network transport reads into a record.
+    http_response_body: int = 16384
+    #: ``http_response_head``: the most of a response's head a network transport
+    #: reads. No record names it; the build holds ``http_response_headers`` to at
+    #: most it.
+    http_response_head: int = 65536
 
 
 @dataclass
@@ -66,10 +91,13 @@ class Transport(Protocol):
 class HttpTransport:
     """An exchange over the standard library's HTTP client. It follows no
     redirect and keeps no cookie, and gives a response's fields in the order they
-    were received."""
+    were received. It reads a body to ``http_response_body`` of the bounds it is
+    built with, the numbers its host serves at (docs/adr/0150, D1); the client
+    holds a head to its own bounds of a line and of the count of fields."""
 
-    def __init__(self, timeout_s: float = 30.0) -> None:
+    def __init__(self, timeout_s: float = 30.0, bounds: Optional[NamedBounds] = None) -> None:
         self.timeout_s = timeout_s
+        self.bounds = bounds if bounds is not None else NamedBounds()
 
     def exchange(self, request: HttpRequest) -> Optional[HttpResponse]:
         parts = urllib.parse.urlsplit(request.url)
@@ -91,7 +119,7 @@ class HttpTransport:
                 connection.endheaders(payload if payload else None)
                 response = connection.getresponse()
                 # One byte past the bound is enough to see it passed.
-                body = response.read(BODY_BOUND + 1)
+                body = response.read(self.bounds.http_response_body + 1)
                 return HttpResponse(response.status, list(response.getheaders()), body)
             finally:
                 connection.close()
@@ -135,8 +163,17 @@ def _is_http_url(url: str) -> bool:
     return not any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url)
 
 
-def acceptable(method: str, url: str, headers: str) -> bool:
-    """Whether the arguments of an exchange are ones the operation accepts."""
+def acceptable(method: str, url: str, headers: str, body: str, bounds: NamedBounds) -> bool:
+    """Whether the arguments of an exchange are ones the operation accepts: each
+    within the named bound of its field the host serves at (docs/adr/0150, D1),
+    counted in UTF-8 bytes, a method of the operation, an ``http`` or ``https``
+    URL and header lines."""
+    if (
+        len(url.encode("utf-8")) > bounds.http_url
+        or len(headers.encode("utf-8")) > bounds.http_request_headers
+        or len(body.encode("utf-8")) > bounds.http_request_body
+    ):
+        return False
     return method in METHODS and _is_http_url(url) and _header_lines(headers) is not None
 
 
@@ -168,7 +205,12 @@ def fetch(
     joined = "\n".join(f"{name.lower()}: {value.strip()}" for name, value in response.headers)
     # A response to HEAD has no body, whatever the transport carried.
     payload = b"" if method == "HEAD" else response.body
-    if len(joined.encode("utf-8")) > HEADERS_BOUND or len(payload) > BODY_BOUND:
+    # docs/adr/0150, D1: the answer's record holds its fields to the bounds the
+    # build of the machine gave them.
+    if (
+        len(joined.encode("utf-8")) > host.bounds.http_response_headers
+        or len(payload) > host.bounds.http_response_body
+    ):
         return failure("sce-host-http-fetch", "response_too_large")
     try:
         text = payload.decode("utf-8")
