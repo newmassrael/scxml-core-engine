@@ -475,8 +475,83 @@ impl Image {
     }
 }
 
-/// The engine's units and headers, read.
+/// What a C compiler reads for each macro of the body's dialect that says a
+/// procedure's linkage (`sce/engine/procedures.h`, its C branch): a
+/// procedure of one part is local to the unit that compiles the part, and one
+/// of the shared header is inline in every unit.
+const C_LINKAGE: [(&str, &str); 2] = [
+    ("SCE_ENGINE_LOCAL", "static"),
+    ("SCE_ENGINE_HELPER", "static inline"),
+];
+
+/// The directory of the engine's public headers, the parts of its body among
+/// them.
+fn public_headers() -> PathBuf {
+    repo_root().join("backends/c/runtime/include/sce/engine")
+}
+
+/// `text` with the dialect's linkage macros spelled as C spells them where
+/// code uses them; a directive, the macros' own definitions among them, is
+/// read as written.
+fn in_c(text: &str) -> String {
+    let mut read = String::with_capacity(text.len());
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') {
+            read.push_str(line);
+        } else {
+            read.push_str(
+                &C_LINKAGE
+                    .iter()
+                    .fold(line.to_string(), |line, (name, spelling)| {
+                        line.replace(name, spelling)
+                    }),
+            );
+        }
+        read.push('\n');
+    }
+    read
+}
+
+/// A unit as a C compiler reads it: each part of the engine's body it
+/// includes (`sce/engine/procedures_<part>.h`) read in its place, since a part
+/// is compiled in the one unit that includes it (docs/adr/0242, the amendment
+/// of 2026-12-21), and the dialect read as C.
+fn as_compiled(text: &str) -> String {
+    let mut compiled = String::with_capacity(text.len());
+    for line in text.lines() {
+        let part = line
+            .trim()
+            .strip_prefix("#include <sce/engine/procedures_")
+            .and_then(|rest| rest.strip_suffix(".h>"));
+        match part {
+            Some(part) => {
+                let path = public_headers().join(format!("procedures_{part}.h"));
+                compiled.push_str(
+                    &std::fs::read_to_string(&path)
+                        .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
+                );
+            }
+            None => compiled.push_str(line),
+        }
+        compiled.push('\n');
+    }
+    in_c(&compiled)
+}
+
+/// The engine's units and headers, read. A part of the body is read in the
+/// unit that includes it and not as a header, whose inline procedures every
+/// file that includes it holds.
 fn engine() -> Vec<Source> {
+    let dialect_path = public_headers().join("procedures.h");
+    let dialect = std::fs::read_to_string(&dialect_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", dialect_path.display()));
+    for (name, spelling) in C_LINKAGE {
+        assert!(
+            dialect.contains(&format!("#define {name} {spelling}\n")),
+            "{} spells {name} in C as something other than `{spelling}`, which this reader reads it as",
+            dialect_path.display()
+        );
+    }
     let mut sources = Vec::new();
     for unit in engine_sources() {
         let text = std::fs::read_to_string(&unit)
@@ -485,15 +560,19 @@ fn engine() -> Vec<Source> {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .expect("a unit's name is UTF-8");
-        sources.push(Source::read(stem, Place::Unit, &text));
+        sources.push(Source::read(stem, Place::Unit, &as_compiled(&text)));
     }
     let mut headers = vec![repo_root().join("backends/c/runtime/engine/engine_internal.h")];
-    let public = repo_root().join("backends/c/runtime/include/sce/engine");
+    let public = public_headers();
     for entry in std::fs::read_dir(&public)
         .unwrap_or_else(|error| panic!("read {}: {error}", public.display()))
     {
         let path = entry.expect("an entry of the engine's headers").path();
-        if path.extension().is_some_and(|extension| extension == "h") {
+        let is_part = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("procedures_"));
+        if path.extension().is_some_and(|extension| extension == "h") && !is_part {
             headers.push(path);
         }
     }
@@ -504,7 +583,7 @@ fn engine() -> Vec<Source> {
         sources.push(Source::read(
             &header.display().to_string(),
             Place::Header,
-            &text,
+            &in_c(&text),
         ));
     }
     sources

@@ -253,6 +253,9 @@ on:
       # The one engine every C11 machine runs on, which the suites that link a
       # machine into a program compile beside it.
       - 'backends/c/runtime/engine/**'
+      # The engine's unit test, whose cases run on the C library and on the
+      # C++ reading of the same body.
+      - 'backends/c/tests/unit/engine_test.c'
       # The C11 runtime's headers, whose includes a suite walks from every
       # machine's core.
       - 'backends/c/runtime/include/**'
@@ -545,6 +548,9 @@ on:
       # The one engine every C11 machine runs on, which the suites that link a
       # machine into a program compile beside it.
       - 'backends/c/runtime/engine/**'
+      # The engine's unit test, whose cases run on the C library and on the
+      # C++ reading of the same body.
+      - 'backends/c/tests/unit/engine_test.c'
       # The C11 runtime's headers, whose includes a suite walks from every
       # machine's core.
       - 'backends/c/runtime/include/**'

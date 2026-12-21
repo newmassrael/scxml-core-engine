@@ -197,12 +197,14 @@ typedef struct sce_candidate_rows {
 
 /* The procedures a document's tables carry, each reached through the tables
    alone, so a program none of whose documents carries one links none of it
-   (docs/adr/0066). The engine library defines them; a table names them by
-   the constants below. */
+   (docs/adr/0066). The engine library defines them, and a C table names them
+   by the constants below; C++ reads them in the namespace `SCE::Engine`
+   (sce/engine/procedures.h), where a C++ table names them. */
 typedef struct sce_walk_procedures sce_walk_procedures_t;
 typedef struct sce_history_procedures sce_history_procedures_t;
 typedef struct sce_parallel_procedures sce_parallel_procedures_t;
 
+#ifndef __cplusplus
 /** The general walk: Appendix D's procedures, every set computed from the tree and the configuration. */
 extern const sce_walk_procedures_t sce_engine_general_walk;
 /** The row walk (docs/adr/0125, 0135): the sets and the selection read from the entry and candidate rows. */
@@ -211,6 +213,7 @@ extern const sce_walk_procedures_t sce_engine_row_walk;
 extern const sce_history_procedures_t sce_engine_history;
 /** The procedures only a `<parallel>` reaches. */
 extern const sce_parallel_procedures_t sce_engine_parallel;
+#endif /* !__cplusplus */
 
 /** A document's tables: one constant for each machine, of rows only, which the engine reads for every machine alike. */
 typedef struct sce_document_tables {

@@ -39,15 +39,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** One word of a set of states: bit `id % 32` of word `id / 32` holds the state `id`. */
 typedef uint32_t sce_state_word_t;
 
 /** The words a set of `states` states takes. */
-#define SCE_ENGINE_STATE_WORDS(states) (((unsigned)(states) + 31u) / 32u)
+#define SCE_ENGINE_STATE_WORDS(states) ((SCE_ENGINE_WIDE(states) + 31u) / 32u)
 
 /** How many sets of states a call's workspace holds: the most one procedure has in use at once. */
 #define SCE_ENGINE_STATE_SETS 3u
@@ -175,6 +171,15 @@ typedef struct sce_entered {
     sce_state_id_t ended_in;
 } sce_entered_t;
 
+/*
+ * The procedures a C machine calls, which the library `sce_c_engine` defines.
+ * C++ reads the same procedures in the namespace `SCE::Engine`, inline
+ * (sce/engine/procedures.h; docs/adr/0242, the amendment of 2026-12-21), so
+ * a C++ unit is given none of these: no C++ name of the engine is a C name of
+ * the library, and no call in C++ finds both.
+ */
+#ifndef __cplusplus
+
 /**
  * Appendix D's selectTransitions, or its selectEventlessTransitions when
  * `event` is the tables' `null_event`, by the walk the tables carry: the
@@ -212,8 +217,6 @@ void sce_engine_exit_interpreter(sce_behaviour_t *behaviour);
 bool sce_engine_is_in_final_state(const sce_document_tables_t *tables, sce_state_id_t state,
                                   const sce_state_word_t *configuration);
 
-#ifdef __cplusplus
-}
-#endif
+#endif /* !__cplusplus */
 
 #endif /* SCE_ENGINE_ENGINE_H */

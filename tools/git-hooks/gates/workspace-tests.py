@@ -196,6 +196,10 @@
         # suites that link a machine into a program compile beside it
         # (`common::c_engine`).
         "backends/c/runtime/engine/**",
+        # The engine's unit test, whose cases
+        # `the_engine_is_one_body_c_and_cpp_compile` runs on the C library
+        # and on the C++ reading of the same body (docs/adr/0242).
+        "backends/c/tests/unit/engine_test.c",
         # The C11 runtime's headers, whose includes
         # `a_c11_machines_core_reaches_only_freestanding_headers` walks from
         # every machine's core (docs/adr/0110, D1): an edit of one alone
