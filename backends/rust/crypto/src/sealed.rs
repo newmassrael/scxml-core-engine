@@ -16,8 +16,9 @@
 //! ADR 0113 (`MembershipStore`), each kept under the entry of its name, with the person each
 //! incarnation acts for (ADR 0116, D7) sealed for that incarnation and found by the entry of their
 //! key, the queues of store bindings of ADR 0182 (`QueueStore`), whose rows are sealed for
-//! their queue and their position, and the requests outbound exchanges keep of ADR 0150, D6
-//! (`ExchangeStore`), each sealed for the identity of its invocation.
+//! their queue and their position, the requests outbound exchanges keep of ADR 0150, D6
+//! (`ExchangeStore`), each sealed for the identity of its invocation, and the credentials they
+//! present of D5 (`OutboundCredentialStore`), each kept under the entry of its name.
 //!
 //! - **Every value is a sealed record** ([`seal_record`]): `SCE-SEALED-1`, the id of the key that
 //!   sealed it, a 192-bit random nonce and the XChaCha20-Poly1305 ciphertext with its tag. The
@@ -35,12 +36,13 @@
 //!   re-seal pass ([`Sealed::reseal_sessions`], [`Sealed::reseal_credentials`],
 //!   [`Sealed::reseal_keys`], [`Sealed::reseal_values`], [`Sealed::reseal_outboxes`],
 //!   [`Sealed::reseal_audit`], [`Sealed::reseal_journal`], [`Sealed::reseal_members`],
-//!   [`Sealed::reseal_queues`], [`Sealed::reseal_requests`]) writes the rows sealed under any other
-//!   key again through the store's ordinary write: a session's versioned and fenced put, under a
-//!   lease the pass takes; a pin's, a token's, a value's, an outbox envelope's, a note's, an audit
-//!   entry's, a checkpoint signature's, a journal entry's, a queued envelope's, a kept request's or
-//!   a person's replacement from the bytes it read, every other column kept, an audit row's chain
-//!   included. Once every pass leaves nothing, a retired key opens nothing and may be destroyed.
+//!   [`Sealed::reseal_queues`], [`Sealed::reseal_requests`],
+//!   [`Sealed::reseal_outbound_credentials`]) writes the rows sealed under any other key again
+//!   through the store's ordinary write: a session's versioned and fenced put, under a lease the
+//!   pass takes; a pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a
+//!   checkpoint signature's, a journal entry's, a queued envelope's, a kept request's, a
+//!   credential's secrets' or a person's replacement from the bytes it read, every other column
+//!   kept, an audit row's chain and a credential's generation included. Once every pass leaves nothing, a retired key opens nothing and may be destroyed.
 //! - **The keys** ([`SealingKeys`]) are keys of a key ring ([`Keyring`]) kept in the store's own key
 //!   store, wrapped under the key-encryption key the program holds apart from the store: the index
 //!   key [`INDEX_KEY_ID`] and the sealing keys `sealing:<hex>`. Those rows are the ones a sealing
@@ -77,6 +79,7 @@ mod journal;
 mod keys;
 mod kv;
 mod membership;
+mod outbound_credentials;
 mod outbox;
 mod queue;
 mod sessions;
@@ -86,6 +89,7 @@ pub use exchanges::STORE_EXCHANGE_REQUESTS;
 pub use journal::STORE_JOURNAL;
 pub use kv::STORE_KV_VALUES;
 pub use membership::STORE_MEMBERS;
+pub use outbound_credentials::STORE_OUTBOUND_CREDENTIALS;
 pub use outbox::STORE_OUTBOX;
 pub use queue::STORE_QUEUE;
 
