@@ -7,6 +7,8 @@
 //   * every shared saved text reads as a session of its format, a tree to every depth;
 //   * a waiting send, a queued event and a host-run invocation read back as they were
 //     written, and a text of another kind is refused in the words every backend uses;
+//   * the root of a format-5 text holds the incarnation of its tree, in its one spelling, which a
+//     child and a text of an earlier format do not (docs/adr/0150, D6);
 //   * a record's origin is read as its format holds it: a format-3 pair and sender as written and
 //     refused unless whole (docs/adr/0090, section 7), a format-2 `origin` by the table;
 //   * a machine writes the same members the other backends write, byte for byte;
@@ -27,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "../shared_fixture_identity.h"
 
 #ifndef SCE_SAVED_FIXTURES_DIR
 #error "SCE_SAVED_FIXTURES_DIR names sce-build/tests/fixtures/static_datamodel/saved; the build defines it"
@@ -102,17 +106,25 @@ static void every_shared_text_reads_as_a_session_of_its_format(void) {
     char format2[1024];
     char read_as[1024];
     char format3[1024];
+    char format4[1024];
+    char format4_read_as[1024];
     (void)snprintf(format1, sizeof(format1), "%s/format1", SCE_SAVED_FIXTURES_DIR);
     (void)snprintf(format2, sizeof(format2), "%s/format2", SCE_SAVED_FIXTURES_DIR);
     (void)snprintf(read_as, sizeof(read_as), "%s/format2/read_as", SCE_SAVED_FIXTURES_DIR);
     (void)snprintf(format3, sizeof(format3), "%s/format3", SCE_SAVED_FIXTURES_DIR);
-    CHECK(check_directory(SCE_SAVED_FIXTURES_DIR, SCE_SAVED_FORMAT_4) >= 10, "the format-4 texts");
+    (void)snprintf(format4, sizeof(format4), "%s/format4", SCE_SAVED_FIXTURES_DIR);
+    (void)snprintf(format4_read_as, sizeof(format4_read_as), "%s/format4/read_as", SCE_SAVED_FIXTURES_DIR);
+    CHECK(check_directory(SCE_SAVED_FIXTURES_DIR, SCE_SAVED_FORMAT_5) >= 10, "the format-5 texts");
     CHECK(check_directory(format1, SCE_SAVED_FORMAT_1) >= 10, "the format-1 texts");
-    // The format-2 reading fixtures (docs/adr/0090, section 7), and the format-4 text each is read as.
+    // The format-2 reading fixtures (docs/adr/0090, section 7), and the format-5 text each is read as.
     CHECK(check_directory(format2, SCE_SAVED_FORMAT_2) >= 4, "the format-2 reading texts");
-    CHECK(check_directory(read_as, SCE_SAVED_FORMAT_4) >= 4, "the texts the format-2 reading texts are read as");
+    CHECK(check_directory(read_as, SCE_SAVED_FORMAT_5) >= 4, "the texts the format-2 reading texts are read as");
     // The format-3 reading fixtures (docs/adr/0107, D4).
     CHECK(check_directory(format3, SCE_SAVED_FORMAT_3) >= 1, "the format-3 reading texts");
+    // The format-4 reading fixtures, and the format-5 text each is read as (docs/adr/0150, D6).
+    CHECK(check_directory(format4, SCE_SAVED_FORMAT_4) >= 1, "the format-4 reading texts");
+    CHECK(check_directory(format4_read_as, SCE_SAVED_FORMAT_5) >= 1,
+          "the texts the format-4 reading texts are read as");
 }
 
 // `text` read as a state, the refusal it gets in `err`.
@@ -126,11 +138,12 @@ static void a_text_that_is_not_a_session_is_refused_in_the_words_every_backend_u
     CHECK(refused("{", &err) && strstr(err.message, "the saved state is ") == err.message, "%s", err.message);
     CHECK(refused("[]", &err) && strcmp(err.message, "the saved state is not an object") == 0, "%s", err.message);
     CHECK(refused("{}", &err) && strcmp(err.message, "the saved state has no 'format'") == 0, "%s", err.message);
-    CHECK(refused("{\"format\":5}", &err) &&
-              strcmp(err.message, "the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4") == 0,
+    CHECK(refused("{\"format\":6}", &err) &&
+              strcmp(err.message, "the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5") == 0,
           "%s", err.message);
     CHECK(refused("{\"format\":\"2\"}", &err) &&
-              strcmp(err.message, "the saved state is format \"2\", and this runtime reads formats 1, 2, 3 and 4") == 0,
+              strcmp(err.message, "the saved state is format \"2\", and this runtime reads formats 1, 2, 3, 4 and 5") ==
+                  0,
           "%s", err.message);
     // A format-3 text is judged by its format first: it is read as a session of that format.
     CHECK(refused("{\"format\":3}", &err) && strcmp(err.message, "the saved state has no 'configuration'") == 0, "%s",
@@ -177,6 +190,88 @@ static void a_member_is_judged_for_what_it_is(void) {
     }
 }
 
+// ── The incarnation of a root (docs/adr/0150, D6) ─────────────────────────────────────────────
+
+// A root of `format` with nothing in it, `incarnation` written right after its id ("" for none).
+static bool root_holding(int format, const char *incarnation, sce_saved_session_t *out, sce_saved_error_t *err) {
+    static char text[1024];
+    (void)snprintf(text, sizeof(text),
+                   "{\"format\":%d,\"shape\":\"s\",\"sessionid\":\"root\"%s,\"configuration\":[],"
+                   "\"current\":\"c\",\"variables\":{},\"history\":{},\"pending\":[],\"invokes\":[],"
+                   "\"invokestarts\":{},\"hostinvokes\":[],\"hostinvokestarts\":{},\"hostinvoketoken\":\"0\","
+                   "\"sendseq\":\"0\",\"external\":[]}",
+                   format, incarnation);
+    return sce_saved_read(text, strlen(text), out, err);
+}
+
+static void an_incarnation_is_written_in_its_one_spelling_and_read_back_from_it_alone(void) {
+    static const char *const others[] = {"000102030405060708090A0B0C0D0E0F", "000102030405060708090a0b0c0d0e0",
+                                         "000102030405060708090a0b0c0d0e0f0", "000102030405060708090a0b0c0d0e0g", ""};
+    const sce_incarnation_t given = sce_fixture_incarnation();
+    char text[SCE_INCARNATION_TEXT_LEN + 1u];
+    sce_incarnation_t read;
+    sce_incarnation_text(&given, text);
+    CHECK(strcmp(text, SCE_FIXTURE_INCARNATION_TEXT) == 0, "written as %s", text);
+    CHECK(sce_incarnation_of_text(text, strlen(text), &read) &&
+              memcmp(read.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+          "read back as it was written");
+    for (size_t i = 0u; i < sizeof(others) / sizeof(others[0]); ++i) {
+        sce_incarnation_t untouched = given;
+        CHECK(!sce_incarnation_of_text(others[i], strlen(others[i]), &untouched) &&
+                  memcmp(untouched.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+              "'%s' is no incarnation, and is refused with nothing read", others[i]);
+    }
+}
+
+static void a_root_of_format_five_alone_holds_an_incarnation(void) {
+    const sce_incarnation_t given = sce_fixture_incarnation();
+    sce_saved_session_t root;
+    sce_saved_error_t err;
+    sce_incarnation_t held;
+    CHECK(root_holding(5, ",\"incarnation\":\"" SCE_FIXTURE_INCARNATION_TEXT "\"", &root, &err), "%s", err.message);
+    CHECK(root.has_incarnation && sce_saved_incarnation(&root, &held) &&
+              memcmp(held.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+          "a format-5 root holds the incarnation it writes");
+    // A root saved before format 5 and written again holds none, and is known by its id alone.
+    CHECK(root_holding(5, "", &root, &err), "%s", err.message);
+    CHECK(!root.has_incarnation && !sce_saved_incarnation(&root, &held), "a format-5 root may hold none");
+    CHECK(root_holding(4, "", &root, &err), "%s", err.message);
+    CHECK(!root.has_incarnation, "a format-4 root holds none");
+    CHECK(!root_holding(4, ",\"incarnation\":\"" SCE_FIXTURE_INCARNATION_TEXT "\"", &root, &err) &&
+              strcmp(err.message,
+                     "the saved state is format 4 and holds an 'incarnation', which a text of format 5 or later "
+                     "holds") == 0,
+          "%s", err.message);
+    CHECK(!root_holding(5, ",\"incarnation\":\"0A\"", &root, &err) &&
+              strcmp(err.message, "'incarnation' (0A) is not 16 bytes written as 32 lowercase hexadecimal digits") == 0,
+          "%s", err.message);
+    CHECK(!root_holding(5, ",\"incarnation\":7", &root, &err) &&
+              strcmp(err.message, "'incarnation' is not a text") == 0,
+          "%s", err.message);
+}
+
+static void a_child_that_holds_an_incarnation_is_refused(void) {
+    static char text[TEXT_CAP];
+    static char changed[TEXT_CAP];
+    char path[1024];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    sce_saved_session_t root;
+    static const char child_id[] = "\"sessionid\":\"fixture-root.working.2.worker\"";
+    (void)snprintf(path, sizeof(path), "%s/static_invoke_tree_working.json", SCE_SAVED_FIXTURES_DIR);
+    CHECK(read_trimmed(path, text, sizeof(text), &len), "the tree text");
+    const char *at = strstr(text, child_id);
+    CHECK(at != NULL, "the tree text holds the child");
+    if (at == NULL) {
+        return;
+    }
+    (void)snprintf(changed, sizeof(changed), "%.*s%s,\"incarnation\":\"" SCE_FIXTURE_INCARNATION_TEXT "\"%s",
+                   (int)(at - text), text, child_id, at + strlen(child_id));
+    CHECK(!sce_saved_read(changed, strlen(changed), &root, &err) &&
+              strcmp(err.message, "'invokes[0].session' holds an incarnation, which only the root of a tree does") == 0,
+          "%s", err.message);
+}
+
 // The tree: a child session is judged to any depth, and refused with the path to it.
 static void a_tree_is_judged_to_every_depth(void) {
     static char text[TEXT_CAP];
@@ -200,9 +295,17 @@ static void a_tree_is_judged_to_every_depth(void) {
               sce_jv_string_is(child.invoke_id, "working.2.worker") &&
               sce_jv_string_is(child.document, "static_invoke_tree__sce_synth_invoke__worker"),
           "the child's words");
-    CHECK(child.format == SCE_SAVED_FORMAT_4, "the child is read in the format of its tree: %d", child.format);
+    CHECK(child.format == SCE_SAVED_FORMAT_5, "the child is read in the format of its tree: %d", child.format);
     CHECK(sce_saved_session_read(child.session, child.format, &session, &err), "%s", err.message);
     CHECK(sce_jv_string_is(session.session_id, "fixture-root.working.2.worker"), "the child's id");
+    // docs/adr/0150, D6: the root holds the incarnation of the tree, and the child none of its own.
+    {
+        sce_incarnation_t held;
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        CHECK(sce_saved_incarnation(&root, &held) && memcmp(held.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+              "the root's incarnation");
+        CHECK(!session.has_incarnation && !sce_saved_incarnation(&session, &held), "the child holds none of its own");
+    }
 
     // A grandchild's refusal names the path from the root.
     {
@@ -1129,6 +1232,9 @@ int main(void) {
     a_text_that_is_not_a_session_is_refused_in_the_words_every_backend_uses();
     a_member_is_judged_for_what_it_is();
     a_tree_is_judged_to_every_depth();
+    an_incarnation_is_written_in_its_one_spelling_and_read_back_from_it_alone();
+    a_root_of_format_five_alone_holds_an_incarnation();
+    a_child_that_holds_an_incarnation_is_refused();
     a_waiting_send_a_queued_event_and_a_host_invocation_read_back_as_they_were();
     a_format_three_origin_is_read_as_it_is_written();
     a_format_three_origin_that_is_not_whole_is_refused();

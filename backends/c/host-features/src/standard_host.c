@@ -153,6 +153,8 @@ typedef struct {
     char *id;
     char *session_id;
     uint64_t number;
+    sce_incarnation_t incarnation;
+    bool has_incarnation;
     sce_host_send_param_t *params;
     size_t param_count;
 } start_t;
@@ -163,6 +165,9 @@ typedef struct {
     char *session_id;
     char *id;
     uint64_t start;
+    /* docs/adr/0150, D6: the incarnation of the session's root, when it held one. */
+    sce_incarnation_t incarnation;
+    bool has_incarnation;
     sce_hf_outcome_t outcome;
 } first_result_t;
 
@@ -383,6 +388,10 @@ void sce_hf_start_param(const sce_hf_host_t *host, size_t index, size_t param, c
 
 const char *sce_hf_start_session_id(const sce_hf_host_t *host, size_t index) {
     return host->starts[index].session_id;
+}
+
+const sce_incarnation_t *sce_hf_start_incarnation(const sce_hf_host_t *host, size_t index) {
+    return host->starts[index].has_incarnation ? &host->starts[index].incarnation : NULL;
 }
 
 uint64_t sce_hf_start_number(const sce_hf_host_t *host, size_t index) {
@@ -1272,6 +1281,12 @@ static void log_start(sce_hf_host_t *host, const char *operation, const sce_hf_i
     start->id = dup_str(invocation->id);
     start->session_id = dup_str(invocation->session_id != NULL ? invocation->session_id : "");
     start->number = invocation->start;
+    start->has_incarnation = invocation->incarnation != NULL;
+    if (invocation->incarnation != NULL) {
+        start->incarnation = *invocation->incarnation;
+    } else {
+        memset(&start->incarnation, 0, sizeof(start->incarnation));
+    }
     start->param_count = count;
     start->params = (sce_host_send_param_t *)must(calloc(count > 0u ? count : 1u, sizeof(sce_host_send_param_t)));
     for (size_t i = 0; i < count; ++i) {
@@ -1280,13 +1295,22 @@ static void log_start(sce_hf_host_t *host, const char *operation, const sce_hf_i
     }
 }
 
+/* Whether `kept` was kept under the incarnation `invocation` names, none for none (docs/adr/0150,
+   D6): a session made again under an id holds another, so its starts are other operations. */
+static bool same_incarnation(const first_result_t *kept, const sce_hf_invocation_t *invocation) {
+    if (!kept->has_incarnation || invocation->incarnation == NULL) {
+        return !kept->has_incarnation && invocation->incarnation == NULL;
+    }
+    return memcmp(kept->incarnation.bytes, invocation->incarnation->bytes, SCE_INCARNATION_LEN) == 0;
+}
+
 /* The first result kept for `invocation`, or NULL (docs/adr/0107, D4). */
 static const first_result_t *first_result_of(const sce_hf_host_t *host, const sce_hf_invocation_t *invocation) {
     const char *session_id = invocation->session_id != NULL ? invocation->session_id : "";
     for (size_t i = 0; i < host->first_result_count; ++i) {
         const first_result_t *kept = &host->first_results[i];
         if (kept->start == invocation->start && strcmp(kept->id, invocation->id) == 0 &&
-            strcmp(kept->session_id, session_id) == 0) {
+            strcmp(kept->session_id, session_id) == 0 && same_incarnation(kept, invocation)) {
             return kept;
         }
     }
@@ -1305,6 +1329,12 @@ static void keep_first_result(sce_hf_host_t *host, const sce_hf_invocation_t *in
     kept->session_id = dup_str(invocation->session_id != NULL ? invocation->session_id : "");
     kept->id = dup_str(invocation->id);
     kept->start = invocation->start;
+    kept->has_incarnation = invocation->incarnation != NULL;
+    if (invocation->incarnation != NULL) {
+        kept->incarnation = *invocation->incarnation;
+    } else {
+        memset(&kept->incarnation, 0, sizeof(kept->incarnation));
+    }
     kept->outcome.kind = outcome->kind;
     kept->outcome.data = dup_str(outcome->data);
 }
@@ -1436,8 +1466,9 @@ void sce_hf_invoker(void *user_data, const sce_host_invoke_event_t *event, sce_h
         return;
     }
     sce_hf_outcome_t outcome;
-    /* docs/adr/0107, D4: the invocation's identity, which a restore starts it again under. */
-    const sce_hf_invocation_t invocation = {event->session_id, event->invoke_id, event->start};
+    /* docs/adr/0107, D4: the invocation's identity, which a restore starts it again under, with
+       the incarnation of the session's root (docs/adr/0150, D6). */
+    const sce_hf_invocation_t invocation = {event->session_id, event->invoke_id, event->start, event->incarnation};
     /* docs/adr/0150, D6: a start a restore makes again reaches the host as one. */
     if (!begin(host, event->processor_type, &invocation, event->params, (size_t)event->param_count, event->restarted,
                &outcome)) {

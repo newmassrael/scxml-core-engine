@@ -13,13 +13,13 @@
 // leaves the parent in `working`. A child that had taken `a` is resumed at `second`, so `b` alone
 // ends it.
 //
-// The shared instance `saved/static_invoke_working.json` is the format-3 text of the machine just
-// started, its root given the id the fixtures name it by. A format-1 text holds the child's id
-// alone, and the build that wrote it promised to start the child again from its beginning:
+// The shared instance `saved/static_invoke_working.json` is the text of the machine just started,
+// its root given the id and the incarnation the fixtures name it by (docs/adr/0150, D6). A format-1 text holds the
+// child's id alone, and the build that wrote it promised to start the child again from its beginning:
 // `saved/format1/static_invoke_working.json` is the one case in which a restore does (docs/adr/0045,
-// section 3). The root is started under the id the shared instance names it by, which its host
-// gives it, so a text a run saves is held to the shared one as it is, the child's id being the
-// root's with a suffix.
+// section 3). The root is started under the id and the incarnation the shared instance names it
+// by, which its host gives it, so a text a run saves is held to the shared one as it is, the
+// child's id being the root's with a suffix and the incarnation the root's alone.
 //
 // The Rust, Kotlin, Go and Python halves are `a_saved_child_session_is_resumed_after_a_restore.rs`,
 // `ASavedChildSessionIsResumedAfterARestoreTest.kt`,
@@ -37,11 +37,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../shared_fixture_identity.h"
+
 #ifndef SCE_SAVED_FIXTURES_DIR
 #error "SCE_SAVED_FIXTURES_DIR names sce-build/tests/fixtures/static_datamodel/saved; the build defines it"
 #endif
 
-#define SHARED_ROOT "fixture-root"
+#define SHARED_ROOT SCE_FIXTURE_ROOT_ID
 
 // 2023-11-14T22:13:20Z, the wall-clock moment the shared instance was saved at.
 #define SAVED_AT_MS INT64_C(1700000000000)
@@ -111,10 +113,11 @@ static uint32_t completed(const machine_t *sm) {
     return static_invoke_get_completed(sm);
 }
 
-// The machine just started, its root given the id the shared instance names it by, as its host
-// gives it (docs/adr/0045, "Questions the owner answered" 2).
+// The machine just started, its root given the id and the incarnation the shared instance names it
+// by, as its host gives them (docs/adr/0045, "Questions the owner answered" 2; docs/adr/0150, D6).
 static void started(machine_t *sm) {
-    const sce_start_refusal_t refused = static_invoke_init_with_session_id(sm, SHARED_ROOT);
+    const sce_incarnation_t incarnation = sce_fixture_incarnation();
+    const sce_start_refusal_t refused = static_invoke_init_with_session_identity(sm, SHARED_ROOT, &incarnation);
     CHECK(refused == SCE_START_REFUSAL_NONE, "the machine takes the id `" SHARED_ROOT "`: %s",
           sce_start_refusal_text(refused));
 }
@@ -366,6 +369,11 @@ static void a_tree_whose_child_is_not_one_the_document_could_run_is_refused_whol
         {"a child whose id is not its parent's and the id it was started under",
          "\"sessionid\":\"fixture-root.working.1.worker\"", "\"sessionid\":\"elsewhere\"",
          "a child of 'fixture-root' started under 'working.1.worker'"},
+        // docs/adr/0150, D6: a child holds its root's incarnation, which the text holds at the root
+        // alone.
+        {"a child that holds an incarnation", "\"sessionid\":\"fixture-root.working.1.worker\"",
+         "\"sessionid\":\"fixture-root.working.1.worker\",\"incarnation\":\"" SCE_FIXTURE_INCARNATION_TEXT "\"",
+         "'invokes[0].session' holds an incarnation, which only the root of a tree does"},
         {"a child of another shape", "688ad00d954ad9f35bdaa5eae06768a788173e0f8a8236e670efa68038781a6d",
          "0000000000000000000000000000000000000000000000000000000000000000",
          "the session at invokes[0].session: the saved state is of a document of shape"},
