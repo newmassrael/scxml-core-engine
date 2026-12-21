@@ -625,6 +625,8 @@ label_set! {
         KeyRetired => "key_retired",
         UnknownStream => "unknown_stream",
         InvalidArgument => "invalid_argument",
+        CredentialRefused => "credential_refused",
+        CredentialUnavailable => "credential_unavailable",
         Other => "other",
     }
 }
