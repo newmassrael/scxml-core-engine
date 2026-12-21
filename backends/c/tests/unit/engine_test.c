@@ -11,7 +11,15 @@
 // Nothing here allocates; the workspace is a local of each call, as a
 // generated machine declares it.
 
+/* Compiled as C, the cases run the library's procedures; compiled as C++, the
+   same cases run the C++ reading of the same body (docs/adr/0242, the
+   amendment of 2026-12-21), which a C++ unit reads in `SCE::Engine`. */
+#ifdef __cplusplus
+#include <sce/engine/procedures.h>
+using namespace SCE::Engine;
+#else
 #include <sce/engine/engine.h>
+#endif
 #include <sce/engine/texts.h>
 
 #include <stdio.h>
@@ -29,8 +37,16 @@ static int failures = 0;
         }                                                                                                              \
     } while (0)
 
-/* What a hook was called for, written in the log as the code plus the id. */
-enum { ENTER = 100, ENTER_BY_DEFAULT = 200, EXIT = 300, CONTENT = 400, HISTORY_DEFAULT = 500, GUARD = 600, TAKE = 700 };
+/* What a hook was called for, written in the log as the code plus the id. Each
+   an int, not an enumerator, so the sum is the same arithmetic in C and C++,
+   where the ids are enumerators of another enumeration. */
+static const int ENTER = 100;
+static const int ENTER_BY_DEFAULT = 200;
+static const int EXIT = 300;
+static const int CONTENT = 400;
+static const int HISTORY_DEFAULT = 500;
+static const int GUARD = 600;
+static const int TAKE = 700;
 
 /* A machine of the tests: its run store and the log of its hooks. */
 typedef struct recorder {
