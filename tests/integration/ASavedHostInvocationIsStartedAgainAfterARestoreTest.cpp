@@ -18,14 +18,16 @@
 //
 // Driven entirely on the engine's manual clock: no case sleeps, and none can be decided by
 // how loaded the build machine is. The shared instance
-// `saved/statechart_static_host_invoke_running.json` is the format-4 text every backend
-// writes (docs/adr/0045, docs/adr/0090, docs/adr/0107); the format-3 text of the same run, under
-// `saved/format3/`, and the format-1 text, under `saved/format1/`, still restore, and a restarted
-// invocation keeps the start number it had. This is a machine with no `error.execution` event, so a restart nobody can
-// run raises nothing a document could answer, which the Python half's last case needs.
+// `saved/statechart_static_host_invoke_running.json` is the format-5 text every backend
+// writes (docs/adr/0045, docs/adr/0090, docs/adr/0107, docs/adr/0150); the format-4 text of the
+// same run, under `saved/format4/`, restores under the identity it had, with no incarnation, the
+// format-3 text, under `saved/format3/`, and the format-1 text, under `saved/format1/`, still
+// restore, and a restarted invocation keeps the start number it had. This is a machine with no `error.execution` event,
+// so a restart nobody can run raises nothing a document could answer, which the Python half's last case needs.
 
 #include "common/SceClock.h"
 #include "core/HostProcessor.h"
+#include "integration/SharedFixtureIdentity.h"
 #include "saved/SavedState.h"
 #include "statechart_static_host_invoke_sm.h"
 #include "statechart_static_host_invoke_sm_saved.h"
@@ -62,11 +64,9 @@ constexpr std::int64_t kSavedAtMs = 1'700'000'000'000;
 const std::filesystem::path kSaved =
     std::filesystem::path(SCE_PROJECT_ROOT) / "sce-build" / "tests" / "fixtures" / "host_processor" / "saved";
 
-/// The shared text of the run, of format 4, or of `format` 1 or 3 from the reading directories.
-std::string shared(int format = 4) {
-    const std::filesystem::path directory =
-        format == 1 ? kSaved / "format1" : (format == 3 ? kSaved / "format3" : kSaved);
-    std::ifstream in(directory / "statechart_static_host_invoke_running.json");
+/// The text of `path`, without the line end it closes with.
+std::string textOf(const std::filesystem::path &path) {
+    std::ifstream in(path);
     std::stringstream held;
     held << in.rdbuf();
     std::string text = held.str();
@@ -74,6 +74,21 @@ std::string shared(int format = 4) {
         text.pop_back();
     }
     return text;
+}
+
+/// The shared text of the run, of format 5, or of `format` 1, 3 or 4 from the reading
+/// directories.
+std::string shared(int format = 5) {
+    const std::filesystem::path directory =
+        format == 1 ? kSaved / "format1"
+                    : (format == 3 ? kSaved / "format3" : (format == 4 ? kSaved / "format4" : kSaved));
+    return textOf(directory / "statechart_static_host_invoke_running.json");
+}
+
+/// What every backend writes when it restores the format-4 text and saves at once: format 5,
+/// with no incarnation (docs/adr/0150, D6).
+std::string format4ReadAs() {
+    return textOf(kSaved / "format4" / "read_as" / "statechart_static_host_invoke_running.json");
 }
 
 /// What the host was told, in order: a start or a cancel.
@@ -117,10 +132,10 @@ std::unique_ptr<Machine> fresh() {
 }
 
 /// A machine standing in `working`, its invocation started with token 0, given the session
-/// id the shared format-3 fixtures name their root by.
+/// id and the incarnation the shared fixtures give their root.
 std::unique_ptr<Machine> working(Host &host) {
     auto machine = fresh();
-    machine->bindSessionId("fixture-root");
+    machine->bindSessionIdentity(kFixtureRootId, fixtureIncarnation());
     host.registerOn(*machine);
     EXPECT_EQ(machine->initialize(), std::nullopt);
     machine->raiseExternal("start");
@@ -179,8 +194,8 @@ TEST(ASavedHostInvocationIsStartedAgainAfterARestore, AMachineIsSavedWithTheRequ
 }
 
 TEST(ASavedHostInvocationIsStartedAgainAfterARestore, ARestoreAsksNothingOfTheHostUntilTheMachineIsDriven) {
-    // From the format-4 text, and from the format-3 and format-1 texts of the same run.
-    for (const int format : {4, 3, 1}) {
+    // From the format-5 text, and from the format-4, format-3 and format-1 texts of the same run.
+    for (const int format : {5, 4, 3, 1}) {
         SCOPED_TRACE("format " + std::to_string(format));
         Host host;
         auto machine = restored(host, shared(format), 1000);
@@ -211,16 +226,65 @@ TEST(ASavedHostInvocationIsStartedAgainAfterARestore, ARestoredInvocationIsStart
     EXPECT_EQ(again.params, firstRequest.params);
     EXPECT_EQ(again.eventData, firstRequest.eventData);
     EXPECT_EQ(again.content, firstRequest.content) << "the same request, not one evaluated again";
-    // docs/adr/0107, D4: the same invocation, under the identity it had.
+    // docs/adr/0107, D4, and docs/adr/0150, D6: the same invocation, under the identity it had,
+    // its root's incarnation among it.
     EXPECT_EQ(again.start, firstRequest.start) << "the start it repeats";
     EXPECT_EQ(again.sessionId, firstRequest.sessionId);
+    EXPECT_EQ(firstRequest.incarnation, std::optional<::SCE::SessionId::Incarnation>(fixtureIncarnation()));
+    EXPECT_EQ(again.incarnation, firstRequest.incarnation);
+}
+
+// docs/adr/0150, D6: a state saved before a root held its incarnation restores under the
+// identity it had, which held none, and is saved again without one.
+TEST(ASavedHostInvocationIsStartedAgainAfterARestore, AFormatFourInvocationIsStartedAgainUnderTheIdentityItHad) {
+    Host silent;
+    auto saved = restored(silent, shared(4), 1000);
+    const ::SCE::Saved::SavedState again = saved->saveAt(kSavedAtMs + 1000);
+    EXPECT_FALSE(again.incarnation.has_value());
+    EXPECT_EQ(again.toJson(), format4ReadAs());
+
+    Host host;
+    auto machine = restored(host, shared(4), 1000);
+    machine->advanceTimeMs(0);
+    ASSERT_EQ(host.starts().size(), 1u);
+    const auto request = host.starts()[0];
+    EXPECT_TRUE(request.restarted);
+    EXPECT_EQ(request.sessionId, "fixture-root");
+    EXPECT_EQ(request.start, 1u);
+    EXPECT_FALSE(request.incarnation.has_value()) << "no incarnation is made up for it";
+}
+
+// docs/adr/0150, D6: a session made again under the id it had, as a host whose process started
+// again makes it, draws another incarnation, so the identity its invocation hands the host is
+// not its earlier life's.
+TEST(ASavedHostInvocationIsStartedAgainAfterARestore, ASessionMadeAgainUnderItsIdHandsItsHostAnotherIncarnation) {
+    const auto life = [] {
+        Host host;
+        auto machine = fresh();
+        machine->bindSessionId(kFixtureRootId);
+        host.registerOn(*machine);
+        EXPECT_EQ(machine->initialize(), std::nullopt);
+        machine->raiseExternal("start");
+        machine->advanceTimeMs(0);
+        EXPECT_EQ(host.starts().size(), 1u);
+        return host.starts().at(0);
+    };
+    const auto first = life();
+    const auto second = life();
+    EXPECT_EQ(first.sessionId, "fixture-root");
+    EXPECT_EQ(second.sessionId, "fixture-root");
+    EXPECT_EQ(first.start, 1u);
+    EXPECT_EQ(second.start, 1u);
+    ASSERT_TRUE(first.incarnation.has_value()) << "a root holds the incarnation it drew";
+    ASSERT_TRUE(second.incarnation.has_value()) << "a root holds the incarnation it drew";
+    EXPECT_NE(*first.incarnation, *second.incarnation) << "each life draws its own";
 }
 
 // docs/adr/0107, D4: a restore repeats a running start under its number, and a start the
 // document makes afterwards is numbered on from the count the saved state carried, from the
-// format-4 text and from the format-3 text alike.
+// format-5, format-4 and format-3 texts alike.
 TEST(ASavedHostInvocationIsStartedAgainAfterARestore, AStartAfterTheRestoredOneTakesTheNextNumber) {
-    for (const int format : {4, 3}) {
+    for (const int format : {5, 4, 3}) {
         SCOPED_TRACE("format " + std::to_string(format));
         Host host;
         auto machine = restored(host, shared(format), 1000);

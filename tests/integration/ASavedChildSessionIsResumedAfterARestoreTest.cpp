@@ -13,6 +13,7 @@
 // its format-1 twin under `saved/format1/` names the child by its id alone.
 
 #include "common/SceClock.h"
+#include "integration/SharedFixtureIdentity.h"
 #include "saved/SavedState.h"
 #include "static_invoke_sm.h"
 #include "static_invoke_sm_saved.h"
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -58,10 +60,11 @@ std::unique_ptr<Machine> fresh() {
     return machine;
 }
 
-/// The machine just started, its root given the id the shared fixtures name it by.
+/// The machine just started, its root given the id and the incarnation the shared fixtures
+/// give it (docs/adr/0150, D6).
 std::unique_ptr<Machine> started() {
     auto machine = fresh();
-    machine->bindSessionId("fixture-root");
+    machine->bindSessionIdentity(kFixtureRootId, fixtureIncarnation());
     EXPECT_EQ(machine->initialize(), std::nullopt);
     for (int round = 0; round < 3; ++round) {
         machine->tick();
@@ -251,6 +254,28 @@ TEST(ASavedChildSessionIsResumedAfterARestore, ATreeWhoseChildIsNotOneTheDocumen
         const std::string message = refusalOf(replaced(shared(), c.old, c.replacement));
         EXPECT_NE(message.find(c.expected), std::string::npos) << "refused as " << message;
     }
+}
+
+// docs/adr/0150, D6: every session of a tree holds its root's incarnation, so a tree whose child
+// holds another is refused whole, as one whose child holds another id is. A text cannot say so,
+// since only its root writes one, so the state is changed where it is held.
+TEST(ASavedChildSessionIsResumedAfterARestore, ATreeWhoseChildIsOfAnotherIncarnationIsRefusedWhole) {
+    ::SCE::Saved::SavedState saved = ::SCE::Saved::SavedState::fromJson(shared());
+    ASSERT_EQ(saved.incarnation, std::optional<::SCE::SessionId::Incarnation>(fixtureIncarnation()));
+    ASSERT_EQ(saved.invokes.children.size(), 1u);
+    ::SCE::SessionId::Incarnation other = fixtureIncarnation();
+    other[0] = 0xff;
+    saved.invokes.children[0].session->incarnation = other;
+    std::string message;
+    try {
+        fresh()->restoreAt(saved, kSavedAtMs);
+    } catch (const ::SCE::Saved::StateRefusal &refused) {
+        message = refused.what();
+    }
+    EXPECT_NE(message.find("invokes[0].session holds another incarnation than the session that started it, and "
+                           "every session of a tree holds its root's"),
+              std::string::npos)
+        << "refused as " << message;
 }
 
 // ── format 1: a child named by its id is started again ─────────────────────

@@ -3,11 +3,12 @@
 //
 // SCE Accepted Subset §2.15, "Saving and restoring" (docs/adr/0045, section 8): the
 // saved states the shared fixtures hold are the text every backend writes and reads, so
-// a state saved by one backend is one another restores. Each format-3 text is restored
+// a state saved by one backend is one another restores. Each format-5 text is restored
 // by the generated C++ machine of its document and saved again, which is the same text
-// byte for byte; each format-1 text, which every backend still reads, is restored; and
-// each format-2 text a build before format 3 wrote is restored and saved as the format-3
-// text it is read as (docs/adr/0090, section 7).
+// byte for byte; each format-1 text, which every backend still reads, is restored; each
+// format-2 text a build before format 3 wrote is restored and saved as the text it is read
+// as (docs/adr/0090, section 7); and each format-4 text, which held no incarnation, is
+// restored and saved as the format-5 text it is read as, which holds none (docs/adr/0150, D6).
 //
 // The Rust, Kotlin, Go and Python halves are `static_datamodel.rs`,
 // `StaticDatamodelTest.kt`, `a_state_another_backend_saved_is_restored_test.go` and
@@ -149,16 +150,16 @@ TEST(AStateAnotherBackendSavedIsRestored, AFormatThreeStateIsRestoredAndSavedAsI
 }
 
 TEST(AStateAnotherBackendSavedIsRestored, EveryFormatThreeTextOfADocumentIsHeldToItsMachine) {
-    EXPECT_GE(textsOf(kSaved).size(), 8u) << "the shared format-4 texts lost instances";
+    EXPECT_GE(textsOf(kSaved).size(), 8u) << "the shared format-5 texts lost instances";
 }
 
 TEST(AStateAnotherBackendSavedIsRestored, AFormatOneStateIsRestoredAndTakesTheMachinesOwnSession) {
     for (const auto &[name, text] : textsOf(kSaved / "format1")) {
         SCOPED_TRACE(name);
         // What a format-1 text holds is what a restore reads; saving it again writes
-        // format 4, with the machine's own session id.
+        // format 5, with the machine's own session id.
         const std::string again = machines().at(machineOf(name))(text);
-        EXPECT_EQ(again.rfind("{\"format\":4,", 0), 0u) << again;
+        EXPECT_EQ(again.rfind("{\"format\":5,", 0), 0u) << again;
     }
 }
 
@@ -183,6 +184,22 @@ TEST(AStateAnotherBackendSavedIsRestored, AFormatTwoStateIsRestoredAndSavedAsThe
 
 TEST(AStateAnotherBackendSavedIsRestored, EveryFormatTwoReadingTextIsHeldToItsMachine) {
     EXPECT_GE(textsOf(kSaved / "format2").size(), 4u) << "the format-2 reading texts lost instances";
+}
+
+// docs/adr/0150, D6: a format-4 text, which held no incarnation of its root, is restored at
+// the moment the shared fixtures were saved at and saved at once, and the text is the format-5
+// text of the same name in `saved/format4/read_as/`, byte for byte, which holds none: the tree
+// keeps the identity it had.
+TEST(AStateAnotherBackendSavedIsRestored, AFormatFourStateIsRestoredAndSavedAsTheFormatFiveTextItIsReadAs) {
+    const std::map<std::string, std::string> written = textsOf(kSaved / "format4");
+    const std::map<std::string, std::string> readAs = textsOf(kSaved / "format4" / "read_as");
+    EXPECT_GE(written.size(), 1u) << "the format-4 reading texts lost instances";
+    for (const auto &[name, text] : written) {
+        SCOPED_TRACE(name);
+        ASSERT_EQ(readAs.count(name), 1u) << "no text in read_as/ for " << name;
+        EXPECT_EQ(text.rfind("{\"format\":4,", 0), 0u) << text;
+        EXPECT_EQ(machines().at(machineOf(name))(text), readAs.at(name));
+    }
 }
 
 // docs/adr/0090, section 7: a queued event's sender is the session that sent it and its

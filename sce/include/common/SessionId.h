@@ -15,6 +15,11 @@
 // hyphens, the one spelling every backend draws. A restore binds the saved id instead of
 // either, since the session carries on.
 //
+// A root draws its incarnation with its id, from the same source (drawIncarnation,
+// docs/adr/0150, D6): 16 bytes that tell a session made again under the id an earlier one
+// had from it. A restore keeps it, every session of a tree holds its root's, and a saved
+// state writes it once, at its root, as incarnationText spells it.
+//
 // Cross-language siblings: backends/go/runtime/session_id.go,
 // backends/python/runtime/sce_runtime/session_id.py, com.sce.runtime.SessionId (Kotlin)
 // and sce_rust_runtime::helpers::session_id (Rust).
@@ -125,10 +130,14 @@ inline bool isNmtoken(std::string_view sessionId) {
     return !refusalOf(sessionId).has_value();
 }
 
-/// A session id drawn from the platform's randomness, a UUID version 4 (RFC 9562, section
-/// 5.4) in lowercase hexadecimal in groups of 8, 4, 4, 4 and 12, for a session whose host
-/// gave none.
-inline std::string draw() {
+/// The incarnation of a root session (docs/adr/0150, D6): 16 bytes drawn with its id.
+using Incarnation = std::array<std::uint8_t, 16>;
+
+namespace detail {
+
+/// 16 bytes of the platform's randomness, the one source an id and an incarnation are
+/// drawn from.
+inline std::array<std::uint8_t, 16> drawnBytes() {
     static thread_local std::mt19937_64 generator = [] {
         std::random_device device;
         std::seed_seq seed{device(), device(), device(), device(), device(), device(), device(), device()};
@@ -141,6 +150,16 @@ inline std::string draw() {
             bytes[half * 8 + i] = static_cast<std::uint8_t>(word >> (8 * i));
         }
     }
+    return bytes;
+}
+
+}  // namespace detail
+
+/// A session id drawn from the platform's randomness, a UUID version 4 (RFC 9562, section
+/// 5.4) in lowercase hexadecimal in groups of 8, 4, 4, 4 and 12, for a session whose host
+/// gave none.
+inline std::string draw() {
+    std::array<std::uint8_t, 16> bytes = detail::drawnBytes();
     bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0F) | 0x40);
     bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3F) | 0x80);
     static constexpr char kHex[] = "0123456789abcdef";
@@ -154,6 +173,51 @@ inline std::string draw() {
         out += kHex[bytes[i] & 0x0F];
     }
     return out;
+}
+
+/// An incarnation drawn from the source `draw` draws an id from, for a root a host creates
+/// (docs/adr/0150, D6).
+inline Incarnation drawIncarnation() {
+    return detail::drawnBytes();
+}
+
+/// `incarnation` as a saved state writes it: its 16 bytes in 32 lowercase hexadecimal digits.
+inline std::string incarnationText(const Incarnation &incarnation) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(incarnation.size() * 2);
+    for (const std::uint8_t byte : incarnation) {
+        out += kHex[byte >> 4];
+        out += kHex[byte & 0x0F];
+    }
+    return out;
+}
+
+/// The incarnation `text` spells in 32 lowercase hexadecimal digits, or nullopt for any other
+/// text.
+inline std::optional<Incarnation> incarnationOfText(std::string_view text) {
+    Incarnation incarnation{};
+    if (text.size() != incarnation.size() * 2) {
+        return std::nullopt;
+    }
+    const auto nibble = [](char digit) -> int {
+        if (digit >= '0' && digit <= '9') {
+            return digit - '0';
+        }
+        if (digit >= 'a' && digit <= 'f') {
+            return digit - 'a' + 10;
+        }
+        return -1;
+    };
+    for (std::size_t at = 0; at < incarnation.size(); ++at) {
+        const int high = nibble(text[2 * at]);
+        const int low = nibble(text[2 * at + 1]);
+        if (high < 0 || low < 0) {
+            return std::nullopt;
+        }
+        incarnation[at] = static_cast<std::uint8_t>((high << 4) | low);
+    }
+    return incarnation;
 }
 
 }  // namespace SCE::SessionId

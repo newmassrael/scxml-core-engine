@@ -1232,6 +1232,10 @@ private:
     // Script engine integration
     IScriptEngine &scriptEngine_;
     std::string sessionId_;
+    // docs/adr/0150, D6: the incarnation of this session's root, drawn with the id of a
+    // session the machine starts as a root and taken from the parent's tree by a child
+    // (`adoptHostProcessorsOf`); a request to a host invoker carries it beside the id.
+    std::optional<::SCE::SessionId::Incarnation> incarnation_ = ::SCE::SessionId::drawIncarnation();
     std::string basicHttpAccessUri_;  // Inbound BasicHTTP endpoint, empty when none is deployed
     // §scxml-6.4: the values the invoking session handed, until the start takes them
     DataModelInitializer::HandedValues handedValues_;

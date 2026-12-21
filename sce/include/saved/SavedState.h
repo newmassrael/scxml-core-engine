@@ -64,14 +64,17 @@ inline constexpr int kSavedFormat3 = 3;
 /// `<invoke>` in its session it is, and each session's count of those starts (docs/adr/0107,
 /// D4): a restore starts a running invocation again under the number it had.
 inline constexpr int kSavedFormat4 = 4;
-/// The newest format version this runtime writes; it reads this one and formats 1, 2 and 3.
-inline constexpr int kSavedFormat = kSavedFormat4;
+/// Format 4's tree with the incarnation of the tree's root, written once, at the root, right
+/// after its id (docs/adr/0150, D6): every session of the tree holds it.
+inline constexpr int kSavedFormat5 = 5;
+/// The newest format version this runtime writes; it reads this one and formats 1, 2, 3 and 4.
+inline constexpr int kSavedFormat = kSavedFormat5;
 
 /// The stability status of the saved-state wire surface, held in lockstep with
 /// `x-sce-schema-status` in `schemas/sce-saved-state.v1.schema.json`,
-/// `schemas/sce-saved-state.v2.schema.json`, `schemas/sce-saved-state.v3.schema.json` and
-/// `schemas/sce-saved-state.v4.schema.json` (SCE_WIRE_CONTRACTS.md). A flip to "stable"
-/// changes all five in one commit.
+/// `schemas/sce-saved-state.v2.schema.json`, `schemas/sce-saved-state.v3.schema.json`,
+/// `schemas/sce-saved-state.v4.schema.json` and `schemas/sce-saved-state.v5.schema.json`
+/// (SCE_WIRE_CONTRACTS.md). A flip to "stable" changes all six in one commit.
 inline constexpr const char *kSavedSchemaStatus = "pre-release";
 
 /// Why a saved state cannot be restored, or a machine cannot be saved.
@@ -540,6 +543,11 @@ struct SavedState {
     /// How many times each `<invoke>` of the document has started in this session, for each
     /// started at least once, in document order. Empty in a format-1 state.
     std::vector<SavedInvokeStart> invokeStarts;
+    /// The incarnation of the tree's root (docs/adr/0150, D6), which a restore binds with the id
+    /// and every session of the tree holds: read from the root of a format-5 text into each of its
+    /// sessions, and written once, at the root. nullopt for a tree read from a text before format
+    /// 5, which held none and is written back without one, and for a format-1 state.
+    std::optional<::SCE::SessionId::Incarnation> incarnation;
 
     /// The variable `id`, or a refusal naming it.
     [[nodiscard]] const JsonValue &variable(const std::string &id) const {
@@ -554,7 +562,8 @@ struct SavedState {
     /// for a state that names its running children by id alone. A tree read from a format-2
     /// text holds the pairs its origins are read as (docs/adr/0090, section 7), one read from a
     /// format-2 or format-3 text the start numbers its host-run invocations are read as
-    /// (docs/adr/0107, D4), and each is written as format 4.
+    /// (docs/adr/0107, D4), and each is written as format 5, without an incarnation when it was
+    /// read from a text before format 5, which held none (docs/adr/0150, D6).
     [[nodiscard]] int format() const {
         return invokes.resumed ? kSavedFormat : kSavedFormat1;
     }
@@ -596,14 +605,16 @@ struct SavedState {
     /// with its `format`.
     [[nodiscard]] std::string toJson() const;
 
-    /// Reads `sce-saved-state` JSON, of format 1, 2 or 3. The shape is not judged here; the
+    /// Reads `sce-saved-state` JSON, of format 1, 2, 3, 4 or 5. The shape is not judged here; the
     /// machine that restores it knows its own. Throws StateRefusal when the text is not one.
     [[nodiscard]] static SavedState fromJson(std::string_view text);
 
     /// The members of this session, in the order every backend writes them: format 1's, and
     /// in a tree `sessionid` after `shape` and `invokestarts` after `invokes`, each running
-    /// child's session written by the same rule.
-    [[nodiscard]] JsonObject sessionMembers() const;
+    /// child's session written by the same rule. `root` says whether it is the root of the
+    /// text, which alone writes the tree's incarnation, right after its id; a child holds its
+    /// root's, which the text holds once (docs/adr/0150, D6).
+    [[nodiscard]] JsonObject sessionMembers(bool root) const;
 };
 
 namespace detail {
@@ -748,11 +759,14 @@ inline JsonValue hostInvokeToJson(const SavedHostInvoke &host, bool tree) {
 
 }  // namespace detail
 
-inline JsonObject SavedState::sessionMembers() const {
+inline JsonObject SavedState::sessionMembers(bool root) const {
     JsonObject members;
     members.set("shape", shape);
     if (invokes.resumed) {
         members.set("sessionid", sessionId);
+        if (root && incarnation.has_value()) {
+            members.set("incarnation", SessionId::incarnationText(*incarnation));
+        }
     }
     members.set("configuration", detail::stringsToJson(configuration));
     members.set("current", current);
@@ -775,7 +789,7 @@ inline JsonObject SavedState::sessionMembers() const {
             entry.set("start", detail::countText(child.start));
             entry.set("invokeid", child.invokeId);
             entry.set("document", child.document);
-            entry.set("session", child.session->sessionMembers());
+            entry.set("session", child.session->sessionMembers(false));
             children.emplace_back(std::move(entry));
         }
         members.set("invokes", std::move(children));
@@ -830,7 +844,7 @@ inline JsonObject SavedState::sessionMembers() const {
 inline std::string SavedState::toJson() const {
     JsonObject root;
     root.set("format", JsonNumber{std::to_string(format())});
-    const JsonObject members = sessionMembers();
+    const JsonObject members = sessionMembers(true);
     for (std::size_t at = 0; at < members.size(); ++at) {
         root.set(members.keys()[at], members.valueAt(at));
     }
@@ -1248,6 +1262,10 @@ inline SavedChild savedChildFromJson(const JsonValue &value, std::size_t index, 
     if (session->asObject().has("format")) {
         refuse("'" + what + ".session' states a format, which only the root of a tree does");
     }
+    // docs/adr/0150, D6: a child holds its root's incarnation, which the text holds once, at the root.
+    if (session->asObject().has("incarnation")) {
+        refuse("'" + what + ".session' holds an incarnation, which only the root of a tree does");
+    }
     try {
         child.session = std::make_shared<SavedState>(savedSessionFromJson(session->asObject(), format));
     } catch (const StateRefusal &err) {
@@ -1462,6 +1480,40 @@ inline SavedState savedSessionFromJson(const JsonObject &members, int format) {
     return state;
 }
 
+/// The incarnation `root`, the root of a text of `format`, holds (docs/adr/0150, D6): its
+/// `incarnation`, 32 lowercase hexadecimal digits, in a text of format 5 or later, where a root
+/// saved before format 5 and written again holds none; nullopt in a text of an earlier format,
+/// which holds none, and refused there.
+inline std::optional<SessionId::Incarnation> savedIncarnationFromJson(const JsonObject &root, int format) {
+    const JsonValue *written = root.get("incarnation");
+    if (written == nullptr) {
+        return std::nullopt;
+    }
+    if (format < kSavedFormat5) {
+        refuse("the saved state is format " + std::to_string(format) +
+               " and holds an 'incarnation', which a text of format " + std::to_string(kSavedFormat5) +
+               " or later holds");
+    }
+    if (!written->isString()) {
+        refuse("'incarnation' is not a text");
+    }
+    const std::string &text = written->asString();
+    const std::optional<SessionId::Incarnation> incarnation = SessionId::incarnationOfText(text);
+    if (!incarnation.has_value()) {
+        refuse("'incarnation' (" + text + ") is not 16 bytes written as 32 lowercase hexadecimal digits");
+    }
+    return incarnation;
+}
+
+/// Makes `incarnation`, the root's, the incarnation of `state` and of every session of the
+/// tree below it.
+inline void holdIncarnation(SavedState &state, const std::optional<SessionId::Incarnation> &incarnation) {
+    state.incarnation = incarnation;
+    for (SavedChild &child : state.invokes.children) {
+        holdIncarnation(*child.session, incarnation);
+    }
+}
+
 }  // namespace detail
 
 inline SavedState SavedState::fromJson(std::string_view text) {
@@ -1488,12 +1540,17 @@ inline SavedState SavedState::fromJson(std::string_view text) {
         format = kSavedFormat3;
     } else if (written->isNumber() && written->asNumber().text == "4") {
         format = kSavedFormat4;
+    } else if (written->isNumber() && written->asNumber().text == "5") {
+        format = kSavedFormat5;
     } else {
         throw StateRefusal("the saved state is format " + writeJson(*written) + ", and this runtime reads formats " +
                            std::to_string(kSavedFormat1) + ", " + std::to_string(kSavedFormat2) + ", " +
-                           std::to_string(kSavedFormat3) + " and " + std::to_string(kSavedFormat4));
+                           std::to_string(kSavedFormat3) + ", " + std::to_string(kSavedFormat4) + " and " +
+                           std::to_string(kSavedFormat5));
     }
-    return detail::savedSessionFromJson(members, format);
+    SavedState state = detail::savedSessionFromJson(members, format);
+    detail::holdIncarnation(state, detail::savedIncarnationFromJson(members, format));
+    return state;
 }
 
 /// The wall clock now, in milliseconds since the Unix epoch: what a host that has no clock of

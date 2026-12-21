@@ -2858,6 +2858,8 @@ void StateMachine::registerMeshRpcInvoker(HostInvokeHandler router) {
 
 void StateMachine::adoptHostProcessorsOf(const StateMachine &parent) {
     invokers_ = parent.invokers_;
+    // docs/adr/0150, D6: every session of a tree holds its root's incarnation.
+    incarnation_ = parent.incarnation_;
     eventProcessors_ = parent.eventProcessors_;
     // docs/adr/0084, D2 as amended at step 10: the tree's directory, which this
     // session enters when it starts.
@@ -2868,7 +2870,7 @@ void StateMachine::adoptHostProcessorsOf(const StateMachine &parent) {
 }
 
 bool StateMachine::performHostInvoke(const HostInvokeRequest &request) {
-    const auto report = hostInvokes_.start(*invokers_, request, sessionId_, *hostInvokeDeadlines_,
+    const auto report = hostInvokes_.start(*invokers_, request, sessionId_, incarnation_, *hostInvokeDeadlines_,
                                            [this] { return hostInvokeDeadlines_->nowUs(); });
     if (!report.has_value()) {
         return false;

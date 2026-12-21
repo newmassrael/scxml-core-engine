@@ -13,6 +13,7 @@
 #include "common/SCXMLConstants.h"
 #include "common/SessionId.h"
 #include "core/EventOrigin.h"
+#include "integration/SharedFixtureIdentity.h"
 #include "saved/SavedJson.h"
 #include "saved/SavedValues.h"
 
@@ -43,9 +44,10 @@ std::string readTrimmed(const std::filesystem::path &path) {
     return text;
 }
 
-/// The shared saved-state texts every backend reads and writes back as they are: format 3 in
+/// The shared saved-state texts every backend reads and writes back as they are: format 5 in
 /// `saved/` and the unchanged format 1 in `saved/format1/`. The format-2 texts of
-/// `saved/format2/` are written back as format 3 (formatTwoReadingTexts).
+/// `saved/format2/` are written back as format 5 (formatTwoReadingTexts), and so are the
+/// format-4 texts of `saved/format4/` (formatFourReadingTexts).
 std::map<std::string, std::string> sharedSavedTexts() {
     const std::filesystem::path root = SCE_SAVED_FIXTURES_DIR;
     std::map<std::string, std::string> texts;
@@ -73,6 +75,22 @@ std::map<std::string, std::pair<std::string, std::string>> formatTwoReadingTexts
     }
     return texts;
 }
+
+/// Each format-4 reading fixture of `saved/format4/`, by its file's name, with the format-5 text
+/// of the same name in `saved/format4/read_as/` that it is read as (docs/adr/0150, D6).
+std::map<std::string, std::pair<std::string, std::string>> formatFourReadingTexts() {
+    const std::filesystem::path directory = std::filesystem::path(SCE_SAVED_FIXTURES_DIR) / "format4";
+    std::map<std::string, std::pair<std::string, std::string>> texts;
+    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".json") {
+            const std::string name = entry.path().filename().string();
+            texts[name] = {readTrimmed(entry.path()), readTrimmed(directory / "read_as" / name)};
+        }
+    }
+    return texts;
+}
+
+using ::SCE::Tests::fixtureIncarnation;
 
 std::string replaceFirst(std::string text, const std::string &from, const std::string &to) {
     const auto at = text.find(from);
@@ -118,17 +136,70 @@ TEST(SavedState, AFormatOneTextIsOfFormatOneAndHoldsNoSession) {
 TEST(SavedState, ATreeTextHoldsEveryChildWithItsSession) {
     const std::filesystem::path root = SCE_SAVED_FIXTURES_DIR;
     const SavedState saved = SavedState::fromJson(readTrimmed(root / "static_invoke_tree_working.json"));
-    ASSERT_EQ(saved.format(), kSavedFormat4);
+    ASSERT_EQ(saved.format(), kSavedFormat5);
     ASSERT_FALSE(saved.invokes.children.empty());
     const SavedChild &child = saved.invokes.children[0];
     EXPECT_EQ(child.session->sessionId, saved.sessionId + "." + child.invokeId);
     EXPECT_EQ(saved.invokeStart(child.id), child.start);
 }
 
+// docs/adr/0150, D6: a format-5 text writes the incarnation of its root once, right after the
+// root's id, and every session of the tree holds it once read; the child's session text holds
+// none.
+TEST(SavedState, ARootWritesItsIncarnationOnceAndEverySessionOfItsTreeHoldsIt) {
+    const std::filesystem::path root = SCE_SAVED_FIXTURES_DIR;
+    const std::string text = readTrimmed(root / "static_invoke_tree_working.json");
+    const std::string member = R"("sessionid":"fixture-root","incarnation":"000102030405060708090a0b0c0d0e0f",)";
+    const auto at = text.find(member);
+    ASSERT_NE(at, std::string::npos) << text;
+    EXPECT_EQ(text.find(R"("incarnation")", at + member.size()), std::string::npos)
+        << "a child's session writes an incarnation";
+    const SavedState saved = SavedState::fromJson(text);
+    EXPECT_EQ(saved.incarnation, std::optional<SCE::SessionId::Incarnation>(fixtureIncarnation()));
+    ASSERT_FALSE(saved.invokes.children.empty());
+    EXPECT_EQ(saved.invokes.children[0].session->incarnation, saved.incarnation);
+}
+
+// docs/adr/0150, D6: an incarnation is written in its one spelling, read back from it alone, and
+// a drawn one is another each time.
+TEST(SavedState, AnIncarnationIsReadBackFromItsOneSpellingAndADrawnOneIsAnother) {
+    EXPECT_EQ(SCE::SessionId::incarnationText(fixtureIncarnation()), "000102030405060708090a0b0c0d0e0f");
+    EXPECT_EQ(SCE::SessionId::incarnationOfText("000102030405060708090a0b0c0d0e0f"),
+              std::optional<SCE::SessionId::Incarnation>(fixtureIncarnation()));
+    for (const char *other : {"000102030405060708090A0B0C0D0E0F", "000102030405060708090a0b0c0d0e", "",
+                              "000102030405060708090a0b0c0d0e0f00", "g00102030405060708090a0b0c0d0e0f"}) {
+        EXPECT_FALSE(SCE::SessionId::incarnationOfText(other).has_value()) << other;
+    }
+    const SCE::SessionId::Incarnation first = SCE::SessionId::drawIncarnation();
+    EXPECT_NE(first, SCE::SessionId::drawIncarnation());
+    EXPECT_EQ(SCE::SessionId::incarnationOfText(SCE::SessionId::incarnationText(first)),
+              std::optional<SCE::SessionId::Incarnation>(first));
+}
+
+// docs/adr/0150, D6: each format-4 reading fixture is read with no incarnation, at the root or
+// below it, and written back as the format-5 text of `saved/format4/read_as/`, byte for byte,
+// which holds none.
+TEST(SavedState, EveryFormatFourTextIsWrittenBackAsTheFormatFiveTextItIsReadAs) {
+    const auto texts = formatFourReadingTexts();
+    ASSERT_GE(texts.size(), 1U) << "the format-4 reading fixtures lost instances";
+    for (const auto &[name, read] : texts) {
+        const auto &[format4, format5] = read;
+        ASSERT_FALSE(format5.empty()) << name << " has no text in read_as/";
+        EXPECT_EQ(format4.rfind(R"({"format":4,)", 0), 0U) << name;
+        const SavedState saved = SavedState::fromJson(format4);
+        EXPECT_FALSE(saved.incarnation.has_value()) << name;
+        for (const SavedChild &child : saved.invokes.children) {
+            EXPECT_FALSE(child.session->incarnation.has_value()) << name;
+        }
+        EXPECT_EQ(saved.toJson(), format5) << name;
+        EXPECT_EQ(format5.find(R"("incarnation")"), std::string::npos) << name;
+    }
+}
+
 // docs/adr/0107, D4: a format-3 host-run invocation is read as the first start of its `<invoke>`
-// and counted so, and written back as format 4 with the number after its id and the count after
-// `hostinvokes`; a format-4 text keeps each start number and each count, one of an `<invoke>`
-// not running among them, as written.
+// and counted so, and written back as format 5 with the number after its id and the count after
+// `hostinvokes`; a text of format 4 or later keeps each start number and each count, one of an
+// `<invoke>` not running among them, as written.
 TEST(SavedState, AHostInvocationsStartNumberIsReadAndWrittenBack) {
     const std::string host = R"({"type":"x-host","id":"h","src":"","params":{},"data":"","content":"","due":null})";
     const std::string format3 = R"({"format":3,)" +
@@ -140,7 +211,7 @@ TEST(SavedState, AHostInvocationsStartNumberIsReadAndWrittenBack) {
     EXPECT_EQ(saved.hostInvokes[0].start, 1);
     EXPECT_EQ(saved.hostInvokeStart("h"), 1);
     const std::string want =
-        R"({"format":4,)" +
+        R"({"format":5,)" +
         replaceFirst(
             replaceFirst(kMinimal, R"("hostinvokes":[])",
                          R"("hostinvokes":[)" + replaceFirst(host, R"("id":"h",)", R"("id":"h","start":"1",)") + "]"),
@@ -148,14 +219,14 @@ TEST(SavedState, AHostInvocationsStartNumberIsReadAndWrittenBack) {
         "}";
     EXPECT_EQ(saved.toJson(), want);
 
-    const std::string format4 =
+    const std::string counted =
         replaceFirst(replaceFirst(want, R"("start":"1")", R"("start":"3")"), R"("hostinvokestarts":{"h":"1"})",
                      R"("hostinvokestarts":{"done":"2","h":"3"})");
-    const SavedState again = SavedState::fromJson(format4);
+    const SavedState again = SavedState::fromJson(counted);
     EXPECT_EQ(again.hostInvokes[0].start, 3);
     EXPECT_EQ(again.hostInvokeStart("h"), 3);
     EXPECT_EQ(again.hostInvokeStart("done"), 2);
-    EXPECT_EQ(again.toJson(), format4);
+    EXPECT_EQ(again.toJson(), counted);
 }
 
 TEST(SavedState, ATextTheFormatsDoNotCarryIsRefusedForTheMemberThatBreaksIt) {
@@ -163,8 +234,20 @@ TEST(SavedState, ATextTheFormatsDoNotCarryIsRefusedForTheMemberThatBreaksIt) {
         {R"({"format":)", "the saved state is not JSON (it ends where a value was expected)"},
         {"[]", "the saved state is not an object"},
         {"{}", "the saved state has no 'format'"},
-        {R"({"format":5})", "the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4"},
-        {R"({"format":"3"})", R"(the saved state is format "3", and this runtime reads formats 1, 2, 3 and 4)"},
+        {R"({"format":6})", "the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5"},
+        {R"({"format":"3"})", R"(the saved state is format "3", and this runtime reads formats 1, 2, 3, 4 and 5)"},
+        // docs/adr/0150, D6: the incarnation of format 5, written at the root alone.
+        {R"({"format":4,)" +
+             replaceFirst(kMinimal, R"("sessionid":"root",)",
+                          R"("sessionid":"root","incarnation":"000102030405060708090a0b0c0d0e0f",)") +
+             "}",
+         "the saved state is format 4 and holds an 'incarnation', which a text of format 5 or later holds"},
+        {R"({"format":5,)" +
+             replaceFirst(kMinimal, R"("sessionid":"root",)", R"("sessionid":"root","incarnation":"0A",)") + "}",
+         "'incarnation' (0A) is not 16 bytes written as 32 lowercase hexadecimal digits"},
+        {R"({"format":5,)" +
+             replaceFirst(kMinimal, R"("sessionid":"root",)", R"("sessionid":"root","incarnation":7,)") + "}",
+         "'incarnation' is not a text"},
         // docs/adr/0107, D4: format 4's start number and count of starts.
         {R"({"format":4,)" +
              replaceFirst(
@@ -219,6 +302,17 @@ TEST(SavedState, AChildThatStatesAFormatIsRefused) {
     EXPECT_EQ(refusalOf(text), "'invokes[0].session' states a format, which only the root of a tree does");
 }
 
+// docs/adr/0150, D6: a child holds its root's incarnation, which the text holds once, at the root.
+TEST(SavedState, AChildThatHoldsAnIncarnationIsRefused) {
+    const std::string childSession = replaceFirst(
+        kMinimal, R"("sessionid":"root",)", R"("sessionid":"root","incarnation":"000102030405060708090a0b0c0d0e0f",)");
+    const std::string child =
+        R"({"id":"w","start":"1","invokeid":"w","document":"w","session":{)" + childSession + "}}";
+    const std::string text =
+        R"({"format":5,)" + replaceFirst(kMinimal, R"("invokes":[])", R"("invokes":[)" + child + "]") + "}";
+    EXPECT_EQ(refusalOf(text), "'invokes[0].session' holds an incarnation, which only the root of a tree does");
+}
+
 namespace {
 
 const std::string kScxmlType = SCE::Constants::SCXML_EVENT_PROCESSOR_TYPE;
@@ -226,7 +320,7 @@ const std::string kScxmlType = SCE::Constants::SCXML_EVENT_PROCESSOR_TYPE;
 /// A format-3 text of the minimal session whose external queue holds one event whose origin
 /// members are `origin`, the members between `sendid` and `invokeid`.
 std::string format3Queuing(const std::string &origin) {
-    return R"({"format":4,)" +
+    return R"({"format":5,)" +
            replaceFirst(kMinimal, R"("external":[])",
                         R"("external":[{"name":"e","data":"","type":"external","sendid":"",)" + origin +
                             R"(,"invokeid":"","hostinvoketoken":null}])") +
@@ -237,7 +331,7 @@ std::string format3Queuing(const std::string &origin) {
 /// `sendid` are `origin`.
 std::string format3Waiting(const std::string &act, const std::string &origin) {
     const std::string head = act == "child" ? R"("act":"child","invokeid":"w",)" : R"("act":")" + act + R"(",)";
-    return R"({"format":4,)" +
+    return R"({"format":5,)" +
            replaceFirst(kMinimal, R"("pending":[])",
                         R"("pending":[{"due":"5",)" + head + R"("event":"e","data":"","sendid":"",)" + origin + "}]") +
            "}";
@@ -390,7 +484,7 @@ TEST(SavedState, AnInternalActIsWrittenWithNoOriginAndNoSender) {
     send.act.sender = "root";
     state.pending.push_back(send);
     const std::string text = state.toJson();
-    EXPECT_EQ(text.rfind(R"({"format":4,)", 0), 0U) << text;
+    EXPECT_EQ(text.rfind(R"({"format":5,)", 0), 0U) << text;
     EXPECT_NE(
         text.find(R"({"due":"5","act":"internal","event":"e","data":"","sendid":"s","origin":null,"sender":null})"),
         std::string::npos)

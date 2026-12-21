@@ -276,6 +276,9 @@ inline ::SCE::Saved::SavedShape savedShape() {
     ::SCE::Saved::EngineAccess::judgeSession<::SCE::Static::StaticExecutionEngine<PolicyType>>(grown);
     if (const auto bound = grown.boundSessionId()) {
         this->policy_.bindSessionId(*bound);
+        // docs/adr/0150, D6: the incarnation of the tree's root, which the session carries on
+        // under with its id; none for a tree saved before format 5, which keeps the identity it had.
+        this->policy_.bindIncarnation(grown.incarnation);
     }
 {# docs/adr/0236, D1, "use-after-move": each value read is copied into its variable, so
    no object is left moved from; a restore is not on a path a step takes. #}

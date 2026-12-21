@@ -963,6 +963,11 @@ struct {{ model.name }}Policy {
     {% if holds_session_id %}
     // Session ID for JSEngine/Invoke (lazy-initialized)
     mutable ::std::optional<::std::string> sessionId_;
+    // docs/adr/0150, D6: the incarnation of this session's root, drawn with a root's id from the
+    // source the id is drawn from. A child takes its tree's root's from its parent as it takes its
+    // id (`ensureSessionId`), a restore binds the saved one, and a tree saved before format 5 holds
+    // none.
+    mutable ::std::optional<::SCE::SessionId::Incarnation> incarnation_ = ::SCE::SessionId::drawIncarnation();
     {% endif %}
     {% if model.needs_script_engine %}
     // docs/adr/0096: whether the start established the script session.
@@ -1972,6 +1977,22 @@ public:
     /// responsible for the id it gives naming one session.
     void bindSessionId(std::string id) {
         this->policy_.bindSessionId(std::move(id));
+    }
+
+    /// The incarnation of this session's root (docs/adr/0150, D6): the one it drew with its id,
+    /// the one a host gave with the id, or the one a restore bound; none for a session restored
+    /// from a saved state that held none, which keeps the identity it was started under.
+    std::optional<::SCE::SessionId::Incarnation> sessionIncarnation() const {
+        return this->policy_.sessionIncarnation();
+    }
+
+    /// Give the root session the id and the incarnation it runs under, in place of the ones it
+    /// drew (docs/adr/0150, D6): a host that draws its own, or a test that fixes both, as the
+    /// shared saved states do. The id is refused as `bindSessionId` refuses it, and then
+    /// neither is given.
+    void bindSessionIdentity(std::string id, ::SCE::SessionId::Incarnation incarnation) {
+        this->policy_.bindSessionId(std::move(id));
+        this->policy_.bindIncarnation(incarnation);
     }
 {% endif %}
 {% if static_saved_shape %}

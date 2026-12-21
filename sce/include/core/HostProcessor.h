@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/JsonText.h"
+#include "common/SessionId.h"
 #include "core/EventOrigin.h"
 #include "core/InvokeHelper.h"
 
@@ -210,6 +211,14 @@ struct HostInvokeRequest {
     /// (`completeHostInvokeIn`), which reaches the session that started it
     /// wherever it stands in the tree.
     std::string sessionId;
+    /// The incarnation of the root of the session that started the invocation
+    /// (docs/adr/0150, D6), filled with `sessionId`: drawn when the root was
+    /// created, kept by a restore and drawn anew for a session made again under
+    /// the same id, so a host that keys what it keeps of an invocation under it
+    /// tells the two apart. Empty for a session restored from a saved state that
+    /// held none, which keeps the identity it was started under, and for a
+    /// machine that holds no session id.
+    std::optional<::SCE::SessionId::Incarnation> incarnation;
     /// Whether this start is a restore starting the invocation again: the machine
     /// saved while it ran, and the process the host began for it did not outlive
     /// the one that saved. What the host does with that is its business; a host

@@ -113,13 +113,38 @@ TEST(HostInvokeLedger, AStartIsRecordedBeforeItsHandlerIsAsked) {
     };
     CountingNow now;
 
-    const auto report = ledger.start(invokers, request("svc", "job"), "root", deadlines, now);
+    const auto report = ledger.start(invokers, request("svc", "job"), "root", std::nullopt, deadlines, now);
 
     ASSERT_TRUE(report.has_value()) << "a registered invoker was reported as missing";
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*report));
     ASSERT_TRUE(endedInside.has_value()) << "an ending made inside the handler found no running start";
     EXPECT_EQ(endedInside->invokeId, "job");
     EXPECT_EQ(endedInside->eventName(), "done.invoke.job");
+}
+
+// docs/adr/0150, D6: the request carries the session that starts it and the
+// incarnation of that session's root, which the ledger is handed beside the id; a
+// session restored from a state that held none hands none.
+TEST(HostInvokeLedger, AStartCarriesItsSessionAndItsRootsIncarnation) {
+    HostInvokeLedger ledger;
+    RecordingDeadlines deadlines;
+    ::SCE::TreeInvokers invokers;
+    Handed handed;
+    invokers.handlers["svc"] = recording(handed);
+    CountingNow now;
+    ::SCE::SessionId::Incarnation incarnation{};
+    for (std::size_t at = 0; at < incarnation.size(); ++at) {
+        incarnation[at] = static_cast<uint8_t>(at);
+    }
+
+    ASSERT_TRUE(ledger.start(invokers, request("svc", "job"), "root.child", incarnation, deadlines, now).has_value());
+    ASSERT_TRUE(ledger.start(invokers, request("svc", "other"), "root", std::nullopt, deadlines, now).has_value());
+
+    ASSERT_EQ(handed.starts.size(), 2u);
+    EXPECT_EQ(handed.starts[0].sessionId, "root.child");
+    EXPECT_EQ(handed.starts[0].incarnation, std::optional<::SCE::SessionId::Incarnation>(incarnation));
+    EXPECT_EQ(handed.starts[1].sessionId, "root");
+    EXPECT_FALSE(handed.starts[1].incarnation.has_value()) << "an identity with no incarnation was given one";
 }
 
 // A completion the host returns with the start is handed back for the door a later
@@ -135,7 +160,7 @@ TEST(HostInvokeLedger, AnImmediateCompletionEndsTheRunThroughTheOneDoor) {
     invokers.handlers["svc"] = recording(handed, done);
     CountingNow now;
 
-    const auto report = ledger.start(invokers, request("svc", "job"), "root.child", deadlines, now);
+    const auto report = ledger.start(invokers, request("svc", "job"), "root.child", std::nullopt, deadlines, now);
 
     ASSERT_TRUE(report.has_value());
     const auto *completed = std::get_if<::SCE::Core::HostInvokeCompletedAtOnce>(&*report);
@@ -175,7 +200,7 @@ TEST(HostInvokeLedger, ARefusedStartNeverRan) {
     withDeadline.params[std::string(::SCE::HOST_INVOKE_DEADLINE_PARAM)] = {"100"};
     CountingNow now{5, 0};
 
-    const auto report = ledger.start(invokers, withDeadline, "root", deadlines, now);
+    const auto report = ledger.start(invokers, withDeadline, "root", std::nullopt, deadlines, now);
 
     ASSERT_TRUE(report.has_value());
     const auto *notStarted = std::get_if<HostInvokeNotStarted>(&*report);
@@ -202,7 +227,7 @@ TEST(HostInvokeLedger, ADeadlineIsArmedFromItsParamAndEndsTheRunWhenItComesDue) 
     withDeadline.params["kept"] = {"yes"};
     CountingNow now{1000, 0};
 
-    const auto report = ledger.start(invokers, withDeadline, "root", deadlines, now);
+    const auto report = ledger.start(invokers, withDeadline, "root", std::nullopt, deadlines, now);
 
     ASSERT_TRUE(report.has_value());
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*report));
@@ -243,7 +268,7 @@ TEST(HostInvokeLedger, AnUnreadableDeadlineStartsNothingAndAMissingInvokerIsAske
     badDeadline.params[std::string(::SCE::HOST_INVOKE_DEADLINE_PARAM)] = {"soon"};
     CountingNow now;
 
-    const auto report = ledger.start(invokers, badDeadline, "root", deadlines, now);
+    const auto report = ledger.start(invokers, badDeadline, "root", std::nullopt, deadlines, now);
 
     ASSERT_TRUE(report.has_value());
     const auto *notStarted = std::get_if<HostInvokeNotStarted>(&*report);
@@ -255,7 +280,7 @@ TEST(HostInvokeLedger, AnUnreadableDeadlineStartsNothingAndAMissingInvokerIsAske
 
     auto unserved = request("other", "job");
     unserved.params[std::string(::SCE::HOST_INVOKE_DEADLINE_PARAM)] = {"soon"};
-    EXPECT_FALSE(ledger.start(invokers, unserved, "root", deadlines, now).has_value())
+    EXPECT_FALSE(ledger.start(invokers, unserved, "root", std::nullopt, deadlines, now).has_value())
         << "a type with no invoker was reported as started";
 }
 
@@ -269,8 +294,8 @@ TEST(HostInvokeLedger, ARestartMakesTheFirstRunsEndingStale) {
     invokers.handlers["svc"] = recording(handed);
     CountingNow now;
 
-    ASSERT_TRUE(ledger.start(invokers, request("svc", "job"), "root", deadlines, now).has_value());
-    ASSERT_TRUE(ledger.start(invokers, request("svc", "job"), "root", deadlines, now).has_value());
+    ASSERT_TRUE(ledger.start(invokers, request("svc", "job"), "root", std::nullopt, deadlines, now).has_value());
+    ASSERT_TRUE(ledger.start(invokers, request("svc", "job"), "root", std::nullopt, deadlines, now).has_value());
 
     ASSERT_EQ(handed.starts.size(), 2u);
     EXPECT_EQ(handed.starts[0].token, 0u);
@@ -330,7 +355,7 @@ TEST(HostInvokeLedger, RestoredInvocationsStartAtTheNextMacrostepOrEndWithoutASt
     EXPECT_FALSE(ledger.cancel(invokers, "svc", "cancelled", deadlines));
 
     std::vector<HostInvokeReport> reports;
-    ledger.startRestored(invokers, "root", deadlines,
+    ledger.startRestored(invokers, "root", std::nullopt, deadlines,
                          [&reports](const HostInvokeReport &report) { reports.push_back(report); });
 
     EXPECT_FALSE(ledger.hasRestored());
