@@ -46,7 +46,7 @@ class AGeneratedSendIdSurvivesARestoreTest {
 
     private fun machine(): StaticSendIdlocationStateMachine {
         // The id the shared fixtures give their root.
-        val sm = StaticSendIdlocationStateMachine(sessionId = "fixture-root")
+        val sm = StaticSendIdlocationStateMachine(sessionId = "fixture-root", incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         return sm
     }

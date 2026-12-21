@@ -453,7 +453,11 @@ fn a_machine_with_a_history_is_generated_with_the_save_api() {
 /// here and not in [`SAVE_API`].
 const ROOT_SESSION_ID: [(&str, &str, &[&str]); 6] = [
     ("rust", SAVE_API[0].1, &["pub fn new_with_session_id("]),
-    ("kotlin", SAVE_API[1].1, &["bindRootSessionId(sessionId)"]),
+    (
+        "kotlin",
+        SAVE_API[1].1,
+        &["bindRootSessionId(sessionId, incarnation)"],
+    ),
     (
         "go",
         "SaveAt(engine *sce.Engine[",

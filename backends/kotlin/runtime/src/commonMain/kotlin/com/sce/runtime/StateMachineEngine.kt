@@ -428,6 +428,15 @@ abstract class StateMachineEngine<S : State, E : Event>(
     private var assignedSessionId: String? = null
 
     /**
+     * The incarnation a parent gave this session where it built it ([adoptChild]):
+     * its root's, which every session of a tree holds (docs/adr/0150, D6), `null`
+     * for a tree whose root holds none. Read only for a session whose
+     * [assignedSessionId] is set.
+     */
+    @Volatile
+    private var assignedIncarnation: Incarnation? = null
+
+    /**
      * This session's id as the events it sends carry it ([EventMetadata.sender],
      * and its location as their origin) and as a parent tells its children apart
      * by it: the script engine's session
@@ -451,6 +460,17 @@ abstract class StateMachineEngine<S : State, E : Event>(
     private var rootSessionId: String? = null
 
     /**
+     * The incarnation of this root session (docs/adr/0150, D6), and whether it is
+     * settled: given or drawn with the id, or bound by a restore, which binds
+     * `null` for a tree saved before format 5. Volatile, as the id is.
+     */
+    @Volatile
+    private var rootIncarnation: Incarnation? = null
+
+    @Volatile
+    private var rootIncarnationSettled = false
+
+    /**
      * Make this a machine whose root session has an id of its own, never empty
      * (docs/adr/0045): [given] by the host when it creates the machine, which is
      * held to the XML Nmtoken production and refused, not replaced, when it is
@@ -458,14 +478,47 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * by the generated constructor of a `sce-static` machine. A child is given
      * the id its parent derives for it ([adoptChild]) and this one is not used.
      *
+     * The root's incarnation (docs/adr/0150, D6) is [givenIncarnation] when the
+     * host gives one, as a host that draws its own or a test that holds a saved
+     * text does, and is otherwise drawn from the platform's randomness with the
+     * id: now, for an id the host gave, or when the id is drawn.
+     *
      * @throws IllegalArgumentException when [given] is not an Nmtoken.
      */
-    protected fun bindRootSessionId(given: String?) {
+    protected fun bindRootSessionId(given: String?, givenIncarnation: Incarnation? = null) {
         bindsRootSessionId = true
+        if (givenIncarnation != null) {
+            rootIncarnation = givenIncarnation
+            rootIncarnationSettled = true
+        }
         if (given == null) return
         SessionId.refusalOf(given)?.let { throw IllegalArgumentException(it) }
         rootSessionId = given
+        if (!rootIncarnationSettled) {
+            rootIncarnation = Incarnation.drawn()
+            rootIncarnationSettled = true
+        }
     }
+
+    /**
+     * The incarnation of this session's root (docs/adr/0150, D6), which the
+     * identity of every host-run invocation of the tree carries and a saved state
+     * holds: the one a parent gave a child, the one a root was given, drew or was
+     * restored with, `null` for a tree saved before format 5 and for a machine
+     * that binds no root id (one that is not a `sce-static` one).
+     */
+    val incarnation: Incarnation?
+        get() = when {
+            assignedSessionId != null -> assignedIncarnation
+            bindsRootSessionId -> {
+                if (!rootIncarnationSettled) {
+                    rootIncarnation = Incarnation.drawn()
+                    rootIncarnationSettled = true
+                }
+                rootIncarnation
+            }
+            else -> null
+        }
 
     /**
      * The id this session was given, or drawn for a `sce-static` root, or `null`
@@ -1776,6 +1829,15 @@ abstract class StateMachineEngine<S : State, E : Event>(
          * ended takes the next number.
          */
         val start: Long = 0,
+        /**
+         * The incarnation of the root of the session that started it
+         * (docs/adr/0150, D6), the fourth member of its identity: a session made
+         * again under the id an earlier one had draws another, so a host keys
+         * nothing of an earlier life under this one. The engine assigns it;
+         * `null` for a session restored from a state saved before format 5,
+         * which keeps the identity it was started under.
+         */
+        val incarnation: Incarnation? = null,
     )
 
     /**
@@ -2043,7 +2105,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
         }
         // Each request names the session that made it, so a host that serves a
         // type to part of the tree only can refuse the rest (docs/adr/0045).
-        val started = request.copy(token = token, sessionId = sessionIdentity, start = start)
+        val started = request.copy(token = token, sessionId = sessionIdentity, start = start, incarnation = incarnation)
         startedHostInvokes[started.processorType to started.invokeId] = StartedHostInvoke(token, started)
         if (deadlineAtUs != null) {
             scheduledSends.add(
@@ -3696,6 +3758,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
             // machine of no product line (docs/adr/0057 §7).
             features = shape.features,
             sessionId = session,
+            // docs/adr/0150, D6: the root's, which the text writes once, at the root.
+            incarnation = incarnation,
             invokeStarts = staticInvokes.mapNotNull { (id, _) -> invokeStarts[id]?.let { id to it } }
                 .toMap(LinkedHashMap()),
             configuration = configuration.sortedBy(::documentOrderOf).map(::stateIdOf),
@@ -3994,12 +4058,20 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     "invokes[$i].session's id is '${child.session.sessionId}', and a child of " +
                         "'${saved.sessionId}' started under '${child.invokeId}' is '$derived'")
             }
+            // docs/adr/0150, D6: a child is of its root's incarnation, and the text
+            // holds it once, so a tree whose child holds another could not be written.
+            if (child.session.incarnation != saved.incarnation) {
+                throw StateRefusal(
+                    "invokes[$i].session holds another incarnation than the session that started it, " +
+                        "and every session of a tree holds its root's")
+            }
             val resumedChild = try {
                 buildSavedChild(child)
             } catch (refusal: StateRefusal) {
                 throw StateRefusal("invokes[$i]: ${refusal.message}")
             }
             resumedChild.engine.assignedSessionId = derived
+            resumedChild.engine.assignedIncarnation = saved.incarnation
             try {
                 resumedChild.engine.judgeAsSession(child.session)
             } catch (refusal: StateRefusal) {
@@ -4246,7 +4318,16 @@ abstract class StateMachineEngine<S : State, E : Event>(
         // The session carries on under the id it had, which every child's id and a
         // peer's address name, and numbers a start after the restore on from the
         // count it had reached.
-        if (assignedSessionId == null && bindsRootSessionId) rootSessionId = saved.boundSessionId ?: rootSessionId
+        // Its root's incarnation with it, none for a tree saved before format 5
+        // (docs/adr/0150, D6); a format-1 state holds neither, and the machine
+        // keeps the identity it was created with.
+        if (assignedSessionId == null && bindsRootSessionId) {
+            saved.boundSessionId?.let { bound ->
+                rootSessionId = bound
+                rootIncarnation = saved.incarnation
+                rootIncarnationSettled = true
+            }
+        }
         invokeStarts.putAll(saved.invokeStarts)
         when (val invokes = saved.invokes) {
             // Format 2: each running child was saved whole, and carries on where it
@@ -5993,6 +6074,9 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 "'${child.scriptSessionId}' before it was given its id (codegen invariant)"
         }
         child.assignedSessionId = "$sessionIdentity.$generatedInvokeId"
+        // docs/adr/0150, D6: nothing is drawn for a child; it is of its root's
+        // incarnation.
+        child.assignedIncarnation = incarnation
         return child
     }
 
