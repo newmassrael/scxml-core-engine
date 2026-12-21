@@ -139,12 +139,17 @@ fn this_build() -> Vec<String> {
 /// The wall-clock moment the states below are saved and restored at.
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
+/// The incarnation both machines are made under, so the texts they save are
+/// compared on what their builds hold (docs/adr/0150, D6).
+const INCARNATION: [u8; 16] = [0x0f; 16];
+
 macro_rules! saved {
     ($module:ident) => {{
         use machine::SessionPersist as _;
         use $module as machine;
-        let policy = machine::SessionPolicy::new_with_session_id(
+        let policy = machine::SessionPolicy::new_with_identity(
             "fixture-root",
+            INCARNATION,
             machine::RecordingSessionActions::default(),
         )
         .expect("an Nmtoken");
