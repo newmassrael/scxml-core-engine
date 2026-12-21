@@ -4205,6 +4205,7 @@ dependencies = [
 name = "sce-rust-host-features"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
  "libc",
  "sce-rust-crypto",
  "sce-rust-mesh",

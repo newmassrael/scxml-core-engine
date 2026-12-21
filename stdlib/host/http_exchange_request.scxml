@@ -19,6 +19,12 @@
   that the server takes the `Idempotency-Key` every attempt then carries,
   under which a `POST` or a `PATCH` may be sent again; without it only a
   method RFC 9110 names idempotent is.
+
+  `credential` names a credential the deployment configured, empty for
+  none: the host writes its header at each attempt and refreshes its token,
+  and sends it only to the origins the deployment names for it. A document
+  holds the name, never a secret, and writes no `Authorization`,
+  `Proxy-Authorization` or `Cookie` header itself (docs/adr/0150, D5).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -36,5 +42,6 @@
     <data id="retry_max_ms" sce:type="uint32" sce:direction="in"/>
     <data id="retry_multiplier_milli" sce:type="uint16" sce:direction="in"/>
     <data id="idempotent" sce:type="bool" sce:direction="in"/>
+    <data id="credential" sce:type="string[64]" sce:direction="in"/>
   </datamodel>
 </scxml>

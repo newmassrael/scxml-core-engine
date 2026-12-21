@@ -69,7 +69,7 @@ pub trait Transport {
 }
 
 /// An RFC 9110 token: what a header name is made of.
-fn is_token(name: &str) -> bool {
+pub(crate) fn is_token(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
