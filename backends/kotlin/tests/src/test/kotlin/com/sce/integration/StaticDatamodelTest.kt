@@ -71,6 +71,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -744,7 +745,8 @@ class StaticDatamodelTest {
             "schemas/sce-saved-state.v1.schema.json",
             "schemas/sce-saved-state.v2.schema.json",
             "schemas/sce-saved-state.v3.schema.json",
-            "schemas/sce-saved-state.v4.schema.json"
+            "schemas/sce-saved-state.v4.schema.json",
+            "schemas/sce-saved-state.v5.schema.json"
         )) {
             val schema = com.sce.runtime.Json.parse(File(repoRoot(), file).readText()) as Map<*, *>
             assertEquals(
@@ -799,6 +801,28 @@ class StaticDatamodelTest {
             val text = File(dir, name).readText().trim()
             val readAs = File(dir, "read_as/$name").readText().trim()
             val saved = SavedState.fromJson(text)
+            assertEquals(readAs, saved.toJson(), "$name, read and written again, is read_as/$name")
+            assertEquals(readAs, restoredAndSaved(name, saved), "$name, restored and saved, is read_as/$name")
+        }
+    }
+
+    @Test
+    fun aFormat4TextIsReadAsTheSharedTextWithNoIncarnation() {
+        // docs/adr/0150, D6: a root saved before format 5 held no incarnation, so
+        // it is read and restored with none, the identity it was started under,
+        // and written again as format 5 without one, whether a machine restored
+        // it or not. Every text of `saved/format4/` is read here.
+        val dir = File(repoRoot(), "sce-build/tests/fixtures/static_datamodel/saved/format4")
+        val names = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".json") }
+            .map { it.name }
+            .sorted()
+        assertTrue(names.isNotEmpty(), "the format-4 reading fixtures are in $dir")
+        for (name in names) {
+            val text = File(dir, name).readText().trim()
+            val readAs = File(dir, "read_as/$name").readText().trim()
+            val saved = SavedState.fromJson(text)
+            assertNull(saved.incarnation, "$name holds no incarnation")
             assertEquals(readAs, saved.toJson(), "$name, read and written again, is read_as/$name")
             assertEquals(readAs, restoredAndSaved(name, saved), "$name, restored and saved, is read_as/$name")
         }
@@ -899,9 +923,9 @@ class StaticDatamodelTest {
         // The same runs the Rust suite makes, saving the shared fixture's text
         // byte for byte: keys are the document's ids, a record is an object of
         // its schema's fields, a list an array.
-        val record = StaticRecordStateMachine(sessionId = ROOT)
+        val record = StaticRecordStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         record.initialize()
-        val list = StaticListStateMachine(sessionId = ROOT)
+        val list = StaticListStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         list.initialize()
         try {
             record.raiseDayPicked(2027.toUShort(), 2.toUByte(), 27.toUByte())
@@ -949,7 +973,7 @@ class StaticDatamodelTest {
      * holds no id, saves again as the shared text does.
      */
     private fun <T> withRevised(text: String, body: (StaticSchemaRevisionStateMachine) -> T): T {
-        val sm = StaticSchemaRevisionStateMachine(sessionId = ROOT)
+        val sm = StaticSchemaRevisionStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         try {
             sm.restore(SavedState.fromJson(text))
             return body(sm)
@@ -965,7 +989,7 @@ class StaticDatamodelTest {
     fun aRecordOfASchemaThatGrewSavesTheTextEveryBackendSaves() {
         // A delivery of the first revision, as the scenario's first step: the
         // machine is at the third, so it names that revision and the revised shape.
-        val sm = StaticSchemaRevisionStateMachine(sessionId = ROOT)
+        val sm = StaticSchemaRevisionStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         sm.initialize()
         try {
             sm.sendEventByName("reading.revised", EventMetadata(data = """{"level":4}"""))
@@ -1110,7 +1134,7 @@ class StaticDatamodelTest {
     // ── static_enum: a variable that holds a variant of an imported enum ──
 
     private fun layouts(): StaticEnumStateMachine {
-        val sm = StaticEnumStateMachine(sessionId = ROOT)
+        val sm = StaticEnumStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         sm.initialize()
         return sm
     }
@@ -1490,7 +1514,7 @@ class StaticDatamodelTest {
 
     @Test
     fun aHistoryIsSavedWithTheMachineAsTheTextEveryBackendSaves() {
-        val sm = StaticHistoryStateMachine(sessionId = ROOT)
+        val sm = StaticHistoryStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         sm.initialize()
         try {
             historyDrive(sm, historyRun)
@@ -1675,7 +1699,7 @@ class StaticDatamodelTest {
     private val savedAtMs = 1_700_000_000_000L
 
     private fun timers(): StaticTimersStateMachine {
-        val sm = StaticTimersStateMachine(sessionId = ROOT)
+        val sm = StaticTimersStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         sm.clock = ManualClock(0)
         sm.initialize()
         return sm
@@ -1824,7 +1848,7 @@ class StaticDatamodelTest {
      * and in its list of records.
      */
     private fun optionalRun(): StaticOptionalStateMachine {
-        val sm = StaticOptionalStateMachine(sessionId = ROOT)
+        val sm = StaticOptionalStateMachine(sessionId = ROOT, incarnation = FIXTURE_INCARNATION)
         sm.initialize()
         for (data in listOf(
             """{"id":1,"due":"12","title":null,"status":null}""",
