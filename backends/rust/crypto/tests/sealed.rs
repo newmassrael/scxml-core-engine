@@ -28,6 +28,7 @@ use sce_rust_session_store::journal_conformance::{self, JournalHarness};
 use sce_rust_session_store::key_conformance::{self, KeyHarness};
 use sce_rust_session_store::kv_conformance::{self, KvHarness};
 use sce_rust_session_store::membership_conformance::{self, MembershipHarness};
+use sce_rust_session_store::outbound_credential_conformance::{self, OutboundCredentialHarness};
 use sce_rust_session_store::outbox_conformance;
 use sce_rust_session_store::queue_conformance::{self, QueueHarness};
 use sce_rust_session_store::{
@@ -353,6 +354,24 @@ impl ExchangeHarness for SealedInMemory {
 }
 
 impl ExchangeHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self) -> Sealed<SqliteStore> {
+        self.sealed()
+    }
+}
+
+/// The credentials of outbound exchanges are kept in the store of the sessions, as a deployment
+/// that names them keeps them in the file it keeps its sessions in.
+impl OutboundCredentialHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.clone(), first_keys())
+    }
+}
+
+impl OutboundCredentialHarness for SealedOnSqlite {
     type Store = Sealed<SqliteStore>;
 
     fn handle(&self) -> Sealed<SqliteStore> {
@@ -878,6 +897,210 @@ mod exchanges_sealed {
             rotated.reseal_requests().expect("a second pass").resealed,
             0,
             "nothing is left under the retired key"
+        );
+    }
+}
+
+mod outbound_in_memory {
+    use super::outbound_credential_conformance;
+    kit!(
+        outbound_credential_conformance,
+        in_memory,
+        [
+            a_provisioned_credential_is_read_back,
+            a_write_is_made_only_over_the_generation_it_read,
+            of_two_writes_over_one_generation_one_is_made,
+            a_credential_removed_and_provisioned_again_takes_a_new_generation,
+            the_credentials_are_listed_a_page_at_a_time,
+            secrets_are_replaced_only_from_the_bytes_they_hold,
+            a_moment_past_the_latest_is_kept_as_the_latest,
+        ]
+    );
+}
+
+mod outbound_on_sqlite {
+    use super::outbound_credential_conformance;
+    kit!(
+        outbound_credential_conformance,
+        on_sqlite,
+        [
+            a_provisioned_credential_is_read_back,
+            a_write_is_made_only_over_the_generation_it_read,
+            of_two_writes_over_one_generation_one_is_made,
+            a_credential_removed_and_provisioned_again_takes_a_new_generation,
+            the_credentials_are_listed_a_page_at_a_time,
+            secrets_are_replaced_only_from_the_bytes_they_hold,
+            a_moment_past_the_latest_is_kept_as_the_latest,
+        ]
+    );
+}
+
+/// ADR 0150, D5 under ADR 0109, D8: the file of a sealed store holds neither the secrets of a
+/// credential nor its name; secrets moved to another credential's row do not open; and a re-seal
+/// pass moves every credential to the active key, its generation kept, so a refresh that claimed
+/// the row before the pass still writes.
+mod outbound_sealed {
+    use sce_rust_crypto::sealed::{record_key_id, Sealed};
+    use sce_rust_session_store::{
+        OutboundCredentialStore, OutboundWrite, OutboundWritten, SqliteStore,
+    };
+
+    use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
+
+    #[test]
+    fn a_file_read_without_the_key_holds_no_secret_of_a_credential() {
+        let harness = on_sqlite("outbound-medium");
+        let store = harness.sealed();
+        let generation = store
+            .provision_outbound("billing-of-alice", b"client-secret-of-alice")
+            .expect("a provisioning");
+        assert!(matches!(
+            store
+                .write_outbound(
+                    "billing-of-alice",
+                    generation,
+                    &OutboundWrite {
+                        secrets: Some(b"access-token-of-alice".to_vec()),
+                        expires_ms: 9_000,
+                        claimed_until_ms: 0,
+                    },
+                )
+                .expect("a refresh"),
+            OutboundWritten::Written { .. }
+        ));
+        drop(store);
+        let medium = harness.0.every_byte();
+        for clear in [
+            &b"client-secret-of-alice"[..],
+            b"access-token-of-alice",
+            b"billing-of-alice",
+        ] {
+            assert!(
+                !medium.windows(clear.len()).any(|window| window == clear),
+                "{} is in the clear on the medium",
+                String::from_utf8_lossy(clear)
+            );
+        }
+        let row = harness
+            .sealed()
+            .outbound_credential("billing-of-alice")
+            .expect("read back")
+            .expect("the credential");
+        assert_eq!(row.secrets, b"access-token-of-alice");
+        assert_eq!(row.expires_ms, 9_000);
+    }
+
+    #[test]
+    fn secrets_moved_to_another_credential_do_not_open() {
+        let harness = on_sqlite("outbound-moved");
+        let store = harness.sealed();
+        store
+            .provision_outbound("billing", b"the billing secret")
+            .expect("a provisioning");
+        store
+            .provision_outbound("mail", b"the mail secret")
+            .expect("another");
+        let inner: &SqliteStore = store.inner();
+        let (billing, mail) = (store.digest_of("billing"), store.digest_of("mail"));
+        let of_billing = inner
+            .outbound_credential(&billing)
+            .expect("the wrapped row")
+            .expect("held");
+        let of_mail = inner
+            .outbound_credential(&mail)
+            .expect("the wrapped row")
+            .expect("held");
+        assert!(inner
+            .reseal_outbound(&mail, &of_mail.secrets, &of_billing.secrets)
+            .expect("the record copied over another credential's"));
+        assert!(
+            store.outbound_credential("mail").is_err(),
+            "secrets moved to another credential are refused"
+        );
+        assert!(
+            store.outbound_credential("billing").is_ok(),
+            "the credential they came from still opens"
+        );
+    }
+
+    #[test]
+    fn a_reseal_pass_moves_every_credential_to_the_active_key() {
+        let harness = on_sqlite("outbound-reseal");
+        let first = harness.sealed();
+        first
+            .provision_outbound("billing", b"1")
+            .expect("a provisioning");
+        let claimed = match first
+            .write_outbound(
+                "billing",
+                first
+                    .outbound_credential("billing")
+                    .expect("read")
+                    .expect("held")
+                    .generation,
+                &OutboundWrite {
+                    secrets: None,
+                    expires_ms: 0,
+                    claimed_until_ms: 60_000,
+                },
+            )
+            .expect("a claim")
+        {
+            OutboundWritten::Written { generation } => generation,
+            other => panic!("the claim was answered {other:?}"),
+        };
+        first.provision_outbound("mail", b"2").expect("another");
+        drop(first);
+        let rotated = Sealed::new(
+            SqliteStore::open(harness.0.database()).expect("the store"),
+            keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)]),
+        );
+        let resealed = rotated.reseal_outbound_credentials().expect("a pass");
+        assert_eq!(
+            (resealed.resealed, resealed.left, resealed.refused),
+            (2, 0, 0)
+        );
+        for row in rotated
+            .inner()
+            .outbound_after(None, 10)
+            .expect("the wrapped rows")
+        {
+            assert_eq!(record_key_id(&row.secrets).expect("a record"), ID_2);
+        }
+        assert!(
+            matches!(
+                rotated
+                    .write_outbound(
+                        "billing",
+                        claimed,
+                        &OutboundWrite {
+                            secrets: Some(b"refreshed".to_vec()),
+                            expires_ms: 9_000,
+                            claimed_until_ms: 0,
+                        },
+                    )
+                    .expect("the claim's write"),
+                OutboundWritten::Written { .. }
+            ),
+            "a pass moves no generation"
+        );
+        assert_eq!(
+            rotated
+                .outbound_after(Some("billing"), 10)
+                .expect("the listing after billing")
+                .into_iter()
+                .map(|row| row.name)
+                .collect::<Vec<_>>(),
+            vec!["mail".to_string()],
+            "the sealing store lists the names, not their entries"
+        );
+        assert_eq!(
+            rotated
+                .reseal_outbound_credentials()
+                .expect("a second pass")
+                .resealed,
+            0,
+            "nothing is left under the retired key, the refresh's write sealed under the active one"
         );
     }
 }
