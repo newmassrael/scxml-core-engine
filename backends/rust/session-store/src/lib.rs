@@ -70,6 +70,12 @@
 //! sessions, and `SqliteStore` in the same file (layout 20), held to [`exchange_conformance`]. A
 //! removal of a session deletes the requests of the sessions it ends ([`Write::sessions`]).
 //!
+//! The credentials a host presents to the servers its outbound exchanges reach are kept behind
+//! [`OutboundCredentialStore`] (ADR 0150, D5; module [`outbound_credentials`]), by name, each
+//! with a generation a conditional write is made over, so that of the processes that share the
+//! store one redeems a refresh token: [`MemoryStore`] in memory, and `SqliteStore` in the same
+//! file (layout 21), held to [`outbound_credential_conformance`].
+//!
 //! A host's audit log is kept behind [`AuditStore`] (ADR 0109, D14; module [`audit`]): streams of
 //! rows appended in order, each chained on the one before by its writer, the signed checkpoints
 //! beside them, and segments deleted whole by retention: [`MemoryStore`] in memory, and
@@ -156,6 +162,8 @@ pub mod kv_conformance;
 pub mod membership;
 pub mod membership_conformance;
 mod memory;
+pub mod outbound_credential_conformance;
+pub mod outbound_credentials;
 pub mod outbox;
 pub mod outbox_conformance;
 pub mod queue;
@@ -189,6 +197,9 @@ pub use membership::{
     Offer, Offered, Person, PersonKey, Renewal, Revocation, Terms, Under,
 };
 pub use memory::MemoryStore;
+pub use outbound_credentials::{
+    OutboundCredentialRow, OutboundCredentialStore, OutboundWrite, OutboundWritten,
+};
 pub use outbox::{
     Append, Appended, Change, Expired, Expiry, NoOutbox, Note, Outbox, OutboxEntry, Write, Written,
 };
