@@ -3098,6 +3098,8 @@ impl<P: StatePolicy> Engine<P> {
                 return true;
             }
         };
+        // docs/adr/0150, D6: what the host may wait within, which it is told.
+        request.deadline_ms = deadline;
         let deadline_at = deadline.map(|ms| engine.sched_now_plus(Duration::from_millis(ms)));
         engine.start_host_invoke(
             request,

@@ -159,6 +159,8 @@ fn a_machine_is_saved_with_the_request_its_invocation_was_started_with() {
     );
     assert_eq!(first.token, 0);
     assert_eq!(first.start, 1, "the first start of `h` in this session");
+    // docs/adr/0150, D6: the host is told the deadline the document gave.
+    assert_eq!(first.deadline_ms, Some(5000));
 
     let saved = engine.save_at(SAVED_AT_MS).expect("saves");
     let [entry] = saved.host_invokes.as_slice() else {
@@ -226,6 +228,9 @@ fn a_restored_invocation_is_started_again_from_the_request_it_was_saved_with() {
     // docs/adr/0107, D4, and docs/adr/0150, D6: the same invocation, under the
     // identity it had, its root's incarnation among it.
     assert_eq!(again.start, first.start, "the start it repeats");
+    // What was left of the deadline a second after the save, which the host
+    // is told as the first start's host was told the whole.
+    assert_eq!(again.deadline_ms, Some(4000));
     assert_eq!(again.session_id, first.session_id);
     assert_eq!(first.incarnation, Some(INCARNATION));
     assert_eq!(again.incarnation, first.incarnation);
