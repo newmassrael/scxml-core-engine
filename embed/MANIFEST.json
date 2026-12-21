@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "92ab12d",
+  "embed_version": "dd3c5a5",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 973,
+  "symbol_count": 953,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1361,20 +1361,8 @@
     {
       "header": "core/HistoryHelper.h",
       "kind": "function",
-      "name": "SCE::Core::HistoryHelper::getActiveHierarchy<T>",
-      "signature": "std::vector<StateType> SCE::Core::HistoryHelper::getActiveHierarchy<T>(StateType, GetParentFunc)"
-    },
-    {
-      "header": "core/HistoryHelper.h",
-      "kind": "function",
       "name": "SCE::Core::HistoryHelper::isDescendant<T>",
       "signature": "bool SCE::Core::HistoryHelper::isDescendant<T>(StateType, StateType, GetParentFunc)"
-    },
-    {
-      "header": "core/HistoryHelper.h",
-      "kind": "function",
-      "name": "SCE::Core::HistoryHelper::recordHistory<T>",
-      "signature": "std::vector<StateType> SCE::Core::HistoryHelper::recordHistory<T>(const std::vector<StateType> &, StateType, HistoryType, GetParentFunc)"
     },
     {
       "header": "core/HostInvokeLedger.h",
@@ -1735,12 +1723,6 @@
       "header": "core/StatePolicyConcepts.h",
       "kind": "struct",
       "members": [],
-      "name": "SCE::Core::HasActiveStatesTrait<T>"
-    },
-    {
-      "header": "core/StatePolicyConcepts.h",
-      "kind": "struct",
-      "members": [],
       "name": "SCE::Core::HasAutoforwardTrait<T>"
     },
     {
@@ -1778,6 +1760,12 @@
       "kind": "struct",
       "members": [],
       "name": "SCE::Core::HasFinalizeTrait<T>"
+    },
+    {
+      "header": "core/StatePolicyConcepts.h",
+      "kind": "struct",
+      "members": [],
+      "name": "SCE::Core::HasGuardHoldsTrait<T>"
     },
     {
       "header": "core/StatePolicyConcepts.h",
@@ -4165,174 +4153,9 @@
     },
     {
       "header": "sce/engine/engine.h",
-      "kind": "function",
-      "name": "sce_engine_enter_initial_configuration",
-      "signature": "sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t *, sce_behaviour_t *, const sce_workspace_t *)"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "function",
-      "name": "sce_engine_exit_interpreter",
-      "signature": "void sce_engine_exit_interpreter(sce_behaviour_t *)"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "function",
-      "name": "sce_engine_is_in_final_state",
-      "signature": "bool sce_engine_is_in_final_state(const sce_document_tables_t *, sce_state_id_t, const sce_state_word_t *)"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "function",
-      "name": "sce_engine_microstep",
-      "signature": "sce_entered_t sce_engine_microstep(const sce_document_tables_t *, sce_behaviour_t *, const sce_transition_id_t *, uint16_t, const sce_workspace_t *)"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "function",
-      "name": "sce_engine_select_transitions",
-      "signature": "void sce_engine_select_transitions(const sce_document_tables_t *, sce_behaviour_t *, sce_event_id_t, sce_transition_list_t *, const sce_workspace_t *)"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field bool (*)(void *, sce_transition_id_t) guard_holds",
-        "field sce_transition_id_t (*)(void *, sce_state_id_t, sce_event_id_t) first_enabled_transition",
-        "field void (*)(void *, sce_history_id_t) execute_history_default_content",
-        "field void (*)(void *, sce_state_id_t) exit_state",
-        "field void (*)(void *, sce_state_id_t, bool) enter_state",
-        "field void (*)(void *, sce_transition_id_t) execute_transition_content",
-        "field void (*)(void *, sce_transition_id_t) take_transition"
-      ],
-      "name": "sce_behaviour_ops"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field bool * recorded",
-        "field sce_state_word_t * configuration",
-        "field sce_state_word_t * records",
-        "field uint16_t words"
-      ],
-      "name": "sce_run_store"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field const sce_behaviour_ops_t * ops",
-        "field sce_run_store_t store",
-        "field void * machine"
-      ],
-      "name": "sce_behaviour"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field sce_history_default_t * history_defaults",
-        "field sce_state_word_t * sets",
-        "field sce_walk_step_t * walk",
-        "field uint16_t history_defaults_capacity",
-        "field uint16_t walk_capacity"
-      ],
-      "name": "sce_workspace"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field sce_history_id_t history",
-        "field sce_state_id_t parent"
-      ],
-      "name": "sce_history_default"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field sce_state_id_t current",
-        "field sce_state_id_t ended_in",
-        "field uint16_t states"
-      ],
-      "name": "sce_entered"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field sce_transition_id_t * items",
-        "field uint16_t capacity",
-        "field uint16_t count"
-      ],
-      "name": "sce_transition_list"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "struct",
-      "members": [
-        "field uint16_t a",
-        "field uint16_t b",
-        "field uint8_t flags",
-        "field uint8_t kind"
-      ],
-      "name": "sce_walk_step"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_behaviour_ops_t",
-      "type": "struct sce_behaviour_ops"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_behaviour_t",
-      "type": "struct sce_behaviour"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_entered_t",
-      "type": "struct sce_entered"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_history_default_t",
-      "type": "struct sce_history_default"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_run_store_t",
-      "type": "struct sce_run_store"
-    },
-    {
-      "header": "sce/engine/engine.h",
       "kind": "typedef",
       "name": "sce_state_word_t",
       "type": "uint32_t"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_transition_list_t",
-      "type": "struct sce_transition_list"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_walk_step_t",
-      "type": "struct sce_walk_step"
-    },
-    {
-      "header": "sce/engine/engine.h",
-      "kind": "typedef",
-      "name": "sce_workspace_t",
-      "type": "struct sce_workspace"
     },
     {
       "header": "sce/engine/loop.h",
@@ -4503,6 +4326,12 @@
       "kind": "typedef",
       "name": "sce_tick_ops_t",
       "type": "struct sce_tick_ops"
+    },
+    {
+      "header": "sce/engine/procedures.h",
+      "kind": "typedef",
+      "name": "sce_select_transitions_fn",
+      "type": "void (*)(const sce_document_tables_t *, sce_behaviour_t *, sce_event_id_t, sce_transition_list_t *, const sce_workspace_t *)"
     },
     {
       "header": "sce/engine/tables.h",
@@ -6984,6 +6813,18 @@
       "kind": "class",
       "members": [],
       "name": "SCE::XMLElement"
+    },
+    {
+      "header": "static/EngineRunStore.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Static::EngineRunStore<T>"
+    },
+    {
+      "header": "static/EngineRunStore.h",
+      "kind": "class",
+      "members": [],
+      "name": "SCE::Static::EngineWorkspace<T>"
     },
     {
       "header": "types.h",
