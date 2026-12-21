@@ -4,14 +4,8 @@
 //! HTTP (docs/SCE_HOST_FEATURES.md, section 5): the semantics over a transport
 //! the embedding supplies.
 
-use crate::{failure, record, Asked, Outcome, ReferenceHost};
+use crate::{failure, record, Asked, NamedBounds, Outcome, ReferenceHost};
 use serde_json::json;
-
-/// The most bytes of response headers and of body a result record holds.
-const HEADERS_BOUND: usize = 4096;
-/// The most bytes of a response's body the result record holds (`body` of
-/// `http_fetch_result`), the bound a network transport reads a body to.
-pub const HTTP_BODY_MAX_BYTES: usize = 16384;
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -114,9 +108,22 @@ fn is_http_url(url: &str) -> bool {
         && !url.chars().any(|c| c <= ' ' || c == '\u{7f}')
 }
 
-/// Whether the arguments of an exchange are ones the operation accepts.
-pub(crate) fn acceptable(method: &str, url: &str, headers: &str) -> bool {
-    METHODS.contains(&method) && is_http_url(url) && header_lines(headers).is_some()
+/// Whether the arguments of an exchange are ones the operation accepts: each
+/// within the named bound of its field the host serves at (docs/adr/0150, D1),
+/// a method of the operation, an `http` or `https` URL and header lines.
+pub(crate) fn acceptable(
+    method: &str,
+    url: &str,
+    headers: &str,
+    body: &str,
+    bounds: &NamedBounds,
+) -> bool {
+    url.len() <= bounds.http_url
+        && headers.len() <= bounds.http_request_headers
+        && body.len() <= bounds.http_request_body
+        && METHODS.contains(&method)
+        && is_http_url(url)
+        && header_lines(headers).is_some()
 }
 
 /// One exchange of `sce-host-http-fetch`, its arguments accepted.
@@ -168,7 +175,11 @@ pub(crate) fn fetch<T: Transport>(
     } else {
         response.body
     };
-    if headers.len() > HEADERS_BOUND || body.len() > HTTP_BODY_MAX_BYTES {
+    // docs/adr/0150, D1: the answer's record holds its fields to the bounds
+    // the build of the machine gave them.
+    if headers.len() > host.bounds.http_response_headers
+        || body.len() > host.bounds.http_response_body
+    {
         return failure("sce-host-http-fetch", "response_too_large");
     }
     let Ok(body) = String::from_utf8(body) else {
