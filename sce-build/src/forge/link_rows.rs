@@ -43,16 +43,19 @@
 //! one the machine's table keeps for the instance (amendment of 2026-12-14),
 //! optional where the machine dials the link too ([`RowListener`]).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::forge::codec_roles::{self, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
 use crate::forge::model::{
-    BitSize, BufferPoolModel, CachePolicy, CodecEncoding, CodecField, CodecModel, EnumModel,
-    EnumRef, EnumVariant, EventSchemaModel, FlagInput, ForgeDocument, ForgeImport, ForgeKind,
-    LinkInboundEvent, LinkModel, LinkRowInput, PoolSharing, SceType,
+    BitSize, BufferPoolModel, CachePolicy, CodecField, EnumModel, EnumRef, EnumVariant, FlagInput,
+    ForgeDocument, ForgeImport, ForgeKind, LinkInboundEvent, LinkModel, LinkRowInput, PoolSharing,
+    SceType,
 };
-use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
+use crate::forge::record_view::{read_codec, Derived, ReadCodec, Refused, Views};
+// The alias a link derives for a codec's record view (docs/adr/0111, D1), the
+// one the derivation makes.
+pub use crate::forge::record_view::view_alias;
+use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::model::{
     LinkSendRow, LinkSendSide, LinkSendValue, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_OPENED_SRC,
     LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
@@ -466,25 +469,11 @@ pub fn judge<'r>(row: &'r LinkInboundEvent, codec: &RowCodec<'r>) -> Result<Judg
     Ok(JudgedRow { each, inputs })
 }
 
-/// The alias of the record the build derives for the record view of the codec
-/// named `codec` (docs/adr/0102, section 1.1): `<Codec>View`.
-pub fn view_alias(codec: &str) -> String {
-    format!("{}View", crate::filters::to_pascal_case(codec.to_string()))
-}
-
 /// The alias of the record the build derives for the data of the row event
 /// `event`: `<Event>Row`.
 pub fn row_alias(event: &str) -> String {
     format!("{}Row", crate::filters::to_pascal_case(event.to_string()))
 }
-
-/// A record the build derives, by its alias, with its schema and its scoped
-/// description ([`crate::forge::seam_call::record`]).
-type Derived = (String, EventSchemaModel, ScopedRecord);
-
-/// The fields of a record view, each with its type, and the scope they name
-/// the records of their types in.
-type ViewFields = (Vec<(String, ValueType)>, TypeScope);
 
 /// One link kind as [`type_rows`] types it: the kind's position, and what the
 /// link makes of its rows and its refusals.
@@ -502,35 +491,14 @@ enum Untyped {
     Twice { event: String, schema: String },
 }
 
-/// A codec as the record view reads it: its model, its imports, the directory
-/// they resolve against, and the identity of its document.
-struct ReadCodec {
-    model: CodecModel,
-    imports: Vec<ForgeImport>,
-    dir: PathBuf,
-    identity: String,
-}
-
-/// The codec `alias` names among `imports`, which resolve against `dir`, read;
-/// `None` where no codec import has the alias or its document cannot be read
-/// as a codec.
-fn read_codec(dir: &Path, imports: &[ForgeImport], alias: &str) -> Option<ReadCodec> {
-    let import = imports
-        .iter()
-        .find(|import| import.alias == alias && import.kind == ForgeKind::Codec)?;
-    let parsed = crate::forge::import_source::imported(dir, import)
-        .ok()?
-        .parsed?;
-    let ForgeDocument::Codec(model) = parsed.document else {
-        return None;
-    };
-    let path = crate::forge::stdlib::resolve(dir, &import.src);
-    Some(ReadCodec {
-        model,
-        imports: parsed.imports,
-        dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
-        identity: crate::forge::stdlib::identity(&path),
-    })
+impl From<Refused> for Untyped {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Unread(why) => Untyped::Link(why),
+            Refused::Unsupported(why) => Untyped::Unsupported(why),
+            Refused::Taken { what, id } => Untyped::Taken { what, id },
+        }
+    }
 }
 
 /// The buffer pool `alias` names among `imports`, which resolve against
@@ -546,191 +514,6 @@ fn read_pool(dir: &Path, imports: &[ForgeImport], alias: &str) -> Option<BufferP
     match parsed.document {
         ForgeDocument::BufferPool(pool) => Some(pool),
         _ => None,
-    }
-}
-
-/// The derived records of the record views read so far, each made once.
-#[derive(Default)]
-struct Views {
-    made: Vec<Derived>,
-}
-
-impl Views {
-    /// The fields of the record view of `codec` and the scope they name the
-    /// records of their types in: each field the value says, in declaration
-    /// order, and none the encoding derives (a count, a length, a flag a gated
-    /// field is announced by). A nested codec's view is made a record of its
-    /// own ([`Self::record`]).
-    fn fields(&mut self, codec: &ReadCodec) -> Result<ViewFields, Untyped> {
-        let name = &codec.model.name;
-        if !matches!(codec.model.encoding, CodecEncoding::Positional) {
-            return Err(Untyped::Unsupported(format!(
-                "the codec '{name}' is not positional, and a record view is derived of a \
-                 positional codec's fields"
-            )));
-        }
-        if codec.model.variant.is_some() {
-            return Err(Untyped::Unsupported(format!(
-                "the codec '{name}' is a variant, and a record view of a value that is one of \
-                 its arms is no record of fields"
-            )));
-        }
-        let roles = codec_roles::classify(&codec.model, &[]);
-        let mut fields = Vec::new();
-        let mut scope = TypeScope::default();
-        for field in &codec.model.fields {
-            if matches!(
-                roles.role_of(&ElementId::Field(field.id.clone())),
-                Some(Role::Derived(_))
-            ) {
-                continue;
-            }
-            let ty = self.field_type(codec, field, &mut scope)?;
-            fields.push((field.id.clone(), ty));
-        }
-        Ok((fields, scope))
-    }
-
-    /// The type of `field` of `codec` in its record view, with each record it
-    /// names added to `scope`.
-    fn field_type(
-        &mut self,
-        codec: &ReadCodec,
-        field: &CodecField,
-        scope: &mut TypeScope,
-    ) -> Result<ValueType, Untyped> {
-        let name = &codec.model.name;
-        let unsupported = |why: &str| {
-            Untyped::Unsupported(format!(
-                "the field '{}' of the codec '{name}' {why}",
-                field.id
-            ))
-        };
-        let bound = |bound: Option<u64>| {
-            bound
-                .and_then(|max| u32::try_from(max).ok())
-                .map(Bound::of)
-                .ok_or_else(|| unsupported("states no bound a value of the record is held to"))
-        };
-        let present = match &field.bit_size {
-            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
-                match &field.sce_type {
-                    SceType::Enum(_) => {
-                        return Err(unsupported(
-                            "is of an enumeration, which the record view does not hold yet",
-                        ))
-                    }
-                    SceType::String | SceType::Bytes => {
-                        return Err(unsupported("is a text or a byte string of no length"))
-                    }
-                    scalar => ValueType::Scalar(scalar.clone()),
-                }
-            }
-            // docs/adr/0222: a bound the build that compiles the tree fixes is
-            // no number the record states.
-            BitSize::Tail | BitSize::LengthRef { .. } if field.bound_at_build().is_some() => {
-                return Err(unsupported(
-                    "is bounded by a limit the build that compiles the tree fixes, which the \
-                     record view does not hold yet",
-                ))
-            }
-            BitSize::Tail | BitSize::LengthRef { .. } => match &field.sce_type {
-                SceType::String => ValueType::Text {
-                    max: bound(field.declared_bound())?,
-                },
-                SceType::Bytes => ValueType::Bytes {
-                    max: bound(field.declared_bound())?,
-                },
-                _ => {
-                    return Err(unsupported(
-                        "is a run of bytes of no text or byte string type",
-                    ))
-                }
-            },
-            BitSize::Embed => {
-                let body = field.embed_body_alias.as_deref().unwrap_or_default();
-                let (alias, scoped) = self.record(codec, body, field)?;
-                scope.records.insert(alias.clone(), scoped);
-                ValueType::Record { alias }
-            }
-            BitSize::Repeat { .. } => {
-                let max = bound(field.declared_bound())?;
-                let body = field.repeat_body_alias.as_deref().unwrap_or_default();
-                let (alias, scoped) = self.record(codec, body, field)?;
-                scope.records.insert(alias.clone(), scoped);
-                ValueType::List {
-                    elem: Box::new(ValueType::Record { alias }),
-                    max,
-                }
-            }
-            BitSize::TlvChain { .. } => {
-                return Err(unsupported(
-                    "is a chain of entries, which the record view does not hold yet",
-                ))
-            }
-        };
-        match (&field.present_if, present) {
-            (None, present) => Ok(present),
-            (Some(_), ValueType::List { .. }) => Err(unsupported(
-                "is a list a value may not hold, which the record view does not hold yet",
-            )),
-            (Some(_), present) => Ok(ValueType::Optional {
-                elem: Box::new(present),
-            }),
-        }
-    }
-
-    /// The record of the view of the codec `body` names among the imports of
-    /// `codec`, which `field` holds: made once, under [`view_alias`].
-    fn record(
-        &mut self,
-        codec: &ReadCodec,
-        body: &str,
-        field: &CodecField,
-    ) -> Result<(String, ScopedRecord), Untyped> {
-        let held = read_codec(&codec.dir, &codec.imports, body).ok_or_else(|| {
-            Untyped::Link(format!(
-                "the field '{}' of the codec '{}' holds the codec '{body}', which could not be \
-                 read",
-                field.id, codec.model.name
-            ))
-        })?;
-        self.view(&held)
-    }
-
-    /// The record of the view of `codec`, made once under [`view_alias`].
-    fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Untyped> {
-        let alias = view_alias(&codec.model.name);
-        let identity = format!("{}#record-view", codec.identity);
-        if let Some((_, _, scoped)) = self.made.iter().find(|(made, ..)| *made == alias) {
-            if scoped.identity == identity {
-                return Ok((alias, scoped.clone()));
-            }
-            return Err(Untyped::Taken {
-                what: "alias of the record view of two codecs of one name".to_string(),
-                id: alias,
-            });
-        }
-        let (fields, scope) = self.fields(codec)?;
-        if fields.is_empty() {
-            return Err(Untyped::Unsupported(format!(
-                "the codec '{}' holds no field a value says, and a record holds one at least",
-                codec.model.name
-            )));
-        }
-        let record = crate::forge::seam_call::record(
-            &alias,
-            crate::filters::to_snake_case(alias.clone()),
-            format!("sce.link.view.{}", codec.model.name),
-            identity,
-            fields,
-            // A codec declares each field's type and wire and no mark.
-            &crate::forge::sensitivity::FieldMarks::new(),
-            scope,
-        );
-        let scoped = record.2.clone();
-        self.made.push(record);
-        Ok((alias, scoped))
     }
 }
 
@@ -785,7 +568,7 @@ pub fn send_side(link: &LinkModel, dir: &Path, imports: &[ForgeImport]) -> LinkS
 
 /// The value the codec `alias` names among `imports`, which resolve against
 /// `dir`, encodes, as a statechart says one: the fields of its record view
-/// ([`Views::fields`]), where the value says every field the codec declares
+/// (`Views::fields`, [`crate::forge::record_view`]), where the value says every field the codec declares
 /// and each is a number or a truth value, which a `<param>` of a send gives.
 /// Why a statechart says none, otherwise: a codec that takes a flag input from
 /// its caller, since a send hands its encode the value alone; one a field of
@@ -809,12 +592,9 @@ fn sent_value(dir: &Path, imports: &[ForgeImport], alias: &str) -> Result<LinkSe
     }
     let (fields, _) = Views::default()
         .fields(&codec)
-        .map_err(|untyped| match untyped {
-            Untyped::Link(why) | Untyped::Unsupported(why) => why,
-            Untyped::Taken { what, id } => format!("'{id}' is taken as the {what}"),
-            Untyped::Twice { event, schema } => {
-                format!("the event {event} is typed by the schema '{schema}' too")
-            }
+        .map_err(|refused| match refused {
+            Refused::Unread(why) | Refused::Unsupported(why) => why,
+            Refused::Taken { what, id } => format!("'{id}' is taken as the {what}"),
         })?;
     if fields.len() != codec.model.fields.len() {
         return Err(format!(
@@ -1712,7 +1492,7 @@ pub fn type_rows(
         }
     }
     if let Some((alias, ..)) = views
-        .made
+        .made()
         .iter()
         .find(|(alias, ..)| model.imported_records.contains_key(alias))
     {
@@ -1731,7 +1511,7 @@ pub fn type_rows(
             None,
         ));
     }
-    for (alias, schema, scoped) in views.made {
+    for (alias, schema, scoped) in views.into_made() {
         model.imported_records.insert(alias.clone(), schema);
         model.imported_type_scope.records.insert(alias, scoped);
     }

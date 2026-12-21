@@ -121,6 +121,7 @@ pub mod quantity_check;
 pub mod quantity_codegen;
 pub mod queryables;
 pub mod record_map;
+pub mod record_view;
 pub mod regexp_literal;
 pub mod regexp_value;
 pub mod requirement_nodes;
