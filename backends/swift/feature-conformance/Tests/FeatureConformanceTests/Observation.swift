@@ -64,7 +64,10 @@ func observe<Policy: SavedPolicy>(
     seen.discarded = engine.discardedExternalEvents
     seen.terminal = engine.terminalState.map { policy.getStateName($0) } ?? ""
     if var state = try? engine.save(wallNowMs: 0) {
+        // The id and the incarnation (docs/adr/0150, D6) each machine drew for itself: what the two builds hold
+        // is the rest.
         state.sessionID = ""
+        state.incarnation = nil
         seen.saved = state.toJSON()
     }
     return seen

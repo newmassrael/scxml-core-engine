@@ -302,7 +302,9 @@ extension Engine where Policy: SavedPolicy {
             // docs/adr/0107, D4: by the id's UTF-8 bytes, the order every backend writes.
             hostInvokeStarts: hostInvokes.starts
                 .sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
-                .map { SavedEntry($0.key, Int64($0.value)) })
+                .map { SavedEntry($0.key, Int64($0.value)) },
+            // docs/adr/0150, D6: the root's, which the text holds once, at the root.
+            incarnation: policy.incarnation)
     }
 
     /// Stands this machine where `saved` left one, in place of `initialize`: no `<onentry>` runs and no `<data>`
@@ -453,8 +455,11 @@ extension Engine where Policy: SavedPolicy {
         return { [self] in
             let entered = enterAt(configuration: configuration, current: current)
             precondition(entered == .accepted, "the restore judged this configuration and enterAt refused it")
+            // The session carries on under the id it was saved with, and the incarnation, its root's, with it
+            // (docs/adr/0150, D6): none for a tree saved before format 5, which keeps the identity it had.
             if let bound = saved.boundSessionID {
                 policy.sessionID = bound
+                policy.incarnation = saved.incarnation
             }
             apply()
             for recorded in histories {
@@ -472,6 +477,7 @@ extension Engine where Policy: SavedPolicy {
             hostInvokes.restored = hostRestarts.map { restart in
                 var request = restart.request
                 request.sessionID = policy.sessionID
+                request.incarnation = policy.incarnation
                 let deadline: RestoredHostDeadline
                 if let due = restart.due {
                     if due <= wallNowMs {

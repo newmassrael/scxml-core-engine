@@ -26,7 +26,7 @@ private func sharedFixture(_ name: String) throws -> String {
 
 private func started() throws -> (StaticEnumPolicy, Engine<StaticEnumPolicy>) {
     let policy = StaticEnumPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()

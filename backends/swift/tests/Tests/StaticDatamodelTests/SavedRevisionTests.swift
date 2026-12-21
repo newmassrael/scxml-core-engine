@@ -43,7 +43,7 @@ private func refusal(_ body: () throws -> Void) -> String? {
 /// shared format-2 text does.
 private func revised(_ text: String) throws -> (StaticSchemaRevisionPolicy, Engine<StaticSchemaRevisionPolicy>) {
     let policy = StaticSchemaRevisionPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.restore(SavedState.fromJSON(text))
@@ -59,7 +59,7 @@ private func lastOf(_ engine: Engine<StaticSchemaRevisionPolicy>) throws -> Stri
     // A delivery of the first revision: the machine is at the third, so it names that revision and the revised
     // shape.
     let policy = StaticSchemaRevisionPolicy()
-    try policy.setSessionID(root)
+    try policy.setSessionIdentity(root, incarnation: fixtureIncarnation)
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
     try engine.initialize()
