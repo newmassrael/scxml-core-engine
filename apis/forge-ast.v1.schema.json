@@ -10679,6 +10679,10 @@
             "integer",
             "null"
           ]
+        },
+        "waits": {
+          "description": "`waits=\"true\"`: a call of the operation ends off the engine's thread (docs/adr/0243, D1). A statechart's call of it is a host-run invocation the host's runner runs, which a saved state holds and a restore starts again, its `<sce:returns within>` the invocation's deadline, and its body is handed the call's identity as the world's handle `call`.",
+          "type": "boolean"
         }
       },
       "required": [

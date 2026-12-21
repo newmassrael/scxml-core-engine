@@ -46,7 +46,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::forge::seam::{fixed, ResultRecord};
+use crate::forge::seam::{fixed, ResultRecord, CALL_HANDLE};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -58,6 +58,24 @@ pub(super) fn refused(m: &SeamModel, why: String) -> ForgeError {
         m.source_location.clone(),
     )
     .into()
+}
+
+/// Refuse the C11 interface of `m` where an operation of it waits
+/// (docs/adr/0243, D10): a call that ends off the engine's thread, handed the
+/// identity of the call, is Rust's alone, so the C11 lane names it and
+/// generates nothing, as the C11 and C++ machines refuse a call of one.
+pub(super) fn refuse_waiting_in_c11(m: &SeamModel) -> Result<(), ForgeError> {
+    match m.operations.iter().find(|op| op.waits) {
+        Some(op) => Err(refused(
+            m,
+            format!(
+                "the operation `{}` waits (waits=\"true\"), and a call that ends off the \
+                 engine's thread is generated for Rust alone (docs/adr/0243, D10)",
+                op.name
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The name a refusal calls a lane by.
@@ -1469,11 +1487,30 @@ fn caller_items(
             (crate::forge::contract::RESULT, "the call's result"),
             ("sce_started", "the time the call began"),
             ("sce_took", "the time the call took"),
+            (CALLER_IDENTITY, "the identity of the call"),
+            (
+                CALLER_HANDLE,
+                "the handle the world made of the call's identity",
+            ),
         ] {
             scope.hold(local, role.to_string());
         }
         let shapes = param_shapes(&op.params, &mut scope, &what)?;
-        let spelled = names.params(l, &op.params, &mut Scope::new(m, Language::Rust), &what)?;
+        let declared = names.params(l, &op.params, &mut Scope::new(m, Language::Rust), &what)?;
+        // A call of an operation that waits is handed the identity of the call,
+        // of which the world makes the handle the body is handed, and is held
+        // to the engine's deadline, not to the caller's clock (docs/adr/0243,
+        // D1); its preconditions are a function of their own, which the
+        // machine asks where the call starts.
+        let (spelled, handed) = if op.waits {
+            (
+                format!(", {CALLER_IDENTITY}: &[u8]{declared}"),
+                format!(", {CALLER_HANDLE}"),
+            )
+        } else {
+            (declared.clone(), String::new())
+        };
+        let within_us = if op.waits { None } else { call.within_us() };
         let lowered = |clauses: &[&ContractClause], word: &str, result: Option<Shape>| {
             let reading = Reading::at_the_call(shapes.clone(), result, &no_fields);
             clauses
@@ -1494,8 +1531,25 @@ fn caller_items(
                 .as_ref()
                 .map(|ty| Shape::of_result(ty, &names.records, Language::Rust)),
         )?;
-        items.push(serde_json::json!({
-            "doc": rust_doc(&[vec![format!(
+        let doc = if op.waits {
+            vec![
+                vec![format!(
+                    "The operation `{}`, which waits, checked at the call: `{CALLER_IDENTITY}` \
+                     is the identity of the call, of which the world makes the handle the \
+                     body is handed, and a breach of a clause that reads only its parameters \
+                     and its result is a [`{}`].",
+                    op.name,
+                    names.fault_type()
+                )],
+                vec![
+                    "It is called off the engine's thread, by the runner of the host, and \
+                     the engine holds it to its `<sce:returns within>`, so the caller does \
+                     not time it (docs/adr/0243, D1)."
+                        .to_string(),
+                ],
+            ]
+        } else {
+            vec![vec![format!(
                 "The operation `{}`, checked at the call: a breach of a clause that \
                  reads only its parameters and its result{} is a [`{}`].",
                 op.name,
@@ -1505,16 +1559,19 @@ fn caller_items(
                     ""
                 },
                 names.fault_type()
-            )]]),
-            "attrs": rust_fn_attrs(op.params.len() + 1),
+            )]]
+        };
+        let arguments: Vec<String> = op.params.iter().map(|p| snake(&p.name)).collect();
+        items.push(serde_json::json!({
+            "doc": rust_doc(&doc),
+            "attrs": rust_fn_attrs(op.params.len() + 1 + usize::from(op.waits)),
             "ident": snake(&op.name),
             "operation": format!("{:?}", op.name),
             "params": spelled,
-            "arguments": op
-                .params
-                .iter()
-                .map(|p| format!(", {}", snake(&p.name)))
-                .collect::<String>(),
+            "arguments": format!(
+                "{handed}{}",
+                arguments.iter().map(|a| format!(", {a}")).collect::<String>()
+            ),
             "has_result": op.result.is_some(),
             "returns": op
                 .result
@@ -1522,10 +1579,35 @@ fn caller_items(
                 .map_or_else(|| "()".to_string(), |ty| names.slot(l, ty)),
             "requires": requires,
             "ensures": ensures,
-            "within_us": call.within_us(),
+            "within_us": within_us,
+            "waits": op.waits,
+            "made": format!(
+                "let {CALLER_HANDLE} = self.world.{}({CALLER_IDENTITY});",
+                snake(CALL_HANDLE)
+            ),
+            "admit": seam_admit_ident(&op.name),
+            "admit_attrs": rust_fn_attrs(op.params.len()),
+            "admit_params": declared.strip_prefix(", ").unwrap_or(&declared),
+            "admit_arguments": arguments.join(", "),
         }));
     }
     Ok(items)
+}
+
+/// The parameter of a checked call of an operation that waits the identity of
+/// the call is handed in (docs/adr/0243, D1).
+const CALLER_IDENTITY: &str = "sce_identity";
+
+/// The local of a checked call of an operation that waits that holds the
+/// handle the world made of the call's identity.
+const CALLER_HANDLE: &str = "sce_call";
+
+/// The function of the Rust unit that checks the preconditions of the
+/// operation `operation` that read only its parameters, `admit_<operation>`, which a
+/// machine asks where a call of an operation that waits starts and its checked
+/// caller asks before the body runs (docs/adr/0243, D1).
+pub(crate) fn seam_admit_ident(operation: &str) -> String {
+    format!("admit_{}", snake(operation))
 }
 
 /// An item of a trait: its documentation lines and its declaration.
@@ -1598,6 +1680,15 @@ pub(super) fn render_seam_rust(
         SEALED_MODULE,
         "the module that seals the checked calls".to_string(),
     )?;
+    for op in m.operations.iter().filter(|op| op.waits) {
+        module.take(
+            &seam_admit_ident(&op.name),
+            format!(
+                "the check of the preconditions of the operation `{}`",
+                op.name
+            ),
+        )?;
+    }
     let mut byte_strings = Vec::with_capacity(bounds.len());
     for bound in &bounds {
         let ident = names.bytes(bound);
@@ -1643,6 +1734,34 @@ pub(super) fn render_seam_rust(
         ));
     }
     let mut calls = Scope::new(m, Language::Rust);
+    // The world makes the handle of a call's identity, which the checked
+    // caller hands the body of an operation that waits (docs/adr/0243, D1).
+    if m.waits() {
+        let ident = snake(CALL_HANDLE);
+        calls.take(
+            &ident,
+            "the world's making of the handle of a call's identity".to_string(),
+        )?;
+        world_items.push(item(
+            rust_doc(&[
+                vec![format!(
+                    "The handle `{CALL_HANDLE}` of the call whose identity is `identity` \
+                     (docs/adr/0243, D1): what the checked caller hands the body of an \
+                     operation that waits, made where the call runs."
+                )],
+                vec![
+                    "`identity` is the platform's, the same for every start of one call, a \
+                     start again after a restore among them; the world keeps under it what \
+                     must outlive one attempt of the call, and the body never reads it."
+                        .to_string(),
+                ],
+            ]),
+            format!(
+                "fn {ident}(&mut self, identity: &[u8]) -> Self::{};",
+                names.handle(CALL_HANDLE)
+            ),
+        ));
+    }
     for call in &m.world.calls {
         let ident = snake(&call.name);
         let what = format!("the world call `{}`", call.name);
@@ -1747,22 +1866,41 @@ pub(super) fn render_seam_rust(
         let mut params = Scope::new(m, Language::Rust);
         params.hold("self", "the implementation".to_string());
         params.hold("world", "the world".to_string());
+        // An operation that waits is handed its call's identity as the
+        // world's handle (docs/adr/0243, D1).
+        let call = if op.waits {
+            params.hold(CALL_HANDLE, "the identity of the call".to_string());
+            format!(", {CALL_HANDLE}: W::{}", names.handle(CALL_HANDLE))
+        } else {
+            String::new()
+        };
         let spelled = names.params(&l, &op.params, &mut params, &what)?;
         let returns = op
             .result
             .as_ref()
             .map(|ty| format!(" -> {}", names.slot(&l, ty)))
             .unwrap_or_default();
+        let mut doc = contract_paragraphs(
+            format!("The operation `{}`.", op.name),
+            &op.requires,
+            &op.ensures,
+            &op.fails,
+            op.returns_within_us,
+        );
+        if op.waits {
+            doc.insert(
+                1,
+                vec![format!(
+                    "It waits: a call of it ends off the engine's thread, and `{CALL_HANDLE}` \
+                     is the identity of the call, which the implementation only moves to \
+                     the world calls that take it (docs/adr/0243, D1)."
+                )],
+            );
+        }
         operation_items.push(rust_fn_item(
-            rust_doc(&contract_paragraphs(
-                format!("The operation `{}`.", op.name),
-                &op.requires,
-                &op.ensures,
-                &op.fails,
-                op.returns_within_us,
-            )),
-            op.params.len() + 2,
-            format!("fn {ident}(&mut self, world: &mut W{spelled}){returns};"),
+            rust_doc(&doc),
+            op.params.len() + 2 + usize::from(op.waits),
+            format!("fn {ident}(&mut self, world: &mut W{call}{spelled}){returns};"),
         ));
     }
 
@@ -2176,6 +2314,7 @@ pub(super) fn render_seam_c11(
     m: &SeamModel,
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
+    refuse_waiting_in_c11(m)?;
     // A seam above another holds the checked caller of each seam below in its
     // world. The C11 header of a seam has that caller, and the world of a seam
     // above another does not answer it yet, nor does the CBMC harness of its

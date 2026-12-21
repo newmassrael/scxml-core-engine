@@ -165,6 +165,32 @@ pub trait {{ calls_trait }}: {{ sealed_module }}::Sealed {
     fn {{ item.ident }}(&mut self{{ item.params }}) -> Result<{{ item.returns }}, {{ fault_type }}>;
 {% endfor %}
 }
+{% for item in call_items %}
+{% if item.waits %}
+
+/// The preconditions of the operation `{{ item.ident }}`, which waits, that read only its
+/// parameters (docs/adr/0243, D1): what a machine checks where a call of it starts,
+/// before it hands the call to the runner of its host, and what [`{{ caller_type }}`]
+/// checks again before the body runs. Each parameter is taken, whichever a clause reads.
+{# A clause is checked as the negation of its translation, as the checked
+   caller checks it, and a parameter no clause reads is still taken, so the
+   function's signature is the operation's. #}#[allow(clippy::nonminimal_bool, clippy::needless_as_bytes, unused_variables)]
+{% for line in item.admit_attrs %}
+{{ line }}
+{% endfor %}
+pub fn {{ item.admit }}({{ item.admit_params }}) -> Result<(), {{ fault_type }}> {
+{% for check in item.requires %}
+    if !{{ check.rust }} {
+        return Err({{ fault_type }}::Contract {
+            operation: {{ item.operation }},
+            clause: {{ check.clause }},
+        });
+    }
+{% endfor %}
+    Ok(())
+}
+{% endif %}
+{% endfor %}
 
 /// The checked caller of the seam `{{ seam_name }}` (docs/adr/0170, the amendment
 /// of order step 6, items 5 and 7): a body `T` over its world `W`, each call
@@ -230,6 +256,10 @@ where
 
 {% endif %}
     fn {{ item.ident }}(&mut self{{ item.params }}) -> Result<{{ item.returns }}, {{ fault_type }}> {
+{% if item.waits %}
+        {{ item.admit }}({{ item.admit_arguments }})?;
+        {{ item.made }}
+{% else %}
 {% for check in item.requires %}
         if !{{ check.rust }} {
             return Err({{ fault_type }}::Contract {
@@ -238,6 +268,7 @@ where
             });
         }
 {% endfor %}
+{% endif %}
 {% if item.within_us is not none %}
         let sce_started = (self.clock)();
 {% endif %}

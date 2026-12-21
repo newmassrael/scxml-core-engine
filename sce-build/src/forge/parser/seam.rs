@@ -18,8 +18,8 @@ use crate::forge::model::{
     SeamOperation, SeamParam, SeamType, SeamWorld, SCE_NAMESPACE,
 };
 use crate::forge::seam::{
-    admits, admits_in_function, fixed, CONTRACT_OPERATIONS, FUNCTION_TYPES, HANDLE_TYPES,
-    RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
+    admits, admits_in_function, fixed, CALL_HANDLE, CONTRACT_OPERATIONS, FUNCTION_TYPES,
+    HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
 };
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
@@ -139,9 +139,18 @@ pub(super) fn parse_seam(
         *slot = Some(node);
     }
 
+    // An operation that waits is handed the identity of its call as the
+    // world's handle `call` (docs/adr/0243, D1), which the world holds
+    // before any handle the document declares.
+    let waits = operation_nodes
+        .iter()
+        .any(|node| node.attribute(WAITS) == Some("true"));
     let world = match &world_node {
-        Some(node) => read_world(node, doc)?,
-        None => SeamWorld::default(),
+        Some(node) => read_world(node, doc, waits)?,
+        None => SeamWorld {
+            handles: waits.then(call_handle).into_iter().collect(),
+            ..SeamWorld::default()
+        },
     };
     let handle_names: Vec<&str> = world.handles.iter().map(|h| h.name.as_str()).collect();
     let below = read_below(root, doc, &world)?;
@@ -306,14 +315,40 @@ fn read_name(node: &roxmltree::Node, doc: &str, element: &str) -> Result<String,
     Ok(name)
 }
 
+/// The attribute of an `<sce:operation>` that declares its call ends off the
+/// engine's thread (docs/adr/0243, D1).
+const WAITS: &str = "waits";
+
+/// The handle the identity of a call of an operation that waits is handed to
+/// the body as (docs/adr/0243, D1), which no element of the document writes.
+fn call_handle() -> SeamHandle {
+    SeamHandle {
+        name: CALL_HANDLE.to_string(),
+        source_line: None,
+    }
+}
+
 /// The `<sce:world>` of a seam: its handles, its world state and its calls.
-fn read_world(node: &roxmltree::Node, doc: &str) -> Result<SeamWorld, Refused> {
+/// `waits`: an operation of the seam waits, so the world holds the handle
+/// [`CALL_HANDLE`] first, and a handle, a field or a call of that name the
+/// document declares is refused as taken.
+fn read_world(node: &roxmltree::Node, doc: &str, waits: bool) -> Result<SeamWorld, Refused> {
     let mut world = SeamWorld::default();
     let mut state_node = None;
     let mut call_nodes = Vec::new();
     // The handles and the world state's fields are one scope: a world call's
     // contract reads the fields by name, and a handle is named by a type.
     let mut scope = Scope::reserved();
+    if waits {
+        scope.names.insert(
+            CALL_HANDLE.to_string(),
+            format!(
+                "the handle type '{CALL_HANDLE}' of the world, the identity of a call of an \
+                 operation that waits (docs/adr/0243, D1)"
+            ),
+        );
+        world.handles.push(call_handle());
+    }
     for child in sce_children_among(node, &["handle", "world-state", "call", "function"]) {
         match child.tag_name().name() {
             "handle" => {
@@ -363,6 +398,14 @@ fn read_world(node: &roxmltree::Node, doc: &str) -> Result<SeamWorld, Refused> {
     let mut call_names = Scope {
         names: BTreeMap::new(),
     };
+    // The world makes the handle of a call's identity by a method of that
+    // name, which a body never calls.
+    if waits {
+        call_names.names.insert(
+            CALL_HANDLE.to_string(),
+            "the world's making of the handle of a call's identity (docs/adr/0243, D1)".to_string(),
+        );
+    }
     // A call and a function are one scope: a body calls each by its name on
     // the world, and a function is a call of no contract.
     for child in &call_nodes {
@@ -959,6 +1002,7 @@ fn read_operation(
             })?;
         returns_within_us = Some(us);
     }
+    let waits = read_waits(node, doc, &element)?;
     let (requires, ensures) = read_contract(node, doc)?;
     let modifies = read_modifies(
         node,
@@ -978,11 +1022,33 @@ fn read_operation(
         result,
         fails,
         returns_within_us,
+        waits,
         requires,
         ensures,
         modifies,
         source_line: Some(row_of(node)),
     })
+}
+
+/// `waits` of the `<sce:operation>` `node` (docs/adr/0243, D1): `true` or
+/// `false`, and `false` where it is not written.
+fn read_waits(node: &roxmltree::Node, doc: &str, element: &str) -> Result<bool, Refused> {
+    match node.attribute(WAITS) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(other) => Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: WAITS.into(),
+                value: other.to_string(),
+                rule: "`true` or `false`: whether a call of the operation ends off the \
+                       engine's thread (docs/adr/0243, D1)"
+                    .into(),
+            },
+        )),
+    }
 }
 
 /// The element a frame is of, which decides what it names (docs/adr/0170,

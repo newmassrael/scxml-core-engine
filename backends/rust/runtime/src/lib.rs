@@ -606,6 +606,10 @@ pub mod record_cbor;
 #[cfg(feature = "std")]
 pub mod saved_state;
 // Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
+// `std` only: a call that waits is a host-run invocation.
+#[cfg(feature = "std")]
+pub mod seam_call;
+// Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
 pub mod sched_send_id;
 // Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
 pub mod scheduler_storage;
@@ -710,7 +714,7 @@ pub use host_processor::{
     HostInvokeRequest, HostInvokeResponse, HostSendRequest, HostSendResponse, MeshCall,
     RequestFieldType, SeamBreach, TreeInvokers, HOST_INVOKE_DEADLINE_PARAM, MESH_ORIGIN_SCHEME,
     MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX, SEAM_CONTRACT_EVENT,
-    SEAM_TIMEOUT_EVENT,
+    SEAM_INVOKE_TYPE, SEAM_TIMEOUT_EVENT,
 };
 #[cfg(feature = "http-send")]
 pub use http::{HttpSendFailure, HttpSendOutcome, HttpSendRequest, HttpSendResponse};
@@ -764,6 +768,11 @@ pub use open::OpenRefused;
 /// spelled from the module that defines it rather than added to that list.
 pub use payload_reading::PayloadReading;
 pub use policy::{CurrentEventData, LentBreach, StatePolicy};
+#[cfg(feature = "std")]
+pub use seam_call::{
+    seam_call_identity, SeamCall, SeamCallBodies, SeamCallBody, SeamCallMade, SeamCallOutcome,
+    SeamCallRunner, WaitingSeamCall,
+};
 // docs/adr/0172, D1a: the integer a host hands for an input that declares a
 // range, named at the crate root because every generated host interface of such
 // an input spells it.

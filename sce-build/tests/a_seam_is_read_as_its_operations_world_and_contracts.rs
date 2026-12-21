@@ -50,6 +50,11 @@
 //!   an initial value that is none of the type, and the value of one read
 //!   where the clause has not proven it present are each refused.
 //!
+//! - An operation that waits (docs/adr/0243, D1) is read with `waits`, and
+//!   its seam's world holds the handle `call` its body is handed; a value of
+//!   `waits` spelled other than `true` or `false`, a handle or a world call the seam names
+//!   `call`, and a seam below of an operation that waits are each refused.
+//!
 //! Every document is run through the binary an author's goes through, with
 //! no backend named: the rules are judged before a backend is chosen, and a
 //! backend that does not generate a seam records its refusal and does not
@@ -683,6 +688,33 @@ const CASES: &[Case] = &[
     <sce:modifies field="count"/>
   </sce:operation>"#,
         code: "validation/seam-modifies-repeated",
+        exit: 3,
+    },
+    // An operation that waits (docs/adr/0243, D1).
+    // The grammar takes every spelling of a boolean; the reader takes `true`
+    // and `false` alone.
+    Case {
+        name: "waits_spelled_as_a_number",
+        body: r#"  <sce:operation name="tx" waits="1"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "handle_named_call_beside_an_operation_that_waits",
+        body: r#"  <sce:world>
+    <sce:handle name="call"/>
+  </sce:world>
+  <sce:operation name="tx" waits="true"/>"#,
+        code: "validation/seam-name-taken",
+        exit: 3,
+    },
+    Case {
+        name: "world_call_named_call_beside_an_operation_that_waits",
+        body: r#"  <sce:world>
+    <sce:call name="call"/>
+  </sce:world>
+  <sce:operation name="tx" waits="true"/>"#,
+        code: "validation/seam-name-taken",
         exit: 3,
     },
 ];
@@ -1709,5 +1741,102 @@ fn a_function_of_the_world_is_applied_in_a_postcondition() {
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A seam whose operation waits, `fetch`, and one whose operation does not,
+/// `peek`, with a world that takes the handle of a call.
+const WAITING: &str = r#"  <sce:world>
+    <sce:call name="answer" result="uint16">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="key" type="uint16"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="fetch" result="uint16" waits="true">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="peek" result="uint16" waits="false">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>"#;
+
+/// docs/adr/0243, D1: `waits` is read into the operation, `false` where it
+/// is `false` or not written, and a seam of an operation that waits holds the
+/// world's handle `call` first, which no element writes and a world call
+/// takes by name. Red if `read_waits` reads every operation as one that does
+/// not wait, or if `parse_seam` does not give the world the handle, so that
+/// `handle:call` is refused as no handle of the world.
+#[test]
+fn an_operation_that_waits_is_read_with_the_handle_of_its_call() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("waiting.scxml"), seam("waiting", WAITING))
+        .expect("write document");
+    let output = check(dir.path(), "waiting.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let text = seam("waiting", WAITING);
+    let label = DocumentLabel {
+        identifier: "waiting",
+        diagnostic_label: "waiting.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims a seam");
+    let ForgeDocument::Seam(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    let waits: Vec<(&str, bool)> = m
+        .operations
+        .iter()
+        .map(|op| (op.name.as_str(), op.waits))
+        .collect();
+    assert_eq!(waits, [("fetch", true), ("peek", false)]);
+    assert!(m.waits());
+    let handles: Vec<(&str, Option<u32>)> = m
+        .world
+        .handles
+        .iter()
+        .map(|h| (h.name.as_str(), h.source_line))
+        .collect();
+    assert_eq!(
+        handles,
+        [("call", None)],
+        "the world holds the call's handle"
+    );
+}
+
+/// docs/adr/0243, D1: a seam above another calls the seam below's operations
+/// as world calls, made on the thread the operation above runs on, so a seam
+/// below of an operation that waits is refused on the import. Red if
+/// `belows` reads it as a seam below.
+#[test]
+fn a_seam_below_of_an_operation_that_waits_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("waiting.scxml"), seam("waiting", WAITING))
+        .expect("write the seam below");
+    std::fs::write(
+        dir.path().join("above.scxml"),
+        seam(
+            "above",
+            r#"  <sce:import kind="seam" src="waiting.scxml" as="waiting"/>
+  <sce:operation name="tx" result="uint16">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>"#,
+        ),
+    )
+    .expect("write the seam above");
+    let (exit, record) = refusal(dir.path(), "above.scxml").expect("refused");
+    assert_eq!(exit, 3, "{record}");
+    assert_eq!(
+        record["code"], "validation/attribute-rule-violated",
+        "{record}"
+    );
+    let message = record["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("the operation 'fetch' that waits"),
+        "{record}"
     );
 }

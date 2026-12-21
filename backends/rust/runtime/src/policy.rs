@@ -932,6 +932,18 @@ pub trait StatePolicy: Sized {
         None
     }
 
+    /// The call of a seam that waits the document makes at `<invoke
+    /// id="invoke_id">` (docs/adr/0243, D1): the seam, the operation and its
+    /// deadline, by which the engine arms the invocation and names a call that
+    /// ran past it. `None` for an id of no such call.
+    ///
+    /// Generated only when the document calls an operation that waits. `std`
+    /// only, as a host-run invocation is.
+    #[cfg(feature = "std")]
+    fn waiting_seam_call(_invoke_id: &str) -> Option<crate::seam_call::WaitingSeamCall> {
+        None
+    }
+
     /// The ids of the `<invoke>`s whose child session is running (§scxml-6.4),
     /// in document order. A child that has ended is not running, though the
     /// policy may keep it until its state exits: a restore starts every id

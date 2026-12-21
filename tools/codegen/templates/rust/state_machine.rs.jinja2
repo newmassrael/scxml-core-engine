@@ -2245,6 +2245,49 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
 // ── SCE Accepted Subset 2.12: typed host-run invoke interface ──
 {{ host_invoker_interface }}
 {% endif %}
+{% if waiting_seam_calls %}
+// ── docs/adr/0243, D1: the bodies of the calls of seams that wait ──
+
+/// The body of each call of an operation that waits this machine makes, by the
+/// id of the `<invoke>` that makes it (docs/adr/0243, D1): what a host serves
+/// the calls with, over its `{{ machine_name }}Seams` (`Engine::serve_seam_calls`).
+pub fn {{ machine_name | to_snake_case }}_seam_call_bodies<S: {{ machine_name }}Seams>(
+    invoke_id: &str,
+) -> Option<::sce_rust_runtime::SeamCallBody<S>> {
+    match invoke_id {
+{% for invoke_id, site in seam_call_sites | dictsort %}
+{% if site.waiting %}
+        "{{ invoke_id | escape_rust }}" => Some({{ site.waiting.body }}::<S>),
+{% endif %}
+{% endfor %}
+        _ => None,
+    }
+}
+{% for invoke_id, site in seam_call_sites | dictsort %}
+{% if site.waiting %}
+
+/// The body of the call of `{{ site.written }}` made at `<invoke id="{{ invoke_id }}">`,
+/// run where the host's runner runs it: the arguments read from the request
+/// the call was started with, handed with the call's identity to the seam's
+/// checked caller, and its result, or its breach, the call's outcome.
+fn {{ site.waiting.body }}<S: {{ machine_name }}Seams>(
+    seams: &mut S,
+    {% if site.requested %}request{% else %}_request{% endif %}: &::sce_rust_runtime::HostInvokeRequest,
+    identity: &[u8],
+) -> ::sce_rust_runtime::SeamCallOutcome {
+{% for binding in site.waiting.bindings %}
+    {{ binding }}
+{% endfor %}
+    match seams.{{ site.accessor }}().{{ site.method }}({{ site.waiting.args }}) {
+        Ok(result) => ::sce_rust_runtime::SeamCallOutcome::Done(
+            {{ site.result_type }} { {{ site.result_fields }} }.wire().as_str().to_string(),
+        ),
+        Err(fault) => ::sce_rust_runtime::SeamCallOutcome::Broke(({{ site.breach }}).data()),
+    }
+}
+{% endif %}
+{% endfor %}
+{% endif %}
 {# §scxml-6.4.1: a variable a parent may hand a value to — a bool, a string, an
    integer or a real, or an optional value of one of them (docs/adr/0055). A
    list, a record, an enum and bytes are not seeded; the static judge refuses a
@@ -4412,6 +4455,26 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
         }
 {% endif %}
 {% endfor %}
+    }
+{% endif %}
+{% if waiting_seam_calls %}
+
+    // docs/adr/0243, D1: each call of an operation that waits, by the id of the
+    // `<invoke>` that makes it, with the deadline the engine arms for it and the
+    // seam and the operation a call past it is named by.
+    fn waiting_seam_call(invoke_id: &str) -> Option<::sce_rust_runtime::WaitingSeamCall> {
+        match invoke_id {
+{% for invoke_id, site in seam_call_sites | dictsort %}
+{% if site.waiting %}
+            "{{ invoke_id | escape_rust }}" => Some(::sce_rust_runtime::WaitingSeamCall {
+                seam: "{{ site.waiting.seam | escape_rust }}",
+                operation: "{{ site.waiting.operation | escape_rust }}",
+                within_us: {% if site.waiting.within_us is not none %}Some({{ site.waiting.within_us }}){% else %}None{% endif %},
+            }),
+{% endif %}
+{% endfor %}
+            _ => None,
+        }
     }
 {% endif %}
 {% if static_saved_shape and not no_std and model.invokes | host_invoker %}

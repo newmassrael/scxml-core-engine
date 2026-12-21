@@ -1309,6 +1309,36 @@ mod tests {
         assert_eq!(releases(&bound), vec![Release::InvocationDeadline]);
     }
 
+    /// docs/adr/0243, D1: the `<sce:returns within>` of a seam operation that
+    /// waits is the deadline of its call, which waits in the same queue, one
+    /// for each `<invoke>` that makes such a call; a call of one that does not
+    /// wait is timed by its caller and arms nothing. Red if
+    /// `arms_host_invoke_deadline` leaves the call out, so that the machine
+    /// keeps no queue the engine arms the deadline on.
+    #[test]
+    fn the_bound_of_a_seam_call_that_waits_counts_one() {
+        for (waits, armed) in [(true, Some(1)), (false, Some(0))] {
+            let mut model = parse(r#"<state id="a"/>"#);
+            model
+                .invokes
+                .push(Invoke::Unsupported(UnsupportedInvokeInfo {
+                    base: InvokeBase {
+                        invoke_id: "fetch".to_string(),
+                        ..InvokeBase::default()
+                    },
+                    host_served: true,
+                    seam_call: Some(Box::new(crate::forge::seam_call::SeamCallInvoke {
+                        waits,
+                        within_us: Some(5000),
+                        ..crate::forge::seam_call::SeamCallInvoke::default()
+                    })),
+                    ..UnsupportedInvokeInfo::default()
+                }));
+            let bound = SchedulerBound::of(&model);
+            assert_eq!(bound.bound(), armed, "waits: {waits}");
+        }
+    }
+
     /// A `<finalize>` runs for each event of its child, so a send in it, nested
     /// in an `<if>` or not, is not bounded. Turns red if the walk reads the
     /// body's script, which holds no send, rather than its elements.

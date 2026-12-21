@@ -957,6 +957,21 @@ impl<'m> Writer<'m> {
         let model = self.model;
         let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
         let call: &SeamCallInvoke = &site.call;
+        // A call of an operation that waits completes by a step of the
+        // environment after its start, not in it (docs/adr/0243, D1), which
+        // the outcomes of a start this model answers do not hold: refused by
+        // name rather than read as a call that ends where it starts.
+        if call.waits {
+            self.refuse(
+                place.as_str(),
+                Construct::SeamCall(format!(
+                    "the operation `{}.{}` waits, and this model reads a call that completes \
+                     in its start",
+                    call.alias, call.operation
+                )),
+            );
+            return None;
+        }
         let Some(seam) = called.get_mut(call.alias.as_str()) else {
             // The seam's own refusal names it.
             return None;

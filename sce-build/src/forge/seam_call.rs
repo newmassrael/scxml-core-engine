@@ -233,6 +233,11 @@ pub struct SeamCallInvoke {
     pub result_fields: Vec<(String, ValueType)>,
     /// The operation's `<sce:returns within>`, in microseconds.
     pub within_us: Option<u64>,
+    /// The operation waits (docs/adr/0243, D1): the call is handed to the
+    /// runner of the host where it starts, held in the saved state while it
+    /// runs and started again by a restore, and `within_us` is its deadline
+    /// on the engine's clock; `false` until resolved.
+    pub waits: bool,
     /// The alias of the request record the build derives, one field for each
     /// parameter the request carries; empty for an operation none of whose
     /// parameters a request carries ([`handed`]), whose request is no record,
@@ -1071,6 +1076,31 @@ fn judge(
             .or(at_operation);
         unfit(at, why)
     })?;
+    // A call that waits is started again by a restore from the request a saved
+    // state holds (docs/adr/0243, D1), so each argument is a field of it, and
+    // an argument the site hands the operation in its own type is none.
+    if operation.waits {
+        if let Some((name, ty)) = params.iter().find(|(_, ty)| handed(ty)) {
+            let at = info
+                .base
+                .params
+                .iter()
+                .find(|param| param.name == *name)
+                .and_then(|param| param.source_location.as_ref())
+                .or(at_operation);
+            return Err(refuse(
+                at,
+                name,
+                format!(
+                    "the operation '{}' waits, and a restore starts its call again from the \
+                     request the saved state holds, which carries no `{ty}`: the parameter \
+                     '{name}' of an operation that waits is a value a request carries \
+                     (docs/adr/0243, D1)",
+                    operation.name
+                ),
+            ));
+        }
+    }
     let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
     let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
     // A parameter the site hands the operation in its own type is no field of
@@ -1132,6 +1162,7 @@ fn judge(
             result_type,
             result_fields,
             within_us: operation.returns_within_us,
+            waits: operation.waits,
             request,
             result: completion,
         },
@@ -1604,6 +1635,15 @@ impl RustAbsentBytes {
 /// one crate a seam's unit names it from too.
 const RUST_LIST_HOME: &str = crate::forge::composed_lowering::RUST_PORTABLE;
 
+/// The prefix of the name of the function a Rust machine runs the body of a
+/// call that waits by, which the machine's table of them answers for its
+/// `<invoke>` (docs/adr/0243, D1; `sce_rust_runtime::SeamCallBodies`).
+const WAITING_BODY_PREFIX: &str = "waiting_seam_call";
+
+/// The parameter of that function that holds the call's identity, handed to
+/// the checked caller first.
+const WAITING_IDENTITY: &str = "identity";
+
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
 /// `sce:operation` names it; `accessor` and `method`, the accessor of
@@ -1640,6 +1680,11 @@ pub(crate) fn rust_call_sites(
             let mut requested = Vec::new();
             let mut bindings = Vec::new();
             let mut args = Vec::with_capacity(call.params.len());
+            // A call that waits reads its arguments from the request it was
+            // started with where its body runs, which lends the request
+            // (docs/adr/0243, D1); it hands no argument over in its own type.
+            let mut body_bindings = Vec::new();
+            let mut body_args = Vec::with_capacity(call.params.len());
             for (name, ty) in &call.params {
                 let local = format!("seam_arg_{}", crate::filters::to_snake_case(name.clone()));
                 if handed(ty) {
@@ -1677,22 +1722,37 @@ pub(crate) fn rust_call_sites(
                     continue;
                 }
                 requested.push(name.clone());
-                if let Some(held) = rust_sequence_type(&imported.seam, ty) {
-                    let read = match ty {
-                        ValueType::Text { .. } | ValueType::Regexp { .. } => "request_text_field",
-                        _ => "request_bytes_field",
+                // The argument read from `request`, the request as the site
+                // writes it lent: the binding that holds it, if any, and the
+                // argument passed.
+                let read_from = |request: &str| -> (Option<String>, String) {
+                    if let Some(held) = rust_sequence_type(&imported.seam, ty) {
+                        let read = match ty {
+                            ValueType::Text { .. } | ValueType::Regexp { .. } => {
+                                "request_text_field"
+                            }
+                            _ => "request_bytes_field",
+                        };
+                        return (
+                            Some(format!(
+                                "let {local}: {held} = ::sce_rust_runtime::{read}({request}, {name:?});"
+                            )),
+                            format!("&{local}"),
+                        );
+                    }
+                    let read = format!("::sce_rust_runtime::request_field({request}, {name:?})");
+                    let arg = match rust_enum_crossing(machine_name, ty) {
+                        Some((into_seam, _)) => format!("{into_seam}({read})"),
+                        None => read,
                     };
-                    bindings.push(format!(
-                        "let {local}: {held} = ::sce_rust_runtime::{read}(&request, {name:?});"
-                    ));
-                    args.push(format!("&{local}"));
-                    continue;
-                }
-                let read = format!("::sce_rust_runtime::request_field(&request, {name:?})");
-                args.push(match rust_enum_crossing(machine_name, ty) {
-                    Some((into_seam, _)) => format!("{into_seam}({read})"),
-                    None => read,
-                });
+                    (None, arg)
+                };
+                let (binding, arg) = read_from("&request");
+                bindings.extend(binding);
+                args.push(arg);
+                let (binding, arg) = read_from("request");
+                body_bindings.extend(binding);
+                body_args.push(arg);
             }
             // An answered value is `result`; a field of an answered record is
             // `result.<field>`, as the record's unit names it.
@@ -1751,6 +1811,30 @@ pub(crate) fn rust_call_sites(
                 })
                 .collect();
             let args = args.join(", ");
+            // A call that waits: its precondition clauses, checked where it
+            // starts, and its body, which hands the checked caller the call's
+            // identity before its arguments (docs/adr/0243, D1).
+            let waiting = call.waits.then(|| {
+                let unit = rust_unit(&imported.seam);
+                serde_json::json!({
+                    "admit": format!(
+                        "{unit}::{}",
+                        crate::forge::generator::seam_admit_ident(&call.operation)
+                    ),
+                    "body": format!(
+                        "{WAITING_BODY_PREFIX}_{}",
+                        crate::filters::to_snake_case(info.base.field_suffix.clone())
+                    ),
+                    "bindings": body_bindings,
+                    "args": std::iter::once(WAITING_IDENTITY.to_string())
+                        .chain(body_args.iter().cloned())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    "seam": imported.seam.name,
+                    "operation": call.operation,
+                    "within_us": call.within_us,
+                })
+            });
             Some((
                 info.base.invoke_id.clone(),
                 serde_json::json!({
@@ -1760,6 +1844,7 @@ pub(crate) fn rust_call_sites(
                     "requested": requested,
                     "bindings": bindings,
                     "args": args,
+                    "waiting": waiting,
                     "result_type": crate::forge::host_invoker_interface::rust_record_type(
                         machine_name,
                         &info.base.field_suffix,
@@ -3217,6 +3302,29 @@ pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), Generat
                     lanes()
                 ),
                 Some(import_location(import, file)),
+            ));
+        }
+    }
+    // A call of an operation that waits is Rust's alone (docs/adr/0243, D10):
+    // C11 and C++ call a seam on the machine's thread and keep no running call
+    // in a saved state, so each refuses one by name.
+    if matches!(lane, HostLane::Generated(Language::C11 | Language::Cpp)) {
+        if let Some((info, call)) = crate::forge::standard_host::host_invokes(model)
+            .filter_map(|info| Some((info, info.seam_call.as_deref()?)))
+            .find(|(_, call)| call.waits)
+        {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{}\" sce:operation=\"{}.{}\">: \
+                     the operation waits (waits=\"true\"), and the {} lane does not call an \
+                     operation that waits; a statechart that does is generated for Rust \
+                     (docs/adr/0243, D10)",
+                    info.base.invoke_id,
+                    call.alias,
+                    call.operation,
+                    lane.wire_name()
+                ),
+                info.base.source_location.clone(),
             ));
         }
     }

@@ -965,6 +965,21 @@ fn check_seam_action(
     };
     let found = crate::forge::seam_call::called(seams, alias, operation)
         .map_err(|why| refuse(at_name.as_ref(), &why.observed, why.detail))?;
+    // An action runs within the step that takes it, and a call of an
+    // operation that waits ends off the engine's thread, its completion an
+    // event of an invocation (docs/adr/0243, D1).
+    if found.operation.waits {
+        return Err(refuse(
+            at_name.as_ref(),
+            written,
+            format!(
+                "the operation '{operation}' waits (waits=\"true\"): its call ends off the \
+                 engine's thread and completes as an invocation does, and an action ends where \
+                 it starts: call it by <invoke type=\"{}\" sce:operation=\"{written}\">",
+                crate::forge::seam_call::SEAM_INVOKE_TYPE
+            ),
+        ));
+    }
     if found.operation.result.is_some() {
         return Err(refuse(
             at_name.as_ref(),

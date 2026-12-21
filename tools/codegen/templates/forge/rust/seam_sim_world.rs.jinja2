@@ -372,6 +372,16 @@ where
 {% for h in handles %}
     type {{ h.assoc }} = {{ h.ident }};
 {% endfor %}
+{% if call_handle %}
+
+    /// The handle of the call whose identity is `_identity` (docs/adr/0243,
+    /// D1): a fresh one, numbered as every handle the world gives.
+    fn {{ call_handle.method }}(&mut self, _identity: &[u8]) -> {{ call_handle.ty }} {
+        let handle = {{ call_handle.ty }}(self.handles);
+        self.handles += 1;
+        handle
+    }
+{% endif %}
 {% for c in calls %}
 
     fn {{ c.ident }}(&mut self{{ c.params }}){% if c.result %} -> {{ c.result }}{% endif %} {

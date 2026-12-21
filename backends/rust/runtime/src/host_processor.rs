@@ -218,6 +218,12 @@ pub const RESERVED_TYPE_PREFIX: &str = "sce:";
 /// router the host registers — see `EngineState::register_mesh_router`.
 pub const MESH_PROCESSOR_TYPE: &str = "sce:mesh";
 
+/// The `<invoke type>` a call of a seam is: run where it starts for an
+/// operation that does not wait (docs/adr/0170, the amendment of order step
+/// 6), and a host-run invocation the engine serves for an operation that does
+/// (docs/adr/0243, D1; `crate::seam_call`).
+pub const SEAM_INVOKE_TYPE: &str = "sce:seam";
+
 /// The event a machine receives when a call it made of a seam broke a clause
 /// of the operation's contract the call checks (docs/adr/0170, the amendment of
 /// order step 6, item 5).
@@ -1015,6 +1021,10 @@ impl HostProcessorRegistry {
         // document handled generically.
         let event_name = if done {
             crate::invoke::create_done_invoke_event_name(invoke_id)
+        } else if processor_type == SEAM_INVOKE_TYPE {
+            // docs/adr/0243, D1: a call of a seam that waits fails only by a
+            // breach of a clause the call checks, which is the seam's event.
+            SEAM_CONTRACT_EVENT.to_string()
         } else {
             format!("{}{invoke_id}", crate::invoke::ERROR_INVOKE_PREFIX)
         };
@@ -1409,6 +1419,54 @@ mod tests {
         assert_eq!(
             late.data(),
             r#"{"seam":"stock","operation":"reserve","within_us":500,"took_us":812}"#
+        );
+    }
+
+    /// docs/adr/0243, D1: a call of a seam that waits ends as a host-run
+    /// invocation does, `done.invoke.<id>` when it answered, and a failure of
+    /// it is the breach of its contract, `error.seam.contract`, never
+    /// `error.invoke.<id>`; a host type's failure is still `error.invoke.<id>`.
+    /// Red if `end_started` names the failure of a call of a seam by the
+    /// invocation.
+    #[test]
+    fn a_failed_call_of_a_seam_that_waits_is_the_breach_of_its_contract() {
+        let mut registry = HostProcessorRegistry::default();
+        for processor_type in [super::SEAM_INVOKE_TYPE, "x-sce-host"] {
+            registry.register_invoker(processor_type, Box::new(|_, _| None));
+        }
+        let mut ended = |processor_type: &str, invoke_id: &str, done: bool| {
+            let (token, _) = registry
+                .start_invoke(
+                    super::HostInvokeRequest {
+                        processor_type: processor_type.to_string(),
+                        invoke_id: invoke_id.to_string(),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .expect("an invoker serves the type");
+            registry
+                .end_started(super::HostInvokeEnding {
+                    processor_type,
+                    invoke_id,
+                    token,
+                    done,
+                    data: "{}",
+                    origin: None,
+                })
+                .map(|(name, _)| name)
+        };
+        assert_eq!(
+            ended(super::SEAM_INVOKE_TYPE, "fetch", false).as_deref(),
+            Some(super::SEAM_CONTRACT_EVENT)
+        );
+        assert_eq!(
+            ended(super::SEAM_INVOKE_TYPE, "fetch", true).as_deref(),
+            Some("done.invoke.fetch")
+        );
+        assert_eq!(
+            ended("x-sce-host", "job", false).as_deref(),
+            Some("error.invoke.job")
         );
     }
 
