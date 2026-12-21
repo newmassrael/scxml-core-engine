@@ -1,8 +1,10 @@
 # ADR 0242 — A host with no compiler reads a test suite through the generator linked as a library, and runs what it lowers on the one walk and the one evaluator the C++ print of the same suite runs
 
-- Status: Proposed (2026-12-21), under the owner's standing rule for this line of records: the most long-term correct
-  structure, textbook in its foundations, cost ignored; decided, not asked. The acceptance below is fixed before
-  anything is built.
+- Status: Accepted (2026-12-21) by the main session under the owner's standing rule for this line of records: the
+  most long-term correct structure, textbook in its foundations, cost ignored; decided, not asked. Accepted after the
+  requesting consumer's review, every change of which is taken (the revision below). Question 2, whether an image the
+  library makes is Generated Output under the linking exception, is the licensor's and stays open; it changes no
+  decision here. The acceptance below is fixed before anything is built.
 - Date: 2026-12-21
 - Revised: 2026-12-21, after its first reading. A codec message type is in the image, its reader and writer data run
   by one walker (D3, D4, order step 6); an `error.execution` in a component is a dynamic error (D9), which closes the
