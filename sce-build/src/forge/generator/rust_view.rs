@@ -2348,6 +2348,9 @@ struct NumberedBodiesItem {
     /// The number of the codec the body of each rank of each chain is read
     /// by, each chain's run once, end to end.
     table: Vec<u8>,
+    /// Whether an admission set of the documents these bodies serve names
+    /// the codec of a body (`ChainBodies::CHOSEN_BY_SETS`).
+    chosen_by_sets: bool,
 }
 
 impl NumberedBodiesItem {
@@ -2367,6 +2370,7 @@ impl NumberedBodiesItem {
                 .map(|(document, read_in)| (codec_of(document), read_in.predicate()))
                 .collect(),
             table: numbered.table(),
+            chosen_by_sets: numbered.chosen_by_sets(),
         }
     }
 }
@@ -2700,7 +2704,7 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
         let body_hook = format!("{RUNTIME_CODEC}::BodyHook<'f, {}>", codec.view());
         names.push(format!("\"{}\"", codec.document));
         let judge = format!(
-            "            {number} => {RUNTIME_CODEC}::judge_known_body::<{walk}>(body, refuse_unread),",
+            "            {number} => {RUNTIME_CODEC}::judge_known_body::<{walk}>(reader),",
             walk = codec.walk,
         );
         let show = format!(
@@ -2803,19 +2807,23 @@ fn numbered_bodies_item(item: &NumberedBodiesItem) -> String {
             "    const NUMBERS: &'static [u8] = &[{}];",
             table_numbers(&item.table).join(", ")
         ),
-        String::new(),
     ]);
+    // docs/adr/0225, D7, seventh amendment: where no admission set of the
+    // documents these bodies serve names a body, the read of a body asks no
+    // set, and the program holds no call of a set's lookup.
+    if !item.chosen_by_sets {
+        out.push("    const CHOSEN_BY_SETS: bool = false;".to_string());
+    }
+    out.push(String::new());
     out.extend(unread());
     out.extend([
         "    #[inline(always)]".to_string(),
-        format!(
-            "    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), {RUNTIME_CODEC}::Refusal> {{"
-        ),
+        format!("    fn judge(number: u8, reader: &mut {RUNTIME_CODEC}::SceReader<'_>) -> bool {{"),
         "        match number {".to_string(),
     ]);
     out.extend(judged);
     out.extend([
-        "            _ => Ok(()),".to_string(),
+        "            _ => false,".to_string(),
         "        }".to_string(),
         "    }".to_string(),
         "}".to_string(),

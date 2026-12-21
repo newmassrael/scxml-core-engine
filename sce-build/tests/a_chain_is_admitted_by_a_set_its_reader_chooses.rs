@@ -662,8 +662,10 @@ fn rust_prints_each_set_as_a_static_of_the_codecs_module() {
 /// `BodyHook` shows none, where `chain_bodies` numbers a rank by another
 /// codec, where `numbered_bodies_item` prints no table of the numbers, where
 /// `chain_admit_new` leaves their place or the body's start out of the
-/// admission, where `chain_site_rule_item` admits by the bare admission, or
-/// where `hook_item` leaves the hook of the bodies out of the trait.
+/// admission, where `chain_site_rule_item` admits by the bare admission,
+/// where `hook_item` leaves the hook of the bodies out of the trait, or where
+/// `numbered_bodies_item` has bodies no set chooses ask a set
+/// (`CHOSEN_BY_SETS`).
 #[test]
 fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
     let code = flat_rust(&chain(
@@ -687,7 +689,8 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         format!(
             "impl {RUNTIME}ChainBodies for PushMessageBodies {{ \
              const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"]; \
-             const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE];"
+             const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE]; \
+             const CHOSEN_BY_SETS: bool = false;"
         ),
         format!(
             "pub const PUSH_MESSAGE_EXTS_SITE: {RUNTIME}ChainSite = \
@@ -696,7 +699,7 @@ fn rust_rules_a_chain_by_its_reserved_value_and_reads_each_body_by_its_codec() {
         "pub enum PushMessageBodies {}".to_string(),
         format!("pub trait PushMessageBodiesHook<'f>: {RUNTIME}BodyHook<'f, {ZINT_VIEW}> {{}}"),
         format!(
-            "match number {{ 0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread), _ => Ok(()), }}"
+            "match number {{ 0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(reader), _ => false, }}"
         ),
         format!(
             "impl<'f, H: ?Sized + PushMessageBodiesHook<'f>> {RUNTIME}ChainBodiesShown<'f, H> \
@@ -1006,7 +1009,7 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     }
     for said in [
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
-        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
+        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(reader),"),
         format!("const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE];"),
         // What the chain admits, the entry of the set's tables, which makes
         // its rules and holds where its bodies' numbers start.
@@ -1076,7 +1079,7 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
     }
     for said in [
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
-        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
+        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(reader),"),
         format!("const NUMBERS: &'static [u8] = &[{RUNTIME}NO_PLACE, {RUNTIME}NO_PLACE];"),
         format!("{RUNTIME}Span::range(4, 1), ).reading(0, 1)"),
     ] {
@@ -1676,8 +1679,9 @@ fn a_set_body_of_no_chain_no_known_identity_or_no_body_codec_is_refused() {
 /// site, numbers the codec among another type's codecs or by its name at the
 /// read, where `numbered_bodies_item` numbers the set's codec by another name
 /// or reads it by another walk, where `chain_bodies` numbers a rank the
-/// document reads by no codec, or where `ChainScanPlan::context` rules the
-/// chain.
+/// document reads by no codec, where `ChainScanPlan::context` rules the
+/// chain, or where `NumberedBodies::add` leaves the bodies a set chooses
+/// asking no set (`CHOSEN_BY_SETS`).
 #[test]
 fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
     let code = flat_rust(&chain(
@@ -1696,7 +1700,7 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
              ], }};"
         ),
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
-        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(body, refuse_unread),"),
+        format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(reader),"),
         ").reading(0, 1), ];".to_string(),
         format!("const NUMBERS: &'static [u8] = &[{RUNTIME}NO_PLACE];"),
         format!(
@@ -1713,6 +1717,7 @@ fn rust_prints_a_sets_bodies_and_rules_the_chain_it_reads_a_body_of() {
         "PUSH_MESSAGE_EXTS_RULES",
         ".ruled(",
         "read_body::<",
+        "CHOSEN_BY_SETS",
     ] {
         assert!(
             !code.contains(unsaid),

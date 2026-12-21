@@ -528,22 +528,34 @@ pub trait ChainBodies {
     /// run from where it holds ([`ChainAdmit::reading`]).
     const NUMBERS: &'static [u8];
 
-    /// Judge the body `body` by the codec numbered `number`, the bytes it
-    /// leaves unread refused where `refuse_unread` holds: `Err` where the
-    /// body is refused, which the walker records as the entry's refusal;
-    /// `Ok` where it is read whole or no codec has the number. The view read
-    /// is dropped: no hook is shown it.
-    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal>;
+    /// Whether a set a read is judged by may name the codec a body this type
+    /// reads is read by ([`AdmissionSet::bodies`]): `false` where no
+    /// admission set of the documents whose chains read by this type names
+    /// one, so the read of a body asks no set ([`ChainAdmit::known_body`],
+    /// docs/adr/0225, D7, seventh amendment). A set built by hand that names
+    /// a body of a chain read by such a type is read as one that names none.
+    const CHOSEN_BY_SETS: bool = true;
+
+    /// Read the body `reader` holds, as a frame of its own, by the codec
+    /// numbered `number`, and drop the view: `true` where a codec has the
+    /// number, which leaves its refusal in `reader`, and `false` where none
+    /// does, which reads nothing. What the read of the body is judged by is
+    /// its caller's ([`judge_entry_body`]), one copy for every codec, so each
+    /// arm is the read of its codec's view and nothing else, as the read of a
+    /// known body was before the sets chose a codec (docs/adr/0225, D7,
+    /// seventh amendment).
+    fn judge(number: u8, reader: &mut SceReader<'_>) -> bool;
 }
 
 impl ChainBodies for () {
     const READS: bool = false;
     const CODECS: &'static [&'static str] = &[];
     const NUMBERS: &'static [u8] = &[];
+    const CHOSEN_BY_SETS: bool = false;
 
     #[inline(always)]
-    fn judge(_number: u8, _body: &[u8], _refuse_unread: bool) -> Result<(), Refusal> {
-        Ok(())
+    fn judge(_number: u8, _reader: &mut SceReader<'_>) -> bool {
+        false
     }
 }
 
@@ -655,13 +667,17 @@ where
     body_verdict(&part, refuse_unread).map(|()| view)
 }
 
-/// The read of a body no hook is shown ([`ChainBodies::judge`]): the body read
-/// by the walk `W` and judged as [`read_known_body`] judges it, its view
-/// dropped. In place, so the one function of the read stays the one for each
-/// body codec.
+/// The read of a body no hook is shown ([`ChainBodies::judge`]): the view of
+/// the codec whose lists read their entries by the walk `W`, read from
+/// `reader`, the body as a frame of its own, as each entry of a list of it is
+/// read, and dropped; what it refuses is left in `reader`. `true`, the arm's
+/// answer that a codec has its number. In place in the one judgement of the
+/// set's bodies ([`judge_entry_body`]), which makes the frame and judges what
+/// is left of it for every codec alike.
 #[inline(always)]
-pub fn judge_known_body<W: ListWalk<0>>(body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
-    read_known_body::<W>(body, refuse_unread).map(|_| ())
+pub fn judge_known_body<W: ListWalk<0>>(reader: &mut SceReader<'_>) -> bool {
+    let _ = W::read(reader, &[]);
+    true
 }
 
 /// What a body read by `part` is judged by ([`read_known_body`]): its
@@ -1377,7 +1393,7 @@ impl ChainAdmit {
     /// a codec reads it (docs/adr/0225, D7, fifth amendment): its identity,
     /// whole, read once here; the number of the codec it is read by, the one
     /// the set names for it ([`AdmissionSet::body_number`]), a number its
-    /// `static` holds, and else the one `numbers` ([`ChainBodies::NUMBERS`])
+    /// `static` holds, and else the one the table of `B` ([`ChainBodies::NUMBERS`])
     /// holds for its rank at the place this admission holds
     /// ([`Self::reading`]); and its bytes, from
     /// where its body starts. `None` where the rank is none, the reader
@@ -1385,20 +1401,21 @@ impl ChainAdmit {
     /// observer's read reads no body.
     ///
     /// What the body step of every walker of the runtime does before it reads
-    /// a body ([`body_step`]), out of line and generic over nothing: it
-    /// depends on no walk, no hook and no type of the set's bodies, so one copy
-    /// serves them all. `#[inline(never)]` is load-bearing: a consumer's
-    /// x86_64 image measured the read of a body out of the walk, which held
-    /// this choice in place, at 736 and 336 bytes for its two entry codecs and
-    /// one hook (docs/adr/0225, D7, fifth amendment).
-    #[inline(never)]
-    pub fn known_body<'e>(
+    /// a body ([`body_step`]), at the bodies `B` of the chain's set: in place
+    /// in the one function of the body step for `B` ([`judge_entry_body`],
+    /// [`read_entry_body`]), so the finding and the read of a body are one
+    /// function out of line and not two (docs/adr/0225, D7, seventh
+    /// amendment). A set is asked for the codec it names only where a set may
+    /// name one for `B` ([`ChainBodies::CHOSEN_BY_SETS`]) and this one names
+    /// a body; a program whose sets name none holds no call of the set's
+    /// lookup.
+    #[inline(always)]
+    pub fn known_body<'e, B: ChainBodies>(
         &self,
         reader: &SceReader<'_>,
         entry_of: (&'static ChainSite, u64),
         rank: Option<u32>,
         entry: &'e [u8],
-        numbers: &[u8],
     ) -> Option<KnownBody<'e>> {
         let (Some(rank), Some(set)) = (rank, reader.admission()) else {
             return None;
@@ -1407,7 +1424,7 @@ impl ChainAdmit {
         let id = self.identity(carrier);
         // A set that names no body, as nearly every set, is asked nothing; one
         // that names one is asked out of line, and compares no name of a codec.
-        let chosen = if set.bodies.is_empty() {
+        let chosen = if !B::CHOSEN_BY_SETS || set.bodies.is_empty() {
             None
         } else {
             set.body_number(site, id)
@@ -1415,7 +1432,7 @@ impl ChainAdmit {
         };
         let number = match chosen {
             Some(number) => number,
-            None => numbers
+            None => B::NUMBERS
                 .get(self.body_place(rank))
                 .copied()
                 .unwrap_or(NO_PLACE),
@@ -2083,9 +2100,13 @@ pub fn body_step<'f, B, H>(
 }
 
 /// The body step of an entry whose hook looks at no body of its set
-/// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`])
-/// judged by the bodies of the set alone ([`ChainBodies::judge`]), and a body
-/// refused recorded in `reader` as the entry's refusal.
+/// ([`body_step`]): the body found by its admission ([`ChainAdmit::known_body`]),
+/// read as a frame of its own by the codec of its number among the bodies of
+/// the set ([`ChainBodies::judge`]), judged by what that codec refused and the
+/// bytes it left unread, and a body refused recorded in `reader` as the
+/// entry's refusal. The finding of the body, the frame and its judgement are
+/// held in place here once for every codec, and each codec's arm is the read
+/// of its view alone (docs/adr/0225, D7, seventh amendment).
 ///
 /// One function for each set's bodies, generic over no walk and no hook:
 /// with every body hook of a consumer's empty, a body costs what its
@@ -2100,10 +2121,14 @@ pub fn judge_entry_body<B: ChainBodies>(
     rank: Option<u32>,
     entry: &[u8],
 ) {
-    let Some(known) = admit.known_body(reader, entry_of, rank, entry, B::NUMBERS) else {
+    let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
         return;
     };
-    if let Err(why) = B::judge(known.number, known.body, known.refuse_unread) {
+    let mut part = SceReader::new(known.body);
+    if !B::judge(known.number, &mut part) {
+        return;
+    }
+    if let Err(why) = body_verdict(&part, known.refuse_unread) {
         admit.refuse_body(reader, entry_of.0, known.id, why);
     }
 }
@@ -2131,7 +2156,7 @@ pub fn read_entry_body<'f, B, H>(
     B: ChainBodiesShown<'f, H>,
     H: ?Sized,
 {
-    let Some(known) = admit.known_body(reader, entry_of, rank, entry, B::NUMBERS) else {
+    let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
         return;
     };
     let read = B::read(
@@ -4805,11 +4830,11 @@ mod tests {
         const CODECS: &'static [&'static str] = &["target", "empty"];
         const NUMBERS: &'static [u8] = &[0, 1, 1, 0, NO_PLACE, 1];
 
-        fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
             match number {
-                0 => judge_known_body::<TargetWalk>(body, refuse_unread),
-                1 => judge_known_body::<EmptyWalk>(body, refuse_unread),
-                _ => Ok(()),
+                0 => judge_known_body::<TargetWalk>(reader),
+                1 => judge_known_body::<EmptyWalk>(reader),
+                _ => false,
             }
         }
     }
@@ -4882,14 +4907,17 @@ mod tests {
     /// Scan `bytes` by [`FRAME_ANY`] and [`RULED`] under `set`, the bodies read by
     /// [`Bodies`]: the count, the verdict, the heads shown and the entry refused.
     fn scan_under(set: &'static AdmissionSet, bytes: &'static [u8]) -> Judged {
+        scan_under_by::<Bodies>(set, bytes)
+    }
+
+    /// [`scan_under`], the bodies read by `B`.
+    fn scan_under_by<B>(set: &'static AdmissionSet, bytes: &'static [u8]) -> Judged
+    where
+        B: for<'f> ChainBodiesShown<'f, Below>,
+    {
         let mut hook = below_all();
         let mut r = SceReader::new(bytes).admitting(set);
-        let count = scan_through(
-            &mut r,
-            &FRAME_ANY,
-            reading::<Bodies>(&RULED_READING),
-            &mut hook,
-        );
+        let count = scan_through(&mut r, &FRAME_ANY, reading::<B>(&RULED_READING), &mut hook);
         let refusal = r.refused().map(|(site, refused)| {
             assert_eq!(site, SITE);
             refused
@@ -5200,10 +5228,10 @@ mod tests {
             const CODECS: &'static [&'static str] = &["target"];
             const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-            fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+            fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
                 match number {
-                    0 => judge_known_body::<TargetWalk>(body, refuse_unread),
-                    _ => Ok(()),
+                    0 => judge_known_body::<TargetWalk>(reader),
+                    _ => false,
                 }
             }
         }
@@ -5276,10 +5304,10 @@ mod tests {
         const CODECS: &'static [&'static str] = &[];
         const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-        fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
             match number {
-                0 => judge_known_body::<CountedWalk>(body, refuse_unread),
-                _ => Ok(()),
+                0 => judge_known_body::<CountedWalk>(reader),
+                _ => false,
             }
         }
     }
@@ -5467,10 +5495,10 @@ mod tests {
             const CODECS: &'static [&'static str] = &[];
             const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-            fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+            fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
                 match number {
-                    0 => judge_known_body::<JudgedWalk>(body, refuse_unread),
-                    _ => Ok(()),
+                    0 => judge_known_body::<JudgedWalk>(reader),
+                    _ => false,
                 }
             }
         }
@@ -5662,6 +5690,75 @@ mod tests {
         assert_eq!(codec_number(Bodies::CODECS, "empt"), NO_PLACE);
         assert_eq!(codec_number(Bodies::CODECS, "emptyy"), NO_PLACE);
         assert_eq!(codec_number(&[], "empty"), NO_PLACE);
+    }
+
+    /// [`Bodies`], read where no set of the documents of its chains names the
+    /// codec of a body ([`ChainBodies::CHOSEN_BY_SETS`]).
+    enum UnchosenBodies {}
+
+    impl ChainBodies for UnchosenBodies {
+        const CODECS: &'static [&'static str] = Bodies::CODECS;
+        const NUMBERS: &'static [u8] = Bodies::NUMBERS;
+        const CHOSEN_BY_SETS: bool = false;
+
+        fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
+            Bodies::judge(number, reader)
+        }
+    }
+
+    impl<'f, H> ChainBodiesShown<'f, H> for UnchosenBodies
+    where
+        H: ?Sized + BodyHook<'f, u8> + BodyHook<'f, ()>,
+    {
+        const SHOWN: bool = <Bodies as ChainBodiesShown<'f, H>>::SHOWN;
+
+        fn read(
+            reader: &mut SceReader<'f>,
+            hook: &mut H,
+            entry_of: (&'static ChainSite, u64),
+            number: u8,
+            body: &'f [u8],
+            refuse_unread: bool,
+        ) -> Result<(), Refusal> {
+            <Bodies as ChainBodiesShown<'f, H>>::read(
+                reader,
+                hook,
+                entry_of,
+                number,
+                body,
+                refuse_unread,
+            )
+        }
+    }
+
+    /// docs/adr/0225, D7, seventh amendment: bodies no set of their documents
+    /// chooses a codec of read each body by the number the chain's table holds
+    /// for its rank, whatever codec the reader's set names, so a set built by
+    /// hand that names one is read as the set that names none.
+    ///
+    /// Turns red where `ChainAdmit::known_body` asks the set of bodies whose
+    /// `CHOSEN_BY_SETS` is `false`, or leaves out asking it of bodies whose
+    /// `CHOSEN_BY_SETS` holds.
+    #[test]
+    fn bodies_no_set_chooses_are_read_by_the_number_of_their_rank_alone() {
+        for bytes in [&[0x05u8, 0x02][..], &[0x04], &[0x09, 0x03]] {
+            assert_eq!(
+                scan_under_by::<UnchosenBodies>(&EMPTY_BODY, bytes),
+                scan_under(&STRICT, bytes)
+            );
+            assert_eq!(
+                scan_under_by::<UnchosenBodies>(&TARGET_BODY, bytes),
+                scan_under(&STRICT, bytes)
+            );
+        }
+        assert_ne!(
+            scan_under(&EMPTY_BODY, &[0x05, 0x02]),
+            scan_under(&STRICT, &[0x05, 0x02])
+        );
+        assert_ne!(
+            scan_under(&TARGET_BODY, &[0x09, 0x03]),
+            scan_under(&STRICT, &[0x09, 0x03])
+        );
     }
 
     /// docs/adr/0225, D7, amendment of 2026-12-20 at a downstream consumer's

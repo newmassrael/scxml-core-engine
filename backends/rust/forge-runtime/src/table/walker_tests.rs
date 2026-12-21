@@ -2764,10 +2764,10 @@ impl ChainBodies for HopBodies {
     const CODECS: &'static [&'static str] = &["hop_value"];
     const NUMBERS: &'static [u8] = &[0, NO_PLACE];
 
-    fn judge(number: u8, body: &[u8], refuse_unread: bool) -> Result<(), Refusal> {
+    fn judge(number: u8, reader: &mut SceReader<'_>) -> bool {
         match number {
-            0 => judge_known_body::<HopValueWalk>(body, refuse_unread),
-            _ => Ok(()),
+            0 => judge_known_body::<HopValueWalk>(reader),
+            _ => false,
         }
     }
 }

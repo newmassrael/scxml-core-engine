@@ -492,9 +492,7 @@ const BODY_WALK: &str = "super::codec_zenoh_ext_zint::CodecZenohExtZintWalk";
 /// walk of the codec and at nothing of a hook (docs/adr/0225, D7, amendment of
 /// 2026-12-20 and fifth amendment).
 fn body_arm() -> String {
-    format!(
-        "0 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, refuse_unread),"
-    )
+    format!("0 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(reader),")
 }
 
 /// The read of a body by [`BODY`] for a hook that looks at it, the codec of
@@ -843,8 +841,7 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
     let flat_entry = shared_set::flat(entry);
     for said in [
         format!(
-            "{cfg} 1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, \
-             refuse_unread),"
+            "{cfg} 1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(reader),"
         ),
         format!(
             "{cfg} 1 => ::sce_forge_runtime::codec::read_known_body::<{BODY_WALK}>(body, \
@@ -856,7 +853,7 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
          const SHOWS_VIEW: bool = false; }"
             .to_string(),
         "|| <H as SetBodiesHook1<'f>>::SHOWS_VIEW;".to_string(),
-        "_ => Ok(()), } } } impl<'f, H: ?Sized + SetBodiesHook<'f>>".to_string(),
+        "_ => false, } } } impl<'f, H: ?Sized + SetBodiesHook<'f>>".to_string(),
         "#[allow(unused_variables)] #[inline(always)] fn read(".to_string(),
     ] {
         assert!(
@@ -866,7 +863,7 @@ fn a_body_read_under_a_feature_is_named_only_in_the_builds_that_read_it() {
     }
     let unit_arm =
         "0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_zenoh_ext_unit::\
-         CodecZenohExtUnitWalk>(body, refuse_unread),";
+         CodecZenohExtUnitWalk>(reader),";
     let at = flat_entry.find(unit_arm).unwrap_or_else(|| {
         panic!("the module of shared bodies reads no body by the unit:\n{entry}")
     });
@@ -1063,12 +1060,9 @@ fn the_chains_over_one_entry_that_read_bodies_are_walked_at_one_type() {
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_unit\", \
          \"codec_zenoh_ext_zint\"];"
             .to_string(),
-        format!(
-            "1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(body, \
-             refuse_unread),"
-        ),
+        format!("1 => ::sce_forge_runtime::codec::judge_known_body::<{BODY_WALK}>(reader),"),
         "0 => ::sce_forge_runtime::codec::judge_known_body::<super::codec_zenoh_ext_unit::\
-         CodecZenohExtUnitWalk>(body, refuse_unread),"
+         CodecZenohExtUnitWalk>(reader),"
             .to_string(),
     ] {
         assert!(

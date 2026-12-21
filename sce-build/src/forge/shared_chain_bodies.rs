@@ -337,6 +337,9 @@ pub(crate) struct NumberedBodies {
     /// The numbers of each chain that reads a body, by rank, each distinct run
     /// once, in their order.
     runs: BTreeSet<Vec<u8>>,
+    /// Whether an admission set of a chain added names the codec of a body,
+    /// so the read of a body asks the set it is judged by.
+    chosen_by_sets: bool,
 }
 
 impl NumberedBodies {
@@ -361,7 +364,15 @@ impl NumberedBodies {
                 };
                 self.codecs.entry(document).or_default().or(&read_in);
             }
+            self.chosen_by_sets |= !read.sets.is_empty();
         }
+    }
+
+    /// Whether an admission set of a chain added names the codec of a body
+    /// (`ChainBodies::CHOSEN_BY_SETS`, docs/adr/0225, D7, seventh
+    /// amendment): where none does, the read of a body asks no set.
+    pub(crate) fn chosen_by_sets(&self) -> bool {
+        self.chosen_by_sets
     }
 
     /// Each codec read only in the builds its module is compiled in, by the
@@ -621,6 +632,24 @@ mod tests {
         assert_eq!(bodies.number_of("codec_info"), Some(0u8));
         assert_eq!(bodies.number_of("codec_zid"), Some(1));
         assert_eq!(bodies.number_of("codec_unknown"), None);
+    }
+
+    /// Bodies a set reads only where a set of a chain added names the codec of
+    /// one of its bodies: chains whose documents alone name codecs leave the
+    /// read of a body asking no set, and one chain a set names a codec for
+    /// makes every body of the type asked of its set.
+    ///
+    /// Turns red where `NumberedBodies::add` marks bodies a set chooses from a
+    /// codec the document names, or leaves a set's codec unmarked.
+    #[test]
+    fn bodies_a_set_names_no_codec_of_are_read_without_asking_a_set() {
+        let mut bodies = NumberedBodies::default();
+        bodies.add(&chain(&[(0, None, Some("zid"), &[])]), document_of);
+        assert!(!bodies.chosen_by_sets());
+        bodies.add(&chain(&[(1, None, None, &["info"])]), document_of);
+        assert!(bodies.chosen_by_sets());
+        bodies.add(&chain(&[(2, None, Some("info"), &[])]), document_of);
+        assert!(bodies.chosen_by_sets());
     }
 
     /// A codec read only for identities known under build features is read
