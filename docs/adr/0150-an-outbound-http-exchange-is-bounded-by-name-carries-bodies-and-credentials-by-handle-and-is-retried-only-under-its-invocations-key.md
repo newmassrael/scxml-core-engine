@@ -28,7 +28,14 @@
   request past one and fails a response past one `response_too_large`; and the network transports read a body and,
   where the client lets them, a head to those numbers (Rust `NetworkSettings::bounded_by`, C++
   `CurlTransportSettings::boundedBy`, Go `NewNetTransportBoundedBy`, Kotlin `JavaHttpTransport`, Python
-  `HttpTransport`). Steps 5 to 9 are not built.
+  `HttpTransport`). Step 5 (2026-12-22), on Rust (D7): `sce-host-http-exchange` with text bodies, its records
+  `http_exchange_request` and `http_exchange_result` at the bounds a fetch names, and a row of the standard types
+  table served by Rust, refused by name on every other lane; the reference host keeps each request before its first
+  attempt under the invocation's identity (`ExchangeStore`, the session store's layout 20, sealed under `Sealed`),
+  sends a kept request on a repeat, waits by the Mesh's `retry_next_backoff` and `retry_jittered`, spells the
+  `Idempotency-Key` from the key ring's idempotency key (`sce_rust_crypto::idempotency`), and serves the
+  operation only when given the deployment's `ExchangePolicy`; see "Amendment, 2026-12-22". Steps 6 to 9 are not
+  built.
 - Written under the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
   general; what is special to one application stays in the application.
 - Amends (each amended document gains an "Amended by: ADR 0150" line in the landing that moves it):
@@ -114,6 +121,35 @@ holds it and corrects a premise of the brief that built it.
    writes `incarnation` after `sessionid`, a child writes none and is refused if it holds one, and every backend
    reads formats 1 to 4 as before, a format-4 text as format 5 with no incarnation
    (`sce-build/tests/fixtures/static_datamodel/saved/format4/` and `host_processor/saved/format4/`).
+
+## Amendment, 2026-12-22: a kept request outlives its invocation, and a host learns its deadline
+
+Decided by the main session's delegate when step 5 was built; each item amends D3 or D6 where it says.
+
+1. **A kept request is kept until its session is removed**, not dropped when the invocation ends (D6). The end of an
+   invocation, its result taken in or its cancellation, is durable only once a checkpoint that records it is: a
+   process that stops in between is restored from the checkpoint before, which starts the invocation again under its
+   number. A request dropped at the end would make that start a first start, and a keyless `POST` would be sent
+   twice. The host cannot tell when an end is durable; the removal of the session is the point after which no
+   checkpoint of it is restored, so the store deletes the requests of the session's identities in the transaction
+   that removes it (`ExchangeStore`, layout 20). What a session keeps grows with its exchanges, and ends with it.
+2. **A host learns its deadline.** The runtime hands a host the milliseconds the invocation's `_sce_deadline_ms` left
+   when it was started (`HostInvokeRequest::deadline_ms`, a restore handing what was left when it started it again).
+   `_sce_deadline_ms` stays the engine's and no field of the request; a host that waits within an operation, as an
+   exchange does between its attempts, makes no wait that would end past it. Section 1's "a host does not receive it"
+   reads so. The Rust runtime hands it; a lane hands it when it serves an operation that waits.
+3. **`unavailable` joins the exchange's failure codes** (D3): the store of kept requests or the clock could not be
+   read, or the key ring made no key, before anything was sent, so nothing was.
+4. **Two refusals join D6's** (`invalid_argument`): a retry (`retry_max` above 0) whose first wait is 0 or whose
+   longest is below the first, the preconditions of `retry_next_backoff` and `retry_jittered`; and a request with
+   `idempotent` true whose document writes `Idempotency-Key` itself, the field the host writes.
+5. **The deployment's policy.** `idempotency_window_ms` and the spread of each wait (`jitter_pct`, 0 to 100, as the
+   Mesh's `backoff_jitter_pct`) are the deployment's `ExchangePolicy` (Rust `ReferenceHost::set_exchange_policy`).
+   A host given none does not serve the operation: it registers no invoker of it, and a start of it is answered as a
+   start of a type no invoker serves.
+6. **The records grow with the steps that serve them.** Step 5's records carry text bodies; `credential` (D5) joins
+   the request in step 6, `body_blob`, `response_to_blob` and the result's `body_blob` (D2, D3) in step 7, and
+   `form` (D4) in step 8, each with the host that serves it.
 
 ## Context
 
