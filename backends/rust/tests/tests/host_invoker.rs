@@ -517,9 +517,10 @@ fn timed() -> Timed {
         match ev {
             HostInvokeEvent::Start(req) => {
                 log_in.lock().expect("log").push(format!(
-                    "START id={} deadline-param={}",
+                    "START id={} deadline-param={} within={:?}",
                     req.invoke_id,
                     req.params.contains_key("_sce_deadline_ms"),
+                    req.deadline_ms,
                 ));
                 starts_in
                     .lock()
@@ -546,14 +547,15 @@ fn timed() -> Timed {
 /// A deadline that passes while the invocation is still running ends it:
 /// the host is told to stop, the document receives `error.invoke.slow` with
 /// `_event.data` "deadline", and a reply the host sends afterwards is refused.
-/// The param is the engine's — the host never sees it.
+/// The param is the engine's — the host never sees it, and is told the
+/// milliseconds it gave (docs/adr/0150, D6).
 #[test]
 fn a_deadline_that_passes_ends_the_invocation() {
     let (mut engine, script_engine, log, starts) = timed();
     assert!(
         log.lock()
             .expect("log")
-            .contains(&"START id=slow deadline-param=false".to_string()),
+            .contains(&"START id=slow deadline-param=false within=Some(50)".to_string()),
         "the host was handed the deadline param, or `slow` never started: {:?}",
         log.lock().expect("log"),
     );
