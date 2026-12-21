@@ -29,10 +29,13 @@
 //! arrow by each transition it stands for — a state's by the state and its
 //! position there in document order, a history's default by the history —
 //! with the target this arrow reaches; a table row by the transition it
-//! describes. The SVG writes the same keys on the same elements. A key names
-//! one element of the document, so a host joins a requirement to what draws
-//! it by finding the overlay node whose `key` (or, for an action, whose
-//! `within`) is equal to the element's key.
+//! describes. Every other element an arrow names is named by its key too:
+//! each end by the key of the box it is drawn to, taken from that box, the
+//! target of each transition and the state inside a folded box it leaves by
+//! the key [`super::element_key`] gives the boxes. The SVG writes the same
+//! keys on the same elements. A key names one element of the document, so a
+//! host joins a requirement to what draws it by finding the overlay node whose
+//! `key` (or, for an action, whose `within`) is equal to the element's key.
 //!
 //! # Coordinates
 //!
@@ -46,10 +49,11 @@ use serde::Serialize;
 
 use super::boxes::{BoxKind, Line, Outline, Style};
 use super::fit::Printed;
+use super::layout::{Laid, Node, Placed};
 use super::metrics::Face;
 use super::route::Point;
 use super::svg::coordinate;
-use super::{Arrow, Diagram, End, Figure, FigureName, TransitionKey};
+use super::{Arrow, Diagram, Figure, FigureName, TransitionKey};
 use crate::annotation_overlay::NodeKey;
 
 /// The stability status of `schemas/sce-diagram.v1.schema.json`, held to the
@@ -209,15 +213,32 @@ pub struct LineJson {
     pub size_pt: f64,
 }
 
+/// Whether the box an arrow end reaches is drawn in this figure, as itself or
+/// folded, or stands at the figure's edge for one drawn in another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EndKind {
+    Shown,
+    Elsewhere,
+}
+
+/// One end of an arrow: the box it reaches, by that box's own key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EndJson {
+    pub kind: EndKind,
+    pub key: NodeKey,
+}
+
 /// One arrow.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ArrowJson {
     pub transitions: Vec<ArrowTransition>,
-    pub from: End,
-    pub to: End,
-    /// The state inside a folded box the arrow really leaves.
+    pub from: EndJson,
+    pub to: EndJson,
+    /// The state (or `<history>`) inside a folded box the arrow really
+    /// leaves.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub from_inside: Option<String>,
+    pub from_inside: Option<NodeKey>,
     /// Whether the arrow is brief: its transitions are described in another
     /// figure, which its label names.
     pub brief: bool,
@@ -312,6 +333,24 @@ fn style(s: &Style) -> StyleJson {
     }
 }
 
+/// The key of a placed box, which the box and every arrow end that reaches
+/// it write.
+fn box_key(placed: &Placed) -> NodeKey {
+    placed.sized.key.clone()
+}
+
+/// An arrow end, as the box the layout reached it with: an end is the key of
+/// the box it is drawn to, never a name of its own.
+fn end(laid: &Laid, node: Node) -> EndJson {
+    EndJson {
+        kind: match node {
+            Node::Frame | Node::Inner(_) => EndKind::Shown,
+            Node::Edge(_) => EndKind::Elsewhere,
+        },
+        key: box_key(laid.placed(node)),
+    }
+}
+
 fn figure(p: &Printed, split: &Diagram) -> FigureJson {
     let laid = &p.laid;
     let mut boxes = Vec::new();
@@ -321,7 +360,7 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
         // the drawing's origin, and the container's own box as its header.
         boxes.push(BoxJson {
             role: BoxRole::Frame,
-            key: frame.sized.key.clone(),
+            key: box_key(frame),
             outline: frame.sized.outline,
             x: coordinate(frame.x),
             y: coordinate(frame.y),
@@ -339,7 +378,7 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
         let role = BoxRole::of(kind);
         boxes.push(BoxJson {
             role,
-            key: placed.sized.key.clone(),
+            key: box_key(placed),
             outline: placed.sized.outline,
             x: coordinate(placed.x),
             y: coordinate(placed.y),
@@ -361,14 +400,15 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
             },
         });
     }
-    // `figure.arrows` and `arrows` are one list in one order: the routed
-    // arrow of each arrow the split made.
+    // `figure.arrows`, `arrows` and `laid.ends` are one list in one order:
+    // the routed arrow and the two boxes of each arrow the split made.
     let arrows = p
         .figure
         .arrows
         .iter()
         .zip(&p.arrows)
-        .map(|(arrow, routed)| ArrowJson {
+        .zip(&laid.ends)
+        .map(|((arrow, routed), &(from, to))| ArrowJson {
             transitions: arrow
                 .transitions
                 .iter()
@@ -383,8 +423,8 @@ fn figure(p: &Printed, split: &Diagram) -> FigureJson {
                     },
                 })
                 .collect(),
-            from: arrow.from.clone(),
-            to: arrow.to.clone(),
+            from: end(laid, from),
+            to: end(laid, to),
             from_inside: arrow.from_inside.clone(),
             brief: routed.brief,
             path: routed.path.iter().copied().map(point).collect(),
@@ -692,6 +732,15 @@ mod tests {
                     .expect("a transition")
                     .remove("target");
             }),
+            changed("an arrow end named by an id", &|d| {
+                let id = d["figures"][af]["arrows"][aa]["from"]["key"]["state_id"].clone();
+                d["figures"][af]["arrows"][aa]["from"] =
+                    serde_json::json!({"kind": "shown", "state": id});
+            }),
+            changed("an arrow end keyed as a transition", &|d| {
+                d["figures"][af]["arrows"][aa]["to"]["key"]["transition_index"] =
+                    serde_json::json!(0);
+            }),
             changed("an arrow of one point", &|d| {
                 let first = d["figures"][af]["arrows"][aa]["path"][0].clone();
                 d["figures"][af]["arrows"][aa]["path"] = serde_json::json!([first]);
@@ -894,6 +943,56 @@ mod tests {
                 _ => assert!(is.contains(key), "{key:?} is no overlay node"),
             }
         }
+    }
+
+    /// Every arrow end is the key of exactly one box of its figure, of the
+    /// role its kind says — a box of this figure for `shown`, one of the
+    /// edge column for `elsewhere` — swept over ends that reach a
+    /// `<history>` both ways, where a key built from the end's id as a
+    /// state's would reach no box.
+    #[test]
+    fn every_arrow_end_is_the_key_of_one_box_of_its_figure() {
+        let doc = drawn(&parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a">
+  <state id="a" initial="a1">
+    <history id="ha"><transition target="a1"/></history>
+    <state id="a1"><transition event="out" target="b"/></state>
+  </state>
+  <state id="b" initial="b1">
+    <state id="b1"><transition event="resume" target="ha"/></state>
+  </state>
+</scxml>"#,
+        ));
+        let mut reached = BTreeSet::new();
+        for figure in &doc.figures {
+            for arrow in &figure.arrows {
+                for end in [&arrow.from, &arrow.to] {
+                    let boxes: Vec<&BoxJson> = figure
+                        .boxes
+                        .iter()
+                        .filter(|b| b.key == end.key)
+                        .filter(|b| match end.kind {
+                            EndKind::Shown => b.role != BoxRole::Elsewhere,
+                            EndKind::Elsewhere => b.role == BoxRole::Elsewhere,
+                        })
+                        .collect();
+                    assert_eq!(
+                        boxes.len(),
+                        1,
+                        "{:?}: {end:?} is the key of {} box(es)",
+                        figure.name,
+                        boxes.len()
+                    );
+                    reached.insert((end.kind, end.key.clone()));
+                }
+            }
+        }
+        let history = NodeKey::history("ha");
+        assert!(
+            reached.contains(&(EndKind::Shown, history.clone()))
+                && reached.contains(&(EndKind::Elsewhere, history)),
+            "the sweep reaches a history drawn here and drawn elsewhere: {reached:?}"
+        );
     }
 
     /// The overlay and the figures write one key: each kind of key the

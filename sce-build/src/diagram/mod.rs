@@ -91,6 +91,18 @@ impl FigureName {
     }
 }
 
+/// The key of the state or `<history>` `id`: the one function a drawing
+/// keys a box by, and every element that names a box — an arrow's ends, the
+/// target of its transitions, the state inside a folded box it leaves — so
+/// each names it by the same key.
+pub fn element_key(model: &SCXMLModel, id: &str) -> NodeKey {
+    if model.history_states.contains_key(id) {
+        NodeKey::history(id)
+    } else {
+        NodeKey::state(id)
+    }
+}
+
 /// What carries a transition: a state, or a `<history>`, whose one
 /// `<transition>` is its default (§scxml-3.10.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -120,9 +132,10 @@ pub struct TransitionRef {
     pub carrier: Carrier,
     pub source: String,
     pub index: usize,
-    /// `None` for a targetless transition, which stays in its state and is
+    /// The one target this arrow of it reaches, by [`element_key`]; `None`
+    /// for a targetless transition, which stays in its state and is
     /// described in that state's body rather than as an arrow.
-    pub target: Option<String>,
+    pub target: Option<NodeKey>,
 }
 
 /// One transition an arrow stands for, as a drawing of the figure names it:
@@ -133,9 +146,9 @@ pub struct TransitionRef {
 pub struct TransitionKey {
     /// The transition's key: a state's transition, or a history's default.
     pub key: NodeKey,
-    /// The target this arrow reaches.
+    /// The target this arrow reaches: a state or a `<history>`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub target: Option<NodeKey>,
 }
 
 impl TransitionRef {
@@ -181,7 +194,7 @@ pub struct Arrow {
     /// The real source, when the arrow leaves a folded box that contains
     /// it — "from unlocked" — so an arrow drawn from `released` does not
     /// read as leaving `released` itself.
-    pub from_inside: Option<String>,
+    pub from_inside: Option<NodeKey>,
 }
 
 /// One figure of the split.
@@ -412,14 +425,14 @@ impl Tree {
                 let from_inside = src_v
                     .as_ref()
                     .filter(|v| v.as_str() != source)
-                    .map(|_| source.to_string());
+                    .map(|_| element_key(model, source));
                 let from = end(src_v, source, &mut fig);
                 let to = end(tgt_v, target, &mut fig);
                 let r = TransitionRef {
                     carrier,
                     source: source.to_string(),
                     index,
-                    target: Some(target.clone()),
+                    target: Some(element_key(model, target)),
                 };
                 // A brief arrow joins others described elsewhere between
                 // the same two ends; a described arrow is always its own.
@@ -556,7 +569,7 @@ mod tests {
                         carrier: Carrier::State,
                         source: s.id.clone(),
                         index,
-                        target: Some(target.clone()),
+                        target: Some(element_key(&m, target)),
                     });
                 }
             }
@@ -571,7 +584,7 @@ mod tests {
                     carrier: Carrier::History,
                     source: id.clone(),
                     index: 0,
-                    target: Some(target.clone()),
+                    target: Some(element_key(&m, target)),
                 });
             }
         }
@@ -639,7 +652,7 @@ mod tests {
             .filter(|a| a.from == End::Shown("relocking".into()))
             .collect();
         assert_eq!(leaving.len(), 1, "{released:#?}");
-        assert_eq!(leaving[0].from_inside.as_deref(), Some("armed"));
+        assert_eq!(leaving[0].from_inside, Some(NodeKey::state("armed")));
         assert_eq!(leaving[0].to, End::Elsewhere("locked".into()));
         assert_eq!(
             leaving[0].described_in,

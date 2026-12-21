@@ -36,6 +36,7 @@ use super::layout::{Laid, Node, Placed};
 use super::metrics::{self, Face};
 use super::words::{self, Phrase};
 use super::{Figure, FigureName};
+use crate::annotation_overlay::NodeKey;
 use crate::forge::page::Lexicon;
 
 /// A point, in the laid-out figure's coordinates.
@@ -336,7 +337,7 @@ fn labels(
             continue;
         }
         let mut lines = Vec::new();
-        if let Some(inside) = &arrow.from_inside {
+        if let Some(inside) = arrow.from_inside.as_ref().and_then(NodeKey::element_id) {
             lines.push(words::from_state(lexicon, inside).ok_or_else(no_phrase)?);
         }
         let mut elsewhere: Vec<&FigureName> = Vec::new();

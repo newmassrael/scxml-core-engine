@@ -166,6 +166,18 @@ impl NodeKey {
         }
     }
 
+    /// The id of the state or `<history>` the key names, or `None` for a key
+    /// of an element that has no id of its own.
+    pub fn element_id(&self) -> Option<&str> {
+        match self {
+            NodeKey::State { state_id } => Some(state_id),
+            NodeKey::History { history_id } => Some(history_id),
+            NodeKey::Transition { .. }
+            | NodeKey::Invoke { .. }
+            | NodeKey::HistoryDefault { .. } => None,
+        }
+    }
+
     /// The key of the default transition of the history `id`.
     pub fn history_default(id: &str) -> Self {
         NodeKey::HistoryDefault {

@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-diagram.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE print diagram (wire schema v1)",
-  "description": "The document `sce-codegen diagram --format json` writes as `<out>/diagram.json`: the print figures of a statechart, one figure per container (the document's top level and each compound or parallel state), split, laid out, routed and fitted to the page by the same pipeline that writes them as SVG, so the two outputs of one run draw the same figures with the same coordinates. For each figure it holds its boxes (the frame of the container it opens, the states drawn as themselves, the compounds drawn folded with the figure that opens each, and the states of other figures it reaches with the figure each is drawn in), its arrows (their transitions, paths, labels and whether each is a brief arrow for transitions described in another figure), its initial marker and the table of the transitions it describes. Every element is keyed by the document's identifiers as `key`, with the object the annotation overlay (`sce-codegen annotation-overlay`, `schemas/sce-annotation-overlay.v2.schema.json`) writes on its nodes, whose fields name the kind of element: a box by `state_id`, or by `history_id` for a `<history>`; an arrow's transition and a table row by `state_id` and `transition_index`, the position of the transition among those of its state in document order, or, for a history's default transition, by `history_id` and `transition_index` 0, the history's one transition. Two keys are equal when they have the same fields with the same values, and no two different elements of a document share one, so a host joins a requirement to what draws it by finding the overlay node whose `key` (or, for an action, whose `within`) equals the element's key; the SVG writes the same keys on the same elements (`data-sce-key`, `data-sce-transitions`). Lengths are points, written with two decimals as the SVG writes them. A figure's size, title and table are measured from its top-left corner; its boxes, arrows and initial marker from the drawing's origin, which `drawing_at` places in the figure. Authoritative producer is sce-build/src/diagram/json.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
+  "description": "The document `sce-codegen diagram --format json` writes as `<out>/diagram.json`: the print figures of a statechart, one figure per container (the document's top level and each compound or parallel state), split, laid out, routed and fitted to the page by the same pipeline that writes them as SVG, so the two outputs of one run draw the same figures with the same coordinates. For each figure it holds its boxes (the frame of the container it opens, the states drawn as themselves, the compounds drawn folded with the figure that opens each, and the states of other figures it reaches with the figure each is drawn in), its arrows (their transitions, paths, labels and whether each is a brief arrow for transitions described in another figure), its initial marker and the table of the transitions it describes. Every element is keyed by the document's identifiers as `key`, with the object the annotation overlay (`sce-codegen annotation-overlay`, `schemas/sce-annotation-overlay.v2.schema.json`) writes on its nodes, whose fields name the kind of element: a box by `state_id`, or by `history_id` for a `<history>`; an arrow's transition and a table row by `state_id` and `transition_index`, the position of the transition among those of its state in document order, or, for a history's default transition, by `history_id` and `transition_index` 0, the history's one transition. Two keys are equal when they have the same fields with the same values, and no two different elements of a document share one, so a host joins a requirement to what draws it by finding the overlay node whose `key` (or, for an action, whose `within`) equals the element's key; the SVG writes the same keys on the same elements (`data-sce-key`, `data-sce-transitions`). An arrow names every other element it reaches by the same keys: each end by the key of the box it is drawn to, the target of each transition and the state inside a folded box it leaves as `state_id` or `history_id`. Lengths are points, written with two decimals as the SVG writes them. A figure's size, title and table are measured from its top-left corner; its boxes, arrows and initial marker from the drawing's origin, which `drawing_at` places in the figure. Authoritative producer is sce-build/src/diagram/json.rs. The stability status of this surface lives in this header alone — see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -120,11 +120,11 @@
       ]
     },
     "end": {
-      "description": "One end of an arrow: a box drawn in this figure (`shown`, as itself or folded), or one drawn in another figure and stood in for at this figure's edge (`elsewhere`), named by the id of the state or `<history>` the box stands for.",
+      "description": "One end of an arrow, by the key of the box it is drawn to: a box drawn in this figure (`shown`, as itself, folded or as the frame), or one at its edge standing for a state or `<history>` drawn in another figure (`elsewhere`). It equals the key of exactly one box of the figure.",
       "type": "object",
       "required": [
         "kind",
-        "state"
+        "key"
       ],
       "additionalProperties": false,
       "properties": {
@@ -134,8 +134,8 @@
             "elsewhere"
           ]
         },
-        "state": {
-          "$ref": "#/definitions/state_id"
+        "key": {
+          "$ref": "#/definitions/element_key"
         }
       }
     },
@@ -204,8 +204,8 @@
         }
       }
     },
-    "box_key": {
-      "description": "What a box stands for: a state, or a `<history>`.",
+    "element_key": {
+      "description": "A state or a `<history>`: what a box stands for, and every other element an arrow names — its ends, the target of each of its transitions, the state inside a folded box it leaves.",
       "oneOf": [
         {
           "$ref": "#/definitions/state_key"
@@ -302,7 +302,7 @@
           ]
         },
         "key": {
-          "$ref": "#/definitions/box_key"
+          "$ref": "#/definitions/element_key"
         },
         "outline": {
           "enum": [
@@ -433,7 +433,7 @@
           "$ref": "#/definitions/drawn_transition_key"
         },
         "target": {
-          "$ref": "#/definitions/state_id"
+          "$ref": "#/definitions/element_key"
         },
         "described_in": {
           "$ref": "#/definitions/figure_name"
@@ -473,8 +473,8 @@
           "$ref": "#/definitions/end"
         },
         "from_inside": {
-          "description": "The state inside the folded box `from` names that the arrow really leaves.",
-          "$ref": "#/definitions/state_id"
+          "description": "The state (or `<history>`) inside the folded box `from` reaches that the arrow really leaves.",
+          "$ref": "#/definitions/element_key"
         },
         "brief": {
           "type": "boolean"

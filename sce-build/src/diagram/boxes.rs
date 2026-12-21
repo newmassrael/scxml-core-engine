@@ -12,7 +12,7 @@
 
 use super::metrics::{self, Face, Unmeasured};
 use super::words::{self, Phrase};
-use super::{Diagram, End, Figure, FigureName};
+use super::{element_key, Diagram, End, Figure, FigureName};
 use crate::annotation_overlay::NodeKey;
 use crate::forge::page::{Lexicon, Word};
 use crate::forge::pseudo::{action_lines, Unsupported};
@@ -178,7 +178,7 @@ pub fn boxes(
             let head = format!("{sid}  {} {}", word(Word::History), h.history_type);
             out.push(sized(
                 BoxKind::State(sid.clone()),
-                NodeKey::history(sid),
+                element_key(model, sid),
                 Outline::History,
                 vec![title(head)],
                 style,
@@ -219,7 +219,7 @@ pub fn boxes(
         }
         out.push(sized(
             BoxKind::State(sid.clone()),
-            NodeKey::state(sid),
+            element_key(model, sid),
             outline,
             lines,
             style,
@@ -233,7 +233,7 @@ pub fn boxes(
         );
         out.push(sized(
             BoxKind::Folded(f.clone()),
-            NodeKey::state(f),
+            element_key(model, f),
             Outline::Folded,
             vec![title(f.clone()), prose(opens)],
             style,
@@ -244,15 +244,9 @@ pub fn boxes(
         if let Some(home) = diagram.home_of(e) {
             lines.push(prose(format!("({})", title_of(home)?)));
         }
-        // An arrow may reach a `<history>` drawn in another figure.
-        let key = if model.history_states.contains_key(e) {
-            NodeKey::history(e)
-        } else {
-            NodeKey::state(e)
-        };
         out.push(sized(
             BoxKind::Elsewhere(e.clone()),
-            key,
+            element_key(model, e),
             Outline::Elsewhere,
             lines,
             style,
