@@ -41,8 +41,8 @@ use std::time::{Duration, Instant};
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
     ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
-    Failure, Generation, Journal, Markers, Published, Read, Row, SessionStore, Under, ValueWrite,
-    Write, WriteError, Written,
+    Failure, Generation, Journal, Markers, Observed, Published, Read, Row, SessionStore, Under,
+    ValueWrite, Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -77,7 +77,9 @@ struct Queue {
 enum Item {
     Write {
         key: String,
-        write: HeldWrite,
+        /// Boxed, since a write holds far more than an acknowledgement and the queue holds its
+        /// items by value.
+        write: Box<HeldWrite>,
     },
     Acknowledge {
         client: String,
@@ -95,6 +97,8 @@ struct HeldWrite {
     fence: u64,
     outbox: Vec<HeldAppend>,
     journal: Option<HeldJournal>,
+    /// The changes of other systems it observes (docs/adr/0243, D2).
+    observed: Vec<HeldObserved>,
     notes_through: u64,
     now_ms: u64,
     sessions: Vec<String>,
@@ -223,33 +227,96 @@ struct HeldFact {
     read: Vec<Read>,
 }
 
-impl HeldJournal {
+impl HeldFact {
     /// Refused for a fact whose bytes are made at its position: the maker is its caller's, and the
     /// leader that writes the batch may be another thread, so the committer holds bytes alone. A
     /// store that makes them wraps the store the committer commits to, below it.
+    fn of(fact: &Fact<'_>) -> Result<Self, Failure> {
+        match fact.data {
+            FactData::Bytes(data) => Ok(HeldFact {
+                schema: fact.schema.to_string(),
+                revision: fact.revision,
+                data: data.to_vec(),
+                valid_ms: fact.valid_ms,
+                actor: fact.actor.map(|actor| actor.to_name()),
+                read: fact.read.to_vec(),
+            }),
+            FactData::AtPosition(_) => Err(Failure::new(
+                "a fact handed to the committer gives its bytes, not what makes them",
+            )),
+        }
+    }
+
+    /// The fact it is, as a [`Write`] names it.
+    fn fact(&self) -> Fact<'_> {
+        Fact {
+            schema: &self.schema,
+            revision: self.revision,
+            data: FactData::Bytes(&self.data),
+            valid_ms: self.valid_ms,
+            actor: self.actor.as_ref().map(ActorName::actor),
+            read: &self.read,
+        }
+    }
+}
+
+impl HeldJournal {
+    /// Refused for a fact whose bytes are made at its position ([`HeldFact::of`]).
     fn of(journal: &Journal<'_>) -> Result<Self, Failure> {
-        let facts = journal
-            .facts
-            .iter()
-            .map(|fact| match fact.data {
-                FactData::Bytes(data) => Ok(HeldFact {
-                    schema: fact.schema.to_string(),
-                    revision: fact.revision,
-                    data: data.to_vec(),
-                    valid_ms: fact.valid_ms,
-                    actor: fact.actor.map(|actor| actor.to_name()),
-                    read: fact.read.to_vec(),
-                }),
-                FactData::AtPosition(_) => Err(Failure::new(
-                    "a fact handed to the committer gives its bytes, not what makes them",
-                )),
-            })
-            .collect::<Result<Vec<HeldFact>, Failure>>()?;
         Ok(HeldJournal {
             machine: journal.machine.to_string(),
-            facts,
+            facts: journal
+                .facts
+                .iter()
+                .map(HeldFact::of)
+                .collect::<Result<Vec<HeldFact>, Failure>>()?,
         })
     }
+}
+
+/// An [`Observed`] as the committer holds it (docs/adr/0243, D2).
+struct HeldObserved {
+    name: String,
+    origin: String,
+    version: Vec<u8>,
+    fact: HeldFact,
+}
+
+impl HeldObserved {
+    /// Refused for a fact whose bytes are made at its position ([`HeldFact::of`]).
+    fn of(observed: &Observed<'_>) -> Result<Self, Failure> {
+        Ok(HeldObserved {
+            name: observed.name.to_string(),
+            origin: observed.origin.to_string(),
+            version: observed.version.to_vec(),
+            fact: HeldFact::of(&observed.fact)?,
+        })
+    }
+
+    /// The observation it is, as a [`Write`] names it.
+    fn observed(&self) -> Observed<'_> {
+        Observed {
+            name: &self.name,
+            origin: &self.origin,
+            version: &self.version,
+            fact: self.fact.fact(),
+        }
+    }
+}
+
+/// What a [`HeldWrite`] gives the store in place of what it holds, each made by it
+/// ([`HeldWrite::appends`], [`HeldWrite::facts`], [`HeldWrite::observed`], [`HeldWrite::ended`],
+/// [`HeldWrite::unders`], [`HeldWrite::values`] and [`HeldWrite::enqueued`]) and held while the
+/// store is given it.
+#[derive(Clone, Copy)]
+struct Given<'a> {
+    appends: &'a [Append<'a>],
+    facts: &'a [Fact<'a>],
+    observed: &'a [Observed<'a>],
+    ended: &'a [&'a str],
+    under: &'a [Under<'a>],
+    values: &'a [ValueWrite<'a>],
+    queue: &'a [Enqueue<'a>],
 }
 
 /// An [`Append`] as the committer holds it.
@@ -283,6 +350,11 @@ impl HeldWrite {
                 })
                 .collect(),
             journal: write.journal.as_ref().map(HeldJournal::of).transpose()?,
+            observed: write
+                .observed
+                .iter()
+                .map(HeldObserved::of)
+                .collect::<Result<Vec<HeldObserved>, Failure>>()?,
             notes_through: write.notes_through,
             now_ms: write.now_ms,
             sessions: write.sessions.iter().map(|id| id.to_string()).collect(),
@@ -330,15 +402,13 @@ impl HeldWrite {
         self.journal
             .iter()
             .flat_map(|journal| &journal.facts)
-            .map(|fact| Fact {
-                schema: &fact.schema,
-                revision: fact.revision,
-                data: FactData::Bytes(&fact.data),
-                valid_ms: fact.valid_ms,
-                actor: fact.actor.as_ref().map(ActorName::actor),
-                read: &fact.read,
-            })
+            .map(HeldFact::fact)
             .collect()
+    }
+
+    /// Its observations, as a [`Write`] names them.
+    fn observed(&self) -> Vec<Observed<'_>> {
+        self.observed.iter().map(HeldObserved::observed).collect()
     }
 
     /// The sessions a removal ends, as a [`Write`] names them.
@@ -412,18 +482,8 @@ impl HeldWrite {
             .collect()
     }
 
-    /// The [`Write`] it is, with `appends`, `facts`, `ended`, `under`, `values` and `queue` as
-    /// [`Self::appends`], [`Self::facts`], [`Self::ended`], [`Self::unders`], [`Self::values`]
-    /// and [`Self::enqueued`] gave them.
-    fn written<'a>(
-        &'a self,
-        appends: &'a [Append<'a>],
-        facts: &'a [Fact<'a>],
-        ended: &'a [&'a str],
-        under: &'a [Under<'a>],
-        values: &'a [ValueWrite<'a>],
-        queue: &'a [Enqueue<'a>],
-    ) -> Write<'a> {
+    /// The [`Write`] it is, with what `given` holds in place of what it holds.
+    fn written<'a>(&'a self, given: Given<'a>) -> Write<'a> {
         Write {
             change: match &self.keep {
                 Some((state, earliest_due)) => Change::Keep {
@@ -434,17 +494,18 @@ impl HeldWrite {
             },
             expected_version: self.expected_version,
             fence: self.fence,
-            outbox: appends,
+            outbox: given.appends,
             journal: self.journal.as_ref().map(|journal| Journal {
                 machine: &journal.machine,
-                facts,
+                facts: given.facts,
             }),
+            observed: given.observed,
             notes_through: self.notes_through,
             now_ms: self.now_ms,
-            sessions: ended,
-            under,
-            values,
-            queue,
+            sessions: given.ended,
+            under: given.under,
+            values: given.values,
+            queue: given.queue,
         }
     }
 }
@@ -530,7 +591,7 @@ impl Committer {
     pub fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
         let item = Item::Write {
             key: key.to_string(),
-            write: HeldWrite::of(write).map_err(WriteError::Failed)?,
+            write: Box::new(HeldWrite::of(write).map_err(WriteError::Failed)?),
         };
         match self.commit(item)? {
             Committed::Written(written) => Ok(written),
@@ -631,6 +692,13 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let observed: Vec<Vec<Observed<'_>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.observed(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let ended: Vec<Vec<&str>> = batch
             .iter()
             .map(|(_, item)| match item {
@@ -676,34 +744,32 @@ impl Committer {
             .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
-            .zip(
-                appends
-                    .iter()
-                    .zip(&facts)
-                    .zip(&ended)
-                    .zip(&unders)
-                    .zip(&values)
-                    .zip(&queues),
-            )
-            .map(
-                |((_, item), (((((appends, facts), ended), under), values), queue))| match item {
-                    Item::Write { key, write } => Batched::Write {
-                        key: key.as_str(),
-                        write: write.written(appends, facts, ended, under, values, queue),
-                    },
-                    Item::Acknowledge {
-                        client,
-                        incarnation,
-                        through,
-                        now_ms,
-                    } => Batched::Acknowledge {
-                        client: client.as_str(),
-                        incarnation: incarnation.as_str(),
-                        through: *through,
-                        now_ms: *now_ms,
-                    },
+            .enumerate()
+            .map(|(at, (_, item))| match item {
+                Item::Write { key, write } => Batched::Write {
+                    key: key.as_str(),
+                    write: write.written(Given {
+                        appends: &appends[at],
+                        facts: &facts[at],
+                        observed: &observed[at],
+                        ended: &ended[at],
+                        under: &unders[at],
+                        values: &values[at],
+                        queue: &queues[at],
+                    }),
                 },
-            )
+                Item::Acknowledge {
+                    client,
+                    incarnation,
+                    through,
+                    now_ms,
+                } => Batched::Acknowledge {
+                    client: client.as_str(),
+                    incarnation: incarnation.as_str(),
+                    through: *through,
+                    now_ms: *now_ms,
+                },
+            })
             .collect();
         // docs/adr/0109, D16: how long the store took to make the batch durable, and how many
         // items it held, whatever it answered.
@@ -1066,6 +1132,89 @@ mod tests {
         assert_eq!(
             entries[0].read, read,
             "the committer dropped what the fact was decided having read"
+        );
+    }
+
+    /// docs/adr/0243, D2: the observations a write gives the committer are appended with it, as it
+    /// gave them, through the batch that commits it, and answered as the store answered each; one
+    /// whose bytes are made at its position is refused, and its write with it. Red if the
+    /// committer drops a write's observations, which loses what a pull read while its cursor is
+    /// kept, or their versions (D3).
+    #[test]
+    fn a_write_handed_to_the_committer_keeps_its_observations() {
+        use sce_rust_session_store::{AtPosition, JournalStore, Observation, Stream};
+
+        struct Made;
+        impl AtPosition for Made {
+            fn bytes(&self, _: u64) -> Result<Vec<u8>, Failure> {
+                Ok(Vec::new())
+            }
+        }
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let fact = Fact {
+            schema: "transfer.seen",
+            revision: 1,
+            data: FactData::Bytes(b"seen"),
+            valid_ms: Some(50),
+            actor: None,
+            read: &[],
+        };
+        let kept = [Observed {
+            name: "bank",
+            origin: "tx-1",
+            version: b"v1",
+            fact,
+        }];
+        let refused = [Observed {
+            fact: Fact {
+                data: FactData::AtPosition(&Made),
+                ..fact
+            },
+            ..kept[0]
+        }];
+        let given = |observed| Write {
+            observed,
+            now_ms: 1_000,
+            ..Write::put(b"k", None, 0, k.fence)
+        };
+        assert!(
+            matches!(
+                committer.write("k", &given(&refused)),
+                Err(WriteError::Failed(_))
+            ),
+            "an observation whose bytes are made at its position is refused"
+        );
+        assert_eq!(SessionStore::get(&store, "k").expect("a read"), None);
+        let written = committer
+            .write("k", &given(&kept))
+            .expect("a write that observes");
+        let entries = store
+            .stream(Stream::Observed { name: "bank" }, 0, 10)
+            .expect("its stream")
+            .entries;
+        assert_eq!(
+            written.observed,
+            [Observation::Kept {
+                position: entries.first().map_or(0, |entry| entry.position)
+            }]
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (
+                    entry.origin.as_deref(),
+                    entry.version.as_slice(),
+                    entry.data.as_slice(),
+                    entry.valid_ms
+                ))
+                .collect::<Vec<_>>(),
+            [(Some("tx-1"), &b"v1"[..], &b"seen"[..], Some(50))],
+            "the committer dropped an observation or its version"
         );
     }
 

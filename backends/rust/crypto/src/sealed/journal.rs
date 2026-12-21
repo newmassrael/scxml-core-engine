@@ -5,7 +5,8 @@
 //!
 //! - A stream is kept under its entries: a session's under the entry of its machine's name and the
 //!   entry of its key, an observed stream's under the entry of its name, with the other system's id
-//!   as its entry too.
+//!   as its entry too, and the version its source stated as the keyed digest of its bytes, empty
+//!   where it stated none (ADR 0243, D3), so the wrapped store keeps one entry per identity.
 //! - An entry's data is the record of the payload `[kind, first, second, schema, revision, data]`,
 //!   or `[kind, first, second, schema, revision, data, valid_ms]` for a fact with a valid time, or
 //!   `[kind, first, second, schema, revision, data, valid_ms, actor]` for a fact said for a person
@@ -13,7 +14,9 @@
 //!   `[instance, issuer, subject, proved_ms, method]`, or
 //!   `[kind, first, second, schema, revision, data, valid_ms, actor, read]` for a fact decided having
 //!   read the journals its session follows (ADR 0116, D5), `actor` `null` where it names no one too
-//!   and `read` the array of `[journal, through]` in the order the write gave them:
+//!   and `read` the array of `[journal, through]` in the order the write gave them, or
+//!   `[kind, first, second, schema, revision, data, valid_ms, actor, read, version]` for an observed
+//!   change its source stated a version of (ADR 0243, D3), `read` empty there:
 //!   `kind` is 0 for a session's, whose `first` and `second` are the machine and the key, and 1 for
 //!   an observed one, whose are the stream's name and the origin id. It is sealed for the store
 //!   [`STORE_JOURNAL`] and the row of the stream's entries and the position (each entry, a colon,
@@ -40,8 +43,8 @@ use sce_forge_runtime::cbor::{
 use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_rust_session_store::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Failure, Journal,
-    JournalEntry, JournalPage, JournalStore, Observation, ObservedActor, ObservedRead,
-    OriginPastBound, Person, Read, SessionStore, Stream, StreamName,
+    JournalEntry, JournalPage, JournalStore, Observation, Observed, Person, Read, SessionStore,
+    Stream, StreamName,
 };
 use zeroize::Zeroizing;
 
@@ -62,14 +65,22 @@ const KIND_OBSERVED: u64 = 1;
 /// What an entry is of, in the clear.
 #[derive(Clone, Copy)]
 enum Named<'a> {
-    Session { machine: &'a str, key: &'a str },
-    Observed { name: &'a str, origin: &'a str },
+    Session {
+        machine: &'a str,
+        key: &'a str,
+    },
+    Observed {
+        name: &'a str,
+        origin: &'a str,
+        version: &'a [u8],
+    },
 }
 
 /// What an entry's record holds.
 struct Opened {
     stream: StreamName,
     origin: Option<String>,
+    version: Vec<u8>,
     schema: String,
     revision: u32,
     valid_ms: Option<i64>,
@@ -82,8 +93,14 @@ impl Opened {
     /// What the entry is of.
     fn named(&self) -> Result<Named<'_>, SealError> {
         match (&self.stream, &self.origin) {
-            (StreamName::Session { machine, key }, None) => Ok(Named::Session { machine, key }),
-            (StreamName::Observed { name }, Some(origin)) => Ok(Named::Observed { name, origin }),
+            (StreamName::Session { machine, key }, None) if self.version.is_empty() => {
+                Ok(Named::Session { machine, key })
+            }
+            (StreamName::Observed { name }, Some(origin)) => Ok(Named::Observed {
+                name,
+                origin,
+                version: &self.version,
+            }),
             _ => Err(SealError::Payload),
         }
     }
@@ -100,20 +117,25 @@ fn payload(
     read: &[Read],
     data: &[u8],
 ) -> Zeroizing<Vec<u8>> {
-    let (kind, first, second) = match named {
-        Named::Session { machine, key } => (KIND_SESSION, machine, key),
-        Named::Observed { name, origin } => (KIND_OBSERVED, name, origin),
+    let (kind, first, second, version) = match named {
+        Named::Session { machine, key } => (KIND_SESSION, machine, key, &[][..]),
+        Named::Observed {
+            name,
+            origin,
+            version,
+        } => (KIND_OBSERVED, name, origin, version),
     };
-    let texts = first.len() + second.len() + schema.len();
+    let texts = first.len() + second.len() + schema.len() + version.len();
     let actor_texts = actor.map_or(0, |actor| {
         actor.instance.len() + actor.issuer.len() + actor.subject.len() + actor.method.len()
     });
     let read_texts: usize = read.iter().map(|each| each.journal.len() + 12).sum();
-    let items = match (valid_ms, actor, read.is_empty()) {
-        (_, _, false) => 9,
-        (_, Some(_), true) => 8,
-        (Some(_), None, true) => 7,
-        (None, None, true) => 6,
+    let items = match (valid_ms, actor, read.is_empty(), version.is_empty()) {
+        (_, _, _, false) => 10,
+        (_, _, false, true) => 9,
+        (_, Some(_), true, true) => 8,
+        (Some(_), None, true, true) => 7,
+        (None, None, true, true) => 6,
     };
     encoded(texts + actor_texts + read_texts + data.len() + 96, |w| {
         put(write_array_head(w, items));
@@ -137,16 +159,19 @@ fn payload(
                 put(write_uint(w, actor.proved_ms));
                 put(write_text(w, actor.method));
             }
-            None if items == 9 => put(write_null(w)),
+            None if items >= 9 => put(write_null(w)),
             None => {}
         }
-        if items == 9 {
+        if items >= 9 {
             put(write_array_head(w, read.len() as u64));
             for each in read {
                 put(write_array_head(w, 2));
                 put(write_text(w, &each.journal));
                 put(write_uint(w, each.through));
             }
+        }
+        if items == 10 {
+            put(write_bytes(w, version));
         }
     })
 }
@@ -190,7 +215,7 @@ fn read_of(c: &mut SceCursor<'_>) -> Result<Vec<Read>, CodecError> {
 fn opened(plaintext: &[u8]) -> Result<Opened, SealError> {
     decoded(plaintext, |c| {
         let items = read_array_len(c)?;
-        if !(6..=9).contains(&items) {
+        if !(6..=10).contains(&items) {
             return Err(CodecError::CborWrongLength);
         }
         let kind = read_uint_upto(c, KIND_OBSERVED)?;
@@ -200,20 +225,26 @@ fn opened(plaintext: &[u8]) -> Result<Opened, SealError> {
         let revision = u32::try_from(read_uint_upto(c, u64::from(u32::MAX))?)
             .map_err(|_| CodecError::CborOutOfRange)?;
         let data = read_bytes(c, None)?.to_vec();
-        // The valid time, written as `null` in a payload of eight or nine items whose fact has
+        // The valid time, written as `null` in a payload of eight items or more whose fact has
         // none.
         let valid_ms = if items == 6 || (items >= 8 && take_null(c)?) {
             None
         } else {
             Some(read_int_within(c, i64::MIN, i64::MAX)?)
         };
-        // Who it was said for, written as `null` in a payload of nine items whose fact names no one.
-        let actor = if items == 8 || (items == 9 && !take_null(c)?) {
+        // Who it was said for, written as `null` in a payload of nine items or ten whose fact names
+        // no one.
+        let actor = if items == 8 || (items >= 9 && !take_null(c)?) {
             Some(actor_of(c)?)
         } else {
             None
         };
-        let read = if items == 9 { read_of(c)? } else { Vec::new() };
+        let read = if items >= 9 { read_of(c)? } else { Vec::new() };
+        let version = if items == 10 {
+            read_bytes(c, None)?.to_vec()
+        } else {
+            Vec::new()
+        };
         let (stream, origin) = if kind == KIND_SESSION {
             (
                 StreamName::Session {
@@ -228,6 +259,7 @@ fn opened(plaintext: &[u8]) -> Result<Opened, SealError> {
         Ok(Opened {
             stream,
             origin,
+            version,
             schema,
             revision,
             valid_ms,
@@ -289,6 +321,27 @@ impl<S: SessionStore> SealedFact<'_, S> {
     }
 }
 
+/// An observation of a write as the wrapped store is given it: the entries of its stream's name, its
+/// origin id and its version, and the fact, whose record is made once its position is known.
+pub(super) struct SealedObserved<'a, S> {
+    name: String,
+    origin: String,
+    version: Vec<u8>,
+    fact: SealedFact<'a, S>,
+}
+
+impl<S: SessionStore> SealedObserved<'_, S> {
+    /// The observation the wrapped store is given.
+    pub(super) fn given(&self) -> Observed<'_> {
+        Observed {
+            name: &self.name,
+            origin: &self.origin,
+            version: &self.version,
+            fact: self.fact.given(),
+        }
+    }
+}
+
 /// The facts of a write as the wrapped store is given them, with the entry of their machine.
 pub(super) struct SealedJournal<'a, S> {
     machine: String,
@@ -321,6 +374,49 @@ impl<S> Sealed<S> {
         }
     }
 
+    /// The entry of the version `version` of an observed change (ADR 0243, D3): its keyed digest,
+    /// or the empty version where the source stated none, so two versions of one id are two
+    /// entries of the wrapped store and an observation of no version is kept as before.
+    fn kept_version(&self, version: &[u8]) -> Vec<u8> {
+        if version.is_empty() {
+            return Vec::new();
+        }
+        self.keyed(version).to_vec()
+    }
+
+    /// `observed`, as the wrapped store is given it; refused as [`Observed::admitted`] refuses it,
+    /// judged here since the wrapped store is given the digests of its origin id and version,
+    /// which are within their bounds whatever they are.
+    fn seal_one<'a>(&'a self, observed: &Observed<'a>) -> Result<SealedObserved<'a, S>, Failure> {
+        observed.admitted()?;
+        let stream = Stream::Observed {
+            name: observed.name,
+        };
+        Ok(SealedObserved {
+            name: self.digest_of(observed.name),
+            origin: self.digest_of(observed.origin),
+            version: self.kept_version(observed.version),
+            fact: SealedFact {
+                sealed: self,
+                named: Named::Observed {
+                    name: observed.name,
+                    origin: observed.origin,
+                    version: observed.version,
+                },
+                stream: self.kept_stream(stream),
+                fact: observed.fact,
+            },
+        })
+    }
+
+    /// The observations of a write (ADR 0243, D2), as the wrapped store is given them.
+    pub(super) fn seal_observed<'a>(
+        &'a self,
+        observed: &[Observed<'a>],
+    ) -> Result<Vec<SealedObserved<'a, S>>, Failure> {
+        observed.iter().map(|each| self.seal_one(each)).collect()
+    }
+
     /// The facts a write of the session `key` appends, as the wrapped store is given them.
     pub(super) fn seal_journal<'a>(
         &'a self,
@@ -351,7 +447,10 @@ impl<S> Sealed<S> {
         let plaintext = self.open(STORE_JOURNAL, &at, &stored.data)?;
         let held = opened(&plaintext)?;
         let origin = held.origin.as_deref().map(|origin| self.digest_of(origin));
-        if self.kept_stream(held.stream.stream()) != stored.stream || origin != stored.origin {
+        if self.kept_stream(held.stream.stream()) != stored.stream
+            || origin != stored.origin
+            || self.kept_version(&held.version) != stored.version
+        {
             return Err(SealError::Refused.into());
         }
         Ok(held)
@@ -365,6 +464,7 @@ impl<S> Sealed<S> {
             recorded_ms: stored.recorded_ms,
             stream: held.stream,
             origin: held.origin,
+            version: held.version,
             schema: held.schema,
             revision: held.revision,
             valid_ms: held.valid_ms,
@@ -480,31 +580,19 @@ impl<S: JournalStore> JournalStore for Sealed<S> {
         &self,
         name: &str,
         origin: &str,
+        version: &[u8],
         fact: &Fact<'_>,
         now_ms: u64,
     ) -> Result<Observation, Failure> {
-        if fact.actor.is_some() {
-            return Err(Failure::new(ObservedActor));
-        }
-        if !fact.read.is_empty() {
-            return Err(Failure::new(ObservedRead));
-        }
-        // The wrapped store is given the id's digest, which is within the bound
-        // whatever the id: the bound is the id's, judged here.
-        OriginPastBound::judge(origin).map_err(Failure::new)?;
-        let stream = Stream::Observed { name };
-        let sealed = SealedFact {
-            sealed: self,
-            named: Named::Observed { name, origin },
-            stream: self.kept_stream(stream),
+        let sealed = self.seal_one(&Observed {
+            name,
+            origin,
+            version,
             fact: *fact,
-        };
-        self.inner.observe(
-            &self.digest_of(name),
-            &self.digest_of(origin),
-            &sealed.given(),
-            now_ms,
-        )
+        })?;
+        let given = sealed.given();
+        self.inner
+            .observe(given.name, given.origin, given.version, &given.fact, now_ms)
     }
 
     /// The entry at `position`, opened and held to `held`, sealed again with `data`.

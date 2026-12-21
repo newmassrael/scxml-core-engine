@@ -6,7 +6,7 @@
 //!
 //! The contract is the documentation of [`JournalStore`] and of [`Write::journal`]; these functions
 //! are that documentation as histories with the answers a store must give, and the properties of
-//! docs/formal/EventJournal.tla among them. The two stores of this crate run them
+//! docs/formal/EventJournal.tla and docs/formal/OutsideStore.tla among them. The two stores of this crate run them
 //! (`tests/every_journal_store_keeps_one_contract.rs`), a sealing store runs them over both, and a
 //! store written elsewhere runs the same functions from its own `#[test]`s, as with
 //! [`crate::conformance`].
@@ -33,6 +33,12 @@
 //!   whoever asks and however often.
 //! * [`an_origin_id_is_held_to_its_bound`] (D6): an origin id of at most [`ORIGIN_BYTES`] bytes is
 //!   kept as given, and an observation whose id is longer is refused.
+//! * [`an_observed_change_is_kept_once_per_origin_and_version`] (ADR 0243, D3; `PulledOnce`): one
+//!   entry for a stream, an origin id and a version, by an observation or by a write, and a
+//!   version of at most [`VERSION_BYTES`] bytes.
+//! * [`observations_are_appended_by_the_write_that_keeps_the_checkpoint`] (ADR 0243, D2;
+//!   `CursorInWrite`, `NoChangeMissed`): a write's observations are kept with its state or not at
+//!   all, at every point it can fail, and made again they append nothing.
 //! * [`a_session_and_an_observed_stream_share_no_name`]: a session's write appends to no observed
 //!   stream, nor an observation to a machine's.
 //! * [`a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither`] (`NothingLost`): a
@@ -63,8 +69,8 @@ use std::thread;
 use crate::batch::{Batched, Committed, Decided};
 use crate::journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,
-    JournalEntry, JournalPage, JournalStore, Observation, PastHorizon, Read, Stream, StreamName,
-    ORIGIN_BYTES,
+    JournalEntry, JournalPage, JournalStore, Observation, Observed, PastHorizon, Read, Stream,
+    StreamName, ORIGIN_BYTES, VERSION_BYTES,
 };
 use crate::outbox::{Append, Write, Written};
 use crate::{Conflict, Failure, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
@@ -329,6 +335,7 @@ pub fn an_entry_is_made_by_its_sessions_write_or_not_at_all(harness: &impl Journ
             recorded_ms: 1_000,
             stream: of_session("k").to_name(),
             origin: None,
+            version: Vec::new(),
             schema: schema.to_string(),
             revision,
             valid_ms,
@@ -825,7 +832,7 @@ pub fn a_moment_is_never_below_the_one_before_it<H: JournalHarness>(harness: &H)
     write(&store, "at 3000", 3_000);
     write(&store, "back to 2000", 2_000);
     store
-        .observe("bank", "tx-1", &fact(b"back to 500"), 500)
+        .observe("bank", "tx-1", b"", &fact(b"back to 500"), 500)
         .expect("an observation after the clock went back");
     let store = harness.handle();
     write(&store, "at 4000", 4_000);
@@ -985,7 +992,7 @@ pub fn an_observed_entry_is_kept_once_for_its_origin<H: JournalHarness>(harness:
     let store = harness.handle();
     let observe = |store: &H::Store, name: &str, origin: &str, data: &[u8]| {
         store
-            .observe(name, origin, &fact(data), 1_000)
+            .observe(name, origin, b"", &fact(data), 1_000)
             .expect("an observation")
     };
     let first = observe(&store, "bank", "tx-1", b"one");
@@ -1043,7 +1050,7 @@ pub fn an_observed_entry_is_kept_once_for_its_origin<H: JournalHarness>(harness:
                 scope.spawn(move || {
                     start.wait();
                     handle
-                        .observe("bank", "tx-3", &fact(b"three"), 3_000)
+                        .observe("bank", "tx-3", b"", &fact(b"three"), 3_000)
                         .expect("an observation beside others")
                 })
             })
@@ -1074,7 +1081,7 @@ pub fn an_origin_id_is_held_to_its_bound(harness: &impl JournalHarness) {
     let store = harness.handle();
     let longest = "o".repeat(ORIGIN_BYTES);
     let kept = store
-        .observe("bank", &longest, &fact(b"at the bound"), 1_000)
+        .observe("bank", &longest, b"", &fact(b"at the bound"), 1_000)
         .expect("an observation whose origin id is at its bound");
     assert!(matches!(kept, Observation::Kept { .. }), "{kept:?}");
     let before = all(&store);
@@ -1089,7 +1096,7 @@ pub fn an_origin_id_is_held_to_its_bound(harness: &impl JournalHarness) {
     let past = format!("{longest}o");
     assert!(
         store
-            .observe("bank", &past, &fact(b"past the bound"), 2_000)
+            .observe("bank", &past, b"", &fact(b"past the bound"), 2_000)
             .is_err(),
         "an origin id past its bound was kept"
     );
@@ -1098,11 +1105,364 @@ pub fn an_origin_id_is_held_to_its_bound(harness: &impl JournalHarness) {
     let wide = "\u{e9}".repeat(ORIGIN_BYTES / 2 + 1);
     assert!(
         store
-            .observe("bank", &wide, &fact(b"past the bound in bytes"), 3_000)
+            .observe("bank", &wide, b"", &fact(b"past the bound in bytes"), 3_000)
             .is_err(),
         "an origin id past its bound in bytes was kept"
     );
     assert_eq!(all(&store), before, "a refused observation appended");
+}
+
+/// ADR 0243, D3 (`PulledOnce` of docs/formal/OutsideStore.tla): the identity of an observed entry
+/// is its stream, its origin id and the version its source stated. A second version of one id is a
+/// second entry; a version observed again, from any handle, answers the position of the entry kept
+/// for it and appends nothing, by an observation or by a write; two observations of one identity
+/// in one write keep one entry, answered twice; and an observation given no version keeps one
+/// entry per id among those of no version, as an observation did before versions were kept. A
+/// version holds at most [`VERSION_BYTES`] bytes: one at the bound is kept as given, and one past
+/// it is refused and appends nothing, by an observation, and by a write, whose state is refused
+/// with it.
+pub fn an_observed_change_is_kept_once_per_origin_and_version<H: JournalHarness>(harness: &H) {
+    let store = harness.handle();
+    let observe = |store: &H::Store, origin: &str, version: &[u8], data: &[u8]| {
+        store
+            .observe("bank", origin, version, &fact(data), 1_000)
+            .expect("an observation")
+    };
+    let first = observe(&store, "tx-1", b"v1", b"tx-1 at v1");
+    assert!(matches!(first, Observation::Kept { .. }), "{first:?}");
+    let second = observe(&store, "tx-1", b"v2", b"tx-1 at v2");
+    assert!(
+        matches!(second, Observation::Kept { .. }),
+        "a second version of an origin id was answered as a repeat: {second:?}"
+    );
+    assert!(second.position() > first.position());
+    assert_eq!(
+        observe(&harness.handle(), "tx-1", b"v1", b"tx-1 at v1 again"),
+        Observation::Repeated {
+            position: first.position()
+        },
+        "a version observed again appended"
+    );
+    let bare = observe(&store, "tx-1", b"", b"tx-1 at no version");
+    assert!(
+        matches!(bare, Observation::Kept { .. }),
+        "an observation of no version is of no version a source stated: {bare:?}"
+    );
+    assert_eq!(
+        observe(&store, "tx-1", b"", b"tx-1 at no version again"),
+        Observation::Repeated {
+            position: bare.position()
+        },
+        "an origin id of no version is kept once"
+    );
+
+    let held = lease(&store, "k");
+    let page = [
+        Observed {
+            name: "bank",
+            origin: "tx-1",
+            version: b"v2",
+            fact: fact(b"tx-1 at v2 again"),
+        },
+        Observed {
+            name: "bank",
+            origin: "tx-1",
+            version: b"v3",
+            fact: fact(b"tx-1 at v3"),
+        },
+        Observed {
+            name: "bank",
+            origin: "tx-1",
+            version: b"v3",
+            fact: fact(b"tx-1 at v3 twice"),
+        },
+    ];
+    let written = store
+        .write(
+            "k",
+            &Write {
+                observed: &page,
+                now_ms: 2_000,
+                ..Write::put(b"s", None, 0, held.fence)
+            },
+        )
+        .expect("a write that observes");
+    let third = written.observed.get(1).copied();
+    assert!(
+        matches!(third, Some(Observation::Kept { .. })),
+        "{:?}",
+        written.observed
+    );
+    let third = third.map_or(0, |third| third.position());
+    assert_eq!(
+        written.observed,
+        [
+            Observation::Repeated {
+                position: second.position()
+            },
+            Observation::Kept { position: third },
+            Observation::Repeated { position: third },
+        ],
+        "what each observation of a write did, in their order"
+    );
+    let bank = Stream::Observed { name: "bank" };
+    let entries = all_of(&store, bank);
+    assert_eq!(
+        texts(&entries),
+        [
+            "tx-1 at v1",
+            "tx-1 at v2",
+            "tx-1 at no version",
+            "tx-1 at v3"
+        ]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.origin.as_deref(), entry.version.as_slice()))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some("tx-1"), b"v1".as_slice()),
+            (Some("tx-1"), b"v2".as_slice()),
+            (Some("tx-1"), b"".as_slice()),
+            (Some("tx-1"), b"v3".as_slice()),
+        ],
+        "each entry with the version it was observed at"
+    );
+
+    let longest = vec![b'v'; VERSION_BYTES];
+    let at_bound = observe(&store, "tx-2", &longest, b"at the bound");
+    assert!(matches!(at_bound, Observation::Kept { .. }), "{at_bound:?}");
+    assert_eq!(
+        all_of(&store, bank)
+            .last()
+            .map(|entry| entry.version.clone()),
+        Some(longest.clone()),
+        "a version at its bound is kept as given"
+    );
+    let before = (read(&store, "k"), all(&store));
+    let past = vec![b'v'; VERSION_BYTES + 1];
+    assert!(
+        store
+            .observe("bank", "tx-3", &past, &fact(b"past the bound"), 3_000)
+            .is_err(),
+        "a version past its bound was kept"
+    );
+    let refused = [Observed {
+        name: "bank",
+        origin: "tx-3",
+        version: &past,
+        fact: fact(b"past the bound, by a write"),
+    }];
+    assert!(
+        matches!(
+            store.write(
+                "k",
+                &Write {
+                    observed: &refused,
+                    now_ms: 3_000,
+                    ..Write::put(b"t", None, written.version, held.fence)
+                },
+            ),
+            Err(WriteError::Failed(_))
+        ),
+        "a write that observes a version past its bound was kept"
+    );
+    assert_eq!(
+        (read(&store, "k"), all(&store)),
+        before,
+        "a refused observation appended, or the write that gave it kept its state"
+    );
+}
+
+/// ADR 0243, D2 (`CursorInWrite` and `NoChangeMissed` of docs/formal/OutsideStore.tla): what a
+/// pull's page held is appended by the write that keeps the checkpoint holding the pull's cursor,
+/// so both are durable or neither is. A write refused for its fence appends none of its
+/// observations and keeps no state; one that fails at any point the harness can make its store fail
+/// at leaves neither, for a handle opened after, as a process that stopped there; the same write
+/// made once nothing fails keeps both, its observations at positions before its facts, in their
+/// order, each with its valid time; and made a further time, as by a process that pulled the same
+/// page again, it keeps its state and answers each observation as a repeat, appending nothing. A
+/// write whose facts are appended under the name of a stream it observes is refused whole.
+pub fn observations_are_appended_by_the_write_that_keeps_the_checkpoint(
+    harness: &impl JournalHarness,
+) {
+    let store = harness.handle();
+    let held = lease(&store, "k");
+    let taken = lease(&store, "k");
+    // `first` and `second`: the data a harness's faults name, as a write's first two entries.
+    let page = [
+        Observed {
+            name: "bank",
+            origin: "tx-1",
+            version: b"3",
+            fact: fact(b"first"),
+        },
+        Observed {
+            name: "bank",
+            origin: "tx-2",
+            version: b"7",
+            fact: dated(b"second", 50),
+        },
+    ];
+    let said = [fact(b"said")];
+    let outbox = [Append {
+        client: "phone",
+        incarnation: "00112233445566778899aabbccddeeff",
+        sender: Some("k"),
+        envelope: b"reply",
+    }];
+    let pulled = |state: &'static [u8], fence: u64| Write {
+        observed: &page,
+        outbox: &outbox,
+        ..keeps(state, 0, fence, &said, 1_000)
+    };
+    assert_eq!(
+        conflict(store.write("k", &pulled(b"fenced", held.fence))),
+        Conflict::Fence {
+            presented: held.fence,
+            current: Some(taken.fence)
+        }
+    );
+    assert_eq!(
+        (read(&harness.handle(), "k"), all(&harness.handle())),
+        (None, Vec::new()),
+        "a write refused for its fence appended its observations or kept its state"
+    );
+    drop(store);
+
+    let write = pulled(b"cursor past tx-2", taken.fence);
+    for fault in harness.faults() {
+        let store = harness.handle();
+        (fault.set)();
+        assert!(
+            matches!(store.write("k", &write), Err(WriteError::Failed(_))),
+            "a write that fails at {} was answered otherwise",
+            fault.at
+        );
+        drop(store);
+        (fault.clear)();
+        let store = harness.handle();
+        assert_eq!(
+            (read(&store, "k"), all(&store)),
+            (None, Vec::new()),
+            "a write that failed at {} left its state or an observation",
+            fault.at
+        );
+    }
+
+    let store = harness.handle();
+    let written = store
+        .write("k", &write)
+        .expect("the write once nothing fails");
+    let reader = harness.handle();
+    assert_eq!(
+        read(&reader, "k").map(|stored| stored.state),
+        Some(b"cursor past tx-2".to_vec())
+    );
+    let entries = all(&reader);
+    assert_eq!(
+        texts(&entries),
+        ["first", "second", "said"],
+        "the observations before the write's facts, in their order"
+    );
+    assert_eq!(
+        written.observed,
+        entries[..2]
+            .iter()
+            .map(|entry| Observation::Kept {
+                position: entry.position
+            })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (
+                entry.stream.clone(),
+                entry.origin.as_deref(),
+                entry.version.as_slice(),
+                entry.valid_ms
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                Stream::Observed { name: "bank" }.to_name(),
+                Some("tx-1"),
+                b"3".as_slice(),
+                None
+            ),
+            (
+                Stream::Observed { name: "bank" }.to_name(),
+                Some("tx-2"),
+                b"7".as_slice(),
+                Some(50)
+            ),
+            (of_session("k").to_name(), None, b"".as_slice(), None),
+        ]
+    );
+
+    let again = store
+        .write(
+            "k",
+            &Write {
+                observed: &page,
+                ..keeps(
+                    b"cursor past tx-2",
+                    written.version,
+                    taken.fence,
+                    &[],
+                    2_000,
+                )
+            },
+        )
+        .expect("the same page pulled again");
+    assert_eq!(
+        again.observed,
+        written
+            .observed
+            .iter()
+            .map(|kept| Observation::Repeated {
+                position: kept.position()
+            })
+            .collect::<Vec<_>>(),
+        "a page pulled again is answered as a repeat"
+    );
+    assert_eq!(all(&reader), entries, "a page pulled again appended");
+
+    let clash = [Observed {
+        name: "teller",
+        origin: "tx-9",
+        version: b"1",
+        fact: fact(b"observed by a teller"),
+    }];
+    let facts = [fact(b"said by a teller")];
+    assert!(
+        matches!(
+            store.write(
+                "k",
+                &Write {
+                    journal: Some(Journal {
+                        machine: "teller",
+                        facts: &facts,
+                    }),
+                    observed: &clash,
+                    now_ms: 3_000,
+                    ..Write::put(b"clash", None, again.version, taken.fence)
+                },
+            ),
+            Err(WriteError::Failed(_))
+        ),
+        "a write appended its facts under the name of a stream it observes"
+    );
+    assert_eq!(
+        (
+            read(&reader, "k").map(|stored| stored.version),
+            all(&reader)
+        ),
+        (Some(again.version), entries),
+        "a write refused whole kept its state or an entry"
+    );
 }
 
 /// ADR 0114, D6: no session appends to an observed stream. A write that would append under the name
@@ -1111,7 +1471,7 @@ pub fn an_origin_id_is_held_to_its_bound(harness: &impl JournalHarness) {
 pub fn a_session_and_an_observed_stream_share_no_name(harness: &impl JournalHarness) {
     let store = harness.handle();
     store
-        .observe("bank", "tx-1", &fact(b"observed"), 1_000)
+        .observe("bank", "tx-1", b"", &fact(b"observed"), 1_000)
         .expect("an observation");
     let held = lease(&store, "k");
     let facts = [fact(b"of a session")];
@@ -1154,7 +1514,7 @@ pub fn a_session_and_an_observed_stream_share_no_name(harness: &impl JournalHarn
         .expect("a session's entry under its machine");
     assert!(
         store
-            .observe(MACHINE, "tx-2", &fact(b"observed"), 3_000)
+            .observe(MACHINE, "tx-2", b"", &fact(b"observed"), 3_000)
             .is_err(),
         "an observation was kept under the name of a machine whose sessions made entries"
     );
@@ -1203,7 +1563,9 @@ pub fn a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither(
         ),
         "a write whose fact could not be made"
     );
-    assert!(store.observe("bank", "tx-1", &unmade[1], 2_000).is_err());
+    assert!(store
+        .observe("bank", "tx-1", b"", &unmade[1], 2_000)
+        .is_err());
     for handle in [&store, &harness.handle()] {
         assert_eq!(
             (read(handle, "k"), all(handle)),
@@ -1283,7 +1645,7 @@ pub fn a_fact_is_kept_with_the_bytes_made_for_its_position(harness: &impl Journa
         .write("k", &keeps(b"s", 0, held.fence, &facts, 1_000))
         .expect("a write of facts made at their positions");
     let observed = store
-        .observe("bank", "tx-1", &made, 2_000)
+        .observe("bank", "tx-1", b"", &made, 2_000)
         .expect("an observation of one");
     let entries = all(&store);
     let expected = |at: usize| format!("made at {}", entries[at].position);
@@ -1365,7 +1727,7 @@ pub fn who_a_fact_was_said_for_is_kept_with_it(harness: &impl JournalHarness) {
         "an answer as of a moment, ordered by when each holds from"
     );
     store
-        .observe("bank", "tx-1", &fact(b"observed"), 2_000)
+        .observe("bank", "tx-1", b"", &fact(b"observed"), 2_000)
         .expect("an observation said for nobody");
     let before = all(&store);
     assert!(
@@ -1373,6 +1735,7 @@ pub fn who_a_fact_was_said_for_is_kept_with_it(harness: &impl JournalHarness) {
             .observe(
                 "bank",
                 "tx-2",
+                b"",
                 &Fact {
                     actor: Some(alice),
                     ..fact(b"forged")
@@ -1387,6 +1750,7 @@ pub fn who_a_fact_was_said_for_is_kept_with_it(harness: &impl JournalHarness) {
             .observe(
                 "bank",
                 "tx-1",
+                b"",
                 &Fact {
                     actor: Some(alice),
                     ..fact(b"observed")
@@ -1464,7 +1828,7 @@ pub fn what_a_fact_was_decided_having_read_is_kept_with_it(harness: &impl Journa
         "an answer as of a moment, ordered by when each holds from"
     );
     store
-        .observe("bank", "tx-1", &fact(b"observed"), 2_000)
+        .observe("bank", "tx-1", b"", &fact(b"observed"), 2_000)
         .expect("an observation that names no read");
     let before = all(&store);
     assert!(
@@ -1472,6 +1836,7 @@ pub fn what_a_fact_was_decided_having_read_is_kept_with_it(harness: &impl Journa
             .observe(
                 "bank",
                 "tx-2",
+                b"",
                 &Fact {
                     read: &one,
                     ..fact(b"forged")
@@ -1486,6 +1851,7 @@ pub fn what_a_fact_was_decided_having_read_is_kept_with_it(harness: &impl Journa
             .observe(
                 "bank",
                 "tx-1",
+                b"",
                 &Fact {
                     read: &one,
                     ..fact(b"observed")
@@ -1516,7 +1882,7 @@ pub fn data_is_replaced_only_from_what_it_holds(harness: &impl JournalHarness) {
         .write("k", &keeps(b"s", 0, held.fence, &facts, 1_000))
         .expect("two entries");
     store
-        .observe("bank", "tx-1", &fact(b"three"), 2_000)
+        .observe("bank", "tx-1", b"", &fact(b"three"), 2_000)
         .expect("an observed one");
     let before = all(&store);
     let at = before[0].position;
@@ -1574,7 +1940,7 @@ pub fn handles_share_the_journal(harness: &impl JournalHarness) {
         .version;
     assert_eq!(texts(&all(&reader)), ["written"]);
     reader
-        .observe("bank", "tx-1", &fact(b"observed"), 1_000)
+        .observe("bank", "tx-1", b"", &fact(b"observed"), 1_000)
         .expect("an observation through another handle");
     let batched = [fact(b"batched")];
     let third = harness.handle();
@@ -1680,10 +2046,7 @@ mod tests {
 
     use super::*;
     use crate::journal::recorded;
-    use crate::{
-        AcquireError, Due, LeaseError, MemoryStore, ObservedActor, ObservedRead, ObservedStream,
-        OriginPastBound, SessionsStream,
-    };
+    use crate::{AcquireError, Due, LeaseError, MemoryStore, ObservedStream, SessionsStream};
 
     /// How a store breaks the contract, if it does.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1709,6 +2072,10 @@ mod tests {
         ForgetsWhatAFactRead,
         /// An origin id past its bound is kept.
         KeepsAnOriginPastItsBound,
+        /// An observed entry is one per stream and origin id, whatever its version.
+        KeepsOneVersionPerOrigin,
+        /// A write's observations are kept as they are made, whatever becomes of the write.
+        ObservesApartFromItsWrite,
     }
 
     /// A store that numbers the entries of a transaction as it begins and makes them visible as it
@@ -1771,12 +2138,14 @@ mod tests {
                 .map_or(numbers.last, |lowest| lowest - 1)
         }
 
+        /// The entry `fact` is in `stream` at `position`, observed under an origin id at a version
+        /// when `observed_as` names them.
         fn entry(
             &self,
             numbers: &Numbers,
             position: u64,
             stream: Stream<'_>,
-            origin: Option<&str>,
+            observed_as: Option<(&str, &[u8])>,
             fact: &Fact<'_>,
             now_ms: u64,
         ) -> Result<JournalEntry, Failure> {
@@ -1789,7 +2158,8 @@ mod tests {
                 position,
                 recorded_ms: recorded(last_ms, now_ms),
                 stream: stream.to_name(),
-                origin: origin.map(str::to_string),
+                origin: observed_as.map(|(origin, _)| origin.to_string()),
+                version: observed_as.map_or_else(Vec::new, |(_, version)| version.to_vec()),
                 schema: fact.schema.to_string(),
                 revision: fact.revision,
                 valid_ms: fact.valid_ms,
@@ -1806,11 +2176,107 @@ mod tests {
             })
         }
 
-        /// The positions the facts of `write` take as its transaction begins.
+        /// The positions the observations and then the facts of `write` take as its transaction
+        /// begins; one an observation answered as a repeat does not take is never given again.
         fn begin(&self, write: &Write<'_>) -> Vec<u64> {
             let facts = write.journal.map_or(0, |journal| journal.facts.len());
             let mut numbers = self.numbers();
-            (0..facts).map(|_| numbers.give()).collect()
+            (0..write.observed.len() + facts)
+                .map(|_| numbers.give())
+                .collect()
+        }
+
+        /// Refused as [`Observed::admitted`] refuses `observed`, but for the bound of its origin id
+        /// where the store keeps one past it.
+        fn admitted(&self, observed: &Observed<'_>) -> Result<(), Failure> {
+            if self.breach == Breach::KeepsAnOriginPastItsBound {
+                return Observed {
+                    origin: "",
+                    ..*observed
+                }
+                .admitted();
+            }
+            observed.admitted()
+        }
+
+        /// The position of the entry, of those committed and of `given`, that `observed` names by
+        /// its identity.
+        fn held(
+            &self,
+            numbers: &Numbers,
+            given: &[JournalEntry],
+            observed: &Observed<'_>,
+        ) -> Option<u64> {
+            numbers
+                .entries
+                .values()
+                .chain(given)
+                .find(|entry| {
+                    if self.breach == Breach::KeepsOneVersionPerOrigin {
+                        entry.stream.stream()
+                            == Stream::Observed {
+                                name: observed.name,
+                            }
+                            && entry.origin.as_deref() == Some(observed.origin)
+                    } else {
+                        entry.is_of(observed)
+                    }
+                })
+                .map(|entry| entry.position)
+        }
+
+        /// The entry `observed` is at `position`, refused when a machine of its stream's name has
+        /// entries.
+        fn observed_entry(
+            &self,
+            numbers: &Numbers,
+            observed: &Observed<'_>,
+            position: u64,
+            now_ms: u64,
+        ) -> Result<JournalEntry, Failure> {
+            let sessions = numbers.entries.values().any(|entry| {
+                matches!(&entry.stream, StreamName::Session { machine, .. } if machine == observed.name)
+            });
+            if sessions {
+                return Err(Failure::new(SessionsStream {
+                    name: observed.name.to_string(),
+                }));
+            }
+            self.entry(
+                numbers,
+                position,
+                Stream::Observed {
+                    name: observed.name,
+                },
+                Some((observed.origin, observed.version)),
+                &observed.fact,
+                now_ms,
+            )
+        }
+
+        /// What each of `observed` does at the position `positions` gave it, and the entries of
+        /// those kept.
+        fn observations(
+            &self,
+            numbers: &Numbers,
+            observed: &[Observed<'_>],
+            positions: &[u64],
+            now_ms: u64,
+        ) -> Result<(Vec<Observation>, Vec<JournalEntry>), Failure> {
+            let mut answered = Vec::with_capacity(observed.len());
+            let mut entries = Vec::new();
+            for (each, position) in observed.iter().zip(positions) {
+                self.admitted(each)?;
+                if let Some(held) = self.held(numbers, &entries, each) {
+                    answered.push(Observation::Repeated { position: held });
+                    continue;
+                }
+                entries.push(self.observed_entry(numbers, each, *position, now_ms)?);
+                answered.push(Observation::Kept {
+                    position: *position,
+                });
+            }
+            Ok((answered, entries))
         }
 
         /// Commit the transaction that took `positions`: its entries become visible, or it is
@@ -1838,39 +2304,55 @@ mod tests {
         ) -> Result<Written, WriteError> {
             let state = Write {
                 journal: None,
+                observed: &[],
                 ..*write
             };
-            let Some(journal) = write.journal.filter(|journal| !journal.facts.is_empty()) else {
-                return self.sessions.write(key, &state);
-            };
-            let observed = numbers.entries.values().any(|entry| {
-                entry.stream.stream()
-                    == Stream::Observed {
-                        name: journal.machine,
-                    }
-            });
-            if observed {
-                return Err(WriteError::Failed(Failure::new(ObservedStream {
-                    name: journal.machine.to_string(),
-                })));
+            let (at_observed, at_facts) = positions.split_at(write.observed.len());
+            let (observed, observed_entries) =
+                self.observations(numbers, write.observed, at_observed, write.now_ms)?;
+            if self.breach == Breach::ObservesApartFromItsWrite {
+                for entry in observed_entries.iter().cloned() {
+                    numbers.keep(entry);
+                }
             }
-            let stream = Stream::Session {
-                machine: journal.machine,
-                key,
-            };
+            let facts = write.journal.filter(|journal| !journal.facts.is_empty());
+            if let Some(journal) = facts {
+                let name = Stream::Observed {
+                    name: journal.machine,
+                };
+                let observed_stream = numbers
+                    .entries
+                    .values()
+                    .chain(&observed_entries)
+                    .any(|entry| entry.stream.stream() == name);
+                if observed_stream {
+                    return Err(WriteError::Failed(Failure::new(ObservedStream {
+                        name: journal.machine.to_string(),
+                    })));
+                }
+            }
             let apart = if self.breach == Breach::WritesItsEntriesApart {
                 Some(self.sessions.write(key, &state)?)
             } else {
                 None
             };
-            let entries = journal
-                .facts
-                .iter()
-                .zip(positions)
-                .map(|(fact, position)| {
-                    self.entry(numbers, *position, stream, None, fact, write.now_ms)
-                })
-                .collect::<Result<Vec<JournalEntry>, Failure>>()?;
+            let mut entries = observed_entries;
+            if let Some(journal) = facts {
+                let stream = Stream::Session {
+                    machine: journal.machine,
+                    key,
+                };
+                for (fact, position) in journal.facts.iter().zip(at_facts) {
+                    entries.push(self.entry(
+                        numbers,
+                        *position,
+                        stream,
+                        None,
+                        fact,
+                        write.now_ms,
+                    )?);
+                }
+            }
             let written = match apart {
                 Some(written) => Ok(written),
                 None => self.sessions.write(key, &state),
@@ -1880,7 +2362,10 @@ mod tests {
                     numbers.keep(entry);
                 }
             }
-            written
+            written.map(|written| Written {
+                observed,
+                ..written
+            })
         }
 
         /// The entries a reader may read, in order.
@@ -2007,36 +2492,23 @@ mod tests {
             &self,
             name: &str,
             origin: &str,
+            version: &[u8],
             fact: &Fact<'_>,
             now_ms: u64,
         ) -> Result<Observation, Failure> {
-            if fact.actor.is_some() {
-                return Err(Failure::new(ObservedActor));
-            }
-            if !fact.read.is_empty() {
-                return Err(Failure::new(ObservedRead));
-            }
-            if self.breach != Breach::KeepsAnOriginPastItsBound {
-                OriginPastBound::judge(origin).map_err(Failure::new)?;
-            }
+            let observed = Observed {
+                name,
+                origin,
+                version,
+                fact: *fact,
+            };
+            self.admitted(&observed)?;
             let mut numbers = self.numbers();
-            let stream = Stream::Observed { name };
-            for entry in numbers.entries.values() {
-                if entry.stream.stream() == stream && entry.origin.as_deref() == Some(origin) {
-                    return Ok(Observation::Repeated {
-                        position: entry.position,
-                    });
-                }
-                if let StreamName::Session { machine, .. } = &entry.stream {
-                    if machine == name {
-                        return Err(Failure::new(SessionsStream {
-                            name: name.to_string(),
-                        }));
-                    }
-                }
+            if let Some(position) = self.held(&numbers, &[], &observed) {
+                return Ok(Observation::Repeated { position });
             }
             let position = numbers.give();
-            let entry = self.entry(&numbers, position, stream, Some(origin), fact, now_ms);
+            let entry = self.observed_entry(&numbers, &observed, position, now_ms);
             numbers.open.remove(&position);
             numbers.keep(entry?);
             Ok(Observation::Kept { position })
@@ -2140,6 +2612,8 @@ mod tests {
         an_answer_as_of_a_position_does_not_change,
         an_observed_entry_is_kept_once_for_its_origin,
         an_origin_id_is_held_to_its_bound,
+        an_observed_change_is_kept_once_per_origin_and_version,
+        observations_are_appended_by_the_write_that_keeps_the_checkpoint,
         a_session_and_an_observed_stream_share_no_name,
         a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither,
         a_fact_is_kept_with_the_bytes_made_for_its_position,
@@ -2221,6 +2695,22 @@ mod tests {
     #[should_panic(expected = "an origin id past its bound was kept")]
     fn a_store_that_keeps_an_origin_past_its_bound_is_refused() {
         super::an_origin_id_is_held_to_its_bound(&broken(Breach::KeepsAnOriginPastItsBound));
+    }
+
+    #[test]
+    #[should_panic(expected = "a second version of an origin id was answered as a repeat")]
+    fn a_store_that_keeps_one_version_per_origin_is_refused() {
+        super::an_observed_change_is_kept_once_per_origin_and_version(&broken(
+            Breach::KeepsOneVersionPerOrigin,
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "a write refused for its fence appended its observations")]
+    fn a_store_that_observes_apart_from_its_write_is_refused() {
+        super::observations_are_appended_by_the_write_that_keeps_the_checkpoint(&broken(
+            Breach::ObservesApartFromItsWrite,
+        ));
     }
 
     #[test]

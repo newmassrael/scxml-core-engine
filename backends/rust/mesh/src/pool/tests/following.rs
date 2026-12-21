@@ -371,6 +371,7 @@ fn an_entry_no_session_can_take_is_told_and_passed() {
         .observe(
             "directory",
             "tx-1",
+            b"",
             &Fact {
                 schema: "directory.moved",
                 revision: 1,
@@ -560,6 +561,7 @@ fn moved(store: &MemoryStore, clock: &Clock, origin: &str, place: &str) {
         .observe(
             "directory",
             origin,
+            b"",
             &Fact {
                 schema: MOVED,
                 revision: 1,

@@ -743,6 +743,8 @@ mod journal_in_memory {
             an_answer_as_of_a_position_does_not_change,
             an_observed_entry_is_kept_once_for_its_origin,
             an_origin_id_is_held_to_its_bound,
+            an_observed_change_is_kept_once_per_origin_and_version,
+            observations_are_appended_by_the_write_that_keeps_the_checkpoint,
             a_session_and_an_observed_stream_share_no_name,
             a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither,
             a_fact_is_kept_with_the_bytes_made_for_its_position,
@@ -771,6 +773,8 @@ mod journal_on_sqlite {
             an_answer_as_of_a_position_does_not_change,
             an_observed_entry_is_kept_once_for_its_origin,
             an_origin_id_is_held_to_its_bound,
+            an_observed_change_is_kept_once_per_origin_and_version,
+            observations_are_appended_by_the_write_that_keeps_the_checkpoint,
             a_session_and_an_observed_stream_share_no_name,
             a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither,
             a_fact_is_kept_with_the_bytes_made_for_its_position,
@@ -1051,8 +1055,9 @@ mod members_sealed {
 }
 
 /// ADR 0114, D8: an entry is sealed for its stream and its position, its valid time inside; the
-/// file holds nothing a session or another system said in the clear; and a re-seal pass moves every
-/// entry to the active key and changes no answer.
+/// file holds nothing a session or another system said in the clear, the version of an observed
+/// change among it (ADR 0243, D3); and a re-seal pass moves every entry to the active key and
+/// changes no answer.
 mod journal_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Resealed, Sealed};
     use sce_rust_session_store::{
@@ -1108,11 +1113,21 @@ mod journal_sealed {
             .observe(
                 "bank-of-alice",
                 "transfer-of-alice",
+                b"version-of-the-transfer",
                 &fact(b"the bank said", None),
                 2_000,
             )
             .expect("an observation");
         let kept = store.inner().after(0, 10).expect("the wrapped journal");
+        // ADR 0243, D3: the version is kept by its keyed digest, and the entry of a session by none.
+        assert_eq!(
+            kept.entries
+                .iter()
+                .map(|entry| entry.version.len())
+                .collect::<Vec<_>>(),
+            [0, 32],
+            "the version of an observed change is kept as its digest"
+        );
         assert_eq!(kept.entries.len(), 2);
         assert_eq!(
             kept.entries[0].stream,
@@ -1147,6 +1162,7 @@ mod journal_sealed {
             b"account.opened",
             b"bank-of-alice",
             b"transfer-of-alice",
+            b"version-of-the-transfer",
             b"the bank said",
         ] {
             assert!(
@@ -1163,6 +1179,8 @@ mod journal_sealed {
         );
         assert_eq!(entries[0].valid_ms, Some(-5));
         assert_eq!(entries[1].origin.as_deref(), Some("transfer-of-alice"));
+        assert_eq!(entries[1].version, b"version-of-the-transfer".to_vec());
+        assert!(entries[0].version.is_empty());
     }
 
     /// ADR 0116, D7: who a fact was said for is sealed inside its record, with a valid time or
@@ -1329,7 +1347,7 @@ mod journal_sealed {
             &[fact(b"late", None), fact(b"early", Some(-7))],
         );
         first
-            .observe("bank", "tx-1", &fact(b"observed", None), 2_000)
+            .observe("bank", "tx-1", b"", &fact(b"observed", None), 2_000)
             .expect("an observation");
         let before = all(&first);
         let asked = AsOf {

@@ -15,8 +15,8 @@ use crate::audit::{
 use crate::batch::{Batched, Committed, Decided};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
-    JournalStore, Observation, ObservedActor, ObservedRead, ObservedStream, OriginPastBound,
-    PastHorizon, SessionsStream, Stream, StreamName,
+    JournalStore, Observation, Observed, ObservedStream, PastHorizon, SessionsStream, Stream,
+    StreamName,
 };
 use crate::kv::{rules as kv_rules, Identity, KvEntry, KvStore, Put, PutIf};
 use crate::membership::judge::{self, Judged};
@@ -150,11 +150,11 @@ struct Records {
     audit_checkpoints: BTreeMap<(String, u64), AuditCheckpoint>,
     audit_identities: BTreeMap<(String, String, u64), u64>,
     /// The journal (module [`crate::journal`]): each entry by its position, the positions of each
-    /// stream, the position each origin id of an observed stream is kept at, and the last position
-    /// and recorded moment given.
+    /// stream, the position each identity of an observed entry (its stream's name, its origin id
+    /// and its version) is kept at, and the last position and recorded moment given.
     journal: BTreeMap<u64, JournalEntry>,
     journal_streams: BTreeSet<(StreamName, u64)>,
-    journal_origins: BTreeMap<(String, String), u64>,
+    journal_origins: BTreeMap<ObservedIdentity, u64>,
     journal_last: u64,
     journal_recorded_ms: u64,
     /// The members of open machines and the offers that wait for an exchange to confirm them
@@ -182,6 +182,13 @@ struct Records {
     /// tell a store that drew it when it was made from one that drew it then.
     identity: Option<String>,
 }
+
+/// The identity of an observed entry (ADR 0243, D3): its stream's name, its origin id and its
+/// version.
+type ObservedIdentity = (String, String, Vec<u8>);
+
+/// What the observations of a write did, and the entries of those it keeps, in their order.
+type ObservedEntries = (Vec<Observation>, Vec<JournalEntry>);
 
 /// A queue's head: the last position it gave, and its mark.
 #[derive(Clone, Copy, Default)]
@@ -318,8 +325,26 @@ impl Records {
         value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
             .map_err(Failure::new)?;
         // Before anything is changed, since a fact's or an envelope's bytes may fail to be made.
+        // The observations take their positions first, the facts after them.
+        let (observed, observed_entries) = self.observed_entries(write.observed, write.now_ms)?;
         let journaled = match &write.journal {
-            Some(journal) => self.journaled(key, journal, write.now_ms)?,
+            Some(journal) => {
+                if !journal.facts.is_empty()
+                    && write
+                        .observed
+                        .iter()
+                        .any(|each| each.name == journal.machine)
+                {
+                    return Err(Failure::new(ObservedStream {
+                        name: journal.machine.to_string(),
+                    })
+                    .into());
+                }
+                let after = observed_entries
+                    .last()
+                    .map_or(self.journal_last, |entry| entry.position);
+                self.journaled(key, journal, after, write.now_ms)?
+            }
             None => Vec::new(),
         };
         let queued = self.queued_rows(machine, key, write.queue, write.now_ms)?;
@@ -353,7 +378,7 @@ impl Records {
             }
         };
         let appended = self.append(machine, write.outbox, write.now_ms);
-        for entry in journaled {
+        for entry in observed_entries.into_iter().chain(journaled) {
             self.keep_journaled(entry);
         }
         let queued = queued
@@ -369,6 +394,7 @@ impl Records {
             version,
             appended,
             queued,
+            observed,
         })
     }
 
@@ -453,12 +479,13 @@ impl Records {
     }
 
     /// The entries the facts of `journal` are, as a write of the session `key` at `now_ms` appends
-    /// them; nothing is kept, and no position given, until each is kept
-    /// ([`Self::keep_journaled`]).
+    /// them, each at the position after the one before, the first after `after`; nothing is kept,
+    /// and no position given, until each is kept ([`Self::keep_journaled`]).
     fn journaled(
         &self,
         key: &str,
         journal: &Journal<'_>,
+        after: u64,
         now_ms: u64,
     ) -> Result<Vec<JournalEntry>, Failure> {
         if journal.facts.is_empty() {
@@ -473,23 +500,102 @@ impl Records {
             machine: journal.machine,
             key,
         };
-        let mut position = self.journal_last;
+        let mut position = after;
         journal
             .facts
             .iter()
             .map(|fact| {
                 position = rules::next_position(position)?;
-                self.entry_at(position, stream, None, fact, now_ms)
+                self.entry_at(position, stream, None, &[], fact, now_ms)
             })
             .collect()
     }
 
-    /// The entry `fact` is in `stream` at `position`, recorded at `now_ms`.
+    /// What each of `observed` does, as a write at `now_ms` appends them, and the entries of those
+    /// it keeps, each at the position after the one before, the first after the last position the
+    /// journal gave: one whose identity the journal holds, or an observation before it in
+    /// `observed`, is answered with the position of that entry and appends nothing (ADR 0243, D3).
+    /// Nothing is kept, and no position given, until each entry is kept ([`Self::keep_journaled`]).
+    fn observed_entries(
+        &self,
+        observed: &[Observed<'_>],
+        now_ms: u64,
+    ) -> Result<ObservedEntries, Failure> {
+        let mut answered = Vec::with_capacity(observed.len());
+        let mut entries: Vec<JournalEntry> = Vec::new();
+        for each in observed {
+            let given = entries.iter().find(|entry| entry.is_of(each));
+            let (observation, entry) = match given {
+                Some(entry) => (
+                    Observation::Repeated {
+                        position: entry.position,
+                    },
+                    None,
+                ),
+                None => {
+                    let after = entries
+                        .last()
+                        .map_or(self.journal_last, |entry| entry.position);
+                    self.observation(each, after, now_ms)?
+                }
+            };
+            answered.push(observation);
+            entries.extend(entry);
+        }
+        Ok((answered, entries))
+    }
+
+    /// What `observed` does when the journal's last position is `after`, and the entry it is when
+    /// it is kept, at the position after `after`: refused as [`Observed::admitted`] refuses it, then
+    /// answered with the position of the entry the journal holds for its identity (ADR 0243, D3),
+    /// then refused when a machine of its stream's name has entries in the journal.
+    fn observation(
+        &self,
+        observed: &Observed<'_>,
+        after: u64,
+        now_ms: u64,
+    ) -> Result<(Observation, Option<JournalEntry>), Failure> {
+        observed.admitted()?;
+        let identity = (
+            observed.name.to_string(),
+            observed.origin.to_string(),
+            observed.version.to_vec(),
+        );
+        if let Some(position) = self.journal_origins.get(&identity) {
+            return Ok((
+                Observation::Repeated {
+                    position: *position,
+                },
+                None,
+            ));
+        }
+        if self.holds_sessions_of(observed.name) {
+            return Err(Failure::new(SessionsStream {
+                name: observed.name.to_string(),
+            }));
+        }
+        let position = rules::next_position(after)?;
+        let entry = self.entry_at(
+            position,
+            Stream::Observed {
+                name: observed.name,
+            },
+            Some(observed.origin),
+            observed.version,
+            &observed.fact,
+            now_ms,
+        )?;
+        Ok((Observation::Kept { position }, Some(entry)))
+    }
+
+    /// The entry `fact` is in `stream` at `position`, observed under `origin` at `version` when
+    /// it is an observed one, recorded at `now_ms`.
     fn entry_at(
         &self,
         position: u64,
         stream: Stream<'_>,
         origin: Option<&str>,
+        version: &[u8],
         fact: &Fact<'_>,
         now_ms: u64,
     ) -> Result<JournalEntry, Failure> {
@@ -498,6 +604,7 @@ impl Records {
             recorded_ms: recorded(self.journal_recorded_ms, now_ms),
             stream: stream.to_name(),
             origin: origin.map(str::to_string),
+            version: version.to_vec(),
             schema: fact.schema.to_string(),
             revision: fact.revision,
             valid_ms: fact.valid_ms,
@@ -514,8 +621,10 @@ impl Records {
         self.journal_streams
             .insert((entry.stream.clone(), entry.position));
         if let (StreamName::Observed { name }, Some(origin)) = (&entry.stream, &entry.origin) {
-            self.journal_origins
-                .insert((name.clone(), origin.clone()), entry.position);
+            self.journal_origins.insert(
+                (name.clone(), origin.clone(), entry.version.clone()),
+                entry.position,
+            );
         }
         self.journal.insert(entry.position, entry);
     }
@@ -1732,38 +1841,23 @@ impl JournalStore for MemoryStore {
         &self,
         name: &str,
         origin: &str,
+        version: &[u8],
         fact: &Fact<'_>,
         now_ms: u64,
     ) -> Result<Observation, Failure> {
-        if fact.actor.is_some() {
-            return Err(Failure::new(ObservedActor));
-        }
-        if !fact.read.is_empty() {
-            return Err(Failure::new(ObservedRead));
-        }
-        OriginPastBound::judge(origin).map_err(Failure::new)?;
+        let observed = Observed {
+            name,
+            origin,
+            version,
+            fact: *fact,
+        };
         let mut records = self.records();
-        let kept = (name.to_string(), origin.to_string());
-        if let Some(position) = records.journal_origins.get(&kept) {
-            return Ok(Observation::Repeated {
-                position: *position,
-            });
+        let after = records.journal_last;
+        let (observation, entry) = records.observation(&observed, after, now_ms)?;
+        if let Some(entry) = entry {
+            records.keep_journaled(entry);
         }
-        if records.holds_sessions_of(name) {
-            return Err(Failure::new(SessionsStream {
-                name: name.to_string(),
-            }));
-        }
-        let position = rules::next_position(records.journal_last)?;
-        let entry = records.entry_at(
-            position,
-            Stream::Observed { name },
-            Some(origin),
-            fact,
-            now_ms,
-        )?;
-        records.keep_journaled(entry);
-        Ok(Observation::Kept { position })
+        Ok(observation)
     }
 
     fn reseal_journaled(&self, position: u64, held: &[u8], data: &[u8]) -> Result<bool, Failure> {
