@@ -488,16 +488,18 @@ pub(crate) fn rust_unit_module(name: &str, options: &crate::ForgeCompileOptions)
     crate::forge::generator::forge_import_identity(name, &Language::Rust, false, options).module
 }
 
-/// The payload struct of `record`, through its document's module, with no
-/// storage named: what a value of it is written with.
+/// The payload struct of `record`, through the module of the unit it is
+/// generated as ([`crate::forge::record_view::record_unit`]), with no storage
+/// named: what a value of it is written with.
 pub(crate) fn rust_payload_path(
     record: &ScopedRecord,
     options: &crate::ForgeCompileOptions,
 ) -> String {
+    let unit = crate::forge::record_view::record_unit(record);
     format!(
         "{}::{}Payload",
-        rust_unit_module(&record.name, options),
-        crate::filters::to_pascal_case(record.name.clone())
+        rust_unit_module(&unit, options),
+        crate::filters::to_pascal_case(unit)
     )
 }
 

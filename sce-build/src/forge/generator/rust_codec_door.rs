@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The codec door of a Rust test configuration (docs/adr/0102, section 2.2), as
+//! its unit declares it: for each codec message type a system port carries, the
+//! decode of its octets, by the codec's own generated decode, into the value of
+//! its record view, and the encode of a value of the view, by the codec's own
+//! generated encode, into its octets; and the conversion between the two
+//! values, a function each way per codec, which walks the plan every backend
+//! shares ([`crate::forge::codec_door`]).
+//!
+//! The codec's value is held at the forge runtime's default storage profile
+//! (`DefaultStorage`), which holds every byte string, text and list it reads,
+//! and the view's in the configuration's (`SceStorage`). A conversion that
+//! meets a list, a text or a byte string longer than the other side's bound
+//! answers `None`, which the door refuses as a codec failure (docs/adr/0102,
+//! section 2.3).
+
+use std::collections::BTreeSet;
+
+use super::rust_test_template::{rust_record_type, rust_union_type};
+use super::*;
+use crate::forge::codec_door::{DoorArm, DoorCodec, DoorField};
+use crate::forge::composed_lowering::rust_case_ident;
+
+/// The storage profile the door holds a codec's value at.
+const STORAGE: &str = "::sce_forge_runtime::codec::DefaultStorage";
+
+/// The module of the unit of `codec`, its sibling (`super::<snake>`).
+fn module(codec: &DoorCodec) -> String {
+    crate::forge::schema_unit_type::rust_unit_module(
+        &codec.name,
+        &crate::ForgeCompileOptions::default(),
+    )
+}
+
+/// The name the unit of `codec` declares its value under.
+fn struct_name(codec: &DoorCodec) -> String {
+    filters::to_pascal_case(codec.name.clone())
+}
+
+/// The type of a value of `codec` the door holds: its owned form at the
+/// default profile, or the plain struct of a codec that takes no profile.
+fn codec_type(codec: &DoorCodec) -> String {
+    if codec.generic {
+        format!("{}::{}Owned<{STORAGE}>", module(codec), struct_name(codec))
+    } else {
+        format!("{}::{}", module(codec), struct_name(codec))
+    }
+}
+
+/// The struct a value of `codec` is written with.
+fn codec_constructor(codec: &DoorCodec) -> String {
+    if codec.generic {
+        format!("{}::{}In", module(codec), struct_name(codec))
+    } else {
+        codec_type(codec)
+    }
+}
+
+/// The enum of the arms of the variant of `codec`.
+fn variant_enum(codec: &DoorCodec) -> String {
+    if codec.generic {
+        format!("{}::{}VariantIn", module(codec), struct_name(codec))
+    } else {
+        format!("{}::{}Variant", module(codec), struct_name(codec))
+    }
+}
+
+/// The function that converts a value of `codec` into its record view.
+fn view_fn(codec: &DoorCodec) -> String {
+    format!("view_of_{}", filters::to_snake_case(codec.name.clone()))
+}
+
+/// The function that converts a value of the record view of `codec` into a
+/// value of it.
+fn codec_fn(codec: &DoorCodec) -> String {
+    format!("codec_of_{}", filters::to_snake_case(codec.name.clone()))
+}
+
+/// The codecs `codec` holds a value of through a conversion of their own:
+/// each field's, and each arm's body. The body of the catch-all arm is
+/// written in place, as the record of the case `other` holds it beside its
+/// tag, so it is none of them, and the codecs its fields hold are.
+fn held(codec: &DoorCodec) -> Vec<&DoorCodec> {
+    let mut held: Vec<&DoorCodec> = field_codecs(codec).collect();
+    if let Some(arm) = &codec.arm {
+        held.extend(arm.cases.iter().filter_map(|case| case.body.as_deref()));
+        if let Some(other) = &arm.other {
+            held.extend(field_codecs(&other.body));
+        }
+    }
+    held
+}
+
+/// The codecs the fields of `codec` hold a value of.
+fn field_codecs(codec: &DoorCodec) -> impl Iterator<Item = &DoorCodec> {
+    codec.fields.iter().filter_map(|field| match field {
+        DoorField::Record { codec, .. } | DoorField::Records { codec, .. } => Some(codec.as_ref()),
+        DoorField::Value { .. } | DoorField::Bytes { .. } | DoorField::Text { .. } => None,
+    })
+}
+
+/// The field `field` of the view, of the value of a codec at `place`.
+fn view_field(field: &DoorField, place: &str) -> String {
+    let id = field.id();
+    let from = format!("{place}.{id}");
+    let value = match field {
+        DoorField::Value { .. } => from,
+        DoorField::Bytes { .. } => format!(
+            "::sce_forge_runtime::portable::BoundedList::from_slice({from}.as_slice()).ok()?"
+        ),
+        DoorField::Text { .. } => {
+            format!("::sce_forge_runtime::portable::SceString::from_text({from}.as_str()).ok()?")
+        }
+        DoorField::Record { codec, .. } => format!("{}(&{from})?", view_fn(codec)),
+        DoorField::Records { codec, .. } => format!(
+            "::sce_forge_runtime::portable::BoundedList::try_from_iter({from}.as_slice().iter().map({}).collect::<Option<Vec<_>>>()?).ok()?",
+            view_fn(codec)
+        ),
+    };
+    format!("{id}: {value}")
+}
+
+/// The field `field` of a value of a codec, of the view at `place`.
+fn codec_field(field: &DoorField, place: &str) -> String {
+    let id = field.id();
+    let from = format!("{place}.{id}");
+    let value = match field {
+        DoorField::Value { .. } => from,
+        DoorField::Bytes { .. } => {
+            format!("::sce_forge_runtime::codec::Bounded::from_slice({from}.as_slice()).ok()?")
+        }
+        DoorField::Text { .. } => {
+            format!("::sce_forge_runtime::codec::Bounded::from_text({from}.as_str()).ok()?")
+        }
+        DoorField::Record { codec, .. } => format!("{}(&{from})?", codec_fn(codec)),
+        DoorField::Records { codec, .. } => format!(
+            "::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::portable::BoundedList::try_from_iter({from}.as_slice().iter().map({}).collect::<Option<Vec<_>>>()?).ok()?)?",
+            codec_fn(codec)
+        ),
+    };
+    format!("{id}: {value}")
+}
+
+/// The record view of the value of `codec` at `place`, written as its struct.
+fn view_literal(codec: &DoorCodec, place: &str) -> String {
+    let mut fields: Vec<String> = codec
+        .fields
+        .iter()
+        .map(|field| view_field(field, place))
+        .collect();
+    if let Some(arm) = &codec.arm {
+        fields.push(format!(
+            "{}: {}",
+            crate::forge::record_view::ARM_FIELD,
+            view_arm(codec, arm, place)
+        ));
+    }
+    format!(
+        "{} {{ {} }}",
+        rust_record_type(&codec.record),
+        fields.join(", ")
+    )
+}
+
+/// The case of the union of the arms of `codec` the arm of its value at
+/// `place` is.
+fn view_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
+    let union = rust_union_type(&arm.union);
+    let variants = variant_enum(codec);
+    let mut arms: Vec<String> = arm
+        .cases
+        .iter()
+        .map(|case| {
+            let held = variant_arm_name(Some(&case.alias));
+            let ident = rust_case_ident(&case.alias);
+            match &case.body {
+                Some(body) => format!(
+                    "{variants}::{held}(body) => {union}::{ident}({}(body)?)",
+                    view_fn(body)
+                ),
+                None => format!("{variants}::{held}(_) => {union}::{ident}"),
+            }
+        })
+        .collect();
+    if let Some(other) = &arm.other {
+        let mut fields = vec![format!("{}: tag.get()", other.tag)];
+        fields.extend(
+            other
+                .body
+                .fields
+                .iter()
+                .map(|field| view_field(field, "body")),
+        );
+        arms.push(format!(
+            "{variants}::{} {{ tag, body }} => {union}::{}({} {{ {} }})",
+            variant_arm_name(None),
+            rust_case_ident(crate::forge::record_view::OTHER_ARM),
+            rust_record_type(&other.record),
+            fields.join(", ")
+        ));
+    }
+    format!("match &{place}.body {{ {} }}", arms.join(", "))
+}
+
+/// A value of `codec` of its view at `place`, written as its struct: every
+/// field the view holds, the arm of its variant, and each field the encoding
+/// derives at its default, which the encode writes.
+fn codec_literal(codec: &DoorCodec, place: &str) -> String {
+    let mut fields: Vec<String> = codec
+        .fields
+        .iter()
+        .map(|field| codec_field(field, place))
+        .collect();
+    if let Some(arm) = &codec.arm {
+        fields.push(format!("body: {}", codec_arm(codec, arm, place)));
+    }
+    if codec.derives {
+        fields.push("..Default::default()".to_string());
+    }
+    format!("{} {{ {} }}", codec_constructor(codec), fields.join(", "))
+}
+
+/// The arm of the variant of `codec` the case of the view at `place` is.
+fn codec_arm(codec: &DoorCodec, arm: &DoorArm, place: &str) -> String {
+    let union = rust_union_type(&arm.union);
+    let variants = variant_enum(codec);
+    let mut arms: Vec<String> = arm
+        .cases
+        .iter()
+        .map(|case| {
+            let held = variant_arm_name(Some(&case.alias));
+            let ident = rust_case_ident(&case.alias);
+            match &case.body {
+                Some(body) => format!(
+                    "{union}::{ident}(case) => {variants}::{held}({}(case)?)",
+                    codec_fn(body)
+                ),
+                None => format!("{union}::{ident} => {variants}::{held}(Default::default())"),
+            }
+        })
+        .collect();
+    if let Some(other) = &arm.other {
+        arms.push(format!(
+            "{union}::{}(case) => {variants}::{} {{ tag: {}::{}::new(case.{})?, body: {} }}",
+            rust_case_ident(crate::forge::record_view::OTHER_ARM),
+            variant_arm_name(None),
+            module(codec),
+            super::rust_source::unknown_tag_type(&struct_name(codec)),
+            other.tag,
+            codec_literal(&other.body, "case")
+        ));
+    }
+    format!(
+        "match &{place}.{} {{ {} }}",
+        crate::forge::record_view::ARM_FIELD,
+        arms.join(", ")
+    )
+}
+
+/// The conversion of each value of `codec`, and of every codec it holds, into
+/// its record view, each codec once (`written`), appended to `items`.
+fn view_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Vec<String>) {
+    if !written.insert(codec.name.clone()) {
+        return;
+    }
+    for held in held(codec) {
+        view_items(held, written, items);
+    }
+    items.push(format!(
+        "/// A value of the codec `{name}` as its record view, or `None` where it holds\n\
+         /// a list, a text or a byte string longer than the view's bound.\n\
+         fn {function}(value: &{codec}) -> Option<{view}> {{\n    Some({literal})\n}}",
+        name = codec.name,
+        function = view_fn(codec),
+        codec = codec_type(codec),
+        view = rust_record_type(&codec.record),
+        literal = view_literal(codec, "value"),
+    ));
+}
+
+/// The conversion of each value of the record view of `codec`, and of every
+/// codec it holds, into a value of the codec, each codec once (`written`),
+/// appended to `items`.
+fn codec_items(codec: &DoorCodec, written: &mut BTreeSet<String>, items: &mut Vec<String>) {
+    if !written.insert(codec.name.clone()) {
+        return;
+    }
+    for held in held(codec) {
+        codec_items(held, written, items);
+    }
+    items.push(format!(
+        "/// A value of the record view of the codec `{name}` as a value of the codec,\n\
+         /// or `None` where it holds a list, a text or a byte string longer than the\n\
+         /// codec's bound, or the tag of the catch-all arm of one of the arms.\n\
+         fn {function}(view: &{view}) -> Option<{codec}> {{\n    Some({literal})\n}}",
+        name = codec.name,
+        function = codec_fn(codec),
+        codec = codec_type(codec),
+        view = rust_record_type(&codec.record),
+        literal = codec_literal(codec, "view"),
+    ));
+}
+
+/// A codec message type a system port carries, as its door crosses it: the
+/// name of its type in the test log, its door, the event a message of it
+/// travels under, and whether a port takes it in, which the door decodes.
+pub(super) struct DoorType<'a> {
+    pub(super) type_name: String,
+    pub(super) door: &'a DoorCodec,
+    pub(super) event: String,
+    pub(super) decoded: bool,
+}
+
+/// What a configuration's unit declares of its codec door: the conversions,
+/// the decode and the encode of each codec message type, and the door's
+/// `decode` and `encode`, each a dispatch on the type's name.
+pub(super) fn rust_door_items(types: &[DoorType<'_>]) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut viewed = BTreeSet::new();
+    let mut encoded = BTreeSet::new();
+    for door in types {
+        if door.decoded {
+            view_items(door.door, &mut viewed, &mut items);
+        }
+        codec_items(door.door, &mut encoded, &mut items);
+    }
+    let refusal = "::sce_rust_runtime::test::CodecRefusal";
+    let message = "::sce_rust_runtime::test::Message";
+    for door in types.iter().filter(|door| door.decoded) {
+        let type_name = &door.type_name;
+        items.push(format!(
+            "/// The octets of a message of the codec type `{type_name}`, every one of them\n\
+             /// read by the codec's own decode, as a message of its record view, or why\n\
+             /// they are none (docs/adr/0102, section 2.2).\n\
+             fn decode_{type_name}(octets: &[u8]) -> Result<{message}, {refusal}> {{\n\
+             \x20   let mut cursor = ::sce_forge_runtime::codec::SceCursor::new(octets);\n\
+             \x20   let value = {codec}::decode(&mut cursor)\n\
+             \x20       .map_err(|error| format!(\"the octets of '{type_name}' do not decode: {{error:?}}\"))?;\n\
+             \x20   if cursor.remaining() != 0 {{\n\
+             \x20       return Err(format!(\n\
+             \x20           \"{{}} octets follow the value of '{type_name}'\",\n\
+             \x20           cursor.remaining()\n\
+             \x20       ));\n\
+             \x20   }}\n\
+             \x20   let view = {view_fn}(&value).ok_or_else(|| {{\n\
+             \x20       \"the value of '{type_name}' holds more than its record view's bounds\".to_string()\n\
+             \x20   }})?;\n\
+             \x20   Ok({message}::new({event}, view, {literal}, canonical_{type_name}))\n\
+             }}",
+            codec = codec_with_turbofish(door.door),
+            view_fn = view_fn(door.door),
+            event = door.event,
+            literal = super::rust_test_template::rust_literal(type_name),
+        ));
+    }
+    for door in types {
+        let type_name = &door.type_name;
+        let encoded = if door.door.encode_may_fail {
+            format!(
+                "value\n\
+                 \x20       .encode_to_vec()\n\
+                 \x20       .map_err(|error| format!(\"the value of '{type_name}' does not encode: {{error:?}}\"))"
+            )
+        } else {
+            "Ok(value.encode_to_vec())".to_string()
+        };
+        items.push(format!(
+            "/// The value of a message of the codec type `{type_name}` as its octets, by the\n\
+             /// codec's own encode, or why it has none (docs/adr/0102, section 2.2).\n\
+             fn encode_{type_name}(message: &{message}) -> Result<Vec<u8>, {refusal}> {{\n\
+             \x20   let view = message.value_as::<{view}>().ok_or_else(|| {{\n\
+             \x20       \"a message of '{type_name}' holds no value of its record view\".to_string()\n\
+             \x20   }})?;\n\
+             \x20   let value = {codec_fn}(view).ok_or_else(|| {{\n\
+             \x20       \"the value of '{type_name}' holds more than its codec's bounds\".to_string()\n\
+             \x20   }})?;\n\
+             \x20   {encoded}\n\
+             }}",
+            view = rust_record_type(&door.door.record),
+            codec_fn = codec_fn(door.door),
+        ));
+    }
+    items
+}
+
+/// The type of a value of `codec` as a path an associated function is
+/// called through.
+fn codec_with_turbofish(codec: &DoorCodec) -> String {
+    if codec.generic {
+        format!(
+            "{}::{}Owned::<{STORAGE}>",
+            module(codec),
+            struct_name(codec)
+        )
+    } else {
+        codec_type(codec)
+    }
+}
+
+/// The door's `decode` and `encode`: a dispatch on the name of the type
+/// each is asked for, `None` for a type that is no codec type of the
+/// configuration. The decode is the runtime's where no port takes a codec type
+/// in.
+pub(super) fn rust_door_dispatch(types: &[DoorType<'_>]) -> (Option<String>, String) {
+    let refusal = "::sce_rust_runtime::test::CodecRefusal";
+    let message = "::sce_rust_runtime::test::Message";
+    let decoded: Vec<String> = types
+        .iter()
+        .filter(|door| door.decoded)
+        .map(|door| {
+            format!(
+                "        {} => Some(decode_{}(octets)),",
+                super::rust_test_template::rust_literal(&door.type_name),
+                door.type_name
+            )
+        })
+        .collect();
+    let decode = (!decoded.is_empty()).then(|| {
+        format!(
+            "/// The decode of each codec type the configuration's system ports take in.\n\
+             fn decode_octets(type_name: &str, octets: &[u8]) -> Option<Result<{message}, {refusal}>> {{\n\
+             \x20   match type_name {{\n{}\n        _ => None,\n    }}\n}}",
+            decoded.join("\n")
+        )
+    });
+    let encoded: Vec<String> = types
+        .iter()
+        .map(|door| {
+            format!(
+                "        {} => Some(encode_{}(message)),",
+                super::rust_test_template::rust_literal(&door.type_name),
+                door.type_name
+            )
+        })
+        .collect();
+    let encode = format!(
+        "/// The encode of each codec type the configuration's system ports carry.\n\
+         fn encode_message(message: &{message}) -> Option<Result<Vec<u8>, {refusal}>> {{\n\
+         \x20   match message.type_name() {{\n{}\n        _ => None,\n    }}\n}}",
+        encoded.join("\n")
+    );
+    (decode, encode)
+}

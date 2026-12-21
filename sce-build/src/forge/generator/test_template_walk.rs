@@ -637,10 +637,17 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
     }
 
     /// Refuse the template where its type or a parameter's holds the record
-    /// view of a codec it imports (docs/adr/0102, section 1.1): no backend
-    /// generates a codec message type until the view is generated beside the
-    /// codec's unit (docs/adr/0102, Landing order, steps 5 and 6).
-    pub(super) fn refuse_codec_messages(&self) -> Result<(), ForgeError> {
+    /// view of a codec it imports (docs/adr/0102, section 1.1), on `language`,
+    /// a backend that generates no codec message type yet
+    /// ([`crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]; docs/adr/0102,
+    /// Landing order, step 6). A backend that generates one refuses nothing here.
+    pub(super) fn refuse_codec_messages(
+        &self,
+        language: crate::generator::Language,
+    ) -> Result<(), ForgeError> {
+        if crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language) {
+            return Ok(());
+        }
         let m = self.template;
         for ty in
             std::iter::once(&m.template_type).chain(m.parameters.iter().map(|p| &p.parameter_type))
@@ -660,8 +667,9 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             {
                 return Err(self.refused(format!(
                     "`record:{alias}` is the record view of the codec the document imports as \
-                     '{alias}', and a codec message type is generated on no backend yet \
-                     (docs/adr/0102, section 1.1)"
+                     '{alias}', and a codec message type is not generated on {} yet \
+                     (docs/adr/0102, section 1.1)",
+                    language.canonical_name()
                 )));
             }
         }

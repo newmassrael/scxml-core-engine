@@ -120,15 +120,23 @@ pub fn {{ reader.canonical }}(value: &{{ reader.payload }}) -> ::sce_rust_runtim
 
 /// The reader of the inputs of a recorded trace (docs/SCE_TTCN3_LANE.md §10.2,
 /// `sce_rust_runtime::test::InputReader`): what an input of the record type `type_name` on the
-/// system port `system_port` hands the run, its value read from the canonical form. Refused,
-/// naming why, where the configuration has no such system port, the `in` list of its type does
-/// not name the type, the value does not belong to it, or the input holds octets, which only a
-/// codec type is given as (docs/adr/0102, section 2.1).
+/// system port `system_port` hands the run, its value read from the canonical form, or the
+/// octets of a codec type as they are, which the run decodes with the codec door (docs/adr/0102,
+/// section 2.1). Refused, naming why, where the configuration has no such system port, the `in`
+/// list of its type does not name the type, the value does not belong to it, or the input holds
+/// octets, which only a codec type is given as.
 {% if inputs %}
 pub fn input(system_port: &str, type_name: &str, payload: &::sce_rust_runtime::test::TracePayload) -> Result<::sce_rust_runtime::test::Crossing, ::sce_rust_runtime::test::TraceRefusal> {
     match (system_port, type_name) {
 {% for input in inputs %}
+{% if input.octets %}
+        ({{ input.port }}, {{ input.type }}) => match payload {
+            ::sce_rust_runtime::test::TracePayload::Octets(octets) => Ok(::sce_rust_runtime::test::Crossing::Octets { type_name: type_name.to_string(), octets: octets.clone() }),
+            ::sce_rust_runtime::test::TracePayload::Value(value) => Ok(::sce_rust_runtime::test::Crossing::Value(::sce_rust_runtime::test::Message::new({{ input.event }}, {{ input.read }}(value)?, {{ input.type }}, {{ input.canonical }}))),
+        },
+{% else %}
         ({{ input.port }}, {{ input.type }}) => Ok(::sce_rust_runtime::test::Crossing::Value(::sce_rust_runtime::test::Message::new({{ input.event }}, {{ input.read }}(payload.value_of(type_name)?)?, {{ input.type }}, {{ input.canonical }}))),
+{% endif %}
 {% endfor %}
         _ => Err(::sce_rust_runtime::test::TraceRefusal::not_an_input(system_port, type_name, &[{{ system_ports | join(", ") }}])),
     }
@@ -139,6 +147,34 @@ pub fn input(system_port: &str, type_name: &str, _payload: &::sce_rust_runtime::
 }
 {% endif %}
 
+{# docs/adr/0102, section 2.2: the codec door, each codec type read and written by the
+   codec's own generated decode and encode, its value converted to and from the type's
+   record view. #}
+{% for item in door_items %}
+
+{{ item }}
+{% endfor %}
+{% if door_encode %}
+{% if door_decode %}
+
+{{ door_decode }}
+{% endif %}
+
+{{ door_encode }}
+
+/// The codec door of the configuration (docs/adr/0102, section 2.2): the decode and the encode of
+/// each codec type its system ports carry, each by the codec's own generated decode and encode.
+pub const CODECS: ::sce_rust_runtime::test::Codecs = ::sce_rust_runtime::test::Codecs {
+{% if door_decode %}
+    decode: decode_octets,
+{% else %}
+    decode: ::sce_rust_runtime::test::Codecs::NONE.decode,
+{% endif %}
+    encode: encode_message,
+};
+{% else %}
+
 /// The codec door of the configuration (docs/adr/0102, section 2.2): the decode and the encode of
 /// each codec type its system ports carry, which carry none.
 pub const CODECS: ::sce_rust_runtime::test::Codecs = ::sce_rust_runtime::test::Codecs::NONE;
+{% endif %}

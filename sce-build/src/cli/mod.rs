@@ -1553,6 +1553,12 @@ struct GenerateReport {
     /// once per directory ([`write_shared_bodies`]). Empty for a document
     /// generated alone, a set of one, which shares nothing.
     shared: Vec<crate::forge::shared_bodies::SharedItem>,
+    /// The record view of each codec the document names as a message type
+    /// (docs/adr/0102, section 1.1), whose units a `--with-imports` run
+    /// writes once per directory beside the documents that name them
+    /// ([`write_message_units`]), as it writes every document they reach. A
+    /// document generated alone writes none, as it writes none of its imports.
+    messages: Vec<crate::forge::record_view::MessageView>,
 }
 
 impl GenerateReport {
@@ -9140,6 +9146,10 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // the documents that name them, written once per directory after the
     // set is generated.
     let mut shared: BTreeMap<PathBuf, SharedBodiesOf> = BTreeMap::new();
+    // The record views of the message types the documents of each directory
+    // name (docs/adr/0102, section 1.1), with those documents, written once
+    // per directory after the set is generated.
+    let mut messages: BTreeMap<PathBuf, MessagesOf> = BTreeMap::new();
     for (unit, selection) in units.iter().zip(selections) {
         // docs/adr/0174, D1: a document whose unit the run names by its path
         // lives there already, and no copy of it is written.
@@ -9172,6 +9182,12 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         if !named.is_empty() {
             let of = shared.entry(directory.clone()).or_default();
             of.items.extend(named);
+            of.documents.push(PathBuf::from(&unit.document));
+        }
+        let views = std::mem::take(&mut report.messages);
+        if !views.is_empty() {
+            let of = messages.entry(directory.clone()).or_default();
+            of.views.extend(views);
             of.documents.push(PathBuf::from(&unit.document));
         }
         unit_texts.extend(
@@ -9230,6 +9246,14 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         error_format.emit_forge_and_exit(&refusal);
     }
     write_shared_bodies(shared, &include_dirs, &mut writers, &mut set, error_format);
+    write_message_units(
+        messages,
+        lang,
+        &include_dirs,
+        &mut writers,
+        &mut set,
+        error_format,
+    );
     // One sidecar per directory, naming every machine any member wrote there.
     write_sourcemaps(std::mem::take(&mut set.sourcemaps));
     // One depfile for the run: its target the first file the run wrote, its
@@ -9271,24 +9295,94 @@ fn write_shared_bodies(
         });
         let documents: Vec<&Path> = of.documents.iter().map(PathBuf::as_path).collect();
         let drift = document_set_drift_context(None, None, include_dirs, &documents);
-        for (file, text) in &output.files {
-            let path = directory.join(file);
-            let writer = format!("the shared bodies of {}", directory.display());
-            if let Some(first) = writers.insert(tree_key(&path), writer.clone()) {
-                let refusal = Located::new(
-                    ForgeError::from(crate::forge::error::ManifestError::ArtifactPathCollision {
-                        artifact: path.display().to_string(),
-                        first,
-                    }),
-                    writer,
-                    None,
-                    None,
-                );
-                error_format.emit_forge_and_exit(&refusal);
-            }
-            write_drift_aware(&path, text, &drift);
-            set.wrote(path, text);
+        let writer = format!("the shared bodies of {}", directory.display());
+        write_set_files(
+            &directory,
+            &output.files,
+            &writer,
+            &drift,
+            writers,
+            set,
+            error_format,
+        );
+    }
+}
+
+/// The record views of the message types the documents of a directory name
+/// (docs/adr/0102, section 1.1), with those documents.
+#[derive(Default)]
+struct MessagesOf {
+    views: Vec<crate::forge::record_view::MessageView>,
+    documents: Vec<PathBuf>,
+}
+
+/// The units of the record views of the message types each directory of a set
+/// run names (docs/adr/0102, section 1.1), beside the documents that name them:
+/// each record, union and enum a view derives, once whichever documents name it
+/// ([`crate::compile_message_units`]), headed by the closure of those documents.
+/// A file the run wrote already at its path is refused as a second writer of it
+/// is, and each unit is a file the run wrote.
+fn write_message_units(
+    messages: BTreeMap<PathBuf, MessagesOf>,
+    lang: Language,
+    include_dirs: &[PathBuf],
+    writers: &mut BTreeMap<PathBuf, String>,
+    set: &mut GenerateReport,
+    error_format: ErrorFormat,
+) {
+    let options = crate::ForgeCompileOptions {
+        include_dirs: include_dirs.to_vec(),
+        ..Default::default()
+    };
+    for (directory, of) in messages {
+        let output = crate::compile_message_units(&of.views, lang, &options).unwrap_or_else(|e| {
+            error_format.emit_forge_and_exit(&Located::in_file(e, directory.display().to_string()))
+        });
+        let documents: Vec<&Path> = of.documents.iter().map(PathBuf::as_path).collect();
+        let drift = document_set_drift_context(None, None, include_dirs, &documents);
+        let writer = format!(
+            "the record views of the message types of {}",
+            directory.display()
+        );
+        write_set_files(
+            &directory,
+            &output.files,
+            &writer,
+            &drift,
+            writers,
+            set,
+            error_format,
+        );
+    }
+}
+
+/// Write `files` below `directory` for the set run, each a file `writer`
+/// wrote: a path the run wrote already is refused, naming its first writer.
+fn write_set_files(
+    directory: &Path,
+    files: &[(String, String)],
+    writer: &str,
+    drift: &DriftContext,
+    writers: &mut BTreeMap<PathBuf, String>,
+    set: &mut GenerateReport,
+    error_format: ErrorFormat,
+) {
+    for (file, text) in files {
+        let path = directory.join(file);
+        if let Some(first) = writers.insert(tree_key(&path), writer.to_string()) {
+            let refusal = Located::new(
+                ForgeError::from(crate::forge::error::ManifestError::ArtifactPathCollision {
+                    artifact: path.display().to_string(),
+                    first,
+                }),
+                writer,
+                None,
+                None,
+            );
+            error_format.emit_forge_and_exit(&refusal);
         }
+        write_drift_aware(&path, text, drift);
+        set.wrote(path, text);
     }
 }
 
@@ -9784,6 +9878,17 @@ fn cmd_generate(
                     import_deps.extend(output.deps);
                     report.runtime_requires.extend(output.requires);
                     report.shared.extend(output.shared);
+                    match crate::forge::record_view::named_messages(generated, base_dir, lang) {
+                        Ok(views) => report.messages.extend(views),
+                        Err((e, line)) => {
+                            error_format.emit_forge_and_exit(&positions.authored(Located::new(
+                                e,
+                                doc_label.diagnostic_label,
+                                line,
+                                None,
+                            )))
+                        }
+                    }
                     let formatting = crate::timings::phase("format");
                     let files = maybe_format_files(output.files, &cpp_formatter);
                     let files = in_emit_form(files, emit, test_vectors, Path::new(output_dir), &[]);

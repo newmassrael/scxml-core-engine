@@ -102,7 +102,7 @@ pub(super) fn render_test_template_swift(
         imports,
         spelling: &spelling,
     };
-    walk.refuse_codec_messages()?;
+    walk.refuse_codec_messages(crate::generator::Language::Swift)?;
     walk.refuse_unlowered_unions(&scope)?;
     walk.refuse_unread_enums(&scope)?;
     refuse_unwritten_types(&walk, &scope)?;

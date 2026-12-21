@@ -68,7 +68,7 @@ pub(super) fn render_test_template_rust(
         imports,
         spelling: &spelling,
     };
-    walk.refuse_codec_messages()?;
+    walk.refuse_codec_messages(crate::generator::Language::Rust)?;
     walk.refuse_unlowered_unions(&scope)?;
     walk.refuse_unread_enums(&scope)?;
     let names = RustNames { scope: &scope };
@@ -648,12 +648,15 @@ fn rust_enum_type(scope: &TypeScope, alias: &str) -> Option<String> {
     })
 }
 
-/// The payload struct of the record `record`, through its document's sibling
-/// module.
+/// The payload struct of the record `record`, through the sibling module of
+/// the unit it is generated as ([`crate::forge::record_view::record_unit`]).
 pub(super) fn rust_record_type(record: &ScopedRecord) -> String {
     format!(
         "super::{}{}",
-        event_schema_payload_type(&record.name, Language::Rust),
+        event_schema_payload_type(
+            &crate::forge::record_view::record_unit(record),
+            Language::Rust
+        ),
         crate::forge::schema_unit_type::rust_storage_arguments(
             crate::forge::schema_unit_type::rust_record_holds_storage(record)
         )
@@ -663,7 +666,7 @@ pub(super) fn rust_record_type(record: &ScopedRecord) -> String {
 /// The enum the unit of the union `union` declares, through its document's
 /// sibling module, as the import line of its unit names it
 /// ([`forge_import_identity`]).
-fn rust_union_type(union: &ScopedUnion) -> String {
+pub(super) fn rust_union_type(union: &ScopedUnion) -> String {
     let identity = forge_import_identity(
         &union.name,
         &Language::Rust,

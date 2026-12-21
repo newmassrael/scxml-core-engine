@@ -145,6 +145,8 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
 
     let lowers_union =
         crate::forge::codegen_matrix::TEST_PROFILE_UNION_BACKENDS.contains(&language);
+    let lowers_codec_messages =
+        crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language);
     let template_ref = |used: &TemplateUse, site: &str| -> Result<TemplateRef, GenerateError> {
         let Some(alias) = used.template.as_deref() else {
             return Err(GenerateError::unsupported(format!(
@@ -164,12 +166,13 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
             .test_templates
             .get(alias)
             .ok_or_else(|| unread("document"))?;
-        if let Some(codec) = unit.codec.as_deref() {
+        if let Some(codec) = unit.codec.as_deref().filter(|_| !lowers_codec_messages) {
             return Err(GenerateError::unsupported(format!(
                 "{site} of the test component '{}' names the template '{alias}', whose type is \
-                 the record view of the codec '{codec}': a codec message type is generated on \
-                 no backend yet (docs/adr/0102, section 1.1)",
-                model.name
+                 the record view of the codec '{codec}': a codec message type is not generated \
+                 on {} yet (docs/adr/0102, section 1.1)",
+                model.name,
+                language.canonical_name()
             )));
         }
         if let Some(union) = unit.union.as_deref().filter(|_| !lowers_union) {
@@ -477,20 +480,33 @@ mod tests {
     }
 
     /// docs/adr/0102, section 1.1: a template whose type is the record view of
-    /// a codec is refused by the codec's name on every backend, none of which
-    /// generates a codec message type yet.
+    /// a codec is used where a backend generates a codec message type
+    /// (`codegen_matrix::CODEC_MESSAGE_BACKENDS`), and refused by the codec's
+    /// name on any other.
     #[test]
-    fn a_template_of_a_codec_message_type_is_refused_on_every_backend() {
+    fn a_template_of_a_codec_message_type_is_refused_where_none_is_generated() {
         let mut model = component();
         if let Some(unit) = model.test_templates.get_mut("Done") {
             unit.codec = Some("Frame".to_string());
         }
         for &language in Language::ALL {
-            let refused = lower(&model, language).expect_err("a codec message type is refused");
-            assert!(
-                format!("{refused:?}").contains("the record view of the codec 'Frame'"),
-                "{language:?}: {refused:?}"
-            );
+            let lowered = lower(&model, language);
+            if crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language) {
+                let lowered = lowered
+                    .unwrap_or_else(|why| panic!("{language:?} lowers a codec message: {why:?}"));
+                let entry = &lowered.states["waiting"].on_entry_blocks[0];
+                assert_eq!(
+                    entry[0].test_message.as_ref().map(|m| m.unit.as_str()),
+                    Some("job_done"),
+                    "{language:?}"
+                );
+            } else {
+                let refused = lowered.expect_err("a codec message type is refused");
+                assert!(
+                    format!("{refused:?}").contains("the record view of the codec 'Frame'"),
+                    "{language:?}: {refused:?}"
+                );
+            }
         }
     }
 

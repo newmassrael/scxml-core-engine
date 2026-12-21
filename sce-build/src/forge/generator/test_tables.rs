@@ -201,17 +201,23 @@ fn system_port_rows<'a>(
                     ),
                 )
             })?;
-            // docs/adr/0102, section 1.1: the record view of a codec is
-            // generated on no backend yet, so no table names one.
-            if let Some(codec) = port_type.codecs.first() {
+            // docs/adr/0102, sections 1.1 and 2.2: a codec message type crosses
+            // the system adapter through the door its port type plans, which a
+            // backend that generates no codec message type does not plan, so no
+            // table of it names one.
+            if let Some(codec) = port_type
+                .codecs
+                .iter()
+                .find(|codec| port_type.door(codec).is_none())
+            {
                 return Err(refused(
                     kind,
                     &m.name,
                     at,
                     format!(
                         "the type '{}' of the system port '{}' carries '{codec}', the record \
-                         view of a codec, and a codec message type is generated on no backend \
-                         yet (docs/adr/0102, section 1.1)",
+                         view of a codec, and a codec message type is not generated here yet \
+                         (docs/adr/0102, section 1.1)",
                         port.port_type, port.id
                     ),
                 ));

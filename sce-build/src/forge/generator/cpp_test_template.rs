@@ -87,7 +87,7 @@ pub(super) fn render_test_template_cpp(
         imports,
         spelling: &spelling,
     };
-    walk.refuse_codec_messages()?;
+    walk.refuse_codec_messages(crate::generator::Language::Cpp)?;
     walk.refuse_unlowered_unions(&scope)?;
     let names = SchemaUnitNames { l: &l, imports };
     let spell = |ty: &ValueType| {

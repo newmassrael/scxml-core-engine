@@ -6523,6 +6523,40 @@ pub fn compile_rust_shared_bodies<'a>(
     })
 }
 
+/// The units of the record views `views` derive (docs/adr/0102, section 1.1)
+/// on `language`: each record, union and enum a view of a codec a document of
+/// the test profile names as a message type derives, each once, from the
+/// templates `options` gives ([`forge::generator::render_message_units_rust`]).
+/// A run writes them beside the documents that name them. A backend that
+/// generates no codec message type yet
+/// ([`forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]) refuses every document
+/// that names one before a view reaches here, and has no unit to write.
+pub fn compile_message_units(
+    views: &[forge::record_view::MessageView],
+    language: generator::Language,
+    options: &ForgeCompileOptions,
+) -> Result<generator::GeneratedOutput, forge::error::ForgeError> {
+    if views.is_empty() {
+        return Ok(generator::GeneratedOutput::default());
+    }
+    if language != generator::Language::Rust {
+        return Err(forge::error::GenerateError::unsupported(format!(
+            "the units of the record view of a codec message type are generated on Rust \
+             alone, and not on {} (docs/adr/0102, section 1.1)",
+            language.canonical_name()
+        ))
+        .into());
+    }
+    let template_base = locate_template_base().map_err(|missing| {
+        forge::error::ForgeError::from(forge::error::GenerateError::from(missing))
+    })?;
+    let files = forge::generator::render_message_units_rust(&template_base, views, options)?;
+    Ok(generator::GeneratedOutput {
+        files,
+        ..Default::default()
+    })
+}
+
 /// Forge codegen entry point for callers who already hold a
 /// [`forge::model::ParsedForge`].
 ///
@@ -6693,6 +6727,20 @@ pub fn compile_forge_from_parsed(
                 imp.line,
                 None,
             ));
+        }
+    }
+
+    // docs/adr/0102, section 1.1: a template and a port type of the test profile
+    // name a codec they import as a message type, whose value is its record
+    // view, on a backend that generates one: each such import carries the view,
+    // which the scope of the document's types holds under the codec's alias
+    // (`forge::generator::import_type_scope`). A codec whose value the view has
+    // no form for is refused at its import.
+    let messages = forge::record_view::named_messages(parsed, base_dir, language)
+        .map_err(|(e, line)| Located::new(e, label.diagnostic_label, line, None))?;
+    for view in messages {
+        if let Some(ctx) = import_ctx.iter_mut().find(|ctx| ctx.alias == view.alias) {
+            ctx.record_type = Some(view.record);
         }
     }
 
@@ -9120,7 +9168,7 @@ fn codec_may_exceed_capacity_recursive(
 /// byte string, each of which carries its bound in its type, docs/adr/0101
 /// section 1.3, so the mirror holds it in its profile's container for the
 /// entry's tag).
-fn codec_is_borrowed_recursive(
+pub(crate) fn codec_is_borrowed_recursive(
     cm: &forge::model::CodecModel,
     imports: &[forge::model::ForgeImport],
     base_dir: &Path,
@@ -10681,46 +10729,7 @@ fn validate_and_enrich_imports(
             // Mirrors the `ctx.bc_element_snake` enrichment pattern
             // for BoundedCollection imports above.
             if let forge::model::ForgeDocument::Enum(em) = &doc {
-                ctx.enum_qualified_type =
-                    forge::generator::enum_qualified_type(&em.name, *language);
-                // The variants and the document's own name ride along so
-                // an expression referring to `<alias>.<variant>` can be
-                // lowered without re-opening the imported file. Stored
-                // UNCONVERTED — see `ImportContext::enum_variants`.
-                ctx.enum_variants = em.variants.iter().map(|v| v.name.clone()).collect();
-                // The text each variant is written as on a content line
-                // (docs/adr/0015) rides along with the carrier it stands for:
-                // a codec that reads an entry as this enum carries the table,
-                // and the enum's own type carries none.
-                ctx.enum_texts = em
-                    .variants
-                    .iter()
-                    .map(|v| forge::generator::EnumText {
-                        text: v.wire_text().to_string(),
-                        value: v.value,
-                    })
-                    .collect();
-                ctx.enum_source_name = em.name.clone();
-                // The carrier and the membership rule ride along for the
-                // same reason the variants do: a codec field of this type
-                // is written and read as the carrier, and whether a value
-                // outside the declared set is legal is the enum's own
-                // decision, not the codec's.
-                ctx.enum_underlying = Some(em.underlying_type.clone());
-                ctx.enum_is_open = !em.strict_variants;
-                // The enum as the one type grammar reads it, which a type that
-                // holds it is sized by (docs/adr/0086): the document it is,
-                // which the scope of a record or a union that names the same
-                // document holds it as, so the two are one enum.
-                ctx.enum_identity = Some(source.identity());
-                ctx.enum_type = Some(forge::import_source::scoped_enum_of(em, source.identity()));
-                // A union whose tag is a value of the enum takes its revision
-                // (docs/adr/0092, section 8.1).
-                ctx.enum_revision = Some(em.revision());
-                // What `<alias>.toNumber` and `<alias>.fromNumber` are lowered to
-                // in this language: the enum document's own accessors.
-                (ctx.enum_to_number, ctx.enum_from_number) =
-                    forge::generator::enum_number_symbols(&em.name, !em.strict_variants, *language);
+                forge::generator::enum_import_facts(ctx, em, source.identity(), *language);
             }
             // A test template another references is called by the referencing
             // template's unit: its `match` takes a value of its own type, and
@@ -10737,20 +10746,39 @@ fn validate_and_enrich_imports(
                     ),
                 });
             }
-            // A test port type writes no unit: the records on its `in` list,
-            // which a configuration's system port of it takes from a recorded
-            // input trace, are read here with the scope its own imports,
-            // written relative to it, name them in (docs/SCE_TTCN3_LANE.md
-            // §10.2).
+            // The records on a test port type's `in` list, which a
+            // configuration's system port of it takes from a recorded input
+            // trace, are read here with the scope its own imports, written
+            // relative to it, name them in (docs/SCE_TTCN3_LANE.md §10.2). On a
+            // backend that generates a codec message type the scope holds the
+            // record view of each codec it imports, and the door of each codec
+            // it names crosses its value (docs/adr/0102, sections 1.1 and 2.2);
+            // a codec neither has a form for is refused at its import.
             if let forge::model::ForgeDocument::TestPortType(pm) = &doc {
-                ctx.test_port_type = Some(forge::generator::TestPortTypeImport::of(
-                    pm,
-                    &parsed.imports,
-                    forge::import_source::type_scope(
+                let port_dir = source.path.parent().unwrap_or(base_dir);
+                let at_its_import = |(error, line): (forge::error::ForgeError, Option<u32>)| {
+                    Located::new(error, &src_label, line, None)
+                };
+                let port_type = if forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(language)
+                {
+                    forge::generator::TestPortTypeImport::of(
+                        pm,
                         &parsed.imports,
-                        source.path.parent().unwrap_or(base_dir),
-                    ),
-                ));
+                        forge::record_view::message_scope(&parsed.imports, port_dir)
+                            .map_err(at_its_import)?,
+                    )
+                    .with_doors(
+                        forge::codec_door::doors(pm, &parsed.imports, port_dir)
+                            .map_err(at_its_import)?,
+                    )
+                } else {
+                    forge::generator::TestPortTypeImport::of(
+                        pm,
+                        &parsed.imports,
+                        forge::import_source::type_scope(&parsed.imports, port_dir),
+                    )
+                };
+                ctx.test_port_type = Some(port_type);
             }
             // An imported event-schema is the record type an algorithm's
             // `record:<alias>` names (SCE_FORGE.md §4.12). Its struct name

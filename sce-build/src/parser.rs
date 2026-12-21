@@ -4736,6 +4736,10 @@ impl SCXMLParser {
             // docs/adr/0111, D1: so is the enum of the listeners of each link
             // that names them, which the event of its open carries a value of.
             crate::forge::link_rows::hold_listener_enums(&mut model);
+            // docs/adr/0102, section 1.1: so is the enum of the tag of each
+            // union the record view of a codec a test component imports
+            // holds, which a value of the union is read by.
+            crate::forge::record_view::hold_message_enums(&mut model, dir);
             // Each record and union a schema the document imports holds, at any
             // depth, as the document that declares it declares it: what the Mesh
             // check judges two machines' schemas of one event by, field by field

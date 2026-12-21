@@ -432,48 +432,112 @@ fn a_template_over_a_codec_reads_its_record_view() {
     assert!(text.contains("kind"), "{text}");
 }
 
-/// docs/adr/0102, section 1.1: until steps 5 and 6, no backend generates a
-/// codec message type, and each refuses it by name: a template of one and a
-/// configuration whose system port carries one. The export writes it since
-/// step 3 (`a_test_suite_is_exported_to_ttcn3.rs`).
+/// docs/adr/0102, sections 1.1 and 2.2: a backend that generates a codec
+/// message type (`CODEC_MESSAGE_BACKENDS`, Rust) writes a template of one,
+/// and a configuration whose system port carries one declares the codec door
+/// of each codec type the port carries: the frame, which the port takes in,
+/// decoded and encoded, and the ping, which it only sends, encoded. A backend
+/// that generates none refuses both by name. The export writes it since step 3
+/// (`a_test_suite_is_exported_to_ttcn3.rs`).
 #[test]
-fn a_codec_message_type_is_refused_by_name_where_it_would_be_generated() {
-    for language in [Language::Rust, Language::Go] {
-        let err = sce_build::compile_forge_file(
-            &fixtures().join("codec_message_seen.scxml"),
-            language,
-            &[],
-            &options(),
-        )
-        .expect_err("a template of a codec message type is refused");
-        let (code, text) = refusal(&err.error);
-        assert_eq!(
-            code,
-            DiagnosticCode::GenerateUnsupportedFeature.as_str(),
-            "{text}"
-        );
+fn a_codec_message_type_is_generated_or_refused_by_name() {
+    sce_build::compile_forge_file(
+        &fixtures().join("codec_message_seen.scxml"),
+        Language::Rust,
+        &[],
+        &options(),
+    )
+    .unwrap_or_else(|err| panic!("a template of a codec message type is generated: {err:?}"));
+    let configuration = sce_build::compile_forge_file(
+        &fixtures().join("codec_message_configuration.scxml"),
+        Language::Rust,
+        &[],
+        &options(),
+    )
+    .unwrap_or_else(|err| {
+        panic!("a configuration that carries a codec message type is generated: {err:?}")
+    });
+    let text: String = configuration
+        .files
+        .iter()
+        .map(|(_, content)| content.as_str())
+        .collect();
+    for needle in [
+        "fn decode_codec_message_frame(octets: &[u8])",
+        "fn encode_codec_message_frame(message: &::sce_rust_runtime::test::Message)",
+        "fn encode_codec_message_ping(message: &::sce_rust_runtime::test::Message)",
+        "fn view_of_codec_message_option(",
+        "fn codec_of_codec_message_option(",
+        "\"codec_message_frame\" => Some(decode_codec_message_frame(octets)),",
+        "decode: decode_octets,",
+        "encode: encode_message,",
+    ] {
         assert!(
-            text.contains("is the record view of the codec the document imports as 'Frame'"),
-            "{language:?}: {text}"
+            text.contains(needle),
+            "the configuration holds `{needle}`:\n{text}"
         );
+    }
+    assert!(
+        !text.contains("fn decode_codec_message_ping("),
+        "the ping is only sent, so the door decodes none: {text}"
+    );
+    assert!(
+        !text.contains("Codecs::NONE;"),
+        "the configuration declares its door: {text}"
+    );
 
-        let err = sce_build::compile_forge_file(
-            &fixtures().join("codec_message_configuration.scxml"),
-            language,
-            &[],
-            &options(),
-        )
-        .expect_err("a configuration that carries a codec message type is refused");
-        let (code, text) = refusal(&err.error);
-        assert_eq!(
-            code,
-            DiagnosticCode::GenerateUnsupportedFeature.as_str(),
-            "{text}"
-        );
-        assert!(
-            text.contains("carries 'Frame', the record view of a codec"),
-            "{language:?}: {text}"
-        );
+    let err = sce_build::compile_forge_file(
+        &fixtures().join("codec_message_seen.scxml"),
+        Language::Go,
+        &[],
+        &options(),
+    )
+    .expect_err("a template of a codec message type is refused");
+    let (code, text) = refusal(&err.error);
+    assert_eq!(
+        code,
+        DiagnosticCode::GenerateUnsupportedFeature.as_str(),
+        "{text}"
+    );
+    assert!(
+        text.contains("is the record view of the codec the document imports as 'Frame'"),
+        "{text}"
+    );
+    assert!(text.contains("is not generated on go yet"), "{text}");
+
+    let err = sce_build::compile_forge_file(
+        &fixtures().join("codec_message_configuration.scxml"),
+        Language::Go,
+        &[],
+        &options(),
+    )
+    .expect_err("a configuration that carries a codec message type is refused");
+    let (code, text) = refusal(&err.error);
+    assert_eq!(
+        code,
+        DiagnosticCode::GenerateUnsupportedFeature.as_str(),
+        "{text}"
+    );
+    assert!(
+        text.contains("carries 'Frame', the record view of a codec"),
+        "{text}"
+    );
+}
+
+/// docs/adr/0102, section 1.1: a test component that receives a codec message
+/// type, its branch reading the message, is generated in Rust: the machine
+/// holds every record the view derives, the enum its field names and the enum
+/// of the tag of its arms, and makes its value from the value of the view's
+/// unit.
+#[test]
+fn a_tester_that_reads_a_codec_message_is_generated_in_rust() {
+    let tester = fixtures().join("codec_message_tester.scxml");
+    if let Err(err) = sce_build::compile_scxml_lang_typed(
+        tester.to_str().expect("a utf-8 path"),
+        &sce_build::find_template_dir_for(Language::Rust),
+        Language::Rust,
+    ) {
+        panic!("the tester is generated in Rust: {err:?}");
     }
 }
 

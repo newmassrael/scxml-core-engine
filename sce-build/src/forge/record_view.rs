@@ -52,7 +52,8 @@ use crate::forge::codec_roles::{self, CodecRoles, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry, EntryType,
-    EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, SceType, TlvTerminateStrategy,
+    EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType,
+    TlvTerminateStrategy,
 };
 use crate::forge::value_type::{
     Bound, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, ScopedVariant, TypeScope, ValueType,
@@ -77,6 +78,27 @@ pub const OTHER_ARM: &str = "other";
 /// named `codec` (docs/adr/0111, D1): `<Codec>View`.
 pub fn view_alias(codec: &str) -> String {
     format!("{}View", crate::filters::to_pascal_case(codec.to_string()))
+}
+
+/// What follows `#` in the identity of the record view of a message type
+/// (docs/adr/0102, section 1.1), which tells it apart from every record the
+/// view derives and from a link's view.
+pub const MESSAGE_VIEW: &str = "message-view";
+
+/// The name of the native unit the record `record` is generated as: a
+/// message type's record view is `<codec unit>_message`, since the codec's
+/// own unit holds the codec's name on every backend (docs/adr/0102, section
+/// 1.1); every other record is generated under its own name.
+pub fn record_unit(record: &ScopedRecord) -> String {
+    let message = record
+        .identity
+        .rsplit_once('#')
+        .is_some_and(|(_, made)| made == MESSAGE_VIEW);
+    if message {
+        format!("{}_message", record.name)
+    } else {
+        record.name.clone()
+    }
 }
 
 /// What a record view is derived for, which decides what it reaches and how
@@ -213,6 +235,34 @@ pub fn message_view(dir: &Path, import: &ForgeImport) -> Result<MessageView, For
     })
 }
 
+/// The record view of each codec the profile document `parsed` imports, its
+/// imports resolved against `dir`, where the document names the codec as a
+/// message type on `language`: each codec a template or a port type imports,
+/// on a backend that generates a codec message type
+/// ([`crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]), in the order of
+/// its imports. None for any other document, and on any other backend, which
+/// refuses the document by name where it is generated. A view
+/// [`message_view`] refuses is given with the line of the codec's import.
+pub fn named_messages(
+    parsed: &ParsedForge,
+    dir: &Path,
+    language: crate::generator::Language,
+) -> Result<Vec<MessageView>, (ForgeError, Option<u32>)> {
+    let names = matches!(
+        parsed.document,
+        ForgeDocument::TestTemplate(_) | ForgeDocument::TestPortType(_)
+    ) && crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS.contains(&language);
+    if !names {
+        return Ok(Vec::new());
+    }
+    parsed
+        .imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Codec)
+        .map(|import| message_view(dir, import).map_err(|error| (error, import.line)))
+        .collect()
+}
+
 /// The refusal `refused` is, of the codec a document imports as `alias` and
 /// names as a message type.
 fn message_refusal(alias: &str, refused: Refused) -> ForgeError {
@@ -303,6 +353,24 @@ pub fn bind_messages(
                 &event,
             ));
         }
+        // Every other record the view derives, the record of an arm, of an
+        // entry of a chain or of the catch-all arm, is held as a link row's
+        // derived records are ([`crate::forge::link_rows::type_rows`]), so a
+        // walk that reaches it through the view finds it by its identity.
+        let derived: Vec<Derived> = view
+            .made
+            .into_iter()
+            .filter(|(_, _, scoped)| scoped.identity != view.record.identity)
+            .collect();
+        if let Some((alias, ..)) = derived.iter().find(|(alias, ..)| {
+            model.imported_records.contains_key(alias) || *alias == import.alias
+        }) {
+            return Err(taken(
+                "name of a record the record view of a codec derives, which the document \
+                 imports another record under",
+                alias,
+            ));
+        }
         model
             .imported_event_schemas
             .insert(event, view.schema.clone());
@@ -313,8 +381,102 @@ pub fn bind_messages(
             .imported_type_scope
             .records
             .insert(import.alias.clone(), view.record);
+        for (alias, schema, scoped) in derived {
+            model.imported_records.insert(alias.clone(), schema);
+            model.imported_type_scope.records.insert(alias, scoped);
+        }
     }
     Ok(())
+}
+
+/// Hold the enum of the tag of each union the record view of a codec the test
+/// component `model` imports holds at any depth (docs/adr/0102, section 1.1),
+/// once the enums it imports are read: under the name the view gives it
+/// (`<codec>_arm_tag`), or that name with a suffix `_2`, `_3`... where the
+/// document holds another enum under its spelling, with the enums the
+/// document imports, as a link holds the enum of its refusal paths
+/// ([`crate::forge::link_rows::hold_refusal_enums`]). The enum is derived and
+/// declared by no document, so the machine holds a type for it only here, and
+/// reads a value of the union by its tag. Nothing for any other statechart,
+/// and for a view [`bind_messages`] refused.
+pub fn hold_message_enums(model: &mut crate::model::SCXMLModel, base_dir: &Path) {
+    if model.test_component.is_none() {
+        return;
+    }
+    let views: Vec<MessageView> = model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Codec)
+        .filter_map(|import| message_view(base_dir, import).ok())
+        .collect();
+    let spelled = |name: &str| crate::filters::to_pascal_case(name.to_string());
+    for view in views {
+        let mut tags: Vec<ScopedEnum> = Vec::new();
+        for (_, _, scoped) in &view.made {
+            for union in scoped.scope.unions.values() {
+                if let Some(tag) = union.scope.enums.get(&union.tag_enum) {
+                    if !tags.iter().any(|held| held.is(tag)) {
+                        tags.push(tag.clone());
+                    }
+                }
+            }
+        }
+        for tag in tags {
+            if model
+                .imported_type_scope
+                .enums
+                .values()
+                .any(|held| held.is(&tag))
+            {
+                continue;
+            }
+            let taken = |candidate: &str| {
+                let candidate = spelled(candidate);
+                model
+                    .imported_enums
+                    .keys()
+                    .chain(model.imported_type_scope.enums.keys())
+                    .chain(model.schema_enums.keys())
+                    .any(|name| spelled(name) == candidate)
+            };
+            let base = tag.name.as_str();
+            let name = std::iter::once(base.to_string())
+                .chain((2u32..).map(|n| format!("{base}_{n}")))
+                .find(|candidate| !taken(candidate.as_str()))
+                .expect("an endless run of names holds one a finite set does not take");
+            model
+                .imported_enums
+                .insert(name.clone(), derived_enum(&tag));
+            model.imported_type_scope.enums.insert(name, tag);
+        }
+    }
+}
+
+/// The enum document the derived enum `declared` would be, the tag of the
+/// arms of a variant: its variants and their numbers, its carrier and its
+/// membership rule, at its first revision, each variant written as its name.
+/// What a machine holds it as ([`hold_message_enums`]) and what its unit is
+/// generated from.
+pub fn derived_enum(declared: &ScopedEnum) -> crate::forge::model::EnumModel {
+    crate::forge::model::EnumModel {
+        name: declared.name.clone(),
+        underlying_type: declared.underlying.clone(),
+        variants: declared
+            .variants
+            .iter()
+            .map(|variant| crate::forge::model::EnumVariant {
+                name: variant.name.clone(),
+                value: variant.value,
+                value_text: variant.value.to_string(),
+                text: None,
+                since: None,
+                source_line: None,
+            })
+            .collect(),
+        strict_variants: declared.strict,
+        revision: None,
+        source_location: None,
+    }
 }
 
 /// The derived records of the record views read so far, each made once.
@@ -826,21 +988,29 @@ impl Views {
 
     /// The record of the view of `codec`, made once: a link's under
     /// [`view_alias`], a message type's under the codec's unit name, which is
-    /// its record's name and the event it travels under.
+    /// its record's name and the event it travels under. A message type's view
+    /// is told apart by its identity ([`MESSAGE_VIEW`]), which names the
+    /// native unit it is generated as ([`record_unit`]).
     pub(crate) fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Refused> {
-        let (alias, record, event) = match self.reach {
+        let (alias, record, event, made) = match self.reach {
             Reach::Link => {
                 let alias = view_alias(&codec.model.name);
                 let record = crate::filters::to_snake_case(alias.clone());
-                (alias, record, format!("sce.link.view.{}", codec.model.name))
+                (
+                    alias,
+                    record,
+                    format!("sce.link.view.{}", codec.model.name),
+                    "record-view",
+                )
             }
             Reach::Message => (
                 codec.model.name.clone(),
                 codec.model.name.clone(),
                 codec.model.name.clone(),
+                MESSAGE_VIEW,
             ),
         };
-        let identity = format!("{}#record-view", codec.identity);
+        let identity = format!("{}#{made}", codec.identity);
         if let Some(made) = self.made_as(&alias, &identity)? {
             return Ok((alias, made));
         }

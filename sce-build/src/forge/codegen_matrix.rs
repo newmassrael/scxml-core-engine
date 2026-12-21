@@ -551,6 +551,19 @@ pub const TEST_PROFILE_UNION_BACKENDS: &[Language] = &[
     Language::C11,
 ];
 
+/// The backends that generate a codec message type (docs/adr/0102, section
+/// 1.1 and section 2.2): the record view of a codec a port type names, as
+/// native units of its own (`<codec unit>_message`, with the union and the
+/// enum of its variant), a template over it, a test component that receives
+/// through such a template, and a configuration whose system port carries
+/// one, its codec door decoding the received octets with the codec's own
+/// generated decoder into the view and encoding a sent view with the codec's
+/// encoder. A backend joins this list in the change that lands its message
+/// units and its codec door, and in no other change. A backend not listed
+/// refuses each of them by name (`generate/unsupported-feature`), as a step
+/// of the landing (docs/adr/0102, Landing order, steps 5 and 6).
+pub const CODEC_MESSAGE_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends that lower an algorithm over a union (docs/adr/0092, Landing
 /// order step 5): a parameter, a local and a return of `union:U`, each the
 /// type the union's own unit declares, its tag and its cases' fields read where

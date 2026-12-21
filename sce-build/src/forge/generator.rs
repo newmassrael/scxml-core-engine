@@ -71,14 +71,17 @@ mod kotlin_test_tables;
 mod kotlin_test_template;
 mod length_guard;
 mod link_events;
+mod message_units;
 pub(crate) use link_events::DECODED as LINK_DECODED;
 pub(crate) use link_events::{
     c11_event_constant as c11_link_event_constant, c11_value_member as c11_link_value_member,
 };
+pub(crate) use message_units::render_message_units_rust;
 mod printed_codec;
 mod python_source;
 mod python_test_tables;
 mod python_test_template;
+mod rust_codec_door;
 mod rust_source;
 mod rust_table;
 mod rust_test_tables;
@@ -1854,6 +1857,13 @@ pub struct TestPortTypeImport {
     pub codecs: Vec<String>,
     /// The scope the port type's own imports name its records in.
     pub scope: crate::forge::value_type::TypeScope,
+    /// The codec door of each of its codec message types, by the codec's
+    /// alias, in document order (docs/adr/0102, section 2.2): planned where the
+    /// configuration's backend generates a codec message type
+    /// ([`crate::forge::codegen_matrix::CODEC_MESSAGE_BACKENDS`]), and empty
+    /// otherwise, where a system port of the type is refused by the codec's
+    /// name.
+    pub doors: crate::forge::codec_door::Doors,
 }
 
 impl TestPortTypeImport {
@@ -1880,7 +1890,22 @@ impl TestPortTypeImport {
                 .map(str::to_string)
                 .collect(),
             scope,
+            doors: Vec::new(),
         }
+    }
+
+    /// The same port type with the door of each of its codec message types.
+    pub fn with_doors(self, doors: crate::forge::codec_door::Doors) -> Self {
+        Self { doors, ..self }
+    }
+
+    /// The door of the codec message type the port type names as `alias`, where
+    /// one is planned.
+    pub fn door(&self, alias: &str) -> Option<&crate::forge::codec_door::DoorCodec> {
+        self.doors
+            .iter()
+            .find(|(held, _)| held == alias)
+            .map(|(_, door)| door)
     }
 }
 
@@ -5345,6 +5370,60 @@ pub(crate) fn enum_number_symbols(
             format!("{qualified}.fromUnderlying"),
         ),
     }
+}
+
+/// What an import of the enum `em`, the document of the identity `identity`,
+/// carries into `ctx` on `language`: its qualified type, its variants and the
+/// text each is written as, its carrier and membership rule, the enum as the
+/// one type grammar reads it, its revision and the accessors its numbers are
+/// read and written by. The one place an enum import is told its facts, alike
+/// for an enum a document imports and one the record view of a codec derives
+/// ([`crate::forge::record_view`]).
+pub(crate) fn enum_import_facts(
+    ctx: &mut ImportContext,
+    em: &EnumModel,
+    identity: String,
+    language: crate::generator::Language,
+) {
+    ctx.enum_qualified_type = enum_qualified_type(&em.name, language);
+    // The variants and the document's own name ride along so an expression
+    // referring to `<alias>.<variant>` can be lowered without re-opening the
+    // imported file. Stored UNCONVERTED — see `ImportContext::enum_variants`.
+    ctx.enum_variants = em.variants.iter().map(|v| v.name.clone()).collect();
+    // The text each variant is written as on a content line (docs/adr/0015)
+    // rides along with the carrier it stands for: a codec that reads an entry
+    // as this enum carries the table, and the enum's own type carries none.
+    ctx.enum_texts = em
+        .variants
+        .iter()
+        .map(|v| EnumText {
+            text: v.wire_text().to_string(),
+            value: v.value,
+        })
+        .collect();
+    ctx.enum_source_name = em.name.clone();
+    // The carrier and the membership rule ride along for the same reason the
+    // variants do: a codec field of this type is written and read as the
+    // carrier, and whether a value outside the declared set is legal is the
+    // enum's own decision, not the codec's.
+    ctx.enum_underlying = Some(em.underlying_type.clone());
+    ctx.enum_is_open = !em.strict_variants;
+    // The enum as the one type grammar reads it, which a type that holds it is
+    // sized by (docs/adr/0086): the document it is, which the scope of a record
+    // or a union that names the same document holds it as, so the two are one
+    // enum.
+    ctx.enum_type = Some(crate::forge::import_source::scoped_enum_of(
+        em,
+        identity.clone(),
+    ));
+    ctx.enum_identity = Some(identity);
+    // A union whose tag is a value of the enum takes its revision
+    // (docs/adr/0092, section 8.1).
+    ctx.enum_revision = Some(em.revision());
+    // What `<alias>.toNumber` and `<alias>.fromNumber` are lowered to in this
+    // language: the enum document's own accessors.
+    (ctx.enum_to_number, ctx.enum_from_number) =
+        enum_number_symbols(&em.name, !em.strict_variants, language);
 }
 
 /// The C11 reading of the variant a number declares, for the enum document

@@ -111,12 +111,20 @@ pub(super) fn render_test_configuration_rust(
     let module_parameters: Vec<String> =
         rows.module_parameters.iter().map(|id| owned(id)).collect();
     let (system_ports, inputs, readers) = trace_inputs(m, imports)?;
+    let doors = door_types(m, imports);
+    let door_items = super::rust_codec_door::rust_door_items(&doors);
+    let (door_decode, door_encode) = super::rust_codec_door::rust_door_dispatch(&doors);
 
     let l = LangCtx::new(Language::Rust, imports);
     let mut ctx = l.base_context(&m.name);
     ctx.insert("system_ports".into(), serde_json::json!(system_ports));
     ctx.insert("inputs".into(), serde_json::Value::Array(inputs));
     ctx.insert("readers".into(), serde_json::Value::Array(readers));
+    ctx.insert("door_items".into(), serde_json::json!(door_items));
+    if !doors.is_empty() {
+        ctx.insert("door_decode".into(), serde_json::json!(door_decode));
+        ctx.insert("door_encode".into(), door_encode.into());
+    }
     ctx.insert("configuration_name".into(), m.name.clone().into());
     ctx.insert("mtc_type".into(), owned(&rows.mtc.machine).into());
     ctx.insert("ptc_types".into(), serde_json::json!(ptcs));
@@ -192,17 +200,67 @@ fn trace_inputs(
             serde_json::json!({
                 "port": literal(arm.port),
                 "type": literal(&arm.type_name),
-                "event": format!(
-                    "super::{}::EVENT_NAME",
-                    filters::to_snake_case(arm.record.name.clone())
-                ),
+                "event": event_name(arm.record),
                 "read": format!("read_{}", arm.type_name),
                 "canonical": format!("canonical_{}", arm.type_name),
+                "octets": is_codec_message(arm.record),
             })
         })
         .collect();
     let system_ports = traced.system_ports.iter().map(|id| literal(id)).collect();
     Ok((system_ports, inputs, readers))
+}
+
+/// The event a message of the record `record` travels under, as the unit it is
+/// generated as declares it ([`crate::forge::record_view::record_unit`]).
+fn event_name(record: &crate::forge::value_type::ScopedRecord) -> String {
+    format!(
+        "super::{}::EVENT_NAME",
+        filters::to_snake_case(crate::forge::record_view::record_unit(record))
+    )
+}
+
+/// Whether `record` is the record view of a codec message type, a message of
+/// which a trace may hold as its octets (docs/adr/0102, section 2.1).
+fn is_codec_message(record: &crate::forge::value_type::ScopedRecord) -> bool {
+    crate::forge::record_view::record_unit(record) != record.name
+}
+
+/// Each codec message type the system ports of the configuration `m` carry,
+/// once, in document order, with its door, which the import enrichment
+/// planned for the port type that carries it (docs/adr/0102, section 2.2):
+/// decoded where a port takes it in, and encoded wherever it is carried.
+fn door_types<'a>(
+    m: &TestConfigurationModel,
+    imports: &'a [ImportContext],
+) -> Vec<super::rust_codec_door::DoorType<'a>> {
+    let mut types: Vec<super::rust_codec_door::DoorType<'a>> = Vec::new();
+    for port in &m.system_ports {
+        let Some(port_type) = imports
+            .iter()
+            .find(|import| import.alias == port.port_type)
+            .and_then(|import| import.test_port_type.as_ref())
+        else {
+            continue;
+        };
+        for (alias, door) in &port_type.doors {
+            let Some(record) = port_type.scope.records.get(alias) else {
+                continue;
+            };
+            let type_name = super::test_template_walk::log_type_name(record);
+            let decoded = port_type.inputs.iter().any(|input| input == alias);
+            match types.iter_mut().find(|held| held.type_name == type_name) {
+                Some(held) => held.decoded |= decoded,
+                None => types.push(super::rust_codec_door::DoorType {
+                    type_name,
+                    door,
+                    event: event_name(record),
+                    decoded,
+                }),
+            }
+        }
+    }
+    types
 }
 
 // ── §11.7: the test case ───────────────────────────────────────

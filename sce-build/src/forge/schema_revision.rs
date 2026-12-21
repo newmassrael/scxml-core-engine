@@ -1332,10 +1332,64 @@ pub fn enum_documents(model: &crate::model::SCXMLModel, base_dir: &Path) -> Enum
             ForgeKind::EventSchema => {
                 schema_enum_documents(import, base_dir, base_dir, &mut walked, &mut documents);
             }
+            ForgeKind::Codec if model.test_component.is_some() => {
+                message_enum_documents(import, base_dir, &mut documents);
+            }
             _ => {}
         }
     }
     documents
+}
+
+/// Note in `documents` the enum document each enum field of each record the
+/// record view of the codec `import` derives names (docs/adr/0102, section
+/// 1.1), by the record's event and the field's id: a test component holds
+/// those records as records it imports
+/// ([`crate::forge::record_view::bind_messages`]), so their enum fields are
+/// named as an imported schema's are. The enum is the document the view's
+/// scope reads it from, by its identity. A view that cannot be read is left
+/// out: the binding of the views refuses it.
+fn message_enum_documents(
+    import: &crate::forge::model::ForgeImport,
+    base_dir: &Path,
+    documents: &mut EnumDocuments,
+) {
+    let Ok(view) = crate::forge::record_view::message_view(base_dir, import) else {
+        return;
+    };
+    for (_, schema, scoped) in &view.made {
+        let mut fields = BTreeMap::new();
+        for field in &schema.fields {
+            let Some(reference) = field.sce_type.enum_leaf() else {
+                continue;
+            };
+            let Some(declared) = scoped.scope.enums.get(&reference.alias) else {
+                continue;
+            };
+            if let Some(document) = enum_document_at(&declared.identity, base_dir) {
+                fields.insert(field.id.clone(), document);
+            }
+        }
+        documents
+            .by_field
+            .entry(schema.event_name.clone())
+            .or_insert(fields);
+    }
+}
+
+/// The enum document of the identity `identity` (the canonical path of a file,
+/// or the `sce:std/` name of a standard document), keyed from `base_dir`
+/// ([`document_key`]); `None` for one that cannot be read or is no enum.
+fn enum_document_at(identity: &str, base_dir: &Path) -> Option<EnumDocument> {
+    let crate::forge::import_source::Imported { source, parsed } =
+        crate::forge::import_source::imported_src(base_dir, identity, &Default::default()).ok()?;
+    match parsed?.document {
+        ForgeDocument::Enum(model) => Some(EnumDocument {
+            key: document_key(base_dir, &source.path),
+            model,
+        }),
+        _ => None,
+    }
 }
 
 /// The enum document `import`, written relative to `dir`, names, keyed from
