@@ -14,10 +14,22 @@
     // docs/adr/0045: a session a host starts and gives no id draws one, a UUID version 4
     // in the one spelling every backend draws, since `_sessionid` is an XML Nmtoken that
     // another session addresses it by and a saved state names it by.
+    //
+    // docs/adr/0150, D6: a child takes the incarnation of its tree's root from its parent with
+    // its id, so every session of a tree holds its root's; a root keeps the one it drew.
     void ensureSessionId() const {
         if (!sessionId_.has_value()) {
 {% if model.needs_parent_template %}
-            sessionId_ = childSessionId_.empty() ? ::SCE::SessionId::draw() : childSessionId_;
+            if (childSessionId_.empty()) {
+                sessionId_ = ::SCE::SessionId::draw();
+            } else {
+                sessionId_ = childSessionId_;
+                if constexpr (::SCE::Core::HasMachineSessionIncarnationTrait<ParentStateMachine>::value) {
+                    if (parent_ != nullptr) {
+                        incarnation_ = parent_->getPolicy().sessionIncarnation();
+                    }
+                }
+            }
 {% else %}
             sessionId_ = ::SCE::SessionId::draw();
 {% endif %}
@@ -42,6 +54,23 @@
             throw std::invalid_argument(*refusal);
         }
         sessionId_ = std::move(id);
+    }
+
+    // docs/adr/0150, D6: the incarnation of this session's root, which a request to a host
+    // invoker carries beside the id and a saved state writes at its root: the one the root drew
+    // with its id, the one a child takes of its tree's root, or the one a restore bound; none
+    // for a session restored from a saved state that held none, which keeps the identity it
+    // was started under.
+    std::optional<::SCE::SessionId::Incarnation> sessionIncarnation() const {
+        ensureSessionId();
+        return incarnation_;
+    }
+
+    // docs/adr/0150, D6: the incarnation the session carries on under, bound with its id: the
+    // saved root's by a restore, none for a tree saved before format 5, or the one a host gives.
+    // It writes the policy, as `bindSessionId` does.
+    void bindIncarnation(std::optional<::SCE::SessionId::Incarnation> incarnation) {
+        incarnation_ = incarnation;
     }
 
 {% if model.needs_script_engine %}
