@@ -17,8 +17,10 @@
 //! may supply, the bearer tokens it issues are kept, as their digests, in a
 //! [`CredentialStore`] it may supply, and the values of the key-value feature
 //! are kept in the [`KvStore`] it was built with
-//! ([`ReferenceHost::with_kv_store`]): the host's semantics are fixed and what
-//! it reads is not, which is what lets a scenario judge it.
+//! ([`ReferenceHost::with_kv_store`]), and the credentials its outbound
+//! exchanges present are configured as [`OutboundCredential`]s, their secrets
+//! kept in an [`OutboundCredentialStore`] it may supply: the host's semantics
+//! are fixed and what it reads is not, which is what lets a scenario judge it.
 //!
 //! A transport that reaches the network for a server checks where each request
 //! goes against a [`destination::DestinationPolicy`] (docs/adr/0109, D4): the
@@ -48,6 +50,7 @@ pub mod keys;
 mod kv;
 mod model;
 mod notify;
+mod outbound;
 pub mod password;
 mod serve;
 
@@ -67,6 +70,10 @@ pub use model::{
     ExhaustiveProvider, GenerateRequest, Generation, ModelProvider, OutcomeClass, ScriptedAnswer,
     ScriptedProvider, ANSWER_MAX_BYTES, TEMPERATURE_MAX_MILLI,
 };
+pub use outbound::{
+    provision_credential, CredentialKind, OutboundCredential, Secret, TokenEndpoint, CLAIM_MS,
+    CREDENTIAL_NAME_MAX,
+};
 pub use sce_rust_crypto::audit::{AuditError, Verdict as AuditVerdict};
 pub use sce_rust_crypto::keyring::KeyError;
 pub use sce_rust_crypto::keyring::Keyring;
@@ -74,7 +81,7 @@ pub use sce_rust_crypto::random::{RandomSource, ScriptedRandom, SystemRandom};
 pub use sce_rust_runtime::AnswerSchema;
 pub use sce_rust_session_store::{
     AuditStore, CredentialStore, ExchangeStore, Failure as StoreFailure, JournalStore, KvStore,
-    MemoryCredentials, MemoryStore, TokenRow, TokenStore,
+    MemoryCredentials, MemoryStore, OutboundCredentialStore, TokenRow, TokenStore,
 };
 pub use serve::{serve, Shared};
 
@@ -342,6 +349,14 @@ pub struct ReferenceHost<T: Transport> {
     /// What the deployment states of the servers its exchanges reach; a host
     /// given none does not serve `sce-host-http-exchange`.
     pub(crate) exchange_policy: Option<ExchangePolicy>,
+    /// The secrets of the credentials its exchanges present, with the access
+    /// tokens it obtained and the generation each refresh is written over
+    /// (docs/adr/0150, D5): in memory until the embedding gives the store the
+    /// processes that share its credentials share.
+    pub(crate) outbound: Arc<dyn OutboundCredentialStore>,
+    /// The credentials the deployment configured, by name; an exchange that
+    /// names another fails `credential_refused`.
+    pub(crate) outbound_credentials: BTreeMap<String, OutboundCredential>,
 }
 
 /// A start the host was given: the operation, the invocation's id, the
@@ -400,6 +415,8 @@ impl<T: Transport> ReferenceHost<T> {
             passwords: password::Passwords::default(),
             exchanges: Arc::new(MemoryStore::new()),
             exchange_policy: None,
+            outbound: Arc::new(MemoryStore::new()),
+            outbound_credentials: BTreeMap::new(),
         }
     }
 
@@ -657,6 +674,28 @@ impl<T: Transport> ReferenceHost<T> {
         self.exchanges = store;
     }
 
+    /// Present `credentials` to the servers of `sce-host-http-exchange` from
+    /// here on, each by its name, in place of those configured before
+    /// (docs/adr/0150, D5). Their secrets are in the outbound credential store
+    /// ([`Self::set_outbound_credential_store`], [`provision_credential`]).
+    pub fn set_outbound_credentials(
+        &mut self,
+        credentials: impl IntoIterator<Item = OutboundCredential>,
+    ) {
+        self.outbound_credentials = credentials
+            .into_iter()
+            .map(|credential| (credential.name().to_string(), credential))
+            .collect();
+    }
+
+    /// Keep the secrets of the outbound credentials in `store` from here on:
+    /// one every process that presents them shares, so that a refresh token
+    /// is redeemed once among them, sealed at rest
+    /// (`sce_rust_crypto::sealed::Sealed`; docs/adr/0150, D5).
+    pub fn set_outbound_credential_store(&mut self, store: Arc<dyn OutboundCredentialStore>) {
+        self.outbound = store;
+    }
+
     /// Whether the host serves `operation`: a standard type, and, for
     /// `sce-host-http-exchange`, a host given its policy
     /// ([`Self::set_exchange_policy`]).
@@ -858,7 +897,9 @@ impl<T: Transport> ReferenceHost<T> {
                 argument("body"),
                 &self.bounds,
             ),
-            exchange::HTTP_EXCHANGE => exchange::refuses(params, &self.bounds),
+            exchange::HTTP_EXCHANGE => {
+                exchange::refuses(params, &self.bounds, &self.outbound_credentials)
+            }
             MODEL_GENERATE => model::refuses(&self.answer_schemas, id, params),
             signing_or_sealing if cose::OPERATIONS.contains(&signing_or_sealing) => {
                 cose::refuses(signing_or_sealing, params, &self.bounds)
