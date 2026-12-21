@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The named bounds of the records a host judges a request and its answer by
-//! (docs/SCE_HOST_FEATURES.md, sections 10 to 12; docs/adr/0109, D17).
+//! (docs/SCE_HOST_FEATURES.md, sections 5 and 10 to 12; docs/adr/0109, D17;
+//! docs/adr/0150, D1), and of what a network transport reads of a response.
 //!
 //! Each is a bound the library's records name (`bytes[cose_payload=4096]`),
 //! which a build moves with `sce-codegen --limit name=N`. The machine a build
@@ -44,6 +45,23 @@ pub struct NamedBounds {
     /// `sce-host-journal-read` answers holds (docs/adr/0114, D6, amended
     /// 2026-12-02).
     pub journal_origin: usize,
+    /// `http_url`: the URL `sce-host-http-fetch` sends its request to
+    /// (docs/adr/0150, D1).
+    pub http_url: usize,
+    /// `http_request_headers`: the header lines of its request.
+    pub http_request_headers: usize,
+    /// `http_request_body`: the body of its request.
+    pub http_request_body: usize,
+    /// `http_response_headers`: the header lines of the answer it gives.
+    pub http_response_headers: usize,
+    /// `http_response_body`: the body of the answer it gives, which is the
+    /// most of a body a network transport reads into a record.
+    pub http_response_body: usize,
+    /// `http_response_head`: the most of a response's head, its status line
+    /// and every field with its framing, a network transport reads. No record
+    /// names it; the build holds `http_response_headers` to at most it, since
+    /// the answer's header lines are made from the head (docs/adr/0150, D1).
+    pub http_response_head: usize,
 }
 
 impl NamedBounds {
@@ -59,6 +77,12 @@ impl NamedBounds {
         journal_page: 64,
         journal_page_bytes: 65536,
         journal_origin: 256,
+        http_url: 2048,
+        http_request_headers: 2048,
+        http_request_body: 16384,
+        http_response_headers: 4096,
+        http_response_body: 16384,
+        http_response_head: 65536,
     };
 }
 

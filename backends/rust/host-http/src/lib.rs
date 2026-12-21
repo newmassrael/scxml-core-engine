@@ -25,7 +25,9 @@
 //!   fails `network`.
 //! * **How much it reads.** A body past [`NetworkSettings::max_response_bytes`]
 //!   or a head past [`NetworkSettings::max_header_bytes`] fails
-//!   `response_too_large`, and nothing of it is kept.
+//!   `response_too_large`, and nothing of it is kept. Each is a named bound
+//!   the host serves at, `http_response_body` and `http_response_head`
+//!   ([`NetworkSettings::bounded_by`]; docs/adr/0150, D1).
 //! * **What it writes.** The request's own header lines, and `host` and
 //!   `content-length`, which it writes itself. A request that names one of the
 //!   fields that frame or route the message ([`TRANSPORT_FIELDS`]) is not sent
@@ -47,9 +49,7 @@ use hyper_util::rt::TokioIo;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::ClientConfig;
 use sce_rust_host_features::destination::{Destination, DestinationPolicy, Scheme};
-use sce_rust_host_features::{
-    HttpRequest, HttpResponse, Transport, TransportFailure, HTTP_BODY_MAX_BYTES,
-};
+use sce_rust_host_features::{HttpRequest, HttpResponse, NamedBounds, Transport, TransportFailure};
 /// The default provider, for a host that has no reason to choose another.
 #[cfg(feature = "default-provider")]
 pub use sce_rust_tls::default_provider;
@@ -105,11 +105,12 @@ impl Default for Timeouts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkSettings {
     pub timeouts: Timeouts,
-    /// The most bytes of a response's body read; the default is the bound of
-    /// the result record's `body`.
+    /// The most bytes of a response's body read: the named bound
+    /// `http_response_body`, the bound of the result record's `body`.
     pub max_response_bytes: usize,
-    /// The most bytes of a response's head read. hyper reads a head in a
-    /// buffer of at least 8192 bytes, so a smaller bound reads as 8192.
+    /// The most bytes of a response's head read: the named bound
+    /// `http_response_head`. hyper reads a head in a buffer of at least 8192
+    /// bytes, so a smaller bound reads as 8192.
     pub max_header_bytes: usize,
     /// Authorities (each a DER certificate) believed beside those the
     /// operating system believes: a deployment's private authority. Refused on
@@ -120,15 +121,26 @@ pub struct NetworkSettings {
     pub proxy: Option<Proxy>,
 }
 
-impl Default for NetworkSettings {
-    fn default() -> Self {
+impl NetworkSettings {
+    /// The settings of a transport that reads a response to the named bounds
+    /// `bounds` its host serves at (docs/adr/0150, D1): a body to
+    /// `http_response_body` and a head to `http_response_head`, the numbers
+    /// the build of the machine gave them; every other setting its default.
+    pub fn bounded_by(bounds: &NamedBounds) -> Self {
         Self {
             timeouts: Timeouts::default(),
-            max_response_bytes: HTTP_BODY_MAX_BYTES,
-            max_header_bytes: 65536,
+            max_response_bytes: bounds.http_response_body,
+            max_header_bytes: bounds.http_response_head,
             extra_authorities: Vec::new(),
             proxy: None,
         }
+    }
+}
+
+impl Default for NetworkSettings {
+    /// The settings at the library's numbers ([`NamedBounds::LIBRARY`]).
+    fn default() -> Self {
+        Self::bounded_by(&NamedBounds::LIBRARY)
     }
 }
 
@@ -508,6 +520,28 @@ mod tests {
         let config = client_tls(&[], Arc::clone(&narrowed)).expect("the platform's verifier");
         assert!(Arc::ptr_eq(config.crypto_provider(), &narrowed));
         assert_eq!(names(config.crypto_provider()), vec![NamedGroup::secp256r1]);
+    }
+
+    /// docs/adr/0150, D1: a transport reads a body and a head to the named
+    /// bounds its host serves at, and the default is the library's numbers.
+    /// Red if `bounded_by` reads a literal for either.
+    #[test]
+    fn a_transport_reads_a_response_to_the_named_bounds_it_is_given() {
+        let moved = NamedBounds {
+            http_response_body: 65536,
+            http_response_head: 131072,
+            ..NamedBounds::LIBRARY
+        };
+        let settings = NetworkSettings::bounded_by(&moved);
+        assert_eq!(
+            (settings.max_response_bytes, settings.max_header_bytes),
+            (65536, 131072)
+        );
+        let library = NetworkSettings::default();
+        assert_eq!(
+            (library.max_response_bytes, library.max_header_bytes),
+            (16384, 65536)
+        );
     }
 
     #[test]
