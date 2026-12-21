@@ -179,21 +179,28 @@ const char *sce_hf_start_operation(const sce_hf_host_t *host, size_t index);
 const char *sce_hf_start_id(const sce_hf_host_t *host, size_t index);
 size_t sce_hf_start_param_count(const sce_hf_host_t *host, size_t index);
 void sce_hf_start_param(const sce_hf_host_t *host, size_t index, size_t param, const char **name, const char **value);
-/** The rest of a start's identity: the session that started it, and which
-    start of its `<invoke>` in that session it is. */
+/** The rest of a start's identity: the session that started it, which
+    start of its `<invoke>` in that session it is, and the incarnation of
+    that session's root, NULL for none (docs/adr/0150, D6). */
 const char *sce_hf_start_session_id(const sce_hf_host_t *host, size_t index);
 uint64_t sce_hf_start_number(const sce_hf_host_t *host, size_t index);
+const sce_incarnation_t *sce_hf_start_incarnation(const sce_hf_host_t *host, size_t index);
 void sce_hf_clear_starts(sce_hf_host_t *host);
 
 /** The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1,
-    "Identity"): the session that started it, the `<invoke>`'s id, and which
-    start of that `<invoke>` in that session it is. A restore starts a running
-    invocation again under the identity it had, so two starts with one identity
-    are one operation asked twice. */
+    "Identity"): the session that started it, the incarnation of that session's
+    root, the `<invoke>`'s id, and which start of that `<invoke>` in that
+    session it is. A restore starts a running invocation again under the
+    identity it had, so two starts with one identity are one operation asked
+    twice, and a session made again under the same id holds another
+    incarnation, so its starts are other operations (docs/adr/0150, D6). */
 typedef struct sce_hf_invocation_s {
     const char *session_id;
     const char *id;
     uint64_t start;
+    /** The incarnation of the session's root; NULL for a session that holds
+        none, which is known by the other three alone. */
+    const sce_incarnation_t *incarnation;
 } sce_hf_invocation_t;
 
 /** Start the operation of `invocation` with the parameters

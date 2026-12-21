@@ -4,7 +4,9 @@
  *
  * The id of a session on the C11 backend: what a host may give the root session
  * of a machine it starts (`<machine>_init_with_session_id`), and what a saved
- * state names a session by (`sce/saved_values.h`).
+ * state names a session by (`sce/saved_values.h`); and the incarnation of a
+ * root session (docs/adr/0150, D6), which a host gives with the id
+ * (`<machine>_init_with_session_identity`).
  *
  * The data model binds `_sessionid` when the session starts and keeps it until
  * the session ends, and the id is an XML NMTOKEN; another session addresses this one
@@ -121,6 +123,61 @@ SCE_C_UNUSED static inline bool sce_session_id_is_nmtoken(const char *id, uint32
             return false;
         }
     }
+    return true;
+}
+
+/* The bytes of an incarnation, and the digits a saved state writes it in. */
+#define SCE_INCARNATION_LEN 16u
+#define SCE_INCARNATION_TEXT_LEN 32u
+
+/* The incarnation of a root session (docs/adr/0150, D6): 16 bytes that tell a session made again
+ * under the id an earlier one had from it. Every session of a tree holds its root's, a restore
+ * keeps it, and a host keys what it keeps of an invocation under it. This runtime reads no source
+ * of randomness, so a host draws it with the id it gives; a session given none holds none, as one
+ * restored from a state saved before format 5 does, and is known by its id alone. */
+typedef struct sce_incarnation_s {
+    uint8_t bytes[SCE_INCARNATION_LEN];
+} sce_incarnation_t;
+
+/* `incarnation` as a saved state writes it: its 16 bytes in 32 lowercase hexadecimal digits,
+ * terminated, into `out`. */
+SCE_C_UNUSED static inline void sce_incarnation_text(const sce_incarnation_t *incarnation,
+                                                     char out[SCE_INCARNATION_TEXT_LEN + 1u]) {
+    static const char digits[] = "0123456789abcdef";
+    for (size_t at = 0u; at < SCE_INCARNATION_LEN; ++at) {
+        out[2u * at] = digits[incarnation->bytes[at] >> 4];
+        out[2u * at + 1u] = digits[incarnation->bytes[at] & 0x0Fu];
+    }
+    out[SCE_INCARNATION_TEXT_LEN] = '\0';
+}
+
+/* The value of one lowercase hexadecimal digit, or -1 for any other byte. */
+SCE_C_UNUSED static inline int sce_incarnation_digit_(char digit) {
+    if (digit >= '0' && digit <= '9') {
+        return digit - '0';
+    }
+    if (digit >= 'a' && digit <= 'f') {
+        return digit - 'a' + 10;
+    }
+    return -1;
+}
+
+/* The incarnation the `len` bytes of `text` spell, into `out`: true for 32 lowercase hexadecimal
+ * digits, false for any other text, which leaves `out` as it was. */
+SCE_C_UNUSED static inline bool sce_incarnation_of_text(const char *text, size_t len, sce_incarnation_t *out) {
+    sce_incarnation_t read = {{0u}};
+    if (text == NULL || len != SCE_INCARNATION_TEXT_LEN) {
+        return false;
+    }
+    for (size_t at = 0u; at < SCE_INCARNATION_LEN; ++at) {
+        const int high = sce_incarnation_digit_(text[2u * at]);
+        const int low = sce_incarnation_digit_(text[2u * at + 1u]);
+        if (high < 0 || low < 0) {
+            return false;
+        }
+        read.bytes[at] = (uint8_t)((high << 4) | low);
+    }
+    *out = read;
     return true;
 }
 

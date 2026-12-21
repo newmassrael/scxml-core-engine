@@ -8,11 +8,10 @@
 // `statechart_static_delayed_host_send.scxml` is a `datamodel="sce-static"` document, generated
 // with the processor declaration: the send is armed by the code the generator emitted, with its
 // two typed `<param>`s read from the machine's fields, and saved and restored by the `_save` and
-// `_restore` the generator emitted. The text this backend writes is the format-3
+// `_restore` the generator emitted. The text this backend writes is the shared
 // `saved/statechart_static_delayed_host_send_waiting.json` (docs/adr/0090), its root given the id
-// the fixtures name it by; the format-1 text of the same run, under `saved/format1/`, still
-// restores. A C11 root draws its own id, so the text a run saves is held to the shared one once
-// the id it drew is replaced by the shared one.
+// and the incarnation the fixtures name it by (docs/adr/0150, D6), which a host gives a C11 root;
+// the format-1 text of the same run, under `saved/format1/`, still restores.
 //
 // The run `start`, `bump` changes `job` after the send was armed, so the request the wait carries
 // (`job` 7) is told from one evaluated again when the wait ends (`job` 8): a restore hands the
@@ -38,13 +37,13 @@
 #include <string.h>
 
 #include "../require_started.h"
+#include "../shared_fixture_identity.h"
 
 #ifndef SCE_HOST_SAVED_FIXTURES_DIR
 #error "SCE_HOST_SAVED_FIXTURES_DIR names sce-build/tests/fixtures/host_processor/saved; the build defines it"
 #endif
 
 #define DECLARED_TYPE "x-sce-host"
-#define SHARED_ROOT "fixture-root"
 
 // 2023-11-14T22:13:20Z, the wall-clock moment the shared instance was saved at.
 #define SAVED_AT_MS INT64_C(1700000000000)
@@ -122,26 +121,6 @@ static void shared_text(bool format1, char *out, size_t cap) {
     out[n] = '\0';
 }
 
-// `text` with every `from` made `to`.
-static void replace_all(const char *text, const char *from, const char *to, char *out, size_t cap) {
-    const size_t from_len = strlen(from);
-    const size_t to_len = strlen(to);
-    size_t at = 0u;
-    while (*text != '\0' && at + 1u < cap) {
-        if (strncmp(text, from, from_len) == 0) {
-            if (at + to_len + 1u >= cap) {
-                break;
-            }
-            memcpy(out + at, to, to_len);
-            at += to_len;
-            text += from_len;
-        } else {
-            out[at++] = *text++;
-        }
-    }
-    out[at] = '\0';
-}
-
 static void drive(machine_t *sm, const char *event) {
     M(event_with_meta_t) meta;
     memset(&meta, 0, sizeof(meta));
@@ -167,8 +146,9 @@ static void waiting(machine_t *sm) {
     memset(&host, 0, sizeof(host));
     memset(&wiring, 0, sizeof(wiring));
     CHECK(sce_host_registry_register(&wiring, DECLARED_TYPE, handler, &host), "the processor registers");
-    REQUIRE_STARTED(M(init_with_clock_and_host_processors)(sm, sce_clock_manual(0u), &wiring),
-                    STATECHART_STATIC_DELAYED_HOST_SEND_START_OK);
+    const sce_incarnation_t incarnation = sce_fixture_incarnation();
+    REQUIRE_STARTED(M(init_with_session_identity)(sm, SCE_FIXTURE_ROOT_ID, &incarnation, sce_clock_manual(0u), &wiring),
+                    SCE_START_REFUSAL_NONE);
     drive(sm, "start");
     drive(sm, "bump");
     M(advance_time_ms)(sm, WAITED_MS);
@@ -177,14 +157,12 @@ static void waiting(machine_t *sm) {
 }
 
 static bool saved_as_shared(const machine_t *sm, char *out, size_t cap) {
-    static char text[TEXT_CAP];
     size_t len = 0u;
     sce_saved_error_t err;
-    if (!M(save)(sm, SAVED_AT_MS, text, sizeof(text), &len, &err)) {
+    if (!M(save)(sm, SAVED_AT_MS, out, cap, &len, &err)) {
         CHECK(false, "the machine saves: %s", err.message);
         return false;
     }
-    replace_all(text, M(session_id)(sm), SHARED_ROOT, out, cap);
     return true;
 }
 

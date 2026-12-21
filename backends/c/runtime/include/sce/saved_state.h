@@ -6,7 +6,7 @@
  * boundary and restored into a new process (SCE Accepted Subset §2.15, E17;
  * docs/adr/0045), on the C11 backend.
  *
- * The format is one JSON document (`sce-saved-state`, format 1, 2 or 3), the same
+ * The format is one JSON document (`sce-saved-state`, format 1 to 5), the same
  * on every backend, so what one backend saved another reads. This header is the
  * part of the C11 side that is the same for every machine: it judges the
  * members of a session (the words of a refusal are the other backends'), hands
@@ -30,6 +30,7 @@
 #include "sce/link_table.h"
 #include "sce/saved_json.h"
 #include "sce/saved_values.h"
+#include "sce/session_id.h"
 #include "sce/types.h"
 #include <stdint.h>
 
@@ -48,20 +49,24 @@ extern "C" {
  * `<invoke>` in its session it is, and each session's count of those starts (docs/adr/0107, D4):
  * a restore starts a running invocation again under the number it had. */
 #define SCE_SAVED_FORMAT_4 4
-/* The newest format this runtime writes; it reads this one, format 3, format 2 and format 1. */
-#define SCE_SAVED_FORMAT SCE_SAVED_FORMAT_4
+/* The tree of format 4, with the incarnation of the tree's root, written once, at the root, right
+ * after its id (docs/adr/0150, D6): every session of the tree holds it. */
+#define SCE_SAVED_FORMAT_5 5
+/* The newest format this runtime writes; it reads this one and formats 4, 3, 2 and 1. */
+#define SCE_SAVED_FORMAT SCE_SAVED_FORMAT_5
 
 /* The stability status of the saved-state wire surface, held in lockstep with
  * `x-sce-schema-status` in `schemas/sce-saved-state.v1.schema.json`,
- * `schemas/sce-saved-state.v2.schema.json`, `schemas/sce-saved-state.v3.schema.json` and
- * `schemas/sce-saved-state.v4.schema.json` (SCE_WIRE_CONTRACTS.md). */
+ * `schemas/sce-saved-state.v2.schema.json`, `schemas/sce-saved-state.v3.schema.json`,
+ * `schemas/sce-saved-state.v4.schema.json` and `schemas/sce-saved-state.v5.schema.json`
+ * (SCE_WIRE_CONTRACTS.md). */
 #define SCE_SAVED_SCHEMA_STATUS "pre-release"
 
-/* Whether a text of `form` is a tree of sessions: formats 2, 3 and 4 have the one grammar of a
- * tree, and differ in how a record holds its origin and whether a host-run invocation holds its
- * start number. */
+/* Whether a text of `form` is a tree of sessions: formats 2 to 5 have the one grammar of a tree,
+ * and differ in how a record holds its origin, whether a host-run invocation holds its start
+ * number, and whether the root holds its incarnation. */
 static inline bool sce_saved_format_is_tree(int form) {
-    return form == SCE_SAVED_FORMAT_2 || form == SCE_SAVED_FORMAT_3 || form == SCE_SAVED_FORMAT_4;
+    return form >= SCE_SAVED_FORMAT_2 && form <= SCE_SAVED_FORMAT_5;
 }
 
 /* The most bytes of a session id, a text or a name a refusal quotes. */
@@ -167,9 +172,14 @@ static inline bool sce_saved_text_into(sce_jv_t v, const char *what, char *dst, 
  * names, and so is each element of those that hold elements. What an element
  * means to the machine is the machine's to judge. */
 typedef struct sce_saved_session_s {
-    int format;                  /* SCE_SAVED_FORMAT_1, _2, _3 or _4 */
-    sce_jv_t shape;              /* a text */
-    sce_jv_t session_id;         /* a text; a tree only */
+    int format;          /* SCE_SAVED_FORMAT_1 to _5 */
+    sce_jv_t shape;      /* a text */
+    sce_jv_t session_id; /* a text; a tree only */
+    /* The incarnation of the tree's root, 32 lowercase hexadecimal digits; valid when
+     * `has_incarnation`, which only the root of a text of format 5 or later may be, and which a
+     * root saved before format 5 and written again is not (docs/adr/0150, D6). */
+    sce_jv_t incarnation;
+    bool has_incarnation;
     sce_jv_t configuration;      /* an array of texts: the state ids */
     sce_jv_t current;            /* a text */
     sce_jv_t variables;          /* an object */
@@ -178,7 +188,7 @@ typedef struct sce_saved_session_s {
     sce_jv_t invokes;            /* format 1: an array of ids; a tree: an array of children */
     sce_jv_t invoke_starts;      /* an object of counts; a tree only */
     sce_jv_t host_invokes;       /* an array of host-run invocations */
-    sce_jv_t host_invoke_starts; /* an object of counts; format 4 only (docs/adr/0107, D4) */
+    sce_jv_t host_invoke_starts; /* an object of counts; format 4 and later (docs/adr/0107, D4) */
     sce_jv_t external;           /* an array of events */
     sce_jv_t revisions;          /* an object; valid when `has_revisions` */
     bool has_revisions;
@@ -911,7 +921,7 @@ static inline bool sce_saved_host_invoke_read(sce_jv_t v, const char *what, int 
     }
     memset(out, 0, sizeof(*out));
     out->start = 1;
-    if (form == SCE_SAVED_FORMAT_4) {
+    if (form >= SCE_SAVED_FORMAT_4) {
         sce_jv_t start;
         char at[SCE_SAVED_AT_LEN];
         (void)snprintf(at, sizeof(at), "%s.start", what);
@@ -970,6 +980,11 @@ static inline bool sce_saved_child_read(sce_jv_t v, size_t index, int form, sce_
     }
     if (sce_jv_get(out->session, "format", &unused)) {
         return sce_saved_refuse(err, "'%s' states a format, which only the root of a tree does", at);
+    }
+    /* docs/adr/0150, D6: a child holds its root's incarnation, which the text holds once, at the
+     * root. */
+    if (sce_jv_get(out->session, "incarnation", &unused)) {
+        return sce_saved_refuse(err, "'%s' holds an incarnation, which only the root of a tree does", at);
     }
     if (!sce_saved_session_read(out->session, form, &session, err)) {
         return sce_saved_within(err, at);
@@ -1191,9 +1206,9 @@ static inline bool sce_saved_session_read(sce_jv_t members, int form, sce_saved_
             return false;
         }
     }
-    /* docs/adr/0107, D4: format 4's count of host-run starts. An earlier format counted none, and
-     * sce_saved_host_invoke_start reads it as 1 for each invocation it lists. */
-    if (form == SCE_SAVED_FORMAT_4) {
+    /* docs/adr/0107, D4: the count of host-run starts of format 4 and later. An earlier format
+     * counted none, and sce_saved_host_invoke_start reads it as 1 for each invocation it lists. */
+    if (form >= SCE_SAVED_FORMAT_4) {
         if (!sce_jv_get(members, "hostinvokestarts", &counted)) {
             return sce_saved_refuse(err, "the saved state has no 'hostinvokestarts'");
         }
@@ -1342,9 +1357,51 @@ static inline bool sce_saved_session_read(sce_jv_t members, int form, sce_saved_
     return true;
 }
 
-/* Reads `sce-saved-state` JSON, of format 1, 2 or 3, giving the root session. Judges the text as
+/* The incarnation `root`, the root of a text of `form`, holds (docs/adr/0150, D6), judged: its
+ * `incarnation`, 16 bytes written as 32 lowercase hexadecimal digits, in a text of format 5 or
+ * later, where a root saved before format 5 and written again holds none, and none in a text of an
+ * earlier format, which is refused if it holds one. */
+static inline bool sce_saved_incarnation_read_(sce_jv_t root, int form, sce_saved_session_t *out,
+                                               sce_saved_error_t *err) {
+    char text[SCE_INCARNATION_TEXT_LEN + 1u];
+    sce_incarnation_t incarnation;
+    out->has_incarnation = sce_jv_get(root, "incarnation", &out->incarnation);
+    if (!out->has_incarnation) {
+        return true;
+    }
+    if (form < SCE_SAVED_FORMAT_5) {
+        return sce_saved_refuse(err,
+                                "the saved state is format %d and holds an 'incarnation', which a text of format %d or "
+                                "later holds",
+                                form, SCE_SAVED_FORMAT_5);
+    }
+    if (sce_jv_kind(out->incarnation) != SCE_JSON_STRING) {
+        return sce_saved_refuse(err, "'incarnation' is not a text");
+    }
+    if (sce_jv_string_len(out->incarnation) != SCE_INCARNATION_TEXT_LEN ||
+        !sce_jv_string(out->incarnation, text, sizeof(text), NULL) ||
+        !sce_incarnation_of_text(text, SCE_INCARNATION_TEXT_LEN, &incarnation)) {
+        char quoted[SCE_SAVED_QUOTE_LEN];
+        sce_saved_quote_(out->incarnation, quoted, sizeof(quoted));
+        return sce_saved_refuse(err, "'incarnation' (%s) is not 16 bytes written as 32 lowercase hexadecimal digits",
+                                quoted);
+    }
+    return true;
+}
+
+/* The incarnation `session` holds, read into `out`; false for a session that holds none. The
+ * reader judged the text, so one it holds is read whole. */
+static inline bool sce_saved_incarnation(const sce_saved_session_t *session, sce_incarnation_t *out) {
+    char text[SCE_INCARNATION_TEXT_LEN + 1u];
+    if (!session->has_incarnation || !sce_jv_string(session->incarnation, text, sizeof(text), NULL)) {
+        return false;
+    }
+    return sce_incarnation_of_text(text, SCE_INCARNATION_TEXT_LEN, out);
+}
+
+/* Reads `sce-saved-state` JSON, of format 1 to 5, giving the root session. Judges the text as
  * JSON first, then its `format`, before any other member, then the members of the session and, in
- * a tree, of every session below it. */
+ * a tree, of every session below it, and last the root's incarnation. */
 static inline bool sce_saved_read(const char *text, size_t len, sce_saved_session_t *out, sce_saved_error_t *err) {
     sce_jv_t root;
     sce_jv_t written;
@@ -1371,16 +1428,19 @@ static inline bool sce_saved_read(const char *text, size_t len, sce_saved_sessio
         form = SCE_SAVED_FORMAT_3;
     } else if (sce_jv_kind(written) == SCE_JSON_NUMBER && sce_jv_number_len(written) == 1u && *written.p == '4') {
         form = SCE_SAVED_FORMAT_4;
+    } else if (sce_jv_kind(written) == SCE_JSON_NUMBER && sce_jv_number_len(written) == 1u && *written.p == '5') {
+        form = SCE_SAVED_FORMAT_5;
     } else {
         sce_jw_t w;
         char quoted[SCE_SAVED_QUOTE_LEN];
         sce_jw_init(&w, quoted, sizeof(quoted));
         sce_jw_value(&w, written);
         (void)sce_jw_finish(&w);
-        return sce_saved_refuse(err, "the saved state is format %s, and this runtime reads formats %d, %d, %d and %d",
-                                quoted, SCE_SAVED_FORMAT_1, SCE_SAVED_FORMAT_2, SCE_SAVED_FORMAT_3, SCE_SAVED_FORMAT_4);
+        return sce_saved_refuse(
+            err, "the saved state is format %s, and this runtime reads formats %d, %d, %d, %d and %d", quoted,
+            SCE_SAVED_FORMAT_1, SCE_SAVED_FORMAT_2, SCE_SAVED_FORMAT_3, SCE_SAVED_FORMAT_4, SCE_SAVED_FORMAT_5);
     }
-    return sce_saved_session_read(root, form, out, err);
+    return sce_saved_session_read(root, form, out, err) && sce_saved_incarnation_read_(root, form, out, err);
 }
 
 /* ── A session's own words ────────────────────────────────────────────────── */
@@ -1419,7 +1479,7 @@ static inline int64_t sce_saved_host_invoke_start(const sce_saved_session_t *ses
     sce_jv_t value;
     sce_jv_t item;
     int64_t count = 0;
-    if (session->format == SCE_SAVED_FORMAT_4) {
+    if (session->format >= SCE_SAVED_FORMAT_4) {
         if (!sce_jv_iter(session->host_invoke_starts, &it)) {
             return 0;
         }

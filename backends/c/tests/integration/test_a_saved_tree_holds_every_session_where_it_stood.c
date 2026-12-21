@@ -18,9 +18,11 @@
 //   - The parent holds a delayed `nudge` to the child (`arm`) and the child's `answer` in its
 //     queue; the child holds the parent's `swap` in its own.
 //
-// The root is started under the id the shared text names it by, `fixture-root`, which its host
-// gives it, and the id carries on through a restore. So the text a run saves is held to the shared
-// one as it is, the root's id and every child's, which are the root's with a suffix.
+// The root is started under the id the shared text names it by, `fixture-root`, and the
+// incarnation it names (docs/adr/0150, D6), both of which its host gives it, and both carry on
+// through a restore. So the text a run saves is held to the shared one as it is: the root's id and
+// every child's, which are the root's with a suffix, and the incarnation, which the root holds for
+// the whole tree.
 
 // `strstr` and `snprintf` are C99; the build asks for strict C11.
 #define _POSIX_C_SOURCE 200809L
@@ -32,13 +34,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../shared_fixture_identity.h"
+
 #ifndef SCE_SAVED_FIXTURES_DIR
 #error "SCE_SAVED_FIXTURES_DIR names sce-build/tests/fixtures/static_datamodel/saved; the build defines it"
 #endif
 
 #define TREE static_invoke_tree
 #define CLOCK_TYPE "sce-host-clock-now"
-#define SHARED_ROOT "fixture-root"
+#define SHARED_ROOT SCE_FIXTURE_ROOT_ID
 
 // 2023-11-14T22:13:20Z, the wall-clock moment the shared instance was saved at.
 #define SAVED_AT_MS INT64_C(1700000000000)
@@ -60,11 +64,13 @@ enum { TEXT_CAP = 32768 };
 typedef static_invoke_tree_t tree_t;
 
 // What the host that serves the clock was asked: it never answers, so the invocation is running
-// when the tree is saved. `session` and `token` are those of the latest start.
+// when the tree is saved. `session`, `token` and the incarnation are those of the latest start.
 typedef struct {
     int starts;
     char session[96];
     uint64_t token;
+    bool has_incarnation;
+    sce_incarnation_t incarnation;
 } clock_host_t;
 
 static void clock_invoker(void *user_data, const sce_host_invoke_event_t *event, sce_host_invoke_response_t *out) {
@@ -74,6 +80,10 @@ static void clock_invoker(void *user_data, const sce_host_invoke_event_t *event,
         host->starts++;
         (void)snprintf(host->session, sizeof(host->session), "%s", event->session_id);
         host->token = event->token;
+        host->has_incarnation = event->incarnation != NULL;
+        if (event->incarnation != NULL) {
+            host->incarnation = *event->incarnation;
+        }
     }
 }
 
@@ -131,14 +141,16 @@ static void tick(tree_t *sm) {
     static_invoke_tree_tick(sm);
 }
 
-// The tree, started under the id the shared text names its root by, which its host gives it
-// (docs/adr/0045, "Questions the owner answered" 2): the host serves the clock and never answers.
+// The tree, started under the id and the incarnation the shared text names its root by, which its
+// host gives it (docs/adr/0045, "Questions the owner answered" 2; docs/adr/0150, D6): the host
+// serves the clock and never answers.
 static void started(tree_t *sm, clock_host_t *host) {
     sce_host_invoker_registry_t wiring;
+    const sce_incarnation_t incarnation = sce_fixture_incarnation();
     memset(&wiring, 0, sizeof(wiring));
     CHECK(sce_host_invoker_register(&wiring, CLOCK_TYPE, clock_invoker, host), "the invoker registers");
     const sce_start_refusal_t refused =
-        static_invoke_tree_init_with_session_id(sm, SHARED_ROOT, sce_clock_manual(0u), &wiring);
+        static_invoke_tree_init_with_session_identity(sm, SHARED_ROOT, &incarnation, sce_clock_manual(0u), &wiring);
     CHECK(refused == SCE_START_REFUSAL_NONE, "the tree takes the id `" SHARED_ROOT "`: %s",
           sce_start_refusal_text(refused));
 }
@@ -216,17 +228,32 @@ static void the_tree_holds_every_session_where_it_stood(void) {
     CHECK(sce_jv_count(root.external) == 1u, "the child's answer waits in the parent's queue");
     CHECK(sce_jv_count(root.invokes) == 1u, "one running child");
     CHECK(sce_jv_iter(root.invokes, &it) && sce_jiter_element(&it, &item), "the child is there");
-    CHECK(root.format == SCE_SAVED_FORMAT_4, "the tree is saved as format 4: %d", root.format);
+    CHECK(root.format == SCE_SAVED_FORMAT_5, "the tree is saved as format 5: %d", root.format);
+    // docs/adr/0150, D6: the root holds the incarnation of the tree, which the text holds once.
+    {
+        sce_incarnation_t held;
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        CHECK(sce_saved_incarnation(&root, &held) && memcmp(held.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+              "the root holds the incarnation its host gave it");
+    }
     CHECK(sce_saved_child_read(item, 0u, root.format, &worker, &err), "%s", err.message);
     CHECK(sce_jv_string_is(worker.id, "worker") && worker.start == 2 &&
               sce_jv_string_is(worker.invoke_id, "working.2.worker"),
           "the worker is start 2 under `working.2.worker`");
     CHECK(sce_saved_session_read(worker.session, worker.format, &child, &err), "%s", err.message);
     CHECK(sce_jv_string_is(child.session_id, SHARED_ROOT ".working.2.worker"), "the child's session id");
+    CHECK(!child.has_incarnation, "a child holds its root's incarnation, which the text holds at the root alone");
     CHECK(sce_jv_string_is(child.current, "second"), "the child took `go`");
     CHECK(sce_jv_count(child.invokes) == 1u, "one grandchild");
     CHECK(sce_jv_count(child.host_invokes) == 1u, "the child's host-run invocation runs");
     CHECK(strstr(host.session, ".working.2.worker") != NULL, "the request names the child's session: %s", host.session);
+    // docs/adr/0150, D6: and carries the incarnation of the child's root, which every session of
+    // the tree holds.
+    {
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        CHECK(host.has_incarnation && memcmp(host.incarnation.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+              "the child's request carries its root's incarnation");
+    }
 }
 
 static void the_shared_text_restores_and_saves_again_as_it_was(void) {
@@ -237,11 +264,54 @@ static void the_shared_text_restores_and_saves_again_as_it_was(void) {
     sce_saved_error_t err;
     shared_text(want, sizeof(want), &len);
     CHECK(restored_from(&sm, want, &err), "restores: %s", err.message);
+    // docs/adr/0150, D6: the restored root carries on under the incarnation it was saved with.
+    {
+        const sce_incarnation_t given = sce_fixture_incarnation();
+        const sce_incarnation_t *held = static_invoke_tree_incarnation(&sm);
+        CHECK(held != NULL && memcmp(held->bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+              "the restored root holds the incarnation of the text");
+    }
     {
         size_t written = 0u;
         CHECK(static_invoke_tree_save(&sm, SAVED_AT_MS, again, sizeof(again), &written, &err), "%s", err.message);
         CHECK(strcmp(again, want) == 0, "a restored tree stands where the saved one stood:\n%s\nwant\n%s", again, want);
     }
+}
+
+// docs/adr/0150, D6: the tree as a backend saved it in format 4, which held no incarnation, is
+// restored with the identity it had, none, and saved again as the format-5 text it is read as, which
+// holds none either; the child's invocation is started again under that identity.
+static void a_format_four_tree_is_restored_and_saved_as_the_format_five_text_it_is_read_as(void) {
+    static tree_t sm;
+    static char text[TEXT_CAP];
+    static char want[TEXT_CAP];
+    static char again[TEXT_CAP];
+    char path[1024];
+    size_t len = 0u;
+    size_t written = 0u;
+    clock_host_t host;
+    sce_host_invoker_registry_t wiring;
+    static_invoke_tree_restore_args_t args;
+    sce_saved_error_t err;
+    memset(&host, 0, sizeof(host));
+    memset(&wiring, 0, sizeof(wiring));
+    memset(&args, 0, sizeof(args));
+    (void)snprintf(path, sizeof(path), "%s/format4/static_invoke_tree_working.json", SCE_SAVED_FIXTURES_DIR);
+    CHECK(read_trimmed(path, text, sizeof(text), &len), "cannot read %s", path);
+    (void)snprintf(path, sizeof(path), "%s/format4/read_as/static_invoke_tree_working.json", SCE_SAVED_FIXTURES_DIR);
+    CHECK(read_trimmed(path, want, sizeof(want), &len), "cannot read %s", path);
+    CHECK(sce_host_invoker_register(&wiring, CLOCK_TYPE, clock_invoker, &host), "the invoker registers");
+    args.clock = sce_clock_manual(0u);
+    args.host_invokers = &wiring;
+    if (!static_invoke_tree_restore(&sm, text, strlen(text), SAVED_AT_MS, &args, &err)) {
+        CHECK(false, "restores: %s", err.message);
+        return;
+    }
+    CHECK(static_invoke_tree_incarnation(&sm) == NULL, "the restored root holds no incarnation");
+    CHECK(static_invoke_tree_save(&sm, SAVED_AT_MS, again, sizeof(again), &written, &err), "%s", err.message);
+    CHECK(strcmp(again, want) == 0, "saved again as\n%s\nthe text it is read as is\n%s", again, want);
+    tick(&sm);
+    CHECK(host.starts == 1 && !host.has_incarnation, "the child's invocation is started again with no incarnation");
 }
 
 // ── A tree that is not the document's ───────────────────────────────────────
@@ -357,6 +427,33 @@ static void a_child_sessions_host_invocation_is_failed_by_the_session_that_start
           "a run that failed is not completed after");
 }
 
+static void a_resumed_childs_invocation_is_started_again_under_its_roots_incarnation(void) {
+    // docs/adr/0150, D6: a resumed child holds its root's incarnation, which the text holds at the
+    // root alone, so the invocation a restore starts again reaches the host under the identity it
+    // had.
+    static tree_t sm;
+    static char want[TEXT_CAP];
+    size_t len = 0u;
+    clock_host_t host;
+    sce_host_invoker_registry_t wiring;
+    static_invoke_tree_restore_args_t args;
+    sce_saved_error_t err;
+    const sce_incarnation_t given = sce_fixture_incarnation();
+    memset(&host, 0, sizeof(host));
+    memset(&wiring, 0, sizeof(wiring));
+    memset(&args, 0, sizeof(args));
+    CHECK(sce_host_invoker_register(&wiring, CLOCK_TYPE, clock_invoker, &host), "the invoker registers");
+    args.clock = sce_clock_manual(0u);
+    args.host_invokers = &wiring;
+    shared_text(want, sizeof(want), &len);
+    CHECK(static_invoke_tree_restore(&sm, want, len, SAVED_AT_MS, &args, &err), "restores: %s", err.message);
+    tick(&sm);
+    CHECK(host.starts == 1, "the child's invocation is started again once: %d starts", host.starts);
+    CHECK(strstr(host.session, ".working.2.worker") != NULL, "by the child's session: %s", host.session);
+    CHECK(host.has_incarnation && memcmp(host.incarnation.bytes, given.bytes, SCE_INCARNATION_LEN) == 0,
+          "under the incarnation of the child's root");
+}
+
 static void a_restarted_childs_invocation_is_given_a_token_its_slot_never_gave(void) {
     // docs/adr/0084, D2: a child started again stands in the slot the run before it stood in,
     // whose inbox may still hold an ending of that run's start. The ending is refused by the
@@ -397,11 +494,13 @@ static void a_restarted_childs_invocation_is_given_a_token_its_slot_never_gave(v
 int main(void) {
     the_tree_holds_every_session_where_it_stood();
     the_shared_text_restores_and_saves_again_as_it_was();
+    a_format_four_tree_is_restored_and_saved_as_the_format_five_text_it_is_read_as();
     a_grandchild_of_another_shape_refuses_the_tree_by_its_path();
     a_child_of_a_later_revision_refuses_the_tree_by_its_path();
     a_save_after_any_host_call_finds_nothing_in_transit();
     a_child_sessions_host_invocation_is_completed_by_the_session_that_started_it();
     a_child_sessions_host_invocation_is_failed_by_the_session_that_started_it();
+    a_resumed_childs_invocation_is_started_again_under_its_roots_incarnation();
     a_restarted_childs_invocation_is_given_a_token_its_slot_never_gave();
     if (failures != 0) {
         (void)fprintf(stderr, "%d check(s) failed\n", failures);
