@@ -249,6 +249,19 @@ impl PageClock {
             drawn: 0,
         }
     }
+
+    /// The incarnation of the page's machine (docs/adr/0150, D6): drawn from the seed its
+    /// session's id is drawn from, apart from every id's draw, so it moves no id and two pages
+    /// share one only if they share their seed.
+    pub fn incarnation(&self) -> sce_rust_runtime::helpers::session_id::Incarnation {
+        let mut drawing = Sha256::new();
+        drawing.update(self.seed);
+        drawing.update(b"incarnation");
+        let drawn = drawing.finalize();
+        let mut incarnation = [0u8; 16];
+        incarnation.copy_from_slice(&drawn[..16]);
+        incarnation
+    }
 }
 
 impl Environment for PageClock {
@@ -312,9 +325,11 @@ impl<P: PersistentPolicy> Page<P> {
     /// The machine of `P`'s document, bound as `table` binds it, built around the policy
     /// `build` writes and served by the operations `register` registers, started at the wall
     /// clock's `wall_now_ms` on an endpoint whose ids are drawn from `seed`. `build` is given the
-    /// session's id, drawn from the same seed before any envelope's: a page's module has no
-    /// source of randomness the runtime reads, so a machine there is built under an id its host
-    /// gives (docs/adr/0045), as by the generated `<Machine>Policy::new_with_session_id_in_place`.
+    /// session's id, drawn from the same seed before any envelope's, and its incarnation, drawn
+    /// from the seed too ([`PageClock::incarnation`]): a page's module has no source of
+    /// randomness the runtime reads, so a machine there is built under the identity its host
+    /// gives (docs/adr/0045; docs/adr/0150, D6), as by the generated
+    /// `<Machine>Policy::new_with_identity_in_place`.
     /// `settings` are the node's (JSON): its `server`, which must be the one server the table
     /// dials over `https`, and, for an instance of an open machine, its `instance`, which the
     /// router speaks as. The values it lists as `subscribed` are the ones the binding lists, each
@@ -324,7 +339,11 @@ impl<P: PersistentPolicy> Page<P> {
         table: &'static Machine,
         settings: &str,
         seed: [u8; 32],
-        build: impl for<'s> FnOnce(&'s mut MaybeUninit<P>, &str) -> Result<&'s mut P, String>,
+        build: impl for<'s> FnOnce(
+            &'s mut MaybeUninit<P>,
+            &str,
+            sce_rust_runtime::helpers::session_id::Incarnation,
+        ) -> Result<&'s mut P, String>,
         register: impl FnOnce(&mut Engine<P>),
         wall_now_ms: u64,
     ) -> Result<Self, PageError> {
@@ -363,6 +382,7 @@ impl<P: PersistentPolicy> Page<P> {
         time.set(wall_now_ms);
         let mut clock = PageClock::new(time.clone(), seed);
         let session_id = uuid_text(&clock.envelope_id());
+        let incarnation = clock.incarnation();
         let link = PageLink {
             server,
             subscribed,
@@ -375,7 +395,7 @@ impl<P: PersistentPolicy> Page<P> {
         );
         let machine = ServedMachine::start(
             &whom,
-            |slot| build(slot, &session_id),
+            |slot| build(slot, &session_id, incarnation),
             &endpoint,
             register,
             wall_now_ms,

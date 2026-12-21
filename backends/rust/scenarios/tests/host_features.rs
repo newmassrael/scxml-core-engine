@@ -703,8 +703,12 @@ fn a_restored_put_if_is_answered_with_the_first_result_of_its_invocation() {
                 .iter()
                 .filter_map(|(name, values)| Some((name.clone(), values.first()?.clone())))
                 .collect();
-            let invocation =
-                Invocation::new(&request.session_id, &request.invoke_id, request.start);
+            // docs/adr/0150, D6: under the identity `serve` names it by, its
+            // root's incarnation among it, which the restore keeps.
+            let invocation = Invocation {
+                incarnation: request.incarnation,
+                ..Invocation::new(&request.session_id, &request.invoke_id, request.start)
+            };
             carried_out
                 .lock()
                 .expect("the host")
@@ -725,6 +729,10 @@ fn a_restored_put_if_is_answered_with_the_first_result_of_its_invocation() {
         panic!("the put-if is running: {:?}", saved.host_invokes)
     };
     assert_eq!((running.invoke_id.as_str(), running.start), ("putif", 1));
+    assert!(
+        saved.incarnation.is_some(),
+        "the root drew an incarnation with its id, which the saved state holds"
+    );
     assert_eq!(
         host.lock()
             .expect("the host")
@@ -857,8 +865,12 @@ fn a_put_if_stopped_before_its_completion_is_answered_with_its_first_result_afte
                     .iter()
                     .filter_map(|(name, values)| Some((name.clone(), values.first()?.clone())))
                     .collect();
-                let invocation =
-                    Invocation::new(&request.session_id, &request.invoke_id, request.start);
+                // docs/adr/0150, D6: under the identity `serve` names it by,
+                // its root's incarnation among it, which the restore keeps.
+                let invocation = Invocation {
+                    incarnation: request.incarnation,
+                    ..Invocation::new(&request.session_id, &request.invoke_id, request.start)
+                };
                 carried_out.lock().expect("the host").start(
                     "sce-host-kv-put-if",
                     &invocation,

@@ -301,11 +301,13 @@
                 // `_ioprocessors` and the origin the parent sees would be two
                 // names for one session that can never be compared — which is
                 // exactly what C.1 requires of them. A child's id comes from the
-                // tree alone, and nothing is drawn for it (docs/adr/0045).
+                // tree alone, and nothing is drawn for it (docs/adr/0045); its
+                // incarnation is its root's, which this session holds
+                // (docs/adr/0150, D6).
 {% if child.child_needs_script_engine %}
-                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(), {% if child.child_host_call %}{{ child.child_host_call }}, {% endif %}self.script_engine.clone());
+                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(), self.incarnation, {% if child.child_host_call %}{{ child.child_host_call }}, {% endif %}self.script_engine.clone());
 {% else %}
-                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(){% if child.child_host_call %}, {{ child.child_host_call }}{% endif %});
+                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(), self.incarnation{% if child.child_host_call %}, {{ child.child_host_call }}{% endif %});
 {% endif %}
                 // W3C SCXML 6.4: Pass parent session info to child for #_parent routing
                 child_policy.parent_external_queue = Some(engine.get_external_queue_handle());
@@ -1014,6 +1016,8 @@
                     restarted: false,
                     // docs/adr/0045: the engine names the session that starts it.
                     session_id: String::new(),
+                    // docs/adr/0150, D6: and gives it its root's incarnation.
+                    incarnation: None,
                 });
                 if !started {
                     // §scxml-6.4.1: declared but no invoker registered. The

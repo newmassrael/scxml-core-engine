@@ -169,16 +169,26 @@ pub const FORMAT_3: u32 = 3;
 /// Its events, its tree and its shape are format 3's.
 pub const FORMAT_4: u32 = 4;
 
+/// The format of a tree of sessions whose root holds its incarnation
+/// (`schemas/sce-saved-state.v5.schema.json`; docs/adr/0150, D6): the 16
+/// bytes drawn with the root's id when it was created, which a restore keeps,
+/// so every identity the restored tree hands a host is the one it had. A root
+/// restored from an earlier format holds none, and is written without it: its
+/// identity is the one it had then. Its events, its tree and its shape are
+/// format 4's.
+pub const FORMAT_5: u32 = 5;
+
 /// The format version this runtime writes. It reads [`FORMAT_1`],
-/// [`FORMAT_2`], [`FORMAT_3`] and [`FORMAT_4`].
-pub const FORMAT: u32 = FORMAT_4;
+/// [`FORMAT_2`], [`FORMAT_3`], [`FORMAT_4`] and [`FORMAT_5`].
+pub const FORMAT: u32 = FORMAT_5;
 
 /// The stability status of the saved-state wire surface, held in lockstep
 /// with `x-sce-schema-status` in `schemas/sce-saved-state.v1.schema.json`,
 /// `schemas/sce-saved-state.v2.schema.json`,
-/// `schemas/sce-saved-state.v3.schema.json` and
-/// `schemas/sce-saved-state.v4.schema.json`, the surface's four formats
-/// (`SCE_WIRE_CONTRACTS.md`). A flip to `"stable"` changes all five in one
+/// `schemas/sce-saved-state.v3.schema.json`,
+/// `schemas/sce-saved-state.v4.schema.json` and
+/// `schemas/sce-saved-state.v5.schema.json`, the surface's five formats
+/// (`SCE_WIRE_CONTRACTS.md`). A flip to `"stable"` changes all six in one
 /// commit.
 pub const SCHEMA_STATUS: &str = "pre-release";
 
@@ -295,6 +305,13 @@ pub struct SavedState {
     /// sessions by and a restore binds again (docs/adr/0045). An XML Nmtoken in
     /// a tree of sessions; empty in a format-1 state, which holds none.
     pub session_id: String,
+    /// The incarnation of the tree's root (docs/adr/0150, D6), which a restore
+    /// binds again, so every identity the restored tree hands a host is the one
+    /// it had. Every session of a tree holds its root's, and the text holds it
+    /// once, at the root. `None` for a tree read from a format before
+    /// [`FORMAT_5`], and one restored from such a text and saved again: its
+    /// identity is the one it had, which held none.
+    pub incarnation: Option<crate::helpers::session_id::Incarnation>,
     /// How many times each `<invoke>` of the document has started in this
     /// session, by its id, for each started at least once, in document order:
     /// a start after a restore is numbered on from it. Empty in a format-1
@@ -1621,16 +1638,17 @@ impl SavedState {
             .ok_or_else(|| StateRefusal::new(format!("the saved state has no variable '{id}'")))
     }
 
-    /// The format this state is written in: [`FORMAT_4`] for a tree of
+    /// The format this state is written in: [`FORMAT_5`] for a tree of
     /// sessions, [`FORMAT_1`] for a state that names its running children by id
     /// alone. A tree read from a format-2 text holds the pairs its origins are
-    /// read as (docs/adr/0090, section 7), and one read from a format-2 or
-    /// format-3 text the start numbers its host-run invocations are read as
-    /// ([`SavedHostInvoke::start`]), and each is written as format 4.
+    /// read as (docs/adr/0090, section 7), one read from a format-2 or format-3
+    /// text the start numbers its host-run invocations are read as
+    /// ([`SavedHostInvoke::start`]), and one read from a format before 5 no
+    /// incarnation ([`Self::incarnation`]), and each is written as format 5.
     pub fn format(&self) -> u32 {
         match self.invokes {
             SavedInvokes::Restarted(_) => FORMAT_1,
-            SavedInvokes::Resumed(_) => FORMAT_4,
+            SavedInvokes::Resumed(_) => FORMAT_5,
         }
     }
 
@@ -1695,15 +1713,18 @@ impl SavedState {
             "format".to_string(),
             Value::Number(self.format().to_string()),
         )];
-        members.extend(self.members());
+        members.extend(self.members(true));
         json::write(&Value::Object(members))
     }
 
     /// The members of this session, in the order every backend writes them:
-    /// format 1's, and in a tree `sessionid` after `shape`, `invokestarts`
-    /// after `invokes` and `hostinvokestarts` after `hostinvokes`, each running
+    /// format 1's, and in a tree `sessionid` after `shape`, the root's
+    /// `incarnation` after `sessionid` when it holds one, `invokestarts` after
+    /// `invokes` and `hostinvokestarts` after `hostinvokes`, each running
     /// child's session written by the same rule and in the format of the root.
-    fn members(&self) -> Vec<(String, Value)> {
+    /// `root` says whether this session is the root of the text: a child
+    /// holds its root's incarnation, which the text holds once.
+    fn members(&self, root: bool) -> Vec<(String, Value)> {
         let format = self.format();
         let mut members = vec![("shape".to_string(), Value::Text(self.shape.clone()))];
         if format != FORMAT_1 {
@@ -1711,6 +1732,12 @@ impl SavedState {
                 "sessionid".to_string(),
                 Value::Text(self.session_id.clone()),
             ));
+            if let Some(incarnation) = self.incarnation.filter(|_| root) {
+                members.push((
+                    "incarnation".to_string(),
+                    Value::Text(crate::helpers::session_id::incarnation_text(&incarnation)),
+                ));
+            }
         }
         members.extend([
             (
@@ -1865,9 +1892,9 @@ impl SavedState {
         members
     }
 
-    /// Read `sce-saved-state` JSON, of format 1, 2, 3 or 4, judged by its `format`
-    /// before anything else is read. The shape is not judged here — the machine
-    /// that restores it knows its own ([`upgrade`]).
+    /// Read `sce-saved-state` JSON, of format 1, 2, 3, 4 or 5, judged by its
+    /// `format` before anything else is read. The shape is not judged here — the
+    /// machine that restores it knows its own ([`upgrade`]).
     pub fn from_json(text: &str) -> Result<Self, StateRefusal> {
         let value =
             json::parse(text).map_err(|e| StateRefusal::new(format!("the saved state is {e}")))?;
@@ -1876,16 +1903,30 @@ impl SavedState {
             Some(Value::Number(n)) if n == &FORMAT_2.to_string() => FORMAT_2,
             Some(Value::Number(n)) if n == &FORMAT_3.to_string() => FORMAT_3,
             Some(Value::Number(n)) if n == &FORMAT_4.to_string() => FORMAT_4,
+            Some(Value::Number(n)) if n == &FORMAT_5.to_string() => FORMAT_5,
             Some(other) => {
                 return Err(StateRefusal::new(format!(
                     "the saved state is format {}, and this runtime reads formats {FORMAT_1}, \
-                     {FORMAT_2}, {FORMAT_3} and {FORMAT_4}",
+                     {FORMAT_2}, {FORMAT_3}, {FORMAT_4} and {FORMAT_5}",
                     json::write(other)
                 )))
             }
             None => return Err(StateRefusal::new("the saved state has no 'format'")),
         };
-        Self::from_session(&value, format)
+        let mut state = Self::from_session(&value, format)?;
+        state.hold_incarnation(read_incarnation(&value, format)?);
+        Ok(state)
+    }
+
+    /// Hold `incarnation`, the root's, in this session and in every session of
+    /// its tree: each child holds its root's (docs/adr/0150, D6).
+    fn hold_incarnation(&mut self, incarnation: Option<crate::helpers::session_id::Incarnation>) {
+        self.incarnation = incarnation;
+        if let SavedInvokes::Resumed(children) = &mut self.invokes {
+            for child in children {
+                child.session.hold_incarnation(incarnation);
+            }
+        }
     }
 
     /// The session `value` of a text of `format`: the root, or a child's
@@ -2109,7 +2150,38 @@ impl SavedState {
             auto_send_seq,
             external,
             links,
+            // The root's, which the text holds once: read by `from_json` and
+            // held by every session of the tree.
+            incarnation: None,
         })
+    }
+}
+
+/// The incarnation the root of a saved text of `format` holds (docs/adr/0150,
+/// D6): its `incarnation`, 32 lowercase hexadecimal digits, in a text of
+/// [`FORMAT_5`]; none in one that leaves it out, which a root restored from an
+/// earlier format does, and none in a text of an earlier format, whose identity
+/// held none. An earlier format that names one is refused: no writer of it
+/// wrote one, so the text is not what its `format` says.
+fn read_incarnation(
+    root: &Value,
+    format: u32,
+) -> Result<Option<crate::helpers::session_id::Incarnation>, StateRefusal> {
+    match root.member("incarnation") {
+        None => Ok(None),
+        Some(_) if format < FORMAT_5 => Err(StateRefusal::new(format!(
+            "the saved state is format {format} and holds an 'incarnation', which a text of \
+             format {FORMAT_5} or later holds"
+        ))),
+        Some(Value::Text(text)) => crate::helpers::session_id::incarnation_of_text(text)
+            .map(Some)
+            .ok_or_else(|| {
+                StateRefusal::new(format!(
+                    "'incarnation' ({text}) is not 16 bytes written as 32 lowercase hexadecimal \
+                     digits"
+                ))
+            }),
+        Some(_) => Err(StateRefusal::new("'incarnation' is not a text")),
     }
 }
 
@@ -2169,7 +2241,10 @@ impl SavedChild {
             ("start".to_string(), Value::Text(self.start.to_string())),
             ("invokeid".to_string(), text(&self.invoke_id)),
             ("document".to_string(), text(&self.document)),
-            ("session".to_string(), Value::Object(self.session.members())),
+            (
+                "session".to_string(),
+                Value::Object(self.session.members(false)),
+            ),
         ])
     }
 
@@ -2191,6 +2266,13 @@ impl SavedChild {
                 if session.member("format").is_some() {
                     return Err(StateRefusal::new(format!(
                         "'{what}.session' states a format, which only the root of a tree does"
+                    )));
+                }
+                // docs/adr/0150, D6: a child holds its root's incarnation, which
+                // the text holds once, at the root.
+                if session.member("incarnation").is_some() {
+                    return Err(StateRefusal::new(format!(
+                        "'{what}.session' holds an incarnation, which only the root of a tree does"
                     )));
                 }
                 SavedState::from_session(session, format)
@@ -3379,6 +3461,8 @@ pub fn save<P: StatePolicy>(
         // state, which a restore resumes.
         invokes: SavedInvokes::Resumed(children),
         session_id,
+        // docs/adr/0150, D6: the root's, which every session of the tree holds.
+        incarnation: engine.policy().own_incarnation(),
         invoke_starts: engine
             .policy()
             .invoke_starts()
@@ -4339,11 +4423,13 @@ pub fn enter_in_place<'s, P: StatePolicy>(
     let judged = judge_session::<P>(saved)?;
     let engine = Engine::new_in_place_with::<StateRefusal>(slot, |policy| {
         let policy = init(policy)?;
-        // The session carries on under the id it was saved with; a format-1
-        // state holds none, and the machine keeps the one it was created
-        // with.
+        // The session carries on under the id it was saved with, and its root's
+        // incarnation, none for a tree saved before format 5 (docs/adr/0150,
+        // D6); a format-1 state holds neither, and the machine keeps the
+        // identity it was created with.
         if let Some(id) = saved.bound_session_id() {
             policy.bind_session_id(id);
+            policy.bind_incarnation(saved.incarnation);
         }
         Ok(policy)
     })?;
@@ -4634,6 +4720,14 @@ fn judge_child_entry<P: StatePolicy>(
             child.session.session_id, parent.session_id, child.invoke_id
         )));
     }
+    // docs/adr/0150, D6: a child is of its root's incarnation, and the text
+    // holds it once, so a tree whose child holds another could not be written.
+    if child.session.incarnation != parent.incarnation {
+        return Err(StateRefusal::new(format!(
+            "{what}.session holds another incarnation than the session that started it, and \
+             every session of a tree holds its root's"
+        )));
+    }
     P::judge_child(child).map_err(|refusal| refusal.within(&format!("{what}.session")))
 }
 
@@ -4669,10 +4763,12 @@ fn rearm_host_invokes<P: StatePolicy>(
                 // docs/adr/0107, D4: the start it repeats, not a new one.
                 start: host.start,
                 restarted: true,
-                // The engine names the session as the invocation starts again.
+                // The engine names the session, and its root's incarnation, as
+                // the invocation starts again.
                 // docs/adr/0116, D7: a saved state holds no person, and a save
                 // refuses while an invocation started for one runs.
                 session_id: String::new(),
+                incarnation: None,
             },
             deadline,
         );
@@ -5165,6 +5261,7 @@ mod tests {
             ],
             invokes: SavedInvokes::Restarted(vec!["worker".to_string(), "spare".to_string()]),
             session_id: String::new(),
+            incarnation: None,
             invoke_starts: Vec::new(),
             // Format 1 holds no start number: each invocation is read as the
             // first start of its `<invoke>`, and counted so.
@@ -5330,6 +5427,7 @@ mod tests {
             pending: Vec::new(),
             invokes: SavedInvokes::Resumed(children),
             session_id: session_id.to_string(),
+            incarnation: None,
             invoke_starts: Vec::new(),
             host_invokes: Vec::new(),
             host_invoke_starts: Vec::new(),
@@ -5418,8 +5516,12 @@ mod tests {
         assert!(SavedState::from_json(&text(r#""a""#)).is_err());
     }
 
-    /// A root running a child that runs a grandchild, with a send waiting each
-    /// way across the first link.
+    /// The incarnation of [`tree`]'s root, and the text a saved state writes it as.
+    const TREE_INCARNATION: [u8; 16] = [0x5a; 16];
+    const TREE_INCARNATION_TEXT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+
+    /// A root of incarnation [`TREE_INCARNATION`] running a child that runs a
+    /// grandchild, with a send waiting each way across the first link.
     fn tree() -> SavedState {
         let grandchild = session('c', "planner-1.worker.busy.1.helper", Vec::new());
         let mut child = session(
@@ -5460,6 +5562,7 @@ mod tests {
                 session: child,
             }],
         );
+        root.hold_incarnation(Some(TREE_INCARNATION));
         root.invoke_starts = vec![("worker".to_string(), 2)];
         root.pending = vec![SavedSend {
             due: 1_700_000_006_000,
@@ -5529,16 +5632,18 @@ mod tests {
     #[test]
     fn a_tree_of_sessions_is_read_back_as_it_was_written() {
         let tree = tree();
-        assert_eq!(tree.format(), FORMAT_4);
+        assert_eq!(tree.format(), FORMAT_5);
         let text = tree.to_json();
         // The format is stated once, at the root, and each session's id follows
-        // its shape: the order every backend writes.
+        // its shape: the order every backend writes. The root's incarnation
+        // follows its id, once: each child holds the root's (docs/adr/0150, D6).
         let prefix = format!(
-            r#"{{"format":4,"shape":"{}","sessionid":"planner-1","#,
+            r#"{{"format":5,"shape":"{}","sessionid":"planner-1","incarnation":"{TREE_INCARNATION_TEXT}","#,
             "a".repeat(64)
         );
         assert!(text.starts_with(&prefix), "{text}");
         assert_eq!(text.matches(r#""format""#).count(), 1, "{text}");
+        assert_eq!(text.matches(r#""incarnation""#).count(), 1, "{text}");
         assert!(text.contains(r#""invokestarts":{"worker":"2"}"#), "{text}");
         // docs/adr/0090, section 7, "Text form": the pair, processor first,
         // then the sender, in the place format 2's origin held; `null` for none.
@@ -5565,6 +5670,22 @@ mod tests {
             0,
             "counted in the child, not here"
         );
+    }
+
+    /// docs/adr/0150, D6: a tree of a format before 5 held no incarnation, and
+    /// is read with none in any of its sessions and written back as format 5
+    /// without one: its identity is the one it had, which held none.
+    #[test]
+    fn a_format_4_tree_is_read_with_no_incarnation_and_written_without_one() {
+        let mut tree = tree();
+        tree.hold_incarnation(None);
+        let written = tree.to_json();
+        assert!(!written.contains("incarnation"), "{written}");
+        let format4 = written.replacen(r#"{"format":5,"#, r#"{"format":4,"#, 1);
+        assert_ne!(format4, written, "the format did not change");
+        let read = SavedState::from_json(&format4).expect("a format-4 tree reads");
+        assert_eq!(read, tree);
+        assert_eq!(read.to_json(), written);
     }
 
     #[test]
@@ -5607,6 +5728,36 @@ mod tests {
                 r#""act":"sideways""#,
                 "not raise, internal, host, parent or child",
             ),
+            (
+                "an incarnation of 15 bytes",
+                r#""incarnation":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a""#,
+                r#""incarnation":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a""#,
+                "'incarnation' (5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a) is not 16 bytes",
+            ),
+            (
+                "an incarnation in uppercase digits",
+                r#""incarnation":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a""#,
+                r#""incarnation":"5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A""#,
+                "is not 16 bytes written as 32 lowercase hexadecimal digits",
+            ),
+            (
+                "an incarnation written as an array",
+                r#""incarnation":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a""#,
+                r#""incarnation":[90]"#,
+                "'incarnation' is not a text",
+            ),
+            (
+                "a child that holds an incarnation",
+                r#""session":{"shape":"bbbb"#,
+                r#""session":{"incarnation":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a","shape":"bbbb"#,
+                "'invokes[0].session' holds an incarnation, which only the root of a tree does",
+            ),
+            (
+                "a format-4 text that holds an incarnation",
+                r#"{"format":5,"#,
+                r#"{"format":4,"#,
+                "is format 4 and holds an 'incarnation'",
+            ),
         ] {
             let changed = text.replacen(from, to, 1);
             assert_ne!(changed, text, "{what}: the change did not apply");
@@ -5616,7 +5767,7 @@ mod tests {
         // A child's session states no format of its own.
         let nested = text.replacen(
             r#""session":{"shape""#,
-            r#""session":{"format":4,"shape""#,
+            r#""session":{"format":5,"shape""#,
             1,
         );
         let refusal = SavedState::from_json(&nested).expect_err("a nested format");
@@ -5630,7 +5781,7 @@ mod tests {
     /// `external`, and nothing else.
     fn with_origins(pending: &str, external: &str) -> String {
         format!(
-            r#"{{"format":4,"shape":"d","sessionid":"s1","configuration":[],"current":"s","variables":{{}},"history":{{}},"pending":[{pending}],"invokes":[],"invokestarts":{{}},"hostinvokes":[],"hostinvokestarts":{{}},"hostinvoketoken":"0","sendseq":"0","external":[{external}]}}"#
+            r#"{{"format":5,"shape":"d","sessionid":"s1","configuration":[],"current":"s","variables":{{}},"history":{{}},"pending":[{pending}],"invokes":[],"invokestarts":{{}},"hostinvokes":[],"hostinvokestarts":{{}},"hostinvoketoken":"0","sendseq":"0","external":[{external}]}}"#
         )
     }
 
@@ -5970,7 +6121,7 @@ mod tests {
     /// internal send with no origin, and a send that stored no origin as the
     /// send of the session that holds it (`q`).
     #[test]
-    fn a_format_2_tree_is_read_by_the_table_and_written_as_format_4() {
+    fn a_format_2_tree_is_read_by_the_table_and_written_as_format_5() {
         let format2 = format!(
             r#"{{"format":2,"shape":"d","sessionid":"s1","configuration":[],"current":"s","variables":{{}},"history":{{}},"pending":[{{"due":"1","act":"internal","event":"i","data":"","sendid":"","origin":"s1"}},{{"due":"2","act":"raise","event":"r","data":"","sendid":"","origin":"s1"}},{{"due":"3","act":"parent","event":"p","data":"","sendid":"","origin":"sce://scxml/s1"}},{{"due":"4","act":"raise","event":"q","data":"","sendid":"","origin":""}}],"invokes":[],"invokestarts":{{}},"hostinvokes":[],"hostinvoketoken":"0","sendseq":"0","external":[{{"name":"a","data":"","type":"external","sendid":"","origin":"w","origintype":"{SCXML}","invokeid":"w","hostinvoketoken":null}},{{"name":"b","data":"","type":"external","sendid":"","origin":"","origintype":"{SCXML}","invokeid":"","hostinvoketoken":null}},{{"name":"c","data":"","type":"external","sendid":"","origin":"motor","origintype":"x-sce-host","invokeid":"","hostinvoketoken":null}}]}}"#
         );
@@ -5985,15 +6136,16 @@ mod tests {
             ),
         );
         let state = SavedState::from_json(&format2).expect("a format-2 tree reads");
-        assert_eq!(state.format(), FORMAT_4);
+        assert_eq!(state.format(), FORMAT_5);
+        assert_eq!(state.incarnation, None, "format 2 held no incarnation");
         assert_eq!(state.to_json(), format3);
     }
 
     /// docs/adr/0107, D4: a format-3 tree counted no host-run start, so each
     /// running host-run invocation is read as the first start of its
-    /// `<invoke>` and counted so, and the tree is written back as format 4
+    /// `<invoke>` and counted so, and the tree is written back as format 5
     /// with the number after the invocation's id and the count after
-    /// `hostinvokes`.
+    /// `hostinvokes`, and no incarnation, which format 3 held none of.
     #[test]
     fn a_format_3_host_invocation_is_read_as_the_first_start_of_its_invoke() {
         let host =
@@ -6006,7 +6158,7 @@ mod tests {
         assert_eq!(state.host_invoke_starts, vec![("h".to_string(), 1)]);
         assert_eq!(
             state.to_json(),
-            r#"{"format":4,"shape":"d","sessionid":"s1","configuration":[],"current":"s","variables":{},"history":{},"pending":[],"invokes":[],"invokestarts":{},"hostinvokes":[{"type":"x-host","id":"h","start":"1","src":"","params":{},"data":"","content":"","due":null}],"hostinvokestarts":{"h":"1"},"hostinvoketoken":"5","sendseq":"0","external":[]}"#
+            r#"{"format":5,"shape":"d","sessionid":"s1","configuration":[],"current":"s","variables":{},"history":{},"pending":[],"invokes":[],"invokestarts":{},"hostinvokes":[{"type":"x-host","id":"h","start":"1","src":"","params":{},"data":"","content":"","due":null}],"hostinvokestarts":{"h":"1"},"hostinvoketoken":"5","sendseq":"0","external":[]}"#
         );
     }
 
@@ -7394,6 +7546,7 @@ mod tests {
             include_str!("../../../../schemas/sce-saved-state.v2.schema.json"),
             include_str!("../../../../schemas/sce-saved-state.v3.schema.json"),
             include_str!("../../../../schemas/sce-saved-state.v4.schema.json"),
+            include_str!("../../../../schemas/sce-saved-state.v5.schema.json"),
         ] {
             let schema = json::parse(text).expect("the schema is JSON");
             assert_eq!(
@@ -7461,17 +7614,17 @@ mod tests {
     fn another_format_is_refused() {
         // A format of the future is refused by its `format`, before anything
         // else is read: this text holds nothing else a reader could take.
-        let text = r#"{"format":5,"shape":"d","configuration":[],"current":"s","variables":{},"history":{},"external":[]}"#;
-        let refusal = SavedState::from_json(text).expect_err("format 5");
+        let text = r#"{"format":6,"shape":"d","configuration":[],"current":"s","variables":{},"history":{},"external":[]}"#;
+        let refusal = SavedState::from_json(text).expect_err("format 6");
         assert_eq!(
             refusal.reason(),
-            "the saved state is format 5, and this runtime reads formats 1, 2, 3 and 4"
+            "the saved state is format 6, and this runtime reads formats 1, 2, 3, 4 and 5"
         );
         // The member as it is written, a text included.
-        let refusal = SavedState::from_json(&text.replacen("5", "\"4\"", 1)).expect_err("a text");
+        let refusal = SavedState::from_json(&text.replacen("6", "\"5\"", 1)).expect_err("a text");
         assert_eq!(
             refusal.reason(),
-            "the saved state is format \"4\", and this runtime reads formats 1, 2, 3 and 4"
+            "the saved state is format \"5\", and this runtime reads formats 1, 2, 3, 4 and 5"
         );
     }
 
@@ -7662,6 +7815,7 @@ mod tests {
             ],
             invokes: SavedInvokes::Resumed(vec![child("poller"), child("worker")]),
             session_id: "root".to_string(),
+            incarnation: None,
             invoke_starts: vec![("poller".to_string(), 1), ("worker".to_string(), 2)],
             host_invokes: vec![SavedHostInvoke {
                 processor_type: "x-fetch".to_string(),

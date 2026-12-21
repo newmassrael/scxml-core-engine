@@ -16,43 +16,69 @@ use sce_rust_runtime::{Engine, SceClock};
 /// there does (a machine there has no constructor that does not take one).
 const REPLAY_SESSION_ID: &str = "replay";
 
+/// The incarnation every replayed machine is given with its id (docs/adr/0150,
+/// D6), for the same reason: a machine on a target with no randomness is given
+/// both by its host, and a replay is the same run each time it is made.
+const REPLAY_INCARNATION: ::sce_rust_runtime::helpers::session_id::Incarnation = [0x7e; 16];
+
 /// The machine's policy as a row builds it, written into `$slot` (docs/adr/0175,
 /// D6): a machine with `<sce:action>`s takes the host that records them, and a
 /// machine whose children are given hosts takes the host `hosts::<builder>`
 /// makes, which writes each child's into the book. Each is built under
-/// [`REPLAY_SESSION_ID`].
+/// [`REPLAY_SESSION_ID`] and [`REPLAY_INCARNATION`].
 macro_rules! policy {
     ($slot:ident, $policy:ident) => {
-        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID)
+        $policy::new_with_identity_in_place($slot, REPLAY_SESSION_ID, REPLAY_INCARNATION)
             .expect("the replay's session id is an Nmtoken")
     };
     ($slot:ident, $policy:ident, host $host:ident) => {
-        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, $host::default())
-            .expect("the replay's session id is an Nmtoken")
+        $policy::new_with_identity_in_place(
+            $slot,
+            REPLAY_SESSION_ID,
+            REPLAY_INCARNATION,
+            $host::default(),
+        )
+        .expect("the replay's session id is an Nmtoken")
     };
     // A machine that states a duty refuses a host that only simulates it, and the
     // recording host simulates, so a replay that drives one with it says so
     // (docs/adr/0038).
     ($slot:ident, $policy:ident, simulated $host:ident) => {
-        $policy::new_simulated_with_session_id_in_place($slot, REPLAY_SESSION_ID, $host::default())
-            .expect("the replay's session id is an Nmtoken")
+        $policy::new_simulated_with_identity_in_place(
+            $slot,
+            REPLAY_SESSION_ID,
+            REPLAY_INCARNATION,
+            $host::default(),
+        )
+        .expect("the replay's session id is an Nmtoken")
     };
     ($slot:ident, $policy:ident, children $builder:ident, $book:ident) => {
-        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, hosts::$builder(&$book))
-            .expect("the replay's session id is an Nmtoken")
+        $policy::new_with_identity_in_place(
+            $slot,
+            REPLAY_SESSION_ID,
+            REPLAY_INCARNATION,
+            hosts::$builder(&$book),
+        )
+        .expect("the replay's session id is an Nmtoken")
     };
     // A machine built from the values its deployment supplies (docs/adr/0109, D12)
     // takes them last, a copy for each machine the row builds.
     ($slot:ident, $policy:ident, deployed $values:ident, $deployment:ident) => {
-        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, $deployment.clone())
-            .expect("the replay's session id is an Nmtoken")
+        $policy::new_with_identity_in_place(
+            $slot,
+            REPLAY_SESSION_ID,
+            REPLAY_INCARNATION,
+            $deployment.clone(),
+        )
+        .expect("the replay's session id is an Nmtoken")
     };
     // ... after the host that only simulates its duties, for a machine that states
     // one.
     ($slot:ident, $policy:ident, simulated $host:ident, deployed $values:ident, $deployment:ident) => {
-        $policy::new_simulated_with_session_id_in_place(
+        $policy::new_simulated_with_identity_in_place(
             $slot,
             REPLAY_SESSION_ID,
+            REPLAY_INCARNATION,
             $host::default(),
             $deployment.clone(),
         )
@@ -62,9 +88,10 @@ macro_rules! policy {
     // takes them, and the runs its maps are held over, made for the replay's life
     // at the lengths the values need, new for each machine the row opens.
     ($slot:ident, $policy:ident, opened $open:ident, $opened:ident) => {
-        $policy::open_in_place(
+        $policy::open_with_identity_in_place(
             $slot,
             ::sce_rust_runtime::helpers::session_id::SessionId::new(REPLAY_SESSION_ID),
+            REPLAY_INCARNATION,
             $opened,
             $opened
                 .needs()

@@ -3096,7 +3096,12 @@ impl<P: StatePolicy> Engine<P> {
             }
         };
         let deadline_at = deadline.map(|ms| engine.sched_now_plus(Duration::from_millis(ms)));
-        engine.start_host_invoke(request, deadline_at, policy.own_session_id())
+        engine.start_host_invoke(
+            request,
+            deadline_at,
+            policy.own_session_id(),
+            policy.own_incarnation(),
+        )
     }
 
     /// Start the call of a seam that waits that `request` makes
@@ -6156,21 +6161,26 @@ impl<P: StatePolicy> EngineState<P> {
     /// out of it.
     ///
     /// `session_id` is the session that starts it, as its policy names itself
-    /// ([`StatePolicy::own_session_id`]): the state holds no id of its own, so
-    /// the caller that holds the policy hands it over (docs/adr/0131).
+    /// ([`StatePolicy::own_session_id`]), and `incarnation` its root's
+    /// ([`StatePolicy::own_incarnation`]): the state holds no identity of its
+    /// own, so the caller that holds the policy hands it over (docs/adr/0131).
     #[cfg(feature = "std")]
     fn start_host_invoke(
         &mut self,
         mut request: crate::host_processor::HostInvokeRequest,
         deadline_at: Option<SchedTimePoint>,
         session_id: &str,
+        incarnation: Option<crate::helpers::session_id::Incarnation>,
     ) -> bool {
         if !P::HAS_HOST_INVOKES {
             return false;
         }
         // docs/adr/0045: the session that starts it, which the host may serve
-        // or refuse it by, and names again to end it.
+        // or refuse it by, and names again to end it; ADR 0150, D6: with its
+        // root's incarnation, which tells this life of the session from an
+        // earlier one under the same id.
         request.session_id = session_id.to_string();
+        request.incarnation = incarnation;
         let processor_type = request.processor_type.clone();
         let invoke_id = request.invoke_id.clone();
         // The start's token is one no engine attached to this engine's inbox
@@ -6248,10 +6258,14 @@ impl<P: StatePolicy> EngineState<P> {
     /// raises. An invoker that is not registered by now is the same error a
     /// document's own start gets.
     ///
-    /// `session_id` is this session's, which each start names
-    /// ([`start_host_invoke`](Self::start_host_invoke)).
+    /// `session_id` is this session's and `incarnation` its root's, which each
+    /// start names ([`start_host_invoke`](Self::start_host_invoke)).
     #[cfg(feature = "std")]
-    pub(crate) fn start_restored_host_invokes(&mut self, session_id: &str) {
+    pub(crate) fn start_restored_host_invokes(
+        &mut self,
+        session_id: &str,
+        incarnation: Option<crate::helpers::session_id::Incarnation>,
+    ) {
         // A restore re-arms only what the document hands to a host
         // (`StatePolicy::host_invoke_owner`), so a machine with no such
         // `<invoke>` has nothing here, and leaves the code out.
@@ -6285,7 +6299,12 @@ impl<P: StatePolicy> EngineState<P> {
                         RestoredDeadline::At(at) => Some(at),
                         _ => None,
                     };
-                    if !self.start_host_invoke(restored.request, deadline_at, session_id) {
+                    if !self.start_host_invoke(
+                        restored.request,
+                        deadline_at,
+                        session_id,
+                        incarnation,
+                    ) {
                         if let Some(evt) = P::get_event_from_name("error.execution") {
                             self.raise(EventWithMetadata::platform_error(
                                 evt,
@@ -7631,9 +7650,10 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
         #[cfg(feature = "std")]
         {
             let engine = &mut *self.engine;
-            engine
-                .state
-                .start_restored_host_invokes(engine.policy.own_session_id());
+            engine.state.start_restored_host_invokes(
+                engine.policy.own_session_id(),
+                engine.policy.own_incarnation(),
+            );
         }
     }
 
