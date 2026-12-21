@@ -3578,8 +3578,8 @@ fn rust_comment_text(text: &str) -> String {
 /// The positions of `lists` in a pool that holds each distinct list once, its
 /// length first, after the entries already in `pool`: for each list its
 /// position, or `None` for an empty list, which no row names. Each entry is
-/// written by `entry`. The pools of a C11 machine's tables (docs/adr/0224).
-fn c11_pooled_lists<T: Ord + Clone>(
+/// written by `entry`. The pools of the engine's tables (docs/adr/0224).
+fn engine_pooled_lists<T: Ord + Clone>(
     lists: &[Vec<T>],
     pool: &mut Vec<String>,
     entry: impl Fn(&T) -> String,
@@ -3602,12 +3602,12 @@ fn c11_pooled_lists<T: Ord + Clone>(
         .collect()
 }
 
-/// Refuse a pool of a C11 machine's tables whose positions do not fit the
-/// 14-bit field a row names them by (docs/adr/0067, 0224).
-fn c11_pool_fits(pool: &[String], what: &str) -> Result<(), GenerateError> {
+/// Refuse a pool of a `backend` machine's tables whose positions do not fit
+/// the 14-bit field a row names them by (docs/adr/0067, 0224).
+fn engine_pool_fits(pool: &[String], what: &str, backend: &str) -> Result<(), GenerateError> {
     if pool.len() > crate::document_tables::MAX_IDS {
         return Err(GenerateError::unsupported(format!(
-            "the document's {what} need {} entries in their pool, and a C11 machine's tables \
+            "the document's {what} need {} entries in their pool, and a {backend} machine's tables \
              hold at most {} (docs/adr/0224)",
             pool.len(),
             crate::document_tables::MAX_IDS
@@ -3617,49 +3617,66 @@ fn c11_pool_fits(pool: &[String], what: &str) -> Result<(), GenerateError> {
 }
 
 /// What a C11 machine's template writes its tables from (docs/adr/0224): the
-/// rows [`crate::document_tables::DocumentTables::of`] computes for `model`,
-/// the rows the Rust machine's tables hold ([`rust_tables`]), spelled as the C
-/// engine's initializers (`sce/engine/tables.h`), with the sizes of the
-/// workspace a call of the engine works in from `bounds`.
-///
-/// The machine's enumerations are declared from these lists, so a state's
-/// enumerator is its `StateId`, a `<history>`'s is its `HistoryId` plus one
-/// (`_HIST_NONE` is 0), and an event's is its number in
-/// [`rust_numbered_events`] plus one (`_EVENT_NONE`, the null event, is 0).
-/// The selection rows and the candidate rows are made from the Rust machine's
-/// lists and numbered so, each event written as the enumerator the header
-/// declares for it: `event_prefix` (`<PREFIX><MACHINE>_EVENT_`), then its name.
+/// rows [`engine_tables`] spells, each event written as the enumerator the
+/// header declares for it: `event_prefix` (`<PREFIX><MACHINE>_EVENT_`), then
+/// its name.
 fn c11_engine_tables(
     model: &SCXMLModel,
     bounds: &crate::microstep_bounds::MicrostepBounds,
     event_prefix: &str,
 ) -> Result<serde_json::Value, GenerateError> {
+    engine_tables(model, bounds, "C11", |event| match event {
+        None => format!("{event_prefix}NONE"),
+        Some(name) => format!("{event_prefix}{}", filters::to_c11_upper_ident(name.into())),
+    })
+}
+
+/// The rows of a machine that runs on the one engine of `sce/engine/tables.h`
+/// (docs/adr/0224): the rows
+/// [`crate::document_tables::DocumentTables::of`] computes for `model`, the
+/// rows the Rust machine's tables hold ([`rust_tables`]), spelled as the C
+/// engine's initializers, with the sizes of the workspace a call of the engine
+/// works in from `bounds`. Every backend that runs on that engine prints what
+/// this answers, so a document is one set of rows in each.
+///
+/// The machine's enumerations are declared from these lists, so a state's
+/// enumerator is its `StateId`, a `<history>`'s is numbered by its
+/// `HistoryId`, and an event's is its number in [`rust_numbered_events`]
+/// plus one (the null event, which selects eventless transitions, is 0). The
+/// selection rows and the candidate rows are made from the Rust machine's
+/// lists and numbered so, each event written by `spell_event`: the
+/// enumerator the machine declares for it (`None` for the null event), so the
+/// compiler holds each row to the machine's enumeration. Only those entries
+/// differ between two backends; `backend` names the machine a refusal is of.
+fn engine_tables(
+    model: &SCXMLModel,
+    bounds: &crate::microstep_bounds::MicrostepBounds,
+    backend: &str,
+    spell_event: impl Fn(Option<&str>) -> String,
+) -> Result<serde_json::Value, GenerateError> {
     use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOrigin};
 
     let tables = DocumentTables::of(model).map_err(|refusal| {
-        GenerateError::unsupported(format!("the C11 machine's tables: {refusal}"))
+        GenerateError::unsupported(format!("the {backend} machine's tables: {refusal}"))
     })?;
     let events = rust_numbered_events(model);
-    // The C machine numbers `_EVENT_NONE` 0 and each named event one past its
+    // The machine numbers the null event 0 and each named event one past its
     // number in the list, so the null event, numbered after the last, is 0.
     let null = u16::try_from(events.len()).map_err(|_| {
         GenerateError::unsupported(format!(
-            "the document names {} events, and a C11 machine's tables number at most {} \
+            "the document names {} events, and a {backend} machine's tables number at most {} \
              (docs/adr/0224)",
             events.len(),
             u16::MAX
         ))
     })?;
     let c_event = |event: u16| if event == null { 0 } else { event + 1 };
-    // An event stands in the rows as the machine's enumerator for it, its C
-    // number, so the compiler holds each row to the enumeration the header
+    // An event stands in the rows as the machine's enumerator for it, its
+    // number, so the compiler holds each row to the enumeration the machine
     // declares.
     let enumerator = |event: u16| match event.checked_sub(1) {
-        None => format!("{event_prefix}NONE"),
-        Some(named) => format!(
-            "{event_prefix}{}",
-            filters::to_c11_upper_ident(events[usize::from(named)].into())
-        ),
+        None => spell_event(None),
+        Some(named) => spell_event(Some(events[usize::from(named)])),
     };
     let id = |number: Option<u16>| {
         number.map_or_else(|| "SCE_ENGINE_ABSENT".to_string(), |n| n.to_string())
@@ -3750,7 +3767,7 @@ fn c11_engine_tables(
             ),
         }));
     }
-    c11_pool_fits(&pool, "transitions with more than one target")?;
+    engine_pool_fits(&pool, "transitions with more than one target", backend)?;
 
     // The row walk's entry rows (docs/adr/0125), each distinct path once.
     let entry_paths = tables.entry_paths();
@@ -3766,7 +3783,7 @@ fn c11_engine_tables(
                         .collect()
                 })
                 .collect();
-            c11_pooled_lists(&steps, &mut entry_pool, |&(state, by_default)| {
+            engine_pooled_lists(&steps, &mut entry_pool, |&(state, by_default)| {
                 format!("SCE_ENTRY_STEP({state}, {})", u8::from(by_default))
             })
             .into_iter()
@@ -3775,7 +3792,7 @@ fn c11_engine_tables(
         }
         None => Vec::new(),
     };
-    c11_pool_fits(&entry_pool, "entry paths")?;
+    engine_pool_fits(&entry_pool, "entry paths", backend)?;
 
     // What enables each written transition (docs/adr/0127), asked of the names
     // the machine numbers, renumbered as the machine numbers its events.
@@ -3785,7 +3802,7 @@ fn c11_engine_tables(
         .collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let selection = tables.selection(model, &names).map_err(|refusal| {
-        GenerateError::unsupported(format!("the C11 machine's selection rows: {refusal}"))
+        GenerateError::unsupported(format!("the {backend} machine's selection rows: {refusal}"))
     })?;
     let walk = if row_walk {
         "sce_engine_row_walk"
@@ -3809,7 +3826,7 @@ fn c11_engine_tables(
         first_cell.push(cells.len());
         let lists: Vec<Vec<u16>> = cells.iter().map(|(_, list)| list.clone()).collect();
         let mut candidate_pool: Vec<String> = Vec::new();
-        let positions = c11_pooled_lists(&lists, &mut candidate_pool, u16::to_string);
+        let positions = engine_pooled_lists(&lists, &mut candidate_pool, u16::to_string);
         let cells: Vec<String> = cells
             .iter()
             .zip(positions)
@@ -3817,8 +3834,8 @@ fn c11_engine_tables(
                 format!("{{{}, {}u}}", enumerator(*event), position.unwrap_or(0))
             })
             .collect();
-        c11_pool_fits(&cells, "selection cells")?;
-        c11_pool_fits(&candidate_pool, "candidate lists")?;
+        engine_pool_fits(&cells, "selection cells", backend)?;
+        engine_pool_fits(&candidate_pool, "candidate lists", backend)?;
         (
             serde_json::Value::Null,
             serde_json::json!({
@@ -3839,11 +3856,11 @@ fn c11_engine_tables(
             .collect();
         let mut trigger_pool: Vec<String> = Vec::new();
         let rows: Vec<String> =
-            c11_pooled_lists(&triggers, &mut trigger_pool, |&event| enumerator(event))
+            engine_pooled_lists(&triggers, &mut trigger_pool, |&event| enumerator(event))
                 .into_iter()
                 .map(|position| position.map_or_else(|| id(None), |p| p.to_string()))
                 .collect();
-        c11_pool_fits(&trigger_pool, "events that enable the transitions")?;
+        engine_pool_fits(&trigger_pool, "events that enable the transitions", backend)?;
         (
             serde_json::json!({
                 "first_written": selection.first_written,
