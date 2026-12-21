@@ -329,6 +329,14 @@ impl {{ world_trait }} for HarnessWorld {
 {% for h in handles %}
     type {{ h.assoc }} = {{ h.ident }};
 {% endfor %}
+{% if call_handle %}
+
+    /// The handle of a call's identity (docs/adr/0243, D1): any value, which
+    /// the body of an operation that waits only moves.
+    fn {{ call_handle.method }}(&mut self, identity: &[u8]) -> {{ call_handle.ty }} {
+        Any::any()
+    }
+{% endif %}
 {% for c in calls %}
 
     fn {{ c.ident }}(&mut self{{ c.params }}){% if c.result %} -> {{ c.result }}{% endif %} {

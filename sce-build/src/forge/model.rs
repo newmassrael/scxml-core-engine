@@ -11481,6 +11481,13 @@ pub struct SeamOperation {
     /// takes to return, which a deployment may tighten and never loosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returns_within_us: Option<u64>,
+    /// `waits="true"`: a call of the operation ends off the engine's thread
+    /// (docs/adr/0243, D1). A statechart's call of it is a host-run invocation
+    /// the host's runner runs, which a saved state holds and a restore starts
+    /// again, its `<sce:returns within>` the invocation's deadline, and its
+    /// body is handed the call's identity as the world's handle `call`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<ContractClause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -11529,6 +11536,12 @@ impl SeamModel {
     /// The functions of the world, in document order.
     pub fn functions(&self) -> impl Iterator<Item = &SeamCall> {
         self.world.calls.iter().filter(|call| call.function)
+    }
+
+    /// Whether an operation of the seam waits (docs/adr/0243, D1): its world
+    /// then holds the handle `call` and makes it of a call's identity.
+    pub fn waits(&self) -> bool {
+        self.operations.iter().any(|op| op.waits)
     }
 
     /// Whether the seam is pure (docs/adr/0170, D4, and the amendment in order

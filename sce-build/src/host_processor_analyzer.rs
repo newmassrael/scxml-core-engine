@@ -409,12 +409,19 @@ pub fn check_host_declarations(
 /// beside its own `_mesh_deadline_ms`.
 pub const HOST_INVOKE_DEADLINE_PARAM: &str = "_sce_deadline_ms";
 
-/// Whether `invoke` is a host-run invocation that names its deadline
-/// ([`HOST_INVOKE_DEADLINE_PARAM`]): each start of it arms one entry on the
-/// machine's delayed-send queue, which the engine drops when the start ends.
+/// Whether `invoke` is a host-run invocation that has a deadline: one that
+/// names it ([`HOST_INVOKE_DEADLINE_PARAM`]), or a call of a seam operation
+/// that waits and declares `<sce:returns within>`, whose bound is the
+/// invocation's deadline (docs/adr/0243, D1). Each start of it arms one entry
+/// on the machine's delayed-send queue, which the engine drops when the start
+/// ends.
 pub fn arms_host_invoke_deadline(invoke: &Invoke) -> bool {
     matches!(invoke, Invoke::Unsupported(info) if info.host_served
-        && info.base.params.iter().any(|p| p.name == HOST_INVOKE_DEADLINE_PARAM))
+        && (info.base.params.iter().any(|p| p.name == HOST_INVOKE_DEADLINE_PARAM)
+            || info
+                .seam_call
+                .as_deref()
+                .is_some_and(|call| call.waits && call.within_us.is_some())))
 }
 
 /// Read the text of a deadline value as milliseconds: one or more ASCII

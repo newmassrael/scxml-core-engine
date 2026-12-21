@@ -6425,6 +6425,9 @@ fn render_rust(
         host_invoker_interface => &host_invoker_interface,
         host_invoke_request_checks => &host_invoke_request_checks,
         seam_call_sites => &seam_call_sites,
+        // docs/adr/0243, D1: whether the machine calls an operation that
+        // waits, whose calls a host serves with the bodies the machine writes.
+        waiting_seam_calls => seam_call_sites.values().any(|site| !site["waiting"].is_null()),
         answer_schemas => answer_schemas_context(model, Language::Rust),
         has_native_actions => native.any,
         has_native_duties => native.has_duty,

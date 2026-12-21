@@ -43,7 +43,7 @@ use super::seam_world::{
 };
 use super::*;
 use crate::forge::contract::{path_named, OLD, RESULT};
-use crate::forge::seam::{successes, Below, Enumeration, ResultRecord, WORLD};
+use crate::forge::seam::{successes, Below, Enumeration, ResultRecord, CALL_HANDLE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -97,9 +97,14 @@ const MODULE_NAMES: &[(&str, &str)] = &[
     ("any_clock", "the harness's clock of the seams below"),
 ];
 
+/// The local the harness of an operation that waits holds the handle of its
+/// call in (docs/adr/0243, D1).
+const HARNESS_CALL: &str = "sce_call";
+
 /// The names a harness function takes for its own locals, beside a contract's
 /// parameters.
 const LOCAL_NAMES: &[(&str, &str)] = &[
+    (HARNESS_CALL, "the harness's handle of the call's identity"),
     ("world", "the harness's world"),
     ("world_before", "the harness's world before the call"),
     ("body", "the harness's body"),
@@ -947,12 +952,26 @@ pub(super) fn render_seam_harness_rust(
                     .collect(),
                 (None, None) => Vec::new(),
             };
+        // An operation that waits is handed any handle of its call's identity
+        // (docs/adr/0243, D1), which its body only moves.
+        let mut params = init_params(&names, &l, &op.params);
+        let mut handed = arguments(&op.params);
+        if op.waits {
+            params.insert(
+                0,
+                serde_json::json!({
+                    "ident": HARNESS_CALL,
+                    "ty": format!("{}Handle", names.handle(CALL_HANDLE)),
+                }),
+            );
+            handed = format!(", {HARNESS_CALL}{handed}");
+        }
         operations.push(serde_json::json!({
             "name": op.name,
             "ident": ident,
             "harness": harness,
-            "params": init_params(&names, &l, &op.params),
-            "arguments": arguments(&op.params),
+            "params": params,
+            "arguments": handed,
             "has_result": op.result.is_some(),
             "requires": requires,
             "reached": literal_text(&format!("{} reached", op.name)),
@@ -993,6 +1012,15 @@ pub(super) fn render_seam_harness_rust(
     ctx.insert("stubs".into(), serde_json::json!(parts.stubs));
     ctx.insert("callers".into(), serde_json::json!(parts.callers));
     ctx.insert("handles".into(), serde_json::json!(handles));
+    // The world makes the handle of a call's identity where an operation
+    // waits: any value, as every handle the harness's world gives.
+    ctx.insert(
+        "call_handle".into(),
+        serde_json::json!(m.waits().then(|| serde_json::json!({
+            "method": snake(CALL_HANDLE),
+            "ty": format!("{}Handle", names.handle(CALL_HANDLE)),
+        }))),
+    );
     ctx.insert("world_trait".into(), world_trait.into());
     ctx.insert(
         "world_state_fields".into(),

@@ -116,6 +116,12 @@ pub const CONTRACT_OPERATIONS: &[(&str, &str)] = &[
 /// `world.<field>`.
 pub const WORLD: &str = "world";
 
+/// The handle of the world a body of an operation that waits is handed the
+/// identity of its call as (docs/adr/0243, D1): a value the body only moves,
+/// to the world calls that take it, which the world makes of the identity the
+/// platform gives and no contract reads.
+pub const CALL_HANDLE: &str = "call";
+
 /// The byte operation a contract slices a byte string with,
 /// `slice(b, from, to)`: the bytes of `b` from `from` up to `to`, counted
 /// from 0 (docs/adr/0170, the amendment of order step 2, item 4).
@@ -550,6 +556,31 @@ pub(crate) fn belows(
                 continue;
             };
             let seam = read_import(import, base_dir, document)?;
+            // An operation below is a world call of the seam above, made on
+            // the thread the operation above runs on; one that waits ends off
+            // the engine's thread, handed the identity of a call a machine
+            // made (docs/adr/0243, D1), which no world call has.
+            if let ForgeDocument::Seam(below_model) = &seam.parsed.document {
+                if let Some(op) = below_model.operations.iter().find(|op| op.waits) {
+                    return Err(Located::new(
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("<sce:import kind=\"seam\" as=\"{}\">", import.alias),
+                            attr: "src".into(),
+                            value: import.src.clone(),
+                            rule: format!(
+                                "the seam '{}' below declares the operation '{}' that waits, \
+                                 which a statechart calls through the runner of its host and \
+                                 no seam above calls as a world call (docs/adr/0243, D1)",
+                                below_model.name, op.name
+                            ),
+                        }
+                        .into(),
+                        document,
+                        import.line,
+                        None,
+                    ));
+                }
+            }
             let mut one = Below {
                 alias: seam_below.alias.clone(),
                 enums: enumerations(&seam.parsed, &seam.base_dir),

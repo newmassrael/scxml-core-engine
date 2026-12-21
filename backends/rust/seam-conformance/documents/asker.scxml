@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  asker.scxml - a statechart that calls the operation fetch of the seam
+  lookup.scxml beside it, which waits (docs/adr/0243, D1). On ask it asks
+  for the key it holds through <invoke type="sce:seam">, a host-run
+  invocation the runner of its host runs, and on blank for the key 0, which
+  the operation's precondition refuses. It ends in answered when the call
+  completed with 9, the answer the test's world gives for the key 7, in
+  misread when it completed with another, in broken when the call broke its
+  contract, and in late when the call was not completed within its
+  <sce:returns within>. leave takes it out of the state that makes the call,
+  which cancels the call; a completion taken after it would end it in
+  answered.
+
+  backends/rust/tests/tests/a_seam_call_that_waits_is_started_again_after_a_restore.rs
+  runs it: saved while the call runs, restored, the call started again.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="asker">
+  <sce:import kind="seam" src="lookup.scxml" as="lookup"/>
+  <datamodel>
+    <data id="key" sce:type="uint16" expr="7"/>
+    <data id="found" sce:type="uint16" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="ask" target="asking"/>
+    <transition event="blank" target="asking">
+      <assign location="key" expr="0"/>
+    </transition>
+  </state>
+  <state id="asking">
+    <invoke type="sce:seam" id="fetch" sce:operation="lookup.fetch">
+      <param name="key" expr="key"/>
+    </invoke>
+    <transition event="done.invoke.fetch" target="checking">
+      <assign location="found" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+    <transition event="leave" target="away"/>
+  </state>
+  <state id="checking">
+    <transition cond="found === 9" target="answered"/>
+    <transition target="misread"/>
+  </state>
+  <state id="away">
+    <transition event="done.invoke.fetch" target="answered"/>
+  </state>
+  <final id="answered"/>
+  <final id="misread"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>

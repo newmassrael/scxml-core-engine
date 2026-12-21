@@ -3097,6 +3097,128 @@ impl<P: StatePolicy> Engine<P> {
         engine.start_host_invoke(request, deadline_at, policy.own_session_id())
     }
 
+    /// Start the call of a seam that waits that `request` makes
+    /// (docs/adr/0243, D1): a host-run invocation of
+    /// [`crate::host_processor::SEAM_INVOKE_TYPE`], whose deadline is the
+    /// operation's `<sce:returns within>` ([`StatePolicy::waiting_seam_call`])
+    /// on the engine's clock, handed to the runner the host gave
+    /// [`serve_seam_calls`](Self::serve_seam_calls).
+    ///
+    /// Returns `false` when no runner serves the calls, which the generated
+    /// site turns into `error.execution`, as
+    /// [`perform_host_invoke`](Self::perform_host_invoke) does for a host type
+    /// with no invoker.
+    /// Called from the generated start site, which is why it is public, and
+    /// an associated function for the reason that one is.
+    #[cfg(feature = "std")]
+    pub fn perform_seam_call(
+        policy: &P,
+        engine: &mut EngineState<P>,
+        request: crate::host_processor::HostInvokeRequest,
+    ) -> bool {
+        if !engine.has_invoker(crate::host_processor::SEAM_INVOKE_TYPE) {
+            return false;
+        }
+        let deadline_at = P::waiting_seam_call(&request.invoke_id)
+            .and_then(|waiting| waiting.within_us)
+            .map(|us| engine.sched_now_plus(Duration::from_micros(us)));
+        engine.start_host_invoke(request, deadline_at, policy.own_session_id())
+    }
+
+    /// Serve this session's calls of seams that wait (docs/adr/0243, D1): each
+    /// start is handed to `runner` as a [`crate::seam_call::SeamCall`], whose
+    /// body is the one `bodies`, the generated machine's table of them, gives
+    /// for its `<invoke>`, run over the host's `<Machine>Seams` `seams`, and
+    /// whose answer is posted to this engine's inbox as the ending of that
+    /// start. A cancel is handed to `runner` too.
+    ///
+    /// The calls are this session's alone, as a Mesh request is
+    /// ([`EngineState::register_mesh_rpc_invoker`]): `seams` is the host's
+    /// for this machine. A restored engine is served again before it is first
+    /// driven, and then starts each call the saved state held again, with
+    /// `restarted` set and under the identity it had. A start whose `<invoke>`
+    /// `bodies` does not know is refused, and the document receives
+    /// `error.execution`.
+    ///
+    /// `seams` is shared with the runner's threads, which lock it for the
+    /// time of a body, so the bodies of two calls do not run at once.
+    #[cfg(feature = "std")]
+    pub fn serve_seam_calls<S, R>(
+        &mut self,
+        seams: std::sync::Arc<std::sync::Mutex<S>>,
+        bodies: crate::seam_call::SeamCallBodies<S>,
+        mut runner: R,
+    ) where
+        S: Send + 'static,
+        R: crate::seam_call::SeamCallRunner + 'static,
+        P: 'static,
+        P::Payload: Send,
+    {
+        use crate::host_processor::{
+            HostInvokeEnding, HostInvokeEvent, HostInvokeResponse, SEAM_INVOKE_TYPE,
+        };
+        use crate::seam_call::{SeamCall, SeamCallOutcome};
+        let inbox = self.inbox();
+        let handler: crate::host_processor::HostInvokeHandler = Box::new(move |event, _acting| {
+            let request = match event {
+                HostInvokeEvent::Start(request) => request,
+                HostInvokeEvent::Cancel(cancel) => {
+                    runner.cancel(cancel);
+                    return None;
+                }
+            };
+            let Some(body) = bodies(&request.invoke_id) else {
+                return Some(HostInvokeResponse {
+                    refusal: Some(crate::json::quote(&format!(
+                        "no call of a seam that waits is made at <invoke id='{}'>",
+                        request.invoke_id
+                    ))),
+                    ..HostInvokeResponse::default()
+                });
+            };
+            let identity = crate::seam_call::seam_call_identity(&request);
+            let invoke_id = request.invoke_id.clone();
+            let token = request.token;
+            let restarted = request.restarted;
+            let held = identity.clone();
+            let shared = std::sync::Arc::clone(&seams);
+            let work = Box::new(move || {
+                let mut seams = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                body(&mut *seams, &request, &held)
+            });
+            let inbox = inbox.clone();
+            let ended = invoke_id.clone();
+            let delivery = Box::new(move |outcome: SeamCallOutcome| {
+                let (done, data) = match outcome {
+                    SeamCallOutcome::Done(data) => (true, data),
+                    SeamCallOutcome::Broke(data) => (false, data),
+                };
+                inbox
+                    .post(crate::inbox::InboxInput::host_invoke_ending(
+                        None,
+                        HostInvokeEnding {
+                            processor_type: SEAM_INVOKE_TYPE,
+                            invoke_id: &ended,
+                            token,
+                            done,
+                            data: &data,
+                            origin: None,
+                        },
+                    ))
+                    .is_ok()
+            });
+            runner.start(SeamCall::new(
+                invoke_id, token, restarted, identity, work, delivery,
+            ));
+            None
+        });
+        self.state
+            .host_processors
+            .register_invoker(SEAM_INVOKE_TYPE, handler);
+    }
+
     /// End the host-run invocation of session `session_id` of this machine's
     /// tree (docs/adr/0045): this machine's own, or a child session's at any
     /// depth, reached by its id as a send to a child session is
@@ -6177,13 +6299,16 @@ impl<P: StatePolicy> EngineState<P> {
             // A dial is not such a request: an attempt to reach a peer asks the
             // peer for nothing, and the dial starts again, restarted
             // (docs/adr/0111, D1).
+            // Nor is a call of a seam that waits: it is started again under
+            // the identity it had, which the world's calls name it by
+            // (docs/adr/0243, D1).
             let processor_type = restored.request.processor_type.as_str();
             let sent_by_sce = crate::host_processor::is_reserved_type(processor_type)
-                && processor_type != crate::link_table::DIAL_TYPE;
+                && processor_type != crate::link_table::DIAL_TYPE
+                && processor_type != crate::host_processor::SEAM_INVOKE_TYPE;
             match restored.deadline {
                 RestoredDeadline::Passed => {
-                    let data = Self::deadline_data(processor_type);
-                    self.raise_host_invoke_failure(&invoke_id, &data);
+                    self.raise_host_invoke_deadline(processor_type, &invoke_id);
                 }
                 _ if sent_by_sce => self.raise_host_invoke_failure(&invoke_id, "\"interrupted\""),
                 RestoredDeadline::None | RestoredDeadline::At(_) => {
@@ -6511,12 +6636,38 @@ impl<P: StatePolicy> EngineState<P> {
         {
             return;
         }
-        self.raise_host_invoke_failure(invoke_id, &Self::deadline_data(processor_type));
+        self.raise_host_invoke_deadline(processor_type, invoke_id);
         self.dial_stepped(
             processor_type,
             invoke_id,
             Some(crate::contract::DialEnd::Expired),
         );
+    }
+
+    /// Tell the document the deadline of its invocation `invoke_id` of
+    /// `processor_type` passed: `error.invoke.<id>` with what a deadline
+    /// passing says ([`deadline_data`](Self::deadline_data)), or, for a call
+    /// of a seam that waits, `error.seam.timeout` naming the seam and the
+    /// operation, the call having taken all of its `<sce:returns within>`
+    /// (docs/adr/0243, D1).
+    #[cfg(feature = "std")]
+    fn raise_host_invoke_deadline(&mut self, processor_type: &str, invoke_id: &str) {
+        if processor_type == crate::host_processor::SEAM_INVOKE_TYPE {
+            if let Some(waiting) = P::waiting_seam_call(invoke_id) {
+                let within_us = waiting.within_us.unwrap_or_default();
+                self.fail_seam_call(
+                    invoke_id,
+                    crate::host_processor::SeamBreach::Timeout {
+                        seam: waiting.seam,
+                        operation: waiting.operation,
+                        within_us,
+                        took_us: within_us,
+                    },
+                );
+                return;
+            }
+        }
+        self.raise_host_invoke_failure(invoke_id, &Self::deadline_data(processor_type));
     }
 
     /// Tell the document an invocation did not finish: `error.invoke.<id>`, or the

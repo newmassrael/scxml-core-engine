@@ -208,6 +208,22 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/gauge.scxml",
 place = "backends/rust/tests/src/integration/seam_call"
 keep = ["*_sm.rs"]
 
+# A statechart that calls an operation that waits (docs/adr/0243, D1): its
+# machine calls the seam `lookup` through the runner its host gives the engine,
+# and tests/a_seam_call_that_waits_is_started_again_after_a_restore.rs runs it
+# over a body and a world of its own. The seam's unit is generated here beside
+# the machine, which names it as its sibling (`super::lookup`): no body of it is
+# proved, so no other crate holds it.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/lookup.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/waiting_seam_call"
+keep = ["lookup.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/asker.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/waiting_seam_call"
+keep = ["*_sm.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -306,6 +322,7 @@ except = [
     "backends/rust/tests/src/integration/static_datamodel",
     "backends/rust/tests/src/integration/static_datamodel_large",
     "backends/rust/tests/src/integration/seam_call",
+    "backends/rust/tests/src/integration/waiting_seam_call",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -328,3 +345,14 @@ pub use sce_seam_conformance::generated::stock;
 
 """
 entries = [{ files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" }]
+
+# The index of the machine that calls an operation that waits: the machine as
+# every other, and the seam's unit it names as its sibling, generated beside it.
+[[index]]
+directories = "backends/rust/tests/src/integration/waiting_seam_call"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [
+    { files = "lookup.rs", line = "pub mod {module};\n" },
+    { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
+]

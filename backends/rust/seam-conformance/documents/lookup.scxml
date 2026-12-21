@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  lookup.scxml - a seam whose operation waits (docs/adr/0243, D1). Below the
+  seam is the world: a ledger, which answers a key for the call whose identity
+  it is handed. The operation fetch waits: a statechart's call of it ends off
+  the engine's thread, its body run by the runner of the machine's host, and
+  is started again by a restore under the identity it had. A positive key is
+  asked for, an answer no smaller than the key is given, and the call is due
+  within 5000 microseconds of the engine's clock.
+
+  The statechart asker.scxml beside it calls it, and
+  backends/rust/tests/tests/a_seam_call_that_waits_is_started_again_after_a_restore.rs
+  runs the two over a body and a world the test gives.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="lookup">
+  <sce:world>
+    <sce:call name="answer" result="uint16">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="key" type="uint16"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="fetch" result="uint16" waits="true">
+    <sce:param name="key" type="uint16"/>
+    <sce:returns within="5000us"/>
+    <sce:require cond="key &gt; 0"/>
+    <sce:ensure cond="result &gt;= key"/>
+  </sce:operation>
+</scxml>

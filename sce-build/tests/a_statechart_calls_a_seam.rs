@@ -71,6 +71,11 @@
 //!   it in and lends it. Any other argument, a list of another element and a
 //!   list an operation answers are refused as `validation/seam-call` (the
 //!   amendment for a value that may be absent).
+//! - A call of an operation that waits (docs/adr/0243, D1) is a host-run
+//!   invocation of the Rust machine: its preconditions are checked where it
+//!   starts and its body is written for the runner of the host. An action, a
+//!   parameter no request carries, the C11 and C++ lanes and the document
+//!   model each refuse it by name.
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -3120,5 +3125,239 @@ fn the_cpp_machine_hands_a_list_over_as_its_elements_and_their_count() {
         refused.contains("<data id=\"known\">: `string[8]` in a statechart's variable")
             && refused.contains("has no cpp lowering of its string yet"),
         "the list of texts is refused on its variable: {refused}"
+    );
+}
+
+/// A seam whose operations wait (docs/adr/0243, D1): `fetch`, of a value
+/// parameter and a value result, due within 5000 microseconds and refusing a
+/// zero key where the call starts; `mark`, of no result, which an action
+/// cannot call; and `maybe`, whose parameter may be absent, which no request
+/// carries. Its world makes the handle of a call's identity, `call`, and
+/// takes it in its world call.
+const LOOKUP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="lookup">
+  <sce:world>
+    <sce:call name="answer" result="uint16">
+      <sce:param name="asked" type="handle:call"/>
+      <sce:param name="key" type="uint16"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="fetch" result="uint16" waits="true">
+    <sce:param name="key" type="uint16"/>
+    <sce:returns within="5000us"/>
+    <sce:require cond="key &gt; 0"/>
+    <sce:ensure cond="result &gt;= key"/>
+  </sce:operation>
+  <sce:operation name="mark" waits="true">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="maybe" result="uint16" waits="true">
+    <sce:param name="key" type="optional&lt;uint16&gt;"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// The documents every case of [`asker`] is written beside.
+const BESIDE_LOOKUP: &[(&str, &str)] = &[("lookup.scxml", LOOKUP)];
+
+/// A `sce-static` statechart that imports [`LOOKUP`] as `lookup` and, in its
+/// state `asking`, makes the call `<invoke{invoke}>` of the children
+/// `children` and runs `action` as it enters.
+fn asker(invoke: &str, children: &str, action: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="lookup.scxml" as="lookup"/>
+  <datamodel>
+    <data id="key" sce:type="uint16" expr="7"/>
+    <data id="maybe" sce:type="optional&lt;uint16&gt;" expr="null"/>
+    <data id="got" sce:type="uint16" expr="0"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>{action}</onentry>
+    <invoke{invoke}>{children}
+    </invoke>
+    <transition event="done.invoke.fetch" target="answered">
+      <assign location="got" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="answered"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The `<invoke>` attributes of a call of `lookup.fetch`.
+const FETCH: &str = r#" type="sce:seam" id="fetch" sce:operation="lookup.fetch""#;
+
+/// The one `<param>` of [`FETCH`].
+const KEY: &str = r#"
+      <param name="key" expr="key"/>"#;
+
+/// `sce-codegen generate -l <language>` of the seam [`LOOKUP`], written as
+/// `lookup.scxml` in a directory of its own: every file it writes of the
+/// extension `extension`, joined, or what it said when it refused.
+fn generated_lookup(language: &str, extension: &str) -> Result<String, String> {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("lookup.scxml");
+    std::fs::write(&path, LOOKUP).expect("write the seam");
+    let out_dir = dir.path().join("out");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", language])
+        .arg("-o")
+        .arg(&out_dir)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout));
+    }
+    let mut code = String::new();
+    for entry in std::fs::read_dir(&out_dir).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_some_and(|ext| ext == extension) {
+            code.push_str(&std::fs::read_to_string(&path).expect("a generated file"));
+        }
+    }
+    Ok(code)
+}
+
+/// docs/adr/0243, D1: the Rust unit of a seam whose operation waits gives the
+/// world the making of the handle of a call's identity, hands the body that
+/// handle, checks the preconditions in a function of their own, which the
+/// machine asks where the call starts, and does not time the call. Red if the
+/// world is not asked for the handle, if the body is not handed it, or if the
+/// checked caller times a call the engine holds to its deadline.
+#[test]
+fn the_rust_unit_of_an_operation_that_waits_hands_the_body_its_calls_identity() {
+    let code = generated_lookup("rust", "rs").expect("the seam's unit is written");
+    for needle in [
+        "    type Call;\n",
+        "    fn call(&mut self, identity: &[u8]) -> Self::Call;\n",
+        "    fn answer(&mut self, asked: Self::Call, key: u16) -> u16;\n",
+        "    fn fetch(&mut self, world: &mut W, call: W::Call, key: u16) -> u16;\n",
+        "    fn fetch(&mut self, sce_identity: &[u8], key: u16) -> Result<u16, LookupFault>;\n",
+        "pub fn admit_fetch(key: u16) -> Result<(), LookupFault> {\n",
+        "        admit_fetch(key)?;\n        let sce_call = self.world.call(sce_identity);\n",
+    ] {
+        assert!(code.contains(needle), "the unit writes `{needle}`:\n{code}");
+    }
+    assert!(
+        !code.contains("operation: \"fetch\",\n                within_us"),
+        "the caller does not time a call that waits:\n{code}"
+    );
+}
+
+/// docs/adr/0243, D10: a seam whose operation waits has no C11 interface,
+/// refused by name. Red if `render_seam_c11` writes a header of it.
+#[test]
+fn the_c11_lane_refuses_a_seam_whose_operation_waits() {
+    let refused = generated_lookup("c11", "h").expect_err("no C11 header");
+    assert!(
+        refused.contains("feature unsupported in this language")
+            && refused.contains("seam 'lookup': the operation `fetch` waits")
+            && refused.contains("is generated for Rust alone"),
+        "{refused}"
+    );
+}
+
+/// docs/adr/0243, D1: a statechart's call of an operation that waits holds its
+/// argument to the request, checks the preconditions where it starts, starts
+/// a host-run invocation the engine serves, cancels it as its state exits,
+/// and tells the engine the call's deadline; its body is written for the
+/// host's runner, which hands the checked caller the call's identity. Red if
+/// the start site calls the body on the engine's thread, if the exit does not
+/// cancel the call, or if the engine is not told its deadline.
+#[test]
+fn the_rust_machine_hands_a_call_that_waits_to_the_runner_of_its_host() {
+    let code = generated_rust_beside(BESIDE_LOOKUP, &[], &asker(FETCH, KEY, ""))
+        .expect("the Rust machine is written");
+    for needle in [
+        "super::lookup::admit_fetch(::sce_rust_runtime::request_field(&request, \"key\"))",
+        "sce_rust_runtime::Engine::perform_seam_call(self, engine, request)",
+        "cancel_host_invoke(",
+        "fn waiting_seam_call(invoke_id: &str) -> Option<::sce_rust_runtime::WaitingSeamCall>",
+        "within_us: Some(5000)",
+        "pub fn caller_seam_call_bodies<S: CallerSeams>(",
+        "Some(waiting_seam_call_fetch::<S>)",
+        "seams.lookup().fetch(identity, ::sce_rust_runtime::request_field(request, \"key\"))",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("complete_seam_call("),
+        "the call is not made where it starts:\n{code}"
+    );
+}
+
+/// docs/adr/0243, D1: an action ends where it starts, so it cannot call an
+/// operation that waits, which completes as an invocation does; and a call
+/// that waits is started again from the request a saved state holds, so it
+/// carries each argument in it. Red if `native_action` or `seam_call::judge`
+/// stop refusing either.
+#[test]
+fn what_a_call_that_waits_cannot_be_is_refused() {
+    let mark = r#"<sce:action name="lookup.mark" effect="notice"><sce:arg name="key" expr="key"/></sce:action>"#;
+    let maybe = r#" type="sce:seam" id="fetch" sce:operation="lookup.maybe""#;
+    for (doc, said) in [
+        (asker(FETCH, KEY, mark), "the operation 'mark' waits"),
+        (
+            asker(maybe, "\n      <param name=\"key\" expr=\"maybe\"/>", ""),
+            "a restore starts its call again",
+        ),
+    ] {
+        let (ok, out) = run_beside(BESIDE_LOOKUP, &["check"], &doc);
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"") && out.contains(said),
+            "refused as validation/seam-call with `{said}`:\n{out}"
+        );
+    }
+}
+
+/// docs/adr/0243, D10: C11 and C++ call a seam on the machine's thread and
+/// keep no running call in a saved state, so each refuses a call of an
+/// operation that waits by name. Red if `refuse_unserved` lets either lane
+/// write the call as one that ends where it starts.
+#[test]
+fn the_c11_and_cpp_lanes_refuse_a_call_that_waits_by_name() {
+    let doc = asker(FETCH, KEY, "");
+    for language in [Language::C11, Language::Cpp] {
+        let lane = HostLane::Generated(language).wire_name();
+        let (ok, out) = run_beside(BESIDE_LOOKUP, &["check", "-l", lane], &doc);
+        assert!(
+            !ok && out.contains("generate/unsupported-feature")
+                && out.contains("sce:operation=\\\"lookup.fetch\\\"")
+                && out.contains(&format!(
+                    "the {lane} lane does not call an operation that waits"
+                )),
+            "{lane} refuses the call by name:\n{out}"
+        );
+    }
+}
+
+/// docs/adr/0243, D1: the model of a call of an operation that waits puts its
+/// completion on the external queue by a step of the environment, which the
+/// document model does not write yet, so it refuses the call by name rather
+/// than read it as a call that completes in its start. Red if
+/// `Writer::site_text` models the call as one that does not wait.
+#[test]
+fn the_model_of_a_call_that_waits_is_refused_by_name() {
+    let (ok, out) = run_beside(BESIDE_LOOKUP, &["model"], &asker(FETCH, KEY, ""));
+    assert!(
+        !ok && out.contains("formal/no-translation")
+            && out.contains("the operation `lookup.fetch` waits, and this model reads a call"),
+        "the model refuses the call by name:\n{out}"
     );
 }

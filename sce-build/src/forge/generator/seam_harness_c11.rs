@@ -455,6 +455,9 @@ pub(super) fn render_seam_harness_c11(
     enums: &BTreeMap<String, Enumeration>,
     target: &C11HarnessTarget,
 ) -> Result<C11Harness, ForgeError> {
+    // An operation that waits is generated for Rust alone (docs/adr/0243,
+    // D10), so no C11 body of it is proved.
+    super::seam_interface::refuse_waiting_in_c11(m)?;
     // A seam above another holds the checked caller of each seam below in its
     // world, which the world of a C11 seam does not answer and this harness
     // does not describe (`seam_interface`).

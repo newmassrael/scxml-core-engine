@@ -1811,6 +1811,11 @@
       </xs:choice>
       <xs:attribute name="name" type="xs:string"/>
       <xs:attribute name="result" type="xs:string"/>
+      <!-- docs/adr/0243, D1: `true` where a call of the operation ends off the
+           engine's thread, `false` (the default) where it ends where it starts.
+           The parser refuses the other spellings of a boolean, `1` and `0`
+           (`validation/attribute-rule-violated`). -->
+      <xs:attribute name="waits" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
 

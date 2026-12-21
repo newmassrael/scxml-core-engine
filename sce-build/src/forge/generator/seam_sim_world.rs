@@ -48,7 +48,7 @@ use super::seam_interface::{
 use super::seam_world::{literal_text, message, world_calls, world_state_fields, Units};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
-use crate::forge::seam::{Below, Enumeration};
+use crate::forge::seam::{Below, Enumeration, CALL_HANDLE};
 use crate::formal::seam_model::{
     DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
 };
@@ -397,6 +397,16 @@ pub(super) fn render_seam_sim_world_rust(
     ctx.insert("max_list_length".into(), DEFAULT_MAX_LIST_LENGTH.into());
     ctx.insert("module".into(), literal_text(&pascal).into());
     ctx.insert("handles".into(), serde_json::json!(handles));
+    // The world makes the handle of a call's identity where an operation
+    // waits (docs/adr/0243, D1): a fresh one, numbered as every handle it
+    // gives.
+    ctx.insert(
+        "call_handle".into(),
+        serde_json::json!(m.waits().then(|| serde_json::json!({
+            "method": snake(CALL_HANDLE),
+            "ty": format!("{}Handle", names.handle(CALL_HANDLE)),
+        }))),
+    );
     ctx.insert("world_trait".into(), world_trait.into());
     ctx.insert("state_type".into(), state_type.into());
     ctx.insert("world_type".into(), world_type.into());
