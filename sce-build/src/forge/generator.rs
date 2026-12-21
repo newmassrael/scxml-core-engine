@@ -2169,6 +2169,36 @@ pub(crate) fn algorithm_optional_spelled(
     }
 }
 
+/// Whether the backend `lang` spells a field of an event schema that may be
+/// absent, of the element `elem`, in the unit of the schema (docs/adr/0055).
+/// The unit's struct is the record an algorithm reads, so it spells what an
+/// algorithm's record holds ([`algorithm_optional_spelled`]), and besides it a
+/// byte string on Rust, C++ and C11, where no algorithm's record holds one but
+/// the unit does: in the one type each of the three holds a byte string of its
+/// bound that may be absent in where a call of a seam carries it (docs/adr/0212,
+/// the order of work, step 6): Rust's `Option` over the bounded bytes a present
+/// one is held in, C++'s [`cpp_optional_bytes_type`] and C11's struct over the
+/// buffer of its bound ([`LangCtx::c11_codec_optional`]). Swift holds none in a
+/// unit yet, and refuses the field by name where the unit is rendered.
+pub(crate) fn schema_optional_spelled(lang: crate::generator::Language, elem: &SceType) -> bool {
+    use crate::generator::Language;
+    match (elem, lang) {
+        (SceType::Bytes, Language::Rust | Language::Cpp | Language::C11) => true,
+        _ => algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(elem.clone())),
+    }
+}
+
+/// The type C++ holds a byte string that may be absent in, wherever a value of
+/// one is held whole: `std::optional` over the vector a present one is held in,
+/// its bound checked where it is written, as a present one's is. The one
+/// spelling a call of a seam that carries one (docs/adr/0212, the order of
+/// work, step 6) and a field of an event schema's unit share, so a value
+/// crosses between the two as it is.
+pub(crate) fn cpp_optional_bytes_type() -> String {
+    optional_of(crate::generator::Language::Cpp, cpp_type(&SceType::Bytes))
+        .expect("C++ wraps the type of the present value")
+}
+
 /// One parameter or the return of an imported algorithm's signature.
 #[derive(Debug, Clone)]
 pub enum CalleeSlot {
@@ -5809,14 +5839,15 @@ fn render_event_schema(
     // ([`crate::forge::schema_unit_type`], docs/adr/0086, section 7.1).
     let entries: Vec<Option<EntryField>> = m.fields.iter().map(|f| f.entry_field().ok()).collect();
     // A field that may be absent (docs/adr/0055) is held in the backend's
-    // optional type over its present value's where an algorithm's record holds
-    // one on that backend ([`algorithm_optional_spelled`]), the struct an
-    // algorithm's record is. One of another element has no carrier in this struct
-    // yet: refused by name before a field is spelled.
+    // optional type over its present value's where the unit spells one of its
+    // element on that backend ([`schema_optional_spelled`]): what an
+    // algorithm's record holds, the struct being that record, and a byte string
+    // besides. One of another element has no carrier in this struct yet: refused
+    // by name before a field is spelled.
     if let Some(field) = entries.iter().flatten().find(|f| {
-        f.sce_type.optional_elem().is_some_and(|elem| {
-            !algorithm_optional_spelled(_lang, &AlgorithmValueType::of_scalar(elem.clone()))
-        })
+        f.sce_type
+            .optional_elem()
+            .is_some_and(|elem| !schema_optional_spelled(_lang, elem))
     }) {
         return Err(crate::forge::static_lowering::optional_not_lowered(
             &format!(
@@ -5919,11 +5950,22 @@ fn render_event_schema(
             // rendered at a time.
             let held = match &f.sce_type {
                 // C11 holds a text over the buffer of the field's own bound
-                // (docs/adr/0055, step 9), which no algorithm slot has.
+                // (docs/adr/0055, step 9), which no algorithm slot has, and a
+                // byte string over the buffer of its bound.
                 EntryType::Optional { elem } if _lang == crate::generator::Language::C11 => Some(
                     c11_schema_field_optional(&l, imports, elem, &f.id, &f.sce_type, f.max_size)?
                         .ty,
                 ),
+                // A byte string, which no algorithm's slot of Rust or C++ holds,
+                // is held where it is present in the bytes of its bound a present
+                // field is on Rust, and on C++ in the type a call of a seam carries
+                // one in ([`schema_optional_spelled`]).
+                EntryType::Optional {
+                    elem: SceType::Bytes,
+                } if _lang == crate::generator::Language::Rust => l.optional_of(&rs_type),
+                EntryType::Optional {
+                    elem: SceType::Bytes,
+                } if _lang == crate::generator::Language::Cpp => Some(cpp_optional_bytes_type()),
                 EntryType::Optional { elem } => {
                     let held = algorithm_optional_type(
                         &l,
@@ -51120,7 +51162,8 @@ fn c11_algorithm_optional(
 
 /// The optional value of the field `id`, declared `declared` over the element
 /// `elem` with the `sce:max-size` `max_size`, of an event schema's struct on C11
-/// (docs/adr/0055, step 9): what [`c11_algorithm_optional`] holds, and a text over
+/// (docs/adr/0055, step 9): what [`c11_algorithm_optional`] holds, a byte string
+/// over the buffer of its bound, and a text over
 /// the buffer of the field's `sce:max-size`, as a record a machine holds has it. A
 /// text the schema bounds by nothing has no buffer to be held in, and is refused by
 /// name. The field's parts are handed apart, since the schema's own field
@@ -51135,6 +51178,20 @@ fn c11_schema_field_optional(
     max_size: Option<u32>,
 ) -> Result<C11OptionalElem, ForgeError> {
     match (elem, max_size) {
+        // A byte string is held in the struct over the buffer of its bound, the
+        // one a call of a seam carries the same value in (docs/adr/0212, the
+        // order of work, step 6), declared with the buffer under the guards
+        // every unit that holds either shares.
+        (SceType::Bytes, bound) => {
+            let held = l.c11_codec_optional(
+                &SceType::Bytes,
+                Some(crate::forge::limits::resolve_bytes_max(bound)),
+            );
+            Ok(C11OptionalElem {
+                ty: held.type_name,
+                declaration: (!held.declaration.is_empty()).then_some(held.declaration),
+            })
+        }
         (SceType::String, None) => Err(crate::forge::static_lowering::optional_not_lowered(
             &format!(
                 "<data id=\"{id}\" sce:type=\"{}\">, a text with no sce:max-size, which the \
@@ -66469,6 +66526,42 @@ mod tests {
         );
         assert_eq!(c_declaration("const char*", "label"), "const char *label");
         assert_eq!(c_declaration("uint16_t", "can_id"), "uint16_t can_id");
+    }
+
+    /// The unit of an event schema holds a byte string that may be absent on
+    /// every backend but Swift, Rust, C++ and C11 among them, where no
+    /// algorithm's slot holds one: the rule of a schema's field is its own, not
+    /// an algorithm's. C++ holds it in the type a call of a seam carries it in.
+    /// Turns red where `schema_optional_spelled` reads the algorithm's rule
+    /// alone, or where C++ spells the two apart.
+    #[test]
+    fn a_schema_field_holds_an_optional_byte_string_where_no_algorithm_slot_does() {
+        use crate::forge::model::AlgorithmValueType;
+        use crate::generator::Language;
+        for lang in [
+            Language::Rust,
+            Language::Cpp,
+            Language::C11,
+            Language::Kotlin,
+            Language::Go,
+            Language::Python,
+        ] {
+            assert!(schema_optional_spelled(lang, &SceType::Bytes), "{lang:?}");
+        }
+        assert!(!schema_optional_spelled(Language::Swift, &SceType::Bytes));
+        for lang in [Language::Rust, Language::Cpp, Language::C11] {
+            assert!(
+                !algorithm_optional_spelled(lang, &AlgorithmValueType::of_scalar(SceType::Bytes)),
+                "{lang:?}"
+            );
+        }
+        // Every other element is the algorithm's rule.
+        assert!(schema_optional_spelled(Language::C11, &SceType::Int64));
+        assert!(schema_optional_spelled(Language::Swift, &SceType::String));
+        assert_eq!(
+            cpp_optional_bytes_type(),
+            "std::optional<std::vector<uint8_t>>"
+        );
     }
 
     /// A Rust event-schema payload is `Copy` exactly where every field is a

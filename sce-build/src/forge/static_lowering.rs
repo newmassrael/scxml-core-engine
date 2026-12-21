@@ -30255,7 +30255,8 @@ impl StaticTarget for CTarget {
     // its bound beside its length and by the channel in an array of the same
     // capacity beside its `_len`, so its bytes and its length are copied, the
     // build holding the capacities alike. An optional byte string, which the
-    // unit does not hold, is refused by name. The guard matched the message the
+    // unit holds in the runtime's struct over the buffer of its bound, is taken
+    // by no branch yet, and is refused by name. The guard matched the message the
     // statement removes, so a value of another type is a defect of the
     // runtime, which ends the block before the content reads anything.
     fn take_branch(

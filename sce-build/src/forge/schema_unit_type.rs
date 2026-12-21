@@ -414,19 +414,14 @@ pub(crate) fn rust_union_holds_storage(union: &ScopedUnion) -> bool {
 }
 
 /// Whether the payload struct of a schema whose every field is one entry holds
-/// a text or a byte string its schema bounds, which it holds in the bounded
-/// type of the storage its holder chose: a text present or optional, a byte
-/// string present.
+/// a text or a byte string its schema bounds, present or optional, which it
+/// holds in the bounded type of the storage its holder chose.
 pub(crate) fn rust_entries_hold_storage<'f>(
     fields: impl IntoIterator<Item = &'f crate::forge::model::EntryField>,
 ) -> bool {
     fields.into_iter().any(|f| {
         f.max_size.is_some()
-            && match f.sce_type.present_type() {
-                SceType::String => true,
-                SceType::Bytes => f.sce_type.optional_elem().is_none(),
-                _ => false,
-            }
+            && matches!(f.sce_type.present_type(), SceType::String | SceType::Bytes)
     })
 }
 

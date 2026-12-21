@@ -755,6 +755,81 @@ fn every_backend_holds_an_optional_number_field_in_its_optional_type() {
     }
 }
 
+/// A field of a byte string that may be absent is held by the unit of its schema
+/// on Rust, C++ and C11 in the type a call of a seam carries one in on each
+/// (docs/adr/0212, the order of work, step 6), where no algorithm's slot of the
+/// three holds one: Rust's `Option` over the bytes of the field's bound, in the
+/// storage the unit is generic over and converted by it where it is present;
+/// C++'s `std::optional` over the vector a present one is held in; C11's struct
+/// over the buffer of its bound, declared with the buffer under the guards every
+/// unit that holds either shares. Turns red where the unit reads an algorithm's
+/// rule for its field (`schema_optional_spelled`).
+#[test]
+fn rust_cpp_and_c11_hold_an_optional_byte_string_field_of_a_schema() {
+    let schema = schema_of("optional&lt;bytes[4]&gt;", "");
+    let generated = |lang: &str| -> String {
+        let dir = tempdir().expect("tempdir");
+        for name in SIBLINGS {
+            std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy a sibling");
+        }
+        std::fs::write(dir.path().join("schema_probe.scxml"), &schema).expect("write");
+        let out_dir = tempdir().expect("tempdir");
+        let out = Command::new(sce_codegen_bin())
+            .arg("--workspace-root")
+            .arg(repo_root())
+            .args(["generate", "-l", lang])
+            .arg(dir.path().join("schema_probe.scxml"))
+            .arg("-o")
+            .arg(out_dir.path())
+            .output()
+            .expect("invoke sce-codegen");
+        assert!(
+            out.status.success(),
+            "{lang} generates the schema:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut text = String::new();
+        for entry in std::fs::read_dir(out_dir.path()).expect("the output directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_file() {
+                text.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+        text
+    };
+    for (lang, spelled) in [
+        (
+            "rust",
+            vec![
+                "pub struct SchemaProbePayload<SceStorage: ::sce_forge_runtime::portable::ListStorage>",
+                "pub probe: Option<::sce_forge_runtime::portable::SceBytes<4, SceStorage>>,",
+                "probe: self.probe.map(|sce_present| sce_present.into_storage()),",
+            ],
+        ),
+        (
+            "cpp",
+            vec![
+                "#include <optional>",
+                "std::optional<std::vector<uint8_t>> probe{};",
+            ],
+        ),
+        (
+            "c11",
+            vec![
+                "#include \"sce/c/forge/optional.h\"",
+                "sce_optional_bytes_4_t probe;",
+                "#ifndef SCE_OPTIONAL_BYTES_4\n#define SCE_OPTIONAL_BYTES_4\n",
+                "SCE_OPTIONAL_DECLARE_BYTES(4)",
+            ],
+        ),
+    ] {
+        let text = generated(lang);
+        for needle in spelled {
+            assert!(text.contains(needle), "{lang} holds `{needle}`:\n{text}");
+        }
+    }
+}
+
 /// A machine that reads a payload of the schema, or holds a record of it,
 /// would hold an optional value in the payload's lift and the record: each
 /// backend and the Interpreter refuse it by name.

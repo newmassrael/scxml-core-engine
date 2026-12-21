@@ -1277,8 +1277,10 @@ impl ComposedSpelling for C11Composed<'_> {
     fn unit_entry_bytes(&self, max: u32, held: &Held) -> String {
         self.copy_bytes(max, held)
     }
-    // A unit holds no byte string that may be absent (`StaticTarget::take_branch`,
-    // a record of entries, refuses one by name), so nor does this walk.
+    // A unit holds a byte string that may be absent in the runtime's struct over
+    // the buffer of its bound, which no branch takes from a received message yet
+    // (`StaticTarget::take_branch`, a record of entries, refuses one by name), so
+    // nor does this walk.
     fn unit_optional_entry_bytes(
         &self,
         _max: u32,

@@ -1219,7 +1219,8 @@ fn c11_copies_a_maps_record_with_a_bounded_byte_string_as_it_is() {
 
 /// docs/adr/0108, D6 item 4: a map whose record has a field Rust does not copy
 /// between the machine's record and the unit's (an optional byte string, which
-/// no Rust unit holds yet) is refused on Rust naming that field and its type,
+/// the Rust unit holds but no crossing of a record copies yet) is refused on
+/// Rust naming that field and its type,
 /// and not as a field with no bound.
 #[test]
 fn a_maps_record_rust_does_not_copy_is_refused_naming_the_field() {

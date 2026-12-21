@@ -38,7 +38,7 @@ const ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
 </scxml>"#;
 
 /// The record without its byte string, which every backend's unit of the schema
-/// holds (docs/adr/0055; `algorithm_optional_spelled` in
+/// holds (docs/adr/0055; `schema_optional_spelled` in
 /// `sce-build/src/forge/generator.rs`).
 const ANSWER_WITHOUT_BYTES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -52,10 +52,12 @@ const ANSWER_WITHOUT_BYTES: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/sc
 </scxml>"#;
 
 /// The backends whose unit of an event schema holds a field of `optional<bytes>`:
-/// the unit's struct is the record an algorithm holds, which carries an optional
-/// byte string on these alone. Every other refuses the field by name where the
-/// schema's unit is generated.
-const HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA: [&str; 3] = ["go", "kotlin", "python"];
+/// Go, Kotlin and Python, whose algorithm's record carries an optional byte
+/// string too, and Rust, C++ and C11, whose unit holds one in the type a call of
+/// a seam carries it in (docs/adr/0212, the order of work, step 6). Every other
+/// refuses the field by name where the schema's unit is generated.
+const HOLD_AN_OPTIONAL_BYTE_STRING_IN_A_SCHEMA: [&str; 6] =
+    ["go", "kotlin", "python", "rust", "cpp", "c11"];
 
 /// The same record with a text that declares no bound.
 const UNBOUNDED_ANSWER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"

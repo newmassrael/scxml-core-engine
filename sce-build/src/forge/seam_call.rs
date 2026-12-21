@@ -1588,8 +1588,13 @@ impl RustAbsentBytes {
     pub(crate) fn held(&self, local: &str, from: &str) -> String {
         let Self { ty, bound } = self;
         let present = crate::forge::rust_optional::PRESENT;
+        // The type an event schema's unit holds a field of the same type in
+        // too, over its own bytes of the bound (docs/adr/0212, the order of
+        // work, step 6).
+        let held = crate::forge::generator::optional_of(Language::Rust, ty)
+            .expect("Rust wraps the type of the present value");
         format!(
-            "let {local}: Option<{ty}> = {from}.as_ref().map(|{present}| {{ \
+            "let {local}: {held} = {from}.as_ref().map(|{present}| {{ \
              let {present}: &[u8] = {present}; {ty}::within::<{bound}>({present}) }});"
         )
     }
@@ -2749,7 +2754,10 @@ impl CppHeld {
             }
             // The bytes of one that is absent are none, at no address.
             Self::AbsentBytes { .. } => (
-                format!("const std::optional<std::vector<uint8_t>> {local} = {text};"),
+                format!(
+                    "const {} {local} = {text};",
+                    crate::forge::generator::cpp_optional_bytes_type()
+                ),
                 format!(
                     ", {local}.has_value(), {local}.has_value() ? {local}->data() : nullptr, \
                      {local}.has_value() ? {local}->size() : size_t{{0}}"
