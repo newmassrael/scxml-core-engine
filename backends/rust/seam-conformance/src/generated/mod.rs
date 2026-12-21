@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The seams `documents/stock.scxml`, `documents/label.scxml`,
-//! `documents/sender.scxml`, `documents/measure.scxml`,
-//! `documents/badge.scxml` and `documents/tx_slot.scxml`, and the seam
+//! `documents/meter.scxml`, `documents/sender.scxml`,
+//! `documents/measure.scxml`, `documents/badge.scxml` and
+//! `documents/tx_slot.scxml`, and the seam
 //! `sce:std/link/link_tx` below `documents/sender.scxml` with the
 //! enumerations they import, generated.
 //!
@@ -26,6 +27,7 @@ pub mod link_lend;
 pub mod link_refusal;
 pub mod link_tx;
 pub mod measure;
+pub mod meter;
 pub mod opened;
 pub mod refusal_reason;
 pub mod sender;
