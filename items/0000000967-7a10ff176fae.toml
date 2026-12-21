@@ -6,3 +6,15 @@ commit = "45bd046837d60ef9931c1cde75693b67cbab66c0"
 base = "cc40bb10f7b1999bcec6d0b57f11f279d1af5c5a"
 machine = "mf977c53d872e"
 at = 1797849993
+
+[return]
+reason = "derive-failed"
+detail = "the derive actions regen-trees regen-embed-manifest: regen-embed-manifest failed (exit 1)"
+report = "mb2af4e1c456c:0000000967-7a10ff176fae/attempt-1.log"
+at = 1797851228
+
+[[return.actions]]
+name = "regen-embed-manifest"
+state = "fail"
+exit = 1
+tail = ["2. Vendor the missing dep into embed/third_party/", "(only if it becomes part of the embed package)", "3. Make the header self-contained (forward-decl or", "move the include into the .cpp)", "sce_generated_tree: the run failed (status 123); every generated file set aside was put back", "action `regen-embed-manifest` exited with exit status: 123; nothing was applied"]
