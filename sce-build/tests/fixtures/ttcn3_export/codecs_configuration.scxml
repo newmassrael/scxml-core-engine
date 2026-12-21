@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.6: the tester as the MTC, its port to the
+     system under test mapped, and its control port connected to the
+     helper's, which carries a record no system port carries. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="codecs_configuration">
+  <sce:import kind="test-component" src="codecs_tester.scxml" as="Tester"/>
+  <sce:import kind="test-component" src="codecs_helper.scxml" as="Helper"/>
+  <sce:import kind="test-port-type" src="codecs_port.scxml" as="CodecsPort"/>
+  <sce:mtc type="Tester"/>
+  <sce:ptc id="helper" type="Helper"/>
+  <sce:system-port id="sut" type="CodecsPort"/>
+  <sce:map component="mtc" port="sut" system-port="sut"/>
+  <sce:connect>
+    <sce:endpoint component="mtc" port="ctl"/>
+    <sce:endpoint component="helper" port="ctl"/>
+  </sce:connect>
+</scxml>

@@ -243,6 +243,7 @@ impl Parser {
                 Ok(Definition::Type {
                     name,
                     body: TypeBody::Integer { min, max },
+                    encode: None,
                 })
             }
             "enumerated" => {
@@ -263,14 +264,17 @@ impl Parser {
                 Ok(Definition::Type {
                     name,
                     body: TypeBody::Enumerated(variants),
+                    encode: None,
                 })
             }
             "record" => {
                 let name = self.name()?;
                 let fields = self.fields()?;
+                let encode = self.encode()?;
                 Ok(Definition::Type {
                     name,
                     body: TypeBody::Record(fields),
+                    encode,
                 })
             }
             "union" => {
@@ -279,6 +283,7 @@ impl Parser {
                 Ok(Definition::Type {
                     name,
                     body: TypeBody::Union(fields),
+                    encode: None,
                 })
             }
             other => self.fail(format!(
@@ -286,6 +291,20 @@ impl Parser {
                  enumerated, record or union"
             )),
         }
+    }
+
+    /// The attribute `with { encode "…" }` after a record, its text, where
+    /// one is written: the encoding rules of a codec message type's record
+    /// view (docs/adr/0102, section 1.4).
+    fn encode(&mut self) -> Parsed<Option<String>> {
+        if !self.eat_word("with") {
+            return Ok(None);
+        }
+        self.punct("{")?;
+        self.word("encode")?;
+        let encoding = self.text()?;
+        self.punct("}")?;
+        Ok(Some(encoding))
     }
 
     /// `{ T name [optional], … }`, or `{}`.

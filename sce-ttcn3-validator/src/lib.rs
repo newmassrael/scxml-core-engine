@@ -15,7 +15,8 @@
 //! - [`documents`] reads the profile's documents the suite reaches, from its
 //!   `test-suite` through the `<sce:import>`s of its test cases,
 //!   configurations, components, port types, templates, event schemas, enums
-//!   and unions, and its feature model, and names each construct as the
+//!   and unions, the codecs they name as message types but those the suite
+//!   binds to a consumer's module, and its feature model, and names each construct as the
 //!   witness does: the document by its path relative to the suite's
 //!   directory, the node by its kind and id or its position, the row of the
 //!   node.
@@ -237,9 +238,13 @@ pub fn check(documents: &Documents, export: &Export<'_>) -> Result<Vec<Violation
     }
     let places: Vec<coverage::ModulePlaces> = parsed
         .iter()
-        .map(|module| coverage::ModulePlaces {
-            module: module.name.clone(),
-            places: ttcn3::places(module),
+        .map(|module| {
+            let mut places = ttcn3::imports(module, &types_module);
+            places.extend(ttcn3::places(module));
+            coverage::ModulePlaces {
+                module: module.name.clone(),
+                places,
+            }
         })
         .collect();
     violations.extend(coverage::places(&places, &witness));

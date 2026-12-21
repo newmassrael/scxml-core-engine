@@ -34,6 +34,12 @@ fn nested_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/nested_suite.scxml")
 }
 
+/// The suite whose system port carries a content-line codec, a CBOR codec
+/// and a binary codec bound to a consumer's module (docs/adr/0102, C-4).
+fn codecs_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
+}
+
 /// Every suite of the fixtures the export is held to
 /// (`a_test_suite_is_exported_to_ttcn3`), the nested suite, and the boundary
 /// suite of the lane's corpus (docs/SCE_TTCN3_LANE.md §12), which the lane
@@ -46,6 +52,8 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/ttcn3_export/orders_suite.scxml"),
         nested_suite(),
         manifest_dir().join("tests/fixtures/test_profile/boundary/boundary_suite.scxml"),
+        codecs_suite(),
+        manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml"),
     ]
 }
 
@@ -408,6 +416,130 @@ fn an_entry_written_twice_is_found() {
     assert_eq!(
         codes(&found),
         ["entry-duplicate", "place-named-twice"],
+        "{}",
+        lines(&found)
+    );
+}
+
+/// The violations of the codecs suite's export with its types module and
+/// its behaviour module changed by `types` and `behaviour`, each change
+/// asserted to land.
+fn codecs_changed(types: (&str, &str), behaviour: (&str, &str)) -> Vec<Violation> {
+    let suite = codecs_suite();
+    let export = exported(&suite);
+    let change = |text: &str, (from, to): (&str, &str)| {
+        if from.is_empty() {
+            return text.to_string();
+        }
+        let changed = text.replacen(from, to, 1);
+        assert_ne!(changed, text, "the export holds {from:?}");
+        changed
+    };
+    violations(
+        &suite,
+        &change(&export.types_module, types),
+        &change(&export.behaviour_module, behaviour),
+        &export.witness,
+    )
+}
+
+/// docs/adr/0102, section 1.4: the record view of a codec carries the
+/// `encode` attribute of its encoding and version, which the validator reads
+/// from the codec's document: another encoding, or none, is the wrong form of
+/// the view.
+#[test]
+fn a_codec_view_with_another_encode_attribute_is_found() {
+    let found = codecs_changed(
+        (
+            "with { encode \"sce-cbor/2\" }",
+            "with { encode \"sce-content-line/2\" }",
+        ),
+        ("", ""),
+    );
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    let found = codecs_changed((" with { encode \"sce-cbor/2\" }", ""), ("", ""));
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// docs/adr/0102, section 4.1: the line record of a repeated property holds
+/// its parameters and then its value, as the validator derives it from the
+/// content-line codec on its own; a field dropped from it is found.
+#[test]
+fn a_line_record_that_drops_a_parameter_is_found() {
+    let found = codecs_changed(
+        (
+            "  universal charstring attendeeCn optional, // at most 24 bytes of UTF-8\n",
+            "",
+        ),
+        ("", ""),
+    );
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// docs/adr/0102, section 1.4: a codec function is declared for a type a
+/// system port carries alone; one declared for the record only the connected
+/// control ports carry is found.
+#[test]
+fn a_codec_function_of_a_type_no_system_port_carries_is_found() {
+    let suite = codecs_suite();
+    let export = exported(&suite);
+    let types = export.types_module.replacen(
+        "external function enc_codecs_note(",
+        "external function enc_codecs_signal(in codecs_signal msg) return octetstring;\n\
+         external function enc_codecs_note(",
+        1,
+    );
+    assert_ne!(types, export.types_module);
+    let mut witness = witness_of(&export);
+    let at = witness["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .position(|entry| {
+            entry["construct"]["document"] == "codecs_signal.scxml" && entry["rule"] == "E1"
+        })
+        .expect("the signal's entry");
+    witness["entries"][at]["produced"]
+        .as_array_mut()
+        .expect("produced")
+        .push(serde_json::json!({
+            "module": "codecs_suite_Types",
+            "path": [{"external-function": "enc_codecs_signal"}]
+        }));
+    let text = serde_json::to_string_pretty(&witness).expect("a witness is JSON");
+    let found = violations(&suite, &types, &export.behaviour_module, &text);
+    assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    assert!(
+        lines(&found).contains("no system port carries codecs_signal"),
+        "{}",
+        lines(&found)
+    );
+}
+
+/// docs/adr/0102, section 1.4 (E16): the behaviour module imports each
+/// consumer's module a binding names. An import of a module no binding names
+/// is the wrong form of its place; a bound module the behaviour module does
+/// not import leaves the suite's E16 entry naming a place no module holds,
+/// and is found as the import the entry owes.
+#[test]
+fn an_import_of_a_consumer_module_is_held_to_the_bindings() {
+    let found = codecs_changed(
+        ("", ""),
+        (
+            "import from beacon_types all;",
+            "import from other_types all;",
+        ),
+    );
+    assert_eq!(
+        codes(&found),
+        ["form", "location-dangling", "place-unnamed"],
+        "{}",
+        lines(&found)
+    );
+    let found = codecs_changed(("", ""), ("import from beacon_types all;\n", ""));
+    assert_eq!(
+        codes(&found),
+        ["form", "location-dangling"],
         "{}",
         lines(&found)
     );

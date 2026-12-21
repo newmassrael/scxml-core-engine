@@ -161,6 +161,10 @@ pub enum ExportError {
 struct BehaviourModuleView<'a> {
     name: &'a str,
     types_module: String,
+    /// The consumer modules the suite binds codec message types to, each
+    /// imported once after the types module, in the order of their names
+    /// (E16).
+    consumer_modules: &'a [String],
     port_types: Vec<&'a str>,
     templates: Vec<&'a str>,
     /// The module parameters the suite declares, then its features'.
@@ -320,7 +324,17 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
     let suite_scope = crate::forge::import_source::type_scope(&parsed.imports, dir);
     let parameter_views =
         behaviour::module_parameters(suite, &suite_scope, at, &mut names).map_err(refused)?;
-    let module = types::types_module(&name, reached, &mut names, at).map_err(refused)?;
+    // The consumer modules the suite binds codec message types to (E16):
+    // names of the documents, in the scope of the module definitions.
+    let bindings = types::Bindings::read(suite, &parsed.imports, dir, at).map_err(refused)?;
+    let consumer_modules = bindings.modules();
+    for module in &consumer_modules {
+        names
+            .definition(module, Declared::read("the consumer module", at.clone()))
+            .map_err(refused)?;
+    }
+    let module =
+        types::types_module(&name, reached, &bindings, dir, &mut names, at).map_err(refused)?;
     let port_type_views = port_types::port_types(reached, &mut names).map_err(refused)?;
     let template_views = templates::templates(reached, &mut names).map_err(refused)?;
     let behaviour = behaviour::behaviour(reached, &mut names).map_err(refused)?;
@@ -337,8 +351,13 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
 
     let in_suite = |e: ForgeError| ExportError::Refused(Located::in_file(e, label));
     let env = render::environment().map_err(in_suite)?;
-    let types_module =
-        render::render(&env, render::TYPES_MODULE, "module", &module).map_err(in_suite)?;
+    let types_module = render::render(
+        &env,
+        render::TYPES_MODULE,
+        "module",
+        &types::TypesModuleText::of(&module),
+    )
+    .map_err(in_suite)?;
     let manifest = manifest::manifest_text(&module).map_err(|e| {
         in_suite(GenerateError::TemplateRender(format!("the manifest of {name}_Types: {e}")).into())
     })?;
@@ -408,6 +427,7 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
         suite: &name,
         base: dir,
         types: &module,
+        consumer_modules: &consumer_modules,
         port_types: &port_type_views,
         templates: &template_views,
         module_parameters: &parameter_views,
@@ -424,6 +444,7 @@ pub fn export_suite(path: &Path, include_dirs: &[PathBuf]) -> Result<Ttcn3Export
         &BehaviourModuleView {
             name: &name,
             types_module: format!("{name}_Types"),
+            consumer_modules: &consumer_modules,
             port_types: texts(&port_types).collect(),
             templates: texts(&templates).collect(),
             module_parameters: texts(&module_parameters)

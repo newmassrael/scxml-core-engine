@@ -14,7 +14,7 @@
     <sce:specific field="mood" value="loud"/>
     <sce:union-match field="arm" variant="ping">
       <sce:record-match>
-        <sce:specific field="seq" value="7"/>
+        <sce:specific field="serial" value="7"/>
         <sce:list-match field="options">
           <sce:record-match>
             <sce:specific field="code" value="1"/>

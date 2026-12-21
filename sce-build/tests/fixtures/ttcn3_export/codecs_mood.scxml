@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A closed vocabulary a content-line entry reads by the text of its
+     variants. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="codecs_mood"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="calm" value="1" sce:text="CALM"/>
+      <sce:variant name="loud" value="2" sce:text="LOUD"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -1,5 +1,7 @@
 {#- The behaviour module of a test suite (docs/SCE_TEST_PROFILE.md §9.2 E2
-    to E15, §9.5): it imports the types module whole, then holds the port
+    to E16, §9.5): it imports the types module whole, and each consumer
+    module the suite binds a codec message type to once, in the order of
+    their names (E16, docs/adr/0102, section 1.4), then holds the port
     types, the templates, the module parameters (the suite's, then its
     features'), the component types (the test components', then the system
     component types), the functions, the test cases and the control part, in
@@ -10,6 +12,9 @@
 module {{ module.name }} {
 
 import from {{ module.types_module }} all;
+{% for m in module.consumer_modules %}
+import from {{ m }} all;
+{% endfor %}
 {% for d in module.port_types %}
 
 {{ d }}

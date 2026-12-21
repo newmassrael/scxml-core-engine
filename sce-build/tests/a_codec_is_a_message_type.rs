@@ -31,7 +31,7 @@ use sce_build::forge::record_view::{message_view, MessageView};
 use sce_build::forge::value_type::{ScopedRecord, TypeOf, TypeScope, ValueType};
 use sce_build::forge::{test_profile_assembly, test_template_check};
 use sce_build::generator::Language;
-use sce_build::ttcn3_export::{export_suite, trace_check, ExportError};
+use sce_build::ttcn3_export::trace_check;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 use serde_json::Value;
 
@@ -328,14 +328,14 @@ fn a_binary_codec_s_record_view_holds_its_arms_its_chain_and_its_enum() {
         shape(&frame.record),
         [
             "stamp: uint64",
-            "mood: enum:mood",
+            "mood: enum:Mood",
             "arm: union:codec_message_frame_arm"
         ]
     );
     assert_eq!(
         made(&frame, "codec_message_ping"),
         [
-            "seq: uint32",
+            "serial: uint32",
             "options: list<record:codec_message_option>[4]"
         ]
     );
@@ -433,9 +433,9 @@ fn a_template_over_a_codec_reads_its_record_view() {
 }
 
 /// docs/adr/0102, section 1.1: until steps 5 and 6, no backend generates a
-/// codec message type, and each refuses it by name: a template of one, a
-/// configuration whose system port carries one, and the export of a suite
-/// that reaches one.
+/// codec message type, and each refuses it by name: a template of one and a
+/// configuration whose system port carries one. The export writes it since
+/// step 3 (`a_test_suite_is_exported_to_ttcn3.rs`).
 #[test]
 fn a_codec_message_type_is_refused_by_name_where_it_would_be_generated() {
     for language in [Language::Rust, Language::Go] {
@@ -474,22 +474,6 @@ fn a_codec_message_type_is_refused_by_name_where_it_would_be_generated() {
             text.contains("carries 'Frame', the record view of a codec"),
             "{language:?}: {text}"
         );
-    }
-    match export_suite(&fixtures().join("codec_message_suite.scxml"), &[]) {
-        Ok(_) => panic!("the export writes no codec message type yet"),
-        Err(ExportError::Refused(err)) => {
-            let (code, text) = refusal(&err.error);
-            assert_eq!(
-                code,
-                DiagnosticCode::GenerateUnsupportedFeature.as_str(),
-                "{text}"
-            );
-            assert!(
-                text.contains("the export writes no codec message type yet"),
-                "{text}"
-            );
-        }
-        Err(ExportError::NotASuite(what)) => panic!("{what}"),
     }
 }
 

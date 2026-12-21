@@ -6,7 +6,9 @@
 //!
 //! The walk follows the imports of the suite's test cases, their
 //! configurations, the test components those name and the port types,
-//! templates, event schemas, enums and unions below them: every document the
+//! templates, event schemas, enums and unions below them, and the codecs a
+//! document of the test names as a message type with every codec and enum
+//! their record views hold (docs/adr/0102, section 1.1): every document the
 //! translation `T` of §9.1 reads. A feature model, and any document of
 //! another kind a component imports, is not followed: no rule of §9.2 reads
 //! one into the types module, a template or a component. The suite's feature
@@ -23,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use super::behaviour::Source;
 use super::names::{unit_name, Origin};
-use crate::forge::error::{ForgeError, GenerateError, ImportError, Located};
+use crate::forge::error::{ForgeError, ImportError, Located};
 use crate::forge::import_source::{type_scope, ImportSource};
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::stdlib;
@@ -31,7 +33,7 @@ use crate::forge::value_type::TypeScope;
 use crate::model::SCXMLModel;
 
 /// The kinds whose documents the walk reads, and whose imports it follows.
-const FOLLOWED: [ForgeKind; 8] = [
+const FOLLOWED: [ForgeKind; 9] = [
     ForgeKind::TestCase,
     ForgeKind::TestConfiguration,
     ForgeKind::TestComponent,
@@ -40,6 +42,7 @@ const FOLLOWED: [ForgeKind; 8] = [
     ForgeKind::EventSchema,
     ForgeKind::Enum,
     ForgeKind::Union,
+    ForgeKind::Codec,
 ];
 
 /// A forge document the suite reaches.
@@ -53,7 +56,9 @@ pub(super) struct Reached {
     /// The directory its own imports resolve against.
     pub(super) dir: PathBuf,
     pub(super) parsed: ParsedForge,
-    /// The scope its own imports name enums, records and unions in.
+    /// The scope its own imports name enums, records and unions in, a
+    /// codec's record view among the records of a port type and a template
+    /// ([`crate::forge::record_view::message_scope`]).
     pub(super) scope: TypeScope,
 }
 
@@ -93,6 +98,7 @@ pub(super) fn root_line(document: &ForgeDocument) -> Option<u32> {
         ForgeDocument::TestCase(m) => &m.source_location,
         ForgeDocument::TestConfiguration(m) => &m.source_location,
         ForgeDocument::FeatureModel(m) => &m.source_location,
+        ForgeDocument::Codec(m) => &m.source_location,
         _ => return None,
     };
     at.as_ref().and_then(|at| at.line)
@@ -141,6 +147,12 @@ impl Reach {
         documents
     }
 
+    /// The document whose one spelling is `identity`, when the suite reaches
+    /// it.
+    pub(super) fn document(&self, identity: &str) -> Option<&Reached> {
+        self.documents.get(identity)
+    }
+
     /// The document an import of the document read in `dir` names, when the
     /// suite reaches it.
     pub(super) fn imported(&self, dir: &Path, import: &ForgeImport) -> Option<&Reached> {
@@ -170,9 +182,9 @@ impl Reach {
 /// revisions, a union's cases, a record that holds a map
 /// (docs/adr/0108, D13), a template's matchers and references, and how a
 /// port type, a configuration, a test case and a suite fit the documents
-/// they import. The rules of the kinds the export reads no document of (a
-/// transform's, a codec's) are not asked. `dir` is the directory its imports
-/// resolve against.
+/// they import. A codec's value is read through its record view, which
+/// refuses what it has no form for (docs/adr/0102, section 1.1). `dir` is the
+/// directory its imports resolve against.
 pub(super) fn check_document(
     parsed: &ParsedForge,
     dir: &Path,
@@ -194,8 +206,7 @@ pub(super) fn check_document(
 
 /// Every document `suite`, read in `dir` and labelled `label`, reaches, each
 /// held to [`check_document`]. A document that cannot be read, or that is of
-/// another kind than its import declares, is refused at the import, and so is
-/// a codec any of them imports (`generate/unsupported-feature`).
+/// another kind than its import declares, is refused at the import.
 pub(super) fn reach(
     suite: &ParsedForge,
     dir: &Path,
@@ -206,22 +217,6 @@ pub(super) fn reach(
     let mut pending: Vec<(Vec<ForgeImport>, PathBuf, String)> =
         vec![(suite.imports.clone(), dir.to_path_buf(), label.to_string())];
     while let Some((imports, dir, label)) = pending.pop() {
-        // docs/adr/0102, section 1.4: a codec a document of the test imports
-        // is a message type, whose record view the export does not write yet.
-        if let Some(import) = imports.iter().find(|i| i.kind == ForgeKind::Codec) {
-            return Err(Located::new(
-                GenerateError::unsupported(format!(
-                    "<sce:import kind=\"codec\" as=\"{}\">: a codec a test imports is a message \
-                     type, and the export writes no codec message type yet (docs/adr/0102, \
-                     section 1.4)",
-                    import.alias
-                ))
-                .into(),
-                label.clone(),
-                import.line,
-                None,
-            ));
-        }
         for import in imports.iter().filter(|i| FOLLOWED.contains(&i.kind)) {
             let identity = stdlib::identity(&stdlib::resolve(&dir, &import.src));
             if documents.contains_key(&identity) || components.contains_key(&identity) {
@@ -328,7 +323,15 @@ fn forge_document(
     let source_dir = directory_of(&source, dir);
     let source_label = source.label().diagnostic_label.to_string();
     check_document(&parsed, &source_dir, &source_label)?;
-    let scope = type_scope(&parsed.imports, &source_dir);
+    // A port type and a template name a codec's value by its record view; a
+    // codec reads its own imports' types as any other document does.
+    let scope = match parsed.document {
+        ForgeDocument::TestPortType(_) | ForgeDocument::TestTemplate(_) => {
+            crate::forge::record_view::message_scope(&parsed.imports, &source_dir)
+                .map_err(|(error, line)| Located::new(error, source_label.clone(), line, None))?
+        }
+        _ => type_scope(&parsed.imports, &source_dir),
+    };
     Ok(Reached {
         identity,
         name: unit_name(source.label().identifier),

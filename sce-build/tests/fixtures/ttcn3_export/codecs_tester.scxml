@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a tester that waits for a note the template
+     accepts, answers with a tag, signals its helper over the connected
+     control port and passes; a beacon it takes as it comes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="codecs_tester"
+       datamodel="sce-static" initial="running">
+  <sce:import kind="test-port-type" src="codecs_port.scxml" as="CodecsPort"/>
+  <sce:import kind="test-port-type" src="codecs_control_out.scxml" as="ControlOut"/>
+  <sce:import kind="test-template" src="codecs_note_seen.scxml" as="NoteSeen"/>
+  <sce:import kind="test-template" src="codecs_tag_is.scxml" as="TagIs"/>
+  <sce:import kind="test-template" src="codecs_signal_is.scxml" as="SignalIs"/>
+  <sce:test-port id="sut" type="CodecsPort"/>
+  <sce:test-port id="ctl" type="ControlOut"/>
+  <state id="running" initial="waiting">
+    <invoke type="http://sce.dev/ext/test-component" src="codecs_helper.scxml" id="helper"/>
+    <state id="waiting">
+      <transition sce:receive="sut" sce:test-template="NoteSeen" target="passed">
+        <send type="http://sce.dev/ext/test-port" target="sut" sce:test-template="TagIs"/>
+        <send type="http://sce.dev/ext/test-port" target="ctl" sce:test-template="SignalIs"/>
+        <sce:setverdict value="pass"/>
+      </transition>
+      <transition sce:receive="sut"/>
+    </state>
+  </state>
+  <final id="passed"/>
+</scxml>

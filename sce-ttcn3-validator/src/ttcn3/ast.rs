@@ -18,8 +18,14 @@ pub struct Module {
 /// A definition of a module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Definition {
-    /// `type integer`, `type enumerated`, `type record`, `type union`.
-    Type { name: String, body: TypeBody },
+    /// `type integer`, `type enumerated`, `type record`, `type union`; a
+    /// record with the text of its `with { encode "…" }` attribute, where it
+    /// writes one (docs/adr/0102, section 1.4).
+    Type {
+        name: String,
+        body: TypeBody,
+        encode: Option<String>,
+    },
     /// A codec function, declared and not implemented.
     ExternalFunction {
         name: String,

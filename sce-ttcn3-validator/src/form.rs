@@ -12,6 +12,13 @@
 //! alternatives (E1); a template its name, its type and its formal
 //! parameters (E2); a port type its messages and their directions (E3); a
 //! component type its ports, timers and variables by name and type (E4); a
+//! codec a document names as a message type its record view, derived here
+//! from the codec's entries, with the `encode` attribute of its encoding,
+//! and the line records of a content-line codec (E1, docs/adr/0102, sections
+//! 1.4 and 4); a codec function is declared for a type a system port carries
+//! alone; an import of the behaviour module names a consumer's module the
+//! suite binds a codec message type to, and every such module is imported
+//! (E16); a
 //! function runs on its component (E5); an atomic state is a label and a
 //! guarded eventless transition an `if` (E6); an atomic state that waits an
 //! `alt` (E7); a branch an alternative that waits for its port and template,
@@ -29,7 +36,7 @@
 //! A statement, a label or a local stands in a function of its component,
 //! and a member of a component type in its component's type.
 
-use crate::documents::{Detail, Document, DocumentKind, Documents, Form, Trigger};
+use crate::documents::{CodecView, Detail, Document, DocumentKind, Documents, Form, Trigger};
 use crate::place::Segment;
 use crate::rules::{self, Action, Kind, Rule};
 use crate::ttcn3::ast::{
@@ -73,6 +80,9 @@ pub fn check(documents: &Documents, modules: &[&Module], witness: &Witness) -> V
             kind,
             rule: entry.rule,
         };
+        if (kind, entry.rule) == (Kind::Suite, Rule::E16) {
+            violations.extend(unimported(documents, modules, entry));
+        }
         for location in &entry.produced {
             let Some(module) = modules.iter().find(|module| module.name == location.module) else {
                 continue;
@@ -94,6 +104,37 @@ pub fn check(documents: &Documents, modules: &[&Module], witness: &Witness) -> V
         }
     }
     violations
+}
+
+/// Each consumer's module the suite binds a codec message type to that the
+/// behaviour module, among `modules`, does not import, as a finding of the
+/// suite's E16 entry `entry` (docs/adr/0102, section 1.4): the behaviour
+/// module imports every module a binding names. Nothing where the behaviour
+/// module did not parse: its parse violation stands for it.
+fn unimported(
+    documents: &Documents,
+    modules: &[&Module],
+    entry: &crate::witness::Entry,
+) -> Vec<Violation> {
+    let behaviour = unit_name(stem(&documents.suite));
+    let Some(module) = modules.iter().find(|module| module.name == behaviour) else {
+        return Vec::new();
+    };
+    documents
+        .bound_modules()
+        .into_iter()
+        .filter(|bound| !module.imports.contains(bound))
+        .map(|bound| Violation::Form {
+            module: behaviour.clone(),
+            path: vec![Segment::Import(bound.clone())],
+            construct: entry.construct.clone(),
+            rule: entry.rule,
+            reason: format!(
+                "the suite binds a codec message type to the module '{bound}', which the \
+                 behaviour module does not import"
+            ),
+        })
+        .collect()
 }
 
 /// The unit name of `document`: its file's stem in lower snake case, the
@@ -220,6 +261,7 @@ fn what(found: Found<'_>) -> String {
         format!("{kind} '{name}'")
     }
     match found {
+        Found::Import(module) => called("the import of", module),
         Found::Definition(definition) => match definition {
             Definition::Type { name, .. } => called("the type", name),
             Definition::ExternalFunction { name, .. } => called("the external function", name),
@@ -323,10 +365,14 @@ impl<'d> Forms<'d> {
             })
     }
 
-    /// The written type `text` of `document`, its aliases its imports.
+    /// The written type `text` of `document`, its aliases its imports: a
+    /// record an event schema's, or a codec's record view.
     fn written(&self, document: &Document, text: &str) -> Result<Written, String> {
         let named = |kind: DocumentKind, alias: &str| -> Option<String> {
-            self.documents.imported(document, alias, kind).map(unit)
+            match kind {
+                DocumentKind::EventSchema => self.documents.record_name(document, alias),
+                _ => self.documents.imported(document, alias, kind).map(unit),
+            }
         };
         types::read(text, &named)
     }
@@ -443,6 +489,17 @@ impl<'d> Forms<'d> {
                 Found::Definition(Definition::Control { .. }) => Ok(()),
                 _ => wrong(found, "the control part"),
             },
+            (Kind::Suite, Rule::E16) => match found {
+                Found::Import(module)
+                    if self.documents.bound_modules().iter().any(|m| m == module) =>
+                {
+                    Ok(())
+                }
+                Found::Import(module) => Err(format!(
+                    "it imports '{module}', which no <sce:codec-binding> of the suite names"
+                )),
+                _ => wrong(found, "the import of a consumer's module"),
+            },
             (Kind::ModuleParameter, Rule::E15) | (Kind::Feature, Rule::E15) => {
                 self.module_parameter(found)
             }
@@ -452,22 +509,38 @@ impl<'d> Forms<'d> {
         }
     }
 
-    /// A type of an event schema, an enum or a union, or a codec function of
-    /// an event schema (E1).
+    /// A type of an event schema, an enum, a union or a codec's record view,
+    /// or a codec function of an event schema or a codec, which a system port
+    /// carries (E1).
     fn types(&self, found: Found<'_>) -> Held {
         let owed = unit(self.document);
-        let (name, body) = match found {
-            Found::Definition(Definition::Type { name, body }) => (name, body),
+        let (name, body, encode) = match found {
+            Found::Definition(Definition::Type { name, body, encode }) => (name, body, encode),
             Found::Definition(Definition::ExternalFunction {
                 name,
                 parameters,
                 returns,
-            }) if matches!(self.document.form, Form::Record(_)) => {
+            }) if matches!(self.document.form, Form::Record(_) | Form::Codec(_)) => {
+                if !self.documents.carried_by_a_system_port(self.document) {
+                    return Err(format!(
+                        "no system port carries {owed}, and the types module declares the codec \
+                         functions of a type a system port carries alone"
+                    ));
+                }
                 return codec(name, parameters, returns, &owed);
             }
             _ => return wrong(found, &format!("the type {owed}")),
         };
+        if let Form::Codec(view) = &self.document.form {
+            return self.codec_type(view, name, body, encode.as_deref());
+        }
         named("the type", name, &owed)?;
+        if let Some(encoding) = encode {
+            return Err(format!(
+                "it writes the attribute encode \"{encoding}\", which the record of a codec's \
+                 view alone carries"
+            ));
+        }
         match (&self.document.form, body) {
             (Form::Record(fields), TypeBody::Record(written)) => {
                 let mut declared = Vec::new();
@@ -521,6 +594,161 @@ impl<'d> Forms<'d> {
             (Form::Union { .. }, _) => wrong(found, "a union type"),
             _ => wrong(found, "no type"),
         }
+    }
+
+    /// A record of the view of a codec (E1, docs/adr/0102, sections 1.4 and
+    /// 4): the view itself, under the codec's unit name, with the `encode`
+    /// attribute of its encoding, or a line record of a repeated property,
+    /// with none; each with the fields the view derives.
+    fn codec_type(
+        &self,
+        view: &CodecView,
+        name: &str,
+        body: &TypeBody,
+        encode: Option<&str>,
+    ) -> Held {
+        let records = self.codec_records(view)?;
+        let Some((_, fields)) = records.iter().find(|(record, _)| record == name) else {
+            let names: Vec<&str> = records.iter().map(|(record, _)| record.as_str()).collect();
+            return Err(format!(
+                "the record view of {} holds the records {}, and it is '{name}'",
+                self.document.name,
+                names.join(", ")
+            ));
+        };
+        let owed_encode = (name == unit(self.document)).then(|| view.encode());
+        if encode != owed_encode.as_deref() {
+            return Err(format!(
+                "its encode attribute is {encode:?}, and the record view of {} owes {owed_encode:?}",
+                self.document.name
+            ));
+        }
+        match body {
+            TypeBody::Record(written) if written == fields => Ok(()),
+            TypeBody::Record(written) => Err(format!(
+                "its fields are {}, and the record view of {} derives {}",
+                fields_text(written),
+                self.document.name,
+                fields_text(fields)
+            )),
+            _ => Err(format!("{name} is no record type")),
+        }
+    }
+
+    /// The records of the view of the codec this entry's document is, each
+    /// by its unit name with its fields: the view first, then the line record
+    /// of each repeated property, in declared order.
+    ///
+    /// A CBOR codec's view is its entries, each of its own type (§4.3). A
+    /// content-line codec's is the table of §4.1: a single-valued property and
+    /// each parameter of one a field of its type, optional where it is
+    /// `optional<T>`; a property cut at a separator a list of its values; a
+    /// repeated property a list of its lines, each a line record
+    /// `<codec>_<entry>_line` of its parameters and then its value where the
+    /// property has a parameter or a separator. A list holds one element at
+    /// least where its entry is required, none where it is `optional<T>`, and
+    /// the values of one line one at least.
+    fn codec_records(&self, view: &CodecView) -> Result<Vec<(String, Vec<Field>)>, String> {
+        let document = self.document;
+        let field = |id: &str, written: Written| Field {
+            ty: written.ty,
+            name: id.to_string(),
+            optional: written.optional,
+        };
+        let mut fields = Vec::new();
+        if view.encoding == "cbor" {
+            for entry in &view.entries {
+                fields.push(field(&entry.id, self.written(document, &entry.ty)?));
+            }
+            return Ok(vec![(unit(document), fields)]);
+        }
+        let mut lines = Vec::new();
+        let same_property =
+            |a: &crate::documents::CodecEntry, b: &crate::documents::CodecEntry| match (
+                &a.property,
+                &b.property,
+            ) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                _ => false,
+            };
+        for entry in &view.entries {
+            let written = self.written(document, &entry.ty)?;
+            if entry.param.is_some() {
+                let repeated = view.entries.iter().any(|held| {
+                    held.param.is_none() && same_property(held, entry) && held.repeated
+                });
+                if !repeated {
+                    fields.push(field(&entry.id, written));
+                }
+                continue;
+            }
+            let least = if written.optional { 0 } else { 1 };
+            let values = match (entry.separated, &entry.max_values) {
+                (false, _) => None,
+                (true, Some(most)) => Some(count(most)?),
+                (true, None) => {
+                    return Err(format!(
+                        "the entry '{}' is cut at a separator and states no sce:max-values",
+                        entry.id
+                    ))
+                }
+            };
+            let list = |least: u64, most: u64, element: TypeExpr| TypeExpr::RecordOf {
+                min: least.to_string(),
+                max: most.max(least).to_string(),
+                element: Box::new(element),
+            };
+            let ty = if entry.repeated {
+                let most = entry
+                    .max_count
+                    .as_deref()
+                    .ok_or_else(|| {
+                        format!(
+                            "the entry '{}' is a repeated property with no sce:max-count",
+                            entry.id
+                        )
+                    })
+                    .and_then(count)?;
+                let params: Vec<&crate::documents::CodecEntry> = view
+                    .entries
+                    .iter()
+                    .filter(|held| held.param.is_some() && same_property(held, entry))
+                    .collect();
+                let element = if params.is_empty() && values.is_none() {
+                    written.ty
+                } else {
+                    let mut line = Vec::new();
+                    for param in params {
+                        line.push(field(&param.id, self.written(document, &param.ty)?));
+                    }
+                    line.push(Field {
+                        ty: match values {
+                            Some(most) => list(1, most, written.ty),
+                            None => written.ty,
+                        },
+                        name: entry.id.clone(),
+                        optional: false,
+                    });
+                    let name = unit_name(&format!("{}_{}_line", stem(&document.name), entry.id));
+                    lines.push((name.clone(), line));
+                    TypeExpr::Named(name)
+                };
+                list(least, most, element)
+            } else if let Some(most) = values {
+                list(least, most, written.ty)
+            } else {
+                fields.push(field(&entry.id, written));
+                continue;
+            };
+            fields.push(Field {
+                ty,
+                name: entry.id.clone(),
+                optional: false,
+            });
+        }
+        let mut records = vec![(unit(document), fields)];
+        records.extend(lines);
+        Ok(records)
     }
 
     /// The alternatives of a union whose tag is `tag`: one per variant of
@@ -625,13 +853,18 @@ impl<'d> Forms<'d> {
         };
         let mut owed = Vec::new();
         for (direction, alias) in declared {
+            let record = self
+                .documents
+                .record_name(self.document, alias)
+                .ok_or_else(|| {
+                    format!(
+                        "'{alias}' names no event schema or codec {} imports",
+                        self.document.name
+                    )
+                })?;
             owed.push(Message {
                 direction: direction.clone(),
-                ty: TypeExpr::Named(self.imported(
-                    self.document,
-                    alias,
-                    DocumentKind::EventSchema,
-                )?),
+                ty: TypeExpr::Named(record),
             });
         }
         if *messages == owed {
@@ -1110,6 +1343,7 @@ fn integer_type(found: Found<'_>) -> Held {
         Found::Definition(Definition::Type {
             name,
             body: TypeBody::Integer { min, max },
+            encode: None,
         }) => {
             let held = INTEGERS.iter().any(|(integer, low, high)| {
                 name.as_str() == *integer && min.as_str() == *low && max.as_str() == *high
@@ -1125,6 +1359,18 @@ fn integer_type(found: Found<'_>) -> Held {
         }
         _ => wrong(found, "an integer type"),
     }
+}
+
+/// The number a bound of a codec's entry writes: its digits, or the value of
+/// a named bound, `name=N`.
+fn count(written: &str) -> Result<u64, String> {
+    let digits = written
+        .rsplit_once('=')
+        .map_or(written, |(_, value)| value)
+        .trim();
+    digits
+        .parse()
+        .map_err(|_| format!("'{written}' is no bound of a codec's entry"))
 }
 
 /// A codec function of the record `record` (E1): `enc_R(in R msg) return

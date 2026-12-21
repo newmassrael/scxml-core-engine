@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A record only a connected port carries: no codec function is declared
+     for it (docs/adr/0102, section 1.4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="codecs_signal"
+       sce:event-name="codecs.signal">
+  <datamodel>
+    <data id="count" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

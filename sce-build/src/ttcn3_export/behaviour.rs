@@ -1137,7 +1137,11 @@ impl<'r> Writer<'r> {
         branch.receive.as_ref()?;
         let template = branch.template.template.as_ref()?;
         let record_alias = self.component.model.received_records.get(template)?;
-        let record = self.imported(record_alias, ForgeKind::EventSchema)?;
+        // The record a template is of: an event schema's, or a codec's record
+        // view (docs/adr/0102, section 1.1), named by the codec's unit name.
+        let record = self
+            .imported(record_alias, ForgeKind::EventSchema)
+            .or_else(|| self.imported(record_alias, ForgeKind::Codec))?;
         let schema = self
             .component
             .model

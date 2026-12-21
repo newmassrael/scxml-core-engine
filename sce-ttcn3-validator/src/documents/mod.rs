@@ -7,9 +7,16 @@
 //!
 //! From the `test-suite`, the walk follows each `<sce:import>` of a test
 //! case, a configuration, a test component, a port type, a template, an event
-//! schema, an enum or a union, its `src` resolved against the directory of
-//! the document that imports it, and reads each document once, by its one
-//! identity whatever path reaches it. The feature model the suite imports is
+//! schema, an enum, a union or a codec, its `src` resolved against the
+//! directory of the document that imports it, and reads each document once,
+//! by its one identity whatever path reaches it. A codec the suite binds to a
+//! consumer's module (`<sce:codec-binding>`, docs/adr/0102, section 1.3) is
+//! not read: the consumer's module defines its record view and everything
+//! the view holds, which the export does not write, and the lane holds that
+//! module to the manifest (docs/SCE_TEST_PROFILE.md §9.3). A codec read is a
+//! CBOR or a content-line codec, whose record view this validator derives
+//! on its own ([`CodecView`]); a positional codec bound to no module is not
+//! read, and says so by name. The feature model the suite imports is
 //! read and not followed. A document is named by its path relative to the
 //! suite's directory, `.` and `..` folded and `/` its separator. A document
 //! of the standard library (`sce:std/…`) is not read: this validator carries
@@ -107,6 +114,7 @@ pub enum DocumentKind {
     EventSchema,
     Enum,
     Union,
+    Codec,
     FeatureModel,
 }
 
@@ -123,6 +131,7 @@ impl DocumentKind {
             "event-schema" => DocumentKind::EventSchema,
             "enum" => DocumentKind::Enum,
             "union" => DocumentKind::Union,
+            "codec" => DocumentKind::Codec,
             "feature-model" => DocumentKind::FeatureModel,
             _ => return None,
         })
@@ -140,6 +149,7 @@ impl DocumentKind {
             DocumentKind::EventSchema => "event-schema",
             DocumentKind::Enum => "enum",
             DocumentKind::Union => "union",
+            DocumentKind::Codec => "codec",
             DocumentKind::FeatureModel => "feature-model",
         }
     }
@@ -159,7 +169,10 @@ impl DocumentKind {
             DocumentKind::TestComponent => Kind::Component,
             DocumentKind::TestPortType => Kind::PortType,
             DocumentKind::TestTemplate => Kind::Template,
-            DocumentKind::EventSchema | DocumentKind::Enum | DocumentKind::Union => Kind::Types,
+            DocumentKind::EventSchema
+            | DocumentKind::Enum
+            | DocumentKind::Union
+            | DocumentKind::Codec => Kind::Types,
             DocumentKind::FeatureModel => Kind::FeatureModel,
         }
     }
@@ -274,6 +287,50 @@ pub enum Form {
     PortType(Vec<(String, String)>),
     /// A configuration: the alias of its MTC's component, and each map.
     Configuration { mtc: String, maps: Vec<Map> },
+    /// A codec a document names as a message type, as its record view reads
+    /// it (docs/adr/0102, section 1.1).
+    Codec(CodecView),
+}
+
+/// A codec as its record view reads it (docs/adr/0102, sections 4.1 and
+/// 4.3): the encoding rules, the format the document is written in, and its
+/// entries in declared order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodecView {
+    /// `sce:encoding`: `cbor` or `content-line`.
+    pub encoding: String,
+    /// `sce:codec-format`.
+    pub format: String,
+    pub entries: Vec<CodecEntry>,
+}
+
+/// An entry of a codec's value: a `<data>` with a CBOR key or a content-line
+/// property, its id, its written type, and what a content-line entry writes
+/// of its lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodecEntry {
+    pub id: String,
+    pub ty: String,
+    /// `sce:property`, of a content-line entry.
+    pub property: Option<String>,
+    /// `sce:param`, of a parameter of a property.
+    pub param: Option<String>,
+    /// Whether the property is cut at a `sce:separator`.
+    pub separated: bool,
+    /// `sce:repeated="true"`.
+    pub repeated: bool,
+    /// `sce:max-values`, as written.
+    pub max_values: Option<String>,
+    /// `sce:max-count`, as written.
+    pub max_count: Option<String>,
+}
+
+impl CodecView {
+    /// The text of the `encode` attribute of the view's record: the
+    /// encoding rules and their version (docs/adr/0102, section 1.4).
+    pub fn encode(&self) -> String {
+        format!("sce-{}/{}", self.encoding, self.format)
+    }
 }
 
 /// An `<sce:import>`, and the document it names, once read.
@@ -283,6 +340,9 @@ struct Import {
     alias: String,
     src: String,
     target: Option<usize>,
+    /// The consumer's module a codec the suite binds is defined by, which is
+    /// not read.
+    bound: Option<String>,
 }
 
 /// What a document says of the documents it imports, by alias.
@@ -296,6 +356,9 @@ struct Links {
     components: Vec<String>,
     /// A component: whether it invokes a PTC.
     invokes: bool,
+    /// A suite: the alias of each codec it binds to a consumer's module, and
+    /// the module (`<sce:codec-binding>`).
+    bindings: Vec<(String, String)>,
 }
 
 /// One document the suite reaches.
@@ -388,6 +451,20 @@ impl Documents {
                 ),
             });
         }
+        // docs/adr/0102, section 1.3: the codecs the suite binds, each by its
+        // one identity, with the module that defines it.
+        let bound: BTreeMap<String, String> = first
+            .links
+            .bindings
+            .iter()
+            .filter_map(|(alias, module)| {
+                let import = first.imports.iter().find(|import| {
+                    import.alias == *alias && import.kind == DocumentKind::Codec.as_attr()
+                })?;
+                let name = fold(&joined(directory(&suite), &import.src));
+                Some((files.identity(&name), module.clone()))
+            })
+            .collect();
         let mut documents = vec![first];
         let mut identities = BTreeMap::from([(files.identity(&suite), 0)]);
         // The order the exporter walks in, a stack, so a document two paths
@@ -401,6 +478,13 @@ impl Documents {
                 };
                 if !kind.followed() {
                     continue;
+                }
+                if kind == DocumentKind::Codec {
+                    let name = fold(&joined(directory(&documents[at].name), &import.src));
+                    if let Some(module) = bound.get(&files.identity(&name)) {
+                        documents[at].imports[position].bound = Some(module.clone());
+                        continue;
+                    }
                 }
                 let (index, new) = reach(files, &mut documents, &mut identities, at, import, kind)?;
                 documents[at].imports[position].target = Some(index);
@@ -462,12 +546,14 @@ impl Documents {
                 held.extend(document.target(alias, DocumentKind::TestComponent));
             }
         }
+        let binds = !suite.links.bindings.is_empty();
         for (index, document) in self.documents.iter_mut().enumerate() {
             let executed = cases.contains(&index) || configurations.contains(&index);
             let component_held = !document.links.invokes || held.contains(&index);
             for node in &mut document.nodes {
                 node.facts.executed = executed;
                 node.facts.held = component_held;
+                node.facts.binds = index == 0 && binds;
             }
         }
     }
@@ -481,6 +567,69 @@ impl Documents {
     pub fn imported(&self, from: &Document, alias: &str, kind: DocumentKind) -> Option<&Document> {
         from.target(alias, kind)
             .and_then(|index| self.documents.get(index))
+    }
+
+    /// The consumer's modules the suite binds a codec message type to, each
+    /// once, in the order of their names: the modules the behaviour module
+    /// imports (E16).
+    pub fn bound_modules(&self) -> Vec<String> {
+        let modules: BTreeSet<&str> = self.documents[0]
+            .links
+            .bindings
+            .iter()
+            .map(|(_, module)| module.as_str())
+            .collect();
+        modules.into_iter().map(str::to_string).collect()
+    }
+
+    /// The unit name of the record `from` names a message by under `alias`:
+    /// an event schema's, or the record view of a codec (docs/adr/0102,
+    /// section 1.1), which travels under the codec's unit name whether the
+    /// codec is read or bound to a consumer's module.
+    pub fn record_name(&self, from: &Document, alias: &str) -> Option<String> {
+        if let Some(schema) = self.imported(from, alias, DocumentKind::EventSchema) {
+            return Some(crate::form::unit(schema));
+        }
+        let import = from
+            .imports
+            .iter()
+            .find(|import| import.alias == alias && import.kind == DocumentKind::Codec.as_attr())?;
+        match (import.target, &import.bound) {
+            (Some(index), _) => self.documents.get(index).map(crate::form::unit),
+            (None, Some(_)) => Some(crate::unit_name(crate::stem(&import.src))),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether a system port of a configuration the suite reaches carries
+    /// the message type whose record is `document`'s: the types whose codec
+    /// functions the types module declares (docs/adr/0102, section 1.4).
+    pub fn carried_by_a_system_port(&self, document: &Document) -> bool {
+        self.documents
+            .iter()
+            .filter(|configuration| configuration.kind == DocumentKind::TestConfiguration)
+            .flat_map(|configuration| {
+                configuration
+                    .nodes
+                    .iter()
+                    .filter_map(move |node| match &node.detail {
+                        Detail::Port { port_type, .. } if node.kind == Kind::SystemPort => {
+                            self.imported(configuration, port_type, DocumentKind::TestPortType)
+                        }
+                        _ => None,
+                    })
+            })
+            .any(|port_type| {
+                let Form::PortType(messages) = &port_type.form else {
+                    return false;
+                };
+                messages.iter().any(|(_, alias)| {
+                    [DocumentKind::EventSchema, DocumentKind::Codec]
+                        .into_iter()
+                        .filter_map(|kind| self.imported(port_type, alias, kind))
+                        .any(|carried| carried.name == document.name)
+                })
+            })
     }
 
     /// The configurations that hold `component` as their MTC or a PTC.
@@ -708,6 +857,7 @@ fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError>
             alias: attribute(import, "as").unwrap_or_default(),
             src: import.attribute("src").unwrap_or_default().to_string(),
             target: None,
+            bound: None,
         })
         .collect();
     let mut document = Document {
@@ -720,6 +870,25 @@ fn read_document(files: &impl Files, name: &str) -> Result<Document, InputError>
         imports,
         links: Links::default(),
     };
+    if kind == DocumentKind::Codec {
+        let encoding = sce_attribute(&root, "encoding").unwrap_or_default();
+        if !matches!(encoding.as_str(), "cbor" | "content-line") {
+            return Err(InputError::Document {
+                document: name.to_string(),
+                reason: format!(
+                    "it is a codec of the encoding '{}', named as a message type and bound to no \
+                     consumer's module, and this validator derives the record view of a CBOR or a \
+                     content-line codec alone: the types module writes no other until step 8 of \
+                     docs/adr/0102",
+                    if encoding.is_empty() {
+                        "positional"
+                    } else {
+                        encoding.as_str()
+                    }
+                ),
+            });
+        }
+    }
     if kind == DocumentKind::TestComponent {
         document.statechart = Some(statechart::read(root, &mut document)?);
     } else {
@@ -804,6 +973,27 @@ fn form(root: roxmltree::Node<'_, '_>, kind: DocumentKind) -> Form {
                     .collect(),
             }
         }
+        DocumentKind::Codec => Form::Codec(CodecView {
+            encoding: sce_attribute(&root, "encoding").unwrap_or_default(),
+            format: sce_attribute(&root, "codec-format").unwrap_or_default(),
+            entries: data_children(root)
+                .iter()
+                .filter(|data| {
+                    sce_attribute(data, "key").is_some()
+                        || sce_attribute(data, "property").is_some()
+                })
+                .map(|data| CodecEntry {
+                    id: attribute(data, "id").unwrap_or_default(),
+                    ty: sce_attribute(data, "type").unwrap_or_default(),
+                    property: sce_attribute(data, "property"),
+                    param: sce_attribute(data, "param"),
+                    separated: sce_attribute(data, "separator").is_some(),
+                    repeated: sce_attribute(data, "repeated").as_deref() == Some("true"),
+                    max_values: sce_attribute(data, "max-values"),
+                    max_count: sce_attribute(data, "max-count"),
+                })
+                .collect(),
+        }),
         DocumentKind::TestTemplate => Form::Template {
             ty: sce_attribute(&root, "type").unwrap_or_default(),
             parameters: data_children(root)
@@ -875,6 +1065,12 @@ fn profile_document(root: roxmltree::Node<'_, '_>, document: &mut Document) {
                     },
                 );
                 document.links.executes.push(test_case);
+            }
+            for binding in children(root, SCE_NAMESPACE, "codec-binding") {
+                document.links.bindings.push((
+                    attribute(&binding, "type").unwrap_or_default(),
+                    attribute(&binding, "ttcn3-module").unwrap_or_default(),
+                ));
             }
         }
         DocumentKind::FeatureModel => {

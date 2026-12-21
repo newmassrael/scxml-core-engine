@@ -452,7 +452,7 @@ and each rule names the construct of the semantics above that it preserves.
 
 | # | Profile | TTCN-3 | Rule of the semantics |
 |---|---|---|---|
-| E1 | `event-schema`, `enum` | types module, per §6.3 | §6.3 |
+| E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
 | E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it | §6 |
 | E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly | §2.2 |
 | E4 | `test-component` (its declarations) | a component type with its ports, timers and variables | §2.1 |
@@ -467,6 +467,7 @@ and each rule names the construct of the semantics above that it preserves.
 | E13 | `<sce:setverdict>`, `<log>` | `setverdict(v, reason)`, `log(…)` | P12, P8 |
 | E14 | `test-case` | a test case that runs on the MTC's component type, with the configuration's system component type, and calls the MTC's function | §2.1 |
 | E15 | `test-suite` | the `control` part: `execute` of each selected test case in order, with its guard as the second argument; feature requirements as conditions on module parameters (ADR 0091 §2) | P11 |
+| E16 | the `<sce:codec-binding>`s of a `test-suite` | `import from M all;` of each consumer's module a binding names, once, after the types module, in the order of the modules' names (docs/adr/0102, section 1.4) | -1 §8.2.3 |
 
 ### 9.3 The theorem
 
@@ -485,7 +486,10 @@ ways. The obligations, one per rule, are:
    that atomic state.
 4. P5, E7: §4.5.
 5. P6–P13, E9–E13: the TTCN-3 operation is the one the rule adopts.
-6. §6, E1, E2: the types module and the templates denote the same sets of values.
+6. §6, E1, E2: the types module and the templates denote the same sets of values. For a codec message type the
+   suite binds to a consumer's module (E16), the types module does not define the type: the consumer's module does,
+   and the obligation holds for it through the manifest, which states the type, and the lane's check of that module
+   against the manifest before it runs, not through the validator (docs/adr/0102, section 1.4).
 7. §3: both runs use the round scheduler, which for TTCN-3 is a scheduler -4's selection phase may follow
    (Lemma 3.2).
 
@@ -517,13 +521,18 @@ same bytes wherever the suite is read from. A node is an element by its kind and
 and its position from 1 under one (`state 'requesting' / transition 1`, `state 'requesting' / onentry 1 / send 1`); a
 document a rule translates whole is its root, `scxml`. The eight integer types of the types module translate no
 construct of a document: §6.3 gives them to every types module, and the witness names them under the suite's root
-and E1. The two codec functions of a type are part of that type's E1.
+and E1. The two codec functions of a type are part of that type's E1. A codec message type is translated by E1 of
+its codec's document: its record view and every record the view holds that no document declares (a line record of
+a content-line codec) are places of that one entry. The imports of the consumer's modules the suite binds codec
+message types to are the places of one E16 entry, whose construct is the suite's root, as the integer types are E1's
+places under it; the import of the types module is the behaviour module's frame, and no place.
 
 **Places.** A place is a module and a path from its top, each segment of it an object of one member, its kind:
 
-- a definition: `type` and `external-function` in the types module; `port-type`, `template`, `modulepar`,
-  `component-type` (a test component's and a configuration's system component type alike), `function`, `testcase`,
-  and `control`, which its module's name names, in the behaviour module;
+- a definition: `type` and `external-function` in the types module; `import`, a consumer's module by its name (E16),
+  `port-type`, `template`, `modulepar`, `component-type` (a test component's and a configuration's system
+  component type alike), `function`, `testcase`, and `control`, which its module's name names, in the behaviour
+  module;
 - a member of a component type: `port`, `timer`, `var`;
 - in a function: `local`, a local variable; `label`, the label of an atomic state, which opens the statements after
   it up to the next label; and `statement`, a position from 0 among the statements the segment before it opens: the
@@ -555,7 +564,9 @@ the two modules with a tokenizer and a recursive descent over exactly the TTCN-3
 statement a place as **Places** names it. So a defect of the exporter's reading is not shared by the reading that
 checks it. A construct of a module outside that TTCN-3 is a `parse` violation, never a place left out. A document
 the validator does not read as written is not read, and is named: a document of the standard library; one that
-holds an `<xi:include>` or an `<sce:use>`, which the export expands before it reads the document; and a
+holds an `<xi:include>` or an `<sce:use>`, which the export expands before it reads the document; a codec named as
+a message type, bound to no consumer's module, that is neither a CBOR nor a content-line codec, whose record view
+the types module does not write before step 8 of docs/adr/0102; and a
 `test-component` that holds a `<parallel>`, a `<history>`, a `<script>`, a `<donedata>`, a `<raise>` or a
 `<cancel>`, which the profile's check refuses (§8.2) and the third check could not compute the sets of. It holds the
 three checks:
@@ -569,7 +580,9 @@ three checks:
 2. **Rule and form** (`form.rs`): each entry's rule translates a construct of its construct's kind (`rule-kind`),
    and every place the entry names has the TTCN-3 form that rule writes for the construct, read from the documents
    (`form`): E1 a type of the document's kind, name, fields, variants or alternatives (a union's in its tag enum's
-   order) and its codec functions; E2 a template of its name, type and formal parameters; E3 a port type of its
+   order) and its codec functions, declared only for a type a system port carries; a codec's record view and its
+   line records with the fields the validator derives on its own from the codec's entries (the tables of
+   docs/adr/0102, sections 4.1 and 4.3), the view with the `encode` attribute of the codec's encoding and format; E2 a template of its name, type and formal parameters; E3 a port type of its
    messages and their directions; E4 a component type and its ports, timers and variables by name and type; E5 a
    function that runs on its component; E6 a label for the atomic state and an `if` for a guarded eventless
    transition; E7 an `alt`; E8 an alternative that receives on the transition's port with its template, or waits
@@ -579,7 +592,8 @@ three checks:
    value (`inconc` for `inconclusive`) and a `log` of the label; E14 a test case on the MTC's component type in
    the configuration's system, mapping the MTC's ports and calling its function, and the system component type and
    its ports; E15 the control part, the module parameters and an `execute` of the test case with its guard, under a
-   selection exactly where the suite writes one. The structure is compared, not the text, and an expression is not
+   selection exactly where the suite writes one; E16 an import of a module a `<sce:codec-binding>` names, and an
+   import of every such module. The structure is compared, not the text, and an expression is not
    compared: the export writes it from a typed tree the validator does not build. A statement, a label and a local
    stand in a function of their component, and a member in its component's type.
 3. **Order and sets** (`order.rs`, `scxml313.rs`): for each function, the statements before its first label are
@@ -623,7 +637,8 @@ the documents of the profile alone (ADR 0091 §8).
 - **Output.** For a suite whose unit name is `S`, its file's stem in lower snake case as every unit of a document
   is named: `S_Types.ttcn`, the types module (E1; ADR 0091 C2), and `S_Types.manifest.json`, its structural
   manifest; `S.ttcn`, the behaviour module; and `S.witness.json`, the witness of §9.4. The behaviour module imports the types module whole
-  (`import from S_Types all;`) and holds, in this order: the port types (E3); the templates (E2); the module
+  (`import from S_Types all;`), then each consumer's module the suite binds a codec message type to whole, in the
+  order of the modules' names (E16), and holds, in this order: the port types (E3); the templates (E2); the module
   parameters, the suite's in the order it declares them and then one for each feature of its feature model in the
   order of the features' names (E15); the component types, those of the test components (E4) and then the system
   component types of the configurations (E14), each group in the order of their names; the functions (E5 to E13);
@@ -650,8 +665,8 @@ module, the test log and the witness need no mapping between two names of one th
   needs on purpose: a refused name is renamed in its document once, where a reserved name written is a module that
   does not compile;
 - it is one identifier with another name of a scope that sees both (-1 §5.2.2, figure 2 of -1 §5.2.0). The
-  definitions of the two modules are one scope, since the behaviour module imports the types module whole: the
-  types, the codec functions, the port types, the templates, the module parameters, the component types and the
+  definitions of the two modules are one scope, since the behaviour module imports the types module whole, and a
+  consumer's module it imports is one name of that scope: the types, the codec functions, the port types, the templates, the module parameters, the component types and the
   functions. Every scope below it sees its names: a template's formal parameters; a component type's ports, timers
   and variables; and a function's labels and locals, which see the names of the component type it runs on too. Two
   scopes of one level, two templates or two component types or two functions, may each hold a name the other holds.
@@ -669,13 +684,20 @@ module, the test log and the witness need no mapping between two names of one th
 
 - the integer types of the type grammar, each under its own name, from `type integer uint8 (0 .. 255)` to
   `type integer int64 (-9223372036854775808 .. 9223372036854775807)`;
-- each enum, event schema and union the suite reaches, in the order of their names: an enum as
+- each enum, event schema, union and codec message type the suite reaches, in the order of their names: an enum as
   `type enumerated E { v(n), … }`, its variants in declared order with their declared numbers; an event schema as
   `type record R { … }`, its fields in declared order, an `optional<T>` field `optional`, a text's and a byte
   string's bound in bytes stated as a comment (§6.3), a list `record length (m .. n) of T`; a union as
   `type union U { … }`, one alternative per case in its tag enum's order, named by its variant, the empty case
-  `record {}`;
-- for each type a port of the suite carries, in the order of the types' names, its codec:
+  `record {}`; a codec a port type, a template or a component imports as a message type as its record view
+  (docs/adr/0102, section 1.1), `type record R { … } with { encode "<encoding>" }`, the encoding
+  `sce-cbor/<format>` or `sce-content-line/<format>` of the codec's format, the records, unions and enums the view
+  holds that no document declares among the types, and a byte string of a stated length bounded as `exactly n
+  octets`. A codec message type the suite binds to a consumer's module with `<sce:codec-binding>`, and every type
+  its view holds, is not written: the behaviour module imports that module (E16) and the manifest states the types.
+  A codec bound to no module that is neither CBOR nor content-line is refused by name, naming step 8 of
+  docs/adr/0102;
+- for each type a system port of the suite carries, in the order of the types' names, its codec:
   `external function enc_R(in R msg) return octetstring;` and
   `external function dec_R(inout octetstring octets, out R msg) return integer;`. The export declares them and does
   not implement them (ADR 0091 C2, answer 1). `dec_R` reports as -1's `decvalue` does: 0 when it decoded a message
@@ -849,7 +871,14 @@ witness states as the alternative's claim.
 
 **The manifest.** `S_Types.manifest.json` is the model the types module is written from, serialized
 (`schemas/sce-ttcn3-types-manifest.v1.schema.json`, `pre-release`, a row of `SCE_WIRE_CONTRACTS.md`): every
-definition by its name, its kind and its structure, and the codec functions. A consumer that replaces the types
+definition by its name, its kind and its structure, and the codec functions. A codec message type's record and
+the records, unions and enums its view holds are stated with no event but the view's own, a line record with its
+codec and entry (`line`), a byte string of a stated length with `min_octets`; a type the suite binds to a
+consumer's module is stated with the member `module` and is not written into the types module; and each pair of
+codec functions of a codec message type states its binding, the reference binding of its encoding with its codec
+document, or the consumer's module and whether its encode is canonical (docs/adr/0102, sections 1.3 and 1.4). A
+consumer's module is held to the manifest by the lane before it runs, which is how C2 holds a replaced types module.
+A consumer that replaces the types
 module with one written apart from SCE, with a codec of its own, holds that module to it: the same names and kinds,
 the same fields in the same order with the same optionality, the same bounds, lengths, variants, numbers and
 alternatives, the same functions. The validator of ADR 0091 answer 12 is a crate of its own that does not depend on

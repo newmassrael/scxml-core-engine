@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.4: a suite whose system port carries a
+     content-line codec and a CBOR codec, which the types module writes with
+     their encode attributes, and a binary codec it binds to a consumer's
+     module, which it imports and does not write. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="codecs_suite">
+  <sce:import kind="test-case" src="codecs_case.scxml" as="CodecsCase"/>
+  <sce:import kind="codec" src="codecs_beacon.scxml" as="Beacon"/>
+  <sce:codec-binding type="Beacon" ttcn3-module="beacon_types"/>
+  <sce:execute test-case="CodecsCase" guard="1s"/>
+</scxml>

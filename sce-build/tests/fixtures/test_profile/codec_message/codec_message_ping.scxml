@@ -8,7 +8,7 @@
        sce:kind="codec" sce:default-endian="big" name="codec_message_ping">
   <sce:import src="codec_message_option.scxml" kind="codec" as="option"/>
   <datamodel>
-    <sce:field id="seq" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="serial" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
     <sce:tlv-chain id="options" type="option" sce:byte="1" max-depth="4"/>
   </datamodel>
 </scxml>

@@ -15,9 +15,11 @@
 //! A place is a module and a path from the module's top, one segment a step:
 //!
 //! - a definition of the module, by its kind and its name: `type` and
-//!   `external-function` in the types module; `port-type`, `template`,
-//!   `modulepar`, `component-type`, `function`, `testcase` and `control`,
-//!   which the module's name names, in the behaviour module;
+//!   `external-function` in the types module; `import`, a consumer module
+//!   the behaviour module imports (E16, docs/adr/0102, section 1.4),
+//!   `port-type`, `template`, `modulepar`, `component-type`, `function`,
+//!   `testcase` and `control`, which the module's name names, in the
+//!   behaviour module;
 //! - a member of a component type: `port`, `timer`, `var`;
 //! - in a function: `local`, a local variable; `label`, the label of an
 //!   atomic state, which opens the statements after it up to the next label;
@@ -83,7 +85,7 @@ pub struct Witness {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
     pub construct: Construct,
-    /// The rule of docs/SCE_TEST_PROFILE.md §9.2, `E1` to `E15`.
+    /// The rule of docs/SCE_TEST_PROFILE.md §9.2, `E1` to `E16`.
     pub rule: &'static str,
     pub produced: Vec<Location>,
 }
@@ -106,6 +108,8 @@ pub enum Segment {
     Type(String),
     /// A codec function of the types module.
     ExternalFunction(String),
+    /// A consumer module the behaviour module imports (E16).
+    Import(String),
     PortType(String),
     Template(String),
     Modulepar(String),
@@ -165,6 +169,9 @@ pub struct Parts<'a> {
     /// document begins with it.
     pub base: &'a Path,
     pub types: &'a TypesModule,
+    /// The consumer modules the behaviour module imports, in its order
+    /// (E16).
+    pub consumer_modules: &'a [String],
     pub port_types: &'a [PortTypeView],
     pub templates: &'a [TemplateView],
     /// The module parameters the suite declares.
@@ -180,10 +187,10 @@ pub fn witness(parts: &Parts<'_>) -> Witness {
     let mut entries = Entries::new(parts.base);
 
     let mut types = entries.module(&types_module);
-    for ty in &parts.types.types {
+    for ty in parts.types.types.iter().filter(|ty| ty.written()) {
         types.definition(ty.source(), Segment::Type(ty.name().to_string()));
     }
-    for codec in &parts.types.codec {
+    for codec in parts.types.written_codec() {
         types.definition(
             &codec.source,
             Segment::ExternalFunction(codec.encode.clone()),
@@ -195,6 +202,15 @@ pub fn witness(parts: &Parts<'_>) -> Witness {
     }
 
     let mut behaviour = entries.module(&module);
+    // The imports of the consumer modules translate the suite's root (E16),
+    // as its control part does (E15).
+    let imports = Source {
+        rule: "E16",
+        ..parts.execution.control.source.clone()
+    };
+    for consumer in parts.consumer_modules {
+        behaviour.place(&imports, vec![Segment::Import(consumer.clone())], None);
+    }
     for port_type in parts.port_types {
         behaviour.definition(&port_type.source, Segment::PortType(port_type.name.clone()));
     }
@@ -604,8 +620,10 @@ mod tests {
                 },
                 TypeDef::Record {
                     name: "status".to_string(),
-                    event: "status".to_string(),
+                    event: Some("status".to_string()),
+                    line: None,
                     fields: Vec::new(),
+                    module: None,
                     source: source("E1", "/s/status.scxml", "scxml", Some(2)),
                 },
             ],
@@ -613,8 +631,11 @@ mod tests {
                 ty: "status".to_string(),
                 encode: "enc_status".to_string(),
                 decode: "dec_status".to_string(),
+                binding: None,
                 source: source("E1", "/s/status.scxml", "scxml", Some(2)),
             }],
+            encodes: std::collections::BTreeMap::new(),
+            consumer_modules: Vec::new(),
         };
         let component = ComponentTypeView {
             name: "c".to_string(),
@@ -700,6 +721,7 @@ mod tests {
             suite: "suite",
             base: Path::new("/s"),
             types,
+            consumer_modules: &[],
             port_types: &[],
             templates: &[],
             module_parameters: &[],

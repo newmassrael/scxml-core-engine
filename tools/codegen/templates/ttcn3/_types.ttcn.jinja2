@@ -3,8 +3,9 @@
     types. `type_expr` writes a `ttcn3_export::types::TypeExpr` as TTCN-3
     writes the type; `bound` writes the bound in bytes a text or a byte string
     holds, which TTCN-3 does not count and the module states beside the field
-    (§6.3). A record written in place is the empty record of a union's case
-    that holds none. -#}
+    (§6.3), or the exact length a codec states of a byte string
+    (docs/adr/0102, section 4.3). A record written in place is the empty
+    record of a union's case that holds none. -#}
 {%- macro type_expr(t) -%}
 {%- if t.kind == "ref" -%}
 {{ t.name }}
@@ -27,6 +28,8 @@ record { {%- for f in t.fields %} {{ type_expr(f.type) }} {{ f.name }}{% if f.op
 {{ bound(t.element) }}
 {%- elif t.kind == "universal charstring" -%}
 at most {{ t.max_utf8_bytes }} bytes of UTF-8
+{%- elif t.kind == "octetstring" and t.min_octets -%}
+exactly {{ t.max_octets }} octets
 {%- elif t.kind == "octetstring" -%}
 at most {{ t.max_octets }} octets
 {%- endif -%}

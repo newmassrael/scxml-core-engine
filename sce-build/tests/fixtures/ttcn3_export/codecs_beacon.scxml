@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  docs/adr/0102, section 1.3: a binary codec named as a message type, which the
+  suite binds to a consumer's module: the types module does not write its
+  record view, { serial: uint16, power: uint8 }, nor its codec functions.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codecs_beacon">
+  <datamodel>
+    <sce:field id="serial" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="power" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

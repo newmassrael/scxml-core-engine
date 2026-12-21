@@ -6,9 +6,10 @@
 //! each segment of it an object of one member, its kind.
 //!
 //! - a definition: `type` and `external-function` in the types module;
-//!   `port-type`, `template`, `modulepar`, `component-type`, `function`,
-//!   `testcase` and `control`, which its module's name names, in the
-//!   behaviour module;
+//!   `import`, a consumer's module the behaviour module imports (rule E16,
+//!   docs/adr/0102, section 1.4), `port-type`, `template`, `modulepar`,
+//!   `component-type`, `function`, `testcase` and `control`, which its
+//!   module's name names, in the behaviour module;
 //! - a member of a component type: `port`, `timer`, `var`;
 //! - in a function: `local`; `label`, which opens the statements after it up
 //!   to the next label; `statement`, a position from 0 among the statements
@@ -33,6 +34,8 @@ pub enum Segment {
     Type(String),
     /// A codec function of the types module.
     ExternalFunction(String),
+    /// A consumer's module the behaviour module imports, by its name.
+    Import(String),
     PortType(String),
     Template(String),
     Modulepar(String),
@@ -59,6 +62,7 @@ impl Segment {
         match self {
             Segment::Type(_) => "type",
             Segment::ExternalFunction(_) => "external-function",
+            Segment::Import(_) => "import",
             Segment::PortType(_) => "port-type",
             Segment::Template(_) => "template",
             Segment::Modulepar(_) => "modulepar",
@@ -90,6 +94,7 @@ impl fmt::Display for Segment {
             }
             Segment::Type(name)
             | Segment::ExternalFunction(name)
+            | Segment::Import(name)
             | Segment::PortType(name)
             | Segment::Template(name)
             | Segment::Modulepar(name)

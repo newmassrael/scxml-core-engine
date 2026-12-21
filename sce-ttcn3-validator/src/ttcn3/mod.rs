@@ -46,6 +46,19 @@ pub fn parse(text: &str) -> Result<Module, ParseError> {
     parser::Parser::new(lexer::lex(text)?).module()
 }
 
+/// The import of each module `module` imports but `frame`, in textual order:
+/// a consumer's module the behaviour module imports (rule E16, docs/adr/0102,
+/// section 1.4). The import of the types module, `frame`, is part of the
+/// behaviour module's frame (§9.5), which no construct translates.
+pub fn imports(module: &Module, frame: &str) -> Vec<Vec<Segment>> {
+    module
+        .imports
+        .iter()
+        .filter(|imported| *imported != frame)
+        .map(|imported| vec![Segment::Import(imported.clone())])
+        .collect()
+}
+
 /// Every place of `module`, in textual order: each definition, each member
 /// of a component type, each local, label and statement of a function, each
 /// statement inside an `if` and each alternative of an `alt` and statement
@@ -119,6 +132,8 @@ pub fn places(module: &Module) -> Vec<Vec<Segment>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found<'m> {
     Definition(&'m Definition),
+    /// An import of a module, by the module's name.
+    Import(&'m str),
     Member(&'m Member),
     Local(&'m Local),
     /// A label, by its name.
@@ -176,6 +191,13 @@ pub fn opened<'m>(body: &'m [Statement], label: Option<&str>) -> Option<Vec<&'m 
 
 /// What stands at `path` in `module`, where the module holds that place.
 pub fn find<'m>(module: &'m Module, path: &[Segment]) -> Option<Found<'m>> {
+    if let [Segment::Import(name)] = path {
+        return module
+            .imports
+            .iter()
+            .find(|imported| *imported == name)
+            .map(|imported| Found::Import(imported.as_str()));
+    }
     let (first, rest) = path.split_first()?;
     let definition = module
         .definitions

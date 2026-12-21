@@ -48,6 +48,14 @@ fn orders_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/orders_suite.scxml")
 }
 
+fn codecs_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
+}
+
+fn codec_message_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml")
+}
+
 /// Every suite of the fixtures the export is held to.
 fn suites() -> Vec<PathBuf> {
     vec![
@@ -55,7 +63,43 @@ fn suites() -> Vec<PathBuf> {
         runtime_suite(),
         kind_example_suite(),
         orders_suite(),
+        codecs_suite(),
+        codec_message_suite(),
     ]
+}
+
+/// The consumer modules `manifest` names, each once, in the order of their
+/// names: the modules the behaviour module imports (E16).
+fn consumer_modules(manifest: &serde_json::Value) -> Vec<String> {
+    let mut modules: Vec<String> = manifest["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .filter_map(|ty| ty["module"].as_str())
+        .chain(
+            manifest["codec"]
+                .as_array()
+                .expect("codec")
+                .iter()
+                .filter_map(|function| function["binding"]["module"].as_str()),
+        )
+        .map(str::to_string)
+        .collect();
+    modules.sort();
+    modules.dedup();
+    modules
+}
+
+/// Whether the types module writes the type `ty` of a manifest: a type a
+/// consumer's module defines is stated and not written.
+fn written_type(ty: &serde_json::Value) -> bool {
+    ty.get("module").is_none()
+}
+
+/// Whether the types module declares the codec functions `function` of a
+/// manifest names: a consumer's module defines those of a type it binds.
+fn written_codec(function: &serde_json::Value) -> bool {
+    function["binding"]["kind"] != "consumer"
 }
 
 fn exported(path: &Path) -> Ttcn3Export {
@@ -335,6 +379,206 @@ order_line_exact } length(0 .. 4),
         "template voucher_payment voucher_is := {
   voucher_code := '00FF10A0'O
 };"
+    );
+}
+
+/// The suite of `fixtures/ttcn3_export/codecs_suite.scxml` (docs/adr/0102,
+/// C-4): its system port carries a content-line codec, a CBOR codec and a
+/// binary codec the suite binds to a consumer's module. The types module
+/// holds the record views of the two it binds to no module, each with its
+/// `encode` attribute, the line record of the repeated property and the enum
+/// the note reads; it writes nothing of the bound codec and declares no codec
+/// function of the record only the connected control ports carry. The
+/// behaviour module imports the consumer's module after the types module
+/// (E16).
+#[test]
+fn the_codecs_suite_is_exported() {
+    let export = exported(&codecs_suite());
+    assert_eq!(export.suite, "codecs_suite");
+    let expected = format!(
+        "{}{INTEGER_TYPES}
+type enumerated codecs_mood {{ calm(1), loud(2) }}
+
+type record codecs_note {{
+  universal charstring uid, // at most 16 bytes of UTF-8
+  codecs_mood mood,
+  record length(0 .. 3) of codecs_note_attendee_line attendee
+}} with {{ encode \"sce-content-line/2\" }}
+
+type record codecs_note_attendee_line {{
+  universal charstring attendeeCn optional, // at most 24 bytes of UTF-8
+  universal charstring attendee // at most 24 bytes of UTF-8
+}}
+
+type record codecs_signal {{
+  uint8 count
+}}
+
+type record codecs_tag {{
+  octetstring id, // exactly 4 octets
+  universal charstring title, // at most 16 bytes of UTF-8
+  uint8 level optional
+}} with {{ encode \"sce-cbor/2\" }}
+
+{CODEC_COMMENT}{}{}
+}}",
+        header("codecs_suite"),
+        codec("codecs_note"),
+        codec("codecs_tag"),
+    );
+    assert_eq!(export.types_module, expected);
+    assert!(
+        export.behaviour_module.contains(
+            "module codecs_suite {\n\nimport from codecs_suite_Types all;\nimport from beacon_types all;\n"
+        ),
+        "{}",
+        export.behaviour_module
+    );
+    assert_eq!(
+        definition(&export.port_types, "codecs_port"),
+        "type port codecs_port message {
+  in codecs_note;
+  out codecs_tag;
+  in codecs_beacon;
+}"
+    );
+    assert_eq!(
+        definition(&export.templates, "codecs_tag_is"),
+        "template codecs_tag codecs_tag_is := {
+  id := '00FF10A0'O,
+  title := \"first\",
+  level := omit
+};"
+    );
+
+    let manifest = manifest_of(&export);
+    let ty = |name: &str| {
+        manifest["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .find(|ty| ty["name"] == name)
+            .unwrap_or_else(|| panic!("the manifest states no type {name}"))
+            .clone()
+    };
+    assert_eq!(
+        ty("codecs_beacon"),
+        serde_json::json!({
+            "kind": "record",
+            "name": "codecs_beacon",
+            "event": "codecs_beacon",
+            "fields": [
+                {"name": "serial", "type": {"kind": "ref", "name": "uint16"}, "optional": false},
+                {"name": "power", "type": {"kind": "ref", "name": "uint8"}, "optional": false}
+            ],
+            "module": "beacon_types"
+        })
+    );
+    assert_eq!(ty("codecs_note")["event"], "codecs_note");
+    let line = ty("codecs_note_attendee_line");
+    assert_eq!(
+        line["line"],
+        serde_json::json!({"codec": "codecs_note", "entry": "attendee"})
+    );
+    assert!(line.get("event").is_none(), "{line}");
+    assert_eq!(
+        ty("codecs_tag")["fields"][0]["type"],
+        serde_json::json!({"kind": "octetstring", "min_octets": 4, "max_octets": 4})
+    );
+    assert_eq!(
+        manifest["codec"],
+        serde_json::json!([
+            {
+                "type": "codecs_beacon",
+                "encode": "enc_codecs_beacon",
+                "decode": "dec_codecs_beacon",
+                "binding": {"kind": "consumer", "module": "beacon_types", "canonical": false}
+            },
+            {
+                "type": "codecs_note",
+                "encode": "enc_codecs_note",
+                "decode": "dec_codecs_note",
+                "binding": {
+                    "kind": "reference",
+                    "encoding": "sce-content-line/2",
+                    "document": "codecs_note.scxml"
+                }
+            },
+            {
+                "type": "codecs_tag",
+                "encode": "enc_codecs_tag",
+                "decode": "dec_codecs_tag",
+                "binding": {
+                    "kind": "reference",
+                    "encoding": "sce-cbor/2",
+                    "document": "codecs_tag.scxml"
+                }
+            }
+        ])
+    );
+
+    let witness = witness_of(&export);
+    let e16: Vec<&serde_json::Value> = entries(&witness)
+        .iter()
+        .filter(|entry| entry["rule"] == "E16")
+        .collect();
+    assert_eq!(
+        e16,
+        [&serde_json::json!({
+            "construct": {"document": "codecs_suite.scxml", "node": "scxml", "line": 6},
+            "rule": "E16",
+            "produced": [{"module": "codecs_suite", "path": [{"import": "beacon_types"}]}]
+        })]
+    );
+}
+
+/// The suite of `fixtures/test_profile/codec_message` binds every codec
+/// message type its system port carries to one consumer's module: the types
+/// module writes none of the closure, the frame's view, the ping's, the
+/// option's, the arm's union and its tag, the catch-all's record, the
+/// pong's and the mood, and declares no codec function; the behaviour module
+/// imports the module and names the frame by its view's name.
+#[test]
+fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
+    let export = exported(&codec_message_suite());
+    assert_eq!(
+        export.types_module,
+        format!("{}{INTEGER_TYPES}\n}}", header("codec_message_suite"))
+    );
+    let manifest = manifest_of(&export);
+    let mut bound: Vec<(&str, &str)> = manifest["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .filter_map(|ty| Some((ty["name"].as_str()?, ty["module"].as_str()?)))
+        .collect();
+    bound.sort();
+    assert_eq!(
+        bound,
+        [
+            ("codec_message_frame", "frame_types"),
+            ("codec_message_frame_arm", "frame_types"),
+            ("codec_message_frame_arm_tag", "frame_types"),
+            ("codec_message_frame_other", "frame_types"),
+            ("codec_message_mood", "frame_types"),
+            ("codec_message_option", "frame_types"),
+            ("codec_message_ping", "frame_types"),
+            ("codec_message_pong", "frame_types"),
+        ]
+    );
+    assert!(
+        export
+            .behaviour_module
+            .contains("import from codec_message_suite_Types all;\nimport from frame_types all;\n"),
+        "{}",
+        export.behaviour_module
+    );
+    assert_eq!(
+        definition(&export.port_types, "codec_message_port"),
+        "type port codec_message_port message {
+  inout codec_message_frame;
+  out codec_message_ping;
+}"
     );
 }
 
@@ -1329,9 +1573,10 @@ fn every_manifest_the_export_writes_validates_against_the_wire_schema() {
                 "union" => format!("type union {name} {{"),
                 other => panic!("a kind {other}"),
             };
-            assert!(
+            assert_eq!(
                 export.types_module.contains(&opening),
-                "{}: the module does not hold `{opening}`:\n{}",
+                written_type(ty),
+                "{}: the module holds `{opening}` where the manifest says otherwise:\n{}",
                 suite.display(),
                 export.types_module
             );
@@ -1342,8 +1587,9 @@ fn every_manifest_the_export_writes_validates_against_the_wire_schema() {
                     "external function {}(",
                     function[key].as_str().expect("a function")
                 );
-                assert!(
+                assert_eq!(
                     export.types_module.contains(&declared),
+                    written_codec(function),
                     "{}: {declared}",
                     suite.display()
                 );
@@ -1578,8 +1824,19 @@ fn every_definition_and_statement_has_one_place_in_the_witness() {
         let witness = witness_of(&export);
         let found = places(&witness);
 
-        let types = manifest["types"].as_array().expect("types");
-        let codec = manifest["codec"].as_array().expect("codec");
+        let types: Vec<&serde_json::Value> = manifest["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .filter(|ty| written_type(ty))
+            .collect();
+        let codec: Vec<&serde_json::Value> = manifest["codec"]
+            .as_array()
+            .expect("codec")
+            .iter()
+            .filter(|function| written_codec(function))
+            .collect();
+        let imports = consumer_modules(&manifest);
         let components: usize = export
             .behaviour
             .component_types
@@ -1595,6 +1852,7 @@ fn every_definition_and_statement_has_one_place_in_the_witness() {
             .sum();
         let expected = types.len()
             + 2 * codec.len()
+            + imports.len()
             + export.port_types.len()
             + export.templates.len()
             + export.module_parameters.len()
@@ -1647,7 +1905,7 @@ fn every_definition_and_statement_has_one_place_in_the_witness() {
             )
         };
         let mut stated: Vec<Named> = Vec::new();
-        for ty in types {
+        for ty in &types {
             stated.push(named(
                 &types_module,
                 "type",
@@ -1655,7 +1913,10 @@ fn every_definition_and_statement_has_one_place_in_the_witness() {
                 "E1",
             ));
         }
-        for function in codec {
+        for consumer in &imports {
+            stated.push(named(&module, "import", consumer, "E16"));
+        }
+        for function in &codec {
             for side in ["encode", "decode"] {
                 stated.push(named(
                     &types_module,
@@ -1855,7 +2116,7 @@ fn the_witness_schema_rejects_what_the_export_does_not_write() {
         ),
         (
             "a rule the profile does not have",
-            changed(&|w| w["entries"][0]["rule"] = serde_json::json!("E16")),
+            changed(&|w| w["entries"][0]["rule"] = serde_json::json!("E17")),
         ),
         (
             "an entry that produced nothing",

@@ -1100,11 +1100,11 @@ mod tests {
             shape(&message.record),
             [
                 "stamp: uint64",
-                "mood: enum:mood",
+                "mood: enum:Mood",
                 "arm: union:codec_message_frame_arm"
             ]
         );
-        let mood = &message.record.scope.enums["mood"];
+        let mood = &message.record.scope.enums["Mood"];
         assert_eq!(mood.name, "codec_message_mood");
         let arms = &message.record.scope.unions["codec_message_frame_arm"];
         assert_eq!(arms.tag, ARM_FIELD);
@@ -1134,7 +1134,7 @@ mod tests {
         assert_eq!(
             shape(ping),
             [
-                "seq: uint32",
+                "serial: uint32",
                 "options: list<record:codec_message_option>[4]"
             ]
         );

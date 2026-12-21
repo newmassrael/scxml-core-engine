@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a template over the record view of a
+     content-line codec: its uid, its mood by its enum's name, and its
+     attendees, a list of the line records of a repeated property. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="codecs_note_seen"
+       sce:type="record:Note">
+  <sce:import kind="codec" src="codecs_note.scxml" as="Note"/>
+  <sce:record-match>
+    <sce:any-value field="uid"/>
+    <sce:specific field="mood" value="loud"/>
+    <sce:any-value field="attendee"/>
+  </sce:record-match>
+</scxml>

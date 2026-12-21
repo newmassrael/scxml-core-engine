@@ -36,6 +36,7 @@ pub enum Rule {
     E13,
     E14,
     E15,
+    E16,
 }
 
 impl Rule {
@@ -57,6 +58,7 @@ impl Rule {
             Rule::E13 => "E13",
             Rule::E14 => "E14",
             Rule::E15 => "E15",
+            Rule::E16 => "E16",
         }
     }
 }
@@ -72,7 +74,9 @@ impl fmt::Display for Rule {
 pub enum Kind {
     /// The `test-suite` document, translated whole.
     Suite,
-    /// An `event-schema`, `enum` or `union` document, translated whole.
+    /// An `event-schema`, `enum` or `union` document, or a codec a
+    /// document names as a message type (docs/adr/0102, section 1.1),
+    /// translated whole.
     Types,
     /// A `test-template` document, translated whole.
     Template,
@@ -125,7 +129,7 @@ impl Kind {
     pub fn noun(self) -> &'static str {
         match self {
             Kind::Suite => "test-suite",
-            Kind::Types => "event schema, enum or union",
+            Kind::Types => "event schema, enum, union or codec",
             Kind::Template => "test-template",
             Kind::PortType => "test-port-type",
             Kind::TestCase => "test-case",
@@ -203,6 +207,9 @@ pub enum When {
     /// A construct written where the exit and entry sets of a branch reach
     /// it.
     Taken,
+    /// A suite that binds a codec message type to a consumer's module
+    /// (docs/adr/0102, section 1.3).
+    Binds,
 }
 
 /// What the documents fix about a construct, which [`When`] reads.
@@ -215,6 +222,7 @@ pub struct Facts {
     pub checked: bool,
     pub branch: bool,
     pub written: bool,
+    pub binds: bool,
 }
 
 impl When {
@@ -232,6 +240,7 @@ impl When {
             When::Branch => facts.branch,
             When::Written => facts.written,
             When::Taken => false,
+            When::Binds => facts.binds,
         }
     }
 }
@@ -246,7 +255,11 @@ impl When {
 /// its function, which its initial entry decides.
 pub fn translations(kind: Kind) -> &'static [(Rule, When)] {
     match kind {
-        Kind::Suite => &[(Rule::E1, When::Always), (Rule::E15, When::Always)],
+        Kind::Suite => &[
+            (Rule::E1, When::Always),
+            (Rule::E15, When::Always),
+            (Rule::E16, When::Binds),
+        ],
         Kind::Types => &[(Rule::E1, When::Always)],
         Kind::Template => &[(Rule::E2, When::Always)],
         Kind::PortType => &[(Rule::E3, When::Always)],
@@ -302,15 +315,27 @@ mod tests {
         let rule: Rule = serde_json::from_str(r#""E13""#).expect("a rule");
         assert_eq!(rule, Rule::E13);
         assert_eq!(rule.to_string(), "E13");
-        assert!(serde_json::from_str::<Rule>(r#""E16""#).is_err());
+        let rule: Rule = serde_json::from_str(r#""E16""#).expect("a rule");
+        assert_eq!(rule.to_string(), "E16");
+        assert!(serde_json::from_str::<Rule>(r#""E17""#).is_err());
     }
 
-    /// The suite is translated twice and always; a test case only where the
-    /// suite executes it; a variable only where it is no module parameter.
+    /// The suite is translated twice and always, and a third time where it
+    /// binds a codec message type to a consumer's module; a test case only
+    /// where the suite executes it; a variable only where it is no module
+    /// parameter.
     #[test]
     fn a_kind_is_required_by_its_facts() {
         let none = Facts::default();
         assert_eq!(required(Kind::Suite, &none), [Rule::E1, Rule::E15]);
+        let binds = Facts {
+            binds: true,
+            ..Facts::default()
+        };
+        assert_eq!(
+            required(Kind::Suite, &binds),
+            [Rule::E1, Rule::E15, Rule::E16]
+        );
         assert!(required(Kind::TestCase, &none).is_empty());
         let executed = Facts {
             executed: true,

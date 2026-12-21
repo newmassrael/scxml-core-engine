@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0102, section 1.1: a port type whose message types are codecs,
+     each by its record view: a note read from content lines, a tag written
+     as a CBOR map, and a binary beacon. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-port-type" name="codecs_port">
+  <sce:import kind="codec" src="codecs_note.scxml" as="Note"/>
+  <sce:import kind="codec" src="codecs_tag.scxml" as="Tag"/>
+  <sce:import kind="codec" src="codecs_beacon.scxml" as="Beacon"/>
+  <sce:message type="Note" direction="in"/>
+  <sce:message type="Tag" direction="out"/>
+  <sce:message type="Beacon" direction="in"/>
+</scxml>

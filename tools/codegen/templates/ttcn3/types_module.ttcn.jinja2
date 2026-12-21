@@ -1,9 +1,14 @@
 {#- The types module of a test suite (ADR 0091 C2; docs/SCE_TEST_PROFILE.md
     §6.3, §9.2 E1, §9.5): the integer types of the type grammar, each enum,
-    record and union the suite reaches in the order of their names, and the
-    codec functions of each message type, which the export declares and does
-    not implement. `module` is `ttcn3_export::types::TypesModule`, which,
-    serialized, is the manifest written beside the module. -#}
+    record and union the suite reaches in the order of their names, the
+    record view of a codec message type with its `encode` attribute
+    (docs/adr/0102, section 1.4), and the codec functions of each type a
+    system port carries, which the export declares and does not implement. A
+    type a consumer's module defines, and its codec functions, are not
+    written. `module` is `ttcn3_export::types::TypesModuleText`: the model
+    that, serialized, is the manifest written beside the module, the
+    attribute of each codec message type by its name (`encodes`) and the
+    codec functions the module writes (`written_codec`). -#}
 {%- import "ttcn3/_types.ttcn.jinja2" as types -%}
 // The types of the test suite {{ module.suite }}, exported from its documents
 // (docs/SCE_TEST_PROFILE.md, sections 6.3 and 9.5).
@@ -12,12 +17,13 @@ module {{ module.module }} {
 {% for t in module.types if t.kind == "integer" %}
 type integer {{ t.name }} ({{ t.min }} .. {{ t.max }});
 {% endfor %}
-{% for t in module.types if t.kind != "integer" %}
+{% for t in module.types if t.kind != "integer" and not t.module %}
 
 {% if t.kind == "enumerated" %}
 type enumerated {{ t.name }} { {% for v in t.variants %}{{ v.name }}({{ v.value }}){% if not loop.last %}, {% endif %}{% endfor %} }
 {% elif t.kind == "record" and not t.fields %}
-type record {{ t.name }} {}
+type record {{ t.name }} {}{% if module.encodes[t.name] %} with { encode "{{ module.encodes[t.name] }}" }{% endif %}
+
 {% elif t.kind == "record" %}
 type record {{ t.name }} {
 {% for f in t.fields %}
@@ -25,7 +31,8 @@ type record {{ t.name }} {
   {{ types.type_expr(f.type) }} {{ f.name }}{% if f.optional %} optional{% endif %}{% if not loop.last %},{% endif %}{% if b %} // {{ b }}{% endif %}
 
 {% endfor %}
-}
+}{% if module.encodes[t.name] %} with { encode "{{ module.encodes[t.name] }}" }{% endif %}
+
 {% elif t.kind == "union" %}
 type union {{ t.name }} {
 {% for a in t.alternatives %}
@@ -35,11 +42,11 @@ type union {{ t.name }} {
 }
 {% endif %}
 {% endfor %}
-{% if module.codec %}
+{% if module.written_codec %}
 
 // The codec of each message type, declared here and implemented outside the
 // export (ADR 0091, C2; docs/SCE_TEST_PROFILE.md, section 9.5).
-{% for c in module.codec %}
+{% for c in module.written_codec %}
 external function {{ c.encode }}(in {{ c.type }} msg) return octetstring;
 external function {{ c.decode }}(inout octetstring octets, out {{ c.type }} msg) return integer;
 {% endfor %}

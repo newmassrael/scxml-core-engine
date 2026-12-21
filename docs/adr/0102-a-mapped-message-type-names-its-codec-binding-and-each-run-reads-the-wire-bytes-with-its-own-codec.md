@@ -590,7 +590,12 @@ which and regenerates it, where ADR 0097 has not yet moved the tree out of the r
 3. **The export and the validator.** E1 for codec types with the `encode` attribute and the line records; codec
    functions for system-port types only; E16; the manifest's members and the witness's place `import`, with both
    schemas and their `SCE_WIRE_CONTRACTS.md` rows; the validator's reader, form check and rule table. TP §9.2 to §9.5
-   are amended. Tests: C-4.
+   are amended. Tests: C-4. Landed 2026-12-21. The types module writes the record view of a CBOR or a content-line
+   codec; a positional or a grammar codec bound to no consumer's module is refused by name in the export and is not
+   read by the validator until step 8 writes its rows, and one bound to a consumer's module is exported, since the
+   types module does not write it. The manifest's schema holds it in
+   `every_manifest_the_export_writes_validates_against_the_wire_schema`, which C-4 names
+   `a_types_manifest_is_held_to_its_wire_schema`.
 4. **`message-detected` on all seven writers at once**, with the expected log, the log's schema and its row, and TP
    §12.5 amended. One landing, because the seven are held to one file. Tests: C-7.
 5. **The trace's octets and outputs, the codec door and the recorder, on Rust.** The trace schema, its reader and

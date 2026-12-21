@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  docs/adr/0102, section 4.3: a CBOR codec named as a message type. Its record
+  view is its entries, in declaration order, each of its own type: an id of
+  exactly four bytes, a title and a level that may be absent.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="codecs_tag" version="1.0">
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="id" sce:type="bytes" sce:key="0" sce:length="4" sce:direction="out"/>
+    <data id="title" sce:type="string[16]" sce:key="1" sce:direction="out"/>
+    <data id="level" sce:type="optional&lt;uint8&gt;" sce:key="2" sce:direction="out"/>
+  </datamodel>
+</scxml>

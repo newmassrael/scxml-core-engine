@@ -63,7 +63,7 @@
     },
     "rule": {
       "description": "A rule of docs/SCE_TEST_PROFILE.md section 9.2.",
-      "enum": ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15"]
+      "enum": ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15", "E16"]
     },
     "entry": {
       "description": "One construct, translated by one rule, and every place that rule wrote for it.",
@@ -97,7 +97,7 @@
       }
     },
     "definitionSegment": {
-      "description": "A definition of a module, as an object of one member, its kind, whose value is its name: in the types module a `type` or an `external-function` (a codec function); in the behaviour module a `port-type`, `template`, `modulepar`, `component-type` (a test component's or a configuration's system component type), `function`, `testcase`, or the `control` part, named by its module.",
+      "description": "A definition of a module, as an object of one member, its kind, whose value is its name: in the types module a `type` or an `external-function` (a codec function); in the behaviour module an `import` of a consumer's module the suite binds a codec message type to (rule E16, docs/adr/0102, section 1.4), by the module's name, a `port-type`, `template`, `modulepar`, `component-type` (a test component's or a configuration's system component type), `function`, `testcase`, or the `control` part, named by its module.",
       "type": "object",
       "minProperties": 1,
       "maxProperties": 1,
@@ -105,6 +105,7 @@
       "properties": {
         "type": { "$ref": "#/definitions/identifier" },
         "external-function": { "$ref": "#/definitions/identifier" },
+        "import": { "$ref": "#/definitions/identifier" },
         "port-type": { "$ref": "#/definitions/identifier" },
         "template": { "$ref": "#/definitions/identifier" },
         "modulepar": { "$ref": "#/definitions/identifier" },
