@@ -1734,8 +1734,16 @@ pub trait Admits: sealed::Sealed + Copy {
     /// Read entry by entry where the walker keeps it, a load at the run's
     /// start and the rank: nothing of a run is read before the walk, so no
     /// count of the identities the admission states is taken in it
-    /// (docs/adr/0225, D7, sixth amendment).
-    fn placed(self, rank: Option<u32>) -> (usize, usize);
+    /// (docs/adr/0225, D7, sixth amendment), and no bound of the table is
+    /// tested, since the run holds a place for each rank the admission states
+    /// (docs/adr/0225, D7, seventh amendment).
+    ///
+    /// # Safety
+    ///
+    /// `rank` is `None`, or, where the chain states an admission
+    /// ([`Self::admission`]), below the number of identities it states, as
+    /// every rank its judgement answers is ([`ChainAdmit::admit`]).
+    unsafe fn placed(self, rank: Option<u32>) -> (usize, usize);
 
     /// Read the body of the entry of the chain at `site` whose identifier
     /// carrier is `carrier`, `entry_of`, which [`Self::admit`] showed with the
@@ -1882,7 +1890,7 @@ impl<T: ChainTables> Admits for AdmitsEvery<T> {
     }
 
     #[inline(always)]
-    fn placed(self, _rank: Option<u32>) -> (usize, usize) {
+    unsafe fn placed(self, _rank: Option<u32>) -> (usize, usize) {
         (usize::MAX, usize::MAX)
     }
 
@@ -2010,10 +2018,16 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     type Tables = T;
 
     /// The admission at the place this holds: within the table by
-    /// [`Self::new`], which made it.
+    /// [`Self::new`], which made it, so it is read with no test of the
+    /// table's bound (docs/adr/0225, D7, seventh amendment).
     #[inline(always)]
     fn admission(self) -> Option<&'static ChainAdmit> {
-        T::ADMITS.get(usize::from(self.at))
+        let at = usize::from(self.at);
+        debug_assert!(at < T::ADMITS.len());
+        // SAFETY: `Self::new`, the one maker of this value, whose fields are
+        // private, asserts `at` within `T::ADMITS`, and nothing changes `at`
+        // afterwards.
+        Some(unsafe { T::ADMITS.get_unchecked(at) })
     }
 
     /// Whether this names a run of `T`'s table of places for the slots or the
@@ -2026,19 +2040,24 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
     /// The places each run this names holds at `rank`: within the table for
     /// every rank the admission states, by [`Self::placing`], which made the
     /// runs, so a rank the admission answered is read at its run's start and
-    /// the rank, and the table's bound is a test no such rank fails.
+    /// the rank, with no test of the table's bound.
     #[inline(always)]
-    fn placed(self, rank: Option<u32>) -> (usize, usize) {
+    unsafe fn placed(self, rank: Option<u32>) -> (usize, usize) {
         let Some(rank) = rank.and_then(|rank| usize::try_from(rank).ok()) else {
             return (usize::MAX, usize::MAX);
         };
+        debug_assert!(rank < self.admission().map_or(0, ChainAdmit::stated));
         let at = |from: u16| {
             if from == NO_PLACES {
                 return usize::MAX;
             }
-            T::PLACES
-                .get(usize::from(from).saturating_add(rank))
-                .map_or(usize::MAX, |&place| usize::from(place))
+            let place = usize::from(from) + rank;
+            debug_assert!(place < T::PLACES.len());
+            // SAFETY: `Self::placing`, the one maker of a run, whose fields are
+            // private, asserts that the run from `from` holds a place for each
+            // rank the admission at `self.at` states within `T::PLACES`, and
+            // the caller's contract puts `rank` below that count.
+            usize::from(unsafe { *T::PLACES.get_unchecked(place) })
         };
         (at(self.slot_of), at(self.kind_of))
     }
@@ -2391,9 +2410,16 @@ impl<A: Admits> ChainSiteRule<A> {
     /// The slot and the kind the site's view keeps and notes the entry of the
     /// rank `rank` in ([`Admits::placed`]), by which a walker keeps and notes
     /// what it counts ([`Kept`]).
+    ///
+    /// # Safety
+    ///
+    /// `rank` is `None`, or, where the site states an admission
+    /// ([`Self::admission`]), below the number of identities it states, as
+    /// every rank its judgement answers is ([`ChainAdmit::admit`]).
     #[inline(always)]
-    pub fn placed(&self, rank: Option<u32>) -> (usize, usize) {
-        self.admit.placed(rank)
+    pub unsafe fn placed(&self, rank: Option<u32>) -> (usize, usize) {
+        // SAFETY: the caller's contract is `Admits::placed`'s.
+        unsafe { self.admit.placed(rank) }
     }
 
     /// Read the body of the entry whose identifier carrier is `carrier`, which
@@ -2499,7 +2525,8 @@ where
     let (site, place) = (rule.site, scan.carrier);
     debug_assert!(
         (0..rule.admission().map_or(0, ChainAdmit::stated)).all(|rank| {
-            let (slot, kind) = rule.placed(u32::try_from(rank).ok());
+            // SAFETY: `rank` is below the count the admission states.
+            let (slot, kind) = unsafe { rule.placed(u32::try_from(rank).ok()) };
             let within = |place: usize, places: usize| {
                 place == usize::MAX || place == usize::from(NO_PLACE) || place < places
             };
@@ -2554,7 +2581,12 @@ where
         W::advance(&entry, &mut keep.args);
         keep.ended(count, reader.position() - start);
         if keeps {
-            keep.counted(entry, count, rule.placed(admitted.rank));
+            // SAFETY: `admitted.rank` is `None`, or the rank the chain's
+            // admission answered of the entry, the rank of a known identity
+            // among those it states (`ChainAdmit::rank_of_identity`), below
+            // their count.
+            let places = unsafe { rule.placed(admitted.rank) };
+            keep.counted(entry, count, places);
         }
         another = chain.after(reader, carrier);
     }
@@ -5879,18 +5911,27 @@ mod tests {
         const NOTING: ChainSiteRule<AdmitsReading<Tables, ()>> =
             ChainSiteRule::new(&SITE, 2, AdmitsReading::new(0).placing(NO_PLACES, 6));
         let none = usize::MAX;
+        assert_eq!((ADMIT.stated(), RULED.stated()), (3, 2));
         for rank in 0..3u32 {
             let at = rank as usize;
             let (kept, noted) = (
                 usize::from(KEPT_ONE_TWO[at]),
                 usize::from(NOTED_FIVE_TWO[at]),
             );
-            assert_eq!(PLACED.placed(Some(rank)), (kept, noted));
-            assert_eq!(NOTING.placed(Some(rank)), (none, usize::from(KEPT_ONE[at])));
-            assert_eq!(RULE.placed(Some(rank)), (none, none));
-            assert_eq!(ALL.placed(Some(rank)), (none, none));
+            // SAFETY: each rank is below the three identities `ADMIT`, the
+            // admission of `PLACED` and `NOTING`, states, `RULE` is asked only
+            // the two `RULED` states, and `ALL` states no admission.
+            unsafe {
+                assert_eq!(PLACED.placed(Some(rank)), (kept, noted));
+                assert_eq!(NOTING.placed(Some(rank)), (none, usize::from(KEPT_ONE[at])));
+                if rank < 2 {
+                    assert_eq!(RULE.placed(Some(rank)), (none, none));
+                }
+                assert_eq!(ALL.placed(Some(rank)), (none, none));
+            }
         }
-        assert_eq!(PLACED.placed(None), (none, none));
+        // SAFETY: no rank.
+        assert_eq!(unsafe { PLACED.placed(None) }, (none, none));
         assert!(PLACED.places_by_rank() && NOTING.places_by_rank());
         assert!(!RULE.places_by_rank() && !ALL.places_by_rank());
     }
