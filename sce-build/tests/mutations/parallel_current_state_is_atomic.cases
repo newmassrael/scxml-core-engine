@@ -12,16 +12,19 @@
 #
 # Sibling of `parallel_microstep_owns_exit_and_entry.cases`. That one guards
 # the CONFIGURATION across a microstep; this one guards the one field the
-# entry set does not settle by itself. The settling lives in the engine's
-# `settleCurrentState`, and neither file can see the other's defect.
+# entry set does not settle by itself. The settling lives in the one engine's
+# general walk, `current_state`, which the C++ AOT engine runs since
+# docs/adr/0242's amendment of 2026-12-21 (a document with a <parallel> takes
+# the general walk), and neither file can see the other's defect.
 #
 # A case that SURVIVES here means the descent is asserted by nothing.
 
 mutation_ctest --test-dir build -R '^IntegrationTests$'
-mutation_targets sce/include/static/StaticExecutionEngine.h
-# Measured, not guessed: both cases red
+mutation_targets backends/c/runtime/include/sce/engine/procedures_general_walk.h
+# Measured on the engine's own descent before the move: both cases red
 # `ParallelCurrentStateAotTest.CurrentStateIsAtomicAfterACompoundTarget`, and
-# that suite lives in one file.
+# that suite lives in one file. Not measured since the cases were aimed at the
+# one engine's descent.
 mutation_oracles tests/integration/ParallelCurrentStateAotTest.cpp
 
 # ── No descent at all ──────────────────────────────────────────────
@@ -31,24 +34,26 @@ mutation_oracles tests/integration/ParallelCurrentStateAotTest.cpp
 # within — `outer` where the truth is `a`.
 
 mutation_case "a parallel transition leaves currentState on the target" <<'PY'
-edit("sce/include/static/StaticExecutionEngine.h",
-     """                    currentState_ = targets.front();
-                    resolveCurrentStateToLeaf();
-                    return;""",
-     """                    currentState_ = targets.front();
-                    return;""")
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """    sce_state_id_t current = target;
+    while (!sce_tables_is_atomic(tables, current)) {""",
+     """    sce_state_id_t current = target;
+    return current;
+    while (!sce_tables_is_atomic(tables, current)) {""")
 PY
 
 # ── The descent ignores parentage ──────────────────────────────────
 #
 # The descent chooses among the CHILDREN of the state it stands on, in
 # document order, the first one the configuration holds. Broken here to
-# choose among every active state instead — which a descent written without
-# the parent test would do: it wanders out of `drive` and lands in the
-# sibling region, or back on an ancestor.
+# choose among every active state after it in document order instead — which a
+# descent written without the parent test would do: it wanders out of `drive`
+# and lands in the sibling region.
 
 mutation_case "the descent does not check parentage" <<'PY'
-edit("sce/include/static/StaticExecutionEngine.h",
-     """            const std::vector<State> children = StatePolicy::getChildStates(currentState_);""",
-     """            const std::vector<State> children = active;""")
+edit("backends/c/runtime/include/sce/engine/procedures_general_walk.h",
+     """        const uint32_t last = SCE_ENGINE_CAST(uint32_t, sce_tables_last_descendant(tables, current));
+        uint32_t child = SCE_ENGINE_CAST(uint32_t, current) + 1u;""",
+     """        const uint32_t last = SCE_ENGINE_CAST(uint32_t, tables->state_count) - 1u;
+        uint32_t child = SCE_ENGINE_CAST(uint32_t, current) + 1u;""")
 PY

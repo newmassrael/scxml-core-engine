@@ -50,7 +50,7 @@ edit("sce/include/static/StaticExecutionEngine.h",
         postTransition();
         checkEventlessTransitions();""",
      """        // content opens a chain as surely as one that entered a state.
-        if (std::all_of(taken.begin(), taken.end(), [](const TransitionInfo &t) { return t.isTargetless(); })) {
+        if (std::none_of(taken.begin(), taken.end(), hasTargets)) {
             return EventOutcome{/*selected=*/true, /*configurationChanged=*/false};
         }
         postTransition();
@@ -72,7 +72,7 @@ edit("sce/include/static/StaticExecutionEngine.h",
         postTransition();
         checkEventlessTransitions();""",
      """        // content opens a chain as surely as one that entered a state.
-        if (std::any_of(taken.begin(), taken.end(), [](const TransitionInfo &t) { return !t.isTargetless(); })) {
+        if (std::any_of(taken.begin(), taken.end(), hasTargets)) {
             postTransition();
         }
         checkEventlessTransitions();""")
@@ -92,7 +92,7 @@ edit("sce/include/static/StaticExecutionEngine.h",
      """            // content in place, and the chain it opens is walked like any other.
             // docs/adr/0115, D4: a microstep on eventless transitions is a step.""",
      """            // content in place, and the chain it opens is walked like any other.
-            if (std::all_of(enabled.begin(), enabled.end(), [](const TransitionInfo &t) { return t.isTargetless(); })) {
+            if (std::none_of(enabled.begin(), enabled.end(), hasTargets)) {
                 break;
             }
             // docs/adr/0115, D4: a microstep on eventless transitions is a step.""")
@@ -111,18 +111,21 @@ PY
 # two, which is a case with no witness rather than a case. Writing the witness
 # was the repair. The mutation restores the "configuration did not change"
 # shortcut in the one microstep every transition now takes: a transition that
-# names its own source runs its content and neither exits nor enters.
+# names its own source runs its content and neither exits nor enters. Since
+# docs/adr/0242's amendment of 2026-12-21 the microstep is the one engine's,
+# so the shortcut is put in front of it; not measured since.
 
 mutation_case "the aot drain drops the exit and entry of an eventless self transition" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """    void microstep(const std::vector<TransitionInfo> &transitions) {""",
-     """    void microstep(const std::vector<TransitionInfo> &transitions) {
-        MicrostepHost shortcut{*this};
-        if (std::all_of(transitions.begin(), transitions.end(), [&shortcut](const TransitionInfo &t) {
-                const std::vector<State> targets = SCE::Core::MicrostepAlgorithms::effectiveTargets(shortcut, t);
-                return targets.size() == 1 && targets.front() == t.source;
+     """    void microstep(const Selection &transitions) {""",
+     """    void microstep(const Selection &transitions) {
+        if (std::all_of(transitions.begin(), transitions.end(), [](sce_transition_id_t t) {
+                return StatePolicy::ENGINE_TABLES.transitions[t].targets ==
+                       SCE_TARGET_STATE(sce_tables_source(&StatePolicy::ENGINE_TABLES, t));
             })) {
-            SCE::Core::MicrostepAlgorithms::executeTransitionContent(shortcut, transitions);
+            for (const sce_transition_id_t t : transitions) {
+                engineExecuteTransitionContent(this, t);
+            }
             return;
         }""")
 PY

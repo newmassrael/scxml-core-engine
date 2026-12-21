@@ -43,7 +43,6 @@
 #include "core/HistoryHelper.h"
 #include "core/HostInvokeLedger.h"
 #include "core/MacrostepCeilings.h"
-#include "core/MicrostepAlgorithms.h"
 #include "core/ParallelTransitionHelper.h"
 // §scxml-6.2.5: the request/reply shape a host-declared Event I/O Processor is
 // dispatched with. A `core/` header for the same reason `PayloadReading.h` is
@@ -67,8 +66,13 @@
 // hands an input that names a session to that session's inbox when it is posted.
 #include "core/TreeSessions.h"
 #include "events/EventDescriptor.h"
+// docs/adr/0242, the amendment of 2026-12-21: the one engine's procedures, which
+// every C11 machine of a program runs too, and what a machine holds for them.
+#include "sce/engine/procedures.h"
+#include "static/EngineRunStore.h"
 #include <algorithm>
 #include <any>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -368,9 +372,6 @@ public:
     /// A `<history>` pseudo-state. Never a member of the configuration, only
     /// of target lists, which is why it is not a State.
     using History = typename StatePolicy::History;
-    /// One member of Appendix D's `enabledTransitions`, as the policy's
-    /// selection answers it.
-    using TransitionInfo = SCE::Core::EnabledTransition<State, History>;
 
     /// One transition the engine took, as its row of the emitted transition
     /// table names it (docs/adr/0089, docs/SCE_TRANSITION_TABLE.md): `source`
@@ -651,108 +652,162 @@ public:
     };
 
 private:
-    // ── Appendix D over the generated policy ─────────────────────────────
+    // ── Appendix D, by the one engine ─────────────────────────────────────
     //
-    // The policy answers what only the document knows: which of a state's
-    // transitions an event enables, what a transition's content is, what a
-    // state's onentry and onexit do, what a history recorded. What Appendix D
-    // does with those answers is `SCE::Core::MicrostepAlgorithms`, written once
-    // for this engine and the Interpreter; `MicrostepHost` is how this engine
-    // hands it the policy. A machine with a `<parallel>` used to take a second
-    // microstep written into its generated code while every other machine took
-    // an LCA walk here, and the two disagreed about eventless selection, about
-    // the order transition content runs in, and about how many targets a
-    // transition has.
+    // What Appendix D does with a document is the one engine every C11 machine
+    // of a program runs (sce/engine/procedures.h, docs/adr/0224), read here in
+    // the namespace `SCE::Engine` (docs/adr/0242, the amendment of 2026-12-21).
+    // Its procedures walk the policy's rows, `StatePolicy::ENGINE_TABLES`, by
+    // the walk the rows name: the row walk where the document's class allows it,
+    // and otherwise the general walk with the procedures of a `<history>` and a
+    // `<parallel>`, as the generator chooses for the C11 machine of the same
+    // document. They read and write the policy's run store
+    // (`StatePolicy::engineRun()`): the configuration and the histories'
+    // records are numbers, the same for every machine. What only the document
+    // knows the policy answers through the hooks below: a guard, a state's
+    // onentry and onexit, a transition's content, a history's default content.
+    // Nothing of Appendix D is written for this engine alone, so it takes the
+    // steps the C11 machine of the same document takes.
 
-    /// This engine as `SCE::Core::MicrostepAlgorithms` reads it — that struct
-    /// states what each member answers. The document is the policy's static
-    /// tables; the history values and the configuration are run-time state,
-    /// which is why this holds the engine.
-    struct MicrostepHost {
-        using State = typename StatePolicy::State;
-        using History = typename StatePolicy::History;
+    /// The optimal enabled transition set of one selection, in selection order.
+    /// A selection contributes at most one transition for each atomic state of
+    /// the configuration, which `StatePolicy::ENGINE_MAX_SELECTED` counts, so
+    /// the set never outgrows it.
+    struct Selection {
+        std::array<sce_transition_id_t, StatePolicy::ENGINE_MAX_SELECTED> items{};
+        std::uint16_t count = 0U;
 
-        StaticExecutionEngine &engine;
-
-        std::optional<State> parentOf(const State &s) const {
-            return StatePolicy::getParent(s);
+        bool empty() const noexcept {
+            return count == 0U;
         }
 
-        bool isCompound(const State &s) const {
-            return SCE::Core::HierarchicalStateHelper<StatePolicy>::isTransitionDomainCandidate(s);
+        const sce_transition_id_t *begin() const noexcept {
+            return items.data();
         }
 
-        bool isParallel(const State &s) const {
-            return StatePolicy::isParallelState(s);
-        }
-
-        std::vector<State> childStates(const State &s) const {
-            return StatePolicy::getChildStates(s);
-        }
-
-        std::vector<SCE::Core::EntryTarget<State, History>> initialTargets(const State &s) const {
-            return StatePolicy::getInitialTargets(s);
-        }
-
-        State historyParent(const History &h) const {
-            return StatePolicy::getHistoryParent(h);
-        }
-
-        std::optional<std::vector<State>> historyValue(const History &h) const {
-            return engine.policy_.historyValue(h);
-        }
-
-        std::vector<SCE::Core::EntryTarget<State, History>> historyDefaultTargets(const History &h) const {
-            return StatePolicy::getHistoryDefaultTargets(h);
-        }
-
-        int documentOrder(const State &s) const {
-            return StatePolicy::getDocumentOrder(s);
-        }
-
-        std::vector<State> configuration() const {
-            return engine.getActiveStates();
-        }
-
-        std::optional<TransitionInfo> firstEnabledTransition(const State &s, Event event) {
-            return engine.policy_.firstEnabledTransition(s, event, engine);
-        }
-
-        // docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1): only a policy whose transitions
-        // take something is asked, so a statechart's microstep makes no call.
-        void takeTransition([[maybe_unused]] const TransitionInfo &t) {
-            if constexpr (SCE::Core::HasTakeTransitionTrait<StatePolicy, StaticExecutionEngine>::value) {
-                engine.policy_.takeTransition(t.source, t.transitionIndex, engine);
-            }
-        }
-
-        void exitState(const State &s, const std::vector<State> &configurationBeforeExit) {
-            // docs/adr/0115, D4: the step being told exits it, in this order.
-            engine.traceExited(s);
-            engine.policy_.executeExitActions(s, engine, configurationBeforeExit);
-        }
-
-        void executeTransitionContent(const TransitionInfo &t) {
-            engine.policy_.executeTransitionActions(t.source, t.transitionIndex, engine);
-        }
-
-        void enterState(const State &s, bool isDefaultEntry) {
-            // docs/adr/0115, D4: the step being told enters it, in this order.
-            engine.traceEntered(s);
-            engine.policy_.executeEntryActions(s, engine, isDefaultEntry);
-            // §scxml-D-enterStates: a <final> whose parent is the <scxml>
-            // element ends the run. Recorded as the run's terminal state, so
-            // "where did it end" is a fact the engine keeps rather than a
-            // reading of the configuration.
-            if (StatePolicy::isFinalState(s) && !StatePolicy::getParent(s).has_value()) {
-                engine.terminalState_ = s;
-            }
-        }
-
-        void executeHistoryDefaultContent(const History &h) {
-            engine.policy_.executeHistoryDefaultContent(h, engine);
+        const sce_transition_id_t *end() const noexcept {
+            return items.data() + count;
         }
     };
+
+    /// The buffers one call of the engine works in, sized by the document.
+    struct Workspace : ::SCE::Static::EngineWorkspace<StatePolicy::EngineRun::WORDS, StatePolicy::ENGINE_MAX_WALK,
+                                                      StatePolicy::ENGINE_MAX_HISTORY_DEFAULTS> {};
+
+    /// This engine, from the pointer the procedures hand each hook back.
+    static StaticExecutionEngine &engineOf(void *machine) noexcept {
+        return *static_cast<StaticExecutionEngine *>(machine);
+    }
+
+    /// A transition the engine names by its id, as its row of the emitted
+    /// transition table names it: its source and its position there.
+    static TransitionTaken transitionTaken(sce_transition_id_t transition) noexcept {
+        sce_state_id_t source = 0U;
+        const std::uint16_t index = sce_tables_position_in_source(&StatePolicy::ENGINE_TABLES, transition, &source);
+        return TransitionTaken{static_cast<State>(source), index};
+    }
+
+    /// Whether a transition names a target: one that names none runs its
+    /// content in place and leaves the configuration as it was.
+    static bool hasTargets(sce_transition_id_t transition) noexcept {
+        return StatePolicy::ENGINE_TABLES.transitions[transition].targets != SCE_TARGET_NONE;
+    }
+
+    // Appendix D's selection: the guard of a transition the event being
+    // selected for enables, asked in the order the state's transitions are written until one
+    // holds, so a guard runs exactly where the appendix's selection runs it.
+    static bool engineGuardHolds(void *machine, sce_transition_id_t transition) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        return engine.policy_.guardHolds(transition, engine);
+    }
+
+    // docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1): each selected transition is
+    // taken before any state of the microstep exits. Only a policy whose
+    // transitions take something is asked, so a statechart's microstep makes no
+    // call.
+    static void engineTakeTransition(void *machine, sce_transition_id_t transition) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        const TransitionTaken taken = transitionTaken(transition);
+        engine.policy_.takeTransition(taken.source, static_cast<int>(taken.index), engine);
+    }
+
+    // Appendix D's exitStates, of one state: its onexit and the cancel of its
+    // invocations; the engine removes it from the configuration after, and has
+    // recorded its histories before.
+    static void engineExitState(void *machine, sce_state_id_t state) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        const State exited = static_cast<State>(state);
+        // docs/adr/0115, D4: the step being told exits it, in this order.
+        engine.traceExited(exited);
+        engine.policy_.executeExitActions(exited, engine);
+    }
+
+    // Appendix D's executeTransitionContent, of one transition that has content:
+    // its content, keyed by its source and its position there.
+    static void engineExecuteTransitionContent(void *machine, sce_transition_id_t transition) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        const TransitionTaken taken = transitionTaken(transition);
+        engine.policy_.executeTransitionActions(taken.source, static_cast<int>(taken.index), engine);
+    }
+
+    // Appendix D's enterStates, of one state the engine has added to the
+    // configuration: its onentry, then its initial transition's content when
+    // its initial state is entered by default.
+    static void engineEnterState(void *machine, sce_state_id_t state, bool isDefaultEntry) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        const State entered = static_cast<State>(state);
+        // docs/adr/0115, D4: the step being told enters it, in this order.
+        engine.traceEntered(entered);
+        engine.policy_.executeEntryActions(entered, engine, isDefaultEntry);
+    }
+
+    // Appendix D's enterStates: a `<history>`'s default content, once its parent is
+    // entered, when the history was taken with nothing recorded.
+    static void engineExecuteHistoryDefaultContent(void *machine, sce_history_id_t history) {
+        StaticExecutionEngine &engine = engineOf(machine);
+        engine.policy_.executeHistoryDefaultContent(static_cast<History>(history), engine);
+    }
+
+    /// The hooks the procedures call, each only where the document has what it
+    /// answers: a guard, a test component's take, a `<history>`.
+    static constexpr sce_behaviour_ops_t makeEngineOps() noexcept {
+        sce_behaviour_ops_t ops{};
+        ops.first_enabled_transition = nullptr;
+        if constexpr (SCE::Core::HasGuardHoldsTrait<StatePolicy, StaticExecutionEngine>::value) {
+            ops.guard_holds = &engineGuardHolds;
+        } else {
+            ops.guard_holds = nullptr;
+        }
+        if constexpr (SCE::Core::HasTakeTransitionTrait<StatePolicy, StaticExecutionEngine>::value) {
+            ops.take_transition = &engineTakeTransition;
+        } else {
+            ops.take_transition = nullptr;
+        }
+        ops.exit_state = &engineExitState;
+        ops.execute_transition_content = &engineExecuteTransitionContent;
+        ops.enter_state = &engineEnterState;
+        if constexpr (StatePolicy::ENGINE_TABLES.history_count > 0U) {
+            ops.execute_history_default_content = &engineExecuteHistoryDefaultContent;
+        } else {
+            ops.execute_history_default_content = nullptr;
+        }
+        return ops;
+    }
+
+    static const sce_behaviour_ops_t &engineOps() noexcept {
+        static constexpr sce_behaviour_ops_t ops = makeEngineOps();
+        return ops;
+    }
+
+    /// This machine as the procedures see it: its hooks, this engine as the
+    /// pointer they hand back, and the policy's run store.
+    sce_behaviour_t engineBehaviour() noexcept {
+        sce_behaviour_t behaviour{};
+        behaviour.ops = &engineOps();
+        behaviour.machine = this;
+        behaviour.store = policy_.engineRun().view();
+        return behaviour;
+    }
 
     /**
      * @brief Appendix D's selectTransitions, or its selectEventlessTransitions
@@ -760,74 +815,78 @@ private:
      *
      * @return The optimal enabled transition set, in selection order
      */
-    std::vector<TransitionInfo> selectTransitions(Event event) {
+    Selection selectTransitions(Event event) {
         policy_.bindCurrentEvent(event, *this);
-        MicrostepHost host{*this};
-        return SCE::Core::MicrostepAlgorithms::selectTransitions(host, event);
+        Selection selected;
+        Workspace space;
+        const sce_workspace_t workspace = space.view();
+        sce_behaviour_t behaviour = engineBehaviour();
+        sce_transition_list_t enabled{};
+        enabled.items = selected.items.data();
+        enabled.count = 0U;
+        enabled.capacity = static_cast<std::uint16_t>(selected.items.size());
+        ::SCE::Engine::sce_engine_select_transitions(&StatePolicy::ENGINE_TABLES, &behaviour,
+                                                     static_cast<sce_event_id_t>(event), &enabled, &workspace);
+        selected.count = enabled.count;
+        return selected;
     }
 
     /**
-     * @brief Appendix D's microstep: exit, run the transitions' content, enter
+     * @brief Appendix D's microstep: take, exit, run the transitions' content,
+     *        enter
      */
-    void microstep(const std::vector<TransitionInfo> &transitions) {
+    void microstep(const Selection &transitions) {
         // docs/adr/0089: the selected set, before the first exit, each
         // transition once and in selection order, as the Python engine tells it.
         if (transitionObserver_) {
-            for (const TransitionInfo &transition : transitions) {
-                transitionObserver_(
-                    TransitionTaken{transition.source, static_cast<std::uint32_t>(transition.transitionIndex)});
+            for (const sce_transition_id_t transition : transitions) {
+                transitionObserver_(transitionTaken(transition));
             }
         }
         // docs/adr/0115, D4: the rows the step being told takes, in selection
         // order, by the same pairs the transition observer is told.
         if constexpr (HAS_TRACE_PORT) {
-            for (const TransitionInfo &transition : transitions) {
-                this->traceRecorder_.fired(StatePolicy::getStateName(transition.source),
-                                           static_cast<std::uint32_t>(transition.transitionIndex));
+            for (const sce_transition_id_t transition : transitions) {
+                const TransitionTaken taken = transitionTaken(transition);
+                this->traceRecorder_.fired(StatePolicy::getStateName(taken.source), taken.index);
             }
         }
-        MicrostepHost host{*this};
-        const auto entry = SCE::Core::MicrostepAlgorithms::microstep(host, transitions);
-        settleCurrentState(transitions, entry.statesToEnter);
+        Workspace space;
+        const sce_workspace_t workspace = space.view();
+        sce_behaviour_t behaviour = engineBehaviour();
+        settleEntry(::SCE::Engine::sce_engine_microstep(&StatePolicy::ENGINE_TABLES, &behaviour,
+                                                        transitions.items.data(), transitions.count, &workspace));
     }
 
-    void enterStates(const std::vector<SCE::Core::EntryTransition<State, History>> &transitions) {
-        MicrostepHost host{*this};
-        // The entry into the initial configuration, which interpret makes
-        // before any state is active, so the configuration it reads is empty.
-        const auto entry = SCE::Core::MicrostepAlgorithms::enterStates(host, transitions, {});
-        settleCurrentState(transitions, entry.statesToEnter);
+    /// Appendix D's interpret: `enterStates([doc.initialTransition])`, the
+    /// document's own initial transition, whose source is the `<scxml>`
+    /// element. The configuration it reads is empty.
+    void enterInitialConfiguration() {
+        Workspace space;
+        const sce_workspace_t workspace = space.view();
+        sce_behaviour_t behaviour = engineBehaviour();
+        settleEntry(
+            ::SCE::Engine::sce_engine_enter_initial_configuration(&StatePolicy::ENGINE_TABLES, &behaviour, &workspace));
     }
 
     /**
-     * @brief Point `currentState_` at the atomic state the last transition
-     *        brought the machine into
+     * @brief Keep what an entry left the machine to record
      *
-     * Without a `<parallel>` the configuration is one chain and the entry set
-     * ends on its atomic state. With one, `currentState_` is the first state
-     * the last transition names, dereferenced, then down through the
-     * configuration to an atomic state — the answer every backend gives.
-     *
-     * @tparam Transitions Anything whose elements carry `targets` as written:
-     *         the microstep's enabled set, or the initial transition
+     * The top-level `<final>` it entered, which ends the run and which the
+     * engine reads off the rows, so "where did it end" is a fact the engine
+     * keeps rather than a reading of the configuration; and the atomic state
+     * the last transition that names a target brought the machine into: its
+     * first effective target, then down through the configuration, the first
+     * active child of each state in document order, so `getCurrentState()`
+     * names the state the machine is *in* rather than one it is *within*. A
+     * microstep of targetless transitions enters nothing and leaves both.
      */
-    template <typename Transitions>
-    void settleCurrentState(const Transitions &transitions, const std::vector<State> &entered) {
-        if (entered.empty()) {
-            return;
+    void settleEntry(const sce_entered_t &entered) noexcept {
+        if (entered.ended_in != SCE_ENGINE_ABSENT) {
+            terminalState_ = static_cast<State>(entered.ended_in);
         }
-        if constexpr (!StatePolicy::HAS_PARALLEL_STATES) {
-            currentState_ = entered.back();
-        } else {
-            for (auto it = transitions.rbegin(); it != transitions.rend(); ++it) {
-                const std::vector<State> targets =
-                    SCE::Core::EntrySetAlgorithms::getEffectiveTargetStates(it->targets, MicrostepHost{*this});
-                if (!targets.empty()) {
-                    currentState_ = targets.front();
-                    resolveCurrentStateToLeaf();
-                    return;
-                }
-            }
+        if (entered.current != SCE_ENGINE_ABSENT) {
+            currentState_ = static_cast<State>(entered.current);
         }
     }
 
@@ -839,8 +898,8 @@ private:
      * delivered by `tick()` like every other delayed send (§scxml-6.2), so
      * `<cancel>` reaches it and it carries its payload.
      */
-    std::vector<TransitionInfo> selectAndTakeMicrostep(Event event) {
-        std::vector<TransitionInfo> enabled = selectTransitions(event);
+    Selection selectAndTakeMicrostep(Event event) {
+        const Selection enabled = selectTransitions(event);
         if (!enabled.empty()) {
             microstep(enabled);
         }
@@ -876,7 +935,7 @@ private:
     template <typename PostTransitionFn>
     EventOutcome executeTransition(Event event, PostTransitionFn &&postTransition) {
         const State oldState = currentState_;
-        const std::vector<TransitionInfo> taken = selectAndTakeMicrostep(event);
+        const Selection taken = selectAndTakeMicrostep(event);
         // docs/adr/0115, D4: the event step the caller opened when it took the
         // event off its queue (`traceEventTaken`) is over with the microstep the
         // event selected, or with none. The eventless microsteps and internal
@@ -899,54 +958,8 @@ private:
         // so a chain that reaches a top-level `<final>` still notifies the
         // parent — see EventOutcome's contract for why the two facts are
         // spelled apart.
-        const bool entered =
-            std::any_of(taken.begin(), taken.end(), [](const TransitionInfo &t) { return !t.isTargetless(); });
+        const bool entered = std::any_of(taken.begin(), taken.end(), hasTargets);
         return EventOutcome{/*selected=*/true, /*configurationChanged=*/entered || currentState_ != oldState};
-    }
-
-    /**
-     * @brief Settle `currentState_` on an atomic state
-     *
-     * A transition may target a compound state, or a `<parallel>`, and
-     * `getCurrentState()` must still name the atomic state the machine is
-     * *in* rather than one it is *within*. Measured 2026-08-13 on a two-region
-     * `<parallel>` whose transition targets a compound state: the active set
-     * was `[run | counter | drive | within | outer | a]` and
-     * `getCurrentState()` answered `outer`, while `sce_rust_runtime`'s
-     * `resolve_current_state_to_leaf` and the Go engine's
-     * `resolveCurrentStateToLeaf` both answer `a`.
-     *
-     * The descent reads the CONFIGURATION rather than recomputing initial or
-     * history children: the configuration is what the microstep actually
-     * entered, so a descent through it cannot disagree with what happened.
-     * Under a `<parallel>` it takes the first region in document order, so
-     * the answer does not depend on the order states happened to become
-     * active.
-     */
-    void resolveCurrentStateToLeaf() {
-        // A region holds one atomic state, so this descends once per level.
-        // The bound is a cycle guard, not a depth policy: a parent chain that
-        // loops would otherwise hang here rather than report anything.
-        constexpr int MAX_DESCENTS = 50;
-        const std::vector<State> active = getActiveStates();
-        for (int depth = 0; depth < MAX_DESCENTS; ++depth) {
-            if (!StatePolicy::isCompoundState(currentState_) && !StatePolicy::isParallelState(currentState_)) {
-                return;
-            }
-            const std::vector<State> children = StatePolicy::getChildStates(currentState_);
-            const auto child = std::find_if(children.begin(), children.end(), [&active](State candidate) {
-                return std::find(active.begin(), active.end(), candidate) != active.end();
-            });
-            // A compound state with no active child is not a configuration
-            // this can repair, so it is left as it is rather than guessed at.
-            if (child == children.end()) {
-                return;
-            }
-            currentState_ = *child;
-        }
-        SCE_LOG_ERROR("AOT resolveCurrentStateToLeaf: exceeded {} descents from a compound state — "
-                      "the parent chain does not terminate",
-                      MAX_DESCENTS);
     }
 
     /**
@@ -1124,10 +1137,8 @@ private:
             if (!this->traceRecorder_.isOpen()) {
                 return;
             }
-            std::vector<State> active = getActiveStates();
-            std::sort(active.begin(), active.end(), [](const State &a, const State &b) {
-                return StatePolicy::getDocumentOrder(a) < StatePolicy::getDocumentOrder(b);
-            });
+            // In document order, as the configuration is held.
+            const std::vector<State> active = getActiveStates();
             std::vector<const char *> configuration;
             configuration.reserve(active.size());
             for (const State &s : active) {
@@ -1199,7 +1210,7 @@ private:
 
     State currentState_;
     // §scxml-D-enterStates: the top-level <final> the run ended in; set by
-    // MicrostepHost::enterState, cleared when a run starts.
+    // settleEntry, cleared when a run starts.
     std::optional<State> terminalState_;
     // §scxml-D-exitInterpreter has run for this run: the configuration is
     // empty. Cleared when a run starts.
@@ -3038,18 +3049,11 @@ protected:
         // docs/adr/0115, D4: the exit is a step of the run, once: a call after
         // it exits nothing and is no step of Appendix D.
         traceBegin(SCE::Core::TraceStepKind::Stop);
-        const std::vector<State> configuration = getActiveStates();
-        std::vector<State> statesToExit = configuration;
-        // §scxml-D-exitInterpreter: `configuration.toList().sort(exitOrder)`
-        // — descendants before ancestors, reverse document order otherwise,
-        // which together are exactly reverse document order.
-        std::sort(statesToExit.begin(), statesToExit.end(), [](const State &a, const State &b) {
-            return StatePolicy::getDocumentOrder(a) > StatePolicy::getDocumentOrder(b);
-        });
-        MicrostepHost host{*this};
-        for (const State &s : statesToExit) {
-            host.exitState(s, configuration);
-        }
+        // §scxml-D-exitInterpreter: `configuration.toList().sort(exitOrder)`,
+        // which is descending document order, each state exited as exitStates
+        // exits one, by the engine's procedure. No history is recorded.
+        sce_behaviour_t behaviour = engineBehaviour();
+        ::SCE::Engine::sce_engine_exit_interpreter(&behaviour);
         interpreterExited_ = true;
         isRunning_ = false;
         traceStepOver();
@@ -3563,7 +3567,7 @@ protected:
             SCE_LOG_DEBUG("AOT checkEventlessTransitions: Microstep {}, currentState={}", macrostepMicrostepsTaken_,
                           static_cast<int>(currentState_));
 
-            const std::vector<TransitionInfo> enabled = selectTransitions(Event());
+            const Selection enabled = selectTransitions(Event());
             if (enabled.empty()) {
                 // §scxml-3.13: nothing enabled by NULL — the configuration is
                 // stable. Internal events are the caller's to drain
@@ -3733,6 +3737,9 @@ public:
         terminalState_.reset();
         interpreterExited_ = false;
         lateBoundStates_.clear();
+        // §scxml-D-interpret: a run starts with nothing active and nothing any
+        // `<history>` recorded, whatever an earlier run of this engine left.
+        policy_.engineRun().clear();
 
         // §scxml-D-interpret: enterStates([doc.initialTransition]) — the
         // document's own initial transition, whose source is the <scxml>
@@ -3743,8 +3750,7 @@ public:
         // docs/adr/0115, D4: the entry into the initial configuration is the
         // run's first step.
         traceBegin(SCE::Core::TraceStepKind::Start);
-        enterStates({SCE::Core::EntryTransition<State, History>{std::nullopt, StatePolicy::getDocumentInitialTargets(),
-                                                                /*isInternal=*/false}});
+        enterInitialConfiguration();
         traceStepOver();
 
         // §scxml-D-mainEventLoop: hand over to the outer loop. The macrostep
@@ -3880,14 +3886,9 @@ public:
         // re-entry must not bind it again (§scxml-D-enterStates isFirstEntry).
         lateBoundStates_ = std::set<State>(configuration.begin(), configuration.end());
 
-        // §scxml-3.4: a machine that keeps its own active set is handed it
-        // back. The condition is the one the generator emits `setActiveStates`
-        // under, so a policy reached here has the method.
-        if constexpr (StatePolicy::HAS_PARALLEL_STATES) {
-            if constexpr (SCE::Core::HasActiveStatesTrait<StatePolicy>::value) {
-                policy_.setActiveStates(configuration);
-            }
-        }
+        // §scxml-3.4: the run store stands on the configuration handed in. The
+        // histories are not touched: a restore sets what each recorded.
+        policy_.engineRun().enter(configuration);
 
         isRunning_ = true;
         return SCE::Core::ConfigurationVerdict{};
@@ -4039,33 +4040,15 @@ public:
     /**
      * @brief Get all active states (§scxml-3.11)
      *
-     * For simple state machines (no parallel), returns vector with single current state hierarchy.
-     * For parallel state machines, returns all active states across all parallel regions.
+     * The configuration, in document order: every active state, each region of
+     * an active `<parallel>` among them, as the run store the engine's
+     * procedures write holds it. Empty before a run starts, and once
+     * §scxml-D-exitInterpreter has exited every state of a run.
      *
-     * Used by history recording logic and parallel completion checks.
-     *
-     * @return Vector of currently active states
+     * @return The active states, in document order
      */
     std::vector<State> getActiveStates() const {
-        // §scxml-3.4: For parallel state machines, use policy's activeStates_ tracking
-        if constexpr (StatePolicy::HAS_PARALLEL_STATES) {
-            if constexpr (SCE::Core::HasActiveStatesTrait<StatePolicy>::value) {
-                return policy_.getActiveStates();
-            }
-        }
-
-        // §scxml-D-exitInterpreter: a run that has ended has no configuration.
-        // (A machine that keeps its own active set emptied it state by state
-        // above; this one derives the set from `currentState_`, which still
-        // names the final, so the answer has to be given here.)
-        if (interpreterExited_) {
-            return {};
-        }
-
-        // §scxml-3.11: For non-parallel, use shared HistoryHelper for full active hierarchy (Zero Duplication
-        // Principle) Returns [currentState, parent, grandparent, ...] for proper history recording
-        return ::SCE::Core::HistoryHelper::getActiveHierarchy(currentState_,
-                                                              [](State s) { return StatePolicy::getParent(s); });
+        return policy_.engineRun().template states<State>();
     }
 
     /**

@@ -10,9 +10,12 @@
     W3C SCXML 3.7/3.8/3.9: Entry and exit action execution.
 
     Generates, each for ONE state — which states a microstep enters and exits
-    is the engine's Appendix D entry and exit set:
+    is the engine's Appendix D entry and exit set, and the engine adds a state
+    to the configuration before it enters it, removes it after it exits it,
+    and records a <history> as its parent exits (the run store,
+    static/EngineRunStore.h):
     - executeEntryActions(state, engine, defaultEntry)
-    - executeExitActions(state, engine, preTransitionActive)
+    - executeExitActions(state, engine)
     - executeHistoryDefaultContent(history, engine)
 
     Invoke lifecycle methods (executePendingInvokes, tickChildren, forwardToAutoforward,
@@ -70,25 +73,6 @@
    content runs. #}
 {% if not model.execute_entry_actions_needs_this %}    SCE_HOT static void executeEntryActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine, [[maybe_unused]] bool defaultEntry) {
 {% else %}    SCE_HOT void executeEntryActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine, [[maybe_unused]] bool defaultEntry) {
-{% endif %}
-{% if model.has_parallel_states or model.uses_in_predicate %}
-        // W3C SCXML 3.4/3.12.1: Add state to active configuration for parallel states and In() predicate
-        {
-            ::std::lock_guard<::std::mutex> lock(activeStatesMutex_);
-            bool alreadyActive = false;
-            for (State s : activeStates_) {
-                if (s == state) {
-                    alreadyActive = true;
-                    break;
-                }
-            }
-            if (!alreadyActive) {
-                AOT_DEBUG("AOT executeEntryActions: Adding state {} to activeStates", static_cast<int>(state));
-                activeStates_.push_back(state);
-            } else {
-                return;  // W3C SCXML 3.8: Skip onentry actions for duplicate state entry
-            }
-        }
 {% endif %}
 {% if model.has_entry_actions %}
         switch (state) {
@@ -719,7 +703,7 @@
 
                     // W3C SCXML 3.4: Use shared Helper (ARCHITECTURE.md Zero Duplication Principle)
                     if (::SCE::Core::ParallelCompletionHelper::areAllRegionsInFinal<State, {{ model.name }}Policy>(
-                            parallelState, activeStates_)) {
+                            parallelState, getActiveStates())) {
                         AOT_DEBUG("All regions of parallel state {} are complete, generating done.state event",
                                  static_cast<int>(parallelState));
                         engine.raise(typename Engine::EventWithMetadata(Event::Done_state_{{ model.states[state.parent].parent }}));
@@ -771,13 +755,6 @@
 
     {{ sce_map.source_marker(model.source_location, "cpp", symbol_artifact=sce_artifact.machine) }}
     template <typename Engine>
-{# W3C SCXML 3.11: history recording mutates the non-static history_{id}   #}
-{# members declared in the Policy class, so executeExitActions must be an  #}
-{# instance method whenever any <history> child exists. Every W3C history  #}
-{# test happens to declare a datamodel, so needs_script_engine already     #}
-{# lands them on the non-static branch — but a datamodel-less history      #}
-{# cross-product would fall through every other flag and select static,    #}
-{# triggering "invalid use of non-static member" at instance-write sites.  #}
 {# SCE_MESH.md §9.6.2 — remote `<invoke type="scxml">` lands onexit        #}
 {# cancel code that reads/erases `activeInvokes_` and                      #}
 {# `pendingDoneInvoke_<id>_` (instance members). A parent whose only       #}
@@ -809,39 +786,18 @@
    The clause is the data model, as the entry twin's is in the analyzer, not
    the variables it declares: a test component that declares none, and logs as
    a state exits, left the lambda reaching `this` in a static method. #}
-{% set exit_actions_needs_this = model.needs_script_engine or model.invokes | scxml or model.invokes | scxml_remote or model.invokes | unsupported or model.invokes | host_invoker or model.needs_parent_template or model.needs_event_scheduler or model.has_parallel_states or model.context_objects or model.has_history_states or has_native_actions or model.datamodel == "sce-static" or model.uses_in_predicate %}
-{% if not exit_actions_needs_this %}    SCE_HOT static void executeExitActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine, [[maybe_unused]] const std::vector<State>& activeStatesBeforeTransition) {
-{% else %}    SCE_HOT void executeExitActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine, [[maybe_unused]] const std::vector<State>& activeStatesBeforeTransition) {
+{% set exit_actions_needs_this = model.needs_script_engine or model.invokes | scxml or model.invokes | scxml_remote or model.invokes | unsupported or model.invokes | host_invoker or model.needs_parent_template or model.needs_event_scheduler or model.has_parallel_states or model.context_objects or has_native_actions or model.datamodel == "sce-static" or model.uses_in_predicate %}
+{% if not exit_actions_needs_this %}    SCE_HOT static void executeExitActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine) {
+{% else %}    SCE_HOT void executeExitActions([[maybe_unused]] State state, [[maybe_unused]] Engine& engine) {
 {% endif %}
 
 {# One state's exit, and nothing below it: the engine's Appendix D exit set
-   already holds every active descendant, in exit order, ahead of this state.
-   §scxml-D-exitStates orders one state's exit as onexit, then cancelInvoke,
-   then configuration.delete(s), so `In(s)` inside s's own handler is true:
-   the removal from `activeStates_` is the LAST thing this function does. #}
-        {% if model.history_states %}
-        // W3C SCXML 3.10: Record history as this state exits, from the
-        // configuration the microstep started from — the engine snapshots it
-        // before the first exit, so every history in one microstep reads the
-        // same configuration.
-        const std::vector<State>& activeStates = activeStatesBeforeTransition;
-        
-        {% for history_id, history_info in model.history_states | dictsort %}
-        if (state == State::{{ history_info.parent | capitalize }}) {
-            // W3C SCXML 3.11: Filter states using HistoryHelper (shared with Interpreter)
-            auto filteredStates = ::SCE::Core::HistoryHelper::recordHistory(
-                activeStates,
-                State::{{ history_info.parent | capitalize }},
-                HistoryType::{{ history_info.type.upper() }},
-                [](State s) { return {{ model.name }}Policy::getParent(s); }
-            );
-            
-            // W3C SCXML 3.11: Record even if empty (valid scenario - state was active with no children)
-            history_{{ history_id }} = filteredStates;
-            AOT_DEBUG("Recorded {{ history_info.type }} history for {{ history_id }}: {} states", filteredStates.size());
-        }
-        {% endfor %}
-        {% endif %}
+   already holds every active descendant, in exit order, ahead of this state,
+   and the engine recorded the histories of the whole exit set before the
+   first exit. §scxml-D-exitStates orders one state's exit as onexit, then
+   cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
+   handler is true: the engine removes the state from the configuration after
+   this function returns. #}
 {% if model.has_exit_actions %}
         switch (state) {
 {% for state_id, state in model.states | dictsort %}
@@ -1016,16 +972,4 @@
             break;
         }
 {% endif %}{# model.has_exit_actions #}
-{% if model.has_parallel_states or model.uses_in_predicate %}
-        // §scxml-D-exitStates: out of the configuration only after its onexit
-        // and invoke cancellation — the configuration.delete(s) step.
-        AOT_DEBUG("AOT executeExitActions: Removing state {} from activeStates", static_cast<int>(state));
-        {
-            ::std::lock_guard<::std::mutex> lock(activeStatesMutex_);
-            activeStates_.erase(
-                std::remove(activeStates_.begin(), activeStates_.end(), state),
-                activeStates_.end()
-            );
-        }
-{% endif %}
     }

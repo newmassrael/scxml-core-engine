@@ -2486,8 +2486,8 @@ pub fn escape_json_string(text: String) -> String {
 ///
 /// W3C 3.10 carve-out: history pseudo-states are *never* in the active
 /// configuration, so `In('history_id')` must always return false (cpp
-/// gets this for free because `isStateActive` looks up activeStates_ as
-/// a string set; C11 must emit a `false` literal because history IDs
+/// gets this for free because `isStateActive` looks the configuration up
+/// by state name; C11 must emit a `false` literal because history IDs
 /// have a separate `<machine>_history_e` enum and would not resolve as
 /// `<MACHINE>_STATE_*`). The `history_ids` arg carries the per-model
 /// history-state-id list from `model.history_states` so the filter can

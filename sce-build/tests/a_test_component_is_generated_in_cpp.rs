@@ -114,7 +114,9 @@ fn each_component_is_its_machine_and_the_component_the_runtime_drives() {
 /// its document place, its guard the match of its kind: a receive with a
 /// template asks for its record's value under its record's event and calls
 /// the template's `match`; a receive any, a timeout and a done read the
-/// snapshot alone. A done branch is not taken on the event it names.
+/// snapshot alone. A done branch is not taken on the event it names. The event
+/// a branch is taken on is the trigger its row names, which the one engine
+/// matches (docs/adr/0242, the amendment of 2026-12-21).
 #[test]
 fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
     let asker = text("asker");
@@ -129,14 +131,14 @@ fn each_branch_is_a_transition_on_the_snapshot_event_guarded_by_its_match() {
         receive < timeout,
         "the branches are tried in document order"
     );
-    assert!(asker.contains("event == Event::Sce_test_snapshot"));
+    assert!(asker.contains("static_cast<sce_event_id_t>(Event::Sce_test_snapshot)"));
     assert!(asker.contains("#include \"reply_ok.h\""));
     assert!(asker.contains("#include \"request_of.h\""));
 
     let coordinator = text("coordinator");
     assert!(coordinator.contains("this->testContext_->done(\"answerer\")"));
     assert!(
-        !coordinator.contains("event == Event::Done_invoke_answerer"),
+        !coordinator.contains("static_cast<sce_event_id_t>(Event::Done_invoke_answerer)"),
         "a done branch is read from the snapshot, not from a completion"
     );
     assert!(coordinator.contains(

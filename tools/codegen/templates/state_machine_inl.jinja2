@@ -111,15 +111,11 @@
         return {};
     }
 
-    // §scxml-3.10: what a <history> recorded when its parent was last exited;
+    // §scxml-3.10: what a <history> recorded when its parent was last exited,
+    // in document order, as the engine's procedures wrote it in the run store;
     // nullopt before that ever happened
-    ::std::optional<::std::vector<State>> historyValue([[maybe_unused]] History history) const {
-{% for history_id, info in model.history_states | dictsort %}
-        if (history == History::{{ history_id | capitalize }}) {
-            return history_{{ history_id }};
-        }
-{% endfor %}
-        return ::std::nullopt;
+    ::std::optional<::std::vector<State>> historyValue(History history) const {
+        return engineRun_.template record<State>(static_cast<sce_history_id_t>(history));
     }
 
 {% if model.has_parallel_states %}
@@ -175,7 +171,7 @@ public:
     static inline std::vector<std::string> historyIds();
     static inline std::optional<History> historyFromId(const std::string& id);
     static inline bool historyIsDeep(History history);
-    inline void setHistoryValue(History history, const std::vector<State> &states) const;
+    inline void setHistoryValue(History history, const std::vector<State> &states);
     inline std::vector<::SCE::Saved::SavedChild> savedChildren(std::int64_t wallNowMs) const;
     static inline void judgeChild(const ::SCE::Saved::SavedChild& child);
     template <typename Engine>

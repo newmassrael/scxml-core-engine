@@ -42,9 +42,9 @@ mutation_oracles tests/integration/ParallelSelfTransitionKeepsItsLeafAotTest.cpp
 # §scxml-D-microstepProcedure runs exit → transition content → entry as one
 # atomic step, and `selectAndTakeMicrostep` has completed all three before
 # `executeTransition` regains control. Adding a caller-supplied exit/entry on
-# top is a second application: `executeExitActions` removes its argument from
-# the active configuration, so re-exiting `oldState` after the microstep has
-# already re-entered it takes that state back out. It is not put back, because
+# top is a second application: the engine's exit of one state removes it from
+# the configuration, so re-exiting `oldState` after the microstep has already
+# re-entered it takes that state back out. It is not put back, because
 # `currentState_` names the state the LAST transition settled on, which can
 # belong to a DIFFERENT region.
 #
@@ -68,6 +68,7 @@ edit("sce/include/static/StaticExecutionEngine.h",
         if (taken.empty()) {
             return EventOutcome{};
         }
-        executeOnExit(oldState, getActiveStates());
+        sce_behaviour_t doubled = engineBehaviour();
+        ::SCE::Engine::sce_engine_exit_one(&doubled, static_cast<sce_state_id_t>(oldState));
         policy_.executeEntryActions(currentState_, *this, false);""")
 PY

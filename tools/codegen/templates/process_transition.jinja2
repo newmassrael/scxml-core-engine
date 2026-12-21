@@ -4,29 +4,22 @@
 {#
     Transition Selection Template (Jinja2)
 
-    What the generated policy knows and the engine does not: which of a
-    state's transitions an event enables, and what each transition's content
-    is. Everything else Appendix D does with a transition — the walk from each
-    atomic state up through its ancestors, the ordered set, conflict removal,
-    the exit set, the entry set — is written once, in StaticExecutionEngine,
-    over the structure state_machine_inl.jinja2 emits.
-
-    It used to be written here as well, in two shapes: machines with a
-    `<parallel>` collected, resolved and ran their own microstep here, while
-    every other machine moved `currentState` here and let the engine walk an
-    LCA. The two disagreed about eventless selection (one never looked above
-    the atomic state, the other looked at every active state without
-    walking), about the order transition content runs in, and about how many
-    targets a transition has — both kept only the first.
+    What the generated policy knows and the engine does not: whether a
+    transition's guard holds, and what each transition's content is.
+    Everything else Appendix D does with a transition — which events enable
+    it, the walk from each atomic state up through its ancestors, the ordered
+    set, conflict removal, the exit set, the entry set — is the one engine's
+    (sce/engine/procedures.h; docs/adr/0242, the amendment of 2026-12-21),
+    which StaticExecutionEngine runs over the rows state_machine.jinja2 writes,
+    as the C11 machine of the same document runs it.
 
     Generates:
-    - bindCurrentEvent(event, engine)            §scxml-5.10 `_event` for the guards
-    - firstEnabledTransition(state, event, engine)  the per-state half of selection
+    - bindCurrentEvent(event, engine)              §scxml-5.10 `_event` for the guards
+    - guardHolds(transition, engine)               a guard, by the transition's id
     - executeTransitionActions(source, index, engine)
 #}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
 {%- import '_macros/sce_annotation_marker.jinja2' as annot %}
-{%- import '_macros/cpp_entry_target.jinja2' as et %}
 
 {# The guard a transition is taken under, in the one form this machine can
    evaluate it: a host C++ expression, a pure In() predicate, a natively
@@ -38,17 +31,6 @@
 {%- elif trans.native_guard -%}{{ trans.native_guard }}
 {%- elif model.needs_script_engine -%}this->safeEvaluateGuard(scriptEngine, sessionId_.value(), {{ trans.cond | to_script_source_guard }}, engine)
 {%- else -%}{{ 'true' if trans.cond_constant else 'false' }}
-{%- endif -%}
-{%- endmacro %}
-
-{# Whether `trans` answers `event`: an eventless transition only an eventless
-   selection, a transition with an event descriptor only a named event —
-   §scxml-3.13 selects the two kinds in separate passes. #}
-{% macro event_match(trans) -%}
-{%- if not trans.event -%}event == Event::NONE
-{%- elif trans.needs_string_matching -%}event != Event::NONE && ::SCE::Core::EventMatchingHelper::matchesEventDescriptor({{ model.name }}Policy::getEventName(event), "{{ trans.event }}")
-{%- elif trans.matching_enum_values | length > 0 -%}{% for ev in trans.matching_enum_values %}event == Event::{{ ev | to_cpp_event_variant }}{{ ' || ' if not loop.last }}{% endfor %}
-{%- else -%}false
 {%- endif -%}
 {%- endmacro %}
 
@@ -98,54 +80,44 @@ public:
 {%- endif %}
     }
 
+{# docs/adr/0242, the amendment of 2026-12-21: the one engine selects from the
+   rows (`ENGINE_TABLES`), which say which events enable which written
+   transitions, and asks a guard by the transition's id. A document none of
+   whose transitions is guarded writes no `guardHolds`, and the engine asks
+   none (`SCE::Core::HasGuardHoldsTrait`), as the C11 machine of the same
+   document hands the engine no `guard_holds`. #}
+{% set guarded = namespace(any=false) %}
+{% for written in engine.written %}{% set trans = model.states[written.source].transitions[written.index] %}{% if trans.cond or trans.native_guard %}{% set guarded.any = true %}{% endif %}{% endfor %}
+{% if guarded.any %}
     {{ sce_map.source_marker(model.source_location, "cpp", symbol_artifact=sce_artifact.machine) }}
-    // Appendix D selectTransitions, the half only this document can answer:
-    // the first of `state`'s own transitions, in document order, that `event`
-    // enables. The engine walks the atomic states and their ancestors and
-    // keeps the ordered set. `Event::NONE` asks for eventless transitions.
+    // §scxml-5.9: whether the guard of a written transition holds, asked by the
+    // one engine by the transition's id in the rows this policy holds, and only
+    // of a transition the event being selected for enables, in the order its
+    // state's transitions are written, until one holds. A transition with no
+    // guard is never asked.
     template <typename Engine>
-    SCE_HOT
-    ::std::optional<TransitionInfo> firstEnabledTransition([[maybe_unused]] State state, [[maybe_unused]] Event event,
-                                                          [[maybe_unused]] Engine& engine) {
-{# A switch is written only where it has a case: one with a `default` and no
-   case is a warning of its own on MSVC (C4065). #}
-{% if model.states | dictsort | selectattr("1.transitions") | list %}
-        switch (state) {
-{% for state_id, state in model.states | dictsort %}
-{% if state.transitions %}
-        case State::{{ state_id | capitalize }}:
-{% for trans in state.transitions %}
-            if ({{ event_match(trans) }}) {
+    SCE_HOT bool guardHolds(sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {
+        switch (transition) {
+{% for written in engine.written %}
+{% set trans = model.states[written.source].transitions[written.index] %}
 {# A guard lowered with no `cond` written is a branch of a test component's
    match on the round's snapshot (docs/SCE_TEST_PROFILE.md §12.3). #}
 {% if trans.cond or trans.native_guard %}
+        case {{ written.id }}U: {  // {{ written.source }}, transition {{ written.index }}
 {% if model.needs_script_engine and not trans.is_cpp_condition and not trans.is_pure_in_predicate and not trans.native_guard %}
-                this->assertScriptSession();
-                [[maybe_unused]] auto& scriptEngine = getScriptEngine();
+            this->assertScriptSession();
+            [[maybe_unused]] auto& scriptEngine = getScriptEngine();
 {% endif %}
-                if ({{ guard_expr(trans) }}) {
-{% else %}
-                {
-{% endif %}
-                    AOT_DEBUG("AOT firstEnabledTransition: {{ state_id }} transition {{ trans.transition_index }} is enabled");
-                    return TransitionInfo{State::{{ state_id | capitalize }},
-                                          { {%- for t in trans.targets %}{{ et.entry_target(t, model.history_states) }}{{ ", " if not loop.last }}{% endfor -%} },
-                                          {{ trans.transition_index }}, {{ 'true' if trans.actions else 'false' }},
-                                          {{ 'true' if trans.type == 'internal' else 'false' }}};
-                }
-            }
-{% endfor %}
-            return ::std::nullopt;
+            return {{ guard_expr(trans) }};
+        }
 {% endif %}
 {% endfor %}
         default:
-            return ::std::nullopt;
+            return true;
         }
-{% else %}
-        return ::std::nullopt;
-{% endif %}
     }
 
+{% endif %}
 {% if model.test_component %}
     // docs/SCE_TEST_PROFILE.md §4.4 (P4 step 1), §12.3: a branch of the test
     // component is taken before the microstep exits any state: it removes what

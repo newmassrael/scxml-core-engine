@@ -142,13 +142,8 @@ inline void {{ policy }}::resumeChild_{{ slot_suffix }}(Engine& engine, const ::
 }
 
 // What `history` recorded, as a restore sets it.
-{{ policy_head }}inline void {{ policy }}::setHistoryValue([[maybe_unused]] History history, [[maybe_unused]] const std::vector<State> &states) const {
-{% for history_id in model.history_states | list | sort %}
-    if (history == History::{{ history_id | capitalize }}) {
-        history_{{ history_id }} = states;
-        return;
-    }
-{% endfor %}
+{{ policy_head }}inline void {{ policy }}::setHistoryValue(History history, const std::vector<State> &states) {
+    engineRun_.template setRecord<State>(static_cast<sce_history_id_t>(history), states);
 }
 {% if model.invokes | scxml_family %}
 

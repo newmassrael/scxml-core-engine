@@ -3916,6 +3916,7 @@ fn engine_tables(
         "candidates": candidate_rows,
         "events": events,
         "written": written,
+        "max_enabled": bounds.enabled.max(1),
         "max_walk": bounds.entry_walk.max(1),
         "max_history_defaults": bounds.history_defaults.max(1),
     }))
@@ -14089,7 +14090,7 @@ mod tests {
     /// docs/adr/0064, decision 8; docs/adr/0242, order step 1: a C++ machine
     /// declares its states in document order and its events in the order the
     /// rows number them, each enumerator its id or number in the rows its
-    /// policy holds, includes the engine's tables header, and answers a
+    /// policy holds, includes the engine's procedures, and answers a
     /// state's parent and whether it is a `<final>` from its row. Red if the
     /// header goes back to sorting its states by name, or the policy stops
     /// holding the rows, in a `std::array` each (docs/adr/0236, D1), or reading
@@ -14107,7 +14108,7 @@ mod tests {
 </scxml>"#,
         );
         for written in [
-            "#include \"sce/engine/tables.h\"",
+            "#include \"sce/engine/procedures.h\"",
             "Zeta = 0,",
             "Mid = 1,",
             "Inner = 2,",
@@ -14136,6 +14137,69 @@ mod tests {
         let alpha = header.find("Alpha = 3").expect("alpha is the fourth state");
         let inner = header.find("Inner = 2,").expect("inner is the third state");
         assert!(inner < alpha, "the states in document order:\n{header}");
+        // docs/adr/0242, the amendment of 2026-12-21: a document of the row
+        // walk's class names the row walk, and nothing of a <history> or a
+        // <parallel>; its policy holds the run store the walk writes and asks
+        // no guard, since none is written.
+        for written in [
+            "&::SCE::Engine::sce_engine_row_walk,",
+            "using EngineRun = ::SCE::Static::EngineRunStore<4, 0>;",
+            "static constexpr std::uint16_t ENGINE_MAX_SELECTED = ",
+        ] {
+            assert!(header.contains(written), "`{written}` in:\n{header}");
+        }
+        for absent in [
+            "sce_engine_general_walk",
+            "&::SCE::Engine::sce_engine_history",
+            "&::SCE::Engine::sce_engine_parallel",
+            "guardHolds(",
+            "firstEnabledTransition",
+        ] {
+            assert!(!header.contains(absent), "no `{absent}` in:\n{header}");
+        }
+    }
+
+    /// docs/adr/0242, the amendment of 2026-12-21: a C++ machine runs the walk
+    /// the C11 machine of the same document runs, chosen by
+    /// `DocumentTables::of`: a document with a `<parallel>` and a
+    /// `<history>` names the general walk and the procedures of both, its
+    /// policy holds a record for the `<history>` in its run store, and it
+    /// answers a written guard in `guardHolds`, by the transition's id. Red
+    /// if the C++ tables go back to naming no procedure, or the policy to
+    /// selecting its transitions itself.
+    #[test]
+    fn cpp_machine_names_the_walk_and_procedures_its_document_needs() {
+        let header = cpp_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p" datamodel="ecmascript">
+  <parallel id="p">
+    <state id="a">
+      <history id="h"><transition target="a1"/></history>
+      <state id="a1"><transition event="go" cond="true" target="a2"/></state>
+      <state id="a2"/>
+    </state>
+    <state id="b"/>
+  </parallel>
+</scxml>"#,
+        );
+        for written in [
+            "#include \"sce/engine/procedures.h\"",
+            "#include \"static/EngineRunStore.h\"",
+            "&::SCE::Engine::sce_engine_general_walk,",
+            "&::SCE::Engine::sce_engine_history,",
+            "&::SCE::Engine::sce_engine_parallel,",
+            "using EngineRun = ::SCE::Static::EngineRunStore<5, 1>;",
+            "bool guardHolds(sce_transition_id_t transition, [[maybe_unused]] Engine& engine) {",
+            "U: {  // a1, transition 0",
+        ] {
+            assert!(header.contains(written), "`{written}` in:\n{header}");
+        }
+        for absent in [
+            "sce_engine_row_walk",
+            "firstEnabledTransition",
+            "activeStates_",
+        ] {
+            assert!(!header.contains(absent), "no `{absent}` in:\n{header}");
+        }
     }
 
     /// docs/adr/0224: a C11 machine declares its states in document order, so

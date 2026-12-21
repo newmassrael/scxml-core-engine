@@ -56,7 +56,7 @@
 
                     // W3C SCXML 3.4: Use shared Helper (ARCHITECTURE.md Zero Duplication Principle)
                     if (::SCE::Core::ParallelCompletionHelper::areAllRegionsInFinal<State, {{ model.name }}Policy>(
-                            parallelState, activeStates_)) {
+                            parallelState, getActiveStates())) {
                         AOT_DEBUG("All regions of parallel state {} are complete, generating done.state event",
                                  static_cast<int>(parallelState));
                         engine.raise(typename Engine::EventWithMetadata(Event::Done_state_{{ model.states[state.parent].parent }}));

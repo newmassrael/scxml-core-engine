@@ -227,8 +227,8 @@ fn cpp_statechart_emits_per_function_markers() {
     // both included from `state_machine_inl.jinja2`. Assert the per-
     // function `#line` directives surface in the header —
     // executeEntryActions, executeExitActions, executeHistoryDefaultContent,
-    // bindCurrentEvent, firstEnabledTransition, executeTransitionActions,
-    // deliverReadyParentSends.
+    // bindCurrentEvent, guardHolds (where a guard is written),
+    // executeTransitionActions, deliverReadyParentSends.
     let header = artifacts
         .iter()
         .find(|p| p.to_string_lossy().ends_with("_sm.h"))

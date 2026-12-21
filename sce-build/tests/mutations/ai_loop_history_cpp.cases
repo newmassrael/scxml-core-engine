@@ -31,15 +31,16 @@
 # single place where a working history and the history state's own
 # `<transition target="working"/>` default give different answers.
 #
-# The helper below is shared between the Interpreter and the AOT engines
-# (`ai_loop_sm.inl` calls it by name), so a defect restored here is a defect in
-# both. Its Rust sibling is `ai_loop_history_rust.cases`, which mutates the Rust
-# runtime's `recorded_history`: since that backend moved onto Appendix D
-# (2026-09-24) its generated policy calls the runtime for the filter, as this
-# one calls the helper below, where it used to inline the filter itself.
+# The filter below is the one engine's `recorded_history`, which the C11
+# machine and, since docs/adr/0242's amendment of 2026-12-21, the C++ AOT
+# machine both run: the engine records a <history> itself as its parent exits,
+# and the generated policy no longer records one. Its Rust sibling is
+# `ai_loop_history_rust.cases`, which mutates the Rust runtime's
+# `recorded_history`. The cases were aimed here from the C++ helper the AOT
+# policy used to call; not measured since.
 
 mutation_ctest --test-dir build -R '^IntegrationTests$'
-mutation_targets sce/include/core/HistoryHelper.h
+mutation_targets backends/c/runtime/include/sce/engine/procedures_history.h
 # The file whose assertions actually caught these cases, measured rather than
 # guessed: the round reds `AiLoopAotTest.ResumeReturnsSomewhereTheHistory
 # DefaultDoesNot` and `AiLoopAotTest.HoldAndResumeReturnToExactlyWhereThe
@@ -60,9 +61,9 @@ mutation_oracles tests/integration/AiLoopAotTest.cpp
 # state can tell the difference.
 
 mutation_case "shallow history records no state at all" <<'PY'
-edit("sce/include/core/HistoryHelper.h",
-     "        if (parent.has_value() && parent.value() == parentState) {",
-     "        if (false && parent.has_value() && parent.value() == parentState) {")
+edit("backends/c/runtime/include/sce/engine/procedures_history.h",
+     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) == parent;",
+     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : false;")
 PY
 
 # ── Shallow history records the wrong states ───────────────────────
@@ -75,7 +76,7 @@ PY
 # transition produced.
 
 mutation_case "shallow history records everything but the direct children" <<'PY'
-edit("sce/include/core/HistoryHelper.h",
-     "        if (parent.has_value() && parent.value() == parentState) {",
-     "        if (parent.has_value() && parent.value() != parentState) {")
+edit("backends/c/runtime/include/sce/engine/procedures_history.h",
+     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) == parent;",
+     "        const bool records = deep ? sce_tables_is_atomic(tables, state) : sce_tables_parent(tables, state) != parent;")
 PY

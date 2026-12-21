@@ -117,6 +117,10 @@ cp "${SCE_ROOT}"/backends/cpp/forge-runtime/include/sce/forge/*.h "${OUTPUT_DIR}
 # sce_core already puts on the include path, as the forge runtime above.
 mkdir -p "${OUTPUT_DIR}/include/sce/engine"
 cp "${SCE_ROOT}"/backends/c/runtime/include/sce/engine/*.h "${OUTPUT_DIR}/include/sce/engine/"
+# The C runtime's portability macros, which <sce/engine/procedures.h> includes:
+# StaticExecutionEngine.h reads the engine's procedures through it
+# (docs/adr/0242, the amendment of 2026-12-21).
+cp "${SCE_ROOT}"/backends/c/runtime/include/sce/portability.h "${OUTPUT_DIR}/include/sce/"
 
 # ============================================================================
 # 3. Sources — files listed in SCE_BASE_SOURCES + SCE_BASE_SPDLOG_SOURCES (SSOT)

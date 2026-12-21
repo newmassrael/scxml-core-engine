@@ -158,8 +158,12 @@
    because both halves of the name pair are. #}
 #include "core/ConfigurationHelper.h"
 {# docs/adr/0064, decision 8; docs/adr/0224: the rows the policy holds are the
-   one engine's, declared by its header, which is written to compile as C++. #}
-#include "sce/engine/tables.h"
+   one engine's, declared by its header, which is written to compile as C++; the
+   engine's procedures, which the rows name, are read in C++ in the namespace
+   `SCE::Engine`, and the run store the procedures write is the policy's
+   (docs/adr/0242, the amendment of 2026-12-21). #}
+#include "sce/engine/procedures.h"
+#include "static/EngineRunStore.h"
 {% if cpp_links %}
 {# docs/adr/0233, D1 and D5: the table of a link's instances is the C
    runtime's, header-only and written to compile as C++, and each link the
@@ -699,10 +703,8 @@ struct {{ model.name }}Policy {
     using State = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::State;
     using Event = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::Event;
     using History = ::SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partition_self_name %}::P_{{ model.partition_self_name }}{% endif %}::History;
-    // W3C SCXML Appendix D: one token of a target list, and one transition
-    // the engine's selection found enabled.
+    // W3C SCXML Appendix D: one token of a target list.
     using EntryTargetT = ::SCE::Core::EntryTarget<State, History>;
-    using TransitionInfo = ::SCE::Core::EnabledTransition<State, History>;
 {% for ctx in model.context_objects %}
     using {{ ctx.id | capitalize }}Type = {{ ctx.cpp_type if ctx.cpp_type else (ctx.id | capitalize + 'T') }};
 {% endfor %}
@@ -1252,46 +1254,31 @@ struct {{ model.name }}Policy {
     {% endif %}
     {# W3C SCXML 6.2: Event scheduling handled by StaticExecutionEngine::scheduler_ #}
     {# Policy-level eventScheduler_ removed - use engine.scheduleEvent() and engine.tick() #}
-    {% if model.history_states %}
-    // W3C SCXML 3.11: Runtime history tracking variables (matches Interpreter HistoryEntry)
-    {% for history_id, history_info in model.history_states | dictsort %}
-    mutable ::std::optional<::std::vector<State>> history_{{ history_id }};  // {{ history_info.type }} history for {{ history_info.parent }}
-    {% endfor %}
-    {% endif %}
-    {% if model.has_parallel_states or model.uses_in_predicate %}
-    // W3C SCXML 3.4/3.12.1: Configuration - active states for parallel states and In() predicate
-    // Tracks all currently active states (parallel regions can have multiple active states)
-    // Also required for In() predicate to check state membership
-    // Thread-safe: mutex protects access from JSEngine worker thread
-    mutable ::std::vector<State> activeStates_;
-    mutable ::std::mutex activeStatesMutex_;
-    {% endif %}
+    // docs/adr/0242, the amendment of 2026-12-21: the run store the one engine's
+    // procedures read and write themselves, sized by this document: the
+    // configuration, a bit for each state by its enumerator, and each
+    // <history>'s record. The In() predicate, the active states and a save read
+    // it. A script engine's worker thread reads it only while the engine waits
+    // for the evaluation that asks, so no lock guards it.
+    using EngineRun = ::SCE::Static::EngineRunStore<{{ engine.states | length }}, {{ engine.histories | length }}>;
+    EngineRun engineRun_;
 
     // Default constructor (lazy initialization, no immediate resource allocation)
     {{ model.name }}Policy() = default;
 
-    {% if model.has_parallel_states %}
-    // W3C SCXML 3.4/3.12.1: Get active states for parallel state configurations
-    // Thread-safe: Uses mutex to protect activeStates_ from concurrent access
-    std::vector<State> getActiveStates() const {
-        std::lock_guard<std::mutex> lock(activeStatesMutex_);
-        return activeStates_;
+    // The run store, as the engine hands it to its procedures.
+    EngineRun& engineRun() noexcept {
+        return engineRun_;
     }
 
-    // §scxml-3.4: the write half of the pair above, for
-    // `StaticExecutionEngine::enterAt`.
-    //
-    // Emitted under the same condition as the read half because the same fact
-    // decides both — this machine keeps its own active set, so this machine is
-    // the one that can be handed one back. A machine without the reader has no
-    // set of its own to restore; the engine rebuilds its hierarchy from
-    // `currentState_` instead, which is why `enterAt` does not need this
-    // method to exist. Same split the Rust policy makes.
-    void setActiveStates(const std::vector<State>& states) const {
-        std::lock_guard<std::mutex> lock(activeStatesMutex_);
-        activeStates_ = states;
+    const EngineRun& engineRun() const noexcept {
+        return engineRun_;
     }
-    {% endif %}
+
+    // W3C SCXML 3.11: the configuration, in document order.
+    std::vector<State> getActiveStates() const {
+        return engineRun_.template states<State>();
+    }
 
     {% if model.needs_script_engine or model.needs_parent_template %}
     // Destructor: Clean up resources (RAII pattern)
@@ -1419,9 +1406,11 @@ struct {{ model.name }}Policy {
     };
 {% endif %}
 
-    // The machine's tables. They name none of the engine's procedures: this
-    // machine's engine walks the document through the policy's answers, and
-    // the answers that a row states read the row.
+    // The machine's tables, and the walk they name: the row walk where the
+    // document's class allows it, and otherwise the general walk, with the
+    // procedures of a <history> and of a <parallel> where the document has one,
+    // the choice the C11 machine of the same document makes (`engine_tables`,
+    // sce-build/src/generator.rs).
     static constexpr sce_document_tables_t ENGINE_TABLES = {
         ENGINE_STATES.data(),
         {{ 'ENGINE_HISTORIES.data()' if engine.histories else 'nullptr' }},
@@ -1432,14 +1421,22 @@ struct {{ model.name }}Policy {
         static_cast<std::uint16_t>({{ engine.transitions | length }}U),
         static_cast<sce_transition_id_t>({{ engine.initial }}U),
         static_cast<sce_event_id_t>(Event::NONE),
-        nullptr,
+        &::SCE::Engine::{{ engine.walk }},
         {{ 'ENGINE_ENTRY_ROWS.data()' if engine.entry_rows else 'nullptr' }},
         {{ 'ENGINE_ENTRY_PATHS.data()' if engine.entry_paths else 'nullptr' }},
-        nullptr,
-        nullptr,
+        {{ '&::SCE::Engine::sce_engine_history' if engine.history else 'nullptr' }},
+        {{ '&::SCE::Engine::sce_engine_parallel' if engine.parallel else 'nullptr' }},
         {{ '&ENGINE_SELECTION' if engine.selection else 'nullptr' }},
         {{ '&ENGINE_CANDIDATES' if engine.candidates else 'nullptr' }},
     };
+
+    // The sizes one call of the engine works in, from the document
+    // (`MicrostepBounds`), as the C11 machine of the same document sizes them:
+    // the most transitions one selection enables, the steps of the deepest
+    // entry walk, and the most history default contents one microstep owes.
+    static constexpr std::uint16_t ENGINE_MAX_SELECTED = static_cast<std::uint16_t>({{ engine.max_enabled }}U);
+    static constexpr std::uint16_t ENGINE_MAX_WALK = static_cast<std::uint16_t>({{ engine.max_walk }}U);
+    static constexpr std::uint16_t ENGINE_MAX_HISTORY_DEFAULTS = static_cast<std::uint16_t>({{ engine.max_history_defaults }}U);
 
     [[nodiscard]] static constexpr State initialState() noexcept {
         return State::{{ (model.initial_leaf if model.initial_leaf else model.initial) | capitalize }};

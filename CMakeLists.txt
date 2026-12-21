@@ -785,6 +785,14 @@ install(DIRECTORY backends/c/runtime/include/sce/engine
     COMPONENT Core
     FILES_MATCHING PATTERN "*.h"
 )
+# The one header the engine's procedures read from beside their directory: the
+# C runtime's portability macros, which <sce/engine/procedures.h> includes and
+# StaticExecutionEngine.h reads the procedures through (docs/adr/0242, the
+# amendment of 2026-12-21). Installed with Core for the same reason.
+install(FILES backends/c/runtime/include/sce/portability.h
+    DESTINATION ${SCE_C_INCLUDE_INSTALL_DIR}/runtime/sce
+    COMPONENT Core
+)
 
 # The Forge C++ runtime's headers, all of them and in every configuration:
 # generated statechart code names them without the mesh, and the mesh headers

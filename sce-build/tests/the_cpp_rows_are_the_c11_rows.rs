@@ -13,6 +13,14 @@
 //! the C11 machine names an event by its enumerator `<MACHINE>_EVENT_<NAME>`,
 //! the C++ machine by `static_cast<sce_event_id_t>(Event::<Name>)`, and each
 //! enumerator is read as the value the machine's own enumeration gives it.
+//!
+//! The tables of both name the same procedures of the one engine too: the walk
+//! (the row walk where the document's class allows it, the general walk
+//! otherwise) and the procedures of a `<history>` and of a `<parallel>`
+//! where the document has one, so the two machines of a document run the same
+//! walk (docs/adr/0242, the amendment of 2026-12-21). The C11 machine names a
+//! procedure `&sce_engine_<name>`, the C++ machine
+//! `&::SCE::Engine::sce_engine_<name>`.
 
 mod common;
 
@@ -48,6 +56,11 @@ const LEAST_COMPARED: usize = 100;
 /// How the C++ machine spells an event in its rows, up to its enumerator.
 const CPP_EVENT: &str = "static_cast<sce_event_id_t>(Event::";
 
+/// How each machine declares its tables, and how it names a procedure of the
+/// one engine in them, up to the procedure's name.
+const C11_TABLES: (&str, &str) = ("sce_document_tables_t k_engine_tables", "&");
+const CPP_TABLES: (&str, &str) = ("sce_document_tables_t ENGINE_TABLES", "&::SCE::Engine::");
+
 fn templates() -> PathBuf {
     common::repository::root().join("tools/codegen/templates")
 }
@@ -79,6 +92,22 @@ fn c11_array(code: &str, name: &str) -> Option<String> {
 /// `static constexpr std::array<T, N> name{ { ... } };`.
 fn cpp_array(code: &str, name: &str) -> Option<String> {
     entries(code, &format!("{name}{{ {{"), "{ {", "} };")
+}
+
+/// The procedures of the one engine the tables `declared` in `code` name, in
+/// the order they name them, each as its own name: `None` when the machine
+/// declares no tables.
+fn procedures(code: &str, (declared, prefix): (&str, &str)) -> Option<Vec<String>> {
+    let initializer = entries(code, declared, "= {", "};")?;
+    Some(
+        initializer
+            .split(',')
+            .map(str::trim)
+            .filter_map(|entry| entry.strip_prefix(prefix))
+            .filter(|name| name.starts_with("sce_engine_"))
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// `text` with each identifier `numbers` names replaced by its number.
@@ -206,6 +235,14 @@ fn differences(path: &Path, model: &SCXMLModel) -> Option<Vec<String>> {
             ));
         }
     }
+    let (c11_procedures, cpp_procedures) =
+        (procedures(&c11, C11_TABLES), procedures(&cpp, CPP_TABLES));
+    if c11_procedures != cpp_procedures || c11_procedures.is_none() {
+        differ.push(format!(
+            "{}: the procedures the tables name\n  C11: {c11_procedures:?}\n  C++: {cpp_procedures:?}",
+            path.display()
+        ));
+    }
     Some(differ)
 }
 
@@ -281,6 +318,27 @@ fn an_event_is_read_as_its_number_on_both_sides() {
         Some("{static_cast<sce_event_id_t>(Event::Go), 0U}".to_string())
     );
     assert_eq!(cpp_array("no rows", "ENGINE_TRIGGERS"), None);
+    assert_eq!(
+        procedures(
+            "static const sce_document_tables_t k_engine_tables = {\n    k_engine_states,\n    &sce_engine_general_walk,\n    NULL,\n    &sce_engine_history,\n    NULL,\n    &k_engine_selection,\n};\n",
+            C11_TABLES
+        ),
+        Some(vec![
+            "sce_engine_general_walk".to_string(),
+            "sce_engine_history".to_string()
+        ])
+    );
+    assert_eq!(
+        procedures(
+            "    static constexpr sce_document_tables_t ENGINE_TABLES = {\n        ENGINE_STATES.data(),\n        &::SCE::Engine::sce_engine_general_walk,\n        nullptr,\n        &::SCE::Engine::sce_engine_history,\n        nullptr,\n        &ENGINE_SELECTION,\n    };\n",
+            CPP_TABLES
+        ),
+        procedures(
+            "static const sce_document_tables_t k_engine_tables = {\n    &sce_engine_general_walk,\n    &sce_engine_history,\n};\n",
+            C11_TABLES
+        )
+    );
+    assert_eq!(procedures("no tables", CPP_TABLES), None);
     assert_eq!(
         c11_event_numbers(
             "enum m_event_e {\n    M_EVENT_NONE,\n    M_EVENT_BACK,\n    M_EVENT_GO\n};"

@@ -33,6 +33,9 @@
 #include "core/StatePolicyConcepts.h"
 #include "static/StaticExecutionEngine.h"
 
+#include <array>
+#include <cstdint>
+
 namespace {
 
 enum class TinyState { Waiting, Done };
@@ -47,7 +50,6 @@ struct TinyPolicyBase {
     using Event = TinyEvent;
     using History = TinyHistory;
     using EntryTargetT = SCE::Core::EntryTarget<State, History>;
-    using TransitionInfo = SCE::Core::EnabledTransition<State, History>;
 
     static constexpr bool HAS_PARALLEL_STATES = false;
 
@@ -97,10 +99,6 @@ struct TinyPolicyBase {
         return {};
     }
 
-    std::optional<std::vector<State>> historyValue(History) const {
-        return std::nullopt;
-    }
-
     static std::string getStateName(State s) {
         return s == TinyState::Done ? "done" : "waiting";
     }
@@ -119,21 +117,70 @@ struct TinyPolicyBase {
 
     template <typename Engine> void executeEntryActions(State, Engine &, bool) {}
 
-    template <typename Engine> void executeExitActions(State, Engine &, const std::vector<State> &) {}
+    template <typename Engine> void executeExitActions(State, Engine &) {}
 
     template <typename Engine> void executeTransitionActions(State, int, Engine &) {}
 
     template <typename Engine> void executeHistoryDefaultContent(History, Engine &) {}
 
+    // ── the document as the one engine reads it (sce/engine/tables.h) ──
+    //
     // §scxml-3.12: `timeout` moves waiting to done; nothing else transitions.
     // What is under test is which entry point delivers that event, not the
-    // transition itself.
-    template <typename Engine>
-    std::optional<TransitionInfo> firstEnabledTransition(State state, Event event, Engine &) {
-        if (state == TinyState::Waiting && event == TinyEvent::Timeout) {
-            return TransitionInfo{TinyState::Waiting, {EntryTargetT::onState(TinyState::Done)}, 0, false, false};
-        }
-        return std::nullopt;
+    // transition itself. Two top-level states, waiting (0) and the <final> done
+    // (1); transition 0 is waiting's on `timeout`, transition 1 the document's
+    // initial transition into waiting.
+    static constexpr std::array<sce_state_row_t, 2> ENGINE_STATES{{
+        SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT),
+        SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_FINAL, 1U, SCE_ENGINE_ABSENT),
+    }};
+    static constexpr std::array<sce_transition_row_t, 2> ENGINE_TRANSITIONS{{
+        SCE_TRANSITION_ROW(0U, SCE_TARGET_STATE(1U), 0U, 0U),
+        SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT, SCE_TARGET_STATE(0U), 0U, 0U),
+    }};
+    // docs/adr/0127: waiting's written transitions are [0, 1), done has none;
+    // transition 0 is enabled by the one list of events, `timeout` alone.
+    static constexpr std::array<std::uint16_t, 3> ENGINE_FIRST_WRITTEN{{0U, 1U, 1U}};
+    static constexpr std::array<std::uint16_t, 2> ENGINE_TRIGGERS{{0U, SCE_ENGINE_ABSENT}};
+    static constexpr std::array<std::uint16_t, 2> ENGINE_TRIGGER_EVENTS{
+        {1U, static_cast<sce_event_id_t>(TinyEvent::Timeout)}};
+    static constexpr sce_selection_rows_t ENGINE_SELECTION = {
+        ENGINE_FIRST_WRITTEN.data(),
+        ENGINE_TRIGGERS.data(),
+        ENGINE_TRIGGER_EVENTS.data(),
+    };
+    static constexpr sce_document_tables_t ENGINE_TABLES = {
+        ENGINE_STATES.data(),
+        nullptr,
+        ENGINE_TRANSITIONS.data(),
+        nullptr,
+        static_cast<std::uint16_t>(2U),
+        static_cast<std::uint16_t>(0U),
+        static_cast<std::uint16_t>(2U),
+        static_cast<sce_transition_id_t>(1U),
+        static_cast<sce_event_id_t>(TinyEvent::NONE),
+        &::SCE::Engine::sce_engine_general_walk,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+        &ENGINE_SELECTION,
+        nullptr,
+    };
+    static constexpr std::uint16_t ENGINE_MAX_SELECTED = 1U;
+    static constexpr std::uint16_t ENGINE_MAX_WALK = 16U;
+    static constexpr std::uint16_t ENGINE_MAX_HISTORY_DEFAULTS = 1U;
+
+    // The configuration the engine's procedures write.
+    using EngineRun = SCE::Static::EngineRunStore<2, 0>;
+    EngineRun engineRun_;
+
+    EngineRun &engineRun() noexcept {
+        return engineRun_;
+    }
+
+    const EngineRun &engineRun() const noexcept {
+        return engineRun_;
     }
 };
 

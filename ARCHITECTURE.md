@@ -1682,15 +1682,24 @@ Helpers distributed across `sce/include/core/` and `sce/include/common/`:
 | `EventMatchingHelper` | 5.9.3 | Event descriptor prefix matching |
 | `ExternalEventBudget` | 3.13 | The external-event budget of one main-loop invocation: default, comparison, cut count and head, host-set limit (see "External-Event Budget") |
 
-Appendix D's microstep is written once, in `MicrostepAlgorithms`, over these
-helpers. An engine hands it a Host: the document as `EntrySetAlgorithms` reads
-it, plus the run — the configuration, which transition of a state an event
-enables, and what one state's entry, exit or transition content does. The AOT
-engine's Host is `StaticExecutionEngine::MicrostepHost`, over the generated
-policy; the Interpreter's is `StateMachine::MicrostepHost`, over
+The C++ AOT engine runs Appendix D's microstep as the C11 machine does: the
+one engine's procedures (`backends/c/runtime/include/sce/engine/procedures.h`,
+read in C++ in the namespace `SCE::Engine`, docs/adr/0224 and docs/adr/0242)
+walk the document's rows, which the generated policy holds as
+`ENGINE_TABLES`, and ask the policy only what a row cannot state: a guard
+(`guardHolds`), one state's entry or exit, one transition's content. The
+tables name the walk, the row walk where the document's class allows it and
+the general walk otherwise, chosen once in `DocumentTables::of` for C11 and
+C++ alike; the configuration and the histories are the policy's run store
+(`static/EngineRunStore.h`), which the procedures write themselves.
+
+The Interpreter's microstep is still `MicrostepAlgorithms`, over these
+helpers. It hands it a Host, `StateMachine::MicrostepHost`, over
 `InterpreterDocument` — the parsed model read the way Appendix D reads a
-document. Everything Appendix D does with the Host's answers is the shared
-procedure, for a machine with a `<parallel>` and one without alike.
+document: the configuration, which transition of a state an event enables, and
+what one state's entry, exit or transition content does. Everything Appendix D
+does with the Host's answers is the shared procedure, for a machine with a
+`<parallel>` and one without alike.
 
 The same rule holds between machines, not only between engines. In the Rust
 runtime the procedures are compiled once for every program, whatever machines it

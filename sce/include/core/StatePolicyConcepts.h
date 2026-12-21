@@ -114,12 +114,6 @@ struct HasFinalizeTrait<P, M, E,
                         std::void_t<decltype(std::declval<P>().executeFinalizeForChildEvent(
                             std::declval<const M &>(), std::declval<E &>()))>> : std::true_type {};
 
-/// Policy tracks active states across parallel regions
-template <typename P, typename = void> struct HasActiveStatesTrait : std::false_type {};
-
-template <typename P>
-struct HasActiveStatesTrait<P, std::void_t<decltype(std::declval<P>().getActiveStates())>> : std::true_type {};
-
 /// Policy declares that driving it needs `tick()` rather than `step()` alone.
 ///
 /// `step()` runs a macrostep and never drains the delayed-send scheduler or
@@ -249,6 +243,17 @@ template <typename P, typename E>
 struct HasTakeTransitionTrait<P, E,
                               std::void_t<decltype(std::declval<P &>().takeTransition(
                                   std::declval<typename P::State>(), std::declval<int>(), std::declval<E &>()))>>
+    : std::true_type {};
+
+/// docs/adr/0242, the amendment of 2026-12-21: a policy that answers the guards of its
+/// transitions by the id the one engine names a transition by (`sce_transition_id_t`, a
+/// 16-bit number), asked only of a transition the event being selected for enables. A
+/// policy none of whose transitions is guarded has none, and every guard holds.
+template <typename P, typename E, typename = void> struct HasGuardHoldsTrait : std::false_type {};
+
+template <typename P, typename E>
+struct HasGuardHoldsTrait<
+    P, E, std::void_t<decltype(std::declval<P &>().guardHolds(std::declval<std::uint16_t>(), std::declval<E &>()))>>
     : std::true_type {};
 
 /// SCE_MESH.md §9.6: a policy that runs child sessions on remote devices. What their
