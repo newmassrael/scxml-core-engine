@@ -199,6 +199,65 @@ private func exchange(_ method: String, url: String = "https://api.example.com/i
     }
 }
 
+/// docs/adr/0150, D1: a host judges an exchange by the named bounds of its records as the build
+/// of its machine resolved them, given as `HostNamedBounds`, in place of numbers of its own. A
+/// body of 20000 bytes, past the library's `http_response_body` of 16384, fails
+/// `response_too_large` at the library's numbers and is answered whole by a host given 65536;
+/// so are header lines past `http_response_headers`; and a request past `http_url`,
+/// `http_request_headers` or `http_request_body` is refused at the library's numbers and sent
+/// at the moved ones.
+@Test func aBuildMovesTheHttpBoundsAndTheHostJudgesByThem() throws {
+    let url = "https://api.example.com/items"
+    let body = String(repeating: "b", count: 20000)
+    let bodyMoved = HostNamedBounds(httpResponseBody: 65536)
+    let answered = HostExchange.response(HostHTTPResponse(status: 200, headers: [], body: Array(body.utf8)))
+
+    let (library, _) = httpHost(answered)
+    let past = try record(fetch(library, url: url))
+    #expect(past.member("error") == .text("response_too_large"))
+    let (moved, _) = httpHost(answered)
+    moved.setNamedBounds(bodyMoved)
+    let whole = try record(fetch(moved, url: url))
+    #expect(whole.member("error") == .text(""))
+    #expect(whole.member("body") == .text(body))
+
+    // Header lines of 5008 bytes, past the library's 4096.
+    let line = [HostHTTPHeader(name: "X-Long", value: String(repeating: "v", count: 5000))]
+    let withLine = HostExchange.response(HostHTTPResponse(status: 200, headers: line, body: Array(body.utf8)))
+    let (headersPast, _) = httpHost(withLine)
+    headersPast.setNamedBounds(bodyMoved)
+    let pastLines = try record(fetch(headersPast, url: url))
+    #expect(pastLines.member("error") == .text("response_too_large"))
+    let (headersMoved, _) = httpHost(withLine)
+    var wider = bodyMoved
+    wider.httpResponseHeaders = 8192
+    headersMoved.setNamedBounds(wider)
+    let lines = try record(fetch(headersMoved, url: url))
+    #expect(lines.member("error") == .text(""))
+    #expect(lines.member("headers") == .text("x-long: " + String(repeating: "v", count: 5000)))
+
+    // A request one byte past each of its three bounds.
+    let requests: [(url: String, headers: String, body: String, bounds: HostNamedBounds)] = [
+        (url + "?q=" + String(repeating: "u", count: 2049 - url.utf8.count - 3), "", "", HostNamedBounds(httpURL: 4096)),
+        (url, "X-Long: " + String(repeating: "h", count: 2049 - 8), "", HostNamedBounds(httpRequestHeaders: 4096)),
+        (url, "", String(repeating: "r", count: 16385), HostNamedBounds(httpRequestBody: 32768)),
+    ]
+    let done = HostExchange.response(HostHTTPResponse(status: 200, headers: [], body: Array("done".utf8)))
+    for request in requests {
+        let (refusing, refusingTransport) = httpHost(done)
+        let refused = fetch(refusing, url: request.url, headers: request.headers, body: request.body)
+        guard case .refuse? = refused else {
+            throw HostTestError(description: "\(request.bounds): answered \(String(describing: refused))")
+        }
+        #expect(refusingTransport.asked.isEmpty)
+        let (sending, sendingTransport) = httpHost(done)
+        sending.setNamedBounds(request.bounds)
+        let sent = try record(fetch(sending, url: request.url, headers: request.headers, body: request.body))
+        #expect(sent.member("error") == .text(""))
+        #expect(sendingTransport.asked.count == 1)
+    }
+}
+
 @Test func aResponseIsItsStatusItsLowercasedHeadersAndItsBody() throws {
     let (host, transport) = httpHost(
         .response(
