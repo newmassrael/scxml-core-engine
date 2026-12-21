@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The key every attempt of an outbound exchange carries (ADR 0150, D6; docs/SCE_HOST_FEATURES.md,
+//! section 5).
+//!
+//! A request a document states the server takes an idempotency key for carries the field
+//! `Idempotency-Key` (`draft-ietf-httpapi-idempotency-key-header-07`): a String of RFC 9651
+//! holding the base64url (RFC 4648 section 5), without padding, of the HMAC-SHA-256, under the
+//! key ring's idempotency key ([`crate::keyring::Keyring::idempotency_tag`]), of the
+//! deterministic CBOR array `[session id, incarnation, invoke id, start]`
+//! ([`crate::credential::identity_array`]): the identity of the invocation. Every attempt of one
+//! invocation sends one key, a restore that starts it again under its number sends it again,
+//! another start sends another, and another session never sends it; the key names no session to
+//! the server, since the tag reveals nothing of what it tags to one who does not hold the key.
+
+use base64ct::{Base64UrlUnpadded, Encoding as _};
+use sce_rust_session_store::Identity;
+
+use crate::credential::identity_array;
+use crate::keyring::{KeyError, Keyring};
+use crate::random::RandomSource;
+
+/// The name of the field a keyed request carries its key in.
+pub const IDEMPOTENCY_KEY_FIELD: &str = "Idempotency-Key";
+
+/// The message whose tag is the key of the invocation `identity`: its identity array, with
+/// nothing after it.
+pub fn idempotency_message(identity: &Identity<'_>) -> Vec<u8> {
+    identity_array(identity, &[])
+}
+
+/// The value of the field [`IDEMPOTENCY_KEY_FIELD`] every attempt of the invocation `identity`
+/// carries: the RFC 9651 String, in double quotes, of the base64url without padding of its tag
+/// under the idempotency key of `keyring`, which is drawn from `random` at `now_ms` when the
+/// store holds none. Its 43 digits are of the base64url alphabet, which a String holds as written.
+pub fn idempotency_key(
+    keyring: &Keyring,
+    identity: &Identity<'_>,
+    now_ms: u64,
+    random: &mut dyn RandomSource,
+) -> Result<String, KeyError> {
+    let tag = keyring.idempotency_tag(&idempotency_message(identity), now_ms, random)?;
+    Ok(format!("\"{}\"", Base64UrlUnpadded::encode_string(&tag)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mac::hmac_sha256;
+    use crate::random::ScriptedRandom;
+
+    /// The key of an identity is the String of the base64url of its tag under the key the ring
+    /// drew, one key for every attempt of the invocation and another for another start or another
+    /// incarnation. Red if the field were spelled from another message, padded, or unquoted.
+    #[test]
+    fn an_invocation_carries_one_key_and_another_invocation_another() {
+        let keyring = Keyring::in_memory();
+        let drawn = [0x5A; 32];
+        let first = Identity {
+            session: "s-1",
+            incarnation: Some(&[1; 16]),
+            invoke: "post",
+            start: 1,
+        };
+        let mut random = ScriptedRandom::new();
+        random.set(&drawn);
+        let key = idempotency_key(&keyring, &first, 7, &mut random).expect("the first key");
+        assert_eq!(random.queued(), 0, "the key's 32 bytes were drawn");
+        let tag = hmac_sha256(&drawn, &identity_array(&first, &[]));
+        assert_eq!(
+            key,
+            format!("\"{}\"", Base64UrlUnpadded::encode_string(&tag))
+        );
+        assert_eq!(key.len(), 45, "43 digits in double quotes");
+        assert!(!key.contains('='), "without padding");
+        assert_eq!(
+            idempotency_key(&keyring, &first, 8, &mut ScriptedRandom::new())
+                .expect("the same invocation again"),
+            key,
+            "every attempt of one invocation sends one key, the key drawn once"
+        );
+        let next = Identity { start: 2, ..first };
+        assert_ne!(
+            idempotency_key(&keyring, &next, 8, &mut ScriptedRandom::new()).expect("another"),
+            key
+        );
+        let made_again = Identity {
+            incarnation: Some(&[2; 16]),
+            ..first
+        };
+        assert_ne!(
+            idempotency_key(&keyring, &made_again, 8, &mut ScriptedRandom::new())
+                .expect("another incarnation"),
+            key
+        );
+    }
+}
