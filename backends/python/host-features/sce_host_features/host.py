@@ -37,14 +37,17 @@ TYPES: Tuple[str, ...] = (
 @dataclass(frozen=True)
 class Invocation:
     """The identity of a host-run invocation (docs/SCE_HOST_FEATURES.md, section 1,
-    "Identity"): the session that started it, the ``<invoke>``'s id, and which
-    start of that ``<invoke>`` in that session it is. A restore starts a running
-    invocation again under the identity it had, so two starts with one identity
-    are one operation asked twice."""
+    "Identity"): the session that started it, the ``<invoke>``'s id, which start
+    of that ``<invoke>`` in that session it is, and the incarnation of the
+    session's root (docs/adr/0150, D6), ``None`` for a session restored from a
+    state saved before format 5, whose identity held none. A restore starts a
+    running invocation again under the identity it had, so two starts with one
+    identity are one operation asked twice."""
 
     session_id: str
     id: str
     start: int
+    incarnation: Optional[bytes] = None
 
 
 @dataclass
