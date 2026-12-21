@@ -30,6 +30,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sce/session_id.h"
 #include "sce/text.h"
 #include "sce/types.h"
 
@@ -760,6 +761,12 @@ typedef struct sce_host_invoke_event_s {
         tree of sessions, so a host that means to serve a type for part of it
         only refuses the others by this id. NULL on a cancel. */
     const char *session_id;
+    /** The incarnation of the root of that session (docs/adr/0150, D6),
+        beside its id: the one its host gave with the id, kept by a restore.
+        NULL for a session given none, or restored from a saved state that held
+        none, which keeps the identity it was started under; NULL on a cancel.
+        A view the call holds valid; a host copies what it keeps. */
+    const sce_incarnation_t *incarnation;
     /** Whether this start is a restore starting the invocation again: the
         machine saved while it ran, and the process the host began for it did
         not outlive the one that saved. What the host does with that is its

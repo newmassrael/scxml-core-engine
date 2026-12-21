@@ -853,6 +853,8 @@ static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_pr
 {% endif %}
                 continue;
             {% endcall %}
+            {# docs/adr/0150, D6: every session of a tree holds its root's incarnation. #}
+            {{ csym_prefix }}{{ invoke_info.child_name }}_hold_incarnation(&sm->child_{{ invoke_info.field_suffix }}, sm->has_incarnation ? &sm->incarnation : NULL);
 {% if model.host_invoker_types %}
             {# docs/adr/0045: the invokers the host registered on the root serve the whole tree. #}
             {{ csym_prefix }}{{ invoke_info.child_name }}_install_host_invokers(&sm->child_{{ invoke_info.field_suffix }}, &sm->host_invokers);
@@ -1114,6 +1116,8 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
 {% endif %}
                     continue;
 {% endcall %}
+                {# docs/adr/0150, D6: every session of a tree holds its root's incarnation. #}
+                {{ csym_prefix }}{{ candidate.stem }}_hold_incarnation(&sm->child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}, sm->has_incarnation ? &sm->incarnation : NULL);
 {% if model.host_invoker_types %}
                 {{ csym_prefix }}{{ candidate.stem }}_install_host_invokers(&sm->child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}, &sm->host_invokers);
 {% endif %}
