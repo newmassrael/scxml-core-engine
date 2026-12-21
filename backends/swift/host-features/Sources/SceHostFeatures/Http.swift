@@ -7,9 +7,45 @@
 // A port of `backends/go/host-features/http.go`; the transport itself is the
 // embedding's.
 
-/// The most bytes of response headers and of body a result record holds.
-let httpHeadersBound = 4096
-let httpBodyBound = 16384
+/// The numbers of the named bounds of the records the host judges an exchange by, in bytes,
+/// and of what a network transport reads of a response (docs/adr/0150, D1). Each record bound
+/// is one the library's records name (`string[http_url=2048]`), and `httpResponseHead` one of
+/// the transport no record names; a build moves each with `sce-codegen --limit name=N`, the
+/// machine it writes declares each in its `<Machine>Limits` (`HTTP_URL` and its neighbours),
+/// and the embedding gives the host those numbers. A value built with no argument holds the
+/// library's numbers.
+public struct HostNamedBounds: Equatable, Sendable {
+    /// `http_url`: the URL a fetch sends its request to.
+    public var httpURL: Int
+    /// `http_request_headers`: the header lines of its request.
+    public var httpRequestHeaders: Int
+    /// `http_request_body`: the body of its request.
+    public var httpRequestBody: Int
+    /// `http_response_headers`: the header lines of the answer it gives.
+    public var httpResponseHeaders: Int
+    /// `http_response_body`: the body of the answer it gives, the most of a body a network
+    /// transport reads into a record.
+    public var httpResponseBody: Int
+    /// `http_response_head`: the most of a response's head a network transport reads. No record
+    /// names it; the build holds `http_response_headers` to at most it.
+    public var httpResponseHead: Int
+
+    public init(
+        httpURL: Int = 2048,
+        httpRequestHeaders: Int = 2048,
+        httpRequestBody: Int = 16384,
+        httpResponseHeaders: Int = 4096,
+        httpResponseBody: Int = 16384,
+        httpResponseHead: Int = 65536
+    ) {
+        self.httpURL = httpURL
+        self.httpRequestHeaders = httpRequestHeaders
+        self.httpRequestBody = httpRequestBody
+        self.httpResponseHeaders = httpResponseHeaders
+        self.httpResponseBody = httpResponseBody
+        self.httpResponseHead = httpResponseHead
+    }
+}
 
 /// The methods an exchange may use.
 private let httpMethods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -147,9 +183,16 @@ func httpMethodIsNotIdempotent(_ method: String) -> Bool {
     httpNotIdempotent.contains { $0.utf8.elementsEqual(method.utf8) }
 }
 
-/// Whether the arguments of an exchange are ones the operation accepts.
-func acceptableExchange(method: String, url: String, headers: String) -> Bool {
-    httpMethods.contains { $0.utf8.elementsEqual(method.utf8) }
+/// Whether the arguments of an exchange are ones the operation accepts: each within the named
+/// bound of its field the host serves at (docs/adr/0150, D1), counted in UTF-8 bytes, a method
+/// of the operation, an http or https URL and header lines.
+func acceptableExchange(
+    method: String, url: String, headers: String, body: String, bounds: HostNamedBounds
+) -> Bool {
+    url.utf8.count <= bounds.httpURL
+        && headers.utf8.count <= bounds.httpRequestHeaders
+        && body.utf8.count <= bounds.httpRequestBody
+        && httpMethods.contains { $0.utf8.elementsEqual(method.utf8) }
         && isHTTPURL(url)
         && httpHeaderLines(headers) != nil
 }

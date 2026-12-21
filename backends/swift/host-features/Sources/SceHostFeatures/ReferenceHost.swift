@@ -166,6 +166,10 @@ public final class ReferenceHost {
     /// The invocations started and not yet answered, by id.
     private var held: [String] = []
 
+    /// The numbers of the named bounds an exchange is judged by: the library's until the
+    /// embedding gives its build's.
+    private var bounds = HostNamedBounds()
+
     /// Failures to inject: the operation type to the code it fails with.
     private var faults: [String: String] = [:]
 
@@ -214,6 +218,14 @@ public final class ReferenceHost {
     /// an id the table does not hold is refused.
     public func setAnswerSchemas(_ schemas: [AnswerSchema]) {
         answerSchemas = schemas
+    }
+
+    /// Judges an exchange by `bounds` from here on: the numbers the build of the machine this
+    /// host serves gave the records' named bounds, which the machine declares as its
+    /// `<Machine>Limits` (docs/adr/0150, D1). A request past one is refused and a response past
+    /// one fails `response_too_large`.
+    public func setNamedBounds(_ bounds: HostNamedBounds) {
+        self.bounds = bounds
     }
 
     /// Injects failures: each operation type named fails with the code it maps to, once
@@ -322,7 +334,9 @@ public final class ReferenceHost {
             refused = !acceptableExchange(
                 method: params["method"] ?? "",
                 url: params["url"] ?? "",
-                headers: params["headers"] ?? ""
+                headers: params["headers"] ?? "",
+                body: params["body"] ?? "",
+                bounds: bounds
             )
         case modelGenerate:
             switch judgeGeneration(params) {
@@ -688,7 +702,9 @@ public final class ReferenceHost {
             .joined(separator: "\n")
         // A response to HEAD has no body, whatever the transport carried.
         let payload = method == "HEAD" ? [] : response.body
-        if joined.utf8.count > httpHeadersBound || payload.count > httpBodyBound {
+        // docs/adr/0150, D1: the answer's record holds its fields to the bounds the build of the
+        // machine gave them.
+        if joined.utf8.count > bounds.httpResponseHeaders || payload.count > bounds.httpResponseBody {
             return failure("sce-host-http-fetch", code: "response_too_large")
         }
         guard let text = String(validating: payload, as: UTF8.self) else {
