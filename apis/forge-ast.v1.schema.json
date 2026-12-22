@@ -11160,6 +11160,13 @@
           ],
           "description": "SCE Protocol-Synthesis RFC §synth-5-O source traceability: post-preprocessor source position of the `<state>` / `<final>` / `<parallel>` element. Populated by [`crate::parser::SCXMLParser::parse_states`]. Drives the per-state SCE-MAP marker that codegen templates emit above the on-entry / on-exit / transition-handler functions this state lowers to."
         },
+        "takes": {
+          "description": "`sce:takes` (docs/adr/0243, D5): the journals, a machine's or an observed stream's, whose entries a follower is handed while its configuration holds this state, each once, as written. Empty for a state that names none. A journal no state names is taken in every configuration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "transitions": {
           "items": {
             "$ref": "#/definitions/Transition"
