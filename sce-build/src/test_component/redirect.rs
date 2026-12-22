@@ -149,9 +149,7 @@ fn read_path(path: &str) -> Result<Vec<RedirectStep>, String> {
                 rest.strip_prefix('.')
                     .ok_or_else(|| refused("holds a step that is neither `.name` nor `[n]`"))?
             };
-            let end = named
-                .find(|c: char| c == '.' || c == '[')
-                .unwrap_or(named.len());
+            let end = named.find(['.', '[']).unwrap_or(named.len());
             let name = &named[..end];
             if !is_name(name) {
                 return Err(refused(&format!("names '{name}', no field's name")));
