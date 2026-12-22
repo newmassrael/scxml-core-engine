@@ -46,10 +46,11 @@ use crate::forge::model::{
     ContentLineModel, ContractClause, CountRef, DecodedField, DecodedFieldValue, DecodedValue,
     Endian, FlagDef, FlagInput, FoldBody, GrammarCase, GrammarLiteral, GrammarModel, GrammarPart,
     GrammarRead, GrammarRule, GrammarToken, GrammarTokenValue, PeekByteSpec, PoolSharing,
-    PresentIfPredicate, PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper,
-    ProcedureModel, ProcedureSendAction, ProcedureState, ProcedureTransition, TestVector,
-    TestVectorArg, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown,
-    TlvRepeat, TlvTerminateStrategy, ValueRange, VariantArm,
+    PresentIfAtom, PresentIfComparison, PresentIfOp, PresentIfPredicate, PresentIfScope,
+    ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction,
+    ProcedureState, ProcedureTransition, TestVector, TestVectorArg, TestVectorValue, TlvAdmission,
+    TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy, ValueRange,
+    VariantArm,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -2898,74 +2899,172 @@ fn parse_flag_def(w: &[&str], line: usize) -> Result<FlagDef, ParseError> {
     })
 }
 
-/// `[not] (local|input):<field>.<flag> [or …]`, or the chain form
-/// `[not] chain:<chain> has <value> [or …]`.
+/// A `present-if` formula as the page writes it (docs/adr/0100 §1.3): atoms
+/// `(local|input):<field>.<flag>` and `chain:<chain> has <value>`, a
+/// comparison `<atom> is [not] <value>`, and `not`, `and`, `or` and
+/// parentheses over them, `not` binding tightest, then `is`, then `and`, then
+/// `or`. The formula read is the one the page was written from, its groups
+/// where it has them.
 fn parse_present_if(s: &str, line: usize) -> Result<PresentIfPredicate, ParseError> {
-    let (head, rest) = match s.split_once(" or ") {
-        Some((h, r)) => (h, Some(r)),
-        None => (s, None),
+    let spaced = s.replace('(', " ( ").replace(')', " ) ");
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let mut at = 0;
+    let formula = present_if_any(&words, &mut at, line)?;
+    match words.get(at) {
+        None => Ok(formula),
+        Some(word) => Err(ParseError {
+            line,
+            why: format!("`{word}` follows a whole present-if"),
+        }),
+    }
+}
+
+/// `<all> [or <all> …]`
+fn present_if_any(
+    words: &[&str],
+    at: &mut usize,
+    line: usize,
+) -> Result<PresentIfPredicate, ParseError> {
+    let mut each = vec![present_if_all(words, at, line)?];
+    while words.get(*at) == Some(&"or") {
+        *at += 1;
+        each.push(present_if_all(words, at, line)?);
+    }
+    Ok(if each.len() == 1 {
+        each.remove(0)
+    } else {
+        PresentIfPredicate::Or(each)
+    })
+}
+
+/// `<one> [and <one> …]`
+fn present_if_all(
+    words: &[&str],
+    at: &mut usize,
+    line: usize,
+) -> Result<PresentIfPredicate, ParseError> {
+    let mut each = vec![present_if_one(words, at, line)?];
+    while words.get(*at) == Some(&"and") {
+        *at += 1;
+        each.push(present_if_one(words, at, line)?);
+    }
+    Ok(if each.len() == 1 {
+        each.remove(0)
+    } else {
+        PresentIfPredicate::And(each)
+    })
+}
+
+/// `not <one>`, `( <any> )`, an atom, or a comparison of one.
+fn present_if_one(
+    words: &[&str],
+    at: &mut usize,
+    line: usize,
+) -> Result<PresentIfPredicate, ParseError> {
+    let refused = |why: String| ParseError { line, why };
+    let Some(word) = words.get(*at).copied() else {
+        return Err(refused(
+            "a present-if ends where a test is read".to_string(),
+        ));
     };
-    let (negate, head) = match head.strip_prefix("not ") {
-        Some(h) => (true, h),
-        None => (false, head),
-    };
-    let (scope_word, path) = head.split_once(':').ok_or_else(|| ParseError {
+    *at += 1;
+    match word {
+        "not" => Ok(PresentIfPredicate::Not(Box::new(present_if_one(
+            words, at, line,
+        )?))),
+        "(" => {
+            let inner = present_if_any(words, at, line)?;
+            if words.get(*at) != Some(&")") {
+                return Err(refused("a `(` of a present-if is not closed".to_string()));
+            }
+            *at += 1;
+            Ok(inner)
+        }
+        _ => {
+            let atom = present_if_atom(word, words, at, line)?;
+            if words.get(*at) != Some(&"is") {
+                return Ok(PresentIfPredicate::Atom(atom));
+            }
+            *at += 1;
+            let op = if words.get(*at) == Some(&"not") {
+                *at += 1;
+                PresentIfOp::Ne
+            } else {
+                PresentIfOp::Eq
+            };
+            let text = words.get(*at).copied().unwrap_or_default();
+            *at += 1;
+            let value = crate::source_literal::read_unsigned(text)
+                .ok_or_else(|| refused(format!("`{text}` is not an unsigned number")))?;
+            Ok(PresentIfPredicate::Cmp(PresentIfComparison {
+                operand: atom,
+                op,
+                value,
+                value_text: text.to_string(),
+            }))
+        }
+    }
+}
+
+/// The atom `word` begins: `(local|input):<field>.<flag>`, or
+/// `chain:<chain>` followed by `has <value>`.
+fn present_if_atom(
+    word: &str,
+    words: &[&str],
+    at: &mut usize,
+    line: usize,
+) -> Result<PresentIfAtom, ParseError> {
+    let (scope_word, path) = word.split_once(':').ok_or_else(|| ParseError {
         line,
         why: "a present-if needs `<scope>:<field>.<flag>`".to_string(),
     })?;
-    let scope = match scope_word {
-        "local" => PresentIfScope::Local,
-        "input" => PresentIfScope::Input,
-        "chain" => PresentIfScope::Chain,
-        other => {
-            return Err(ParseError {
-                line,
-                why: format!("`{other}` is not a present-if scope"),
+    match scope_word {
+        // A chain test names the chain and the identifier it looks for.
+        "chain" => {
+            if words.get(*at) != Some(&"has") {
+                return Err(ParseError {
+                    line,
+                    why: "a chain present-if needs `chain:<chain> has <value>`".to_string(),
+                });
+            }
+            let value = words.get(*at + 1).copied().unwrap_or_default();
+            *at += 2;
+            let entry_id =
+                crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
+                    line,
+                    why: format!("`{value}` is not an unsigned number"),
+                })?;
+            Ok(PresentIfAtom {
+                scope: PresentIfScope::Chain,
+                field_id: undo(path, line)?,
+                flag_name: String::new(),
+                entry_id: Some(entry_id),
+                entry_id_text: value.to_string(),
             })
         }
-    };
-    // A chain test names the chain and the identifier it looks for; every
-    // other scope names a carrier and one of its flags.
-    let (field_id, flag_name, entry_id, entry_id_text) = if scope == PresentIfScope::Chain {
-        let (chain, value) = path.split_once(" has ").ok_or_else(|| ParseError {
+        // Every other scope names a carrier and one of its flags.
+        "local" | "input" => {
+            let (field_id, flag_name) = path.split_once('.').ok_or_else(|| ParseError {
+                line,
+                why: "a present-if needs `<field>.<flag>`".to_string(),
+            })?;
+            Ok(PresentIfAtom {
+                scope: if scope_word == "local" {
+                    PresentIfScope::Local
+                } else {
+                    PresentIfScope::Input
+                },
+                field_id: undo(field_id, line)?,
+                flag_name: undo(flag_name, line)?,
+                entry_id: None,
+                entry_id_text: String::new(),
+            })
+        }
+        other => Err(ParseError {
             line,
-            why: "a chain present-if needs `chain:<chain> has <value>`".to_string(),
-        })?;
-        let value = value.trim();
-        let entry_id = crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
-            line,
-            why: format!("`{value}` is not an unsigned number"),
-        })?;
-        (
-            undo(chain, line)?,
-            String::new(),
-            Some(entry_id),
-            value.to_string(),
-        )
-    } else {
-        let (field_id, flag_name) = path.split_once('.').ok_or_else(|| ParseError {
-            line,
-            why: "a present-if needs `<field>.<flag>`".to_string(),
-        })?;
-        (
-            undo(field_id, line)?,
-            undo(flag_name, line)?,
-            None,
-            String::new(),
-        )
-    };
-    Ok(PresentIfPredicate {
-        scope,
-        field_id,
-        flag_name,
-        entry_id,
-        entry_id_text,
-        negate,
-        or_with: match rest {
-            Some(r) => Some(Box::new(parse_present_if(r, line)?)),
-            None => None,
-        },
-    })
+            why: format!("`{other}` is not a present-if scope"),
+        }),
+    }
 }
 
 /// A codec bound as the page writes it, as its attribute does (docs/adr/0077,

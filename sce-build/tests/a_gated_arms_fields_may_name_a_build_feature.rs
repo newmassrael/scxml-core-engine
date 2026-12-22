@@ -140,7 +140,13 @@ fn the_build_without_the_feature_leaves_the_arm_out() {
     assert_eq!(ids, ["tag", "short_value"]);
     assert_eq!(without.unbuilt.len(), 1, "one arm left out");
     assert_eq!(without.unbuilt[0].feature, FEATURE);
-    assert!(!without.unbuilt[0].gate.negate);
+    assert!(
+        without.unbuilt[0]
+            .gate
+            .as_literal()
+            .is_some_and(|test| !test.negate),
+        "the arm left out is the one its gate selects where the flag is set"
+    );
     let narrow = without.fields[1]
         .present_if
         .as_ref()

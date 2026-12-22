@@ -803,8 +803,16 @@ fn clauses(
 ) -> Result<Vec<GateClause>, NotATable> {
     let field = &m.fields[at];
     let mut out = Vec::new();
-    let mut clause = Some(predicate);
-    while let Some(p) = clause {
+    // A table spells a disjunction of clauses (docs/adr/0100, Landing order
+    // step 1); any other formula is refused by name before a table is asked
+    // for (`codec_construct_refusal`), and is no table here either.
+    let Some(clauses) = predicate.clauses() else {
+        return Err(NotATable(format!(
+            "the gate of `{}` is a formula that is no disjunction of clauses",
+            field.id
+        )));
+    };
+    for p in clauses {
         if p.scope != PresentIfScope::Local {
             return Err(NotATable(format!(
                 "the gate of `{}` reads no flag of a field of the codec's own",
@@ -838,7 +846,6 @@ fn clauses(
             width: def.width,
             negate: p.negate,
         });
-        clause = p.or_with.as_deref();
     }
     Ok(out)
 }

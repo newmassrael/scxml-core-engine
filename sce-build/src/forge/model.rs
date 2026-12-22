@@ -3254,8 +3254,8 @@ pub enum PresentIfScope {
     Local,
     /// `<name>` (bare, no dot) — flag-input form. Resolves to a
     /// declared `<sce:flag-input name="X">` on the codec itself; the
-    /// input arrives as a typed positional parameter (`X: u8` for v1
-    /// width=1). Predicate reads `(X & ((1<<width)-1)) != 0` against
+    /// input arrives as a typed positional parameter (`X: u8` for a
+    /// one-bit input). Predicate reads `(X & ((1<<width)-1)) != 0` against
     /// the parameter directly — no carrier-byte threading, no struct
     /// prefix.
     Input,
@@ -3270,99 +3270,484 @@ pub enum PresentIfScope {
     Chain,
 }
 
-/// RFC §synth-5-B present-if predicate — a single test on either a
-/// flags-bearing sibling field declared earlier in the same codec (Local
-/// scope), a declared `<sce:flag-input>` on the codec itself (Input scope),
-/// or the entries an earlier `<sce:tlv-chain>` decoded (Chain scope).
+/// One test a gate reads (docs/adr/0100 §1.3): a flag of a flags-bearing
+/// sibling field declared earlier in the same codec (Local scope), a declared
+/// `<sce:flag-input>` on the codec itself (Input scope), or the entries an
+/// earlier `<sce:tlv-chain>` decoded (Chain scope).
 ///
-/// v1 grammar covers four forms, plus the chain form below:
-///   - `<field_id>.<flag_name>` (Local positive) — predicate is true
-///     iff the named flag bit on the local carrier is set.
-///   - `!<field_id>.<flag_name>` (Local negative) — predicate
-///     is true iff the bit is clear. Required for Zenoh OpenSyn body
-///     where cookie is present iff the `A` input is NOT set.
-///   - `<name>` (Input positive) — true iff the named `<sce:flag-input>`
-///     value is non-zero. Single-bit input (v1 width=1).
-///   - `!<name>` (Input negative) — true iff the input is zero.
-///   - `<chain_id>.has(<value>)` (Chain positive) — true iff an entry of
-///     the earlier chain `chain_id` has the identifier `value`. `!` negates
-///     it like any other clause and `||` joins it with them.
-///   - `<a> || <b> [|| <c> ...]` (Disjunction) —
-///     predicate is true iff ANY listed clause is true. Each clause
-///     is itself one of the forms above (each can independently
-///     carry a leading `!`). Required for Zenoh interest where
-///     `not is_final` is `header.CURRENT || header.FUTURE` —
-///     `_Z_INTEREST_NOT_FINAL_MASK = (CURRENT | FUTURE)` per
-///     `interest.h:35`. Outer negation `!(a || b)` is not
-///     implemented until a consumer needs it.
+/// The author writes each form as:
+///   - `<field_id>.<flag_name>` (Local) — the named bits of the carrier;
+///   - `<name>` (Input) — the named flag input; `field_id` is empty, the
+///     carrier being the codec's own parameter;
+///   - `<chain_id>.has(<value>)` (Chain) — whether an entry of the chain
+///     carries the identifier `value`; `flag_name` is empty, since the chain,
+///     not a flag, is what is tested.
 ///
-/// `field_id` is empty when `scope = Input` (carrier is implicit —
-/// the codec's own `<sce:flag-input>` parameter). `flag_name` is empty
-/// when `scope = Chain`: the chain, not a flag, is what is tested.
+/// As a truth value a one-bit flag or input holds where it is set, and a
+/// chain's test where the chain holds such an entry; a flag or an input wider
+/// than one bit is read only through a [`PresentIfComparison`].
 ///
-/// Conjunction (`flag1 && flag2`) and equality (`field == value`)
-/// are not implemented until a reachable consumer
-/// surfaces.
-///
-/// Equality is by meaning: the author's spelling of `entry_id`
-/// (`0x2` against `2`) is not part of it, because the co-gating check
-/// asks whether two predicates say the same thing.
+/// Equality is by what the atom reads: the author's spelling of `entry_id`
+/// (`0x2` against `2`) is not part of it, because the co-gating check asks
+/// whether two predicates say the same thing.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct PresentIfPredicate {
-    /// Predicate scope. Defaults to `Local`; serialized only for
-    /// non-Local scopes (`Input`, `Chain`) to keep the legacy local-scope
-    /// JSON shape byte-stable.
+pub struct PresentIfAtom {
+    /// Atom scope. Defaults to `Local`; serialized only for non-Local scopes
+    /// (`Input`, `Chain`), so a local atom keeps the shape it had.
     #[serde(default, skip_serializing_if = "is_local_scope")]
     pub scope: PresentIfScope,
     /// Carrier field id when `scope = Local`; the chain's field id when
     /// `scope = Chain`. Empty when `scope = Input` (the carrier is the
     /// codec's own `<sce:flag-input>` parameter named by `flag_name`).
     pub field_id: String,
+    /// The flag of the carrier when `scope = Local`, the flag input when
+    /// `scope = Input`; empty when `scope = Chain`.
     pub flag_name: String,
-    /// The identifier a `Chain`-scope predicate looks for among the
-    /// chain's decoded entries. `None` for every other scope, and absent
-    /// from the serialized form then, so a document that never uses the
-    /// chain form keeps the AST it had.
+    /// The identifier a `Chain`-scope atom looks for among the chain's
+    /// decoded entries. `None` for every other scope, and absent from the
+    /// serialized form then.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub entry_id: Option<u64>,
     /// How the author spelled [`Self::entry_id`]. The value alone puts `2`
     /// on the pseudocode review surface where the author wrote `0x2` — see
     /// [`crate::source_literal`]. Empty when no source document is where
-    /// the predicate came from.
+    /// the atom came from.
     #[serde(skip, default)]
     pub entry_id_text: String,
-    /// Negation: when true, predicate fires when the named flag
-    /// bit is *clear* (not set). Defaults to false to keep the
-    /// JSON shape of all existing codec
-    /// goldens byte-stable (skip_serializing_if elides the field).
-    #[serde(skip_serializing_if = "is_false", default)]
-    pub negate: bool,
-    /// RFC §synth-5-B disjunction tail — when `Some`, the
-    /// composite predicate is `<self> || <or_with>` (i.e. the named
-    /// flag tests on this struct OR'd with the recursive tail).
-    /// `or_with` is itself a `PresentIfPredicate`, so chains of
-    /// length ≥ 3 (`a || b || c || ...`) compose by recursion. None
-    /// for the v1 single-clause grammar (back-compat: existing
-    /// goldens omit this field via skip_serializing_if).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub or_with: Option<Box<PresentIfPredicate>>,
 }
 
-impl PartialEq for PresentIfPredicate {
-    /// Every field but [`PresentIfPredicate::entry_id_text`]: two predicates
-    /// that test the same thing are equal however their numbers were written.
+impl PartialEq for PresentIfAtom {
+    /// Every field but [`PresentIfAtom::entry_id_text`]: two atoms that test
+    /// the same thing are equal however their numbers were written.
     fn eq(&self, other: &Self) -> bool {
         self.scope == other.scope
             && self.field_id == other.field_id
             && self.flag_name == other.flag_name
             && self.entry_id == other.entry_id
-            && self.negate == other.negate
-            && self.or_with == other.or_with
     }
 }
 
-impl Eq for PresentIfPredicate {}
+impl Eq for PresentIfAtom {}
+
+impl PresentIfAtom {
+    /// The flag `flag` of the carrier `carrier`, a field of the codec.
+    pub fn local(carrier: &str, flag: &str) -> Self {
+        PresentIfAtom {
+            scope: PresentIfScope::Local,
+            field_id: carrier.to_string(),
+            flag_name: flag.to_string(),
+            entry_id: None,
+            entry_id_text: String::new(),
+        }
+    }
+
+    /// The flag input `name` of the codec.
+    pub fn input(name: &str) -> Self {
+        PresentIfAtom {
+            scope: PresentIfScope::Input,
+            field_id: String::new(),
+            flag_name: name.to_string(),
+            entry_id: None,
+            entry_id_text: String::new(),
+        }
+    }
+
+    /// Whether the chain `chain` holds an entry of the identifier `id`, which
+    /// the author spelled `text`.
+    pub fn chain(chain: &str, id: u64, text: &str) -> Self {
+        PresentIfAtom {
+            scope: PresentIfScope::Chain,
+            field_id: chain.to_string(),
+            flag_name: String::new(),
+            entry_id: Some(id),
+            entry_id_text: text.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for PresentIfAtom {
+    /// The atom as the author writes it: `carrier.flag`, `input`, or
+    /// `chain.has(value)`, the value as it was written.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.scope {
+            PresentIfScope::Local => write!(f, "{}.{}", self.field_id, self.flag_name),
+            PresentIfScope::Input => f.write_str(&self.flag_name),
+            PresentIfScope::Chain => write!(
+                f,
+                "{}.has({})",
+                self.field_id,
+                crate::source_literal::as_written(
+                    &self.entry_id_text,
+                    self.entry_id.unwrap_or_default()
+                )
+            ),
+        }
+    }
+}
+
+/// The test a comparison of a gate makes of its operand (docs/adr/0100 §1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum PresentIfOp {
+    /// `==`: the operand holds the constant.
+    Eq,
+    /// `!=`: the operand holds a value other than the constant.
+    Ne,
+}
+
+impl PresentIfOp {
+    /// The operator as the author writes it.
+    pub fn spelled(self) -> &'static str {
+        match self {
+            PresentIfOp::Eq => "==",
+            PresentIfOp::Ne => "!=",
+        }
+    }
+
+    /// Whether `operand` passes the test against `constant`.
+    pub fn holds(self, operand: u64, constant: u64) -> bool {
+        match self {
+            PresentIfOp::Eq => operand == constant,
+            PresentIfOp::Ne => operand != constant,
+        }
+    }
+}
+
+/// A comparison of a gate (docs/adr/0100 §1.3): a flag of a carrier or a flag
+/// input wider than one bit, tested against a constant its width holds.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PresentIfComparison {
+    /// The flag or input compared: an atom of the Local or the Input scope.
+    pub operand: PresentIfAtom,
+    /// The test.
+    pub op: PresentIfOp,
+    /// The constant.
+    pub value: u64,
+    /// How the author spelled [`Self::value`]; empty when no source document
+    /// is where the comparison came from.
+    #[serde(skip, default)]
+    pub value_text: String,
+}
+
+impl PartialEq for PresentIfComparison {
+    /// Every field but [`PresentIfComparison::value_text`].
+    fn eq(&self, other: &Self) -> bool {
+        self.operand == other.operand && self.op == other.op && self.value == other.value
+    }
+}
+
+impl Eq for PresentIfComparison {}
+
+/// The condition of `sce:present-if` (docs/adr/0100 §1.3): a formula of the
+/// propositional calculus over the atoms a codec reads, a one-bit flag, a
+/// one-bit flag input or a chain's membership, and the comparisons of a wider
+/// flag or input with a constant.
+///
+/// The author writes it with `!`, `&&`, `||` and parentheses, `!` binding
+/// tightest, then a comparison, then `&&`, then `||`. The parser keeps a
+/// conjunction and a disjunction of two operands or more flat
+/// (`a || b || c` is one [`PresentIfPredicate::Or`] of three), and a double
+/// negation as what it negates, so the grammar of a disjunction of atoms, each
+/// negated or not, which every gate before this one was written in, is read as
+/// the [`PresentIfPredicate::clauses`] it was.
+///
+/// Two predicates are the same predicate for the co-gating rules when they have
+/// the same truth table over the atoms they read
+/// ([`PresentIfPredicate::same_meaning`]).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum PresentIfPredicate {
+    /// One atom, read as a truth value.
+    Atom(PresentIfAtom),
+    /// The negation of a formula.
+    Not(Box<PresentIfPredicate>),
+    /// The conjunction of two formulas or more.
+    And(Vec<PresentIfPredicate>),
+    /// The disjunction of two formulas or more.
+    Or(Vec<PresentIfPredicate>),
+    /// A comparison of a multi-bit flag or input with a constant.
+    Cmp(PresentIfComparison),
+}
+
+/// A clause of a gate written in the grammar of a disjunction of atoms
+/// ([`PresentIfPredicate::clauses`]): an atom, negated or not.
+#[derive(Debug, Clone, Copy)]
+pub struct PresentIfLiteral<'a> {
+    /// The atom.
+    pub atom: &'a PresentIfAtom,
+    /// Whether the clause holds where the atom does not.
+    pub negate: bool,
+}
+
+impl std::ops::Deref for PresentIfLiteral<'_> {
+    type Target = PresentIfAtom;
+
+    fn deref(&self) -> &PresentIfAtom {
+        self.atom
+    }
+}
+
+/// The most rows [`PresentIfPredicate::same_meaning`] writes of a truth
+/// table; two predicates whose table is larger are the same predicate only
+/// where they are written alike.
+const MOST_TRUTH_TABLE_ROWS: usize = 1 << 16;
+
+impl PresentIfPredicate {
+    /// The clause `atom`, negated where `negate` is.
+    pub fn literal(atom: PresentIfAtom, negate: bool) -> Self {
+        if negate {
+            PresentIfPredicate::Not(Box::new(PresentIfPredicate::Atom(atom)))
+        } else {
+            PresentIfPredicate::Atom(atom)
+        }
+    }
+
+    /// The formula as one clause, an atom negated or not, or `None` where it
+    /// is another formula.
+    pub fn as_literal(&self) -> Option<PresentIfLiteral<'_>> {
+        match self {
+            PresentIfPredicate::Atom(atom) => Some(PresentIfLiteral {
+                atom,
+                negate: false,
+            }),
+            PresentIfPredicate::Not(inner) => match inner.as_ref() {
+                PresentIfPredicate::Atom(atom) => Some(PresentIfLiteral { atom, negate: true }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The clauses of the formula, in the order its author joined them, where
+    /// it is a disjunction of clauses or one clause: the grammar every
+    /// backend prints (docs/adr/0100, Landing order step 1). `None` for any
+    /// other formula, a conjunction, a negated group or a comparison among
+    /// them, which a backend refuses by name until it prints one
+    /// (`codec_construct_refusal`).
+    pub fn clauses(&self) -> Option<Vec<PresentIfLiteral<'_>>> {
+        match self {
+            PresentIfPredicate::Or(each) => each.iter().map(Self::as_literal).collect(),
+            other => other.as_literal().map(|literal| vec![literal]),
+        }
+    }
+
+    /// Whether the formula is a disjunction of clauses or one clause
+    /// ([`Self::clauses`]).
+    pub fn is_clause_list(&self) -> bool {
+        self.clauses().is_some()
+    }
+
+    /// Every atom the formula reads, a comparison's operand among them, in the
+    /// order its author wrote them, as often as it is written.
+    pub fn atoms(&self) -> Vec<&PresentIfAtom> {
+        let mut out = Vec::new();
+        self.collect_atoms(&mut out);
+        out
+    }
+
+    fn collect_atoms<'a>(&'a self, out: &mut Vec<&'a PresentIfAtom>) {
+        match self {
+            PresentIfPredicate::Atom(atom) => out.push(atom),
+            PresentIfPredicate::Cmp(cmp) => out.push(&cmp.operand),
+            PresentIfPredicate::Not(inner) => inner.collect_atoms(out),
+            PresentIfPredicate::And(each) | PresentIfPredicate::Or(each) => {
+                for p in each {
+                    p.collect_atoms(out);
+                }
+            }
+        }
+    }
+
+    /// Every atom the formula reads as a truth value, not a comparison's
+    /// operand, in the order its author wrote them.
+    pub fn truth_atoms(&self) -> Vec<&PresentIfAtom> {
+        let mut out = Vec::new();
+        self.collect_truth_atoms(&mut out);
+        out
+    }
+
+    fn collect_truth_atoms<'a>(&'a self, out: &mut Vec<&'a PresentIfAtom>) {
+        match self {
+            PresentIfPredicate::Atom(atom) => out.push(atom),
+            PresentIfPredicate::Cmp(_) => {}
+            PresentIfPredicate::Not(inner) => inner.collect_truth_atoms(out),
+            PresentIfPredicate::And(each) | PresentIfPredicate::Or(each) => {
+                for p in each {
+                    p.collect_truth_atoms(out);
+                }
+            }
+        }
+    }
+
+    /// Every comparison of the formula, in the order its author wrote them.
+    pub fn comparisons(&self) -> Vec<&PresentIfComparison> {
+        let mut out = Vec::new();
+        self.collect_comparisons(&mut out);
+        out
+    }
+
+    fn collect_comparisons<'a>(&'a self, out: &mut Vec<&'a PresentIfComparison>) {
+        match self {
+            PresentIfPredicate::Atom(_) => {}
+            PresentIfPredicate::Cmp(cmp) => out.push(cmp),
+            PresentIfPredicate::Not(inner) => inner.collect_comparisons(out),
+            PresentIfPredicate::And(each) | PresentIfPredicate::Or(each) => {
+                for p in each {
+                    p.collect_comparisons(out);
+                }
+            }
+        }
+    }
+
+    /// The formula that holds exactly where this one does not: the operand
+    /// of a negation, or the negation of this formula.
+    pub fn negation(&self) -> Self {
+        match self {
+            PresentIfPredicate::Not(inner) => inner.as_ref().clone(),
+            other => PresentIfPredicate::Not(Box::new(other.clone())),
+        }
+    }
+
+    /// Whether the formula holds where `value` gives the number each atom
+    /// reads: a flag's bits, an input's value, or 1 where a chain holds an
+    /// entry of the identifier and 0 where it does not. An atom read as a
+    /// truth value holds where its number is not 0.
+    pub fn holds(&self, value: &mut dyn FnMut(&PresentIfAtom) -> u64) -> bool {
+        match self {
+            PresentIfPredicate::Atom(atom) => value(atom) != 0,
+            PresentIfPredicate::Cmp(cmp) => cmp.op.holds(value(&cmp.operand), cmp.value),
+            PresentIfPredicate::Not(inner) => !inner.holds(value),
+            PresentIfPredicate::And(each) => {
+                for p in each {
+                    if !p.holds(value) {
+                        return false;
+                    }
+                }
+                true
+            }
+            PresentIfPredicate::Or(each) => {
+                for p in each {
+                    if p.holds(value) {
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// Whether the two formulas have the same truth table over the atoms they
+    /// read (docs/adr/0100 §1.3): each atom ranges over 0, 1, every constant
+    /// either compares it with, and one value none of those is, which tells
+    /// apart every test the two make of it. Two formulas whose table would
+    /// hold more than [`MOST_TRUTH_TABLE_ROWS`] rows are the same only where
+    /// they are written alike.
+    pub fn same_meaning(&self, other: &Self) -> bool {
+        if self == other {
+            return true;
+        }
+        let mut atoms: Vec<(&PresentIfAtom, Vec<u64>)> = Vec::new();
+        for p in [self, other] {
+            for atom in p.atoms() {
+                if !atoms.iter().any(|(known, _)| *known == atom) {
+                    atoms.push((atom, vec![0, 1]));
+                }
+            }
+            for cmp in p.comparisons() {
+                if let Some((_, values)) =
+                    atoms.iter_mut().find(|(known, _)| *known == &cmp.operand)
+                {
+                    if !values.contains(&cmp.value) {
+                        values.push(cmp.value);
+                    }
+                }
+            }
+        }
+        for (_, values) in &mut atoms {
+            if let Some(fresh) = (0u64..).find(|v| !values.contains(v)) {
+                values.push(fresh);
+            }
+        }
+        let rows = atoms
+            .iter()
+            .try_fold(1usize, |rows, (_, values)| rows.checked_mul(values.len()));
+        let Some(rows) = rows.filter(|rows| *rows <= MOST_TRUTH_TABLE_ROWS) else {
+            return false;
+        };
+        (0..rows).all(|row| {
+            let mut rest = row;
+            let assignment: Vec<u64> = atoms
+                .iter()
+                .map(|(_, values)| {
+                    let value = values[rest % values.len()];
+                    rest /= values.len();
+                    value
+                })
+                .collect();
+            let mut value = |atom: &PresentIfAtom| {
+                atoms
+                    .iter()
+                    .position(|(known, _)| *known == atom)
+                    .map_or(0, |at| assignment[at])
+            };
+            self.holds(&mut value) == other.holds(&mut value)
+        })
+    }
+}
+
+impl std::fmt::Display for PresentIfPredicate {
+    /// The formula as the author writes it: a disjunction of clauses reads as
+    /// the grammar before the formula read it (`!a.X || b.Y`), and a
+    /// conjunction or a disjunction inside another operator is parenthesised
+    /// where the precedence of the operators would read it otherwise.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PresentIfPredicate::Atom(atom) => write!(f, "{atom}"),
+            PresentIfPredicate::Cmp(cmp) => write!(
+                f,
+                "{} {} {}",
+                cmp.operand,
+                cmp.op.spelled(),
+                crate::source_literal::as_written(&cmp.value_text, cmp.value)
+            ),
+            PresentIfPredicate::Not(inner) => match inner.as_ref() {
+                PresentIfPredicate::Atom(atom) => write!(f, "!{atom}"),
+                other => write!(f, "!({other})"),
+            },
+            PresentIfPredicate::And(each) => write_joined(f, each, " && ", |p| {
+                matches!(p, PresentIfPredicate::And(_) | PresentIfPredicate::Or(_))
+            }),
+            PresentIfPredicate::Or(each) => {
+                write_joined(f, each, " || ", |p| matches!(p, PresentIfPredicate::Or(_)))
+            }
+        }
+    }
+}
+
+/// The operands `each` of a conjunction or a disjunction joined by `join`,
+/// each one `grouped` answers for in parentheses.
+fn write_joined(
+    f: &mut std::fmt::Formatter<'_>,
+    each: &[PresentIfPredicate],
+    join: &str,
+    grouped: fn(&PresentIfPredicate) -> bool,
+) -> std::fmt::Result {
+    for (at, p) in each.iter().enumerate() {
+        if at > 0 {
+            f.write_str(join)?;
+        }
+        if grouped(p) {
+            write!(f, "({p})")?;
+        } else {
+            write!(f, "{p}")?;
+        }
+    }
+    Ok(())
+}
 
 fn is_local_scope(scope: &PresentIfScope) -> bool {
     matches!(scope, PresentIfScope::Local)
@@ -3391,9 +3776,9 @@ pub struct FlagInput {
     /// (`present-if="<name>"`) and as a positional parameter in the
     /// generated `decode`/`encode` signatures.
     pub name: String,
-    /// Bit-width of the input value. v1 lock-in: width = 1 (single-bit
-    /// flag carrying 0/1). Future widening to width > 1 (multi-bit
-    /// dispatch inputs) defers to a reachable consumer.
+    /// Bit-width of the input value, 1 to 64 (docs/adr/0100 §1.4). A one-bit
+    /// input is a truth value of a gate; a wider one is read in a gate only
+    /// through a comparison, and its value is its low `width` bits.
     pub width: u32,
 }
 
@@ -3575,7 +3960,8 @@ pub struct CodecField {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub flags: Vec<FlagDef>,
     /// RFC §synth-5-B present-if primitive. `Some(predicate)` when the
-    /// field carries a `sce:present-if="<carrier>.<flag>"` attribute;
+    /// field carries a `sce:present-if` attribute, a formula over the flags,
+    /// inputs and chains the codec reads (docs/adr/0100 §1.3);
     /// the field's host-language type is wrapped as a per-language
     /// optional (`Option<T>` / `std::optional<T>` / `T?` / `*T` /
     /// `Optional[T]` / `bool has_<id>; T <id>` paired in C11) and the
@@ -5705,14 +6091,7 @@ impl CodecModel {
     /// negation of the gate of such an arm, so every value the build holds
     /// holds the field.
     pub fn absent_only_unbuilt(&self, gate: &PresentIfPredicate) -> bool {
-        gate.or_with.is_none()
-            && self.unbuilt.iter().any(|arm| {
-                *gate
-                    == PresentIfPredicate {
-                        negate: !arm.gate.negate,
-                        ..arm.gate.clone()
-                    }
-            })
+        self.unbuilt.iter().any(|arm| *gate == arm.gate.negation())
     }
 
     /// Whether the codec has any single-codec embed field (RFC §synth-5-B).

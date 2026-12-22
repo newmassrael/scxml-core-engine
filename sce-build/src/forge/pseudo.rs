@@ -387,10 +387,11 @@ use crate::forge::model::{
     FilterType, FlagDef, FoldBody, ForgeDocument, ForgeField, GrammarLiteral, GrammarPart,
     GrammarRead, GrammarTokenValue, InterpolationMethod, InterpolationModel, LinkClass, LinkModel,
     LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy, PoolSharing,
-    PresentIfPredicate, PresentIfScope, ProcedureHelper, ProcedureModel, ProcedureState,
-    ProcedureTransition, QueueCardinality, QueueModel, QueueProgress, QueueSharing, QueueStorage,
-    SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
-    TlvTerminateStrategy, TransformModel, ValidatorModel, VariantArm, WorkerModel,
+    PresentIfAtom, PresentIfOp, PresentIfPredicate, PresentIfScope, ProcedureHelper,
+    ProcedureModel, ProcedureState, ProcedureTransition, QueueCardinality, QueueModel,
+    QueueProgress, QueueSharing, QueueStorage, SceType, TestVector, TestVectorValue,
+    TextTemplateModel, TimerModel, TlvRepeat, TlvTerminateStrategy, TransformModel, ValidatorModel,
+    VariantArm, WorkerModel,
 };
 use crate::forge::model::{
     ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
@@ -5324,29 +5325,71 @@ fn bit_size_words(b: &BitSize, depth_limit: Option<&str>) -> String {
     }
 }
 
-/// A `present-if` predicate, including the `or_with` chain.
+/// A `present-if` formula (docs/adr/0100 §1.3).
 ///
-/// The scope is printed as a word (`local` / `input` / `chain`) rather than
-/// in the attribute's own encoding. The distinction decides which document
-/// the flag is read from, so a reviewer has to see it; spelling it out is
-/// the only form that says so without the reader knowing the attribute
-/// grammar. A chain-membership test reads `chain:<chain> has <value>`, the
-/// value as the author wrote it.
+/// The scope of each atom is printed as a word (`local` / `input` /
+/// `chain`) rather than in the attribute's own encoding. The distinction
+/// decides which document the flag is read from, so a reviewer has to see it;
+/// spelling it out is the only form that says so without the reader knowing
+/// the attribute grammar. A chain-membership test reads
+/// `chain:<chain> has <value>`, the value as the author wrote it. The
+/// operators are words too: `not`, `and`, `or`, a comparison `is` or
+/// `is not` its constant, and a group in parentheses where the precedence of
+/// the words (`not`, then `is`, then `and`, then `or`) would read it
+/// otherwise, so a disjunction of clauses reads as it did before the formula.
 fn present_if_words(p: &PresentIfPredicate) -> String {
-    let not = if p.negate { "not " } else { "" };
-    let mut s = match p.scope {
-        PresentIfScope::Local => format!("{not}local:{}.{}", text(&p.field_id), text(&p.flag_name)),
-        PresentIfScope::Input => format!("{not}input:{}.{}", text(&p.field_id), text(&p.flag_name)),
+    // An operand of `and` is grouped where it is an `or` (or an `and`,
+    // which the parser keeps flat), and an operand of `or` where it is an
+    // `or`, which the parser keeps flat too.
+    let grouped = |q: &PresentIfPredicate, inside_and: bool| match q {
+        PresentIfPredicate::Or(_) => format!("({})", present_if_words(q)),
+        PresentIfPredicate::And(_) if inside_and => format!("({})", present_if_words(q)),
+        _ => present_if_words(q),
+    };
+    match p {
+        PresentIfPredicate::Atom(atom) => present_if_atom_words(atom),
+        PresentIfPredicate::Cmp(cmp) => format!(
+            "{} is {}{}",
+            present_if_atom_words(&cmp.operand),
+            match cmp.op {
+                PresentIfOp::Eq => "",
+                PresentIfOp::Ne => "not ",
+            },
+            crate::source_literal::as_written(&cmp.value_text, cmp.value)
+        ),
+        PresentIfPredicate::Not(inner) => match inner.as_ref() {
+            PresentIfPredicate::Atom(atom) => format!("not {}", present_if_atom_words(atom)),
+            other => format!("not ({})", present_if_words(other)),
+        },
+        PresentIfPredicate::And(each) => each
+            .iter()
+            .map(|q| grouped(q, true))
+            .collect::<Vec<_>>()
+            .join(" and "),
+        PresentIfPredicate::Or(each) => {
+            let mut s = String::new();
+            for (at, q) in each.iter().enumerate() {
+                if at > 0 {
+                    s.push_str(" or ");
+                }
+                s.push_str(&grouped(q, false));
+            }
+            s
+        }
+    }
+}
+
+/// One atom of a `present-if` formula, its scope a word.
+fn present_if_atom_words(p: &PresentIfAtom) -> String {
+    match p.scope {
+        PresentIfScope::Local => format!("local:{}.{}", text(&p.field_id), text(&p.flag_name)),
+        PresentIfScope::Input => format!("input:{}.{}", text(&p.field_id), text(&p.flag_name)),
         PresentIfScope::Chain => format!(
-            "{not}chain:{} has {}",
+            "chain:{} has {}",
             text(&p.field_id),
             crate::source_literal::as_written(&p.entry_id_text, p.entry_id.unwrap_or_default())
         ),
-    };
-    if let Some(next) = &p.or_with {
-        let _ = write!(s, " or {}", present_if_words(next));
     }
-    s
 }
 
 fn render_codec(m: &CodecModel) -> Vec<Node> {
