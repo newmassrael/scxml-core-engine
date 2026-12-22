@@ -1436,9 +1436,12 @@ calls; its fixture is `sce-build/tests/fixtures/formal_seam_call`, a chart `door
   that each seam keeps its contract; a run with it holds the chart's properties under it, and a run without it shows
   what they rest on (item 3). `error.seam.timeout` stays an outcome of every call of an operation that declares
   `within`, since no proof of a body bounds its time.
-- **A call of an operation that waits is not modelled yet.** Its completion comes after any other external event,
-  where `Call` reads it in the start, so the document model refuses a statechart that makes one, by name, until the
-  environment step of ADR 0243 D1 is written.
+- **A call of an operation that waits completes by a step of the environment.** `Call` makes it at its start and
+  holds each outcome, the answer, the breach of a postcondition and the timeout alike, with the state that made the
+  call (`awaited`), until `Complete`, a step of the environment under the part `CallsComplete`, puts it on the
+  external queue, before or after any other external event; the exit of that state drops it, as the runtime's cancel
+  does (ADR 0243 D1). A precondition the call checks is refused at the start, as before. `Waiter.tla`, of
+  `waiter.scxml` beside `door.scxml`, passes with the part and waits forever without it.
 - **The contract is the contract module's.** A clause is translated once, as the contract module writes it
   (`sce-build/src/formal/seam_model.rs`), and an integer is explored over `IntValues` within its type's range
   (item 4). `sce-codegen contract-module <seam>` writes a seam's contract module on standard output, and `--config` the
