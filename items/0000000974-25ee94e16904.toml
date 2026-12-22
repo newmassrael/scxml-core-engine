@@ -6,3 +6,9 @@ commit = "221b14aec6ef12480b62c37b72f37f275c3eb5eb"
 base = "737d30e4aba5778e5f5eea2c7429674a9975ac2e"
 machine = "mf977c53d872e"
 at = 1797885744
+
+[return]
+reason = "unmeasured"
+detail = "the judge ended with status 1; a unit was stopped at its progress limit, which a judgment again would meet again (docs/rfc/0025, 4.3a): formal-parse was stopped at its quiet limit on pc2: no output for 43m, with 1045s of CPU; its last line: «Compiling sce-rust-crypto v0.1.0 (/home/bxfleet/work/c88f93033aea/backends/rust/crypto)»; where it waited is in its batch's log (BX_RUN_STALL)"
+report = "mb2af4e1c456c:0000000974-25ee94e16904/attempt-1.log"
+at = 1797907531
