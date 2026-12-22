@@ -119,6 +119,14 @@ var ErrFixedValueMismatch = errors.New("sce/codec: fixed value mismatch")
 // CodecError::ChainEntryRefused of Rust.
 var ErrChainEntryRefused = errors.New("sce/codec: chain entry refused")
 
+// ErrReadToEndNotLast is returned by the encode of a codec printed from its
+// plan when a body or an entry it holds reads to the end of the frame where
+// another read follows it in the value (docs/adr/0102, amendment of
+// 2026-12-22): the decode of such a frame would read another value, or none,
+// so the encode refuses before it writes the first byte. Mirrors the typed
+// CodecError::ReadToEndNotLast of Rust.
+var ErrReadToEndNotLast = errors.New("sce/codec: read to the end not last")
+
 // SceCursor is a read-only cursor over a borrowed input slice. Decode
 // bodies use PeekSlice to bounds-check + read fixed-offset bytes
 // positionally, then Advance after the construction succeeds.

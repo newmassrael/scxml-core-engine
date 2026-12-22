@@ -5,9 +5,9 @@
 //! the frame is followed by no other read in the value an encode writes. A
 //! codec some value of which reads to the end answers whether a value does
 //! (`reads_to_end`), and a codec that holds such values before another read
-//! refuses one that does (`read-to-end-not-last`). The Rust, the C++ and
-//! the Kotlin printer print both; every other backend refuses a codec whose
-//! encode makes the test by name.
+//! refuses one that does (`read-to-end-not-last`). The Rust, the C++, the
+//! Kotlin and the Go printer print both; every other backend refuses a codec
+//! whose encode makes the test by name.
 
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
@@ -97,7 +97,7 @@ fn flagged(name: &str, may_fail: bool, fields: &str) -> String {
 }
 
 /// A codec whose last read is a payload to the end of the frame that a flag
-/// decides answers whether a value holds it, on Rust, C++ and Kotlin.
+/// decides answers whether a value holds it, on Rust, C++, Kotlin and Go.
 ///
 /// Turns red where a printer stops printing `reads_to_end` of such a codec.
 #[test]
@@ -114,14 +114,19 @@ fn a_codec_whose_last_read_may_be_to_the_end_answers_whether_a_value_ends_so() {
         kotlin.contains("fun readsToEnd(src: CodecPresentIfTailSource): Boolean {"),
         "{kotlin}"
     );
+    let go = generated("codec_present_if_tail", Language::Go);
+    assert!(
+        go.contains("func CodecPresentIfTailReadsToEnd(src CodecPresentIfTailSource) bool {"),
+        "{go}"
+    );
     // A codec no value of which reads to the end has no such test.
     let fixed = generated("codec_simple_frame", Language::Cpp);
     assert!(!fixed.contains("reads_to_end"), "{fixed}");
 }
 
 /// A list read to the end whose entries may read to the end holds each entry
-/// but its last to reading to no end, on Rust, C++ and Kotlin, and refuses a
-/// value that does not with `ReadToEndNotLast`.
+/// but its last to reading to no end, on Rust, C++, Kotlin and Go, and refuses
+/// a value that does not with `ReadToEndNotLast`.
 ///
 /// Turns red where a printer drops the test of an entry before the last.
 #[test]
@@ -145,6 +150,12 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
         kotlin.contains("if ((_i + 1 < ") && kotlin.contains("CodecPresentIfTail.readsToEnd(_x)"),
         "{kotlin}"
     );
+    let go = generated("codec_read_to_end_list", Language::Go);
+    assert!(go.contains("return codec.ErrReadToEndNotLast"), "{go}");
+    assert!(
+        go.contains("if _i < _n && ") && go.contains("CodecPresentIfTailReadsToEnd(_x)"),
+        "{go}"
+    );
 }
 
 /// Every backend that prints no such test refuses a codec whose encode makes
@@ -155,12 +166,7 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
 #[test]
 fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
     let xml = resource("codec_read_to_end_list");
-    for lang in [
-        Language::Go,
-        Language::Python,
-        Language::Swift,
-        Language::C11,
-    ] {
+    for lang in [Language::Python, Language::Swift, Language::C11] {
         let detail = refused_detail("codec_read_to_end_list", &xml, lang);
         assert!(
             detail.contains("at 'items' may read to the end of the frame before another read"),
@@ -215,10 +221,13 @@ fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
 
 /// A list a group holds whose entries may read to the end is refused by name
 /// on C++, which binds no group to test them, and tested entry by entry on
-/// Kotlin, off the arm the value holds.
+/// Kotlin, off the arm the value holds. Go, whose own test of where a value
+/// ends reads no group, refuses it by name.
 ///
 /// Turns red where the C++ printer tests the entries of a list a group holds,
-/// or the Kotlin printer stops testing them.
+/// or the Kotlin printer stops testing them; and where Go, which reads no
+/// group in the codec's own test, writes the codec without the check
+/// (`read_to_end_unprinted`).
 #[test]
 fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_cpp() {
     let xml = flagged(
@@ -248,6 +257,15 @@ fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_
     assert!(
         kotlin.contains("for ((_i, _x) in (_e_items?.entries ?: emptyList()).withIndex())"),
         "{kotlin}"
+    );
+    let detail = refused_detail("grouped_list", &xml, Language::Go);
+    assert!(
+        detail.starts_with(
+            "codec 'grouped_list': a value of 'entry' at 'items' may read to the end of the \
+             frame before another read (docs/adr/0102, amendment of 2026-12-22), which Go \
+             refuses (read-to-end-not-last) only in the encode it prints from a codec's plan"
+        ) && detail.contains("field 'items': a read to the end of the frame a group holds"),
+        "{detail}"
     );
 }
 
@@ -352,7 +370,7 @@ const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmln
 /// the body that tag names, so whether its value reads to the end is the test
 /// of that arm's codec: the arm `0x63` holds the payload to the end of the
 /// frame and is tested by it, and the arm `0x22` holds a byte, which has no
-/// such test, and reads to no end, on Rust, C++ and Kotlin.
+/// such test, and reads to no end, on Rust, C++, Kotlin and Go.
 ///
 /// Turns red where the encode plan names the arms that may read to the end by
 /// the codec of the body (`held_reading_to_end` in `EncodePlan::of`): Rust
@@ -415,4 +433,19 @@ fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
         "{kotlin}"
     );
     assert!(kotlin.contains("TailOnly.readsToEnd(_b.body)"), "{kotlin}");
+    let go = sce_build::compile_forge_with_imports(
+        ENDS_BY_ARM,
+        sce_build::DocumentLabel::symmetric("ends_by_arm"),
+        Language::Go,
+        &docs.0,
+        &options(Language::Go),
+    )
+    .unwrap_or_else(|e| panic!("ends_by_arm generates for Go: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert_eq!(go.matches("ReadsToEnd(_b.Body())").count(), 1, "{go}");
+    assert!(go.contains("TailOnlyReadsToEnd(_b.Body())"), "{go}");
 }
