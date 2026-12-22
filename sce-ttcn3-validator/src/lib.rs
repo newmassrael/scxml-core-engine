@@ -44,6 +44,7 @@
 
 pub mod coverage;
 pub mod documents;
+pub mod duration;
 #[cfg(test)]
 mod fixture;
 pub mod form;

@@ -12089,9 +12089,15 @@
           "type": "object"
         },
         {
-          "description": "`<sce:start-timer timer duration>` (P7): `duration` as written.",
+          "description": "`<sce:start-timer timer duration durationexpr>` (P7): `duration` as written, or `durationexpr`, an expression of seconds over the component's module parameters ([`duration`]), as written; neither for a start with the timer's default.",
           "properties": {
             "duration": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "durationexpr": {
               "type": [
                 "string",
                 "null"

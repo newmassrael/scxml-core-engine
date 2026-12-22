@@ -208,6 +208,28 @@ fn same_duration(document: &str, written: &str) -> Held {
     }
 }
 
+/// Whether the TTCN-3 `written`, the argument of a timer's start where it
+/// writes one, is the one the document's `durationexpr` `expression` owes
+/// (E10, [`crate::duration::owed`]), token for token.
+fn same_expression(expression: &str, written: Option<&str>) -> Held {
+    let owed = crate::duration::owed(expression)
+        .and_then(|owed| lexer::lex(&owed).ok().map(|tokens| lexer::spelled(&tokens)));
+    match (owed, written) {
+        (Some(owed), Some(written)) if owed == written => Ok(()),
+        (Some(owed), Some(written)) => Err(format!(
+            "it starts the timer for {written}, and the document's durationexpr \
+             '{expression}' owes {owed}"
+        )),
+        (Some(owed), None) => Err(format!(
+            "it starts the timer for its default, and the document's durationexpr \
+             '{expression}' owes {owed}"
+        )),
+        (None, _) => Err(format!(
+            "the document's durationexpr '{expression}' is no expression of a duration"
+        )),
+    }
+}
+
 /// The text a character string of the export is, its quadruples read as
 /// their characters, where `item` is one.
 fn charstring(item: &str) -> Option<String> {
@@ -1181,13 +1203,20 @@ impl<'d> Forms<'d> {
             }
             (
                 Action::Timer,
-                Detail::StartTimer { timer, duration },
+                Detail::StartTimer {
+                    timer,
+                    duration,
+                    durationexpr,
+                },
                 Statement::StartTimer {
                     timer: written,
                     duration: started,
                 },
             ) => {
                 named("the timer it starts", written, timer)?;
+                if let Some(expression) = durationexpr {
+                    return same_expression(expression, started.as_deref());
+                }
                 match (duration, started) {
                     (None, None) => Ok(()),
                     (Some(duration), Some(started)) => same_duration(duration, started),

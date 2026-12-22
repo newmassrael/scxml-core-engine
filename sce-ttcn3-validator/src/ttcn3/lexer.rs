@@ -47,9 +47,9 @@ pub struct Lexed {
 
 /// The punctuation, each spelling of two characters before the one of its
 /// first character, so the longer is read first.
-const PUNCTUATION: [&str; 23] = [
+const PUNCTUATION: [&str; 25] = [
     ":=", "==", "!=", "<=", ">=", "->", "..", "{", "}", "(", ")", "[", "]", ";", ",", ":", ".",
-    "<", ">", "?", "*", "-", "&",
+    "<", ">", "?", "*", "-", "+", "/", "&",
 ];
 
 /// Whether `chars` begins with `text`.

@@ -4589,10 +4589,17 @@ fn render_test_statement(statement: &crate::test_component::TestStatement, out: 
             }
             (Word::SetVerdict, rest)
         }
-        TestStatement::StartTimer { timer, duration } => {
+        TestStatement::StartTimer {
+            timer,
+            duration,
+            durationexpr,
+        } => {
             let mut rest = text(timer).into_owned();
             if let Some(duration) = duration {
                 let _ = write!(rest, " duration {}", text(duration));
+            }
+            if let Some(durationexpr) = durationexpr {
+                let _ = write!(rest, " durationexpr {}", text(durationexpr));
             }
             (Word::StartTimer, rest)
         }

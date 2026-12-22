@@ -47,6 +47,12 @@ import com.sce.runtime.StateRefusal
 const val MTC_NAME: String = "mtc"
 
 /**
+ * Microseconds in a second, the unit of a duration's expression
+ * (docs/SCE_TEST_PROFILE.md §4.7), as the clock counts them (§3.3).
+ */
+private const val MICROSECONDS_PER_SECOND: Duration = 1_000_000L
+
+/**
  * A component port named in a configuration: the component's name (`mtc` or a
  * PTC's id) and the port's id.
  */
@@ -737,6 +743,28 @@ class ComponentContext internal constructor(
             it.component(name, serial).timers.getOrPut(timer) { Timer() }.start(it.now, duration)
             it.trace(TestLogEvent.TimerStarted(name, timer, duration))
         }
+    }
+
+    /**
+     * `<sce:start-timer durationexpr>` (P7), for [numerator] / [denominator]
+     * seconds from `NOW`, the one fraction a duration's expression of the
+     * module parameters is (docs/SCE_TEST_PROFILE.md §4.7): its microseconds,
+     * truncated toward zero. A denominator of zero is a division by zero and a
+     * negative duration a negative timer value, each a dynamic error (P13) that
+     * starts nothing. The generator proved [numerator] microseconds within
+     * `Long`.
+     */
+    fun startTimerSeconds(timer: String, numerator: Long, denominator: Long) {
+        if (denominator == 0L) {
+            dynamicError("the duration of the timer '$timer' divides by zero")
+            return
+        }
+        val duration = numerator * MICROSECONDS_PER_SECOND / denominator
+        if (duration < 0L) {
+            dynamicError("the duration of the timer '$timer' is negative: $duration microseconds")
+            return
+        }
+        startTimer(timer, duration)
     }
 
     /**

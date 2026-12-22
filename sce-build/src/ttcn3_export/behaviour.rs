@@ -350,6 +350,17 @@ pub struct Behaviour {
     pub functions: Vec<FunctionView>,
 }
 
+/// docs/SCE_TEST_PROFILE.md §9.2 E10: the argument of `T.start` a start's
+/// `durationexpr` is, its fraction in TTCN-3's integers
+/// ([`crate::test_component::duration::ttcn3`]), which reads each module
+/// parameter by its name.
+fn duration_expression(written: &str, site: &Site) -> Result<String, Located<ForgeError>> {
+    use crate::test_component::duration;
+    duration::parse(written)
+        .map(|term| duration::ttcn3(&duration::ratio(&term)))
+        .map_err(|why| site.refuse(format!("'{written}' is no expression of a duration: {why}")))
+}
+
 /// A duration in microseconds as the exact decimal of its seconds, as TTCN-3
 /// writes a `float` (`2.0`, `0.5`, `0.000001`): never rounded, since every
 /// duration of the profile is a whole number of microseconds (§4.7).
@@ -1078,12 +1089,19 @@ impl<'r> Writer<'r> {
                     .transpose()?,
                 source: self.source("E13", node.to_string(), line),
             },
-            TestStatement::StartTimer { timer, duration } => Statement::StartTimer {
+            TestStatement::StartTimer {
+                timer,
+                duration,
+                durationexpr,
+            } => Statement::StartTimer {
                 timer: timer.clone(),
-                duration: duration
-                    .as_deref()
-                    .map(|d| self.duration(d, site))
-                    .transpose()?,
+                duration: match durationexpr {
+                    Some(written) => Some(duration_expression(written, site)?),
+                    None => duration
+                        .as_deref()
+                        .map(|d| self.duration(d, site))
+                        .transpose()?,
+                },
                 source: self.source("E10", node.to_string(), line),
             },
             TestStatement::StopTimer { timer } => Statement::StopTimer {
