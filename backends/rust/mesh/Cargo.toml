@@ -108,7 +108,6 @@ https = [
     "dep:bytes",
     "dep:tokio-rustls",
     "dep:rustls-platform-verifier",
-    "dep:sha2",
     "dep:base64",
     "dep:sce-rust-crypto",
     "dep:getrandom",
@@ -124,7 +123,7 @@ https-conformance = ["https", "default-provider", "dep:rcgen"]
 # steps the core and hands the page's script, as JSON, what to carry with `fetch`, sign with
 # WebCrypto and wait for. None of the port, the adapter, the server or TLS is built, so it builds
 # for `wasm32-unknown-unknown`; the module itself is `backends/rust/browser-node`.
-browser = ["dep:sha2", "dep:base64", "dep:sce-rust-crypto", "dep:serde_json"]
+browser = ["dep:base64", "dep:sce-rust-crypto", "dep:serde_json"]
 
 [dependencies]
 # With `alloc`, always: the router core keeps a map of held envelopes on the
@@ -179,8 +178,10 @@ tokio-rustls = { version = "0.26", optional = true, default-features = false }
 # The operating system's certificate verifier, so that an authority the user's machine trusts (a
 # network that inspects TLS with its own) is trusted by the client too (ADR 0107, D2).
 rustls-platform-verifier = { version = "0.6", optional = true }
-# The digest a server pins an installation secret by, and the text the secret is sent as.
-sha2 = { version = "0.10", optional = true, default-features = false }
+# The digest a server pins an installation secret by, and the version a pulled change with none
+# stated is appended under (docs/adr/0243, D3): always, since the pool appends pulled changes.
+sha2 = { version = "0.10", default-features = false }
+# The text an installation secret is sent as.
 base64 = { version = "0.22", optional = true, default-features = false, features = ["alloc"] }
 # The `https` feature's server: the one comparison of a secret (a pin, a token's name), and the
 # reference check of bearer tokens over a credential store (ADR 0109, D3).

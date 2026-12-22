@@ -214,12 +214,13 @@ use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
-use sce_rust_runtime::Principal;
+use sce_rust_runtime::{ObservedChange, Principal};
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
-    Journal, JournalStore, LeaseError, MembershipStore, Published, PublishingStore, QueueStore,
-    Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
+    Journal, JournalStore, LeaseError, MembershipStore, Observed, Published, PublishingStore,
+    QueueStore, Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
 };
+use sha2::{Digest, Sha256};
 
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
 use crate::commit::Committer;
@@ -281,6 +282,27 @@ pub trait SessionMachine: Send {
     /// none.
     fn take_journal(&mut self) -> Vec<JournalEntry> {
         Vec::new()
+    }
+
+    /// The changes of other systems the pulls of its runs took in since the last take, in the
+    /// order taken, each with the observed stream its call names, leaving none (docs/adr/0243,
+    /// D2): the generated machine's `EngineState::take_observed`. The pool appends them by the
+    /// write of the checkpoint that holds the state that took them in, with the cursors
+    /// ([`Self::cursors`]) in the same write. A machine that pulls nothing takes in none.
+    fn take_observed(&mut self) -> Vec<ObservedChange> {
+        Vec::new()
+    }
+
+    /// The cursor of each observed stream its calls pull, by the stream's name (docs/adr/0243,
+    /// D2): what the checkpoint keeps beside the state. Empty for a machine that pulls nothing.
+    fn cursors(&self) -> BTreeMap<String, Vec<u8>> {
+        BTreeMap::new()
+    }
+
+    /// Hold `cursors`, the cursors the checkpoint it was restored from keeps (docs/adr/0243,
+    /// D2), as its own: what its next call of each stream reads.
+    fn restore_cursors(&mut self, cursors: BTreeMap<String, Vec<u8>>) {
+        let _ = cursors;
     }
 }
 
@@ -808,6 +830,10 @@ struct Live<M, T, E> {
     /// read (docs/adr/0116, D5): the next write of the session, which keeps the
     /// state that made them, appends them.
     facts: Vec<Said>,
+    /// The changes of other systems the pulls of its runs took in that no durable write appended
+    /// yet (docs/adr/0243, D2): the next write of the session, which keeps the state that took
+    /// them in and the cursors past them, appends them.
+    observed: Vec<ObservedChange>,
     /// For each journal the session follows, the position of the last entry it
     /// took in (docs/adr/0114, D4): written with what it did, in the checkpoint.
     followed: BTreeMap<String, u64>,
@@ -2563,11 +2589,15 @@ where
         if let Some(loaded) = &loaded {
             self.append_held(key, &loaded.checkpoint, now)?;
         }
-        let machine = match &loaded {
+        let mut machine = match &loaded {
             Some(loaded) => self.restore(key, &loaded.checkpoint, &endpoint, now),
             None => self.factory.start(key, &endpoint, now),
         }
         .map_err(not_built)?;
+        // docs/adr/0243, D2: the cursors the checkpoint keeps are the ones its next calls read.
+        if let Some(loaded) = &loaded {
+            machine.restore_cursors(loaded.checkpoint.pulled.clone());
+        }
         // docs/adr/0109, D16: a restore from a checkpoint that is not clean is the one that
         // raises `restored` (SCE_MESH.md section 16.7 row 17).
         if let Some(loaded) = &loaded {
@@ -2607,6 +2637,7 @@ where
             provisional: loaded.is_none(),
             notes_through,
             facts: Vec::new(),
+            observed: Vec::new(),
             followed: loaded
                 .as_ref()
                 .map(|loaded| loaded.checkpoint.followed.clone())
@@ -3182,6 +3213,9 @@ where
                     read: read.clone(),
                 }));
             }
+            // docs/adr/0243, D2: what its pulls took in is appended with the state it left, and
+            // the cursors past it, by the session's next write.
+            session.observed.extend(session.machine.take_observed());
             let mut endpoint = lock(&session.endpoint);
             self.report(key, &mut endpoint);
             self.learn(key, &mut endpoint);
@@ -3261,6 +3295,9 @@ where
         // entries did; docs/adr/0182, D3: so is the position of each queue.
         taken.followed.clone_from(&session.followed);
         taken.queues.clone_from(&session.queues);
+        // docs/adr/0243, D2: the cursor of each stream pulled is written with the changes its
+        // pages took in.
+        taken.pulled = session.machine.cursors();
         // Sealed: the endpoint is never sealed with this number again, whether
         // or not the write lands, and a later checkpoint holds what this one
         // holds.
@@ -3292,6 +3329,10 @@ where
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
             let facts = facts_of(&session.facts);
+            // docs/adr/0243, D2 and D3: the changes the state's pulls took in are appended by
+            // the same write, each under its version.
+            let versions = versions_of(&session.observed);
+            let observed = observations_of(&session.observed, &versions);
             let under = unders(&session.under);
             let rows = values::rows_of(&planned);
             let changelogs = values::writes_of(&planned, &rows);
@@ -3309,7 +3350,7 @@ where
                     fence,
                     outbox: &appends,
                     journal: self.journal_of(&facts),
-                    observed: &[],
+                    observed: &observed,
                     notes_through: session.notes_through,
                     now_ms: now,
                     sessions: &[],
@@ -3324,6 +3365,7 @@ where
                 session.version = written.version;
                 self.published(key, session, planned, written.version);
                 session.facts.clear();
+                session.observed.clear();
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
                     let envelopes: Vec<Vec<u8>> = outbound
@@ -3428,11 +3470,15 @@ where
             // it sent leaves at once: nothing durable changed, unless a
             // durable client's outbox is appended to, a host operation of it
             // kept a first result, it said a fact (docs/adr/0114, D1), or it
-            // sent over a store binding (docs/adr/0182, D2), which the removal
-            // appends.
+            // sent over a store binding (docs/adr/0182, D2), or its pulls took in a change of
+            // another system (docs/adr/0243, D2), which the removal appends.
             let facts = facts_of(&finished.facts);
-            let nothing_kept_by_the_removal =
-                host_sessions.is_empty() && facts.is_empty() && outgoing.is_empty();
+            let versions = versions_of(&finished.observed);
+            let observed = observations_of(&finished.observed, &versions);
+            let nothing_kept_by_the_removal = host_sessions.is_empty()
+                && facts.is_empty()
+                && outgoing.is_empty()
+                && observed.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
                     Ok(None)
@@ -3458,6 +3504,7 @@ where
                             &Write {
                                 outbox: &appends,
                                 journal: self.journal_of(&facts),
+                                observed: &observed,
                                 now_ms: now,
                                 sessions: &host_session_ids,
                                 under: &under,
@@ -3741,6 +3788,51 @@ fn reads_of(followed: &BTreeMap<String, u64>) -> Vec<Read> {
         .collect()
 }
 
+/// The version each change of `observed` is appended under (docs/adr/0243, D3): the one the source
+/// stated, or, for a change it stated none of, the SHA-256 of its record's deterministic CBOR. So a
+/// record pulled again unchanged is a repeat of its entry, which the store drops, and a record that
+/// changed is a new entry; the store's rule for an observation given no version, one entry per
+/// origin, is never reached from a pull.
+fn versions_of(observed: &[ObservedChange]) -> Vec<Vec<u8>> {
+    observed
+        .iter()
+        .map(|observed| {
+            let change = &observed.change;
+            if change.version.is_empty() {
+                Sha256::digest(&change.entry.data).to_vec()
+            } else {
+                change.version.clone()
+            }
+        })
+        .collect()
+}
+
+/// The changes `observed` holds, in their order, as a write appends them to their observed streams,
+/// each under its version of `versions` ([`versions_of`]): said for nobody, and decided having
+/// read nothing, as every observation is.
+fn observations_of<'a>(
+    observed: &'a [ObservedChange],
+    versions: &'a [Vec<u8>],
+) -> Vec<Observed<'a>> {
+    observed
+        .iter()
+        .zip(versions)
+        .map(|(observed, version)| Observed {
+            name: observed.stream,
+            origin: &observed.change.origin,
+            version,
+            fact: Fact {
+                schema: observed.change.entry.schema,
+                revision: observed.change.entry.revision,
+                data: FactData::Bytes(&observed.change.entry.data),
+                valid_ms: observed.change.entry.valid_ms,
+                actor: None,
+                read: &[],
+            },
+        })
+        .collect()
+}
+
 /// The facts `said` holds, in their order, as a write appends them.
 fn facts_of(said: &[Said]) -> Vec<Fact<'_>> {
     said.iter()
@@ -3954,6 +4046,7 @@ mod tests {
 
     mod following;
     mod journal;
+    mod pulling;
     mod queuing;
     mod reading;
 

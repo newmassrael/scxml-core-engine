@@ -100,7 +100,7 @@ type Breakage = (&'static str, fn(&mut serde_json::Value));
 fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
     let checkpoint = checkpoint_schema();
     let (_, valid) = instances().remove(0);
-    let broken: [Breakage; 10] = [
+    let broken: [Breakage; 11] = [
         ("another format", |v| v["format"] = serde_json::json!(2)),
         ("a number as a JSON number", |v| {
             v["checkpoint"] = serde_json::json!(7)
@@ -132,6 +132,10 @@ fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
                 "first": "5"
             })
         }),
+        (
+            "a cursor of a pulled stream in uppercase hexadecimal",
+            |v| v["pulled"]["tickets"] = serde_json::json!("7F"),
+        ),
         (
             "what a machine holds of a peer's values with no peer",
             |v| {

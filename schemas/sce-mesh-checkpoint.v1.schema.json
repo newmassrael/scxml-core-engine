@@ -39,6 +39,11 @@
       "description": "For each queue the session receives from over a store binding (docs/adr/0182, D3), by the machine that sends on it, the position of the last of its envelopes the session took in, written with what each envelope did: an envelope at or below it is a repeat. Absent for a session that took in none.",
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/count" }
+    },
+    "pulled": {
+      "description": "For each observed stream the session's calls pull (docs/adr/0243, D2), by its name, the cursor the session keeps for it, written by the write that appends the page that moved it. Absent for a session no page moved.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/bytes" }
     }
   },
   "definitions": {

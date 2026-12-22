@@ -1051,6 +1051,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             endpoints: alloc::vec![self.seal(sequence)?],
             followed: alloc::collections::BTreeMap::new(),
             queues: alloc::collections::BTreeMap::new(),
+            pulled: alloc::collections::BTreeMap::new(),
         })
     }
 

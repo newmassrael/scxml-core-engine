@@ -267,4 +267,20 @@ where
             .map(sce_rust_runtime::journal::JournalEntry::into_record)
             .collect()
     }
+
+    /// The changes the pulls of the engine's calls took in since the last take (docs/adr/0243,
+    /// D2), which the pool appends with the state that took them in.
+    fn take_observed(&mut self) -> Vec<sce_rust_runtime::ObservedChange> {
+        self.engine.take_observed()
+    }
+
+    /// The cursors the engine holds, which the pool writes in the same checkpoint.
+    fn cursors(&self) -> alloc::collections::BTreeMap<String, Vec<u8>> {
+        self.engine.cursors().clone()
+    }
+
+    /// The cursors the checkpoint the engine was restored from keeps.
+    fn restore_cursors(&mut self, cursors: alloc::collections::BTreeMap<String, Vec<u8>>) {
+        self.engine.restore_cursors(cursors);
+    }
 }

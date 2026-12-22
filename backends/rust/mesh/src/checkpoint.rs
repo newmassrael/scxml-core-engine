@@ -101,6 +101,11 @@ pub struct Checkpoint {
     /// written with what each envelope did, so one at or below it is a repeat, which the session
     /// drops. Empty for a session that took in none, and then not written.
     pub queues: BTreeMap<String, u64>,
+    /// For each observed stream the session's calls pull (docs/adr/0243, D2), by its name, the
+    /// cursor the session keeps for it: written by the write that appends the page that moved it,
+    /// so the changes and the cursor past them are durable together or not at all. Empty for a
+    /// session no page moved, and then not written.
+    pub pulled: BTreeMap<String, Vec<u8>>,
 }
 
 /// What one endpoint holds at a checkpoint, under the machine name it speaks for.
@@ -391,6 +396,18 @@ impl Checkpoint {
         if !self.queues.is_empty() {
             members.push(("queues", positions(&self.queues)));
         }
+        // docs/adr/0243, D2: written only for a session a page moved the cursor of.
+        if !self.pulled.is_empty() {
+            members.push((
+                "pulled",
+                Value::Object(
+                    self.pulled
+                        .iter()
+                        .map(|(stream, cursor)| (stream.clone(), hex(cursor)))
+                        .collect(),
+                ),
+            ));
+        }
         json::write(&object(members))
     }
 
@@ -422,7 +439,25 @@ impl Checkpoint {
                 .collect::<Result<_, _>>()?,
             followed: as_positions(value.member("followed"), "followed")?,
             queues: as_positions(value.member("queues"), "queues")?,
+            pulled: as_cursors(value.member("pulled"))?,
         })
+    }
+}
+
+/// The cursors `member` holds, the checkpoint's member `pulled`, each written as lowercase
+/// hexadecimal: empty when it is absent.
+fn as_cursors(member: Option<&Value>) -> Result<BTreeMap<String, Vec<u8>>, CheckpointError> {
+    match member {
+        None => Ok(BTreeMap::new()),
+        Some(Value::Object(cursors)) => cursors
+            .iter()
+            .map(|(stream, cursor)| {
+                as_bytes(cursor, &format!("pulled.{stream}")).map(|cursor| (stream.clone(), cursor))
+            })
+            .collect(),
+        Some(_) => Err(CheckpointError::Malformed(
+            "'pulled' is not an object".to_string(),
+        )),
     }
 }
 
@@ -1770,6 +1805,7 @@ mod tests {
                 endpoints: Vec::new(),
                 followed: BTreeMap::new(),
                 queues: BTreeMap::new(),
+                pulled: BTreeMap::new(),
             };
             sink(&store, key, 0).write(&checkpoint).unwrap();
         }
@@ -1813,6 +1849,7 @@ mod tests {
             endpoints: Vec::new(),
             followed: BTreeMap::new(),
             queues: BTreeMap::new(),
+            pulled: BTreeMap::new(),
         };
         assert_eq!(checkpoint.earliest_due(), Some(400));
     }
@@ -2435,6 +2472,10 @@ mod tests {
             state: saved(&[r#"{"n":1}"#.to_string()], vec![tick_at(1_000_100)]),
             followed: BTreeMap::from([("directory".to_string(), 3), ("rooms".to_string(), 12)]),
             queues: BTreeMap::from([("lobby".to_string(), 5)]),
+            pulled: BTreeMap::from([
+                ("tickets".to_string(), vec![0x00, 0x7f, 0xff]),
+                ("empty".to_string(), Vec::new()),
+            ]),
             endpoints: vec![EndpointSection {
                 machine: "server".to_string(),
                 router: RouterState {
@@ -2723,6 +2764,7 @@ mod tests {
             endpoints: Vec::new(),
             followed: BTreeMap::new(),
             queues: BTreeMap::new(),
+            pulled: BTreeMap::new(),
         };
         let text = checkpoint.to_json();
         assert!(matches!(

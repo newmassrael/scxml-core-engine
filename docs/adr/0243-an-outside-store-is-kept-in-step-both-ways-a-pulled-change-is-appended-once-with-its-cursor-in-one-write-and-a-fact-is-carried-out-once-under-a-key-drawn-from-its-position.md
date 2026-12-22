@@ -771,6 +771,16 @@ What building the order of work decided that the decisions above leave open, eac
    after any other outcome, `cursors`, which the host gives back to a restored machine, `restore_cursors`. The
    saved state holds no cursor: the checkpoint keeps it beside the state (item 5), as it keeps a followed journal's
    position.
+5. **The checkpoint's member `pulled`** keeps the cursor of each stream, by its name, as lowercase hexadecimal, and is
+   written only for a session a page moved. The pool's write of a checkpoint, and the removal of a finished session,
+   appends the changes taken in since the last durable write as `Write::observed`, before the write's facts, and
+   lets them go only when the write lands: a write the store refused keeps them for the next, as it keeps facts.
+6. **A pulled change with no stated version takes the SHA-256 of its record's deterministic CBOR as its version**, which
+   the pool gives the store. So a re-pull of an unchanged record is a repeat of its entry, and a changed one a new
+   entry of its origin. Step 2's rule for an empty version, one entry per origin, stays for a caller of
+   `JournalStore::observe` and is never reached from a pull. The digest is 32 bytes, within `VERSION_BYTES`.
+7. **The pool collects the pulls of the session's root.** A machine's take of its changes and cursors is the root
+   engine's, as its take of its facts is; a child session that pulls keeps what it took in to itself.
 
 ## Open questions
 
