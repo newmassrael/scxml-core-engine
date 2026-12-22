@@ -113,6 +113,7 @@ Promise == INSTANCE AppendixD WITH
     ExitOneByOne <- TRUE,
     EntryUpToActive <- TRUE,
     HistoryEntryInactive <- TRUE,
+    CallsComplete <- TRUE,
     BoundInBytes <- TRUE,
     AdditionChecked <- TRUE,
     TruncatedQuotient <- TRUE,
@@ -148,6 +149,7 @@ Agrees ==
     /\ CanInvoke = Ref!CanInvoke
     /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
+    /\ CanComplete = Ref!CanComplete
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled

@@ -2009,6 +2009,15 @@
                   "set": "Outside"
                 }
               ]
+            },
+            {
+              "name": "Complete",
+              "params": [
+                {
+                  "name": "i",
+                  "set": "1..WaitingCalls"
+                }
+              ]
             }
           ],
           "candidates": [
@@ -2028,6 +2037,7 @@
             "TypedOutcome",
             "TypedInvoking",
             "TypedServices",
+            "TypedAwaited",
             "QueueBound",
             "DelayedBound",
             "NoOverflow",
@@ -2066,6 +2076,7 @@
                 "TypedOutcome",
                 "TypedInvoking",
                 "TypedServices",
+                "TypedAwaited",
                 "DelayedBound",
                 "OneChildOfCompound",
                 "EveryChildOfParallel",
@@ -2093,6 +2104,7 @@
             "TypedOutcome",
             "TypedInvoking",
             "TypedServices",
+            "TypedAwaited",
             "DelayedBound",
             "InactiveBeforeAndAfter",
             "OneChildOfScxml",
@@ -2136,7 +2148,8 @@
               "TypedArrived",
               "TypedOutcome",
               "TypedInvoking",
-              "TypedServices"
+              "TypedServices",
+              "TypedAwaited"
             ]
           },
           "actions": [
@@ -2172,6 +2185,15 @@
                   "set": "Outside"
                 }
               ]
+            },
+            {
+              "name": "Complete",
+              "params": [
+                {
+                  "name": "i",
+                  "set": "1..WaitingCalls"
+                }
+              ]
             }
           ],
           "assumptions": {
@@ -2184,6 +2206,74 @@
           "opens": "reached",
           "owed": "tlapm normalizes every definition an obligation's modules hold, hidden ones too: about 49 GB a module before the stages were operators, and 31 cells undecided at z3's bound since (docs/adr/0179, Amended 2026-12-14: a theorem written and never proved is owed)",
           "obligations": 0
+        }
+      ]
+    },
+    {
+      "module": "Waiter",
+      "decision": "docs/adr/0243",
+      "parts": {
+        "CallsComplete": "TRUE",
+        "SeamsKeepContracts": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "AppendixD",
+      "progress": [
+        "Passes"
+      ],
+      "runs": [
+        {
+          "config": "Waiter.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "Waiter_live.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "Waiter_live_without_completion.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "without": "CallsComplete",
+          "promise": "kept",
+          "why": "the completion of a call that waits is a step of the environment, not of Appendix D's interpreter: without it the call is made and never completes, and the session waits forever, a behaviour Appendix D's Spec has as every behaviour that stops"
+        },
+        {
+          "config": "Waiter_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Passes",
+          "against": "the fairness of LiveSpec",
+          "promise": "kept",
+          "why": "fairness is what makes the interpreter take its next step and make its calls, and the environment complete them; Appendix D's steps are safety and need none"
+        },
+        {
+          "config": "Waiter_without_contracts.cfg",
+          "expect": "violates",
+          "invariant": "NeverFails",
+          "without": "SeamsKeepContracts",
+          "promise": "kept",
+          "why": "the seam's guarantee is the environment's, not a step of Appendix D: without it the completion holds any result, as Appendix D's Call does over the same operator Invoke"
+        },
+        {
+          "config": "Waiter_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "NoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "Waiter_queue_bound_below_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "QueueBound",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
+        },
+        {
+          "config": "Waiter_types_below_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "TypeOK",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "promise": "broken"
         }
       ]
     },
