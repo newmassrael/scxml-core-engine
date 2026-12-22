@@ -1689,6 +1689,15 @@ pub fn resolve_driver_refs_with_root(
 /// `espidf`, `nuttx`, `rtems`, `solid_asp3`) it is kept in the machine
 /// (`Inline`). [`compile_scxml_for_class`] states the class instead.
 ///
+/// No frame holds a value past 2 MiB, the least stack a thread the program
+/// spawns is given: a machine whose event payload reserves more in place is
+/// refused by name, `codegen/inline-value-over-stack-budget`, rather than
+/// written to overflow the stack at run time, and a machine that reserves
+/// more as a value is written with no constructor that returns it by value
+/// (`new`, `new_with_session_id`, `Default` and their kind), so it is built
+/// where it lives: `<Machine>Policy::new_in_place` in
+/// `Engine::new_boxed_with` or `Engine::new_in_place_with`.
+///
 /// # How to consume what this writes
 ///
 /// ```ignore
@@ -1747,7 +1756,10 @@ pub fn compile_scxml(scxml_files: &[&str]) {
 /// and one for `PlatformClass::Mcu` keeps them in itself (`Inline`). The
 /// other facades build for the class of Cargo's target (section 16.11); this
 /// one states the class whatever the target is, as a crate that keeps its
-/// machine `Inline` on a hosted target does with `PlatformClass::Mcu`.
+/// machine `Inline` on a hosted target does with `PlatformClass::Mcu`. A
+/// payload past 2 MiB is refused by name
+/// (`codegen/inline-value-over-stack-budget`), and a machine past it as a
+/// value is built only in place, as [`compile_scxml`] says.
 pub fn compile_scxml_for_class(scxml_files: &[&str], class: mesh::deploy::PlatformClass) {
     compile_scxml_configured(scxml_files, &[], &[], &[], &[], Some(class))
 }
@@ -1955,6 +1967,7 @@ fn locate_codegen_error<E: Into<forge::error::ForgeError>>(
             | GenerateError::CodegenStandardHostBoundRelation { at, .. }
             | GenerateError::CodegenNoStdSchedulerUnbounded { at, .. }
             | GenerateError::CodegenNoStdInternalQueueUnbounded { at, .. }
+            | GenerateError::CodegenInlineValueOverStackBudget { at, .. }
             | GenerateError::Migration { at, .. } => at.clone(),
             _ => None,
         },
@@ -14024,11 +14037,16 @@ pub fn apply_deploy_model_mutations(
     // docs/adr/0086, section 16.3: the deployment chooses where the machine
     // keeps its collections, by the class of the platform it places it on.
     let key = cfg.machine_key_for(&model.name);
-    model.platform_class = cfg
+    let platform = cfg
         .device_for_machine(&key)
         .and_then(|device| device.machines.get(&key))
-        .and_then(|machine| machine.platform.as_ref())
-        .map(|platform| platform.class);
+        .and_then(|machine| machine.platform.as_ref());
+    model.platform_class = platform.map(|platform| platform.class);
+    // docs/adr/0086, section 16.11: the stack the platform gives the threads
+    // that run the machine, which no value it holds whole in a frame passes.
+    model.stack_budget = platform
+        .and_then(|platform| platform.stack_budget)
+        .map(std::num::NonZeroU64::get);
     // docs/adr/0169, D2 item 5: the deadline of a reaction the deployment
     // declares, which the machine's macrostep is held to where it is written.
     model.reaction_budget = cfg.reaction_budget_ticks.map(std::num::NonZeroU64::get);

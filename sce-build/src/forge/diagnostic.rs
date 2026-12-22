@@ -2423,6 +2423,12 @@ pub enum DiagnosticCode {
     /// [`GenerateError::CodegenNoStdInternalQueueUnbounded`].
     #[serde(rename = "codegen/no-std-internal-queue-unbounded")]
     CodegenNoStdInternalQueueUnbounded,
+    /// The payload of an event a Rust machine carries, which a frame always
+    /// holds whole, reserves more in place than the stack its threads are given
+    /// (docs/adr/0086, section 16.11) — see
+    /// [`GenerateError::CodegenInlineValueOverStackBudget`].
+    #[serde(rename = "codegen/inline-value-over-stack-budget")]
+    CodegenInlineValueOverStackBudget,
 
     // ── §synth-5-F build-time const-fold (SCE Protocol-Synthesis RFC §synth-5-F, item A4).
     //    The host interpreter (`forge::const_fold`) emits these
@@ -5478,6 +5484,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenNoStdSchedulerUnbounded,
         // ADR 0076: a bare-metal internal queue of no proven depth
         CodegenNoStdInternalQueueUnbounded,
+        // ADR 0086 §16.11: an event payload past the stack budget
+        CodegenInlineValueOverStackBudget,
         // Algorithm §synth-5-F const-fold (SCE Protocol-Synthesis RFC §synth-5-F, item A4)
         AlgorithmConstNotFoldable,
         AlgorithmConstFoldBudgetExceeded,
@@ -6331,6 +6339,9 @@ impl DiagnosticCode {
 
             // ── A bare-metal internal queue's depth (docs/adr/0076) ──
             CodegenNoStdInternalQueueUnbounded => Some("ADR 0076"),
+
+            // ── An event payload past the stack (docs/adr/0086) ──
+            CodegenInlineValueOverStackBudget => Some("ADR 0086 §16.11"),
 
             // ── The codecs a build names hot (docs/adr/0139) ──
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
@@ -7653,6 +7664,7 @@ impl DiagnosticCode {
             | CodegenNoStdInvokeNotSupported
             | CodegenNoStdSchedulerUnbounded
             | CodegenNoStdInternalQueueUnbounded
+            | CodegenInlineValueOverStackBudget
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch
@@ -8401,6 +8413,7 @@ impl DiagnosticCode {
             CodegenNoStdInvokeNotSupported => "codegen/no-std-invoke-not-supported",
             CodegenNoStdSchedulerUnbounded => "codegen/no-std-scheduler-unbounded",
             CodegenNoStdInternalQueueUnbounded => "codegen/no-std-internal-queue-unbounded",
+            CodegenInlineValueOverStackBudget => "codegen/inline-value-over-stack-budget",
             AlgorithmConstNotFoldable => "algorithm/const-not-foldable",
             AlgorithmConstFoldBudgetExceeded => "algorithm/const-fold-budget-exceeded",
             AlgorithmConstYieldTypeMismatch => "algorithm/const-yield-type-mismatch",
@@ -16629,6 +16642,25 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![document.clone(), reason.clone()],
         },
+        // docs/adr/0086, section 16.11: the value names the payload and its
+        // largest part, so a document whose overflow moves to another payload
+        // or part gets a new id; the budget and the storage are the build's, and
+        // where it is written is the record's position, not a key.
+        GenerateError::CodegenInlineValueOverStackBudget {
+            document,
+            value,
+            bytes: _,
+            budget: _,
+            inline: _,
+            at: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenInlineValueOverStackBudget,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![document.clone(), value.clone()],
+        },
         GenerateError::ConstNotFoldable {
             algorithm,
             const_name,
@@ -22841,6 +22873,23 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:e482edbd3749d0d1","code":"codegen/no-std-internal-queue-unbounded","stage":"generate","spec":"ADR 0076","message":"Rust no_std variant of 'demo' has no proven depth for its internal queue: an internal event `go` starts a microstep that raises more, and what that raises leads back to it, so the internal events of one macrostep are not bounded. A bare-metal queue holds a fixed count and a push past it stops the program, so only a depth the generator proves sizes it: bound what one macrostep raises for itself, or generate the document without --no-std (ADR 0076)"}"#,
             ),
+            (
+                // An event payload, which a frame always holds whole, past the
+                // stack budget (docs/adr/0086, section 16.11).
+                "forge/codegen-inline-value-over-stack-budget",
+                GenerateError::CodegenInlineValueOverStackBudget {
+                    document: "demo".into(),
+                    value: "the payload of `frame.arrived` (its largest part `chunks`, of \
+                            type `list<string[4096]>[4096]`, at least 16777216 bytes)"
+                        .into(),
+                    bytes: 16_777_220,
+                    budget: 2_097_152,
+                    inline: true,
+                    at: None,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1f7735f721829f0a","code":"codegen/inline-value-over-stack-budget","stage":"generate","spec":"ADR 0086 §16.11","message":"Rust machine 'demo' keeps its collections in itself (`Inline`), and the payload of `frame.arrived` (its largest part `chunks`, of type `list<string[4096]>[4096]`, at least 16777216 bytes) reserves at least 16777220 bytes in place, past the stack budget of 2097152 bytes: a frame that holds it whole overflows the stack. Keep its collections on the heap (`platform.class: ap`, `--platform-class ap`, or `compile_scxml_for_class(.., PlatformClass::Ap)` in a build script), lower the bounds it holds, or state the stack its threads are given (`platform.stack_budget`) (ADR 0086 §16.11)"}"#,
+            ),
             // ── Algorithm kind sema (SCE Protocol-Synthesis RFC §synth-5-A) ───────
             (
                 "forge/algorithm-local-shadows-param",
@@ -28266,6 +28315,9 @@ mod tests {
             | CodegenNoStdInvokeNotSupported
             | CodegenNoStdSchedulerUnbounded
             | CodegenNoStdInternalQueueUnbounded
+            // docs/adr/0086, section 16.11: the repair is the author's (the
+            // class, the bounds or the stack): no candidate list.
+            | CodegenInlineValueOverStackBudget
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch
@@ -29359,6 +29411,7 @@ mod tests {
                 | CodegenNoStdInvokeNotSupported
                 | CodegenNoStdSchedulerUnbounded
                 | CodegenNoStdInternalQueueUnbounded
+                | CodegenInlineValueOverStackBudget
                 | AlgorithmConstNotFoldable
                 | AlgorithmConstFoldBudgetExceeded
                 | AlgorithmConstYieldTypeMismatch
@@ -29811,9 +29864,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            759,
+            760,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 759 distinct variants to match the DiagnosticCode \
+             expected 760 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30685,6 +30738,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // `locate_codegen_error`; the scenarios generate without
             // `--no-std`, so none raises it (docs/adr/0076).
             | CodegenNoStdInternalQueueUnbounded
+            // Raised by the Rust generator after the payload channel is built,
+            // and located on the document's `<scxml>` through
+            // `locate_codegen_error`; no scenario's machine carries a payload
+            // past the stack budget (docs/adr/0086, section 16.11).
+            | CodegenInlineValueOverStackBudget
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch
