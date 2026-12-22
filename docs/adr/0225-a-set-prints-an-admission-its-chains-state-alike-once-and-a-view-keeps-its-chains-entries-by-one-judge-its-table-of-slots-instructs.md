@@ -31,6 +31,9 @@
 - Amended: 2026-12-20 (D4: the arms of a dispatching codec that are one shape are read by one body whatever their
   build makes of them: a view that reaches no chain, the entry points of a hot body, and a codec its build lists as a
   table whose forms no table states, at a downstream consumer's request for one read of its declarations alike).
+- Amended: 2026-12-22 (D7, eighth amendment: the keep holds a keeper of bodies as a type, which keeps the body of
+  a kept identity as its codec's view where the walk reads it, docs/adr/0180, D6, amendment of 2026-12-22; at a
+  downstream consumer's request to read such a body once).
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -462,7 +465,7 @@ the code after the read need not read it again. It is not done here. The judgeme
 rules name and drops the view it read; to hand that view on, the hook's `entry` would take a view of each body codec,
 a type no judgement generic over nothing can name, or a keep would hold the body's view in place of the entry, which
 changes what a view keeps and what every backend's kept accessor answers (docs/adr/0229, D4). Either is a decision
-of its own.
+of its own. The second is taken by the eighth amendment below and docs/adr/0180, D6, amendment of 2026-12-22.
 
 No verdict moves, and no entry is shown, kept or noted otherwise; no generated code changes.
 
@@ -775,6 +778,41 @@ of the table's bound.
   `rule.admit(reader, carrier, &mut seen)` and keeps it by `rule.placed(admitted.rank)`.
 
 No verdict moves, and no byte a codec reads or writes.
+
+Eighth amendment of 2026-12-22, at the same consumer's request: its read of a get read the body of the timestamp
+twice, once by the walk to judge it and once by its own code from the entry the view kept. The second amendment of
+2026-12-20 left the choice between handing the body's view to the hook and keeping it in place of the entry, as a
+decision of its own. It is taken here: the keep holds the body's view (docs/adr/0180, D6, amendment of 2026-12-22, which
+states what the field holds, the feature rule, the observer's read and the printed form).
+
+- **The keeper is a type of the keep.** `Kept<'n, E, K, J = (), F = NoFirst, B = NoBodies>`, and
+  `Kept::keeping_bodies(keeper)` makes `B` the keeper's type, as `judging` and `heading` make `J` and `F` (seventh
+  amendment). `KeepsBodies<'f, H>` says whether the keeper keeps a body at all (`KEEPS`), how many slots it holds after
+  the slots of the entries (`SLOTS`), whether it keeps the body of a slot (`keeps`), and `keep`, which reads the body
+  by the codec of its number, shows it to the hook and keeps it. `NoBodies` keeps none, so a walk whose view keeps
+  no body holds no test of it.
+- **The walk asks the rule for the entry's places once and the keeper for the body.** `walk_chain_with` reads
+  `rule.placed(rank)` once for each admitted entry, where the view keeps or notes, and hands it to both
+  `body_step_keeping` and `Kept::counted`. `body_step_keeping` calls `keep_entry_body` where the keeper keeps the
+  slot's body and the reader carries a set, and `body_step` otherwise. `keep_entry_body` is one function out of line
+  for each keeper and hook; it finds the body (`ChainAdmit::known_body`), has the keeper read and keep it, and records
+  a refusal as the entry's. A slot past the entries' is no entry's, so `Kept::counted` writes nothing to it.
+- **The generator prints the keeper.** It prints one for each chain that keeps a body as its view:
+  `{Codec}{Chain}Kept`, a borrow of each such field, bound to the hook trait of the chain's bodies. Its `keep` matches
+  the slot. Where the number is the document's codec, it reads the body once and keeps that view. Where a set chose
+  another codec, it reads the body by the set's bodies (`ChainBodiesShown::read`) and then by the document's codec
+  for the field, none where that codec refuses. A slot it does not keep is read by the bodies as before.
+- **What it costs a hand-written walk.** An override of `ChainHook::walk` takes the keep as
+  `&mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>` and calls
+  `walk_chain_with::<W, Self, A, _, K>`. A generated read binds its keep as `Kept<'_, E, K, _, _, _>` where it keeps
+  a body. A walk that keeps no body keeps its text but for the turbofish.
+- **What the runtime counts.** `a_body_the_view_keeps_is_kept_as_its_view_by_the_walks_one_read` counts the calls
+  of the out-of-line body steps (`crate::calls`, compiled in the runtime's own tests alone): one `keep_entry_body`
+  for each entry of the kept identity, and no `judge_entry_body` or `read_entry_body`. That is a count of calls,
+  not of instructions.
+
+No verdict moves, and no byte a codec reads or writes. An observer's read keeps no body, where it kept the entry
+(docs/adr/0180, D6, amendment of 2026-12-22).
 
 ## Alternatives
 

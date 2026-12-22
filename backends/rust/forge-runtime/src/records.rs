@@ -32,7 +32,8 @@
 use core::marker::PhantomData;
 
 use crate::chain::{
-    walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst, Kept,
+    walk_chain_with, Admits, ChainBodiesShown, ChainSiteRule, EntryCarriers, HoldsFirst,
+    KeepsBodies, Kept,
 };
 use crate::codec::CodecError;
 use crate::law::Judge;
@@ -310,7 +311,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         &mut self,
         reader: &mut SceReader<'f>,
         rule: ChainSiteRule<A>,
-        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>>,
+        keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>,
     ) -> u32
     where
         Self: Sized,
@@ -319,7 +320,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, Self>,
     {
-        walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+        walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
     }
 }
 

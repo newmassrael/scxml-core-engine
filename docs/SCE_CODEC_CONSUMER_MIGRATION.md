@@ -9053,3 +9053,70 @@ of a view changes its type or its value. Generate the views again.
   let mut borrowed = slots.each_mut();
   let mut keep = Kept::new([]).keeping(&mut borrowed);
   ```
+
+## A Rust view keeps the body of a kept identity as its codec's view (ADR 0180, D6, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict. Generate the
+views again.
+
+- **A field kept as a body's view changes its type.** An identity whose `<sce:known>` states `keep` and `body` and no
+  `feature` is kept as the view of its `body` codec: the field is `Maybe<{module}::{Codec}View>` where it was
+  `Maybe<{EntryCodec}View>`. Code that read the entry and then read its body reads the field:
+
+  ```rust
+  // Was: the entry, its body read again by its codec.
+  let stamp = view.timestamp.as_option().map(|entry| entry_body_timestamp(entry));
+  // Now: the body's view, read once by the walk.
+  let stamp: Option<&CodecZenohTimestampExtView<'_>> = view.timestamp.as_option();
+  ```
+
+  Which entry is kept does not change: the last one of the identity under `repeat="last"`.
+- **An identity under a `feature` keeps its entry,** as a field of the parts is only an identity kept in every build
+  (`tail`, ADR 0180, amendment of 2026-12-18). The type of a kept field therefore depends on whether its identity
+  states a `feature`. Adding or dropping `feature` on an identity that states `keep` and `body` changes the field
+  between `Maybe` of the body's view and `Maybe` of the entry's view. An identity with `keep` and no `body`, or whose
+  body only an admission set reads, keeps its entry as before.
+- **An observer's read keeps no body.** This is a change of behaviour. A read from `SceCursor::observing()` reads no
+  body, so a field kept as a body's view is none in it, where it held the entry. An observer that needs the entry
+  reads it from the chain's list (`view.extensions.iter()`). A participant's read keeps the body as above.
+- **A set that reads the body by another codec.** Where the reader's set names another codec for a kept body
+  (`<sce:body chain=".." id=".." codec=".."/>`), the body is read by the set's codec and shown to the hook as
+  before, then read again by the document's codec for the field. Where the document's codec refuses it, the field is
+  none and the frame is read.
+- **Such a codec is printed in a build that makes tables.** No table keeps a body, so the codec's unit says why: "the
+  chain `..` keeps the body of the identity `..` as its view (keep="..")". Every build reads and writes it by its
+  printed body. A build that lists it as a table (`ColdCodecs::Tables`) generates it printed, as it does a chain
+  placed by identity.
+- **`Kept` takes a keeper of bodies as its sixth type, and `ChainHook::walk` takes it.** `Kept<'n, E, K, J, F, B =
+  NoBodies>`; `.keeping_bodies(keeper)` makes `B` the keeper's type, which implements `KeepsBodies<'f, H>`. A
+  generated read binds its keep as `Kept<'_, E, K, _, _, _>` where it keeps a body. An override of `ChainHook::walk`,
+  and every call of `walk_chain_with`, names the new parameter:
+
+  ```rust
+  // Was:
+  fn walk<W, A, const K: usize>(
+      &mut self,
+      reader: &mut SceReader<'f>,
+      rule: ChainSiteRule<A>,
+      keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>>,
+  ) -> u32
+  where /* as before */
+  {
+      walk_chain_with::<W, Self, A, K>(reader, self, rule, keep)
+  }
+
+  // Now: the keeper of bodies is the keep's sixth type, inferred at the call.
+  fn walk<W, A, const K: usize>(
+      &mut self,
+      reader: &mut SceReader<'f>,
+      rule: ChainSiteRule<A>,
+      keep: &mut Kept<'_, E, K, impl Judge<E>, impl HoldsFirst<E>, impl KeepsBodies<'f, Self>>,
+  ) -> u32
+  where /* as before */
+  {
+      walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
+  }
+  ```
+
+  `KeepsBodies` and `NoBodies` are in `sce_forge_runtime::codec`. A walk written by hand that keeps no body hands a
+  keep made by `Kept::new`, whose keeper is `NoBodies`, and needs nothing else.

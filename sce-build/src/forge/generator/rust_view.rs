@@ -1390,6 +1390,10 @@ pub(super) struct ChainNotes<'a> {
     /// The local the slots of the kept entries are held in, `_slots_{chain}`,
     /// where the view keeps an entry of the chain ([`chain_slots_local`]).
     pub slots: String,
+    /// The type that keeps the bodies the view keeps of the chain as their
+    /// views, and the local it is held in ([`chain_bodies_kept_name`],
+    /// [`chain_bodies_kept_local`]), where it keeps one.
+    pub bodies_kept: (String, String),
     /// The chain's admission, by the name of its entry in the tables of the
     /// chains its rule names it in ([`crate::forge::chain_tables`],
     /// docs/adr/0225, D7, fifth amendment), and the count of the identities
@@ -1442,29 +1446,72 @@ pub(super) fn chain_slots_local(chain: &str) -> String {
     )
 }
 
+/// The type that keeps the bodies the view of the codec `codec` keeps of its
+/// chain `chain` as their views ([`kept_bodies_item`]): `{Codec}{Chain}Kept`.
+pub(super) fn chain_bodies_kept_name(codec: &str, chain: &str) -> String {
+    format!(
+        "{}{}Kept",
+        filters::to_pascal_case(codec.to_string()),
+        filters::to_pascal_case(chain.to_string())
+    )
+}
+
+/// The local a view's read holds the keep of the bodies it keeps of the chain
+/// `chain` as their views in ([`ChainNotes::bodies_kept`]).
+pub(super) fn chain_bodies_kept_local(chain: &str) -> String {
+    format!(
+        "_bodies_{}",
+        codec_field_local_name(chain, crate::generator::Language::Rust)
+    )
+}
+
 /// A field a view keeps the entry of a known identity of one of its chains in
 /// (`keep="<field>"`, docs/adr/0180, D6): its name, the identity, whole, as the
 /// chain's admission knows it (docs/adr/0199, amendment of 2026-12-10), and the
 /// entry's view, by its unit's module as a table's row names it. The field is
 /// a `Maybe` of the entry ([`Self::ty`]), which holds the last entry of the
-/// identity the chain holds, and none where it holds none.
+/// identity the chain holds, and none where it holds none; of the body's view
+/// in place of the entry where the view keeps the body ([`Self::body`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct KeptField {
     pub id: String,
     pub identity: u64,
     pub entry: String,
+    /// The codec the identity's body is read by and its view, where the view
+    /// keeps the body as that view (docs/adr/0180, D6, amendment of
+    /// 2026-12-22): an identity whose document names the codec of its body
+    /// and that every build knows. `None` where the field keeps the entry.
+    pub body: Option<KeptBody>,
+}
+
+/// The body a view keeps as its view in a field of its own ([`KeptField::body`]):
+/// the codec it is read by and that codec's view, by its unit's module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct KeptBody {
+    pub codec: BodyCodec,
+    pub view: String,
 }
 
 impl KeptField {
-    /// The type of the field: a `Maybe` of the entry's view.
+    /// The type of the field: a `Maybe` of the entry's view, or of the body's
+    /// where the field keeps the body.
     pub(super) fn ty(&self) -> String {
-        format!("{RUNTIME_CODEC}::Maybe<{}>", self.entry)
+        let held = self.body.as_ref().map_or(&self.entry, |body| &body.view);
+        format!("{RUNTIME_CODEC}::Maybe<{held}>")
     }
 }
 
 /// The fields a view keeps an entry of the chain `chain` in ([`KeptField`]),
 /// in the order its admission states them; none for a chain that states no
-/// admission or keeps no entry.
+/// admission or keeps no entry. An identity whose document names the codec of
+/// its body and that every build knows keeps the body as that codec's view
+/// (docs/adr/0180, D6, amendment of 2026-12-22), which `imports` holds: every
+/// import of the document, those it names only as a body's codec among them.
+/// One known only in a build with a feature keeps its entry, as a chain that
+/// writes its kept identities from fields of their own holds only those every
+/// build knows (docs/adr/0180, amendment of 2026-12-18): the body's codec is
+/// compiled only in such a build (docs/adr/0072), so no field of every build
+/// could name its view.
 pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<KeptField> {
     let BitSize::TlvChain {
         admission: Some(admission),
@@ -1498,10 +1545,33 @@ pub(super) fn kept_fields(chain: &CodecField, imports: &[ImportContext]) -> Vec<
         .iter()
         .filter_map(|known| {
             let keep = known.keep.as_ref()?;
+            let body = known
+                .body
+                .as_deref()
+                .filter(|_| known.keeps_its_body())
+                .map(|body| {
+                    let codec = imports
+                        .iter()
+                        .find(|i| i.alias == body && i.kind == "codec")
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "the body codec `{body}` the field `{keep}` keeps reached a                                  print that holds no import of it"
+                            )
+                        });
+                    KeptBody {
+                        codec: BodyCodec::of(codec),
+                        view: format!(
+                            "{}::{}",
+                            codec.module,
+                            view_type(imports, body, &codec.type_name)
+                        ),
+                    }
+                });
             Some(KeptField {
                 id: codec_field_local_name(keep, crate::generator::Language::Rust),
                 identity: spans.whole(known.id, known.mandatory),
                 entry: entry.clone(),
+                body,
             })
         })
         .collect()
@@ -1518,6 +1588,120 @@ pub(super) fn kept_fields_context(m: &CodecModel, imports: &[ImportContext]) -> 
         .map(|kept| serde_json::json!({ "id": kept.id, "ty": kept.ty() }))
         .collect();
     serde_json::Value::Array(kept)
+}
+
+/// The type that keeps the bodies the view keeps of a chain as their views
+/// (docs/adr/0180, D6, amendment of 2026-12-22), the runtime's `KeepsBodies`
+/// for a hook of the chain's bodies (`bodies`, [`ChainBodiesPlan`]): a borrow
+/// of the place of each such body, the view's field or the local its value is
+/// built of ([`ChainNotes::kept_slots`]), and a keep of each body by the slot
+/// the site's rule places its rank in, after the slots of the entries the view
+/// keeps ([`ChainNotes::slotted`]). A body read by the codec its field holds
+/// the view of is read once, its view shown to the hook where the hook looks
+/// at it and kept; one a set reads by another codec is read as the chain's
+/// bodies read it, which judges and shows it, and then by the codec of the
+/// field, whose view is kept where it reads it whole and none kept where it
+/// refuses it, so the field holds the view of the last entry's body by that
+/// codec under every set; a slot of no body of the view is read as the
+/// chain's bodies read it. `None` where the view keeps no body of the chain.
+pub(super) fn kept_bodies_item(notes: &ChainNotes<'_>, bodies: &ChainBodiesPlan) -> Option<String> {
+    if !notes.keeps_bodies() {
+        return None;
+    }
+    let (name, _) = &notes.bodies_kept;
+    let hook = bodies.hook_at("'a").unwrap_or_else(|| {
+        panic!("the chain whose bodies `{name}` keeps reads no body by a codec")
+    });
+    let path = &bodies.bodies;
+    let first = notes.entries().count();
+    let kept: Vec<(usize, &KeptField, &KeptBody)> = notes
+        .slotted()
+        .enumerate()
+        .filter_map(|(slot, kept)| kept.body.as_ref().map(|body| (slot, kept, body)))
+        .collect();
+    let borrows = kept.iter().any(|(_, kept, _)| kept.ty().contains("'a"));
+    let generics = if borrows { "<'k, 'a>" } else { "<'k>" };
+    let fields: String = kept
+        .iter()
+        .map(|(_, kept, _)| format!("    {}: &'k mut {},\n", kept.id, kept.ty()))
+        .collect();
+    let read_by_set = format!(
+        "<{path} as {RUNTIME_CODEC}::ChainBodiesShown<'a, H>>::read(\n\
+         {{indent}}    frame, hook, entry_of, number, body, refuse_unread,\n\
+         {{indent}})"
+    );
+    let arms: String = kept
+        .iter()
+        .map(|(slot, kept, body)| {
+            let walk = &body.codec.walk;
+            let id = &kept.id;
+            let read = format!("{RUNTIME_CODEC}::read_known_body::<{walk}>(body, refuse_unread)");
+            [
+                format!("            {slot} => {{"),
+                format!("                const NUMBER: u8 = {RUNTIME_CODEC}::codec_number("),
+                format!("                    <{path} as {RUNTIME_CODEC}::ChainBodies>::CODECS,"),
+                format!("                    \"{}\",", body.codec.document),
+                "                );".to_string(),
+                "                if number == NUMBER {".to_string(),
+                format!("                    let view = {read}?;"),
+                format!(
+                    "                    {RUNTIME_CODEC}::show_body(frame, hook, entry_of, &view, body);"
+                ),
+                format!("                    self.{id}.set(view);"),
+                "                } else {".to_string(),
+                format!(
+                    "                    {}?;",
+                    read_by_set.replace("{indent}", "                    ")
+                ),
+                format!("                    *self.{id} = {read}"),
+                "                        .ok()".to_string(),
+                "                        .into();".to_string(),
+                "                }".to_string(),
+                "                Ok(())".to_string(),
+                "            }".to_string(),
+            ]
+            .join("\n")
+                + "\n"
+        })
+        .collect();
+    let last = first + kept.len();
+    let count = kept.len();
+    let others = read_by_set.replace("{indent}", "            ");
+    Some(format!(
+        "/// The keep of the bodies the view keeps of the chain as their views\n\
+         /// (docs/adr/0180, D6, amendment of 2026-12-22): each the view of the\n\
+         /// codec its field names, read once where the walk reads the body.\n\
+         struct {name}{generics} {{\n\
+         {fields}\
+         }}\n\
+         \n\
+         impl<'k, 'a, H: ?Sized + {hook}> {RUNTIME_CODEC}::KeepsBodies<'a, H> for {name}{generics} {{\n    \
+             const KEEPS: bool = true;\n    \
+             const SLOTS: usize = {count};\n\
+         \n    \
+             #[inline(always)]\n    \
+             fn keeps(&self, slot: usize) -> bool {{\n        \
+                 ({first}..{last}).contains(&slot)\n    \
+             }}\n\
+         \n    \
+             #[inline(always)]\n    \
+             fn keep(\n        \
+                 &mut self,\n        \
+                 frame: &mut {RUNTIME_CODEC}::SceReader<'a>,\n        \
+                 hook: &mut H,\n        \
+                 entry_of: (&'static {RUNTIME_CODEC}::ChainSite, u64),\n        \
+                 number: u8,\n        \
+                 body: &'a [u8],\n        \
+                 refuse_unread: bool,\n        \
+                 slot: usize,\n    \
+             ) -> Result<(), {RUNTIME_CODEC}::Refusal> {{\n        \
+                 match slot {{\n\
+         {arms}            \
+                     _ => {others},\n        \
+                 }}\n    \
+             }}\n\
+         }}\n"
+    ))
 }
 
 impl ChainNotes<'_> {
@@ -1596,8 +1780,9 @@ impl ChainNotes<'_> {
     /// and D7, fifth amendment), entries of the tables of the chains: where
     /// the view keeps an entry of the chain, the slot of each rank, made by
     /// the chain's admission, the entry of those tables named `Self::{admit}`,
-    /// of each kept identity and its slot, in the order the admission states
-    /// them; and where the scan notes the kinds by rank ([`Self::ranked`]),
+    /// of each kept identity and its slot, those whose entry the view keeps in
+    /// the order the admission states them and after them those whose body it
+    /// keeps as its view ([`Self::slotted`]); and where the scan notes the kinds by rank ([`Self::ranked`]),
     /// the kind of each rank, made alike; each none otherwise. An identity
     /// this build does not know is kept in no slot by the admission itself
     /// (docs/adr/0199, D3), and noted as in every build.
@@ -1617,8 +1802,7 @@ impl ChainNotes<'_> {
             })
         };
         let slots = self
-            .kept
-            .iter()
+            .slotted()
             .enumerate()
             .map(|(slot, kept)| format!("({:#x}, {slot})", kept.identity))
             .collect();
@@ -1633,14 +1817,18 @@ impl ChainNotes<'_> {
 
     /// What the keep the view's scan of the chain hands the walker is made with
     /// besides the inputs its first entry is read with (docs/adr/0225, D7):
-    /// the slots of the kept entries ([`Self::around`]), where the view keeps
-    /// an entry of the chain, and where the scan notes the kinds by rank, where
+    /// the slots of the kept entries ([`Self::kept_slots`]), where the view keeps
+    /// an entry of the chain, the keep of the bodies it keeps as their views
+    /// (docs/adr/0180, D6, amendment of 2026-12-22), where it keeps one, and where the scan notes the kinds by rank, where
     /// it notes the first entry of each ([`NOTED_KINDS`]), each filled by the
     /// runs of places of the site's rule ([`Self::rule_places`]).
     fn keep(&self) -> String {
         let mut keep = String::new();
-        if !self.kept.is_empty() {
+        if self.entries().next().is_some() {
             keep.push_str(&format!(".keeping(&mut {})", self.slots));
+        }
+        if self.keeps_bodies() {
+            keep.push_str(&format!(".keeping_bodies({})", self.bodies_kept.1));
         }
         if !self.ranked.is_empty() {
             keep.push_str(&format!(".noting(&mut {NOTED_KINDS})"));
@@ -1648,18 +1836,47 @@ impl ChainNotes<'_> {
         keep
     }
 
-    /// The statement that makes the slots of the entries the view keeps of the
-    /// chain (docs/adr/0180, D6) before the view's statement of it, none where
-    /// it keeps none: each place an entry is kept in made none, and the slots
-    /// the keep fills ([`Self::keep`]) a borrow of each, so an absent chain
-    /// keeps none and the walk keeps each entry where the view holds it, with
-    /// no array of slots copied out after it (docs/adr/0227, amendment of
-    /// 2026-12-22). Read as a value, each place is the local `_kept_{field}`
-    /// the view's value is built of; read into the place its caller names
-    /// (`in_place`), it is the view's own field there.
+    /// The entries the view keeps of the chain ([`KeptField::body`] none), in
+    /// the order the admission states them.
+    fn entries(&self) -> impl Iterator<Item = &KeptField> {
+        self.kept.iter().filter(|kept| kept.body.is_none())
+    }
+
+    /// The bodies the view keeps of the chain as their views, in the order the
+    /// admission states them.
+    fn bodies(&self) -> impl Iterator<Item = &KeptField> {
+        self.kept.iter().filter(|kept| kept.body.is_some())
+    }
+
+    /// Whether the view keeps the body of some identity of the chain as its
+    /// view (docs/adr/0180, D6, amendment of 2026-12-22).
+    pub(super) fn keeps_bodies(&self) -> bool {
+        self.bodies().next().is_some()
+    }
+
+    /// Every field the view keeps of the chain in the order of the slots the
+    /// site's rule places them in: the entries first, so the keep's slots are
+    /// theirs, and the bodies after them, the slots the keep of the bodies
+    /// keeps them in ([`kept_bodies_item`]), which the keep of an entry passes.
+    fn slotted(&self) -> impl Iterator<Item = &KeptField> {
+        self.entries().chain(self.bodies())
+    }
+
+    /// The statement that makes the places the view keeps the chain's entries
+    /// and bodies in before the view's statement of it (docs/adr/0180, D6),
+    /// none where it keeps none: each place made none, so an absent chain
+    /// keeps none; the slots the keep fills ([`Self::keep`]) a borrow of the
+    /// place of each entry, so the walk keeps each entry where the view holds
+    /// it, with no array of slots copied out after it (docs/adr/0227,
+    /// amendment of 2026-12-22); and the keep of the bodies a borrow of the
+    /// place of each body (docs/adr/0180, D6, amendment of 2026-12-22). Read as
+    /// a value, each place is the local `_kept_{field}` the view's value is
+    /// built of; read into the place its caller names (`in_place`), it is the
+    /// view's own field there.
     pub(super) fn kept_slots(&self, in_place: bool) -> Option<String> {
-        let first = self.kept.first()?;
-        let ty = first.ty();
+        if self.kept.is_empty() {
+            return None;
+        }
         let place = |kept: &KeptField| {
             if in_place {
                 format!("{RUST_DECODE_OUT}.{}", kept.id)
@@ -1667,31 +1884,44 @@ impl ChainNotes<'_> {
                 format!("_kept_{}", kept.id)
             }
         };
-        let mut made = String::new();
+        let mut made: Vec<String> = Vec::new();
         for kept in &self.kept {
             let place = place(kept);
             if in_place {
-                made.push_str(&format!(
-                    "{place} = {RUNTIME_CODEC}::Maybe::none();\n        "
-                ));
+                made.push(format!("{place} = {RUNTIME_CODEC}::Maybe::none();"));
             } else {
-                made.push_str(&format!(
-                    "let mut {place}: {ty} = {RUNTIME_CODEC}::Maybe::none();\n        "
+                made.push(format!(
+                    "let mut {place}: {} = {RUNTIME_CODEC}::Maybe::none();",
+                    kept.ty()
                 ));
             }
         }
-        let borrowed: Vec<String> = self
-            .kept
-            .iter()
-            .map(|kept| format!("&mut {}", place(kept)))
-            .collect();
-        made.push_str(&format!(
-            "let mut {}: [&mut {ty}; {}] = [{}];",
-            self.slots,
-            self.kept.len(),
-            borrowed.join(", ")
-        ));
-        Some(made)
+        if let Some(first) = self.entries().next() {
+            let borrowed: Vec<String> = self
+                .entries()
+                .map(|kept| format!("&mut {}", place(kept)))
+                .collect();
+            made.push(format!(
+                "let mut {}: [&mut {}; {}] = [{}];",
+                self.slots,
+                first.ty(),
+                borrowed.len(),
+                borrowed.join(", ")
+            ));
+        }
+        if self.keeps_bodies() {
+            let borrowed: Vec<String> = self
+                .bodies()
+                .map(|kept| format!("{}: &mut {}", kept.id, place(kept)))
+                .collect();
+            made.push(format!(
+                "let {} = {} {{ {} }};",
+                self.bodies_kept.1,
+                self.bodies_kept.0,
+                borrowed.join(", ")
+            ));
+        }
+        Some(made.join("\n        "))
     }
 
     /// `stmt`, the view's statement of the chain, with the notes it fills
@@ -2970,8 +3200,12 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
         Some(view) => format!("{view}<'_>"),
         None => notes.entry.to_string(),
     };
+    // docs/adr/0180, D6, amendment of 2026-12-22: the keep of the bodies the
+    // view keeps as their views is a type of the keep too, which a keep of no
+    // body leaves at its default.
+    let bodies = if notes.keeps_bodies() { ", _" } else { "" };
     let keep = format!(
-        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
+        "let mut _keep: {RUNTIME_CODEC}::Kept<'_, {entry}, {inputs}, _, _{bodies}> = {RUNTIME_CODEC}::Kept::new([{args}]){kept}{heading}{judging};\n            ",
         args = list.start_args(),
         kept = notes.keep(),
     );
@@ -3194,6 +3428,7 @@ mod tests {
             id: id.to_string(),
             identity,
             entry: entry.to_string(),
+            body: None,
         };
         let mut notes = ChainNotes {
             local: chain_notes_local("exts"),
@@ -3201,6 +3436,10 @@ mod tests {
             ranked: Vec::new(),
             kept: vec![kept("shm", 0x4), kept("value", 0x43)],
             slots: chain_slots_local("exts"),
+            bodies_kept: (
+                chain_bodies_kept_name("codec", "exts"),
+                chain_bodies_kept_local("exts"),
+            ),
             admit: None,
             entry,
         };
@@ -3226,6 +3465,121 @@ mod tests {
             (notes.kept_slots(false), notes.kept_slots(true)),
             (None, None)
         );
+    }
+
+    /// docs/adr/0180, D6, amendment of 2026-12-22: a body the view keeps as
+    /// its view is kept in a slot after those of the entries it keeps, whatever
+    /// the order its admission states them in; its place is made none and
+    /// borrowed by the keep of the bodies, which no array of slots holds; and
+    /// that keep reads it by the codec its field names, falling back to the
+    /// chain's bodies for any other codec and any other slot.
+    ///
+    /// Turns red where `ChainNotes::slotted` numbers a body among the entries,
+    /// where `ChainNotes::kept_slots` puts a body in the slots of the entries
+    /// or leaves its place unmade, where `ChainNotes::keep` hands the walk no
+    /// keep of the bodies, or where `kept_bodies_item` keeps another slot or
+    /// keeps the view of a body read by another codec than its field's.
+    #[test]
+    fn a_body_kept_as_its_view_is_kept_in_a_slot_after_the_entries() {
+        let entry = "m::EntryView<'a>";
+        let stamp = BodyCodec {
+            walk: "super::stamp::StampWalk".to_string(),
+            document: "stamp".to_string(),
+        };
+        let notes = ChainNotes {
+            local: chain_notes_local("exts"),
+            kinds: Vec::new(),
+            ranked: Vec::new(),
+            kept: vec![
+                KeptField {
+                    id: "stamp".to_string(),
+                    identity: 0x41,
+                    entry: entry.to_string(),
+                    body: Some(KeptBody {
+                        codec: stamp,
+                        view: "super::stamp::StampView<'a>".to_string(),
+                    }),
+                },
+                KeptField {
+                    id: "shm".to_string(),
+                    identity: 0x2,
+                    entry: entry.to_string(),
+                    body: None,
+                },
+            ],
+            slots: chain_slots_local("exts"),
+            bodies_kept: (
+                chain_bodies_kept_name("codec_one", "exts"),
+                chain_bodies_kept_local("exts"),
+            ),
+            admit: Some(("ADMIT_ONE".to_string(), 3)),
+            entry,
+        };
+        assert!(notes.keeps_bodies());
+        assert_eq!(
+            notes.rule_places().0.map(|run| run.expr),
+            Some(
+                "Self::ADMITS[Self::ADMIT_ONE as usize].kept_by_rank::<3>(&[(0x2, 0), (0x41, 1)])"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            notes.keep(),
+            ".keeping(&mut _slots_exts).keeping_bodies(_bodies_exts)"
+        );
+        let entry_ty = format!("{RUNTIME_CODEC}::Maybe<{entry}>");
+        let body_ty = format!("{RUNTIME_CODEC}::Maybe<super::stamp::StampView<'a>>");
+        assert_eq!(
+            notes.kept_slots(true),
+            Some(format!(
+                "_out.stamp = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 _out.shm = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _slots_exts: [&mut {entry_ty}; 1] = [&mut _out.shm];\n        \
+                 let _bodies_exts = CodecOneExtsKept {{ stamp: &mut _out.stamp }};"
+            ))
+        );
+        assert_eq!(
+            notes.kept_slots(false),
+            Some(format!(
+                "let mut _kept_stamp: {body_ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _kept_shm: {entry_ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _slots_exts: [&mut {entry_ty}; 1] = [&mut _kept_shm];\n        \
+                 let _bodies_exts = CodecOneExtsKept {{ stamp: &mut _kept_stamp }};"
+            ))
+        );
+        let plan = ChainBodiesPlan {
+            field: "exts".to_string(),
+            bodies: "super::shared_bodies::SetBodies".to_string(),
+            hook: Some("super::shared_bodies::SetBodiesHook".to_string()),
+            at: Some(0),
+            body_at: 1,
+            own: false,
+            item: None,
+        };
+        let item = kept_bodies_item(&notes, &plan).expect("the view keeps a body");
+        for said in [
+            "struct CodecOneExtsKept<'k, 'a> {\n    \
+             stamp: &'k mut ::sce_forge_runtime::codec::Maybe<super::stamp::StampView<'a>>,\n}",
+            "impl<'k, 'a, H: ?Sized + super::shared_bodies::SetBodiesHook<'a>> \
+             ::sce_forge_runtime::codec::KeepsBodies<'a, H> for CodecOneExtsKept<'k, 'a> {",
+            "const SLOTS: usize = 1;",
+            "(1..2).contains(&slot)",
+            "            1 => {",
+            "<super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS,\n                    \
+             \"stamp\",",
+            "::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)?;",
+            "self.stamp.set(view);",
+            "*self.stamp = ::sce_forge_runtime::codec::read_known_body::<super::stamp::StampWalk>(body, refuse_unread)\n",
+        ] {
+            assert!(item.contains(said), "{said}\n--- in ---\n{item}");
+        }
+        let plain = ChainNotes {
+            kept: notes.kept[1..].to_vec(),
+            ..notes
+        };
+        assert!(!plain.keeps_bodies());
+        assert_eq!(kept_bodies_item(&plain, &plan), None);
+        assert_eq!(plain.keep(), ".keeping(&mut _slots_exts)");
     }
 
     /// The codec of the conformance resource `name`.

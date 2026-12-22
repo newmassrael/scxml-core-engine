@@ -983,15 +983,16 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     let (code, shared) = flat_rust_by_tables(&chain(
         SETS,
         &format!(r#"{ADMITS} reserved-flag="header.ext_id" reserved-value="0xf""#),
-        r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="one_ext"/>
-      <sce:known id="0x2" mandatory="false" feature="transport-shm" keep="shm_ext"/>"#,
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body"/>
+      <sce:known id="0x2" mandatory="false" feature="transport-shm" keep="shm_ext"/>
+      <sce:known id="0x3" mandatory="false" keep="three_ext"/>"#,
     ));
     let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
     for said in [
         format!("scan: &<{SET_CHAINS} as {RUNTIME}ChainTables>::SCANS[{SET_CHAINS}::SCAN_"),
         format!("admit: Some(&<{SET_CHAINS} as {RUNTIME}ChainTables>::ADMITS[{SET_CHAINS}::ADMIT_"),
         format!("slot_of: &const {{ <{SET_CHAINS} as {RUNTIME}ChainTables>::ADMITS[{SET_CHAINS}::ADMIT_"),
-        "as usize].kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]) },".to_string(),
+        "as usize].kept_by_rank::<3>(&[(0x2, 0), (0x3, 1)]) },".to_string(),
         format!("{RUNTIME}KeptEntry {{ at: ::core::mem::offset_of!(Self, shm_ext),"),
         "kept: Some(Self::LAYOUT_EXTS_KEPT),".to_string(),
         "site: &PUSH_MESSAGE_EXTS_SITE,".to_string(),
@@ -1013,7 +1014,7 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
     for said in [
         "const CODECS: &'static [&'static str] = &[\"codec_zenoh_ext_zint\"];".to_string(),
         format!("0 => {RUNTIME}judge_known_body::<{ZINT_WALK}>(reader),"),
-        format!("const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE];"),
+        format!("const NUMBERS: &'static [u8] = &[0, {RUNTIME}NO_PLACE, {RUNTIME}NO_PLACE];"),
         // What the chain admits, the entry of the set's tables, which makes
         // its rules and holds where its bodies' numbers start.
         format!(
@@ -1045,6 +1046,50 @@ fn a_view_read_by_its_table_is_ruled_and_its_hook_answers_no_set() {
             "push_message's hook answers `{unsaid}`:\n{code}"
         );
     }
+}
+
+/// docs/adr/0180, D6, amendment of 2026-12-22: a view that keeps the body of
+/// an identity its document reads by a codec holds the body's view, which no
+/// table's walker reads, so the codec is printed in a build that makes tables
+/// and its unit says why by the chain, the identity and its keep; its field
+/// holds the view of the body's codec, kept by the keep of the bodies the view
+/// prints, beside the slots of the entries it keeps. An identity known under a
+/// feature keeps its entry, as a field a build may leave out does (the tail
+/// precedent of D6), so its field's type is the entry's.
+///
+/// Turns red where `read_of` of `rust_table.rs` lays a table out for a chain
+/// that keeps a body as its view, where `kept_fields` of `rust_view.rs` types
+/// the field by the entry or keeps the body of an identity known under a
+/// feature, or where `keep` hands the walk no keep of the bodies.
+#[test]
+fn a_view_that_keeps_a_body_as_its_view_is_printed_where_a_build_makes_tables() {
+    let (code, _) = flat_rust_cold(&chain(
+        SETS,
+        ADMITS,
+        r#"<sce:known id="0x1" mandatory="false" body="zint_body" keep="one_ext"/>
+      <sce:known id="0x2" mandatory="false" feature="transport-shm" keep="shm_ext"/>"#,
+    ));
+    let entry = "super::codec_chain_admit_entry::CodecChainAdmitEntryView";
+    for said in [
+        "// `PushMessage` is not a table of its value's layout (docs/adr/0180, D1): \
+         // the chain `exts` keeps the body of the identity `0x1` as its view \
+         (keep=\"one_ext\"), which no table's walker reads, so every build reads and \
+         writes it by its printed body."
+            .to_string(),
+        format!("pub one_ext: {RUNTIME}Maybe<super::codec_zenoh_ext_zint::CodecZenohExtZintView>,"),
+        format!("pub shm_ext: {RUNTIME}Maybe<{entry}>,"),
+        "struct PushMessageExtsKept<'k> { one_ext: &'k mut".to_string(),
+        ".keeping(&mut _slots_exts).keeping_bodies(_bodies_exts)".to_string(),
+    ] {
+        assert!(
+            code.contains(&said),
+            "push_message does not print `{said}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("::sce_forge_runtime::table::TableType for PushMessageView"),
+        "push_message's view is read by a table:\n{code}"
+    );
 }
 
 /// docs/adr/0199, amendment of 2026-12-10, on a view read by its table: a
@@ -1108,6 +1153,19 @@ fn a_view_read_by_its_table_is_ruled_where_a_set_reads_a_body_of_it() {
 /// names (docs/adr/0225, D6), each with its whitespace read as one space: a
 /// fresh directory holds it and the fixtures it imports, every codec cold.
 fn flat_rust_by_tables(xml: &str) -> (String, String) {
+    let (root, shared) = flat_rust_cold(xml);
+    assert!(
+        root.contains("::sce_forge_runtime::table::TableType for PushMessageView"),
+        "push_message's view is not read by its table:\n{root}"
+    );
+    (root, shared)
+}
+
+/// What `xml` generates to for Rust with every codec cold, as a build that
+/// makes tables generates it, a table of its view's layout or not, and the
+/// items of its set's module of shared bodies it names, as
+/// [`flat_rust_by_tables`] answers them.
+fn flat_rust_cold(xml: &str) -> (String, String) {
     use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
     let dir = push_message_dir(xml);
     let document = dir.join("push_message.scxml").display().to_string();
@@ -1140,10 +1198,6 @@ fn flat_rust_by_tables(xml: &str) -> (String, String) {
     let root = flat(output.files.iter().map(|(_, code)| code.as_str()).collect());
     let shared = flat(output.shared.iter().map(|item| item.text()).collect());
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        root.contains("::sce_forge_runtime::table::TableType for PushMessageView"),
-        "push_message's view is not read by its table:\n{root}"
-    );
     (root, shared)
 }
 

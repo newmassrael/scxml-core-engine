@@ -19868,7 +19868,11 @@ fn render_codec(
                             // the chain after it, a later gate's kind, a kept
                             // entry, the first entry of a list of one entry or
                             // more, is noted as the scan counts each entry.
-                            let kept = rust_view::kept_fields(f, imports);
+                            // A body the view keeps as its view names its codec,
+                            // which only `every_import` holds where the codec
+                            // reads the body alone (docs/adr/0180, D6,
+                            // amendment of 2026-12-22).
+                            let kept = rust_view::kept_fields(f, every_import);
                             // docs/adr/0225, D2, amendment of 2026-12-17: the
                             // scan notes the kinds the gates ask for by the
                             // rank its admission reads each entry's identity
@@ -19914,6 +19918,10 @@ fn render_codec(
                                 ranked,
                                 kept,
                                 slots: rust_view::chain_slots_local(&f.id),
+                                bodies_kept: (
+                                    rust_view::chain_bodies_kept_name(&m.name, &f.id),
+                                    rust_view::chain_bodies_kept_local(&f.id),
+                                ),
                                 admit,
                                 entry: &entry_view,
                             };
@@ -19941,6 +19949,21 @@ fn render_codec(
                                         bodies,
                                     )
                                     .into(),
+                                );
+                            }
+                            // docs/adr/0180, D6, amendment of 2026-12-22: the
+                            // keep of the bodies the view keeps of the chain as
+                            // their views, a type of this module the read makes
+                            // beside the slots of its entries.
+                            if let Some(item) = bodies
+                                .and_then(|plan| rust_view::kept_bodies_item(&notes, plan))
+                            {
+                                obj.insert("view_chain_bodies_kept".into(), item.into());
+                            } else if notes.keeps_bodies() {
+                                panic!(
+                                    "the chain `{}` keeps a body its codec reads, and no plan \
+                                     of its bodies reached the print",
+                                    f.id
                                 );
                             }
                             let view_chain = rust_view::ViewChain {
@@ -23120,7 +23143,7 @@ fn render_codec(
             // chains in, after the wire's.
             ctx.insert(
                 "view_kept".into(),
-                rust_view::kept_fields_context(m, imports),
+                rust_view::kept_fields_context(m, every_import),
             );
             // The names a view's code may name bare: the runtime's list and its
             // bound where the codec holds a list, and the view of each codec it
