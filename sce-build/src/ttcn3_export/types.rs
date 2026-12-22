@@ -890,7 +890,7 @@ fn view_record(
     let origin = codec.origin();
     let name = unit_name(&record.name);
     let made = key.split_once('#').map_or("", |(_, made)| made);
-    let view = made == crate::forge::record_view::MESSAGE_VIEW;
+    let view = crate::forge::record_view::is_message_view(key);
     names.definition(
         &name,
         if view {

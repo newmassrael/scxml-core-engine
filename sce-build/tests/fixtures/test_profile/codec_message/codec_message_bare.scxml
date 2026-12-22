@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The body of an extension that holds nothing but its header: an arm of no
+  field, a case of no record of the extension's view.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_bare">
+  <datamodel/>
+</scxml>

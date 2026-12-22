@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An extension, an entry of a chain its holder ends by the flag Z of its
+  entries (docs/adr/0102, amendment of 2026-12-22). Its header holds an
+  identifier, a flag M, the two-bit tag of its body and Z. The chain writes Z
+  and the encode the tag, so the view of an entry holds the identifier and M
+  as fields of their own, and the tag no arm names in the record of the
+  catch-all arm, as the narrowest integer of its two bits:
+
+    header_id: uint8
+    header_m: bool
+    arm: union:codec_message_ext_arm
+      bare   (no record)
+      number -> codec_message_number { amount: uint64 }
+      other  -> codec_message_ext_other { enc: uint8 }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_ext">
+  <sce:import src="codec_message_bare.scxml" kind="codec" as="bare"/>
+  <sce:import src="codec_message_number.scxml" kind="codec" as="number"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.enc">
+      <sce:arm value="0x00" type="bare" default="true"/>
+      <sce:arm value="0x01" type="number"/>
+      <sce:default type="bare"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

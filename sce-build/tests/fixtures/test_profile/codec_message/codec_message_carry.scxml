@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The body of a carry, a unit of a batch that holds envelopes: a sequence
+  number, then envelopes read to the end of the frame. A carry is the last
+  unit of its batch, since a decode reads its envelopes to the end of the
+  frame (docs/adr/0102, amendment of 2026-12-22).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_carry">
+  <sce:import src="codec_message_envelope.scxml" kind="codec" as="envelope"/>
+  <datamodel>
+    <sce:field id="sn" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
+    <sce:repeat id="envelopes" type="envelope" sce:byte="1" until-eof="true"
+                max-count="4"/>
+  </datamodel>
+</scxml>

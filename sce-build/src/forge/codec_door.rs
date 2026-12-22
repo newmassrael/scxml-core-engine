@@ -18,20 +18,35 @@
 //! fields. A field the encoding derives (a length, a count, the tag of an arm)
 //! is held by no view, and the codec's encode writes it from what it holds.
 //!
+//! A carrier of flags the view holds by the flags the encoding does not derive
+//! ([`crate::forge::record_view::held_fields`]) is written from those flags,
+//! the derived bits left clear for the encode to write, and read into them
+//! (docs/adr/0102, amendment of 2026-12-22). Where a variant reads its tag
+//! from its arm's first byte (`<sce:peek-byte>`), the door writes the arm's
+//! tag into that byte of the body, since the body's encode writes the byte it
+//! holds: a declared arm's tag, or the tag the record of the catch-all arm
+//! holds.
+//!
 //! What the door has no form for yet is refused by name
 //! (`generate/unsupported-feature`) where a configuration's port type names
 //! the codec: a codec that is not positional (a CBOR or a content-line codec,
-//! whose view the export writes), a field that may be absent, an arm a build
-//! compiles under a feature or crosses, and a variant that reads its tag from
-//! a part of a byte.
+//! whose view the export writes), an arm a build compiles under a feature or
+//! crosses, a variant whose tag leaves flags out of its field (`tag-except`),
+//! and an arm of a variant that reads its tag from the arm's first byte whose
+//! view holds no field while that tag is no fixed flag of its body.
 
 use std::path::Path;
 
+use crate::forge::codec_roles::ElementId;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecVariant, ForgeImport, ForgeKind, TestPortTypeModel,
+    BitSize, CodecEncoding, CodecField, CodecVariant, ForgeImport, ForgeKind, SceType,
+    TestPortTypeModel,
 };
-use crate::forge::record_view::{read_codec, ReadCodec, ARM_FIELD, OTHER_ARM};
+use crate::forge::record_view::{
+    chain_written, held_fields, other_tag, peek_written, read_codec, FlagPart, Held, ReadCodec,
+    Refused, ARM_FIELD, OTHER_ARM,
+};
 use crate::forge::value_type::{ScopedRecord, ScopedUnion, ValueType};
 
 /// A codec as its door crosses it: the codec, the record of its view, the
@@ -77,6 +92,40 @@ pub enum DoorField {
     /// The entries of a repeated field or of a chain, each the view of the
     /// codec it is read by.
     Records { id: String, codec: Box<DoorCodec> },
+    /// A field the value may not hold (`sce:present-if`), held as an optional
+    /// field of the view: what it is where the value holds it.
+    Optional { id: String, held: Box<DoorField> },
+    /// A carrier of flags the view holds by the flags the encoding does not
+    /// derive, each a field of the view (`parts`), of the unsigned integer
+    /// type `carrier`; and the tag the door writes into it, where a variant
+    /// reads the tag of the arm the codec is the body of from it.
+    Flags {
+        id: String,
+        carrier: SceType,
+        parts: Vec<FlagPart>,
+        tag: Option<DoorTag>,
+    },
+}
+
+/// A tag the door writes into a carrier of the body of an arm of a variant
+/// that reads its tag from the arm's first byte (`<sce:peek-byte>`): at
+/// `bit`, of `width` bits, the arm's own tag or the tag the record of the
+/// catch-all arm holds.
+#[derive(Debug, Clone)]
+pub struct DoorTag {
+    pub bit: u32,
+    pub width: u32,
+    pub value: DoorTagValue,
+}
+
+/// What a [`DoorTag`] writes.
+#[derive(Debug, Clone)]
+pub enum DoorTagValue {
+    /// The tag a declared arm is read by.
+    Arm(u64),
+    /// The tag the record of the catch-all arm holds, as the field of that
+    /// id beside the body's.
+    Held(String),
 }
 
 impl DoorField {
@@ -87,7 +136,9 @@ impl DoorField {
             | DoorField::Bytes { id }
             | DoorField::Text { id }
             | DoorField::Record { id, .. }
-            | DoorField::Records { id, .. } => id,
+            | DoorField::Records { id, .. }
+            | DoorField::Optional { id, .. }
+            | DoorField::Flags { id, .. } => id,
         }
     }
 }
@@ -163,15 +214,29 @@ pub fn doors(
         let codec = read_codec(dir, std::slice::from_ref(import), alias).ok_or_else(|| {
             at_the_import(format!("the codec '{}' could not be read", import.src))
         })?;
-        let door = plan(&codec, &view.record).map_err(at_the_import)?;
+        let door = plan(&codec, &view.record, &[], None).map_err(at_the_import)?;
         doors.push((alias.to_string(), door));
     }
     Ok(doors)
 }
 
-/// The door of `codec`, whose view is `record`; refused, in words, where it
-/// has no form for a field.
-fn plan(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, String> {
+/// The words of `refused`, a refusal of the record view the door walks.
+fn words(refused: Refused) -> String {
+    match refused {
+        Refused::Unread(why) | Refused::Unsupported(why) => why,
+        Refused::Taken { what, id } => format!("'{id}' is taken as the {what}"),
+    }
+}
+
+/// The door of `codec`, whose view is `record`, its holder writing the flags
+/// `written` of it and the door the tag `tag` into the carrier it names;
+/// refused, in words, where it has no form for a field.
+fn plan(
+    codec: &ReadCodec,
+    record: &ScopedRecord,
+    written: &[ElementId],
+    tag: Option<(String, DoorTag)>,
+) -> Result<DoorCodec, String> {
     let name = &codec.model.name;
     if codec.model.encoding != CodecEncoding::Positional {
         return Err(format!(
@@ -180,18 +245,65 @@ fn plan(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, String> {
         ));
     }
     let mut fields = Vec::new();
-    let mut arm = None;
-    for (id, ty) in &record.fields {
-        if id == ARM_FIELD {
-            if let Some(variant) = &codec.model.variant {
-                arm = Some(plan_arm(codec, variant, record, ty)?);
-                continue;
+    for held in held_fields(codec, written).map_err(words)? {
+        match held {
+            Held::Whole(field) => {
+                let ty = record
+                    .fields
+                    .iter()
+                    .find(|(id, _)| *id == field.id)
+                    .map(|(_, ty)| ty)
+                    .ok_or_else(|| {
+                        format!(
+                            "the record view of the codec '{name}' holds no field '{}'",
+                            field.id
+                        )
+                    })?;
+                fields.push(plan_field(codec, record, field, ty)?);
+            }
+            Held::Parts { carrier, parts } => {
+                if !matches!(
+                    carrier.sce_type,
+                    SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64
+                ) {
+                    return Err(format!(
+                        "the field '{}' of the codec '{name}' carries flags in a value of no \
+                         unsigned integer type",
+                        carrier.id
+                    ));
+                }
+                let tag = tag
+                    .as_ref()
+                    .filter(|(at, _)| *at == carrier.id)
+                    .map(|(_, tag)| tag.clone());
+                fields.push(DoorField::Flags {
+                    id: carrier.id.clone(),
+                    carrier: carrier.sce_type.clone(),
+                    parts,
+                    tag,
+                });
             }
         }
-        fields.push(plan_field(codec, record, id, ty)?);
     }
-    let held = fields.len() + usize::from(arm.is_some());
-    let holds = codec.model.fields.len() + usize::from(codec.model.variant.is_some());
+    let arm = match &codec.model.variant {
+        Some(variant) => {
+            let ty = record
+                .fields
+                .iter()
+                .find(|(id, _)| id == ARM_FIELD)
+                .map(|(_, ty)| ty)
+                .ok_or_else(|| {
+                    format!("the record view of the codec '{name}' holds no '{ARM_FIELD}'")
+                })?;
+            Some(plan_arm(codec, variant, record, ty)?)
+        }
+        None => None,
+    };
+    let derives = codec
+        .model
+        .fields
+        .iter()
+        .any(|field| !fields.iter().any(|held| held.id() == field.id));
     Ok(DoorCodec {
         name: name.clone(),
         generic: crate::codec_is_borrowed_recursive(
@@ -203,28 +315,22 @@ fn plan(codec: &ReadCodec, record: &ScopedRecord) -> Result<DoorCodec, String> {
         record: record.clone(),
         fields,
         arm,
-        derives: held < holds,
+        derives,
         encode_may_fail: codec.model.encode_may_fail,
     })
 }
 
-/// The step of the field `id` of the view `record` of `codec`, of the type
-/// `ty`.
+/// The step of `field` of `codec`, whose view `record` holds it as `ty`.
 fn plan_field(
     codec: &ReadCodec,
     record: &ScopedRecord,
-    id: &str,
+    field: &CodecField,
     ty: &ValueType,
 ) -> Result<DoorField, String> {
     let name = &codec.model.name;
-    let field = codec
-        .model
-        .fields
-        .iter()
-        .find(|field| field.id == id)
-        .ok_or_else(|| format!("the codec '{name}' holds no field '{id}' its record view names"))?;
+    let id = &field.id;
     let refused = |why: &str| format!("the field '{id}' of the codec '{name}' {why}");
-    if crate::filters::to_snake_case(id.to_string()) != id {
+    if crate::filters::to_snake_case(id.to_string()) != *id {
         return Err(refused(
             "is named by no identifier its value and its view's spell alike",
         ));
@@ -240,17 +346,22 @@ fn plan_field(
             record.scope.records.get(alias).ok_or_else(|| {
                 refused(&format!("holds '{alias}', which its view does not name"))
             })?;
-        plan(&held, view).map(Box::new)
+        let written = chain_written(field, &held.model);
+        plan(&held, view, &written, None).map(Box::new)
     };
-    let id = id.to_string();
-    match ty {
-        ValueType::Scalar(_) => Ok(DoorField::Value { id }),
-        ValueType::Bytes { .. } => Ok(DoorField::Bytes { id }),
-        ValueType::Text { .. } => Ok(DoorField::Text { id }),
-        ValueType::Record { alias } => {
-            let codec = nested(alias, field.embed_body_alias.as_deref())?;
-            Ok(DoorField::Record { id, codec })
-        }
+    let held = match ty {
+        ValueType::Optional { elem } => elem.as_ref(),
+        other => other,
+    };
+    let id = id.clone();
+    let step = match held {
+        ValueType::Scalar(_) => DoorField::Value { id: id.clone() },
+        ValueType::Bytes { .. } => DoorField::Bytes { id: id.clone() },
+        ValueType::Text { .. } => DoorField::Text { id: id.clone() },
+        ValueType::Record { alias } => DoorField::Record {
+            id: id.clone(),
+            codec: nested(alias, field.embed_body_alias.as_deref())?,
+        },
         ValueType::List { elem, .. } => {
             let ValueType::Record { alias } = elem.as_ref() else {
                 return Err(refused("is a list of no codec's entries"));
@@ -260,16 +371,49 @@ fn plan_field(
                 BitSize::TlvChain { .. } => field.tlv_chain_body_alias.as_deref(),
                 _ => return Err(refused("is a list read by neither a repeat nor a chain")),
             };
-            let codec = nested(alias, body)?;
-            Ok(DoorField::Records { id, codec })
+            DoorField::Records {
+                id: id.clone(),
+                codec: nested(alias, body)?,
+            }
         }
-        ValueType::Optional { .. } => Err(refused(
-            "may be absent, and a door crosses a value whose every field is present",
+        other => {
+            return Err(refused(&format!(
+                "is of {other}, which a door does not cross"
+            )))
+        }
+    };
+    Ok(match ty {
+        ValueType::Optional { .. } => DoorField::Optional {
+            id,
+            held: Box::new(step),
+        },
+        _ => step,
+    })
+}
+
+/// The tag the door writes into the carrier of the body of an arm of
+/// `variant` that `written` names, the flag the variant reads its tag from
+/// in the arm's first byte ([`peek_written`]), as `value`. None for a
+/// variant that reads its tag from no such byte.
+fn peek_tag(
+    variant: &CodecVariant,
+    written: &[ElementId],
+    value: DoorTagValue,
+) -> Option<(String, DoorTag)> {
+    let peek = variant.peek_byte.as_ref()?;
+    let flag = variant.tag_flag.as_deref()?;
+    let tag = peek.flags.iter().find(|f| f.name == flag)?;
+    written.iter().find_map(|id| match id {
+        ElementId::Flag { field, .. } => Some((
+            field.clone(),
+            DoorTag {
+                bit: tag.bit,
+                width: tag.width,
+                value: value.clone(),
+            },
         )),
-        other => Err(refused(&format!(
-            "is of {other}, which a door does not cross"
-        ))),
-    }
+        ElementId::Field(_) | ElementId::Variant => None,
+    })
 }
 
 /// The step of the variant of `codec`, held in its view `record` as `arm` of
@@ -281,10 +425,11 @@ fn plan_arm(
     ty: &ValueType,
 ) -> Result<DoorArm, String> {
     let name = &codec.model.name;
-    if variant.tag_flag.is_some() || !variant.tag_except.is_empty() || variant.peek_byte.is_some() {
+    if !variant.tag_except.is_empty() {
         return Err(format!(
-            "the variant of the codec '{name}' reads its tag from a part of a byte, and a door \
-             crosses a variant whose tag is a whole field"
+            "the variant of the codec '{name}' reads its tag from a field that leaves flags out \
+             of it (tag-except), and a door crosses a variant whose tag is a whole field or a \
+             flag"
         ));
     }
     if let Some(arm) = variant
@@ -330,38 +475,63 @@ fn plan_arm(
     };
     let mut cases = Vec::new();
     for arm in &variant.arms {
-        let body = match case_record(&arm.body_alias)? {
+        let body = body_of(&arm.body_alias)?;
+        let written = peek_written(variant, &body, name, &arm.body_alias).map_err(words)?;
+        let tag = peek_tag(variant, &written, DoorTagValue::Arm(arm.value));
+        let planned = match case_record(&arm.body_alias)? {
+            Some(view) => Some(Box::new(plan(&body, view, &written, tag)?)),
+            None if tag.is_some() && !tag_is_fixed(&body.model.fields, &written) => {
+                return Err(format!(
+                    "the arm '{}' of the codec '{name}' holds no field its view says, and the \
+                     tag the variant reads from its first byte is no fixed flag of it, which \
+                     the door would write through a value of its view",
+                    arm.body_alias
+                ))
+            }
             None => None,
-            Some(view) => Some(Box::new(plan(&body_of(&arm.body_alias)?, view)?)),
         };
         cases.push(DoorCase {
             alias: arm.body_alias.clone(),
-            body,
+            body: planned,
         });
     }
-    let other = match (&variant.default_arm, &variant.tag_field) {
-        (Some(default), Some(tag)) => {
+    let other = match &variant.default_arm {
+        Some(default) => {
+            let (tag, _) = other_tag(&codec.model, variant).ok_or_else(|| {
+                format!("the catch-all arm of the codec '{name}' holds its tag by no field")
+            })?;
             let other = case_record(OTHER_ARM)?.ok_or_else(|| {
                 format!("the catch-all arm of the codec '{name}' holds no record")
             })?;
+            let body = body_of(&default.body_alias)?;
+            let written = peek_written(variant, &body, name, &default.body_alias).map_err(words)?;
+            let written_tag = peek_tag(variant, &written, DoorTagValue::Held(tag.clone()));
             let mut body_record = other.clone();
-            body_record.fields.retain(|(id, _)| id != tag);
+            body_record.fields.retain(|(id, _)| *id != tag);
             Some(DoorOther {
                 record: other.clone(),
-                tag: tag.clone(),
-                body: Box::new(plan(&body_of(&default.body_alias)?, &body_record)?),
+                tag,
+                body: Box::new(plan(&body, &body_record, &written, written_tag)?),
             })
         }
-        (Some(_), None) => {
-            return Err(format!(
-                "the codec '{name}' takes the tag of its variant from its caller"
-            ))
-        }
-        (None, _) => None,
+        None => None,
     };
     Ok(DoorArm {
         union: union.clone(),
         cases,
         other,
+    })
+}
+
+/// Whether the flag `written` names among `fields` is fixed (`fixed`), so
+/// the encode writes it whatever the value holds.
+fn tag_is_fixed(fields: &[CodecField], written: &[ElementId]) -> bool {
+    written.iter().all(|id| match id {
+        ElementId::Flag { field, flag } => fields
+            .iter()
+            .filter(|carrier| carrier.id == *field)
+            .flat_map(|carrier| carrier.flags.iter())
+            .any(|f| f.name == *flag && f.fixed.is_some()),
+        ElementId::Field(_) | ElementId::Variant => false,
     })
 }

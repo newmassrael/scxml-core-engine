@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An envelope, a variant over two messages that reads its tag, the five-bit
+  identifier at bit 0, from the first byte of its arm, which the arm's body
+  reads as its own header (docs/adr/0102, amendment of 2026-12-22). Its view
+  is the union of its arms; the record of the catch-all arm holds the tag it
+  read as the narrowest integer of its five bits, and the stray's fields
+  without it:
+
+    arm: union:codec_message_envelope_arm
+      request -> codec_message_call
+      cast    -> codec_message_cast
+      other   -> codec_message_envelope_other { mid: uint8, header_kind: uint8,
+                                                word: uint16 }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_envelope">
+  <sce:import src="codec_message_call.scxml" kind="codec" as="request"/>
+  <sce:import src="codec_message_cast.scxml" kind="codec" as="cast"/>
+  <sce:import src="codec_message_stray.scxml" kind="codec" as="stray"/>
+  <datamodel>
+    <sce:variant tag="peek.mid">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="mid" bit="0" width="5"/>
+      </sce:peek-byte>
+      <sce:arm value="0x01" type="request" default="true"/>
+      <sce:arm value="0x02" type="cast"/>
+      <sce:default type="stray"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

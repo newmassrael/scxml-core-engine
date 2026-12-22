@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A call, one message of an envelope (docs/adr/0102, amendment of
+  2026-12-22). Its header byte holds the five-bit identifier 0x01, which the
+  document fixes, and three flags the encoding derives: A and S, bound to the
+  inputs of its key, which the key says, and Z, the gate of its chain of
+  extensions. Every bit of the header is derived, so the view holds none of
+  it:
+
+    serial: uint32
+    key: record:codec_message_key
+    exts: optional<list<record:codec_message_ext>[4]>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_call">
+  <sce:import src="codec_message_key.scxml" kind="codec" as="call_key">
+    <sce:flag-bind input="A" source="header.A"/>
+    <sce:flag-bind input="S" source="header.S"/>
+  </sce:import>
+  <sce:import src="codec_message_ext.scxml" kind="codec" as="ext"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" fixed="0x01"/>
+      <sce:flag name="A" bit="5"/>
+      <sce:flag name="S" bit="6"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="serial" sce:type="uint32" sce:byte="1" sce:bit-size="vle"/>
+    <sce:embed id="key" type="call_key" sce:byte="2"/>
+    <sce:tlv-chain id="exts" type="ext" sce:byte="3" max-depth="4"
+                   sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

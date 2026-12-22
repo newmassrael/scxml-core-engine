@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A unit of a batch, a variant on the five-bit identifier at bit 0 of its
+  header, which also holds a flag R and a two-bit priority (docs/adr/0102,
+  amendment of 2026-12-22). The encode writes the identifier from the arm,
+  so the view holds R and the priority as fields of their own, and the record
+  of the catch-all arm holds the identifier it read:
+
+    header_r: bool
+    header_pri: uint8
+    arm: union:codec_message_unit_arm
+      beat  -> codec_message_beat { lease: uint32 }
+      carry -> codec_message_carry { sn: uint32,
+                                     envelopes: list<record:codec_message_envelope>[4] }
+      other -> codec_message_unit_other { mid: uint8, lease: uint32 }
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_unit">
+  <sce:import src="codec_message_beat.scxml" kind="codec" as="beat"/>
+  <sce:import src="codec_message_carry.scxml" kind="codec" as="carry"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5"/>
+      <sce:flag name="R" bit="5"/>
+      <sce:flag name="pri" bit="6" width="2"/>
+    </sce:flags>
+    <sce:variant tag="header.mid">
+      <sce:arm value="0x01" type="beat" default="true"/>
+      <sce:arm value="0x02" type="carry"/>
+      <sce:default type="beat"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

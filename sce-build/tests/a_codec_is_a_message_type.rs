@@ -349,6 +349,82 @@ fn a_binary_codec_s_record_view_holds_its_arms_its_chain_and_its_enum() {
     );
 }
 
+/// docs/adr/0102, amendment of 2026-12-22: a carrier of flags the encoding
+/// derives is held by the flags it leaves, each a field of its own, a `bool`
+/// of one bit and the narrowest integer of its bits otherwise; a chain ended
+/// by the flag of its entries is a list of entries that hold no such flag; a
+/// body whose fields its inputs gate holds them as optional ones; and the
+/// record of a catch-all arm whose tag is a part of a byte, of the arm's own
+/// first byte or of a carrier, holds the tag as the narrowest integer of its
+/// bits.
+#[test]
+fn a_carrier_of_derived_flags_is_held_by_the_flags_it_leaves() {
+    let envelope = view_of(&fixtures(), "codec_message_envelope.scxml").expect("a view");
+    assert_eq!(
+        shape(&envelope.record),
+        ["arm: union:codec_message_envelope_arm"]
+    );
+    assert_eq!(
+        made(&envelope, "codec_message_call"),
+        [
+            "serial: uint32",
+            "key: record:codec_message_key",
+            "exts: optional<list<record:codec_message_ext>[4]>",
+        ]
+    );
+    assert_eq!(
+        made(&envelope, "codec_message_key"),
+        ["scope: optional<uint32>", "name: optional<string[16]>"]
+    );
+    assert_eq!(
+        made(&envelope, "codec_message_cast"),
+        [
+            "header_p: bool",
+            "header_r: bool",
+            "count: uint16",
+            "exts: optional<list<record:codec_message_ext>[4]>",
+        ]
+    );
+    assert_eq!(
+        made(&envelope, "codec_message_ext"),
+        [
+            "header_id: uint8",
+            "header_m: bool",
+            "arm: union:codec_message_ext_arm"
+        ]
+    );
+    assert_eq!(made(&envelope, "codec_message_ext_other"), ["enc: uint8"]);
+    assert_eq!(
+        made(&envelope, "codec_message_envelope_other"),
+        ["mid: uint8", "header_kind: uint8", "word: uint16"]
+    );
+
+    let batch = view_of(&fixtures(), "codec_message_batch.scxml").expect("a view");
+    assert_eq!(
+        shape(&batch.record),
+        ["units: list<record:codec_message_unit>[4]"]
+    );
+    assert_eq!(
+        made(&batch, "codec_message_unit"),
+        [
+            "header_r: bool",
+            "header_pri: uint8",
+            "arm: union:codec_message_unit_arm"
+        ]
+    );
+    assert_eq!(
+        made(&batch, "codec_message_carry"),
+        [
+            "sn: uint32",
+            "envelopes: list<record:codec_message_envelope>[4]"
+        ]
+    );
+    assert_eq!(
+        made(&batch, "codec_message_unit_other"),
+        ["mid: uint8", "lease: uint32"]
+    );
+}
+
 /// docs/adr/0102, section 1.1: a codec whose value is not read from octets
 /// alone is no message type, refused by name where a port type names it.
 #[test]
@@ -733,7 +809,9 @@ fn a_suite_that_binds_the_codecs_its_system_port_carries_is_accepted() {
         bindings,
         [
             ("Frame", "frame_types", true),
-            ("Ping", "frame_types", false)
+            ("Ping", "frame_types", false),
+            ("Envelope", "frame_types", false),
+            ("Batch", "frame_types", false)
         ]
     );
 }

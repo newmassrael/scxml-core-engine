@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The body of a beat, a unit of a batch: a lease, a variable-length integer.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_beat">
+  <datamodel>
+    <sce:field id="lease" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>

@@ -31,8 +31,18 @@
 //!   named by the alias the codec reads the arm's body by and holding the
 //!   body's record view (none for a body of no field); the catch-all arm
 //!   (`<sce:default>`) is the case `other`, whose record `<codec>_other` holds the
-//!   tag it read and then the body's fields. The tag is a value of the enum
-//!   `<codec>_arm_tag`, each variant numbered by its arm's tag;
+//!   tag it read and then the body's fields: a whole field's tag by its type, a
+//!   flag's (of a carrier, or of the arm's first byte, `<sce:peek-byte>`) as
+//!   the narrowest unsigned integer of its bits. The case is a value of the
+//!   enum `<codec>_arm_tag`, each variant numbered by its arm's tag;
+//! - a carrier of flags some of which the encoding derives (a gate's flag, a
+//!   fixed flag, the part of a tag, a flag bound to an input a body says) or
+//!   the codec's holder writes (a chain's continuation flag of its entries,
+//!   the tag a variant reads from its arm's first byte) is held by the flags
+//!   it leaves, each a field `<carrier>_<flag>` of its own, a `bool` of one bit
+//!   and the narrowest unsigned integer of its bits otherwise; the codec's
+//!   encode writes the derived bits back (docs/adr/0102, amendment of
+//!   2026-12-22);
 //! - a content-line codec is the table of docs/adr/0102, section 4.1, with a
 //!   line record `<codec>_<entry>_line` for each repeated property that has a
 //!   parameter or a separator;
@@ -42,13 +52,13 @@
 //! What the view has no form for is refused by name, as
 //! `generate/unsupported-feature`: a codec that takes a flag input or its
 //! variant's tag from its caller, a field bounded by a limit the build fixes,
-//! a flag the encoding derives from a field that holds other bits (a gate's
-//! flag, a fixed flag, a part of a tag, a chain's continuation flag), which no
-//! record holds a part of, and a text read by a grammar.
+//! a carrier of a derived flag that holds a bit no flag names, a catch-all arm
+//! whose tag leaves flags out of its field (`tag-except`), and a text read by
+//! a grammar.
 
 use std::path::{Path, PathBuf};
 
-use crate::forge::codec_roles::{self, CodecRoles, ElementId, Role};
+use crate::forge::codec_roles::{self, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, ContentLineEntry, EntryType,
@@ -85,16 +95,23 @@ pub fn view_alias(codec: &str) -> String {
 /// view derives and from a link's view.
 pub const MESSAGE_VIEW: &str = "message-view";
 
+/// Whether `identity` is the identity of the record view of a message type:
+/// [`MESSAGE_VIEW`] after the codec's document, alone or followed by the
+/// flags the codec's holder writes, which tell a view without them apart from
+/// the codec's own (docs/adr/0102, amendment of 2026-12-22).
+pub fn is_message_view(identity: &str) -> bool {
+    identity
+        .split_once('#')
+        .and_then(|(_, made)| made.strip_prefix(MESSAGE_VIEW))
+        .is_some_and(|written| written.is_empty() || written.starts_with('-'))
+}
+
 /// The name of the native unit the record `record` is generated as: a
 /// message type's record view is `<codec unit>_message`, since the codec's
 /// own unit holds the codec's name on every backend (docs/adr/0102, section
 /// 1.1); every other record is generated under its own name.
 pub fn record_unit(record: &ScopedRecord) -> String {
-    let message = record
-        .identity
-        .rsplit_once('#')
-        .is_some_and(|(_, made)| made == MESSAGE_VIEW);
-    if message {
+    if is_message_view(&record.identity) {
         format!("{}_message", record.name)
     } else {
         record.name.clone()
@@ -511,6 +528,17 @@ impl Views {
     /// field is announced by). A nested codec's view is made a record of its
     /// own ([`Self::record`]).
     pub(crate) fn fields(&mut self, codec: &ReadCodec) -> Result<ViewFields, Refused> {
+        self.fields_written(codec, &[])
+    }
+
+    /// [`Self::fields`] of a codec whose holder writes the flags `written`
+    /// of it ([`chain_written`], [`peek_written`]), which its view holds no
+    /// more than a flag the encoding derives.
+    fn fields_written(
+        &mut self,
+        codec: &ReadCodec,
+        written: &[ElementId],
+    ) -> Result<ViewFields, Refused> {
         let name = &codec.model.name;
         match (self.reach, &codec.model.encoding) {
             (_, CodecEncoding::Positional) => {}
@@ -535,21 +563,50 @@ impl Views {
                  its arms is no record of fields"
             )));
         }
-        let roles = codec_roles::classify(&codec.model, &[]);
         let mut fields = Vec::new();
         let mut scope = TypeScope::default();
-        for field in &codec.model.fields {
-            if matches!(
-                roles.role_of(&ElementId::Field(field.id.clone())),
-                Some(Role::Derived(_))
-            ) {
-                continue;
+        match self.reach {
+            Reach::Link => {
+                let roles = codec_roles::classify(&codec.model, &[]);
+                for field in &codec.model.fields {
+                    if matches!(
+                        roles.role_of(&ElementId::Field(field.id.clone())),
+                        Some(Role::Derived(_))
+                    ) {
+                        continue;
+                    }
+                    let ty = self.field_type(codec, field, &mut scope)?;
+                    fields.push((field.id.clone(), ty));
+                }
             }
-            if self.reach == Reach::Message {
-                held_whole(codec, field, &roles)?;
+            Reach::Message => {
+                for held in held_fields(codec, written)? {
+                    match held {
+                        Held::Whole(field) => {
+                            let ty = self.field_type(codec, field, &mut scope)?;
+                            fields.push((field.id.clone(), ty));
+                        }
+                        Held::Parts { parts, .. } => fields.extend(
+                            parts
+                                .iter()
+                                .map(|part| (part.id.clone(), part.value_type())),
+                        ),
+                    }
+                }
+                let twice = fields
+                    .iter()
+                    .enumerate()
+                    .find(|(at, (id, _))| fields[..*at].iter().any(|(held, _)| held == id));
+                if let Some((_, (id, _))) = twice {
+                    return Err(Refused::Taken {
+                        what: format!(
+                            "field of the record view of the codec '{name}', which holds a flag \
+                             of a field under '<field>_<flag>'"
+                        ),
+                        id: id.clone(),
+                    });
+                }
             }
-            let ty = self.field_type(codec, field, &mut scope)?;
-            fields.push((field.id.clone(), ty));
         }
         if let Some(variant) = &codec.model.variant {
             let arms = self.arms(codec, variant, &mut scope)?;
@@ -663,15 +720,6 @@ impl Views {
                     max,
                 }
             }
-            BitSize::TlvChain {
-                terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
-                ..
-            } if message => {
-                return Err(unsupported(&format!(
-                    "is a chain ended by the flag '{flag_name}' of its entries, which the \
-                     encoding derives, and a record holds no part of an entry's field"
-                )))
-            }
             BitSize::TlvChain { .. } if message => {
                 let max = bound(field.declared_bound())?;
                 let body = field.tlv_chain_body_alias.as_deref().unwrap_or_default();
@@ -724,12 +772,13 @@ impl Views {
                 )));
             }
             let body = self.arm_body(codec, &arm.body_alias)?;
-            let record = match self.fields(&body)?.0.is_empty() {
+            let written = peek_written(variant, &body, name, &arm.body_alias)?;
+            let record = match self.fields_written(&body, &written)?.0.is_empty() {
                 // docs/adr/0102, section 4.4: an arm with no body is a case of
                 // no record.
                 true => None,
                 false => {
-                    let (alias, scoped) = self.view(&body)?;
+                    let (alias, scoped) = self.view_written(&body, &written)?;
                     union_scope.records.insert(alias.clone(), scoped);
                     Some(alias)
                 }
@@ -743,16 +792,11 @@ impl Views {
             });
         }
         if let Some(other) = &variant.default_arm {
-            let tag = match (&variant.tag_field, &variant.tag_flag, &variant.peek_byte) {
-                (Some(tag), None, None) if variant.tag_except.is_empty() => {
-                    codec.model.fields.iter().find(|field| field.id == *tag)
-                }
-                _ => None,
-            };
-            let Some(tag) = tag else {
+            let Some((tag, tag_type)) = other_tag(&codec.model, variant) else {
                 return Err(Refused::Unsupported(format!(
-                    "the catch-all arm of the codec '{name}' keeps the tag it read from a part \
-                     of a byte, and a record holds no part of a field"
+                    "the catch-all arm of the codec '{name}' keeps the tag it read from a field \
+                     that leaves flags out of it (tag-except), and a record holds the tag as \
+                     one number"
                 )));
             };
             if cases.iter().any(|case| case.variant.name == OTHER_ARM) {
@@ -765,18 +809,18 @@ impl Views {
                 });
             }
             let body = self.arm_body(codec, &other.body_alias)?;
-            let (body_fields, body_scope) = self.fields(&body)?;
-            if body_fields.iter().any(|(id, _)| *id == tag.id) {
+            let written = peek_written(variant, &body, name, &other.body_alias)?;
+            let (body_fields, body_scope) = self.fields_written(&body, &written)?;
+            if body_fields.iter().any(|(id, _)| *id == tag) {
                 return Err(Refused::Taken {
                     what: format!(
                         "field of the catch-all arm of the codec '{name}', which holds the tag \
-                         it read as '{}'",
-                        tag.id
+                         it read as '{tag}'"
                     ),
-                    id: tag.id.clone(),
+                    id: tag,
                 });
             }
-            let mut fields = vec![(tag.id.clone(), ValueType::Scalar(tag.sce_type.clone()))];
+            let mut fields = vec![(tag, ValueType::Scalar(tag_type))];
             fields.extend(body_fields);
             let alias = format!("{name}_{OTHER_ARM}");
             let scoped = self.derive(
@@ -969,7 +1013,8 @@ impl Views {
     }
 
     /// The record of the view of the codec `body` names among the imports of
-    /// `codec`, which `field` holds: made once.
+    /// `codec`, which `field` holds: made once, without the flag of its
+    /// entries a chain writes ([`chain_written`]).
     fn record(
         &mut self,
         codec: &ReadCodec,
@@ -983,7 +1028,8 @@ impl Views {
                 field.id, codec.model.name
             ))
         })?;
-        self.view(&held)
+        let written = chain_written(field, &held.model);
+        self.view_written(&held, &written)
     }
 
     /// The record of the view of `codec`, made once: a link's under
@@ -992,6 +1038,17 @@ impl Views {
     /// is told apart by its identity ([`MESSAGE_VIEW`]), which names the
     /// native unit it is generated as ([`record_unit`]).
     pub(crate) fn view(&mut self, codec: &ReadCodec) -> Result<(String, ScopedRecord), Refused> {
+        self.view_written(codec, &[])
+    }
+
+    /// [`Self::view`] of a codec whose holder writes the flags `written` of
+    /// it, which the view holds none of: a view of its own, told apart by its
+    /// identity from the codec's view where nothing writes them.
+    fn view_written(
+        &mut self,
+        codec: &ReadCodec,
+        written: &[ElementId],
+    ) -> Result<(String, ScopedRecord), Refused> {
         let (alias, record, event, made) = match self.reach {
             Reach::Link => {
                 let alias = view_alias(&codec.model.name);
@@ -1010,11 +1067,11 @@ impl Views {
                 MESSAGE_VIEW,
             ),
         };
-        let identity = format!("{}#{made}", codec.identity);
+        let identity = format!("{}#{made}{}", codec.identity, written_mark(written));
         if let Some(made) = self.made_as(&alias, &identity)? {
             return Ok((alias, made));
         }
-        let (fields, scope) = self.fields(codec)?;
+        let (fields, scope) = self.fields_written(codec, written)?;
         if fields.is_empty() {
             return Err(Refused::Unsupported(format!(
                 "the codec '{}' holds no field a value says, and a record holds one at least",
@@ -1086,28 +1143,231 @@ impl Views {
     }
 }
 
-/// Refuse `field` of `codec` where it carries a flag the encoding derives:
-/// the field's other bits are the value's, and a record holds no part of a
-/// field.
-fn held_whole(codec: &ReadCodec, field: &CodecField, roles: &CodecRoles) -> Result<(), Refused> {
-    if field.flags.is_empty() {
-        return Ok(());
+/// A field of a codec as a message type's record view holds it
+/// ([`held_fields`]).
+pub(crate) enum Held<'a> {
+    /// The field whole, under its own id.
+    Whole(&'a CodecField),
+    /// A carrier of flags some of which the encoding derives or the codec's
+    /// holder writes: each other flag is a field of the view
+    /// ([`FlagPart`]), and the carrier is none, its encode writing the
+    /// derived bits from what the value holds.
+    Parts {
+        carrier: &'a CodecField,
+        parts: Vec<FlagPart>,
+    },
+}
+
+/// A flag of a carrier that a record view holds as a field of its own
+/// (docs/adr/0102, amendment of 2026-12-22): a `bool` of one bit, the
+/// narrowest unsigned integer that holds its bits otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagPart {
+    /// The field of the view, `<carrier>_<flag>` in snake case.
+    pub id: String,
+    /// The flag's lowest bit in its carrier.
+    pub bit: u32,
+    /// The flag's width in bits.
+    pub width: u32,
+}
+
+impl FlagPart {
+    /// The type of the field of the view.
+    pub fn value_type(&self) -> ValueType {
+        ValueType::Scalar(match self.width {
+            1 => SceType::Bool,
+            width => bits_type(width),
+        })
     }
-    let derived = roles.derived().find_map(|(id, _)| match id {
-        ElementId::Flag {
-            field: carrier,
-            flag,
-        } if *carrier == field.id => Some(flag),
-        ElementId::Flag { .. } | ElementId::Field(_) | ElementId::Variant => None,
+}
+
+/// The narrowest unsigned integer that holds `width` bits.
+pub(crate) fn bits_type(width: u32) -> SceType {
+    narrowest_unsigned(i128::from(bits_mask(width)))
+}
+
+/// `width` bits, all set.
+pub(crate) fn bits_mask(width: u32) -> u64 {
+    if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    }
+}
+
+/// The fields of `codec` a message type's record view holds, in declaration
+/// order: none the encoding derives whole; a carrier none of whose flags the
+/// encoding derives or the codec's holder writes (`written`) whole; and any
+/// other carrier by the flags left, each a field of its own (docs/adr/0102,
+/// amendment of 2026-12-22). The roles are the ones the codec's encode is
+/// printed by, the inputs of the codecs it holds read from their documents,
+/// so a flag bound to an input a body says is derived here as it is there.
+/// Refused by name where such a carrier holds a bit no flag names, which no
+/// field of the view would hold.
+pub(crate) fn held_fields<'a>(
+    codec: &'a ReadCodec,
+    written: &[ElementId],
+) -> Result<Vec<Held<'a>>, Refused> {
+    let roles = crate::codec_roles_of_document(&codec.model, &codec.imports, &codec.dir);
+    let derived = |id: ElementId| {
+        written.contains(&id) || matches!(roles.role_of(&id), Some(Role::Derived(_)))
+    };
+    let mut held = Vec::new();
+    for field in &codec.model.fields {
+        if derived(ElementId::Field(field.id.clone())) {
+            continue;
+        }
+        let flag_of = |flag: &str| ElementId::Flag {
+            field: field.id.clone(),
+            flag: flag.to_string(),
+        };
+        if !field.flags.iter().any(|flag| derived(flag_of(&flag.name))) {
+            held.push(Held::Whole(field));
+            continue;
+        }
+        let named = field.flags.iter().fold(0u64, |bits, flag| {
+            bits | bits_mask(flag.width).checked_shl(flag.bit).unwrap_or(0)
+        });
+        let whole = match field.bit_size {
+            BitSize::Fixed { bits } => bits_mask(bits),
+            _ => 0,
+        };
+        if named != whole {
+            return Err(Refused::Unsupported(format!(
+                "the field '{}' of the codec '{}' carries a flag the encoding derives beside \
+                 bits no flag names, and a record holds the other bits of such a field by the \
+                 flags that name them",
+                field.id, codec.model.name
+            )));
+        }
+        let parts = field
+            .flags
+            .iter()
+            .filter(|flag| !derived(flag_of(&flag.name)))
+            .map(|flag| FlagPart {
+                id: crate::filters::to_snake_case(format!("{}_{}", field.id, flag.name)),
+                bit: flag.bit,
+                width: flag.width,
+            })
+            .collect();
+        held.push(Held::Parts {
+            carrier: field,
+            parts,
+        });
+    }
+    Ok(held)
+}
+
+/// The flag of `entry`, the codec the chain `field` holds its entries by,
+/// that the chain writes: the flag that ends it (`terminate-on="entry-flag"`),
+/// set on every entry but the last, so a view of an entry holds none of it.
+/// None for a field of any other kind.
+pub(crate) fn chain_written(field: &CodecField, entry: &CodecModel) -> Vec<ElementId> {
+    let BitSize::TlvChain {
+        terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+        ..
+    } = &field.bit_size
+    else {
+        return Vec::new();
+    };
+    entry
+        .fields
+        .iter()
+        .find(|carrier| carrier.flags.iter().any(|flag| flag.name == *flag_name))
+        .map(|carrier| ElementId::Flag {
+            field: carrier.id.clone(),
+            flag: flag_name.clone(),
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The flag of the first byte of `body`, the codec the arm `arm` of
+/// `variant`, the variant of the codec `holder`, reads its body by, that the
+/// variant reads its tag from when it reads the tag from that byte
+/// (`<sce:peek-byte>`): the arm's, which the view of the body holds none of.
+/// None for a variant of any other tag; refused by name where the body's
+/// first byte holds no flag of the tag's bits.
+pub(crate) fn peek_written(
+    variant: &CodecVariant,
+    body: &ReadCodec,
+    holder: &str,
+    arm: &str,
+) -> Result<Vec<ElementId>, Refused> {
+    let Some(peek) = &variant.peek_byte else {
+        return Ok(Vec::new());
+    };
+    let tag = variant
+        .tag_flag
+        .as_deref()
+        .and_then(|name| peek.flags.iter().find(|flag| flag.name == name));
+    let held = tag.and_then(|tag| {
+        let carrier = body
+            .model
+            .fields
+            .first()
+            .filter(|carrier| matches!(carrier.bit_size, BitSize::Fixed { bits: 8 }))?;
+        carrier
+            .flags
+            .iter()
+            .find(|flag| flag.bit == tag.bit && flag.width == tag.width)
+            .map(|flag| ElementId::Flag {
+                field: carrier.id.clone(),
+                flag: flag.name.clone(),
+            })
     });
-    match derived {
-        Some(flag) => Err(Refused::Unsupported(format!(
-            "the field '{}' of the codec '{}' carries the flag '{flag}', which the encoding \
-             derives, and a record holds no part of a field",
-            field.id, codec.model.name
-        ))),
-        None => Ok(()),
+    held.map(|id| vec![id]).ok_or_else(|| {
+        Refused::Unsupported(format!(
+            "the arm '{arm}' of the codec '{holder}' reads the tag from its body's first byte, \
+             and the body '{}' declares no flag of the tag's bits there, which its view would \
+             hold beside the arm",
+            body.model.name
+        ))
+    })
+}
+
+/// The field the record of the catch-all arm of `variant`, the variant of
+/// `codec`, holds the tag it read under, and its type: a whole field by its
+/// id and type; a flag of a carrier or of the first byte (`<sce:peek-byte>`)
+/// by its name in snake case, an unsigned integer of the narrowest width that
+/// holds its bits (docs/adr/0102, amendment of 2026-12-22). None for a tag
+/// that leaves flags out of its field (`tag-except`).
+pub(crate) fn other_tag(codec: &CodecModel, variant: &CodecVariant) -> Option<(String, SceType)> {
+    if !variant.tag_except.is_empty() {
+        return None;
     }
+    let part = |flag: &crate::forge::model::FlagDef| {
+        (
+            crate::filters::to_snake_case(flag.name.clone()),
+            bits_type(flag.width),
+        )
+    };
+    match (&variant.peek_byte, &variant.tag_flag) {
+        (Some(peek), Some(flag)) => peek.flags.iter().find(|f| f.name == *flag).map(part),
+        (Some(_), None) => None,
+        (None, flag) => {
+            let tag = variant.tag_field.as_deref()?;
+            let carrier = codec.fields.iter().find(|field| field.id == tag)?;
+            match flag {
+                Some(flag) => carrier.flags.iter().find(|f| f.name == *flag).map(part),
+                None => Some((carrier.id.clone(), carrier.sce_type.clone())),
+            }
+        }
+    }
+}
+
+/// What the identity of a view of a codec whose holder writes the flags
+/// `written` of it adds after what the view is: each flag, so a view without
+/// them is told apart from the codec's own, and the part before `#` stays the
+/// codec's document.
+fn written_mark(written: &[ElementId]) -> String {
+    written
+        .iter()
+        .filter_map(|id| match id {
+            ElementId::Flag { field, flag } => Some(format!("-{field}.{flag}")),
+            ElementId::Field(_) | ElementId::Variant => None,
+        })
+        .collect()
 }
 
 /// The fields of the record view of the CBOR codec `codec` (docs/adr/0102,
@@ -1435,17 +1695,19 @@ mod tests {
         assert!(tag.contains("takes the tag of its variant"), "{tag}");
     }
 
-    /// A flag the encoding derives from a field that holds other bits, and a
-    /// chain ended by its entries' flag, are refused: a record holds no part
-    /// of a field.
+    /// docs/adr/0102, amendment of 2026-12-22: a carrier of a flag the
+    /// encoding derives, or of a chain's continuation flag, is held by the
+    /// flags it leaves, and one that holds a bit no flag names besides is
+    /// refused by name, since no field of the view would hold that bit.
     #[test]
-    fn a_flag_the_encoding_derives_is_refused_by_name() {
+    fn a_carrier_of_a_derived_flag_with_bits_no_flag_names_is_refused_by_name() {
         let gated = unsupported(
             view(&resources(), "codec_chain_depth_gated.scxml", "Gated").expect_err("refused"),
         );
         assert!(
             gated.contains(
-                "the field 'header' of the codec 'codec_chain_depth_gated' carries the flag 'Z'"
+                "the field 'header' of the codec 'codec_chain_depth_gated' carries a flag the \
+                 encoding derives beside bits no flag names"
             ),
             "{gated}"
         );
@@ -1453,7 +1715,10 @@ mod tests {
             view(&resources(), "codec_chain_depth_plain.scxml", "Plain").expect_err("refused"),
         );
         assert!(
-            chain.contains("is a chain ended by the flag 'Z' of its entries"),
+            chain.contains(
+                "the field 'header' of the codec 'codec_chain_depth_entry' carries a flag the \
+                 encoding derives beside bits no flag names"
+            ),
             "{chain}"
         );
     }

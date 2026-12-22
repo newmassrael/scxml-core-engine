@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A cast, the other message of an envelope (docs/adr/0102, amendment of
+  2026-12-22). Its header byte holds the fixed identifier 0x02, the flags P
+  and R, which the value says, and Z, the gate of its chain of extensions,
+  which the encoding derives. The view holds P and R as fields of their own:
+
+    header_p: bool
+    header_r: bool
+    count: uint16
+    exts: optional<list<record:codec_message_ext>[4]>
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_cast">
+  <sce:import src="codec_message_ext.scxml" kind="codec" as="ext"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="mid" bit="0" width="5" fixed="0x02"/>
+      <sce:flag name="P" bit="5"/>
+      <sce:flag name="R" bit="6"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="count" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+    <sce:tlv-chain id="exts" type="ext" sce:byte="2" max-depth="4"
+                   sce:present-if="header.Z"
+                   terminate-on="entry-flag" entry-flag-name="Z"/>
+  </datamodel>
+</scxml>

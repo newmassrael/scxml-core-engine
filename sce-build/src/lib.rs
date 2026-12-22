@@ -9332,6 +9332,27 @@ fn codec_says_inputs_by_extent(
     )
 }
 
+/// The roles of the elements of `cm` (docs/adr/0065 §2), each codec it holds
+/// read from its document as [`codec_says_inputs_recursive`] reads it: the roles
+/// its encode is printed by, so a flag bound to an input a body says is derived
+/// here as it is there. What a record view holds of a codec (docs/adr/0102,
+/// amendment of 2026-12-22).
+pub(crate) fn codec_roles_of_document(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+) -> forge::codec_roles::CodecRoles {
+    forge::codec_roles::classify_with(
+        cm,
+        &[],
+        &mut UnresolvedImports {
+            imports,
+            base_dir,
+            visited: &mut HashSet::new(),
+        },
+    )
+}
+
 /// The inputs among `said`, inputs `cm` says in every value, that it says by
 /// its own elements (docs/adr/0065 §6 R4a, R4b): the one field gated on the
 /// input alone, or the group the input decides

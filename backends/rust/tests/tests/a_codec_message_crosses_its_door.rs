@@ -22,13 +22,19 @@ use sce_rust_runtime::test::{
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
-    codec_message_configuration, codec_message_frame_arm, codec_message_frame_message,
-    codec_message_mood, codec_message_suite,
+    codec_message_batch_message, codec_message_configuration, codec_message_envelope_arm,
+    codec_message_envelope_message, codec_message_ext_arm, codec_message_frame_arm,
+    codec_message_frame_message, codec_message_mood, codec_message_suite, codec_message_unit_arm,
 };
 
 type Frame = codec_message_frame_message::CodecMessageFrameMessagePayload<Inline>;
 type Arm = codec_message_frame_arm::CodecMessageFrameArm<Inline>;
 type Mood = codec_message_mood::CodecMessageMood;
+type Envelope = codec_message_envelope_message::CodecMessageEnvelopeMessagePayload<Inline>;
+type Batch = codec_message_batch_message::CodecMessageBatchMessagePayload<Inline>;
+use codec_message_envelope_arm::CodecMessageEnvelopeArm as EnvelopeArm;
+use codec_message_ext_arm::CodecMessageExtArm as ExtArm;
+use codec_message_unit_arm::CodecMessageUnitArm as UnitArm;
 
 /// The name of the frame's type in the test log: the codec's unit name.
 const FRAME: &str = "codec_message_frame";
@@ -42,6 +48,43 @@ const PING: [u8; 8] = [0x05, 0x01, 0x01, 0x07, 0x01, 0x02, 0xAA, 0xBB];
 /// A frame of the tag 0x09, which no arm names, read by the catch-all arm as a
 /// pong: the stamp 5, the mood `calm` and the echo 0x1234.
 const OTHER: [u8; 5] = [0x05, 0x00, 0x09, 0x12, 0x34];
+
+/// The name of the envelope's type in the test log.
+const ENVELOPE: &str = "codec_message_envelope";
+
+/// The name of the batch's type in the test log.
+const BATCH: &str = "codec_message_batch";
+
+/// An envelope of a call: the header 0xE1, the identifier 0x01 with A, S and Z
+/// set, each derived; the sequence 3; the key's scope 5 and its name "hi" of
+/// two octets, which A and S announce; and a chain of one extension, Z clear
+/// as the last entry's, of the identifier 3, M set and the tag 1 of a number,
+/// the number 7.
+const CALL: [u8; 8] = [0xE1, 0x03, 0x05, 0x02, 0x68, 0x69, 0x33, 0x07];
+
+/// An envelope of a call whose header announces nothing: the sequence 9, a
+/// key of no field and no extension.
+const CALL_BARE: [u8; 2] = [0x01, 0x09];
+
+/// An envelope of a cast: the header 0xA2, the identifier 0x02 with P and Z
+/// set and R clear; the count 42; and two extensions, the first of the
+/// identifier 1 and of the bare arm, Z set as the chain writes it, the second
+/// of the identifier 2 and of the tag 3, which no arm names, Z clear.
+const CAST: [u8; 4] = [0xA2, 0x2A, 0x81, 0x62];
+
+/// An envelope of the identifier 0x09, which no arm names, read by the
+/// catch-all arm as a stray: the kind 5 in the same byte, then the word 0x1234.
+const STRAY: [u8; 3] = [0xA9, 0x12, 0x34];
+
+/// A batch of two units: a beat, the identifier 0x01 with R set and the
+/// priority 2, of the lease 16; then a carry, the identifier 0x02, of the
+/// sequence 5 and the envelopes read to the end of the frame, the bare call and
+/// the stray.
+const BATCH_FRAME: [u8; 9] = [0xA1, 0x10, 0x02, 0x05, 0x01, 0x09, 0xA9, 0x12, 0x34];
+
+/// A batch of one unit of the identifier 0x07, which no arm names, read by the
+/// catch-all arm as a beat: the priority 1, R clear, the lease 2.
+const BATCH_OTHER: [u8; 2] = [0x47, 0x02];
 
 /// The system under test on the system port `sut`: it hands the run its
 /// input at the start, a frame, and is sent nothing.
@@ -95,9 +138,15 @@ fn run(octets: &[u8]) -> Vec<CaseResult> {
 
 /// The message the configuration's door decodes `octets` of the frame to.
 fn decoded(octets: &[u8]) -> Message {
-    (codec_message_configuration::CODECS.decode)(FRAME, octets)
-        .expect("the frame is a codec type of the configuration")
-        .unwrap_or_else(|refusal| panic!("the frame decodes: {refusal}"))
+    decoded_as(FRAME, octets)
+}
+
+/// The message the configuration's door decodes `octets` of the codec type
+/// `type_name` to.
+fn decoded_as(type_name: &str, octets: &[u8]) -> Message {
+    (codec_message_configuration::CODECS.decode)(type_name, octets)
+        .unwrap_or_else(|| panic!("{type_name} is a codec type of the configuration"))
+        .unwrap_or_else(|refusal| panic!("the octets of {type_name} decode: {refusal}"))
 }
 
 /// The octets the configuration's door encodes `message` to.
@@ -268,4 +317,220 @@ fn a_frame_is_recorded_as_its_octets_and_its_record_replays_to_its_run() {
             "the record replays to the run it records"
         );
     }
+}
+
+/// The message of the codec type `type_name` that holds `value`, of the
+/// view `V`, as a sender hands one: its canonical form is no part of what
+/// the door encodes.
+fn message_of<V: std::any::Any + Send + Sync>(type_name: &'static str, value: V) -> Message {
+    Message::new(type_name, value, type_name, |_: &V| {
+        sce_rust_runtime::json::Value::Null
+    })
+}
+
+/// Why the configuration's door refuses to encode `message`.
+fn refused(message: &Message) -> String {
+    (codec_message_configuration::CODECS.encode)(message)
+        .expect("the message is of a codec type of the configuration")
+        .expect_err("the door refuses the value")
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: each frame whose headers hold flags
+/// the encoding derives beside flags the value says, a chain ended by the flag
+/// of its entries, a body its header's flags announce, a catch-all arm of a
+/// part of a byte and a batch read to the end of the frame whose last unit
+/// reads its envelopes to the end, is decoded into its record view and the
+/// view is encoded back to the same octets: the codec's own encode writes
+/// every derived bit.
+#[test]
+fn a_frame_of_derived_flags_round_trips_through_its_record_view() {
+    for (type_name, octets) in [
+        (ENVELOPE, CALL.as_slice()),
+        (ENVELOPE, CALL_BARE.as_slice()),
+        (ENVELOPE, CAST.as_slice()),
+        (ENVELOPE, STRAY.as_slice()),
+        (BATCH, BATCH_FRAME.as_slice()),
+        (BATCH, BATCH_OTHER.as_slice()),
+    ] {
+        let message = decoded_as(type_name, octets);
+        assert_eq!(message.type_name(), type_name);
+        let written = (codec_message_configuration::CODECS.encode)(&message)
+            .expect("a codec type of the configuration")
+            .unwrap_or_else(|refusal| panic!("{octets:02X?} encodes back: {refusal}"));
+        assert_eq!(written, octets, "{type_name}");
+    }
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: the view of a call holds no bit of
+/// its header, every one derived; the key holds the fields A and S announce;
+/// the chain is a list of extensions, each holding its identifier and M and no
+/// Z, which the chain writes.
+#[test]
+fn a_call_s_view_holds_no_bit_its_encoding_derives() {
+    let message = decoded_as(ENVELOPE, &CALL);
+    let envelope = message.value_as::<Envelope>().expect("the envelope's view");
+    let EnvelopeArm::Request(call) = &envelope.arm else {
+        panic!("the envelope is of the request arm");
+    };
+    assert_eq!(call.serial, 3);
+    assert_eq!(call.key.scope, Some(5));
+    let name = call.key.name.as_ref().expect("S announces the name");
+    assert_eq!(name.as_str(), "hi");
+    let exts = call
+        .exts
+        .as_ref()
+        .expect("Z announces the chain")
+        .as_slice();
+    assert_eq!(exts.len(), 1);
+    assert_eq!(exts[0].header_id, 3);
+    assert!(exts[0].header_m);
+    let ExtArm::Number(number) = &exts[0].arm else {
+        panic!("the extension is of the number arm");
+    };
+    assert_eq!(number.amount, 7);
+
+    let bare = decoded_as(ENVELOPE, &CALL_BARE);
+    let EnvelopeArm::Request(call) = &bare.value_as::<Envelope>().expect("a view").arm else {
+        panic!("the envelope is of the request arm");
+    };
+    assert_eq!(
+        (call.serial, call.key.scope, call.exts.is_none()),
+        (9, None, true)
+    );
+    assert!(call.key.name.is_none());
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: a cast's view holds the flags P and
+/// R its header holds beside the derived ones, each a `bool`; an extension
+/// of a two-bit tag no arm names holds the tag in the record of the catch-all
+/// arm.
+#[test]
+fn a_cast_s_view_holds_its_flags_and_the_tag_of_its_catch_all_extension() {
+    let message = decoded_as(ENVELOPE, &CAST);
+    let EnvelopeArm::Cast(cast) = &message.value_as::<Envelope>().expect("a view").arm else {
+        panic!("the envelope is of the cast arm");
+    };
+    assert_eq!(
+        (cast.header_p, cast.header_r, cast.count),
+        (true, false, 42)
+    );
+    let exts = cast
+        .exts
+        .as_ref()
+        .expect("Z announces the chain")
+        .as_slice();
+    assert_eq!(exts.len(), 2);
+    assert_eq!((exts[0].header_id, exts[0].header_m), (1, false));
+    assert!(matches!(exts[0].arm, ExtArm::Bare));
+    let ExtArm::Other(other) = &exts[1].arm else {
+        panic!("the second extension is of the catch-all arm");
+    };
+    assert_eq!((exts[1].header_id, other.enc), (2, 3));
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: the catch-all arm of a variant that
+/// reads its tag from its arm's first byte holds the five bits of the tag and
+/// the body's other fields; a batch holds its units, a carry last, whose
+/// envelopes are read to the end of the frame.
+#[test]
+fn a_stray_and_a_batch_hold_their_tags_and_their_units() {
+    let message = decoded_as(ENVELOPE, &STRAY);
+    let EnvelopeArm::Other(other) = &message.value_as::<Envelope>().expect("a view").arm else {
+        panic!("the envelope is of the catch-all arm");
+    };
+    assert_eq!((other.mid, other.header_kind, other.word), (9, 5, 0x1234));
+
+    let message = decoded_as(BATCH, &BATCH_FRAME);
+    let units = message
+        .value_as::<Batch>()
+        .expect("a view")
+        .units
+        .as_slice();
+    assert_eq!(units.len(), 2);
+    assert_eq!((units[0].header_r, units[0].header_pri), (true, 2));
+    let UnitArm::Beat(beat) = &units[0].arm else {
+        panic!("the first unit is a beat");
+    };
+    assert_eq!(beat.lease, 16);
+    let UnitArm::Carry(carry) = &units[1].arm else {
+        panic!("the last unit is a carry");
+    };
+    assert_eq!(carry.sn, 5);
+    let envelopes = carry.envelopes.as_slice();
+    assert_eq!(envelopes.len(), 2);
+    assert!(matches!(envelopes[0].arm, EnvelopeArm::Request(_)));
+    assert!(matches!(envelopes[1].arm, EnvelopeArm::Other(_)));
+
+    let message = decoded_as(BATCH, &BATCH_OTHER);
+    let units = message
+        .value_as::<Batch>()
+        .expect("a view")
+        .units
+        .as_slice();
+    let UnitArm::Other(other) = &units[0].arm else {
+        panic!("the unit is of the catch-all arm");
+    };
+    assert_eq!((other.mid, other.lease, units[0].header_pri), (7, 2, 1));
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: the door refuses a value its codec
+/// cannot carry: a tag of a catch-all arm that names a declared arm's tag, or
+/// that is past its bits, and a flag of more than one bit past its bits.
+#[test]
+fn a_tag_or_a_flag_the_bits_cannot_carry_is_refused() {
+    let stray = decoded_as(ENVELOPE, &STRAY)
+        .value_as::<Envelope>()
+        .expect("a view")
+        .clone();
+    for change in [
+        (|value: &mut Envelope| {
+            if let EnvelopeArm::Other(other) = &mut value.arm {
+                other.mid = 0x01;
+            }
+        }) as fn(&mut Envelope),
+        |value: &mut Envelope| {
+            if let EnvelopeArm::Other(other) = &mut value.arm {
+                other.mid = 0x20;
+            }
+        },
+        |value: &mut Envelope| {
+            if let EnvelopeArm::Other(other) = &mut value.arm {
+                other.header_kind = 8;
+            }
+        },
+    ] {
+        let mut value = stray.clone();
+        change(&mut value);
+        let why = refused(&message_of(ENVELOPE, value));
+        assert!(why.contains("holds more than its codec's bounds"), "{why}");
+    }
+
+    let cast = decoded_as(ENVELOPE, &CAST)
+        .value_as::<Envelope>()
+        .expect("a view")
+        .clone();
+    for enc in [1, 4] {
+        let mut value = cast.clone();
+        if let EnvelopeArm::Cast(cast) = &mut value.arm {
+            let exts = cast.exts.as_mut().expect("the chain").as_mut_slice();
+            if let ExtArm::Other(other) = &mut exts[1].arm {
+                other.enc = enc;
+            }
+        }
+        let why = refused(&message_of(ENVELOPE, value));
+        assert!(
+            why.contains("holds more than its codec's bounds"),
+            "{enc}: {why}"
+        );
+    }
+
+    let mut batch = decoded_as(BATCH, &BATCH_OTHER)
+        .value_as::<Batch>()
+        .expect("a view")
+        .clone();
+    if let UnitArm::Other(other) = &mut batch.units.as_mut_slice()[0].arm {
+        other.mid = 0x02;
+    }
+    let why = refused(&message_of(BATCH, batch));
+    assert!(why.contains("holds more than its codec's bounds"), "{why}");
 }
