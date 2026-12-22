@@ -195,7 +195,7 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
     // determines it.
     for check in &plan.input_checks {
         if let CheckSite::List { list } = &check.site {
-            if walked_as_slots(plan, list) {
+            if plan.walks_as_slots(list) {
                 forms.push(format!(
                     "field '{}': a chain of slots whose entries are held to an input has no \
                      C++ lowering",
@@ -218,7 +218,7 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
                  of the frame before another read, has no C++ lowering",
                 check.field.id
             ));
-        } else if check.entries && walked_as_slots(plan, check.field) {
+        } else if check.entries && plan.walks_as_slots(check.field) {
             forms.push(format!(
                 "field '{}': a chain of slots whose entries may read to the end of the frame \
                  has no C++ lowering",
@@ -236,7 +236,7 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
                  own reads_to_end reads, has no C++ lowering",
                 field.id
             ));
-        } else if matches!(read, EndRead::LastEntry(_)) && walked_as_slots(plan, field) {
+        } else if matches!(read, EndRead::LastEntry(_)) && plan.walks_as_slots(field) {
             forms.push(format!(
                 "field '{}': a chain of slots whose last entry may read to the end of the frame \
                  has no C++ lowering",
@@ -263,15 +263,6 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
     // of the kind the bind waits for. A bare entry's chain is walked as slots,
     // the named entry where the value holds its place (R6a).
     forms
-}
-
-/// Whether the plan walks the list `list` as slots: the others in order, the
-/// named entry where the value holds its place (docs/adr/0065 §6 R6a).
-fn walked_as_slots(plan: &EncodePlan<'_>, list: &CodecField) -> bool {
-    plan.program.iter().any(|write| {
-        matches!(write, Write::Streamed { field, list: Some(walk), .. }
-            if field.id == list.id && walk.slots.is_some())
-    })
 }
 
 /// Why no arm, body or list the printer writes is handed an input nothing

@@ -908,6 +908,15 @@ impl<'m> EncodePlan<'m> {
         }
     }
 
+    /// Whether the encode walks the list `list` as slots: the others in order,
+    /// the named entry where the value holds its place (docs/adr/0065 §6 R6a).
+    pub fn walks_as_slots(&self, list: &CodecField) -> bool {
+        self.program.iter().any(|write| {
+            matches!(write, Write::Streamed { field, list: Some(walk), .. }
+                if field.id == list.id && walk.slots.is_some())
+        })
+    }
+
     /// The name of the codec the codec imports as `alias`
     /// ([`EncodePlan::codec_names`]): what a printer spells a symbol the held
     /// codec declares from, whatever alias the import gives it. An alias no

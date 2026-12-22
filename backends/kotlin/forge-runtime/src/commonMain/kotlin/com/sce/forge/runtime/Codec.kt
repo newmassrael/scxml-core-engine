@@ -136,6 +136,12 @@ sealed class CodecError {
     /// entries it admits (docs/adr/0229); the read's [Admitted.refused] names
     /// it. An observer's read never answers it.
     data object ChainEntryRefused : CodecError()
+    /// Encode-side: a body or an entry whose value reads to the end of the
+    /// frame where another read follows it in the value (docs/adr/0102,
+    /// amendment of 2026-12-22): the decode of such a frame would read another
+    /// value, or none, so the encode refuses before it writes the first byte.
+    /// Mirrors the Rust runtime's `CodecError::ReadToEndNotLast`.
+    data object ReadToEndNotLast : CodecError()
 }
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value

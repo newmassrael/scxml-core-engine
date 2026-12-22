@@ -5,9 +5,9 @@
 //! the frame is followed by no other read in the value an encode writes. A
 //! codec some value of which reads to the end answers whether a value does
 //! (`reads_to_end`), and a codec that holds such values before another read
-//! refuses one that does (`read-to-end-not-last`). The Rust and the C++
-//! printer print both; every other backend refuses a codec whose encode makes
-//! the test by name.
+//! refuses one that does (`read-to-end-not-last`). The Rust, the C++ and
+//! the Kotlin printer print both; every other backend refuses a codec whose
+//! encode makes the test by name.
 
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
@@ -97,7 +97,7 @@ fn flagged(name: &str, may_fail: bool, fields: &str) -> String {
 }
 
 /// A codec whose last read is a payload to the end of the frame that a flag
-/// decides answers whether a value holds it, on Rust and on C++.
+/// decides answers whether a value holds it, on Rust, C++ and Kotlin.
 ///
 /// Turns red where a printer stops printing `reads_to_end` of such a codec.
 #[test]
@@ -109,14 +109,19 @@ fn a_codec_whose_last_read_may_be_to_the_end_answers_whether_a_value_ends_so() {
         cpp.contains("[[nodiscard]] bool reads_to_end(const S& src)"),
         "{cpp}"
     );
+    let kotlin = generated("codec_present_if_tail", Language::Kotlin);
+    assert!(
+        kotlin.contains("fun readsToEnd(src: CodecPresentIfTailSource): Boolean {"),
+        "{kotlin}"
+    );
     // A codec no value of which reads to the end has no such test.
     let fixed = generated("codec_simple_frame", Language::Cpp);
     assert!(!fixed.contains("reads_to_end"), "{fixed}");
 }
 
 /// A list read to the end whose entries may read to the end holds each entry
-/// but its last to reading to no end, on Rust and on C++, and refuses a value
-/// that does not with `ReadToEndNotLast`.
+/// but its last to reading to no end, on Rust, C++ and Kotlin, and refuses a
+/// value that does not with `ReadToEndNotLast`.
 ///
 /// Turns red where a printer drops the test of an entry before the last.
 #[test]
@@ -131,6 +136,15 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
     );
     assert!(cpp.contains("if (_i < _n && "), "{cpp}");
     assert!(cpp.contains("::reads_to_end(_x)"), "{cpp}");
+    let kotlin = generated("codec_read_to_end_list", Language::Kotlin);
+    assert!(
+        kotlin.contains("return CodecError.ReadToEndNotLast"),
+        "{kotlin}"
+    );
+    assert!(
+        kotlin.contains("if ((_i + 1 < ") && kotlin.contains("CodecPresentIfTail.readsToEnd(_x)"),
+        "{kotlin}"
+    );
 }
 
 /// Every backend that prints no such test refuses a codec whose encode makes
@@ -142,7 +156,6 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
 fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
     let xml = resource("codec_read_to_end_list");
     for lang in [
-        Language::Kotlin,
         Language::Go,
         Language::Python,
         Language::Swift,
@@ -158,9 +171,10 @@ fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
 
 /// A read to the end a group holds as the last read of its codec, which the
 /// codec's own `reads_to_end` reads, is refused by name on C++ and printed
-/// on Rust.
+/// on Rust and on Kotlin, whose test reads it off the arm the value holds.
 ///
-/// Turns red where the C++ printer prints a test that binds no group.
+/// Turns red where the C++ printer prints a test that binds no group, or the
+/// Kotlin printer stops reading the member off its group.
 #[test]
 fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
     let xml = flagged(
@@ -182,12 +196,29 @@ fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
         &options(Language::Rust),
     )
     .unwrap_or_else(|e| panic!("Rust prints grouped_tail: {:?}", e.error));
+    let kotlin = sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric("grouped_tail"),
+        Language::Kotlin,
+        &resources(),
+        &options(Language::Kotlin),
+    )
+    .unwrap_or_else(|e| panic!("Kotlin prints grouped_tail: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(kotlin.contains("val _r_rest = "), "{kotlin}");
+    assert!(kotlin.contains("return _r_rest != null"), "{kotlin}");
 }
 
 /// A list a group holds whose entries may read to the end is refused by name
-/// on C++, which binds no group to test them.
+/// on C++, which binds no group to test them, and tested entry by entry on
+/// Kotlin, off the arm the value holds.
 ///
-/// Turns red where the C++ printer tests the entries of a list a group holds.
+/// Turns red where the C++ printer tests the entries of a list a group holds,
+/// or the Kotlin printer stops testing them.
 #[test]
 fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_cpp() {
     let xml = flagged(
@@ -200,6 +231,45 @@ fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_
     assert!(
         detail.contains("field 'items': a body or a list a group holds"),
         "{detail}"
+    );
+    let kotlin = sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric("grouped_list"),
+        Language::Kotlin,
+        &resources(),
+        &options(Language::Kotlin),
+    )
+    .unwrap_or_else(|e| panic!("Kotlin prints grouped_list: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(
+        kotlin.contains("for ((_i, _x) in (_e_items?.entries ?: emptyList()).withIndex())"),
+        "{kotlin}"
+    );
+}
+
+/// A codec whose encode holds a list's entries to reading to no end, beside a
+/// form the Kotlin printer does not lower, a `float32`, is refused by name on
+/// Kotlin: the template's encode, which it would keep, makes no such check.
+///
+/// Turns red where `read_to_end_unprinted` stops asking the Kotlin printer.
+#[test]
+fn a_kotlin_codec_whose_plan_is_not_lowered_is_refused_where_a_read_may_end_first() {
+    let xml = flagged(
+        "unlowered_list",
+        true,
+        r#"<sce:field id="reading" sce:type="float32" sce:byte="2" sce:bit-size="32"/>
+    <sce:repeat id="items" type="entry" sce:byte="6" until-eof="true" max-count="4"/>"#,
+    );
+    assert_eq!(
+        refused_detail("unlowered_list", &xml, Language::Kotlin),
+        "codec 'unlowered_list': a value of 'entry' at 'items' may read to the end of the frame \
+         before another read (docs/adr/0102, amendment of 2026-12-22), which Kotlin refuses \
+         (read-to-end-not-last) only in the encode it prints from a codec's plan, and the plan \
+         holds field 'reading': a `float32` field, which that encode does not lower"
     );
 }
 
@@ -282,7 +352,7 @@ const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmln
 /// the body that tag names, so whether its value reads to the end is the test
 /// of that arm's codec: the arm `0x63` holds the payload to the end of the
 /// frame and is tested by it, and the arm `0x22` holds a byte, which has no
-/// such test, and reads to no end, on Rust and on C++.
+/// such test, and reads to no end, on Rust, C++ and Kotlin.
 ///
 /// Turns red where the encode plan names the arms that may read to the end by
 /// the codec of the body (`held_reading_to_end` in `EncodePlan::of`): Rust
@@ -326,4 +396,23 @@ fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
             "{lang:?}: {asked}"
         );
     }
+    let kotlin = sce_build::compile_forge_with_imports(
+        ENDS_BY_ARM,
+        sce_build::DocumentLabel::symmetric("ends_by_arm"),
+        Language::Kotlin,
+        &docs.0,
+        &options(Language::Kotlin),
+    )
+    .unwrap_or_else(|e| panic!("ends_by_arm generates for Kotlin: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert_eq!(
+        kotlin.matches(".readsToEnd(_b.body)").count(),
+        1,
+        "{kotlin}"
+    );
+    assert!(kotlin.contains("TailOnly.readsToEnd(_b.body)"), "{kotlin}");
 }
