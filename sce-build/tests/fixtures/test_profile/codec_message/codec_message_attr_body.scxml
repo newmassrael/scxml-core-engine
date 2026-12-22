@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The body of an attribute no arm names, read by the encoding its header
+  states: its variant has no tag of its own, and the attribute hands it the
+  two bits of the encoding (sce:variant-dispatch on the import). An arm for
+  each of nothing, a number and a blob, and one for the reserved encoding 3,
+  so that every value the two bits can hold names an arm.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_attr_body">
+  <sce:import src="codec_message_bare.scxml" kind="codec" as="bare"/>
+  <sce:import src="codec_message_number.scxml" kind="codec" as="number"/>
+  <sce:import src="codec_message_blob.scxml" kind="codec" as="blob"/>
+  <sce:import src="codec_message_reserved.scxml" kind="codec" as="reserved"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x0" type="bare" default="true"/>
+      <sce:arm value="0x1" type="number"/>
+      <sce:arm value="0x2" type="blob"/>
+      <sce:arm value="0x3" type="reserved"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

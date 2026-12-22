@@ -536,9 +536,10 @@ type record codecs_tag {{
 /// message type its system port carries to one consumer's module: the types
 /// module writes none of the closure, the frame's view, the ping's, the
 /// option's, the arm's union and its tag, the catch-all's record, the
-/// pong's and the mood, nor the records, unions and tags of the envelope's
-/// and the batch's views, and declares no codec function; the behaviour
-/// module imports the module and names each codec type by its view's name.
+/// pong's and the mood, nor the records, unions and tags of the envelope's,
+/// the batch's and the bundle's views, and declares no codec function; the
+/// behaviour module imports the module and names each codec type by its
+/// view's name.
 #[test]
 fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
     let export = exported(&codec_message_suite());
@@ -557,8 +558,16 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
     assert_eq!(
         bound,
         [
+            ("codec_message_attr", "frame_types"),
+            ("codec_message_attr_arm", "frame_types"),
+            ("codec_message_attr_arm_tag", "frame_types"),
+            ("codec_message_attr_body_arm", "frame_types"),
+            ("codec_message_attr_body_arm_tag", "frame_types"),
+            ("codec_message_attr_other", "frame_types"),
             ("codec_message_batch", "frame_types"),
             ("codec_message_beat", "frame_types"),
+            ("codec_message_blob", "frame_types"),
+            ("codec_message_bundle", "frame_types"),
             ("codec_message_call", "frame_types"),
             ("codec_message_carry", "frame_types"),
             ("codec_message_cast", "frame_types"),
@@ -574,6 +583,7 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
             ("codec_message_frame_arm", "frame_types"),
             ("codec_message_frame_arm_tag", "frame_types"),
             ("codec_message_frame_other", "frame_types"),
+            ("codec_message_item", "frame_types"),
             ("codec_message_key", "frame_types"),
             ("codec_message_mood", "frame_types"),
             ("codec_message_number", "frame_types"),
@@ -600,6 +610,7 @@ fn a_suite_that_binds_every_codec_writes_none_of_their_closure() {
   out codec_message_ping;
   inout codec_message_envelope;
   inout codec_message_batch;
+  inout codec_message_bundle;
 }"
     );
 }

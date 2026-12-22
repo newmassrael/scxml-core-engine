@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A bundle, the items of a frame read to its end, each of which may hold a
+  chain of attributes whose variant reads its tag from the whole header but
+  the flag Z the chain writes (docs/adr/0102, amendment of 2026-12-22):
+
+    items: list<record:codec_message_item>[4]
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_message_bundle">
+  <sce:import src="codec_message_item.scxml" kind="codec" as="item"/>
+  <datamodel>
+    <sce:repeat id="items" type="item" sce:byte="0" until-eof="true" max-count="4"/>
+  </datamodel>
+</scxml>

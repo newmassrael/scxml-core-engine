@@ -815,7 +815,18 @@ the view two spellings of one frame (the codec's own unknown-tag type, Rust's `<
 is read from the arm's first byte, the body of each arm holds none of that flag in its view, and the door writes the
 arm's tag, or the tag the record of the catch-all arm holds, into the body's first byte, since the body's encode writes
 the byte it holds; an arm whose view holds no field and whose body does not fix that flag is refused by name in the
-door. A variant whose tag leaves flags out of its field (`tag-except`) keeps its refusal.
+door.
+
+**A catch-all arm whose tag leaves flags out of its field** (`tag="header" tag-except="header.Z"`) is decided as the
+part of a byte is: the record `<codec>_other` holds the tag it read as one number of the field's type under the
+field's name, the bits `tag-except` leaves out clear. Those bits are their holder's, a chain's continuation flag of its
+entries, or a field of the view where nothing writes them, and the encode writes them back from there. The encode
+refuses a tag that sets a bit left out, and one that names a declared arm's tag, as for the part of a byte (the codec's
+unknown-tag type). Where the body of the catch-all arm reads its own arm by bits inside the tag (`<sce:variant-dispatch>`
+on its import, docs/adr/0100 §1.2), the record holds the body's arm beside the tag, and the encode refuses a value whose
+body holds another arm than the one the tag's bits name (Rust's `<Codec>DefaultArm::new`). Such a body names an arm for
+every value the bits can hold, a reserved one among them (docs/adr/0100 §1.2). The bundle of the fixture below holds
+such an entry in a chain inside a list.
 
 **A read to the end inside an element of a list read to the end.** A decode is greedy: an element whose own read runs
 to the end of the frame (a list read until the frame ends, a tail) leaves nothing for an element after it, so a list
@@ -835,8 +846,11 @@ and three derived flags, a body whose two fields two of them announce, a variabl
 extensions ended by an entry flag and gated by the third) and a cast (a header that holds two flags the value says),
 with a catch-all arm; an extension whose variant is on a two-bit flag of its header, with a catch-all arm; and a batch,
 a list of units read to the end of the frame, each unit a variant on the five-bit identifier of its header, whose last
-unit may be a carry that reads its envelopes to the end. The port type carries the envelope and the batch both ways and
-the suite binds both. The view of each is held by `a_codec_is_a_message_type.rs`; the round trip, octets decoded by
+unit may be a carry that reads its envelopes to the end; and a bundle, a list of items read to the end of the frame,
+each item holding a chain of attributes ended by the flag Z of its entries, whose variant reads its tag from the whole
+header but Z, with a declared arm and a catch-all arm whose body reads its own arm by two bits inside the tag. The port
+type carries the envelope, the batch and the bundle both ways and the suite binds the three. The view of each is held by `a_codec_is_a_message_type.rs`; the round trip, octets decoded by
 the codec's own decode into the view and the view encoded by its own encode to the same octets, of a frame of each
-shape, a catch-all arm of each tag shape among them, and the door's refusal of a tag and a flag past their bits, by
+shape, a catch-all arm of each tag shape among them, and the door's refusal of a tag and a flag past their bits, of a
+tag that sets a bit its field leaves out of it or names a declared arm, and of a body of an arm the tag does not name, by
 `backends/rust/tests/tests/a_codec_message_crosses_its_door.rs`.

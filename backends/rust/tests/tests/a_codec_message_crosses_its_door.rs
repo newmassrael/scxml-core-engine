@@ -22,7 +22,8 @@ use sce_rust_runtime::test::{
     Verdict,
 };
 use sce_rust_tests::integration::static_datamodel::{
-    codec_message_batch_message, codec_message_configuration, codec_message_envelope_arm,
+    codec_message_attr_arm, codec_message_attr_body_arm, codec_message_batch_message,
+    codec_message_bundle_message, codec_message_configuration, codec_message_envelope_arm,
     codec_message_envelope_message, codec_message_ext_arm, codec_message_frame_arm,
     codec_message_frame_message, codec_message_mood, codec_message_suite, codec_message_unit_arm,
 };
@@ -32,6 +33,9 @@ type Arm = codec_message_frame_arm::CodecMessageFrameArm<Inline>;
 type Mood = codec_message_mood::CodecMessageMood;
 type Envelope = codec_message_envelope_message::CodecMessageEnvelopeMessagePayload<Inline>;
 type Batch = codec_message_batch_message::CodecMessageBatchMessagePayload<Inline>;
+type Bundle = codec_message_bundle_message::CodecMessageBundleMessagePayload<Inline>;
+use codec_message_attr_arm::CodecMessageAttrArm as AttrArm;
+use codec_message_attr_body_arm::CodecMessageAttrBodyArm as AttrBodyArm;
 use codec_message_envelope_arm::CodecMessageEnvelopeArm as EnvelopeArm;
 use codec_message_ext_arm::CodecMessageExtArm as ExtArm;
 use codec_message_unit_arm::CodecMessageUnitArm as UnitArm;
@@ -54,6 +58,9 @@ const ENVELOPE: &str = "codec_message_envelope";
 
 /// The name of the batch's type in the test log.
 const BATCH: &str = "codec_message_batch";
+
+/// The name of the bundle's type in the test log.
+const BUNDLE: &str = "codec_message_bundle";
 
 /// An envelope of a call: the header 0xE1, the identifier 0x01 with A, S and Z
 /// set, each derived; the sequence 3; the key's scope 5 and its name "hi" of
@@ -85,6 +92,18 @@ const BATCH_FRAME: [u8; 9] = [0xA1, 0x10, 0x02, 0x05, 0x01, 0x09, 0xA9, 0x12, 0x
 /// A batch of one unit of the identifier 0x07, which no arm names, read by the
 /// catch-all arm as a beat: the priority 1, R clear, the lease 2.
 const BATCH_OTHER: [u8; 2] = [0x47, 0x02];
+
+/// A bundle of two items. The first, the identifier 1 with Z set, holds a
+/// chain of four attributes, Z set on each but the last as the chain writes
+/// it, each read by its header but Z: the tag 0x21 of the number arm, the
+/// number 5; then three tags no arm names, read by the catch-all arm, whose
+/// body is the arm the two bits of the encoding at bit 5 name: 0x23, the
+/// encoding 1 of a number, the number 7; 0x15, the encoding 0 of nothing;
+/// and 0x54, the encoding 2 of a blob, the two octets 0xAA 0xBB. The second
+/// item, the identifier 2, holds no chain.
+const BUNDLE_FRAME: [u8; 11] = [
+    0x81, 0xA1, 0x05, 0xA3, 0x07, 0x95, 0x54, 0x02, 0xAA, 0xBB, 0x02,
+];
 
 /// The system under test on the system port `sut`: it hands the run its
 /// input at the start, a frame, and is sent nothing.
@@ -338,10 +357,11 @@ fn refused(message: &Message) -> String {
 /// docs/adr/0102, amendment of 2026-12-22: each frame whose headers hold flags
 /// the encoding derives beside flags the value says, a chain ended by the flag
 /// of its entries, a body its header's flags announce, a catch-all arm of a
-/// part of a byte and a batch read to the end of the frame whose last unit
-/// reads its envelopes to the end, is decoded into its record view and the
-/// view is encoded back to the same octets: the codec's own encode writes
-/// every derived bit.
+/// part of a byte, a batch read to the end of the frame whose last unit
+/// reads its envelopes to the end, and a bundle whose attributes read their
+/// tags from a header but the flag their chain writes, is decoded into its
+/// record view and the view is encoded back to the same octets: the codec's
+/// own encode writes every derived bit.
 #[test]
 fn a_frame_of_derived_flags_round_trips_through_its_record_view() {
     for (type_name, octets) in [
@@ -351,6 +371,7 @@ fn a_frame_of_derived_flags_round_trips_through_its_record_view() {
         (ENVELOPE, STRAY.as_slice()),
         (BATCH, BATCH_FRAME.as_slice()),
         (BATCH, BATCH_OTHER.as_slice()),
+        (BUNDLE, BUNDLE_FRAME.as_slice()),
     ] {
         let message = decoded_as(type_name, octets);
         assert_eq!(message.type_name(), type_name);
@@ -533,4 +554,81 @@ fn a_tag_or_a_flag_the_bits_cannot_carry_is_refused() {
     }
     let why = refused(&message_of(BATCH, batch));
     assert!(why.contains("holds more than its codec's bounds"), "{why}");
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: an attribute reads its tag from its
+/// whole header but Z, which its chain writes. The record of the catch-all arm
+/// holds the tag as one number of the header's type, Z clear, beside the arm
+/// of its body, which the two bits of the encoding inside the tag choose; an
+/// item whose Z is clear holds no chain.
+#[test]
+fn a_catch_all_attribute_holds_its_tag_without_the_flag_its_chain_writes() {
+    let message = decoded_as(BUNDLE, &BUNDLE_FRAME);
+    let items = message
+        .value_as::<Bundle>()
+        .expect("a view")
+        .items
+        .as_slice();
+    assert_eq!(items.len(), 2);
+    assert_eq!((items[0].header_id, items[1].header_id), (1, 2));
+    assert!(items[1].attrs.is_none());
+    let attrs = items[0]
+        .attrs
+        .as_ref()
+        .expect("Z announces the chain")
+        .as_slice();
+    assert_eq!(attrs.len(), 4);
+    let AttrArm::Number(number) = &attrs[0].arm else {
+        panic!("the first attribute is of the number arm");
+    };
+    assert_eq!(number.amount, 5);
+    let AttrArm::Other(other) = &attrs[1].arm else {
+        panic!("the second attribute is of the catch-all arm");
+    };
+    assert_eq!(other.header, 0x23);
+    let AttrBodyArm::Number(number) = &other.arm else {
+        panic!("the encoding 1 is a number");
+    };
+    assert_eq!(number.amount, 7);
+    let AttrArm::Other(other) = &attrs[2].arm else {
+        panic!("the third attribute is of the catch-all arm");
+    };
+    assert_eq!(other.header, 0x15);
+    assert!(matches!(other.arm, AttrBodyArm::Bare));
+    let AttrArm::Other(other) = &attrs[3].arm else {
+        panic!("the last attribute is of the catch-all arm");
+    };
+    assert_eq!(other.header, 0x54);
+    let AttrBodyArm::Blob(blob) = &other.arm else {
+        panic!("the encoding 2 is a blob");
+    };
+    assert_eq!(blob.octets.as_slice(), [0xAA, 0xBB]);
+}
+
+/// docs/adr/0102, amendment of 2026-12-22: the door refuses a tag of the
+/// catch-all arm of an attribute that sets Z, which the chain writes, or that
+/// names the declared arm's tag, and one whose bits of the encoding name
+/// another arm than the one its body holds, the reserved encoding among them.
+#[test]
+fn a_catch_all_attribute_s_tag_its_codec_cannot_carry_is_refused() {
+    let bundle = decoded_as(BUNDLE, &BUNDLE_FRAME)
+        .value_as::<Bundle>()
+        .expect("a view")
+        .clone();
+    for header in [0xA3, 0x21, 0x43, 0x63] {
+        let mut value = bundle.clone();
+        let attrs = value.items.as_mut_slice()[0]
+            .attrs
+            .as_mut()
+            .expect("the chain")
+            .as_mut_slice();
+        if let AttrArm::Other(other) = &mut attrs[1].arm {
+            other.header = header;
+        }
+        let why = refused(&message_of(BUNDLE, value));
+        assert!(
+            why.contains("holds more than its codec's bounds"),
+            "{header:#04x}: {why}"
+        );
+    }
 }

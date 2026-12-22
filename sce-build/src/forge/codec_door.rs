@@ -15,7 +15,11 @@
 //! codec of the same id, and the view's `arm` is the codec's variant, a case
 //! per arm named by the alias its body is read by and the catch-all arm the
 //! case `other`, whose record holds the tag it read and then its body's
-//! fields. A field the encoding derives (a length, a count, the tag of an arm)
+//! fields. Where the body of the catch-all arm reads its own arm by bits
+//! inside the tag (`<sce:variant-dispatch>` on its import, docs/adr/0100
+//! §1.2), the codec's value holds the arm as the pair of its tag and its body
+//! ([`DoorOther::dispatched`]), which refuses a body whose arm is not the one
+//! the tag's bits name. A field the encoding derives (a length, a count, the tag of an arm)
 //! is held by no view, and the codec's encode writes it from what it holds.
 //!
 //! A carrier of flags the view holds by the flags the encoding does not derive
@@ -31,12 +35,12 @@
 //! (`generate/unsupported-feature`) where a configuration's port type names
 //! the codec: a codec that is not positional (a CBOR or a content-line codec,
 //! whose view the export writes), an arm a build compiles under a feature or
-//! crosses, a variant whose tag leaves flags out of its field (`tag-except`),
-//! and an arm of a variant that reads its tag from the arm's first byte whose
+//! crosses, and an arm of a variant that reads its tag from the arm's first byte whose
 //! view holds no field while that tag is no fixed flag of its body.
 
 use std::path::Path;
 
+use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::ElementId;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{
@@ -165,13 +169,19 @@ pub struct DoorCase {
 }
 
 /// The catch-all arm of a variant: the record of the case `other`, the id
-/// of the tag field it holds the tag it read under, and its body's codec,
-/// whose fields are the record's after the tag.
+/// of the tag field it holds the tag it read under, its body's codec, whose
+/// fields are the record's after the tag, and whether the body reads its own
+/// arm by bits inside the tag.
 #[derive(Debug, Clone)]
 pub struct DoorOther {
     pub record: ScopedRecord,
     pub tag: String,
     pub body: Box<DoorCodec>,
+    /// Whether the body reads its own arm by bits inside the variant's tag
+    /// (`DispatchBits::Held`, docs/adr/0100 §1.2): the codec's value then
+    /// holds the arm as the pair of its tag and its body, built by one
+    /// checked constructor, where it holds the two apart otherwise.
+    pub dispatched: bool,
 }
 
 /// The door of each codec message type a port type names, by the alias its
@@ -425,13 +435,6 @@ fn plan_arm(
     ty: &ValueType,
 ) -> Result<DoorArm, String> {
     let name = &codec.model.name;
-    if !variant.tag_except.is_empty() {
-        return Err(format!(
-            "the variant of the codec '{name}' reads its tag from a field that leaves flags out \
-             of it (tag-except), and a door crosses a variant whose tag is a whole field or a \
-             flag"
-        ));
-    }
     if let Some(arm) = variant
         .arms
         .iter()
@@ -512,6 +515,7 @@ fn plan_arm(
                 record: other.clone(),
                 tag,
                 body: Box::new(plan(&body, &body_record, &written, written_tag)?),
+                dispatched: default_dispatch_held(codec),
             })
         }
         None => None,
@@ -521,6 +525,37 @@ fn plan_arm(
         cases,
         other,
     })
+}
+
+/// Whether the body of the catch-all arm of the variant of `codec` reads its
+/// own arm by bits inside the variant's tag: the flag its import's
+/// `<sce:variant-dispatch>` names lies inside the tag
+/// ([`TagPartition::dispatch_bits`], `DispatchBits::Held`).
+fn default_dispatch_held(codec: &ReadCodec) -> bool {
+    let Some(partition) = TagPartition::of(&codec.model) else {
+        return false;
+    };
+    let uses = body_uses(&codec.model, &|alias| {
+        codec
+            .imports
+            .iter()
+            .find(|import| import.alias == alias)
+            .and_then(|import| import.embed_dispatch.as_ref())
+            .map(|dispatch| dispatch.flag_source.clone())
+    });
+    uses.into_iter()
+        .filter(|used| used.site == UseSite::Default)
+        .filter_map(|used| used.dispatch)
+        .any(|(carrier, flag)| {
+            codec
+                .model
+                .fields
+                .iter()
+                .find(|field| field.id == carrier)
+                .and_then(|field| field.flags.iter().find(|held| held.name == flag))
+                .and_then(|flag| partition.dispatch_bits(&UseSite::Default, &carrier, flag))
+                == Some(DispatchBits::Held)
+        })
 }
 
 /// Whether the flag `written` names among `fields` is fixed (`fixed`), so
