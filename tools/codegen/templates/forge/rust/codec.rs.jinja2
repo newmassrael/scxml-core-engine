@@ -1115,13 +1115,20 @@ impl{{ view_lifetime }} Default for {{ struct_name }}View{{ view_lifetime }} {
     read into a place made of the view's default; any other view, a value of a
     few words, is read by its value read, and its read into place stores that
     value whole. A view read by its table or by the one body of its shape stores
-    the value it builds (docs/adr/0180, D4; docs/adr/0225, D4). #}
+    the value it builds (docs/adr/0180, D4; docs/adr/0225, D4).
+    Amendment of 2026-12-22: a view that keeps an entry of a chain in a field of
+    its own (`view_kept`, docs/adr/0180, D6) holds a body of an entry for each,
+    no value of a few words, and is read by its read into place too, the walk
+    keeping each entry in its field where the place stands. #}
 {% set view_holds_ns = namespace(holds=(has_variant and not has_no_fields)) %}
 {% for field in wire_fields %}
 {% if field.view_embed_in_place_stmt is defined %}
 {% set view_holds_ns.holds = true %}
 {% endif %}
 {% endfor %}
+{% if view_kept %}
+{% set view_holds_ns.holds = true %}
+{% endif %}
 {% set view_read_in_place = view_holds_ns.holds and not view_table_route and not (view_shape is defined) %}
 #[allow(dead_code)]
 impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
@@ -1351,6 +1358,10 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// made holding its body's default. So each body is read by one call, and
     /// this is the one body of the view (docs/adr/0227, amendment of
     /// 2026-12-13).
+{% if view_kept %}
+    /// Each entry the view keeps of a chain is kept by the walk in its field
+    /// of `_out`, made none first (docs/adr/0227, amendment of 2026-12-22).
+{% endif %}
     /// On a refusal `_out` holds what the reads made of the frame and is not
     /// to be read.
 {% if view_read_attr %}
@@ -1399,6 +1410,10 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// made holding its body's default. So each body is read by one call, and
     /// this is the one body of the view (docs/adr/0227, amendment of
     /// 2026-12-13).
+{% if view_kept %}
+    /// Each entry the view keeps of a chain is kept by the walk in its field
+    /// of `_out`, made none first (docs/adr/0227, amendment of 2026-12-22).
+{% endif %}
     /// On a refusal `_out` holds what the reads made of the frame and is not
     /// to be read.
     ///

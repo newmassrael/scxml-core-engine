@@ -19946,6 +19946,21 @@ fn render_codec(
                                 "view_tlv_chain_decode_stmt".into(),
                                 view_chain.notes.around(view_stmt).into(),
                             );
+                            // docs/adr/0227, amendment of 2026-12-22: the slots
+                            // of the entries the view keeps, made before the
+                            // chain's statement: the locals its value is built
+                            // of, and its own fields where it is read into the
+                            // place its caller names.
+                            if let (Some(by_value), Some(in_place)) = (
+                                view_chain.notes.kept_slots(false),
+                                view_chain.notes.kept_slots(true),
+                            ) {
+                                obj.insert("view_tlv_chain_kept_slots".into(), by_value.into());
+                                obj.insert(
+                                    "view_tlv_chain_kept_slots_in_place".into(),
+                                    in_place.into(),
+                                );
+                            }
                             // docs/adr/0225, D4, D6 and D7: the scan of the one
                             // body of the views the set reads alike with this
                             // one, handed the rule of the site as the body's

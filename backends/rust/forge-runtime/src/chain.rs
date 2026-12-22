@@ -1500,7 +1500,11 @@ impl ChainAdmit {
 /// `advance` rewrites entry by entry, so no call is handed them beside it; the
 /// slots the view keeps the last entry of each identity it names a field for
 /// in, by the slot the site's rule names for the rank the admission reads the
-/// entry's identity at ([`ChainSiteRule`], [`ChainAdmit::kept_by_rank`]); where
+/// entry's identity at ([`ChainSiteRule`], [`ChainAdmit::kept_by_rank`]), each
+/// a borrow of the place the entry is kept in, so a view read into the place
+/// its caller names keeps each entry in its own field there and one read as a
+/// value in the local its value is built of, with no array of slots copied
+/// out after the walk (docs/adr/0227, amendment of 2026-12-22); where
 /// the first entry of each kind a later gate asks for stands among the entries
 /// counted, by the kind the rule names for that rank
 /// ([`ChainAdmit::by_rank`]), which the view's notes of the chain are made of
@@ -1535,8 +1539,9 @@ impl ChainAdmit {
 pub struct Kept<'n, E, const K: usize, J = (), F = NoFirst> {
     /// The inputs the next entry is read with.
     args: [u8; K],
-    /// The slots, each none until the chain holds an entry of its identity.
-    slots: &'n mut [Maybe<E>],
+    /// The slots, each a borrow of the place an entry of its identity is kept
+    /// in, none there until the chain holds one.
+    slots: &'n mut [&'n mut Maybe<E>],
     /// Where the first entry of each kind stands among the entries the scan
     /// counted, none until the chain holds one.
     first: &'n mut [Option<usize>],
@@ -1568,10 +1573,11 @@ impl<'n, E, const K: usize> Kept<'n, E, K> {
 
 impl<'n, E, const K: usize, J, F> Kept<'n, E, K, J, F> {
     /// This keep, putting each entry the walker counts in the slot of `slots`
-    /// the site's rule names for the rank of its identity, each slot one of
-    /// them.
+    /// the site's rule names for the rank of its identity, each slot a borrow
+    /// of the place the view keeps an entry of one identity in, which the
+    /// caller makes none before the walk.
     #[inline]
-    pub fn keeping(self, slots: &'n mut [Maybe<E>]) -> Self {
+    pub fn keeping(self, slots: &'n mut [&'n mut Maybe<E>]) -> Self {
         Self { slots, ..self }
     }
 
@@ -4112,7 +4118,7 @@ mod tests {
                 plain(&ADMIT).placing(places_at(slot_of), places_at(&NOTED_FIVE_TWO)),
             ),
             &mut scan()
-                .keeping(&mut keeps.slots)
+                .keeping(&mut keeps.slots.each_mut())
                 .noting(&mut keeps.kinds)
                 .heading(&mut keeps.first),
         );
@@ -4425,7 +4431,7 @@ mod tests {
                     &FRAME_ANY,
                     plain(admit).placing(places_at(slot_of), places_at(kind_of)),
                 ),
-                &mut scan().keeping(&mut slots).noting(&mut kinds),
+                &mut scan().keeping(&mut slots.each_mut()).noting(&mut kinds),
             );
             (
                 (count, r.verdict()),

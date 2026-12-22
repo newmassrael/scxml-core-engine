@@ -20,6 +20,9 @@
   where its place stands by that read, an arm made of it once and a gated body made present holding it, with no default
   of it made first. A body read in place keeps the default on an arm change, which safe Rust cannot drop without
   reading the body as a value; the alternative that would is recorded, not decided.
+- Amended 2026-12-22 (section "Amendment of 2026-12-22" below): a view that keeps an entry of a chain in a field of
+  its own is read by its read into place, and the walk keeps each entry in its field where the place stands, through
+  a borrow of it, with no array of slots copied into the fields after the walk.
 - Related: ADR 0049 (a decoded codec is a view over its wire bytes), ADR 0081 (a codec is planned once and each
   backend prints the plan), ADR 0130 (a view's chain hook), ADR 0137 (a body read is placed by its sites), ADR 0140
   (hotness is a property of a site; forms held in place), ADR 0195 (a view no read of which reaches a chain is read by
@@ -347,3 +350,55 @@ weigh; it is a change of one predicate and its tests, and is left to the consume
   destination read into again as a fresh one is
   (`a_view_read_into_a_place_that_holds_another_arm_reads_as_a_fresh_read`).
 - The consumer generates its set again and measures the arms whose bodies are read by their value reads.
+
+## Amendment of 2026-12-22: a view that keeps an entry of a chain is read in place, each entry kept in its field
+
+### Context
+
+The consumer measured a get (its `docs/size/steps/query-decode.md`, section 3; request R2) and found the Query's
+read into place to be one line, `*_out = Self::read_with(cursor, _hook);`: the view built in a temporary, its three
+kept-entry slots among it, and copied into the message. The read of the view's chain had kept each entry in a local
+array of slots first and taken each into its field after the walk (`let [_kept_a, _kept_b] = _slots;`), so each slot
+was written in that array, moved into the temporary, and copied into the message. The amendment of 2026-12-13 reads
+by value a view that holds no variant and no embedded body, as "a value of a few words". A view that keeps an entry
+of a chain in a field of its own (`keep`, docs/adr/0180, D6) is no longer one: each kept field holds an entry's view,
+so the consumer's Query is three such views beside its own fields, and its Put two.
+
+### Decision
+
+- **A view that keeps an entry of one of its chains in a field of its own is read by its read into place**, as a view
+  that holds a variant or an embedded body is, with the same rule for its value read: that read into its default
+  (`view_read_in_place` of `forge/rust/codec.rs.jinja2`). The parent's generation asks the body the same question
+  from its model (`CodecModel::keeps_chain_entries`, read by `rust_view::read_by_value`), so an arm or a gated body
+  of such a view is read where its place stands.
+- **The walk keeps each entry where the view holds it.** The runtime's keep holds its slots as borrows
+  (`Kept::keeping(&mut [&mut Maybe<E>])`), not as an array of values: the read into place makes each kept field of
+  `_out` none before the chain is read, an absent chain keeping none, and hands the keep a borrow of each field, in
+  the order the admission states them; the value read makes each the local its value is built of. No array of slots is
+  taken into the fields after the walk, so a kept entry is written once by the walk where it stays.
+- A view its set reads by its value read for a fact of the set, a table (docs/adr/0180, D4) or a body shared with
+  views read alike (docs/adr/0225, D4), keeps that rule and stores the value it builds whole, as before; its slots are
+  the locals its value is built of.
+
+### Consequences
+
+- What each read accepts, its refusals and their order are unchanged, and so is each kept field's value: the last
+  entry of its identity the chain holds, none where it holds none.
+- A view that keeps an entry and holds no other body now prints its read into place as its one body and its value
+  read as that read into its default; an arm of it the place does not hold is made holding the body's default first,
+  as the amendment of 2026-12-13 decided for every body read in place. Every view that keeps an entry prints its
+  slots as borrows. Every view golden of such a view, and every committed tree of generated Rust codecs with one, is
+  generated again; no other view moves.
+- `Kept::keeping` takes borrows of the slots. Only generated code calls it; a keep built by hand hands
+  `slots.each_mut()` where it handed `slots`.
+
+### How the result is held
+
+- `sce-build`'s `a_chain_states_which_entries_it_admits`: the view that keeps two entries makes each of its fields
+  none, hands the keep a borrow of each, takes no array of slots after the walk and stores no value read whole
+  (`the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain`); `rust_view`'s
+  `the_slots_of_kept_entries_borrow_the_place_each_entry_is_kept_in` holds the two forms of the slots.
+- `sce-forge-conformance`'s chain tests (`forge_chain_kept`, `forge_chain_admission`,
+  `forge_chain_admission_query`, `forge_chain_admission_sets`, `forge_chain_placed`): each generated view keeps
+  the entries it kept before, by a read into place and by a value read.
+- The consumer generates its set again and measures the Query's and the Put's reads into place.

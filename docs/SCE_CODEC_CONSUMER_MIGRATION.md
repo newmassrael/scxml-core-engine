@@ -9009,3 +9009,26 @@ was, as the last read of its codec.
 - **A list read to the end may hold an element that reads to the end only as its last**, which the encode of a
   value holds. A value that places one elsewhere writes octets that decode to another value; the codec's encode is to
   refuse it, a refusal ADR 0102's amendment of 2026-12-22 names as owed. Every decoded frame holds the rule already.
+
+## A Rust view that keeps a chain's entries is read in place, each entry kept in its field (ADR 0227, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, no refusal changes, and no field
+of a view changes its type or its value. Generate the views again.
+
+- **A view that keeps an entry of a chain (`<sce:known keep="...">`) is read into the place its caller names where it
+  stands.** Its `read_into_with` writes each field into `_out` and its walk keeps each entry in its kept field
+  there; it no longer stores a value read whole (`*_out = Self::read_with(cursor, _hook);`). Its `read_with` is
+  that read into its default, as for a view that holds a variant or an embedded body. Code that calls either reads
+  what it read before.
+- **An arm or a gated body of such a view is read where its place stands.** Where the place holds another arm, the arm
+  is first made holding the body's default and read into, as for every body read in place (ADR 0227, amendment of
+  2026-12-13). A destination read into frame after frame that holds the arm already is read into with no default.
+- **`Kept::keeping` takes borrows of the slots:** `&mut [&mut Maybe<E>]` where it took `&mut [Maybe<E>]`. Only
+  generated code calls it. A keep built by hand hands `slots.each_mut()` where it handed `slots`, and reads its
+  array of slots after the walk as before:
+
+  ```rust
+  // Was: let mut keep = Kept::new([]).keeping(&mut slots);
+  let mut borrowed = slots.each_mut();
+  let mut keep = Kept::new([]).keeping(&mut borrowed);
+  ```
