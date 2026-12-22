@@ -632,3 +632,18 @@ fn a_catch_all_attribute_s_tag_its_codec_cannot_carry_is_refused() {
         );
     }
 }
+
+/// docs/adr/0102, amendment of 2026-12-22: the door refuses a batch whose
+/// carry, whose envelopes are read to the end of the frame, comes before
+/// another unit: the decode of its octets would read the unit after it as an
+/// envelope of the carry, so no frame says the value.
+#[test]
+fn a_batch_whose_carry_is_not_its_last_unit_is_refused() {
+    let mut batch = decoded_as(BATCH, &BATCH_FRAME)
+        .value_as::<Batch>()
+        .expect("a view")
+        .clone();
+    batch.units.as_mut_slice().swap(0, 1);
+    let why = refused(&message_of(BATCH, batch));
+    assert!(why.contains("ReadToEndNotLast"), "{why}");
+}

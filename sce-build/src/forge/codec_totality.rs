@@ -34,6 +34,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::forge::codec_constraints::ValueRule;
+use crate::forge::codec_end::{self, EndImports, Followed};
 use crate::forge::codec_roles::{self, CodecRoles, Derivation, ElementId, InputImports, Role};
 use crate::forge::codec_size::{self, Unbounded};
 use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
@@ -88,6 +89,12 @@ pub enum RefusalKind {
     /// A byte string the document states holds a byte that is not zero
     /// (`sce:nonzero`, docs/adr/0100 §6) that is empty or all zero.
     BytesAllZero,
+    /// A value a held codec reads to the end of the frame with, where another
+    /// read follows it in the value: an entry of a list or a chain but its
+    /// last, or an element a read follows ([`crate::forge::codec_end`],
+    /// docs/adr/0102, amendment of 2026-12-22). Its decode would read the
+    /// octets after it as its own.
+    ReadToEndNotLast,
     /// A codec this one holds refuses.
     Child,
 }
@@ -109,6 +116,7 @@ impl RefusalKind {
             RefusalKind::NotInLanguage => "NotInLanguage",
             RefusalKind::ValueOutOfRange => "ValueOutOfRange",
             RefusalKind::BytesAllZero => "BytesAllZero",
+            RefusalKind::ReadToEndNotLast => "ReadToEndNotLast",
             RefusalKind::Child => return None,
         })
     }
@@ -207,7 +215,7 @@ impl Totality {
 }
 
 /// What the analysis asks of the codecs and types a codec imports.
-pub trait Imports: InputImports {
+pub trait Imports: InputImports + EndImports {
     /// Whether the encode of the codec imported as `alias` can refuse.
     fn codec_may_fail(&mut self, alias: &str) -> bool;
     /// The most bytes any value of the codec imported as `alias` encodes to,
@@ -245,6 +253,14 @@ impl InputImports for Resolved<'_> {
 
     fn entry_shape(&mut self, alias: &str) -> Option<codec_roles::EntryShape> {
         codec_roles::Contexts(self.0).entry_shape(alias)
+    }
+}
+
+impl EndImports for Resolved<'_> {
+    fn codec_may_read_to_end(&mut self, alias: &str) -> bool {
+        self.0
+            .iter()
+            .any(|i| i.alias == alias && i.kind == "codec" && i.codec_may_read_to_end)
     }
 }
 
@@ -863,6 +879,26 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
         );
     }
 
+    // docs/adr/0102, amendment of 2026-12-22: a held value that reads to the
+    // end of the frame where another read follows it in the value.
+    for check in codec_end::end_checks(m, &mut *imports) {
+        let follows = match (&check.followed, check.entries) {
+            (Followed::Never, _) => "the next entry",
+            (_, true) => "the next entry, or what follows the list",
+            (_, false) => "what follows it",
+        };
+        push(
+            out,
+            RefusalKind::ReadToEndNotLast,
+            &check.field.id,
+            format!(
+                "a value of `{}` may read to the end of the frame before {follows}, which its \
+                 decode would read as its own",
+                check.codec
+            ),
+        );
+    }
+
     // A codec it holds refuses, and then so does this one.
     for field in &m.fields {
         if let Some(alias) = child_alias(field) {
@@ -1349,6 +1385,12 @@ mod tests {
         }
     }
 
+    impl EndImports for NoImports {
+        fn codec_may_read_to_end(&mut self, _alias: &str) -> bool {
+            false
+        }
+    }
+
     impl Imports for NoImports {
         fn codec_may_fail(&mut self, _alias: &str) -> bool {
             false
@@ -1371,6 +1413,77 @@ mod tests {
             Ok(_) => panic!("the fixture is not a codec document"),
             Err(located) => panic!("the fixture does not parse: {:?}", located.error),
         }
+    }
+
+    /// The imports of a codec whose codec `entry` may read to the end of its
+    /// frame, and nothing else.
+    struct Ending;
+
+    impl InputImports for Ending {
+        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
+            Vec::new()
+        }
+        fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
+            false
+        }
+        fn says_input_partly(&mut self, _alias: &str, _input: &str) -> bool {
+            false
+        }
+        fn entry_shape(&mut self, _alias: &str) -> Option<codec_roles::EntryShape> {
+            None
+        }
+    }
+
+    impl EndImports for Ending {
+        fn codec_may_read_to_end(&mut self, alias: &str) -> bool {
+            alias == "entry"
+        }
+    }
+
+    impl Imports for Ending {
+        fn codec_may_fail(&mut self, _alias: &str) -> bool {
+            false
+        }
+        fn codec_largest_encoded_bytes(&mut self, _alias: &str) -> Option<Result<u64, Unbounded>> {
+            None
+        }
+        fn type_scope(&mut self) -> TypeScope {
+            TypeScope::default()
+        }
+    }
+
+    /// docs/adr/0102, amendment of 2026-12-22: a list of a codec some value of
+    /// which reads to the end of the frame is refused at the list, every entry
+    /// but its last followed by the next; a body of it a read follows is
+    /// refused at the body; a body of it that is the codec's last read is not.
+    ///
+    /// Turns red where `positional` leaves out the refusals of
+    /// `codec_end::end_checks`.
+    #[test]
+    fn a_read_to_the_end_before_another_read_is_refused_at_its_element() {
+        let held = |elements: &str| {
+            model(&format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" sce:default-endian="big" name="t">
+                 <sce:import src="entry.scxml" kind="codec" as="entry"/>
+                 <datamodel>
+{elements}
+                 </datamodel></scxml>"#
+            ))
+        };
+        let m = held(
+            r#"<sce:field id="n" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+               <sce:repeat id="items" type="entry" sce:byte="1" count="n" max-count="4"/>
+               <sce:embed id="body" type="entry" sce:byte="2"/>
+               <sce:field id="trailer" sce:type="uint8" sce:byte="3" sce:bit-size="8"/>"#,
+        );
+        let totality = analyse(&m, &mut Ending);
+        assert!(totality.refuses(RefusalKind::ReadToEndNotLast, "items"));
+        assert!(totality.refuses(RefusalKind::ReadToEndNotLast, "body"));
+        assert!(!analyse(&m, &mut NoImports).refuses(RefusalKind::ReadToEndNotLast, "items"));
+
+        let last = held(r#"<sce:embed id="body" type="entry" sce:byte="0"/>"#);
+        assert!(!analyse(&last, &mut Ending).refuses(RefusalKind::ReadToEndNotLast, "body"));
     }
 
     fn kinds(m: &CodecModel) -> Vec<(RefusalKind, String)> {
@@ -1451,6 +1564,12 @@ mod tests {
         }
         fn entry_shape(&mut self, _alias: &str) -> Option<codec_roles::EntryShape> {
             None
+        }
+    }
+
+    impl EndImports for Scoped {
+        fn codec_may_read_to_end(&mut self, _alias: &str) -> bool {
+            false
         }
     }
 
@@ -1942,6 +2061,12 @@ mod tests {
                 None
             }
         }
+        impl EndImports for Refusing {
+            fn codec_may_read_to_end(&mut self, _alias: &str) -> bool {
+                false
+            }
+        }
+
         impl Imports for Refusing {
             fn codec_may_fail(&mut self, alias: &str) -> bool {
                 alias == "inner"
@@ -1991,6 +2116,12 @@ mod tests {
         }
         fn entry_shape(&mut self, _alias: &str) -> Option<codec_roles::EntryShape> {
             None
+        }
+    }
+
+    impl EndImports for Held {
+        fn codec_may_read_to_end(&mut self, _alias: &str) -> bool {
+            false
         }
     }
 

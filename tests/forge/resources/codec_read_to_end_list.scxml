@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance: a list read to the end of the frame whose entries
+     may read to the end of it themselves (docs/adr/0102, amendment of
+     2026-12-22). Each entry is a codec_present_if_tail, whose payload, where
+     its flag says it is there, is the rest of the entry's frame. So only the
+     last entry may hold one: the encode refuses a value whose payload is
+     there in an entry another follows (read-to-end-not-last), since the
+     decode would read the entries after it as its payload. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" sce:encode-may-fail="true"
+       name="codec_read_to_end_list">
+  <sce:import src="codec_present_if_tail.scxml" kind="codec" as="entry"/>
+  <datamodel>
+    <sce:repeat id="items" type="entry" sce:byte="0" until-eof="true" max-count="4"/>
+  </datamodel>
+</scxml>

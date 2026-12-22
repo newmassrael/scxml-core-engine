@@ -9284,6 +9284,26 @@ fn codec_source_can_refuse_recursive(
     .is_total()
 }
 
+/// Whether some value of a codec reads to the end of its frame
+/// ([`forge::codec_end::may_read_to_end`], docs/adr/0102, amendment of
+/// 2026-12-22), its imports read from its document as
+/// [`codec_source_can_refuse_recursive`] reads them.
+fn codec_may_read_to_end_recursive(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> bool {
+    forge::codec_end::may_read_to_end(
+        cm,
+        &mut UnresolvedImports {
+            imports,
+            base_dir,
+            visited,
+        },
+    )
+}
+
 /// The flag-inputs of `cm` its value says (ADR 0065 §6 R4a), its imports read
 /// from its document as [`codec_source_can_refuse_recursive`] reads them.
 fn codec_says_inputs_recursive(
@@ -9831,6 +9851,20 @@ impl forge::codec_roles::InputImports for UnresolvedImports<'_> {
                 ),
             })
         })
+    }
+}
+
+impl forge::codec_end::EndImports for UnresolvedImports<'_> {
+    fn codec_may_read_to_end(&mut self, alias: &str) -> bool {
+        with_resolved_import_codec(alias, self.imports, self.base_dir, self.visited, |inner| {
+            Some(codec_may_read_to_end_recursive(
+                inner.model,
+                inner.imports,
+                inner.base_dir,
+                inner.visited,
+            ))
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -10528,6 +10562,16 @@ fn validate_and_enrich_imports(
                     &parsed.imports,
                     &inner_base,
                     &mut refuse_visited,
+                );
+                // docs/adr/0102, amendment of 2026-12-22: whether a value of the
+                // import may read to the end of its frame.
+                let mut end_visited: HashSet<PathBuf> = HashSet::new();
+                end_visited.insert(source.path.clone());
+                ctx.codec_may_read_to_end = codec_may_read_to_end_recursive(
+                    cm,
+                    &parsed.imports,
+                    &inner_base,
+                    &mut end_visited,
                 );
                 // ADR 0065 §6 R4a: the inputs the import's value says, which
                 // its encode takes no argument for.

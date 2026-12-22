@@ -221,6 +221,14 @@ pub enum CodecError {
     /// it reads the field, and an encode refuses the value before it writes a
     /// byte.
     BytesAllZero,
+    /// Encode-side (docs/adr/0102, amendment of 2026-12-22): a value of a held
+    /// codec reads to the end of the frame (its last read is a tail, a list
+    /// read until the frame ends, or a codec it holds that does) where another
+    /// read follows it in the value: an entry of a list or a chain but its
+    /// last, or a body or list a read follows. Its decode would read the
+    /// octets after it as its own, so no frame says the value. Refused before
+    /// the first byte is written.
+    ReadToEndNotLast,
 }
 
 /// Project an owned list into the bounded inline list

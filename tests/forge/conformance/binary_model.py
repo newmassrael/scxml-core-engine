@@ -355,6 +355,9 @@ VLE_WIDTH_OVERFLOW = "vle-width-overflow"
 #: value that breaks the rule with one, and the decode a frame that holds it.
 VALUE_OUT_OF_RANGE = "value-out-of-range"
 BYTES_ALL_ZERO = "bytes-all-zero"
+#: The refusal of a value a codec it holds reads to the end of the frame with
+#: where another read follows it (docs/adr/0102, amendment of 2026-12-22).
+READ_TO_END_NOT_LAST = "read-to-end-not-last"
 REFUSALS = (
     LENGTH_OUT_OF_RANGE,
     PRESENT_IF_MISMATCH,
@@ -362,6 +365,7 @@ REFUSALS = (
     VLE_WIDTH_OVERFLOW,
     VALUE_OUT_OF_RANGE,
     BYTES_ALL_ZERO,
+    READ_TO_END_NOT_LAST,
 )
 
 #: The bits a QUIC variable-length integer holds (RFC 9000 §16): its first
@@ -2964,6 +2968,101 @@ def refuse_broken_rules(codec: Codec, source: dict) -> None:
                                 "than zero")
 
 
+def reads_itself_to_end(f: Field) -> bool:
+    """Whether `f` reads every byte left in its frame whatever the value: bytes
+    or a text to the end of the frame, a list to the end of its scope, or a
+    chain that ends where its scope does, its entries carrying no flag that
+    ends it."""
+    return f.size == "tail" or (f.size == "list" and f.measured_by is None
+                                and f.end_flag is None)
+
+
+def holds_unbounded(f: Field) -> bool:
+    """Whether `f` holds a codec whose read may end where the frame does: a
+    list, whose last entry is read in what is left of the frame, or a body
+    whose length the frame does not state."""
+    return f.child is not None and (f.size == "list"
+                                    or (f.size == "body" and f.measured_by is None))
+
+
+def may_read_to_end(codec: Codec) -> bool:
+    """Whether some value of `codec` reads to the end of its frame: its last
+    read does, a read a gate leaves out handing the question to the one
+    before it. A variant's arm is its last read."""
+    variant = codec.variant()
+    if variant is not None:
+        arms = [*variant.arms, *([variant.default_arm] if variant.default_arm else [])]
+        return any(may_read_to_end(arm.codec) for arm in arms)
+    for f in reversed(codec.fields):
+        if reads_itself_to_end(f) or (holds_unbounded(f) and may_read_to_end(f.child)):
+            return True
+        if f.gate is None:
+            return False
+    return False
+
+
+def value_reads_to_end(codec: Codec, source: dict) -> bool:
+    """Whether the frame of `source` ends with a read to the end of the frame:
+    its last read that is there is bytes, a text or a list to the end of the
+    frame, a chain that ends where the frame does, or a body or a last entry
+    that ends so itself. A value whose variant holds an arm that may is not
+    read here yet."""
+    if codec.variant() is not None:
+        if may_read_to_end(codec):
+            raise Unread(f"{codec.name}: a variant whose arm may read to the end of the frame")
+        return False
+    for f in reversed(codec.fields):
+        value = source.get(f.id) if codec.presented(f) else None
+        if f.gate is not None and not codec.presented(f):
+            # A gated number the encode derives is never the read that ends a
+            # frame; whether it is there is the gate's, which reads nothing past
+            # what the value says.
+            continue
+        if f.gate is not None and value is None:
+            continue
+        if reads_itself_to_end(f):
+            return True
+        if holds_unbounded(f) and may_read_to_end(f.child):
+            if f.size == "body":
+                return value_reads_to_end(f.child, value)
+            entries = entries_of(value)
+            return bool(entries) and value_reads_to_end(f.child, entries[-1])
+        return False
+    return False
+
+
+def refuse_read_to_end_before_read(codec: Codec, source: dict) -> None:
+    """Refuse a value that holds, where another read follows it, a value of a
+    codec it holds that reads to the end of the frame ([`READ_TO_END_NOT_LAST`],
+    docs/adr/0102, amendment of 2026-12-22): an entry of a list but its last,
+    the last too where a read the value holds follows the list, or a body a
+    read the value holds follows. The decode of such a frame would read what
+    follows as the held value's own, so no frame says the value. Judged in
+    declaration order, before the encode writes a byte."""
+    for place, f in enumerate(codec.fields):
+        if not holds_unbounded(f) or source.get(f.id) is None or not may_read_to_end(f.child):
+            continue
+        follows = False
+        for later in codec.fields[place + 1:]:
+            if later.gate is None:
+                follows = True
+            elif not codec.presented(later):
+                raise Unread(f"{codec.name}: `{later.id}`, a gated element the encode "
+                             f"derives, after `{f.id}`, which may read to the end")
+            elif source.get(later.id) is not None:
+                follows = True
+        if f.size == "body":
+            ends = [source[f.id]]
+            last = 0
+        else:
+            ends = entries_of(source[f.id])
+            last = len(ends) - 1
+        for at, value in enumerate(ends):
+            if (at < last or follows) and value_reads_to_end(f.child, value):
+                raise EncodeRefused(READ_TO_END_NOT_LAST, f"{codec.name}: `{f.id}` holds a "
+                                    "value read to the end of the frame before another read")
+
+
 def handed(codec: Codec, inputs: dict | None) -> dict[str, int]:
     """The flag inputs a parent hands `codec`, each one bit, every one named."""
     inputs = inputs or {}
@@ -3019,6 +3118,7 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
     # A value that breaks a rule the document states of an element is refused
     # before the first byte (docs/adr/0100 §6).
     refuse_broken_rules(codec, source)
+    refuse_read_to_end_before_read(codec, source)
     contents = {
         f.id: held(
             f,
@@ -5222,6 +5322,28 @@ FIXTURES = {
             ({"msgs": [{"seq": 7}, {"seq": 8}, {"seq": 0xFFFF}]}, "entries to the end of the frame"),
         ],
         "a list read to the end of the frame.",
+    ),
+    "codec_read_to_end_list": Fixture(
+        [
+            ({"items": []}, "no entry: an empty frame"),
+            ({"items": [{"flags": 0x00, "payload": None}, {"flags": 0x00, "payload": None}]},
+             "two entries of no payload, a byte each"),
+            ({"items": [{"flags": 0x00, "payload": None}, {"flags": 0x01, "payload": [1, 2, 3]}]},
+             "the last entry's payload is the rest of the frame"),
+        ],
+        "a list read to the end of the frame whose entries may read to the end of it too: "
+        "only the last entry may hold its payload, and the encode refuses a value whose "
+        "payload is there in an entry another follows (docs/adr/0102, amendment of "
+        "2026-12-22).",
+        [
+            ({"items": [{"flags": 0x01, "payload": [9]}, {"flags": 0x00, "payload": None}]},
+             READ_TO_END_NOT_LAST,
+             "a payload in the first of two entries: the decode would read the second as "
+             "its payload"),
+            ({"items": [{"flags": 0x01, "payload": []}, {"flags": 0x01, "payload": [7]}]},
+             READ_TO_END_NOT_LAST,
+             "an empty payload is there, and reads the rest of the frame too"),
+        ],
     ),
     "codec_declared_bounds": Fixture(
         [

@@ -186,6 +186,30 @@ fn a_list_read_to_the_end_that_is_not_last_stands_at_its_until_eof() {
     );
 }
 
+/// A chain that ends where the frame does, followed by a field, stands at its
+/// own `terminate-on`: the field after it would read nothing.
+#[test]
+fn a_chain_read_to_the_end_that_is_not_last_stands_at_its_terminate_on() {
+    let document = codec(
+        r#"    <sce:tlv-chain id="exts" type="codec_repeat_elem" sce:byte="0"
+                   max-depth="4" terminate-on="exhaust-or-depth"/>
+    <sce:field id="after" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#,
+    );
+    let record = refusal(&document, "validation/attribute-rule-violated");
+    assert_placed(
+        &record,
+        &document,
+        "exhaust-or-depth",
+        "terminate-on=\"exhaust-or-depth\"",
+    );
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("'after' is read after it")),
+        "the message names the field read after the chain: {record}"
+    );
+}
+
 /// A read to the end of the frame before a variant stands at it too: the
 /// variant's arm is read after every field.
 #[test]

@@ -1439,6 +1439,15 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_source_can_refuse: bool,
 
+    /// docs/adr/0102, amendment of 2026-12-22: `true` when some value of the
+    /// imported codec reads to the end of its frame
+    /// ([`crate::forge::codec_end::may_read_to_end`]), so a parent holds each
+    /// value of it to reading to no end where another read follows it. A fact
+    /// about the imported model and its own imports. `false` for non-codec
+    /// imports.
+    #[serde(skip)]
+    pub codec_may_read_to_end: bool,
+
     /// docs/adr/0065 §6 R9: the most bytes any value of the imported codec
     /// encodes to, or why it has no such number
     /// ([`crate::forge::codec_size::largest_encoded_bytes`]): its largest frame
@@ -2956,6 +2965,7 @@ fn resolve_single_import(
         codec_view_reaches_no_chain: false,
         codec_has_source: false,
         codec_source_can_refuse: false,
+        codec_may_read_to_end: false,
         codec_largest_encoded_bytes: None,
         codec_says_inputs: Vec::new(),
         codec_partly_says_inputs: Vec::new(),
@@ -36249,8 +36259,10 @@ fn own_in_place_refusal(lang: crate::generator::Language, m: &CodecModel) -> Opt
 /// ([`prints_fixed_value`]), a value constraint ([`prints_value_constraint`]) and
 /// a text to the end of its frame ([`prints_text_tail`]), and a chain placed by
 /// identity ([`prints_placed_chain`]) or written from its kept identities
-/// ([`prints_tail_chain`]). A backend that does not is asked of each codec
-/// whether it refuses it ([`codec_construct_refusal`]).
+/// ([`prints_tail_chain`]), and the refusal of a value read to the end of
+/// its frame before another read ([`prints_read_to_end_refusal`]). A backend
+/// that does not is asked of each codec whether it refuses it
+/// ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
     prints_in_place_source(lang)
         && prints_identity_dispatch(lang)
@@ -36262,6 +36274,52 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_value_constraint(lang)
         && prints_crossed_arm(lang)
         && prints_text_tail(lang)
+        && prints_read_to_end_refusal(lang)
+}
+
+/// Whether the backend of `lang` prints the refusal of a value a codec it
+/// holds reads to the end of the frame with where another read follows it
+/// (docs/adr/0102, amendment of 2026-12-22, `ReadToEndNotLast`): an entry of
+/// a list or a chain but its last, or a body or a list a read follows, whose
+/// held codec's last read may be a tail, a list read until the frame ends or
+/// a chain that ends where the frame does ([`crate::forge::codec_end`]). The
+/// Rust printer prints one (`rust_source`'s `end_checks`, over the
+/// `reads_to_end` each such held codec has); every other backend refuses a
+/// codec whose encode would make one by name ([`own_read_to_end_refusal`]).
+pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bool {
+    match lang {
+        crate::generator::Language::Rust => true,
+        crate::generator::Language::Cpp
+        | crate::generator::Language::C11
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of the first element of `m` whose value the
+/// encode holds to reading to no end where another read follows it
+/// ([`crate::forge::codec_end::end_checks`]), on a backend that does not
+/// print that refusal ([`prints_read_to_end_refusal`]); `None` for a codec
+/// that holds no such element.
+fn own_read_to_end_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    let check = crate::forge::codec_end::end_checks(
+        m,
+        &mut crate::forge::codec_totality::Resolved(imports),
+    )
+    .into_iter()
+    .next()?;
+    Some(format!(
+        "codec '{}': a value of '{}' at '{}' may read to the end of the frame before another \
+         read (docs/adr/0102, amendment of 2026-12-22), which the encode refuses \
+         (read-to-end-not-last) and which has no {lang:?} lowering yet",
+        m.name, check.codec, check.field.id
+    ))
 }
 
 /// Whether the backend of `lang` reads and writes a text that is the rest of
@@ -36533,8 +36591,10 @@ fn own_feature_group_arm_refusal(
 /// narrows (docs/adr/0100 §6, [`prints_value_constraint`]), and on C11 such a
 /// field in a codec whose plan its printer does not lower
 /// ([`value_constraint_unprinted`]); a text to the end of its frame
-/// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); and any of
-/// these in a codec it imports, at any depth ([`imported_construct_refusal`]). On
+/// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); a value a
+/// codec it holds reads to the end of the frame with before another read
+/// (docs/adr/0102, amendment of 2026-12-22, [`prints_read_to_end_refusal`]);
+/// and any of these in a codec it imports, at any depth ([`imported_construct_refusal`]). On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
 /// Each is refused by name and never generated wrong; the conformance schedule
@@ -36599,6 +36659,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_text_tail(lang))
                 .then(|| own_text_tail_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_read_to_end_refusal(lang))
+                .then(|| own_read_to_end_refusal(lang, m, imports))
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
@@ -67780,6 +67845,7 @@ mod tests {
             codec_view_reaches_no_chain: false,
             codec_has_source: false,
             codec_source_can_refuse: false,
+            codec_may_read_to_end: false,
             codec_largest_encoded_bytes: None,
             codec_says_inputs: Vec::new(),
             codec_partly_says_inputs: Vec::new(),
@@ -68756,6 +68822,7 @@ mod tests {
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
+                codec_may_read_to_end: false,
                 codec_largest_encoded_bytes: None,
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
@@ -68861,6 +68928,7 @@ mod tests {
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
+                codec_may_read_to_end: false,
                 codec_largest_encoded_bytes: None,
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
