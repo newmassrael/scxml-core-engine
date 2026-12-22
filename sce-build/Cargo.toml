@@ -2458,6 +2458,15 @@ name = "a_deployment_chooses_where_a_machine_keeps_its_collections"
 path = "tests/a_deployment_chooses_where_a_machine_keeps_its_collections.rs"
 required-features = ["cli"]
 
+# docs/adr/0086, section 16.11: a Rust machine one of whose values held whole in a frame
+# passes the stack its threads are given is refused by name, and a build script that
+# names no class builds for its target's. It runs `sce-codegen`, so it carries the
+# `cli` gate.
+[[test]]
+name = "a_value_past_every_stack_is_refused_by_name"
+path = "tests/a_value_past_every_stack_is_refused_by_name.rs"
+required-features = ["cli"]
+
 # A map or set variable, its reads, statements and loop are judged by the checker, lowered for
 # the Interpreter and generated for Rust, and refused by name on every other generated lane
 # until its lowering holds one (docs/adr/0108). It runs `sce-codegen`, so it carries the `cli`

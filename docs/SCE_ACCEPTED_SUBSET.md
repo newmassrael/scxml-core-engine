@@ -15021,7 +15021,7 @@ entries, and the walk of both.
   holds, and one whose chain placed by identity keeps an identity in a field
   named `entries`.
 
-## Appendix — `DiagnosticCode` index (759 codes)
+## Appendix — `DiagnosticCode` index (760 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15487,6 +15487,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `codegen/no-std-invoke-not-supported` | Generate |
 | `codegen/no-std-scheduler-unbounded` | Generate |
 | `codegen/no-std-internal-queue-unbounded` | Generate |
+| `codegen/inline-value-over-stack-budget` | Generate |
 | `generate/source-hash-unavailable` | Generate |
 | `generate/inline-child-unreturnable` | Generate |
 | `generate/journal-facts-in-child` | Generate |

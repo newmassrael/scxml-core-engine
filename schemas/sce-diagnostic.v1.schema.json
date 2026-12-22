@@ -402,6 +402,7 @@
         "codegen/no-std-invoke-not-supported",
         "codegen/no-std-scheduler-unbounded",
         "codegen/no-std-internal-queue-unbounded",
+        "codegen/inline-value-over-stack-budget",
         "algorithm/const-not-foldable",
         "algorithm/const-fold-budget-exceeded",
         "algorithm/const-yield-type-mismatch",
