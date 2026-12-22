@@ -3456,6 +3456,10 @@ fn emit_inline_kind_siblings(
         return Ok(());
     }
     let base_dir = import_base_dir(model, scxml_path);
+    let in_place = ForgeCompileOptions {
+        declared_in_place: true,
+        ..options.clone()
+    };
     for inline in &model.inline_kinds {
         let sibling = compile_forge_from_parsed(
             &inline.forge,
@@ -3470,7 +3474,7 @@ fn emit_inline_kind_siblings(
             },
             language,
             base_dir,
-            options,
+            &in_place,
         )?;
         for (name, code) in sibling.files {
             // A sibling that would overwrite the machine's own file is
@@ -6005,6 +6009,12 @@ pub struct ForgeCompileOptions {
     /// on a lane of [`forge::extern_unit::TEST_PROFILE_LANES`], whatever a caller
     /// gave; no unit of another kind reads it. Empty by default.
     pub extern_units: forge::extern_unit::ExternUnits,
+    /// The document compiled is a kind declared in place in a statechart's data
+    /// model, whose label names the statechart's file: it has no document of
+    /// its own an importer could name its unit by, so its unit carries no
+    /// digest (docs/adr/0174, D2). The statechart's compile sets it for each
+    /// kind it declares so; `false` by default.
+    pub declared_in_place: bool,
     /// RFC §synth-5-E C5 cache-maintenance platform info. Populated by
     /// [`compile_forge_with_deploy`] from the resolved
     /// [`mesh::deploy::PlatformConfig`]; left `None` by deploy-unaware
@@ -7332,9 +7342,10 @@ pub fn compile_forge_from_parsed(
 
     // docs/adr/0174, D2: the digest the unit of an importable document carries,
     // of the document's own file, computed as an importer of it computes it.
-    // A kind no importer names by its unit's path carries none.
+    // A kind no importer names by its unit's path carries none, and nor does a
+    // kind declared in place, whose label names the statechart's file.
     let digested;
-    let digest = if forge::extern_unit::importable(document.kind()) {
+    let digest = if !options.declared_in_place && forge::extern_unit::importable(document.kind()) {
         forge::document_digest::of_label(label.diagnostic_label, &options.include_dirs).map_err(
             |e| {
                 Located::in_file(
