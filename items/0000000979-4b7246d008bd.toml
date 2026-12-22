@@ -6,3 +6,9 @@ commit = "d4b606662f26f380948cffb3b41595677ac725c5"
 base = "1a0a520f3a5965b4fc4b9b9cfb86ee2002da8676"
 machine = "mf977c53d872e"
 at = 1797911536
+
+[return]
+reason = "conflict"
+detail = "backends/rust/session-store/src/sqlite.rs backends/rust/session-store/tests/a_sqlite_session_store_survives_its_process.rs"
+report = "mb2af4e1c456c:0000000979-4b7246d008bd/attempt-3.log"
+at = 1797912251
