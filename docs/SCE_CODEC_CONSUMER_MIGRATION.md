@@ -9158,3 +9158,30 @@ the reader's set at run time, so an image whose reads all name the document's se
 - **A hook that names a walker of its own keeps its text.** `ChainHook::walk`'s signature does not change, and the
   walk it provides is the walker. At a hot site an override is handed `ChainSiteRule<Straight<A>>`, which its
   generic `A` covers. A read that wraps the hook in `JudgedBy` walks by the admission and not by the override.
+## A codec, a unit of the test profile and a Rust statechart take `--extern` (ADR 0174, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. Every generated Rust codec changes, so a consumer regenerates. What a
+codec reads and writes does not change, and nor does what it holds.
+
+- **Every Rust codec unit now defines `pub const SCE_DOCUMENT_DIGEST: u64`**, as an enum, an event schema and an
+  algorithm unit do. Two codec units in one Rust module (two `include!`s in one `mod`) now define it twice (error
+  E0428). Give each unit a module of its own, as the generator does.
+- **`generate -l rust --extern <codec>=<module>` is taken for a codec.** A codec that embeds, repeats or dispatches
+  to the codec names it by the module given (`point_pair=::codecs::point_pair`), and a `--with-imports` run writes
+  no copy of it. The importer asserts at compile time that the unit there carries the digest of the document it was
+  generated against.
+- **Map every document a mapped codec imports, too.** The unit at the path names its own imports in its own crate.
+  A copy written beside the importer would be a second type for one document.
+- **On C11, C++, Go, Kotlin, Python and Swift, `--extern` naming a codec is refused with
+  `generate/unsupported-feature`**, and the message names the lane. Before, every lane refused it with
+  `generate/extern-not-importable`.
+- **A Rust test template and a Rust test configuration take `--extern`.** They name each type of a mapped document by
+  its path, and a configuration's codec door names each mapped codec it crosses by its path. Each unit holds every
+  mapped unit it reaches to its digest. A unit of the test profile on any other lane refuses the mapping with
+  `generate/unsupported-feature`, naming the lane, at the import that reaches the document.
+- **`generate -l rust --extern <document>=<module>` is taken for a statechart**, as `-l cpp` is. Each import line
+  of a mapped document names the module, `--with-imports` writes no copy of the unit, and the machine's module
+  holds each unit it reaches to its digest. On C11, Go, Kotlin, Python and Swift a statechart refuses the mapping
+  with `generate/unsupported-feature` as before; the message now names the lanes that take it.
+- **A library caller of `generator::generate_rust_within`** passes the units as its last argument:
+  `&forge::extern_unit::ExternUnits::default()` for none.

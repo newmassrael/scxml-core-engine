@@ -28,6 +28,10 @@
   (`static_lowering::lower_cpp_naming`), `--with-imports` writes no copy of it, and the machine's header holds each
   unit it includes to that digest by a `static_assert` written after every include (`extern_unit::c_family_check`).
   A statechart on any other lane still refuses the mapping by name, and the refusal names the lane.
+- Amended: 2026-12-22, a codec, a unit of the test profile and a Rust statechart (the amendment of
+  2026-12-22 below). A codec is importable on the Rust lane, a Rust unit of the test profile names each unit
+  a build maps by its path, and a Rust statechart takes the mapping through the resolution a C++ one uses;
+  every other lane keeps a refusal that names it.
 - Date: 2026-11-30
 - Related: ADR 0094 (a generated file's source hash covers the documents it is generated from), the import identity
   (`forge_import_identity` in `sce-build/src/forge/generator.rs`, the one producer of each lane's import line).
@@ -91,8 +95,9 @@ against a closed set that is not the one the importer was checked against. So:
 
 ### D3. What may be named
 
-- **Importable documents only**: enums, event schemas (their records) and stateless algorithms. A statechart is never
-  imported by type, and naming one is refused (`generate/extern-not-importable`).
+- **Importable documents only**: enums, event schemas (their records), stateless algorithms and, from the amendment
+  of 2026-12-22, codecs. A statechart is never imported by type, and naming one is refused
+  (`generate/extern-not-importable`).
 - **A name no document of the build imports** is refused (`generate/extern-unused`), so a stale mapping is found and
   does not quietly do nothing.
 - **A path the lane cannot spell** (a Rust path that does not parse as one, a header that is not a relative path, a
@@ -127,3 +132,52 @@ hold it to.
    that builds against a changed document and fails to compile with the message.
 4. C11 and C++: the include and `_Static_assert`.
 5. Each other lane, removing its refusal.
+6. The amendment of 2026-12-22: a codec on the Rust lane, a Rust unit of the test profile and a Rust statechart.
+
+## Amendment of 2026-12-22: a codec, a unit of the test profile and a Rust statechart
+
+A consumer generates its test suite into its own crate and imports codecs already generated into another. It meant
+to name them with `--extern` and write no copy, and met three refusals: a codec was not importable, a unit of the
+test profile refused the mapping, and a Rust statechart refused it. Each refusal is lifted where the lane names the
+unit through the import identity, and every lane that does not yet do so keeps a refusal that names the lane.
+
+- **A codec is importable (D3) on the Rust lane.** Its unit carries `SCE_DOCUMENT_DIGEST` as every importable unit
+  does: each Rust codec template writes the constant where the compile gives a digest. Every place a Rust unit names
+  an imported codec goes through the module the import identity resolves (`ImportContext::module`): its types, its
+  storage traits, its parts, its forms, its views and its variants. That module is the sibling or the path. A Rust
+  codec that embeds a codec named by its path writes the check of D2 after the `use`, as every Rust importer does.
+- **On every other lane the mapping of a codec is refused by name, naming the lane**
+  (`generate/unsupported-feature`). Their codec printers still name an imported codec by spellings of their own,
+  which the identity does not produce for a path.
+- **Who may name a codec by its path.** Two kinds name a codec through the identity: a codec that embeds another,
+  and a unit of the test profile. Every other kind that imports a codec names it by printers of its own: a queue, a
+  broadcast log, a collection, a link, a worker and a buffer pool. A build that maps a codec one of them imports is
+  refused by name (`generate/unsupported-feature`). The importer is not written against a sibling the build does
+  not write.
+- **A Rust unit of the test profile** names each type of another document through that document's module, with no
+  import line of its own. A template and a configuration name each unit the build maps by its path. A
+  configuration's codec door names each codec it crosses by the same resolution. The unit holds every mapped unit it
+  reaches, at any depth, to the digest of the document read: one `const _: () = assert!(...)` each
+  (`ForgeCompileOptions::extern_units`, from `extern_unit::test_profile_units`). On every other lane a unit of the
+  test profile names what it reaches through its sibling, so a mapping of any document it reaches is refused by
+  name at the import that reaches it, naming the lane.
+- **A Rust statechart** reaches its imports through the resolution a C++ one uses (`extern_unit::statechart_units`).
+  Its static lowering writes each import line of a mapped document from its path (`static_lowering::lower_rust_naming`),
+  and `--with-imports` writes no copy. The machine's module holds each unit it reaches to its digest: a path from the
+  crate's root is reachable without a `use`.
+- **The order of the lanes.** Statecharts: C++ (2026-12-17), then Rust (this amendment). C11, Go, Kotlin, Python and
+  Swift refuse by name, each until its lowering names an import through the identity. Codecs and the test profile:
+  Rust first (this amendment), since its codec printers and its test-profile units already name every imported unit
+  through one module. Each other lane follows when its printers do.
+- **A document a mapped codec imports is mapped with it.** The unit at the path names its own imports in its own
+  crate. A copy of one of them written beside the importer would be a second unit of one document, and the two would
+  not be one type. That mapping is the build's to give, and no refusal names it yet.
+- Tested by `sce-build/tests/a_codec_of_another_crate_is_named_by_its_path.rs`, whose tests show each of these:
+  - a codec that embeds a codec of another crate compiles and round-trips a value with one type for it, and no copy
+    is written;
+  - a codec generated against a changed document does not compile against the old crate, and the compiler names the
+    document and the digest;
+  - the C lanes refuse the mapping of a codec by name;
+  - a Rust statechart names each mapped unit by its path and writes no copy of it;
+  - a Rust configuration names a mapped codec by its path and holds the unit to its digest, and a Go configuration
+    refuses the mapping by name.
