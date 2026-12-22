@@ -29195,7 +29195,7 @@ fn forge_codec_field_after_tail_rejected() {
         Err(e) => format!("{e:?}"),
     };
     assert!(
-        err.contains("tail") && err.contains("last field"),
+        err.contains("tail") && err.contains("last read of the codec"),
         "rejection must explain the tail-must-be-last rule; got: {err}"
     );
 }
