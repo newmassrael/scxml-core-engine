@@ -15,6 +15,9 @@
 - Amended (2026-12-13, on the same consumer's census of the VLE bodies in its image): one encoding of a ZInt, which
   takes no width, and one decode for each form a build asks for, the `optimize-for-size` feature naming the small
   one (section "Amendment, 2026-12-13").
+- Amended (2026-12-22, on the same consumer's count of a get against the reference C implementation): in the fast
+  form a field's ZInt read answers a ZInt of one or two bytes where the field is read, with no call, and only a
+  longer one calls the one out-of-line read (section "Amendment, 2026-12-22").
 - Related: ADR 0061 (a sink's VLE of one or two bytes stored in line, and `CountSink`'s length), ADR 0128 (a frame's
   reads are total and its verdict is read once), ADR 0136 (a chain is read by one routine, dispatched statically).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
@@ -352,3 +355,50 @@ grammar again is a call of one of them, and a short answer held before the decod
 decode.
 
 To be measured by the consumer at the landing, on the same image and attribution, in each form.
+
+## Amendment, 2026-12-22: a short ZInt is answered where its field is read, in the fast form
+
+### Context
+
+The consumer counted one get of its asking side against the reference C implementation, by instructions (callgrind,
+the difference of two runs of 400 and 1,200 gets): 11,327 against 10,550. The decode of the reply was its largest
+loss, and in it the two out-of-line ZInt reads took 277 (`SceCursor::read_vle_inner`) and 140
+(`SceReader::read_vle_inner`) of their own a get, against the reference's 384 and 210 for its ZInt and byte decodes
+together. Nearly every ZInt a message holds is one or two bytes (an id, a length, a count), and each paid a call, its
+prologue and its return for the four instructions of `read_zint_short`: the first two amendments moved those branches
+into the one read, which kept every field a call.
+
+Section 2 refused the one-byte read in place for its size (about 1.6 KB for no instruction saved on the receive that
+was measured then). Since the amendment of 2026-12-13 a build that asks for its size says so (`optimize-for-size`),
+and the fast form is the one an image built for speed takes, so the size is that build's to pay and the small form
+keeps every field a call.
+
+### Decision
+
+- In the fast form each reader's ZInt read is held where a field reads it (`#[inline(always)]`): a ZInt of one or two
+  bytes is answered by `read_zint_short` there, with no call, and a longer one is a call of the reader's one
+  out-of-line read, `SceCursor::read_vle_long` and `SceReader::read_vle_long`. The cursor's long read holds the
+  decode (`read_zint`), the program's one copy of it, and the reader's calls it over its place and records the
+  refusal, as the fifth amendment placed them.
+- Both long reads stay out of line and not cold: the frame's sequence number, four or five bytes, is read by the
+  cursor's in every frame, and a ZInt the input ends inside, of any length, is answered there.
+- In the small form (`optimize-for-size`) the held read holds nothing before the call, so every field is a call of the
+  long read as it was, and the long read's decode answers the short ZInts in its first turns.
+- The reads a hot body holds in place (`read_vle_u16_inline` and its widths, ADR 0140) hold the short answer in both
+  forms, as before; in the fast form they are the same read as the plain widths.
+
+### Consequences
+
+- No byte read changes, and no refusal: a ZInt of one or two bytes holds fourteen bits at most, below every width a
+  field is read at, so the short answer tests no width; the long read answers every length, the bound and the refusals
+  of the reference. The runtime's tests hold the held read and the long read alone to the reference at every length,
+  width, cut and tail.
+- The generated code calls what it called (`read_vle_u16` to `read_vle_u64`), so no golden and no committed tree
+  changes.
+- A fast-form image holds the short read at each ZInt field it reads, the size section 2 measured, and no call of an
+  out-of-line read for such a field. The runtime's test `a_frames_zints_call_the_out_of_line_reads_this_many_times`
+  counts the calls a header's five ZInts make (three of one byte, one of two, one of three): five calls of the reader's
+  out-of-line read before, one after; five of the cursor's for its own reads before, one after. A count of calls, not
+  of instructions.
+
+To be measured by the consumer on the same get, by instructions, and on its images, by bytes.
