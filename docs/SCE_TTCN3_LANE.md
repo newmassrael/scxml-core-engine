@@ -542,6 +542,14 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
   all six, since every backend's test profile matches a union (`codegen_matrix::TEST_PROFILE_UNION_BACKENDS`),
   which `order_placed` holds.
   `ping_suite` (`assembly/`) is exported and validated and runs nowhere; the corpus does not need it.
+- **`cookie_suite`** (`sce-build/tests/fixtures/ttcn3_export/`, ADR 0091's amendment of 2026-12-22) is exported
+  and validated and replayed on all seven backends, its runner `cookie_suite_runner` (Go:
+  `cmd/cookie_suite_runner`), each test case from one trace under `runs/cookie_suite/traces/`:
+  - `echoes_the_cookie`: a `chunk_batch` at 1 ms whose second chunk is an init; the tester stores its cookie by a
+    value redirect, `cookie := messages[1].init.cookie`, and sends a `cookie_echo` with the octet at index 1
+    replaced (`replace(cookie, 1, 1, 'FF'O)`), and passes at 2 ms.
+  - `meets_a_short_cookie`: the same batch with a cookie of one octet, which holds no octet at index 1: the send is
+    a dynamic error, and the test case ends with `error` at 1 ms with nothing sent.
 - **Every test case of `runtime_suite` has a trace and an expected log.** The
   traces are `sce-build/tests/fixtures/test_profile/runtime/traces/<test case>.json`, written by hand, each the
   inputs the tests' system adapter gives that test case (§10.2):

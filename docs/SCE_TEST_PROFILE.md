@@ -193,8 +193,9 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 ### 4.4 P4 — Taking a branch
 
 - **Step**: taking a branch is one macrostep of §scxml-D, unchanged:
-  1. a receive branch removes the matched message from its queue (-4 §9.37.1 `remove-from-port`), and a timeout
-     branch sets the timer to `IDLE` (-4 §9.55). A done branch removes nothing: a component stays in `DONE`
+  1. a receive branch removes the matched message from its queue (-4 §9.37.1 `remove-from-port`) and stores the
+     parts of it its value redirect names (§11.5, -1 §22.2.2), and a timeout branch sets the timer to `IDLE`
+     (-4 §9.55). A done branch removes nothing: a component stays in `DONE`
      (-4 §9.16), so a done branch must exit the invoking state, which removes the PTC (P9, §8.2);
   2. the exit set is exited, the transition's executable content runs, and the entry set is entered (§scxml-3.13);
   3. eventless transitions are taken until none is enabled (§scxml-D `mainEventLoop`);
@@ -307,7 +308,8 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 
 `error` is greater than every other verdict, and only the runtime sets it (-1 §24.1). The runtime sets it for:
 
-- a dynamic error (-4 §8.6.2 d, §9.17.3);
+- a dynamic error (-4 §8.6.2 d, §9.17.3), among them the send of a template whose `<sce:replace>` replaces octets
+  past the end of its parameter's value (-1 Annex C, `replace`; §11.4);
 - the guard of §4.11;
 - a test case that can never end: no branch of any component fires on a round's snapshot, and there is no instant to
   advance `NOW` to (§3.3), so every later round would be the same. -4 gives such a run no verdict, because it never
@@ -340,6 +342,9 @@ template over one `event-schema` type, or over one field type of it.
 | length restriction | B.1.4.1 | `string[N]`, `bytes[N]`, `list<T>[B]` |
 | `ifpresent` | B.1.4.2 | optional fields |
 | parameterised template, value parameters | -1 §15.1, §5.4.1.1 | every template |
+
+A template a send names may also build a byte string from a parameter with octets replaced, -1 Annex C's `replace`
+(§11.4). It is no matching mechanism: it builds a value, and a receive's template holds none.
 
 Not in the profile: superset and subset (B.1.2.6, B.1.2.7), which match set types; matching decoded content
 (B.1.2.9); patterns (B.1.5); any elements or none and permutation (B.1.3.2, B.1.3.3), which change how many elements
@@ -455,13 +460,13 @@ and each rule names the construct of the semantics above that it preserves.
 | # | Profile | TTCN-3 | Rule of the semantics |
 |---|---|---|---|
 | E1 | `event-schema`, `enum`, `union`; a `codec` a document names as a message type | types module, per §6.3; a codec as its record view's `type record` with `with { encode "<encoding>" }` and the records the view holds (docs/adr/0102, section 1.4) | §6.3 |
-| E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it | §6 |
+| E2 | `test-template` | a template, with each mechanism of §6.1 written as -1 writes it, and a `<sce:replace param="p" index="i" value="h"/>` as `replace(p, i, n, 'h'O)`, `n` the octets `h` writes (-1 Annex C) | §6 |
 | E3 | `test-port-type` | a message port type with its `in`, `out`, `inout` lists, stated explicitly | §2.2 |
 | E4 | `test-component` (its declarations) | a component type with its ports, timers and variables | §2.1 |
 | E5 | `test-component` (its statechart) | a function that `runs on` that component type (E6 to E11) | P1–P10 |
 | E6 | an atomic state | a label, then: the checks of its eventless transitions in document order, each a `goto` if taken; then the start of its pending invocations; then an `alt` | P1, P4, P9 |
 | E7 | the branches of an atomic state and of its ancestors | the alternatives of that `alt`, in the order of P3: the state's own, then each ancestor's. The ancestors' branches are written as alternatives of each alt rather than as activated altsteps: an altstep cannot `goto` out of itself (-1 §19.8, restriction a), and P3 shows the two orders are the same | P3, P5 |
-| E8 | a branch | `[guard] p.receive(t) -> value v { … }`, `[guard] T.timeout { … }`, or `[guard] c.done { … }`, whose block is the statically computed exit actions, transition content and entry actions of that branch from that atomic state, then `goto` its target's atomic state. With no `<parallel>` and no `<history>`, the exit and entry sets of a transition from a given atomic state are fixed, so they are computed by the exporter | P2, P4 |
+| E8 | a branch | `[guard] p.receive(t) -> value v { … }`, the redirect a list `(v, x := f)` where the branch's value redirect stores parts of the message (-1 §22.2.2), `[guard] T.timeout { … }`, or `[guard] c.done { … }`, whose block is the statically computed exit actions, transition content and entry actions of that branch from that atomic state, then `goto` its target's atomic state. With no `<parallel>` and no `<history>`, the exit and entry sets of a transition from a given atomic state are fixed, so they are computed by the exporter | P2, P4 |
 | E9 | `<send>` to a port | `p.send(t)` with the specific template | P6 |
 | E10 | `<sce:start-timer>`, `<sce:stop-timer>` | `T.start(d)`, `T.stop`, with `d` as an exact decimal of seconds | P7 |
 | E11 | `<invoke>` of a PTC; leaving its state | `c := CT.create`, the configuration's `connect` and `map` for it, `c.start(f())`; on leaving, `c.kill` | P9 |
@@ -1045,6 +1050,7 @@ of a `record-match`, an element of a `list-match`, the case of a `union-match`, 
 | `<sce:value-range>` | B.1.2.5 | `<sce:lower>` and `<sce:upper>`, each optional, each with `value` or `param`; a missing bound is unbounded; bounds are inclusive | integer |
 | `<sce:omit/>` | B.1.2.8 | — | an `optional<T>` field |
 | `<sce:template-ref template="A" args="p q"/>` | -1 §15.1 | the imported template `A`, its formal parameters bound in order to this template's own parameters `p q` | the type of `A` |
+| `<sce:replace param="p" index="i" value="h"/>` | Annex C, `replace` | the value of the formal parameter `p` with the octets the hex digits `h` write put in place of as many of its octets from the index `i` on | `bytes[N]`, `p` of the position's type |
 
 **Attributes every matcher may carry:**
 
@@ -1059,15 +1065,29 @@ of a `record-match`, an element of a `list-match`, the case of a `union-match`, 
 name of a variant of the enum; the attribute's text for `string[N]`, within the bound; an even number of hex digits
 for `bytes[N]`, within the bound.
 
-**A specific template** (§6.2) is one whose matchers are only `specific`, `record-match`, `list-match`, `union-match`,
-`omit`, and `template-ref` to a specific template, with no `length-min`, `length-max` or `ifpresent`. A send names a
-specific template; a receive names any template.
+**A specific template** (§6.2) is one whose matchers are only `specific`, `replace`, `record-match`, `list-match`,
+`union-match`, `omit`, and `template-ref` to a specific template, with no `length-min`, `length-max` or `ifpresent`.
+A send names a specific template; a receive names any template but one that replaces octets, itself or in a template
+it references (`test-profile/matcher-type`): a replacement builds the value a send sends, and matches no message it
+was not built from.
+
+**A replacement** is -1 Annex C's `replace(p, i, n, h)`, one to one: `i` is a whole number, `h` an even number of hex
+digits, one octet or more, and `n` the octets `h` writes. -1 makes `replace` a dynamic error where `i + n` is past the
+length of the value of `p`. The profile asks the part of that it can know before the run: `i + n` past the bound
+`N` of the position's type is refused where the template is read (`test-profile/matcher-type`), since no value of `p`
+holds those octets. Whether the value a send binds to `p` holds them is known only when the send runs, and a value
+too short is the dynamic error of -1, which ends the test case with `error` (P13) and sends nothing. The profile
+does not refuse such a send before the run: the value of a variable a branch stores from a message (§11.5) is the
+system under test's, and a template the profile proved never short would refuse the test that checks a short one is
+answered.
 
 Refused: a matcher whose position's type does not admit it (the table above); a `record-match` that misses a field or
 names one twice or names one the record does not have; a `union-match` whose variant the union does not declare; a
 `value-list` with fewer than two items; a literal outside its type; a `param` or `args` entry that is not a formal
 parameter or whose type differs from the position's; a `length-min` greater than `length-max`; `any-value-or-none`
-inside a `list-match` (B.1.3.2, §8.1); a template whose references form a cycle; a template whose type contains
+inside a `list-match` (B.1.3.2, §8.1); a `replace` whose parameter is no byte string of the position's type
+(`test-profile/template-parameter`), whose value writes no whole octet (`test-profile/literal`), or whose octets end
+past the position's bound (`test-profile/matcher-type`); a template whose references form a cycle; a template whose type contains
 `float32` or `float64` (§8.1); a template whose type, or a formal parameter's, holds at any depth a record whose
 schema declares no field (`validation/attribute-rule-violated`): such a schema names an event that carries no data,
 and no backend generates a record type for it (`docs/SCE_ACCEPTED_SUBSET.md`, "Fieldless schema").
@@ -1161,6 +1181,25 @@ that passes leaves `running`, which removes the helper (P9). No status in time f
   variable whose type the module sees (-1 §8.2.3, §22.2.2). A branch that reads the message of a record the component
   does not import is refused (`test-profile/message-read`), and a read of a field the record does not have is refused
   as any payload read of one is.
+- **A value redirect.** `sce:value-redirect="v := f, w := g"` on a receive branch stores parts of the message it
+  takes into variables of the component, -1 §22.2.2's `-> value (v := f, w := g)` one to one. Each `f` is a field
+  reference that starts at a field of the template's record and goes on through `.name`, a field of a record or the
+  alternative of a union, and `[n]`, the element at a decimal index of a list (`messages[1].init.cookie`). The parts
+  are stored when the branch takes the message, before the exit set is exited (P4 step 1), so the state's `<onexit>`,
+  the transition's content and the entered states' `<onentry>` read them, as the block of a TTCN-3 alternative reads
+  what its receive stored.
+  - TTCN-3 makes a field reference to an alternative a union does not hold, or to an element past a list's end, a
+    dynamic error. The profile refuses it before the run instead: the template proves each part present. The
+    alternative of a union is proved by a `<sce:union-match>` of it at that place, and the element at an index by a
+    `<sce:list-match>` of more elements, or a `length-min` past the index, there; a part inside an optional value is
+    proved by nothing the profile reads. A redirect of a part the template does not prove is refused
+    (`test-profile/message-read`), so a stored part is always one the message holds.
+  - The part is a scalar, a text or a byte string, of the type of the variable it is stored in
+    (`test-profile/message-read`).
+  - Refused besides: a redirect on a branch that is no receive, or on a receive with no template, whose message no
+    template proves anything of (`test-profile/branch`); a text that is no such list, or that names a variable
+    twice (`validation/attribute-rule-violated`); a variable the component does not declare
+    (`validation/invalid-attribute`); and a module parameter (`test-profile/module-parameter-written`).
 - **A PTC** is `<invoke type="http://sce.dev/ext/test-component" src="<test-component document>" id="<id>"/>`, with
   a literal `id` and no `idlocation`, `autoforward`, `<param>`, `<content>` or `<finalize>`. The id is the PTC's name in
   the configuration (§11.6).

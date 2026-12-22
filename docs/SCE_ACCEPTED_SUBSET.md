@@ -959,7 +959,7 @@ table), `test-configuration` (`<sce:mtc>`, `<sce:ptc>`, `<sce:system-port>`,
 `<sce:execute test-case guard requires>`). `test-component` is a `sce-static`
 statechart, read by the statechart parser, that takes the profile's `<sce:test-port>`,
 `<sce:test-timer>`, `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`,
-`sce:receive`, `sce:timeout`, `sce:test-template`, `sce:template-args` and
+`sce:receive`, `sce:timeout`, `sce:test-template`, `sce:template-args`, `sce:value-redirect` and
 `sce:module-parameter`; in any other statechart those attributes are refused as unread
 (`validation/sce-attribute-unread`). Each document is held to what it states alone: a
 data model other than `sce-static` is `test-profile/datamodel`; a matcher its
@@ -985,7 +985,13 @@ enum that names none of its variants is `test-profile/literal`; a `template-ref`
 template's type is not its position's is `test-profile/matcher-type`, and one whose `args`
 do not bind the template's formal parameters one to one, each by a parameter of its type,
 `test-profile/template-parameter`; references that form a cycle are
-`validation/cross-kind-circular-dependency`. A backend generates a document of
+`validation/cross-kind-circular-dependency`. A `<sce:replace param index value>` (ES 201 873-1
+Annex C, `replace`; `docs/SCE_TEST_PROFILE.md` §11.4) builds a byte string from a formal
+parameter with octets replaced: a parameter that is no byte string of its position's type
+is `test-profile/template-parameter`, a value that writes no whole octet
+`test-profile/literal`, and octets that end past the position's bound
+`test-profile/matcher-type`; a send whose argument holds fewer octets than its template
+replaces is the dynamic error of the run (P13), which ends the test case with `error`. A backend generates a document of
 the profile only once its runtime lands there for the document's kind, and until then
 generation refuses one by name (`generate/unsupported-feature`). C++ generates a template
 (`docs/SCE_TEST_PROFILE.md` §11.9), and refuses one whose type reaches a union at any
@@ -1108,7 +1114,17 @@ literal `id` and a `src` that is a test component: another type, `typeexpr`, `sr
 `test-profile/branch`; a done branch with no target, or one that targets the invoking
 state or a state inside it, is `test-profile/done-branch`. A module parameter with an
 `expr`, or written by `<assign>`, `<foreach>`, `<sce:append>`, `<sce:clear>`, `<sce:lift>`
-or `<sce:render>`, is `test-profile/module-parameter-written`. A timer's default or a
+or `<sce:render>`, is `test-profile/module-parameter-written`. A `sce:value-redirect` (ES 201 873-1 §22.2.2,
+`docs/SCE_TEST_PROFILE.md` §11.5) on a branch that is no receive, or on a receive with no
+template, is `test-profile/branch`; one that is no list of `<variable> := <field reference>`,
+or that names a variable twice, is `validation/attribute-rule-violated`; one that stores into
+a variable the component does not declare is `validation/invalid-attribute`, and into a
+module parameter `test-profile/module-parameter-written`. Read with the documents it names,
+a part its template does not prove present (an alternative of a union no `union-match` of it
+selects, an element no `list-match` or `length-min` holds, a part inside an optional value),
+a part that is no scalar, text or byte string, and a part of another type than its variable's
+are `test-profile/message-read`; a receive whose template replaces octets, itself or in a
+template it references, is `test-profile/matcher-type`. A timer's default or a
 `<sce:start-timer>` duration that is not a delay in whole microseconds is
 `test-profile/duration`. `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>`
 are executable content, run in their place in their block; in a statechart that is not
