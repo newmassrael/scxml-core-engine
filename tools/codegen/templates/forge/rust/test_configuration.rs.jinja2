@@ -19,7 +19,15 @@ type SceStorage = ::sce_rust_runtime::portable::Inline;
 {# Every component's machine is named through the sibling module its statechart
    is generated as (`super::<name>_sm`), so the unit has no import line to leave
    unread. Every field of the configuration is written, an empty table as
-   empty, so a field the runtime adds is one this template is told of. #}
+   empty, so a field the runtime adds is one this template is told of. A record
+   and a codec are named through the module of their document's unit: its
+   sibling, or the path the build names for it, which is held to the document
+   the configuration was generated against, one check each (docs/adr/0174, as
+   amended 2026-12-22). #}
+{% for check in extern_checks %}
+{{ check }}
+
+{% endfor %}
 /// The test configuration `{{ configuration_name }}` (docs/SCE_TEST_PROFILE.md §11.6) as the
 /// profile's runtime reads it: the MTC's component type and each PTC's, the ports and timers
 /// each type declares, each `<sce:connect>` and each `<sce:map>`.

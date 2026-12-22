@@ -262,12 +262,8 @@ pub(super) fn default_pair_item(
     let import = imports.iter().find(|i| i.alias == dispatch.codec)?;
     let pair = default_arm_type(struct_name);
     let unknown = unknown_tag_type(struct_name);
-    let body_source = format!("super::{}::{}Form", import.namespace, import.type_name);
-    let body_wire = format!(
-        "super::{}::{}",
-        import.namespace,
-        wire_name(&import.type_name)
-    );
+    let body_source = format!("{}::{}Form", import.module, import.type_name);
+    let body_wire = format!("{}::{}", import.module, wire_name(&import.type_name));
     let flag = dispatch.flag;
     let mask = if flag.width >= 64 {
         u64::MAX
@@ -3378,19 +3374,15 @@ impl<'a> Plan<'a> {
     fn child_of(&self, alias: &str) -> Option<Child> {
         let import = self.input.imports.iter().find(|i| i.alias == alias)?;
         Some(Child {
-            type_name: format!(
-                "super::{}::{}",
-                import.namespace,
-                wire_name(&import.type_name)
-            ),
-            trait_path: format!("super::{}::{}Form", import.namespace, import.type_name),
+            type_name: format!("{}::{}", import.module, wire_name(&import.type_name)),
+            trait_path: format!("{}::{}Form", import.module, import.type_name),
             fields_trait_path: format!(
-                "super::{}::{}",
-                import.namespace,
+                "{}::{}",
+                import.module,
                 fields_trait_name(&import.type_name, import.codec_variant.is_some())
             ),
-            overrides_path: format!("super::{}::{}Overrides", import.namespace, import.type_name),
-            parts_type: format!("super::{}::{}", import.namespace, parts_type_of(import)),
+            overrides_path: format!("{}::{}Overrides", import.module, import.type_name),
+            parts_type: format!("{}::{}", import.module, parts_type_of(import)),
         })
     }
 
@@ -5413,7 +5405,7 @@ impl<'a> Plan<'a> {
             .find(|i| Some(i.alias.as_str()) == child_alias(chain))
             .expect("a chain imports its entry codec");
         let key_ty = key_type(self.name(), chain_id, key);
-        let entry_ty = format!("super::{}::{}", import.namespace, import.type_name);
+        let entry_ty = format!("{}::{}", import.module, import.type_name);
         let lifetime = if import.codec_is_borrowed {
             "<'static>"
         } else {
@@ -5445,8 +5437,8 @@ impl<'a> Plan<'a> {
                     .find(|a| a.value == tag)
                     .expect("a bare entry's tag selects an arm");
                 format!(
-                    ", body: super::{}::{}Variant::{}(Default::default())",
-                    import.namespace,
+                    ", body: {}::{}Variant::{}(Default::default())",
+                    import.module,
                     import.type_name,
                     variant_arm_name(Some(arm.body_alias.as_str()))
                 )
@@ -5482,7 +5474,7 @@ impl<'a> Plan<'a> {
             .find(|i| Some(i.alias.as_str()) == child_alias(chain))
             .expect("a chain imports its entry codec");
         let key_ty = key_type(self.name(), chain_id, key);
-        let entry_trait = format!("super::{}::{}Form", import.namespace, import.type_name);
+        let entry_trait = format!("{}::{}Form", import.module, import.type_name);
         let test = format!("{} == {key}u64", self.entry_identifier(chain, "entry"));
         // The kind's place among the kinds a view's scan of the chain notes
         // (docs/adr/0180, D6), the order its gates' locals are read in.
@@ -8646,10 +8638,7 @@ impl<'a> Plan<'a> {
                 .expect("the plan names an embedded codec the codec imports");
             let embed = term.body;
             let mask = term.mask;
-            let enum_path = format!(
-                "super::{}::{}VariantForm",
-                import.namespace, import.type_name
-            );
+            let enum_path = format!("{}::{}VariantForm", import.module, import.type_name);
             // An arm the embedded codec compiles under a build feature has no
             // variant in a build without it, so its arm here is compiled under
             // the same feature (docs/adr/0072).
@@ -8690,10 +8679,7 @@ impl<'a> Plan<'a> {
             let arms = arms.join(", ");
             // The embedded body's source is read through its trait by path: the
             // trait is not imported here.
-            let body_of = format!(
-                "super::{}::{}Form::body",
-                import.namespace, import.type_name
-            );
+            let body_of = format!("{}::{}Form::body", import.module, import.type_name);
             terms.push(if unsaid {
                 format!("{read}.map(|_x| match {body_of}(_x) {{ {arms} }})")
             } else if embed.present_if.is_some() {

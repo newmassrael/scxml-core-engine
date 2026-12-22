@@ -760,11 +760,7 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
     let own = walk_name(codec, field);
     match shared {
         Some(imp) => {
-            let ty = format!(
-                "super::{}::{}",
-                imp.namespace,
-                entry_walk_name(&imp.type_name)
-            );
+            let ty = format!("{}::{}", imp.module, entry_walk_name(&imp.type_name));
             ListWalkOf {
                 item: format!(
                     "/// How `{field}` reads its entries: the walk of every list of `{entry}` that\n\
@@ -814,11 +810,7 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
             item: None,
         },
         (ReadSite::Hot, Some(imp)) => ScanWalk {
-            name: format!(
-                "super::{}::{}",
-                imp.namespace,
-                entry_held_walk_name(&imp.type_name)
-            ),
+            name: format!("{}::{}", imp.module, entry_held_walk_name(&imp.type_name)),
             item: None,
         },
         (ReadSite::Hot, None) => {

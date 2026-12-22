@@ -43,7 +43,9 @@ use super::test_template_walk::{
     Use,
 };
 use super::*;
-use crate::forge::schema_unit_type::{unit_type, C11Declarations, UnitNames};
+use crate::forge::schema_unit_type::{
+    rust_record_type, rust_union_type, unit_type, C11Declarations, UnitNames,
+};
 use crate::forge::value_type::{
     Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
 };
@@ -55,14 +57,19 @@ use crate::generator::Language;
 const PORTABLE: &str = "::sce_forge_runtime::portable";
 
 /// The unit of the test template `m`, whose imports are `imports`.
+///
+/// Each type another document declares is named through the module of its unit
+/// as the import identity resolves it under `options`: its sibling, or the path
+/// the build names for it (docs/adr/0174, as amended 2026-12-22).
 pub(super) fn render_test_template_rust(
     env: &minijinja::Environment,
     m: &TestTemplateModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
     let scope = import_type_scope(imports);
-    let spelling = RustSpelling;
+    let spelling = RustSpelling { options };
     let walk = TemplateWalk {
         template: m,
         imports,
@@ -71,7 +78,10 @@ pub(super) fn render_test_template_rust(
     walk.refuse_codec_messages(crate::generator::Language::Rust)?;
     walk.refuse_unlowered_unions(&scope)?;
     walk.refuse_unread_enums(&scope)?;
-    let names = RustNames { scope: &scope };
+    let names = crate::forge::schema_unit_type::RustScopeNames {
+        scope: &scope,
+        options,
+    };
     let spell = |ty: &ValueType| {
         unit_type(Language::Rust, ty, &names, &mut C11Declarations::default())
             .map_err(|why| walk.refused(why))
@@ -104,7 +114,9 @@ pub(super) fn render_test_template_rust(
     };
     // Only a template over a record, the type of a message, writes a message's
     // type name and its canonical form (`TemplateWalk::message_form`).
-    let (log_type, canonical_expr) = walk.message_form(&RustCanonical, &scope)?.unzip();
+    let (log_type, canonical_expr) = walk
+        .message_form(&RustCanonical { options }, &scope)?
+        .unzip();
 
     let mut ctx = l.base_context(&m.name);
     ctx.insert("template_name".into(), m.name.clone().into());
@@ -116,6 +128,10 @@ pub(super) fn render_test_template_rust(
     ctx.insert("value_expr".into(), serde_json::json!(value_expr));
     ctx.insert("canonical_expr".into(), serde_json::json!(canonical_expr));
     ctx.insert("log_type".into(), serde_json::json!(log_type));
+    ctx.insert(
+        "extern_checks".into(),
+        serde_json::json!(options.extern_units.rust_checks()),
+    );
     l.render(env, "test_template", ctx)
 }
 
@@ -158,10 +174,13 @@ impl Canonical {
 /// the writers of [`CANONICAL`]. Which form each SCE type takes is the walk's
 /// ([`super::test_template_walk::canonical_value`]). The unit of a test
 /// configuration writes its records' forms with it too, beside their readers
-/// ([`RustReading`]).
-pub(super) struct RustCanonical;
+/// ([`RustReading`]). Each type another document declares is named under
+/// `options` ([`rust_union_type`]).
+pub(super) struct RustCanonical<'o> {
+    pub(super) options: &'o crate::ForgeCompileOptions,
+}
 
-impl CanonicalSpelling for RustCanonical {
+impl CanonicalSpelling for RustCanonical<'_> {
     type At = Canonical;
 
     /// `canonical`'s parameter `value`, a `&Value`.
@@ -264,7 +283,7 @@ impl CanonicalSpelling for RustCanonical {
         union: &ScopedUnion,
         cases: Vec<CanonicalCase>,
     ) -> Result<String, String> {
-        let union_type = rust_union_type(union);
+        let union_type = rust_union_type(union, self.options);
         let arms: Vec<String> = cases
             .into_iter()
             .map(|(variant, held)| {
@@ -353,12 +372,15 @@ impl Reading {
 /// (`manual_map`), no `return` is written (`needless_return`), no iterator is
 /// stepped by hand (`while_let_on_iterator`), and no `Ok` wraps a `?`
 /// (`needless_question_mark`).
-pub(super) struct RustReading {
+pub(super) struct RustReading<'o> {
     /// What the value read is named in a refusal: its record's type name.
     pub(super) what: String,
+    /// What each type another document declares is named under
+    /// ([`rust_record_type`]).
+    pub(super) options: &'o crate::ForgeCompileOptions,
 }
 
-impl CanonicalForm for RustReading {
+impl CanonicalForm for RustReading<'_> {
     type At = Reading;
 
     /// The reader's parameter `value`, a `&::sce_rust_runtime::json::Value`.
@@ -416,14 +438,11 @@ impl CanonicalForm for RustReading {
         )
     }
 
-    /// The variant whose declared name the text is, through the enum's
-    /// sibling module: a closed enum's variants, or an open enum's constants
-    /// and the number no constant declares.
+    /// The variant whose declared name the text is, through the module of the
+    /// enum's unit: a closed enum's variants, or an open enum's constants and
+    /// the number no constant declares.
     fn enumerated(&self, at: &Reading, declared: &ScopedEnum) -> String {
-        let enum_type = format!(
-            "super::{}",
-            enum_qualified_type(&declared.name, Language::Rust)
-        );
+        let enum_type = crate::forge::schema_unit_type::rust_enum_type(declared, self.options);
         let variants: Vec<String> = declared
             .variants
             .iter()
@@ -526,7 +545,11 @@ impl CanonicalForm for RustReading {
             ids.join(", "),
             rust_literal(&at.what)
         );
-        let built = format!("{} {{ {} }}", rust_record_type(record), members.join(", "));
+        let built = format!(
+            "{} {{ {} }}",
+            rust_record_type(record, self.options),
+            members.join(", ")
+        );
         if fields.is_empty() {
             // No field reads the object, so it is not bound.
             format!("{{ {object}; {built} }}")
@@ -545,7 +568,7 @@ impl CanonicalForm for RustReading {
         union: &ScopedUnion,
         cases: Vec<CanonicalCase>,
     ) -> Result<String, String> {
-        let union_type = rust_union_type(union);
+        let union_type = rust_union_type(union, self.options);
         let variant = format!("variant_{}", at.depth);
         let case = format!("case_{}", at.depth);
         let names: Vec<String> = cases.iter().map(|(name, _)| rust_literal(name)).collect();
@@ -637,78 +660,17 @@ fn passed_by_value(ty: &ValueType) -> bool {
     }
 }
 
-/// The type of the enum `alias` names in `scope`, through its document's
-/// sibling module.
-fn rust_enum_type(scope: &TypeScope, alias: &str) -> Option<String> {
-    scope.enums.get(alias).map(|declared| {
-        format!(
-            "super::{}",
-            enum_qualified_type(&declared.name, Language::Rust)
-        )
-    })
-}
-
-/// The payload struct of the record `record`, through the sibling module of
-/// the unit it is generated as ([`crate::forge::record_view::record_unit`]).
-pub(super) fn rust_record_type(record: &ScopedRecord) -> String {
-    format!(
-        "super::{}{}",
-        event_schema_payload_type(
-            &crate::forge::record_view::record_unit(record),
-            Language::Rust
-        ),
-        crate::forge::schema_unit_type::rust_storage_arguments(
-            crate::forge::schema_unit_type::rust_record_holds_storage(record)
-        )
-    )
-}
-
-/// The enum the unit of the union `union` declares, through its document's
-/// sibling module, as the import line of its unit names it
-/// ([`forge_import_identity`]).
-pub(super) fn rust_union_type(union: &ScopedUnion) -> String {
-    let identity = forge_import_identity(
-        &union.name,
-        &Language::Rust,
-        false,
-        &crate::ForgeCompileOptions::default(),
-    );
-    format!(
-        "super::{}::{}{}",
-        identity.namespace,
-        identity.type_name,
-        crate::forge::schema_unit_type::rust_storage_arguments(
-            crate::forge::schema_unit_type::rust_union_holds_storage(union)
-        )
-    )
-}
-
-/// What a Rust template's unit names from outside it, read in the template's
-/// own scope ([`UnitNames`]).
-struct RustNames<'s> {
-    scope: &'s TypeScope,
-}
-
-impl UnitNames for RustNames<'_> {
-    // An enum the scope does not read is refused before a type is spelled
-    // (`render_test_template_rust`); its alias stands in its place here.
-    fn scalar(&self, ty: &SceType) -> String {
-        match ty {
-            SceType::Enum(reference) => rust_enum_type(self.scope, &reference.alias)
-                .unwrap_or_else(|| reference.alias.clone()),
-            other => rust_type(other).to_string(),
-        }
-    }
-    fn record(&self, alias: &str) -> Option<String> {
-        self.scope.records.get(alias).map(rust_record_type)
-    }
-    fn union(&self, alias: &str) -> Option<String> {
-        self.scope.unions.get(alias).map(rust_union_type)
-    }
-    // No Rust type is named by a mangled composition.
-    fn enum_mangle(&self, alias: &str) -> String {
-        alias.to_string()
-    }
+/// The type of the enum `alias` names in `scope`, through the module of its
+/// document's unit under `options`.
+fn rust_enum_type(
+    scope: &TypeScope,
+    alias: &str,
+    options: &crate::ForgeCompileOptions,
+) -> Option<String> {
+    scope
+        .enums
+        .get(alias)
+        .map(|declared| crate::forge::schema_unit_type::rust_enum_type(declared, options))
 }
 
 /// One position of the value a matcher stands at, in Rust.
@@ -748,10 +710,13 @@ impl RustAt {
     }
 }
 
-/// The Rust spelling of a template's unit.
-struct RustSpelling;
+/// The Rust spelling of a template's unit, each type another document declares
+/// named under `options`.
+struct RustSpelling<'o> {
+    options: &'o crate::ForgeCompileOptions,
+}
 
-impl JoinSpelling for RustSpelling {
+impl JoinSpelling for RustSpelling<'_> {
     /// A `bool` is compared with a literal by reading it, a byte string as the
     /// octets it holds.
     fn compare(&self, at: &Position<'_, RustAt>, op: Op, negated: bool, rhs: &str) -> String {
@@ -847,7 +812,7 @@ impl JoinSpelling for RustSpelling {
     ) -> String {
         let case = format!(
             "{}::{}",
-            rust_union_type(union),
+            rust_union_type(union, self.options),
             crate::forge::composed_lowering::rust_case_ident(variant)
         );
         let scrutinee = at.borrowed();
@@ -864,7 +829,7 @@ impl JoinSpelling for RustSpelling {
     }
 }
 
-impl TemplateSpelling for RustSpelling {
+impl TemplateSpelling for RustSpelling<'_> {
     type At = RustAt;
 
     fn language(&self) -> Language {
@@ -950,7 +915,7 @@ impl TemplateSpelling for RustSpelling {
                 _ => Err(refused()),
             },
             TypeOf::Scalar(SceType::Enum(reference)) => {
-                let declared = rust_enum_type(at.scope, &reference.alias)
+                let declared = rust_enum_type(at.scope, &reference.alias, self.options)
                     .ok_or_else(|| format!("`enum:{}` names no enum read", reference.alias))?;
                 Ok(format!(
                     "{declared}::{}",
@@ -1047,7 +1012,11 @@ impl TemplateSpelling for RustSpelling {
                 format!("{}: {value}", event_schema_field_ident(&id, Language::Rust))
             })
             .collect();
-        format!("{} {{ {} }}", rust_record_type(record), fields.join(", "))
+        format!(
+            "{} {{ {} }}",
+            rust_record_type(record, self.options),
+            fields.join(", ")
+        )
     }
 
     /// The list of the elements, whose count is judged against the list's
@@ -1068,7 +1037,7 @@ impl TemplateSpelling for RustSpelling {
     ) -> Result<String, String> {
         let case = format!(
             "{}::{}",
-            rust_union_type(union),
+            rust_union_type(union, self.options),
             crate::forge::composed_lowering::rust_case_ident(variant)
         );
         Ok(match record {
@@ -1196,8 +1165,10 @@ mod tests {
     #[test]
     fn a_record_is_read_through_the_reader_of_each_form() {
         let (ty, scope) = order();
+        let options = crate::ForgeCompileOptions::default();
         let reading = RustReading {
             what: "order".to_string(),
+            options: &options,
         };
         let written = canonical_form(&reading, &ty, &reading.root(), &scope)
             .expect("every form has a reader");
@@ -1211,7 +1182,7 @@ mod tests {
             enum_qualified_type("paint_code", Language::Rust)
         );
         let red = crate::forge::enum_naming::variant_ident(Language::Rust, "paint_color", "red");
-        let payment = rust_union_type(&scope.records["Order"].scope.unions["Payment"]);
+        let payment = rust_union_type(&scope.records["Order"].scope.unions["Payment"], &options);
         let case = |name: &str| crate::forge::composed_lowering::rust_case_ident(name);
         for needle in [
             format!(
@@ -1298,8 +1269,10 @@ mod tests {
         let order = scope.records.get_mut("Order").expect("the order");
         let payment = order.scope.unions.get_mut("Payment").expect("the payment");
         payment.cases.truncate(1);
+        let options = crate::ForgeCompileOptions::default();
         let reading = RustReading {
             what: "order".to_string(),
+            options: &options,
         };
         let written = canonical_form(&reading, &ty, &reading.root(), &scope)
             .expect("every form has a reader");
@@ -1308,10 +1281,47 @@ mod tests {
              &[\"card\"], \"order.payment\")?; {}::{}({{ let record_1",
             read("union_case"),
             read("field"),
-            rust_union_type(&scope.records["Order"].scope.unions["Payment"]),
+            rust_union_type(&scope.records["Order"].scope.unions["Payment"], &options),
             crate::forge::composed_lowering::rust_case_ident("card")
         );
         assert!(written.contains(&union), "`{union}` in\n{written}");
         assert!(!written.contains("match variant_0"), "{written}");
+    }
+
+    /// A record, an enum and a union whose units the build names by their path
+    /// (docs/adr/0174, as amended 2026-12-22) are read through that path, and
+    /// no sibling module of theirs is named.
+    #[test]
+    fn a_type_whose_unit_the_build_names_is_read_through_its_path() {
+        let (ty, scope) = order();
+        let options = crate::ForgeCompileOptions {
+            externs: [
+                ("order", "::kinds::order"),
+                ("paint_color", "::kinds::paint_color"),
+                ("payment", "::kinds::payment"),
+            ]
+            .into_iter()
+            .map(|(document, path)| (document.to_string(), path.to_string()))
+            .collect(),
+            ..Default::default()
+        };
+        let reading = RustReading {
+            what: "order".to_string(),
+            options: &options,
+        };
+        let written = canonical_form(&reading, &ty, &reading.root(), &scope)
+            .expect("every form has a reader");
+        for needle in [
+            "::kinds::order::OrderPayload::<SceStorage> {",
+            "::kinds::paint_color::PaintColor::",
+            "::kinds::payment::Payment",
+        ] {
+            assert!(written.contains(needle), "`{needle}` in\n{written}");
+        }
+        for sibling in ["super::order::", "super::paint_color::", "super::payment::"] {
+            assert!(!written.contains(sibling), "`{sibling}` in\n{written}");
+        }
+        // The card's record is no unit the build names: its sibling is read.
+        assert!(written.contains("super::card::CardPayload"), "{written}");
     }
 }

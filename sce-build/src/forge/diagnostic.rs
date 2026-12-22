@@ -21857,14 +21857,14 @@ mod tests {
                 r##"{"v":1,"id":"fnv1a:5b41f73a6eae1559","code":"generate/journal-facts-in-child","stage":"generate","spec":"ADR 0114 D1","message":"the child `kid` says the fact `room.booked` into an event journal (<send type=\"sce:journal\">), and a child's entries are its own engine's, which no host core's write takes: only the session of a keyed pool says facts, so send the fact to the parent and say it there (docs/adr/0114, D1)"}"##,
             ),
             (
-                // A build names a codec as an extern unit (docs/adr/0174, D3).
+                // A build names a union as an extern unit (docs/adr/0174, D3).
                 "forge/generate-extern-not-importable",
                 GenerateError::ExternNotImportable {
                     document: "frame".into(),
-                    kind: "codec".into(),
+                    kind: "union".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:352bba48df0919ee","code":"generate/extern-not-importable","stage":"generate","spec":"ADR 0174 D3","message":"the build names where the unit of 'frame' lives (--extern), and 'frame' is of kind codec, whose unit no importer names by its path: only an enum, an event schema and an algorithm are named so (docs/adr/0174, D3)"}"#,
+                r#"{"v":1,"id":"fnv1a:352bba48df0919ee","code":"generate/extern-not-importable","stage":"generate","spec":"ADR 0174 D3","message":"the build names where the unit of 'frame' lives (--extern), and 'frame' is of kind union, whose unit no importer names by its path: only an enum, an event schema, an algorithm and a codec are named so (docs/adr/0174, D3)"}"#,
             ),
             (
                 // A build names an extern unit no document of it imports

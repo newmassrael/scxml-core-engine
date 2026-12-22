@@ -115,6 +115,11 @@ use sce_rust_runtime::{Engine, StatePolicy};
 {% for line in static_imports %}
 {{ line }}
 {% endfor %}
+{#- docs/adr/0174, D2: each unit the build names by its path, held to the digest
+    of the document the machine read; absent where the build names none. -#}
+{% for check in static_extern_checks %}
+{{ check }}
+{% endfor %}
 {% if model.event_queue_capacity %}
 
 // SCE Protocol-Synthesis RFC §synth-5-J-2 + §synth-5-L (item C3): per-document

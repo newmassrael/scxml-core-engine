@@ -3246,6 +3246,22 @@ fn emit_artifacts_within(
             .script_engine
             .unwrap_or_else(|| lang.default_script_engine_target())
     };
+    // docs/adr/0174, D1 and D2: the units the build names by their path, among the
+    // documents the machine reaches, each with the digest of the document read here, on
+    // every lane whose statechart names a unit by its path. The run refuses the mapping on
+    // any other lane before it reaches here.
+    let externs = match options.forge {
+        Some(forge) if forge::extern_unit::STATECHART_LANES.contains(&language) => {
+            forge::extern_unit::statechart_units(
+                model,
+                source_name,
+                &forge.externs,
+                &forge.include_dirs,
+                language,
+            )?
+        }
+        _ => forge::extern_unit::ExternUnits::default(),
+    };
     let mut output = match language {
         generator::Language::Rust => {
             let code = generator::generate_rust_within(
@@ -3255,6 +3271,7 @@ fn emit_artifacts_within(
                     .codegen
                     .unwrap_or(&generator::StatechartCodegenOptions::default()),
                 bounds,
+                &externs,
             )
             .map_err(|e| locate_codegen_error(e, source_name, model))?;
             generator::GeneratedOutput {
@@ -3262,29 +3279,15 @@ fn emit_artifacts_within(
                 ..Default::default()
             }
         }
-        generator::Language::Cpp => {
-            // docs/adr/0174, D1 and D2: the units the build names by their
-            // path, among the documents the machine reaches, each with the
-            // digest of the document read here.
-            let externs = match options.forge {
-                Some(forge) => forge::extern_unit::statechart_units(
-                    model,
-                    source_name,
-                    &forge.externs,
-                    &forge.include_dirs,
-                )?,
-                None => forge::extern_unit::ExternUnits::default(),
-            };
-            generator::generate_cpp_for_engine(
-                model,
-                template_dir,
-                input_stem,
-                options.cpp_namespace_prefix,
-                engine_for(generator::Language::Cpp),
-                &externs,
-            )
-            .map_err(|e| locate_codegen_error(e, source_name, model))?
-        }
+        generator::Language::Cpp => generator::generate_cpp_for_engine(
+            model,
+            template_dir,
+            input_stem,
+            options.cpp_namespace_prefix,
+            engine_for(generator::Language::Cpp),
+            &externs,
+        )
+        .map_err(|e| locate_codegen_error(e, source_name, model))?,
         generator::Language::Kotlin => {
             let code = generator::generate_kotlin_for_engine(
                 model,
@@ -5889,8 +5892,8 @@ pub struct ForgeCompileOptions {
     /// `SCE_DOCUMENT_DIGEST` (docs/adr/0174, D2), from
     /// [`forge::document_digest::of`].
     ///
-    /// [`compile_forge_from_parsed`] sets it, for an enum, an event schema or
-    /// an algorithm ([`forge::extern_unit::importable`]), from the document's
+    /// [`compile_forge_from_parsed`] sets it, for an enum, an event schema, an
+    /// algorithm or a codec ([`forge::extern_unit::importable`]), from the document's
     /// own file whenever the label it is handed names one, whatever a caller gave, so
     /// the number a unit carries and the number an importer asserts are one
     /// computation. A caller that compiles a document it holds only as text
@@ -5933,6 +5936,17 @@ pub struct ForgeCompileOptions {
     /// ([`forge::extern_unit::check_set`]). Empty (the default) names none, and
     /// every import names its sibling as before.
     pub externs: std::collections::BTreeMap<String, String>,
+    /// The units [`Self::externs`] names among the documents the compiled
+    /// document reaches, at any depth, each with the digest of the document read
+    /// (docs/adr/0174, as amended 2026-12-22;
+    /// [`forge::extern_unit::units_reached`]): what a unit of the test profile,
+    /// which names a type of another document through that document's module
+    /// with no import line, holds each unit at a path to, one check each.
+    ///
+    /// [`compile_forge_from_parsed`] sets it for a document of the test profile
+    /// on a lane of [`forge::extern_unit::TEST_PROFILE_LANES`], whatever a caller
+    /// gave; no unit of another kind reads it. Empty by default.
+    pub extern_units: forge::extern_unit::ExternUnits,
     /// RFC §synth-5-E C5 cache-maintenance platform info. Populated by
     /// [`compile_forge_with_deploy`] from the resolved
     /// [`mesh::deploy::PlatformConfig`]; left `None` by deploy-unaware
@@ -6709,26 +6723,45 @@ pub fn compile_forge_from_parsed(
         label.diagnostic_label,
     )?;
 
-    // docs/adr/0174, D1: a unit of the test profile names what it imports
-    // through the importer's sibling module, not through the import identity,
-    // so a build that names one of its imports by its path is refused by name.
-    if parsed.document.kind().is_test_profile() {
+    // docs/adr/0174, D1, as amended 2026-12-22: of a codec it imports, a document
+    // names the unit by its path where its kind prints the codec through the
+    // import identity (`names_codec_by_path`); any other importer is refused by
+    // name.
+    let kind = parsed.document.kind();
+    if !forge::extern_unit::names_codec_by_path(kind) {
         if let Some(imp) = import_ctx
             .iter()
+            .filter(|imp| imp.kind == "codec")
             .find(|imp| forge::extern_unit::path_of(&options.externs, &imp.document_name).is_some())
         {
             return Err(Located::new(
-                forge::extern_unit::test_profile_refused(
-                    parsed.document.kind(),
-                    &imp.document_name,
-                )
-                .into(),
+                forge::extern_unit::codec_importer_refused(kind, &imp.document_name).into(),
                 label.diagnostic_label,
                 imp.line,
                 None,
             ));
         }
     }
+    // A unit of the test profile names a type of another document through that
+    // document's module, at any depth, with no import line to hold the unit at a
+    // path to its document: on the lanes of `TEST_PROFILE_LANES` it holds each
+    // unit the build names that it reaches, one check each
+    // (`ForgeCompileOptions::extern_units`); on every other it names what it
+    // reaches through its sibling, and a build that names one is refused by name
+    // at the import that reaches it.
+    let extern_units = if kind.is_test_profile() {
+        Some(forge::extern_unit::test_profile_units(
+            &parsed.imports,
+            label.diagnostic_label,
+            base_dir,
+            &options.externs,
+            &options.include_dirs,
+            kind,
+            language,
+        )?)
+    } else {
+        None
+    };
 
     // docs/adr/0102, section 1.1: a template and a port type of the test profile
     // name a codec they import as a message type, whose value is its record
@@ -7258,11 +7291,16 @@ pub fn compile_forge_from_parsed(
     // A view's plan rides with the options to the lane that prints its
     // circuit, and a tensor graph's constants to the lane that prints its
     // function, as the digest does to the unit that carries it.
-    let options = if digest.is_some() || view_plan.is_some() || tensor_graph.is_some() {
+    let options = if digest.is_some()
+        || view_plan.is_some()
+        || tensor_graph.is_some()
+        || extern_units.is_some()
+    {
         digested = ForgeCompileOptions {
             document_digest: digest.or(options.document_digest),
             view_plan,
             tensor_graph,
+            extern_units: extern_units.unwrap_or_else(|| options.extern_units.clone()),
             ..options.clone()
         };
         &digested
@@ -10320,17 +10358,13 @@ fn validate_and_enrich_imports(
                 ctx.document_name = doc.name().to_string();
             }
             // docs/adr/0174, D2 and D3: a document whose unit the build names
-            // by its path is of a kind imported so, and the importer holds the
-            // unit there to the document read here, by its digest.
+            // by its path is of a kind the lane imports so, and the importer
+            // holds the unit there to the document read here, by its digest.
             if let Some(path) = forge::extern_unit::path_of(&options.externs, doc.name()) {
-                if !forge::extern_unit::importable(doc.kind()) {
-                    return Err(Located::new(
-                        forge::extern_unit::not_importable(doc.name(), &doc.kind().to_string())
-                            .into(),
-                        importing_doc,
-                        imp.line,
-                        None,
-                    ));
+                if let Some(refusal) =
+                    forge::extern_unit::refused_on(doc.name(), doc.kind(), *language)
+                {
+                    return Err(Located::new(refusal.into(), importing_doc, imp.line, None));
                 }
                 let digest = forge::document_digest::of(&source.path, &options.include_dirs)
                     .map_err(|e| {

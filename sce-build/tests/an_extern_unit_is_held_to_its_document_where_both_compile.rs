@@ -394,21 +394,31 @@ fn each_lane_refuses_a_path_it_cannot_spell() {
     }
 }
 
+/// A statechart takes the flag on the lanes whose lowering names an import by its path
+/// (C++ and Rust, docs/adr/0174 as amended 2026-12-22) and refuses it by name on every
+/// other, naming the lanes that take it and its own.
 #[test]
-fn a_statechart_refuses_the_flag_by_name() {
+fn a_statechart_past_the_lanes_that_take_the_flag_refuses_it_by_name() {
     let chart =
         repo_root().join("sce-build/tests/fixtures/static_datamodel/static_forge_calls.scxml");
     let tmp = tempfile::tempdir().expect("a scratch directory");
-    let refusal = refused_by(
-        &generate(
-            &chart,
-            &tmp.path().join("out"),
-            &["--extern", "forge_call_status=::codecs::status"],
-        ),
-        "generate/unsupported-feature",
-    );
+    let out = tmp.path().join("out").to_string_lossy().into_owned();
+    let refused = Command::new(codegen())
+        .args(["--error-format", "json", "generate"])
+        .arg(&chart)
+        .args(["--language", "c11", "--output-dir", out.as_str()])
+        .args(["--extern", "forge_call_status=codecs/forge_call_status.h"])
+        .current_dir(repo_root())
+        .output()
+        .expect("run sce-codegen");
+    let refusal = refused_by(&refused, "generate/unsupported-feature");
     let message = refusal["message"].as_str().unwrap_or_default();
-    assert!(message.contains("statechart"), "{refusal}");
+    assert!(
+        message.contains("statechart")
+            && message.contains("on the cpp and rust lanes alone")
+            && message.contains("not yet on the c11 lane"),
+        "{refusal}"
+    );
 }
 
 #[test]
