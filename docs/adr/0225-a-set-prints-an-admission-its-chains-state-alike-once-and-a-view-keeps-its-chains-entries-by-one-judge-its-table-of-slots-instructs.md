@@ -34,6 +34,11 @@
 - Amended: 2026-12-22 (D7, eighth amendment: the keep holds a keeper of bodies as a type, which keeps the body of
   a kept identity as its codec's view where the walk reads it, docs/adr/0180, D6, amendment of 2026-12-22; at a
   downstream consumer's request to read such a body once).
+- Amended: 2026-12-22 (D7, ninth amendment: a read by the document's own set reads each chain straight, the walker's
+  loop with that set a constant, held in place at a site of a codec its build declares hot; at a downstream
+  consumer's request to read the chains of a get in fewer instructions). Amended 2026-12-23: the admission of a read
+  is a type its caller names (`ByDocument`, `BySet`, `SceCursor::read_frame_by`), not a test of the reader's set
+  at run time, so an image whose reads all name the document's set links no walker.
 - Amended by: docs/adr/0229 (2026-12-14): a backend other than Rust prints each set and each chain's rules as
   constants of the codec's own header.
 - Amends: docs/adr/0180, D6 (how a printed view keeps an entry of its chain); docs/adr/0173, decision 5 (where a
@@ -813,6 +818,99 @@ states what the field holds, the feature rule, the observer's read and the print
 
 No verdict moves, and no byte a codec reads or writes. An observer's read keeps no body, where it kept the entry
 (docs/adr/0180, D6, amendment of 2026-12-22).
+
+Ninth amendment of 2026-12-22, at the same consumer's request: a get spends its decode in the walk of its extension
+chains. The consumer wrote the read of those chains by hand as one straight loop at the call site, for the set its
+participant reads by: the header read, a `match` on the identity whose arms are the known identities, each keeping
+its entry or field and reading its body once, the unknown mandatory identity one cold refusal, every other identity
+read past, and the loop ended on the flag. Its measurement of that spike, not of this code: a get from 11,418 to
+10,643 Ir, the decode of the asking side from 2,087 to 1,559 and of the answering side from 1,477 to 1,031. It asked
+for that loop.
+
+- **A read by the document's own set reads each chain straight.** The walker is an interpreter of two inputs, the
+  rule of the chain's site and the set the reader judges by. At a site the rule is a constant. For a participant's
+  read by the document's own set, the set is a constant too. The loop the consumer wrote is the walker specialized to
+  those two constants: a partial evaluation of it. It is made here by the compiler from the walker's one text and not
+  printed. `walk_chain_with` and the straight read are one loop, `walk_chain_by`, generic over the admission of the
+  read at the judgement of an entry. For the document's set, the entry is judged in place by
+  `ChainAdmit::admit_by_document`, the steps of `admit_judged` with the set the constant `AdmissionSet::DOCUMENT`. The
+  admission is read off the site's rule, so its identities, mark, reserved range and repeats are constants where the
+  rule is, the rank of a known identity a count of the bits of a constant, and no call is made to judge an entry.
+- **The admission of a read is a type (amended 2026-12-23).** The caller of a read names it:
+  `SceCursor::read_frame_by(admission, hook, read)` with `ByDocument`, a unit type that holds no set, or
+  `BySet(&set)`, a set named at run time. Both implement the sealed `Admission`. The read sets its reader's set to the
+  one the admission states, whatever set the cursor carries, and hands `read` the hook as `JudgedBy<S, H>`. Its
+  `ChainHook::walk` is the admission's walk: for `ByDocument` the straight read alone, for `BySet` the walker alone. A
+  read by `ByDocument` handed a set does not compile (`ByDocument(&set)` is no expression of the type). As first
+  written, the amendment chose the straight read at run time: `walk_chain_straight` tested
+  `reader.admission().judges_as_document()` and fell back to `walk_chain_with`. So every hot site linked the walker
+  in its other branch, and an image that only ever read by the document's set carried both. The consumer measured
+  that at 1.2 to 2.5 KB more in each of its images. The test is gone, and so are `judges_as_document`,
+  `walk_chain_straight`, `Admits::STRAIGHT` and `ChainSiteRule::straight`. Which walk a site links is a fact of the
+  types its build names. An image whose every read names `ByDocument` holds no instance of `walk_chain_with` and no
+  `admit_judged`. An image links the walker where some read in it names `BySet` or reads with a hook that names no
+  admission (`ChainHook::walk`'s own walk, which is the walker's, its set data). A build chooses by naming the type,
+  which a `cfg` of its own may pick. The consumer's build picks `ByDocument` for its participant's reads unless the
+  feature that names sets at run time is on, and `BySet` otherwise. Its discovery reads keep the hook's own walk, so
+  they instantiate the walker only for their own codecs, since it is generic over the walk and the hook.
+- **Why the loop is not printed.** A loop the generator prints for each site would be a second walker, written in
+  the templates. Only a test would hold it equal to the runtime's, and every later change to the walk, as the eighth
+  amendment made, would be made twice. The compiler's specialization of the one loop over constant inputs is the
+  program such a print would be, and the source keeps one walker. Its equality with the walker holds by
+  construction, and the tests below hold it as well.
+- **Where it is held, and the rule of size.** A site of a codec its build declares hot, one of the hot roots the
+  build states (`InlineDecode::Codecs`, docs/adr/0140), holds the straight read in place. The generator prints its
+  rule's admission as `Straight<A>` (`Straight::of(..)`). A read by `ByDocument` walks it from `ChainHook::walk` down
+  (`#[inline(always)]`), so the loop stands in the view's read that calls it, its locals in that read's frame, and no
+  frame is stacked for the walk. Every other site read by `ByDocument` walks by the straight read's one instance out
+  of line (`walk_chain_by_document`), which the sites of one admission share as they share the walker. Whether a site
+  is held is a type too: `Straight<A>`'s sealed walk by the document is the loop in place, and every other
+  admission's is the call out of line. A build that declares no codec hot prints no `Straight`. A hot site's image
+  grows by its loop, held in place once for each chain site the hot codecs read. The rule is the hot list the build
+  already states, so there is no new option. Whether the consumer's images grow is measured on them with the probe of
+  its images, and the measurement is recorded here when it is taken.
+- **What the straight read does not serve.** A read by `BySet`, an observer's read and a read whose hook names no
+  admission are walked by `walk_chain_with`, out of line, each entry judged by the set the reader carries.
+  `Straight<A>` is walked by them at `A` (`Admits::Walked`, `ChainSiteRule::walked`), so a hot site's walker is the
+  instance its cold sites share and no second instance is made. The judgement out of line of the second amendment of
+  2026-12-20 (`admit_judged`) stays: that walker still judges by it.
+- **The body step stays out of line.** An entry whose body a codec reads calls the body step of its set, as in the
+  walker (`body_step`, `body_step_keeping`), and that step reads the body once. Its read is a `match` over every
+  codec of the set's bodies. Held in place, it would be a copy of that `match` at each hot site, for the instructions
+  of one call per body read.
+- **Repeats are judged as the walker judges them.** The reader keeps the last entry of an identity whose document
+  lets it repeat (`repeat="last"`, the default) and refuses the frame at the second entry of one whose repeat it
+  refuses (`repeat="refuse"`, `Refusal::Repeated`). The straight read does the same: it changes no rule.
+- **Who sees it.** The signature of `ChainHook::walk` does not change, and its own walk is the walker. A hook that
+  names a walker of its own is handed the rule of a hot site as `ChainSiteRule<Straight<A>>` and walks it as
+  before. `JudgedBy` walks by its admission and not by such a walker. `Admits` gains `Walked` and `walked`, and it
+  stays sealed. `ChainAdmit::refuse_body` is named `record_refusal`, since it now records the refusal of an entry the
+  straight read judges too.
+- **Tests.**
+  - `a_read_by_the_documents_set_answers_what_the_walker_answers_of_every_frame` (the runtime). It reads every
+    frame of up to two bytes, and 4,096 frames from a fixed generator. It uses four admissions: one that reads and
+    keeps a body and refuses a repeat and a reserved value, one a build leaves identities out of, one that states
+    one, and none. Each is read at a site held out of line and at one held in place. A read by `ByDocument` must
+    answer what the walker answers for a reader of the document's set. A read by `BySet` must answer what the hook's
+    own walk answers under four sets, call for call. Every case holds the count, the verdict, the refused entry,
+    what is left, the entries shown and the body kept equal. The calls are counted (`crate::calls`): a read by
+    `ByDocument` makes no call of the judgement out of line.
+  - `a_frame_read_by_an_admission_is_judged_by_the_set_it_states` (the runtime) holds that `read_frame_by` judges
+    by the admission's set and not by the cursor's.
+  - A `compile_fail` example on `ByDocument` holds that such a read handed a set does not compile.
+  - `a_read_by_the_documents_set_answers_what_the_walker_answers_of_the_corpus_and_its_neighbours` (the conformance
+    crate). It reads the corpus of `codec_admission_push` and `codec_admission_request`, and each frame cut short and
+    with each byte changed: by `ByDocument`, and by `BySet` under every set. Each read is held to a cursor's read
+    of the same set, with equal views, kept bodies, refused entries, and entries and bodies shown.
+  - `a_hot_view_reads_its_chain_straight_and_answers_what_its_walker_answers` (the generator) holds that a hot build
+    prints `Straight` and a cold one does not. It compiles the set and reads 40,000 frames by `ByDocument`, by
+    `BySet` and by a plain cursor.
+  - `scripts/codec_frame_probe.sh` holds the object: its two reads by `ByDocument`
+    (`sce_codec_frame_bodies_*_by_document_decode`) link two instances of `walk_chain_by_document` and none of
+    `walk_chain_with` over their hook. Neither reaches `walk_chain_with` or `admit_judged`, which the same chains
+    read with a hook that names no admission reach.
+
+No verdict moves, and no byte a codec reads or writes.
 
 ## Alternatives
 

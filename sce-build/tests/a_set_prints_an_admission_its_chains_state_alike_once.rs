@@ -1497,6 +1497,119 @@ fn main() {
     }
 }
 
+/// docs/adr/0225, D7, amendment of 2026-12-22 and ninth amendment: the chain
+/// of a view its build declares hot names its rule's admission `Straight`,
+/// so a read by the document's own set reads it straight in place, and a view
+/// no build declares hot names none, so that read walks it by the straight
+/// read's one instance out of line; either way the straight read answers what
+/// the walker answers. Twenty thousand frames of each view, drawn from a fixed
+/// generator over the bytes its entries are made of, are read by the
+/// document's own set as a type (`ByDocument`), by that set named at run time
+/// (`BySet`), whose read is the walker's, and by a cursor that names no set:
+/// each frame gives one view, one verdict and one refused entry every way.
+///
+/// Turns red where `chain_site_rule_item` of `rust_view.rs` prints
+/// `Straight` for a site no build declares hot or leaves it out of a hot one,
+/// where `generator.rs` hands it another codec's hotness, or where the
+/// runtime's straight read, in place or out of line, answers a frame
+/// otherwise than its walker.
+#[test]
+fn a_hot_view_reads_its_chain_straight_and_answers_what_its_walker_answers() {
+    for hot in [true, false] {
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let set = reading_by_tables(dir.path(), hot);
+        for (name, _) in READING {
+            let code = shared_set::flat(set.code(name));
+            for said in [
+                "::sce_forge_runtime::codec::Straight<",
+                "::sce_forge_runtime::codec::Straight::of(",
+            ] {
+                assert_eq!(
+                    code.contains(said),
+                    hot,
+                    "hot {hot}: {name} and `{said}`:\n{code}"
+                );
+            }
+        }
+        if !shared_set::rustc_present() {
+            continue;
+        }
+        let modules: Vec<(&str, &str)> = set.modules();
+        let printed = probe(
+            &dir.path().join("build"),
+            &modules,
+            r#"
+use ::sce_forge_runtime::codec::{Admission, AdmissionSet, ByDocument, BySet};
+
+/// Read `frame` as `codec_reads_a` by `admission`, a type of the read: the
+/// view and the verdict, and the refused entry, as text.
+fn reads_a<S: Admission>(frame: &[u8], admission: S) -> String {
+    let mut cursor = SceCursor::new(frame);
+    let read = cursor.read_frame_by(admission, &mut (), |reader, hook| {
+        codec_reads_a::CodecReadsAView::read_with(reader, hook)
+    });
+    format!("{read:?} {:?}", cursor.refused())
+}
+
+/// [`reads_a`] of `codec_reads_b`.
+fn reads_b<S: Admission>(frame: &[u8], admission: S) -> String {
+    let mut cursor = SceCursor::new(frame);
+    let read = cursor.read_frame_by(admission, &mut (), |reader, hook| {
+        codec_reads_b::CodecReadsBView::read_with(reader, hook)
+    });
+    format!("{read:?} {:?}", cursor.refused())
+}
+
+fn main() {
+    let alphabet = [
+        0x00u8, 0x01, 0x02, 0x03, 0x07, 0x11, 0x2A, 0x81, 0x82, 0x83, 0x91, 0x92, 0xBB, 0xFF,
+    ];
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let (mut frames, mut differ, mut read, mut refused) = (0u32, 0u32, 0u32, 0u32);
+    for _ in 0..20000 {
+        let len = 1 + (next() % 8) as usize;
+        let mut frame = vec![0x00u8];
+        for _ in 0..len {
+            frame.push(alphabet[(next() % alphabet.len() as u64) as usize]);
+        }
+        let mut plain = SceCursor::new(&frame);
+        let a = codec_reads_a::CodecReadsAView::decode(&mut plain);
+        let by_cursor = format!("{a:?} {:?}", plain.refused());
+        let straight = reads_a(&frame, ByDocument);
+        let walked = reads_a(&frame, BySet(&AdmissionSet::DOCUMENT));
+        frames += 1;
+        differ += u32::from(straight != by_cursor || walked != by_cursor);
+        let mut plain = SceCursor::new(&frame);
+        let b = codec_reads_b::CodecReadsBView::decode(&mut plain);
+        let by_cursor = format!("{b:?} {:?}", plain.refused());
+        let straight = reads_b(&frame, ByDocument);
+        let walked = reads_b(&frame, BySet(&AdmissionSet::DOCUMENT));
+        frames += 1;
+        differ += u32::from(straight != by_cursor || walked != by_cursor);
+        for said in [verdict(a), verdict(b)] {
+            read += u32::from(said == "ok");
+            refused += u32::from(said == "ChainEntryRefused");
+        }
+    }
+    println!("frames {frames} differ {differ}");
+    println!("read {} refused {}", read > 0, refused > 0);
+}
+"#,
+        );
+        assert_eq!(
+            printed,
+            ["frames 40000 differ 0", "read true refused true"],
+            "hot {hot}"
+        );
+    }
+}
+
 /// Chains over two entry codecs that state one rule name one entry of the
 /// set's tables for it: a rule is bits of a number and a place among an
 /// entry's fields, and no part of it is the codec whose fields they are

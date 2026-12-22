@@ -2334,11 +2334,14 @@ pub(super) fn chain_site_rule_param(field: &str) -> String {
 /// tables at the path `tables`, its bodies read as `bodies` reads them
 /// ([`ChainBodiesPlan::bodies`]), by none where it is `None`, where its
 /// document states which entries it admits (`states_admission`), and the
-/// runtime's admission of every entry otherwise ([`scan_admission`]).
+/// runtime's admission of every entry otherwise ([`scan_admission`]); that
+/// admission read straight where the site is of a codec its build declares hot
+/// (`straight`, [`straight_admission`]).
 pub(super) fn chain_site_rule_ty(
     states_admission: bool,
     bodies: Option<&ChainBodiesPlan>,
     tables: &str,
+    straight: bool,
 ) -> String {
     let admit = if states_admission {
         format!(
@@ -2348,7 +2351,29 @@ pub(super) fn chain_site_rule_ty(
     } else {
         format!("{RUNTIME_CODEC}::AdmitsEvery<{tables}>")
     };
+    let admit = if straight {
+        format!("{RUNTIME_CODEC}::Straight<{admit}>")
+    } else {
+        admit
+    };
     format!("{RUNTIME_CODEC}::ChainSiteRule<{admit}>")
+}
+
+/// The admission `admit` of the rule of a chain's site, read straight where
+/// `straight` holds (docs/adr/0225, D7, amendment of 2026-12-22 and ninth
+/// amendment): the site is of a codec its build declares hot, so a read by the
+/// document's own set (the runtime's `ByDocument`) walks the chain by the
+/// straight read held in place at the site (`Straight`), and a read by a set
+/// named at run time (`BySet`), or with a hook that names no admission, by
+/// the walker every site shares. A build that declares no codec hot holds the
+/// straight read in place at no site: a read by the document's set walks each
+/// chain by its one instance out of line.
+fn straight_admission(admit: String, straight: bool) -> String {
+    if straight {
+        format!("{RUNTIME_CODEC}::Straight::of({admit})")
+    } else {
+        admit
+    }
 }
 
 /// The constant rule of the site of the chain field `field` of codec `codec`
@@ -2364,16 +2389,19 @@ pub(super) fn chain_site_rule_ty(
 /// entries by, those named `at.2` ([`ChainNotes::rule_places`]). A value of
 /// the site and of places, which the view's read hands, and nothing else of
 /// the site, to the walk of its hook (`ChainHook::walk`): no `static` holds
-/// it, so no image relocates it.
+/// it, so no image relocates it. Its admission is read straight where the
+/// site is of a codec its build declares hot (`straight`,
+/// [`straight_admission`]).
 pub(super) fn chain_site_rule_item(
     (codec, field): (&str, &str),
     tables: &str,
     at: (&str, Option<&str>, (Option<&str>, Option<&str>)),
     bodies: Option<&ChainBodiesPlan>,
+    straight: bool,
 ) -> String {
     let (scan, admission, places) = at;
-    let admit = scan_admission(tables, admission, places);
-    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables);
+    let admit = straight_admission(scan_admission(tables, admission, places), straight);
+    let ty = chain_site_rule_ty(admission.is_some(), bodies, tables, straight);
     format!(
         "/// The rule of the site of the chain `{field}` (docs/adr/0225, D7): the site\n\
          /// its entries are shown to a hook at, and the places of its scan, of what\n\
@@ -3410,6 +3438,61 @@ mod tests {
     use super::*;
     use crate::forge::model::ForgeDocument;
     use crate::DocumentLabel;
+
+    /// docs/adr/0225, D7, amendment of 2026-12-22: the rule of the site of a
+    /// chain of a codec its build declares hot names its admission read
+    /// straight, in its type and in its value, whether the chain states an
+    /// admission or none; the rule of any other site names its admission
+    /// alone, as before.
+    ///
+    /// Turns red where `chain_site_rule_ty` or `straight_admission` prints
+    /// `Straight` for a site no build declares hot, or leaves it out of a hot
+    /// one's type or value, so the two disagree and the constant does not
+    /// compile.
+    #[test]
+    fn a_site_its_build_declares_hot_names_its_admission_read_straight() {
+        let item = |admission: Option<&str>, straight: bool| {
+            chain_site_rule_item(
+                ("codec_x", "exts"),
+                "XChains",
+                ("SCAN_0", admission, (None, None)),
+                None,
+                straight,
+            )
+        };
+        let reading = format!(
+            "const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<\
+             {RUNTIME_CODEC}::Straight<{RUNTIME_CODEC}::AdmitsReading<XChains, {NO_BODIES}>>> = \
+             {RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, \
+             {RUNTIME_CODEC}::Straight::of({RUNTIME_CODEC}::AdmitsReading::new(XChains::ADMIT_0)));"
+        );
+        assert!(
+            item(Some("ADMIT_0"), true).contains(&reading),
+            "{}",
+            item(Some("ADMIT_0"), true)
+        );
+        let every = format!(
+            "const CODEC_X_EXTS_SITE_RULE: {RUNTIME_CODEC}::ChainSiteRule<\
+             {RUNTIME_CODEC}::Straight<{RUNTIME_CODEC}::AdmitsEvery<XChains>>> = \
+             {RUNTIME_CODEC}::ChainSiteRule::new(&CODEC_X_EXTS_SITE, XChains::SCAN_0, \
+             {RUNTIME_CODEC}::Straight::of({RUNTIME_CODEC}::AdmitsEvery::new()));"
+        );
+        assert!(item(None, true).contains(&every), "{}", item(None, true));
+        for admission in [Some("ADMIT_0"), None] {
+            assert!(
+                !item(admission, false).contains("Straight"),
+                "{}",
+                item(admission, false)
+            );
+        }
+        assert_eq!(
+            chain_site_rule_ty(false, None, "XChains", true),
+            format!(
+                "{RUNTIME_CODEC}::ChainSiteRule<{RUNTIME_CODEC}::Straight<\
+                 {RUNTIME_CODEC}::AdmitsEvery<XChains>>>"
+            )
+        );
+    }
 
     /// docs/adr/0227, amendment of 2026-12-22: the slots of the entries a
     /// view keeps of a chain are made before its scan, each a borrow of the

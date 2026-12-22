@@ -41,6 +41,7 @@
 //! bytes a length names inherit it, and the entry it refused is handed back to
 //! the one they were begun from.
 
+use crate::chain::{Admission, JudgedBy};
 use crate::codec::{read_zint_short, CodecError, SceCursor, FOR_SIZE};
 use crate::records::{AdmissionSet, ChainSite, HeldRefusal, RefusedEntry};
 
@@ -715,6 +716,30 @@ impl<'a> SceCursor<'a> {
     ) -> Result<T, CodecError> {
         let mut reader = self.begin_frame();
         let value = read(&mut reader);
+        self.end_frame(&reader).map(|()| value)
+    }
+
+    /// [`Self::read_frame`] judged by `admission`, a type its caller names
+    /// (docs/adr/0225, D7, ninth amendment): the frame's reader judges the
+    /// chains by the set `admission` states ([`Admission::set`]), whatever
+    /// set this cursor carries, and `read` is handed `hook` as a
+    /// [`JudgedBy`] of it, whose walk of each chain is the admission's: the
+    /// straight read for [`crate::codec::ByDocument`], and the walker every
+    /// site shares for [`crate::codec::BySet`]. A read by the document's own
+    /// set is handed no set, so an image that reads only by it holds no
+    /// walker and no judgement of a set, and a read of it handed a set does
+    /// not compile.
+    #[inline]
+    pub fn read_frame_by<'h, S: Admission, H: ?Sized, T>(
+        &mut self,
+        admission: S,
+        hook: &'h mut H,
+        read: impl FnOnce(&mut SceReader<'a>, &mut JudgedBy<'h, S, H>) -> T,
+    ) -> Result<T, CodecError> {
+        let mut reader = self.begin_frame();
+        reader.place.set = Some(admission.set());
+        let mut hook = JudgedBy::of(hook);
+        let value = read(&mut reader, &mut hook);
         self.end_frame(&reader).map(|()| value)
     }
 
