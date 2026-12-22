@@ -910,6 +910,17 @@ impl ChainAdmit {
         self.bodies_at != NO_BODIES
     }
 
+    /// Whether the table of the bodies `B` of the chain's set numbers a codec
+    /// for the body of the identity of the rank `rank` ([`ChainBodies::NUMBERS`]):
+    /// what the body step tests before it calls the read of a body
+    /// ([`body_step`]), one load at the place this admission holds.
+    #[inline(always)]
+    fn numbers_body<B: ChainBodies>(&self, rank: u32) -> bool {
+        B::NUMBERS
+            .get(self.body_place(rank))
+            .is_some_and(|&number| number != NO_PLACE)
+    }
+
     /// The place in the table of the bodies of the chain's set of the number of
     /// the codec the body of the identity of the rank `rank` is read by
     /// ([`ChainBodies::NUMBERS`]); past every place where the chain reads no
@@ -1280,7 +1291,8 @@ impl ChainAdmit {
     /// Whether the entry of the chain at `site` whose identifier carrier is
     /// `carrier`, whose identity is `id` of the rank `rank`, is shown to the
     /// hook of the read, judged by the set `reader` carries: the body of
-    /// [`Self::admits`] and [`Self::admit`], held in place in each.
+    /// [`Self::admits`], held in place there. [`Self::admit`] holds the same
+    /// steps, its verdict answered on the branch of its refusal.
     #[inline(always)]
     fn admitted(
         &self,
@@ -1382,10 +1394,22 @@ impl ChainAdmit {
         }
         let id = self.identity(carrier);
         let rank = self.rank_of_identity(id);
-        let shown = self.admitted(reader, site, carrier, (id, rank), seen);
-        EntryAdmitted {
-            shown,
-            rank: if reader.failed() { None } else { rank },
+        // The frame has not failed, so the one way it fails here is the
+        // refusal of this entry, answered on its own branch: the reader is
+        // asked once whether it failed, and an observer's read, which judges
+        // nothing, answers the rank it read.
+        let Some(set) = reader.admission() else {
+            return EntryAdmitted { shown: true, rank };
+        };
+        match self.verdict(set, carrier, (id, rank), seen) {
+            Ok(shown) => EntryAdmitted { shown, rank },
+            Err(why) => {
+                reader.refuse_entry(site, self.refused(id, why));
+                EntryAdmitted {
+                    shown: false,
+                    rank: None,
+                }
+            }
         }
     }
 
@@ -2209,10 +2233,16 @@ impl<T: ChainTables, B> Admits for AdmitsReading<T, B> {
 /// occupies `entry`, its body is read by `B`, the bodies of the chain's set,
 /// and a body refused is recorded in `reader` as the entry's refusal
 /// (docs/adr/0199, D4 and D5). A chain whose admission reads no body, or a set
-/// whose bodies read none, takes one test here and calls nothing; one that
-/// reads a body calls one function out of line: [`read_entry_body`] where the
+/// whose bodies read none, takes one test here and calls nothing; so does an
+/// entry of such a chain whose body no codec reads, an entry of no rank, an
+/// observer's, or one whose rank the table of the bodies numbers no codec for
+/// where no set may choose one, by a load of that number. An entry whose body
+/// a codec reads calls one function out of line: [`read_entry_body`] where the
 /// hook looks at a body of the set ([`ChainBodiesShown::SHOWN`]), and else
-/// [`judge_entry_body`], which no hook instantiates.
+/// [`judge_entry_body`], which no hook instantiates. A consumer counted the
+/// call made for an entry whose identity reads no body, its finding of no
+/// codec in the tables done out of line, in every judged entry of its
+/// receive path.
 ///
 /// The view's scan ([`walk_chain_with`], [`Admits::read_body`]) and the
 /// walker of a table's chain (`TableHook::read_body`) take this one step.
@@ -2231,6 +2261,18 @@ pub fn body_step<'f, B, H>(
     if !<B as ChainBodies>::READS || !admit.reads_bodies() {
         return;
     }
+    // An entry no codec reads the body of is answered here, with no call: one
+    // with no rank, an observer's, which judges no body, and one whose rank
+    // the table of the set's bodies numbers no codec for where no set may
+    // choose one, as nearly every entry of a chain is.
+    let (Some(rank), Some(set)) = (rank, reader.admission()) else {
+        return;
+    };
+    let chosen_by_set = <B as ChainBodies>::CHOSEN_BY_SETS && !set.bodies.is_empty();
+    if !chosen_by_set && !admit.numbers_body::<B>(rank) {
+        return;
+    }
+    let rank = Some(rank);
     if <B as ChainBodiesShown<'f, H>>::SHOWN {
         read_entry_body::<B, H>(admit, reader, hook, entry_of, rank, entry);
     } else {
@@ -2386,21 +2428,35 @@ where
     count
 }
 
-/// The decisions of a view's scan of one chain by its rule as data, made out
-/// of the loop that reads its entries ([`walk_chain_with`], docs/adr/0173
+/// The decisions of a view's scan of one chain by its rule as data, made in
+/// the loop that reads its entries ([`walk_chain_with`], docs/adr/0173
 /// decision 4): whether another entry is read, whether the entry just read
-/// declares another, and how the chain ended. Each is one function, out of line
-/// and generic over nothing, so every chain of every entry walk and hook takes
-/// the same copy, and the loop of each instance holds no branch on the rule for
-/// the compiler to copy the loop per value of it. They read the chain's
-/// [`ChainTable`] and nothing else of the scan: what the chain admits is the
-/// admission its site's rule holds ([`Admits`]), what it carries is its walk's
-/// `advance`, and its count is the instance's, kept where the entry is judged.
-/// The walker of a table's chain makes the same decisions by the same copy
+/// declares another, and how the chain ended. What they read of the chain's
+/// [`ChainTable`], how it ends, its depth and the bits of its flag, is read
+/// once, where the scan starts, into the scan's own fields, so no turn of the
+/// loop reads the table. Whether another entry is read is held in place in the
+/// loop, and its tests of how the chain ends are combined without a branch, so
+/// the loop of an instance holds no branch on the rule for the compiler to
+/// copy the loop per value of it; how the chain ended is judged once, out of
+/// line and generic over nothing. What the chain admits is the admission its
+/// site's rule holds ([`Admits`]), what it carries is its walk's `advance`,
+/// and its count is the instance's, kept where the entry is judged. The walker
+/// of a table's chain makes the same decisions by the same code
 /// (docs/adr/0180, D4).
+///
+/// A consumer counted the two calls a turn made of the decisions out of line,
+/// each reading the table again, in every chain of its receive path.
 pub(crate) struct RuleScan {
-    /// How the chain ends, its depth and its flag.
-    chain: &'static ChainTable,
+    /// How the chain ends.
+    end: ChainEnd,
+    /// Whether the chain ends with its frame: a byte must remain for another
+    /// entry, and no flag is asked.
+    with_frame: bool,
+    /// The bits of an entry's carrier, where they lie in it, that say another
+    /// entry follows; none where the chain ends with its frame.
+    follows: u64,
+    /// The chain's depth, `None` where it has none.
+    depth: Option<u32>,
     /// The entries the chain's depth still allows, `None` where it has none.
     left: Option<u32>,
     /// Whether the last entry read declares another after it.
@@ -2408,10 +2464,15 @@ pub(crate) struct RuleScan {
 }
 
 impl RuleScan {
-    /// The scan of the chain whose rule is `chain`, before its first entry.
-    pub(crate) fn new(chain: &'static ChainTable) -> Self {
+    /// The scan of the chain whose rule is `chain`, before its first entry:
+    /// what it reads of the rule, read once.
+    #[inline(always)]
+    pub(crate) fn new(chain: &ChainTable) -> Self {
         Self {
-            chain,
+            end: chain.end,
+            with_frame: chain.end.with_frame(),
+            follows: chain.continues(),
+            depth: chain.depth,
             left: chain.depth,
             more: false,
         }
@@ -2420,39 +2481,35 @@ impl RuleScan {
     /// Whether another entry is read: the chain's depth allows it, counted
     /// here, the frame has not failed, and a chain that ends with its frame
     /// has a byte left.
-    #[inline(never)]
+    #[inline(always)]
     pub(crate) fn next(&mut self, reader: &SceReader<'_>) -> bool {
         self.another(reader)
     }
 
-    /// The body of [`Self::next`], held in place in it and in [`Self::after`],
-    /// so that the decision taken after each entry is one call and not two.
+    /// The body of [`Self::next`] and [`Self::after`]: each test taken, and
+    /// the answers combined with no branch on how the chain ends.
     #[inline(always)]
     fn another(&mut self, reader: &SceReader<'_>) -> bool {
-        take_one(&mut self.left)
-            && !reader.failed()
-            && !(self.chain.end.with_frame() && reader.remaining() == 0)
+        let room = !self.with_frame | (reader.remaining() != 0);
+        take_one(&mut self.left) & !reader.failed() & room
     }
 
     /// Note whether the entry whose identifier carrier is `carrier`, the entry
     /// just read, declares another after it, and answer whether another entry
     /// is read: on a chain that ends on a flag only where it does, and then as
-    /// [`Self::next`] answers.
-    #[inline(never)]
+    /// [`Self::next`] answers. A chain that ends with its frame notes no flag,
+    /// its bits being none.
+    #[inline(always)]
     pub(crate) fn after(&mut self, reader: &SceReader<'_>, carrier: u64) -> bool {
-        if !self.chain.end.with_frame() {
-            self.more = self.chain.follows_after(carrier);
-            if !self.more {
-                return false;
-            }
-        }
-        self.another(reader)
+        self.more = carrier & self.follows != 0;
+        let declared = self.with_frame | self.more;
+        declared & self.another(reader)
     }
 
     /// Judge how the chain ended, as [`read_chain_into`] does.
     #[inline(never)]
     pub(crate) fn close(&self, reader: &mut SceReader<'_>) {
-        close_chain(reader, self.chain.end, self.chain.depth, self.more);
+        close_chain(reader, self.end, self.depth, self.more);
     }
 }
 
@@ -2635,13 +2692,16 @@ impl<A: Admits> ChainSiteRule<A> {
 /// ([`Kept`]), where the keep does anything with it, which the walk asks once;
 /// and the chain ends on the entry's flag or the chain's depth.
 ///
-/// What the rule decides is `RuleScan`'s, one copy for every instance, the
-/// judgement [`ChainAdmit::admit`]'s, one call out of line for each entry,
-/// and the read of a body [`body_step`]'s, behind one test of the
-/// admission's place: an instance is the loop of the entry's read, its
-/// carrier, the hook's show and the count, so its size is the walk's and the
-/// hook's and no copy of the rule's branches, any part of the judgement or a
-/// body's read. What is constant over the chain, its site, its carrier's
+/// What the rule decides is `RuleScan`'s, read off the rule once and held in
+/// the loop with no branch on how the chain ends, the judgement
+/// [`ChainAdmit::admit`]'s, one call out of line for each entry, and the read
+/// of a body [`body_step`]'s, behind one test of the admission's place and,
+/// for an entry whose body no codec reads, one load of its number: an
+/// instance is the loop of the entry's read, its carrier, the hook's show and
+/// the count, so its size is the walk's and the hook's and no copy of any
+/// part of the judgement or a body's read. The bytes an entry occupies are
+/// asked once, and whether the frame failed once after each step that may
+/// fail it. What is constant over the chain, its site, its carrier's
 /// place, its admission and whether the keep keeps anything, is read once;
 /// the places of a rank where an entry of it is kept ([`ChainSiteRule::placed`]). The answer is the count alone; where the first
 /// entry ends is noted by the keep ([`Kept::first_end`]).
@@ -2709,8 +2769,12 @@ where
         let carrier = entry.carrier(place);
         let admitted = rule.admit(reader, carrier, &mut seen);
         if admitted.shown {
+            // An entry shown was read whole and not refused, so the frame has
+            // not failed: the bytes it occupies are asked once, for its body
+            // and its show, and the frame is asked again only where a body was
+            // read.
+            let bytes = reader.since(at);
             if let Some(admit) = admission {
-                let bytes = reader.since(at);
                 body_step::<A::Bodies, H>(
                     admit,
                     reader,
@@ -2719,10 +2783,15 @@ where
                     admitted.rank.map(Rank::get),
                     bytes,
                 );
+                if reader.failed() {
+                    break;
+                }
             }
-            show_entry(reader, hook, *site, &entry, at);
-        }
-        if reader.failed() {
+            if let Err(refused) = hook.entry(*site, &entry, bytes) {
+                reader.fail(refused.into());
+                break;
+            }
+        } else if reader.failed() {
             break;
         }
         count += 1;
@@ -5768,7 +5837,62 @@ mod tests {
                 calls.of(Body::EntryRead),
                 calls.of(Body::Since),
             ),
-            (2, 2, 0, 4)
+            (2, 1, 0, 2)
+        );
+    }
+
+    /// The body step answers an entry whose rank the table of the bodies
+    /// numbers no codec for with no call, unless the set the reader carries
+    /// may name a codec for it: a set that names one has the body read by it,
+    /// as where the table numbers one.
+    ///
+    /// Turns red where `body_step` answers such an entry without asking
+    /// whether the set names its codec, or calls the body step where neither
+    /// the table nor the set names one.
+    #[test]
+    fn an_entry_whose_body_no_codec_reads_is_answered_with_no_call_unless_its_set_names_one() {
+        use crate::calls::{take, Body};
+        static TARGET_FOR_ONE: AdmissionSet = AdmissionSet {
+            refuse_unknown_mandatory: true,
+            refuse_unknown: false,
+            refuse_reserved: true,
+            refuse_unread_body: true,
+            bodies: &[SetBody {
+                site: SITE,
+                id: 1,
+                number: codec_number(Bodies::CODECS, "target"),
+            }],
+        };
+        // Identity 1 read by no codec of the table, identity 2 by "empty".
+        const NONE_FOR_ONE: ChainAdmit = RULED.reading(4, 1);
+        let walk = |set: &'static AdmissionSet| {
+            let _ = take();
+            let mut hook = below_all();
+            let mut r = SceReader::new(&[0x05, 0x03]).admitting(set);
+            let count = scan_through(
+                &mut r,
+                &FRAME_ANY,
+                reading::<Bodies>(&NONE_FOR_ONE),
+                &mut hook,
+            );
+            (
+                count,
+                r.refused().map(|(_, refused)| refused.why),
+                take().of(Body::EntryJudged),
+            )
+        };
+        // Neither names a codec: the entry is shown, its body read by none,
+        // and the body step is not called.
+        assert_eq!(walk(&STRICT), (1, None, 0));
+        // The set names "target": the body, the target 3, is read by it once
+        // and refused.
+        assert_eq!(
+            walk(&TARGET_FOR_ONE),
+            (
+                0,
+                Some(Refusal::MalformedBody(CodecError::UndeclaredEnumValue)),
+                1
+            )
         );
     }
 

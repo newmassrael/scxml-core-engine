@@ -224,14 +224,6 @@ impl ChainTable {
         self.carry.is_empty()
     }
 
-    /// Whether the entry whose identifier carrier is `carrier` declares an
-    /// entry after it: the chain's range that says so is not zero in it. Read
-    /// where the chain ends on a flag; a chain that ends with its frame asks it
-    /// of no entry.
-    pub(crate) fn follows_after(&self, carrier: u64) -> bool {
-        carrier & self.follows != 0
-    }
-
     /// The bits of an entry's carrier, where they lie in it, that a chain
     /// ending on a flag sets on each entry it writes but the last, and clears
     /// on the last; none for a chain that ends with its frame.
