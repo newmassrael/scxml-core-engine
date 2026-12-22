@@ -1247,6 +1247,7 @@ of kinds (docs/adr/0099, amendment of 2026-11-16): Rust's `Result`, a C11 status
 - two lists that share one count with different lengths;
 - a CBOR entry past its `sce:max-size` or other than its `sce:length`;
 - a content-line value its line cannot carry;
+- an element whose value reads to the end of the frame before another read: an entry of a list or a chain read to the end of the frame where another entry or a read follows it, or a body no length bounds (`sce:length-from`) where a read follows it (`ReadToEndNotLast`, docs/adr/0102, amendment of 2026-12-22), since its octets would decode to another value. The Rust encode tests it by `{Codec}Wire::reads_to_end(src)` of the element's codec, printed for every codec a value of which may read to the end; every other backend refuses such a codec by name (`generate/unsupported-feature`) until it prints the test;
 - a codec it holds refusing.
 
 A codec states which kind it is on its root:

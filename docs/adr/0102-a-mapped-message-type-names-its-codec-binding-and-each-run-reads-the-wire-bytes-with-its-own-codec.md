@@ -825,9 +825,19 @@ and now holds a list read until the frame ends, and `validate_codec_read_to_end_
 element as `validation/attribute-rule-violated`. A value that places an element that reads to the end before the last
 element of a list read to the end has octets that decode to another value: the codec's encode refuses it, a refusal of
 the totality analysis (docs/adr/0065 §2) every printer writes, with a predicate per codec of whether a value of it
-reads to the end. That refusal is owed, as step 1b, landed next; it is the codec's, not the door's, whose conversion
-would otherwise hold a second rule of the codec. Every decoded frame round-trips meanwhile, since a decode places such
-an element last.
+reads to the end. That refusal is the codec's, not the door's, whose conversion would otherwise hold a second rule of the codec, and it
+is one rule: a read that ends only by the end of the frame, or whose extent its decode cannot tell, is followed by no
+other read in the value it encodes. A value reads to the end where its last present read does: a tail, a list read
+until the frame ends, a chain that ends with the frame (`terminate-on` `exhaust-or-depth`), a body no
+`sce:length-from` bounds whose value reads to the end, the last entry of a list or chain whose value does, or the arm
+a variant holds whose body does (`codec_end`, beside the encode plan). The encode refuses an entry that reads to the
+end before another entry or a read, and an unbounded body that does before a read, as `read-to-end-not-last`
+(`ReadToEndNotLast`), a refusal of the totality analysis, so a codec that holds such a place declares
+`sce:encode-may-fail="true"`. The Rust encode prints the test, through a predicate `{Codec}Wire::reads_to_end(src)`
+of every codec a value of which may read to the end; the other backends refuse such a codec by name until each prints
+it. The document holds the same rule for a chain that ends with the frame: a read after one is refused at its
+`terminate-on`. The conformance fixture `codec_read_to_end_list` holds a list of such entries and its refused values,
+and the batch of the fixture below holds a carry before another unit refused.
 
 **Acceptance.** The fixture of `sce-build/tests/fixtures/test_profile/codec_message/` gains an envelope, a variant
 that reads the five-bit identifier at bit 0 from its arm's first byte, over a call (a header byte of a fixed identifier

@@ -9007,5 +9007,24 @@ was, as the last read of its codec.
 - **No variant after a read to the end.** A codec whose variant's arm would be read after a list read to the end or a
   `tail` is refused at that element the same way, the arm being what is read after it.
 - **A list read to the end may hold an element that reads to the end only as its last**, which the encode of a
-  value holds. A value that places one elsewhere writes octets that decode to another value; the codec's encode is to
-  refuse it, a refusal ADR 0102's amendment of 2026-12-22 names as owed. Every decoded frame holds the rule already.
+  value holds. A value that places one elsewhere writes octets that decode to another value, which the codec's encode
+  refuses; the next section says how.
+
+## A value that reads to the end before another read is refused by the encode (ADR 0102, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes for a value it accepted before changes.
+
+- **A new refusal, `read-to-end-not-last`.** The encode refuses a value that places an element reading to the end of
+  the frame before another read: an entry of a list or a chain read to the end where another entry or a read follows,
+  or a body no `sce:length-from` bounds where a read follows. On Rust it is `CodecError::ReadToEndNotLast`; the enum
+  is `non_exhaustive`, so a `match` keeps its wildcard arm.
+- **Such a codec declares `sce:encode-may-fail="true"`.** A codec whose value can hold such a place and states that
+  its encode is total is refused (`codec/undeclared-encode-refusal`); declare it on the root.
+- **Rust prints `{Codec}Wire::reads_to_end(src)`** on every codec a value of which may read to the end, the test a
+  codec that holds it asks.
+- **The other backends refuse such a codec by name** (`generate/unsupported-feature`, naming the element), and every
+  codec or document that holds it, until each prints the test.
+- **A chain that ends with the frame is its codec's last read.** A field or a variant after a
+  `<sce:tlv-chain>` without `terminate-on` (or with `terminate-on="exhaust-or-depth"`) is refused at its
+  `terminate-on` (`validation/attribute-rule-violated`); end the chain on a flag of its entries
+  (`terminate-on="entry-flag"`) or declare it last.
