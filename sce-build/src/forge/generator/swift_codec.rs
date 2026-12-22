@@ -593,24 +593,34 @@ fn present_if_condition(
     predicate: &PresentIfPredicate,
     holder: Option<&str>,
 ) -> String {
-    let test = if predicate.scope == PresentIfScope::Chain {
-        present_if_chain_clause(predicate, Language::Swift)
-    } else {
-        let (mask, _, carrier) = present_if_carrier_info(&m.fields, predicate);
-        let operand = match (carrier, holder) {
-            (PresentIfCarrier::Local(carrier), Some(holder)) => format!("{holder}.{}", carrier.id),
-            (PresentIfCarrier::Local(carrier), None) => decoded(&carrier.id),
-            (PresentIfCarrier::Input, _) => predicate.flag_name.clone(),
-        };
-        format!(
-            "({operand} & 0x{mask:X}) {} 0",
-            if predicate.negate { "==" } else { "!=" }
-        )
-    };
-    match &predicate.or_with {
-        Some(rest) => format!("{test} || {}", present_if_condition(m, rest, holder)),
-        None => test,
+    predicate
+        .clauses()
+        .expect(GATE_FORMULA_IS_REFUSED)
+        .into_iter()
+        .map(|clause| present_if_clause_condition(m, clause, holder))
+        .collect::<Vec<_>>()
+        .join(" || ")
+}
+
+/// One clause of [`present_if_condition`].
+fn present_if_clause_condition(
+    m: &CodecModel,
+    predicate: PresentIfLiteral<'_>,
+    holder: Option<&str>,
+) -> String {
+    if predicate.scope == PresentIfScope::Chain {
+        return present_if_chain_clause(predicate, Language::Swift);
     }
+    let (mask, _, carrier) = present_if_carrier_info(&m.fields, predicate.atom);
+    let operand = match (carrier, holder) {
+        (PresentIfCarrier::Local(carrier), Some(holder)) => format!("{holder}.{}", carrier.id),
+        (PresentIfCarrier::Local(carrier), None) => decoded(&carrier.id),
+        (PresentIfCarrier::Input, _) => predicate.flag_name.clone(),
+    };
+    format!(
+        "({operand} & 0x{mask:X}) {} 0",
+        if predicate.negate { "==" } else { "!=" }
+    )
 }
 
 /// The local a decode reads the field `id` into, which a later field's gate, length, count or tag

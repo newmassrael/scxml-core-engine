@@ -1737,9 +1737,48 @@ header saying which. `sce:present-if` reads the chain directly:
 ```
 
 `<chain>.has(<value>)` is true when an entry the chain decoded has the
-identifier `value` (decimal, `0x` or `0b`). It takes a leading `!`, joins
-other clauses with `||`, and reads wherever a flag predicate reads. A chain
-that is itself gated off holds no entries, so `has` is false for it.
+identifier `value` (decimal, `0x` or `0b`). It is an atom of the gate's
+formula (below) and reads wherever a flag predicate reads. A chain that is
+itself gated off holds no entries, so `has` is false for it.
+
+**A gate is a formula** (docs/adr/0100 §1.3). `sce:present-if` takes a
+boolean algebra over the flags, the inputs and the chains the codec reads:
+
+```
+predicate  := disjunct ( "||" disjunct )*
+disjunct   := unary ( "&&" unary )*
+unary      := "!" unary | primary
+primary    := "(" predicate ")" | comparison | atom
+comparison := operand ( "==" | "!=" ) integer
+atom       := carrier "." flag | input | chain ".has(" integer ")"
+operand    := carrier "." flag | input
+```
+
+`!` binds tightest, then a comparison, then `&&`, then `||`; integers are
+decimal, `0x` or `0b`, and whitespace between tokens is not significant. A
+string that is no sentence of the grammar is
+`validation/attribute-rule-violated`, naming why. A flag or an input is a
+truth value only where it is one bit wide: a wider one is read only through a
+comparison, a one-bit one never through one (one spelling for one test), and
+the constant of a comparison fits the operand's width; each is
+`codec/predicate-operand-width`, naming the operand and its width. Every gate
+written before the formula, a disjunction of clauses each negated or not, is a
+sentence of it with the truth table it had
+(`sce-build/tests/an_existing_predicate_denotes_what_it_did.rs`).
+Two gates are the same gate, as the co-gating of a gated list and its count
+or a gated field and its length asks, where they hold for the same values of
+what they read, however they are written. On encode, `c.f` and `!c.f` derive
+the flag from the presence; a formula, not one clause, whose atoms are two or
+more one-bit flags of the codec's own carriers that no other gate reads and
+that compares nothing is a group with an arm for each assignment of the flags
+that satisfies it (docs/adr/0065 §6 R4c, widened), and an arm of no field for
+each assignment that does not where there is more than one, so the flags are
+derived from the arm; every other formula is a check, which the encode refuses
+as `PresentIfMismatch`. Every backend prints the disjunctions of clauses it
+printed before; a codec that holds any other formula is refused by name on
+every backend (`generate/unsupported-feature`, naming the field and the
+formula) until that backend's step of docs/adr/0100, and so is a codec or a
+document that imports one.
 
 **The chain says where an entry keeps its identifier.** `entry-id` is the
 grammar of `sce:length-field` for a value inside another field:
@@ -1781,9 +1820,9 @@ left-out bits set (the refusal names the bit and the value without it). A chain
 without the attribute reads its identifier whole, and its generated code is
 unchanged.
 
-`!(<clause> || <clause>)` is not a clause: `!` negates one clause, and the
-grammar has no `&&` to spell the group as `!<clause> && !<clause>`. A group that
-lists several spellings of one identifier is what `entry-id-except` is for.
+`!(<a>.has(<v>) || <a>.has(<w>))` reads, as `!<a>.has(<v>) && !<a>.has(<w>)`
+does, as a formula; a group that lists several spellings of one identifier is
+what `entry-id-except` is for.
 
 **Decode and encode read the same predicate.** The decoder binds one boolean
 per identifier a predicate looks for, right after the chain, and each gated
@@ -1799,8 +1838,9 @@ that returned bytes outright (`encode_to_vec` and kin) return a `Result`, an
 and are unchanged for every other codec.
 
 The same check is made for every gate the encoder cannot derive a flag from,
-not only a chain's: a flag input the caller supplies, a disjunction, a flag
-wider than one bit. A field gated on one flag of a carrier field of the codec
+not only a chain's: a flag input the caller supplies, a disjunction or another
+formula no group derives, a comparison of a flag wider than one bit. A field
+gated on one flag of a carrier field of the codec
 is not checked, because the carrier is a field of the value being encoded and
 the encoder is given it as it is.
 
@@ -1851,6 +1891,21 @@ the decoder reads the carrier byte before it reaches the entries
 
 A value bound at the import is one value for the whole chain or repeat: every
 entry is handed the same flag.
+
+**An input wider than one bit** (docs/adr/0100 §1.4).
+`<sce:flag-input name="enc" width="2"/>`: `width` is 1 to 64, and any other is
+`validation/attribute-rule-violated`. The input is a parameter of the decode and
+the encode of the smallest unsigned type that holds the width, its value its low
+`width` bits. The parent binds it as it binds a one-bit one, to a flag of a
+carrier of the parent or a flag-input of the parent of the same width
+(`codec/flag-bind-width-mismatch`). A gate reads a wider input only through a
+comparison (`sce:present-if="enc == 2"`, section 4.6.2), and a value says one
+only through a body or an arm that it is handed to and that says it, never
+through a gate. An `<sce:entry-flag-bind>` binds only a one-bit input, adjacency
+being a truth value, and is `validation/attribute-rule-violated` on a wider one.
+Every backend refuses a codec that declares a wider input by name
+(`generate/unsupported-feature`) until its step of docs/adr/0100, and so a
+codec or a document that imports one.
 
 **An input that depends on the entry before.** Some wires lay an entry out by
 what came just before it: an extension that is only a marker, and the extension

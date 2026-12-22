@@ -32,7 +32,7 @@ use crate::forge::codec_totality::{self, RefusalKind, Totality};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     BitSize, CborEntry, CodecEncoding, CodecField, CodecModel, ContentLineEntry, ContentLineModel,
-    FlagBindSource, FlagDef, FlagInput, PresentIfPredicate, PresentIfScope, SceType,
+    FlagBindSource, FlagDef, FlagInput, PresentIfAtom, PresentIfPredicate, PresentIfScope, SceType,
     TlvTerminateStrategy,
 };
 use crate::forge::value_type::{TypeEnv, ValueType};
@@ -969,62 +969,74 @@ impl<'m> EncodePlan<'m> {
     /// The clauses of the gate `gate`, a gate of this codec, in the order its
     /// author joined them.
     ///
+    /// A formula that is no disjunction of clauses (docs/adr/0100 §1.3) is
+    /// read as the atoms it reads, each an unnegated clause, a comparison's
+    /// operand among them: what such a gate reads, which a reader of the plan
+    /// asks of every gate, and not what it tests. No printer prints one, each
+    /// refusing a codec that holds one by name before it prints
+    /// (`codec_construct_refusal`).
+    ///
     /// # Panics
     ///
     /// Where a clause names a carrier, a flag or a chain the codec does not
     /// hold, which the parser refuses.
     pub fn clauses(&self, gate: &PresentIfPredicate) -> Vec<Clause<'m>> {
+        let literals: Vec<(&PresentIfAtom, bool)> = match gate.clauses() {
+            Some(clauses) => clauses.iter().map(|p| (p.atom, p.negate)).collect(),
+            None => gate.atoms().into_iter().map(|atom| (atom, false)).collect(),
+        };
+        literals
+            .into_iter()
+            .map(|(p, negate)| self.clause(p, negate))
+            .collect()
+    }
+
+    /// The clause that tests `p`, negated where `negate` is.
+    fn clause(&self, p: &PresentIfAtom, negate: bool) -> Clause<'m> {
         let field = |id: &str| self.model.fields.iter().find(|f| f.id == id);
-        let mut out = Vec::new();
-        let mut clause = Some(gate);
-        while let Some(p) = clause {
-            out.push(match p.scope {
-                PresentIfScope::Chain => {
-                    let chain =
-                        field(&p.field_id).expect("the parser found the chain a gate reads");
-                    let id = p.entry_id.expect("a chain clause names an identifier");
-                    let held = self
-                        .roles
-                        .groups
-                        .iter()
-                        .position(|g| g.contains(&chain.id))
-                        .filter(|&g| self.roles.groups[g].chain() == Some(chain.id.as_str()))
-                        .map(|g| {
-                            let member = self.roles.groups[g]
-                                .members()
-                                .find(|(_, key)| *key == id)
-                                .map(|(index, _)| index);
-                            (g, member)
-                        });
-                    Clause::Member {
-                        chain,
-                        id,
-                        negate: p.negate,
-                        held,
-                    }
+        match p.scope {
+            PresentIfScope::Chain => {
+                let chain = field(&p.field_id).expect("the parser found the chain a gate reads");
+                let id = p.entry_id.expect("a chain clause names an identifier");
+                let held = self
+                    .roles
+                    .groups
+                    .iter()
+                    .position(|g| g.contains(&chain.id))
+                    .filter(|&g| self.roles.groups[g].chain() == Some(chain.id.as_str()))
+                    .map(|g| {
+                        let member = self.roles.groups[g]
+                            .members()
+                            .find(|(_, key)| *key == id)
+                            .map(|(index, _)| index);
+                        (g, member)
+                    });
+                Clause::Member {
+                    chain,
+                    id,
+                    negate,
+                    held,
                 }
-                PresentIfScope::Input => Clause::Input {
-                    name: p.flag_name.clone(),
-                    negate: p.negate,
-                },
-                _ => {
-                    let carrier =
-                        field(&p.field_id).expect("the parser found the carrier a gate reads");
-                    let def = carrier
-                        .flags
-                        .iter()
-                        .find(|d| d.name == p.flag_name)
-                        .expect("the parser found the flag a gate reads");
-                    Clause::Flag {
-                        carrier,
-                        bit: def.bit,
-                        negate: p.negate,
-                    }
+            }
+            PresentIfScope::Input => Clause::Input {
+                name: p.flag_name.clone(),
+                negate,
+            },
+            PresentIfScope::Local => {
+                let carrier =
+                    field(&p.field_id).expect("the parser found the carrier a gate reads");
+                let def = carrier
+                    .flags
+                    .iter()
+                    .find(|d| d.name == p.flag_name)
+                    .expect("the parser found the flag a gate reads");
+                Clause::Flag {
+                    carrier,
+                    bit: def.bit,
+                    negate,
                 }
-            });
-            clause = p.or_with.as_deref();
+            }
         }
-        out
     }
 }
 
@@ -1424,14 +1436,9 @@ fn input_read(model: &CodecModel, roles: &CodecRoles, name: &str) -> bool {
     let gated = model.fields.iter().any(|f| {
         !codec_totality::presented(roles, f)
             && f.present_if.as_ref().is_some_and(|gate| {
-                let mut clause = Some(gate);
-                while let Some(p) = clause {
-                    if p.scope == PresentIfScope::Input && p.flag_name == name {
-                        return true;
-                    }
-                    clause = p.or_with.as_deref();
-                }
-                false
+                gate.atoms()
+                    .into_iter()
+                    .any(|p| p.scope == PresentIfScope::Input && p.flag_name == name)
             })
     });
     gated
