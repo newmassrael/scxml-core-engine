@@ -1090,6 +1090,15 @@ impl<'r> Writer<'r> {
                 timer: timer.clone(),
                 source: self.source("E10", node.to_string(), line),
             },
+            // The lowering writes it for a generated machine, after the
+            // export has read the document: TTCN-3's `replace` raises it
+            // itself (P13).
+            TestStatement::DynamicError { .. } => {
+                return Err(site.refuse(
+                    "a dynamic error is no statement a document writes: the lowering \
+                     writes it for a <sce:replace> past the end of its value",
+                ))
+            }
         })
     }
 
@@ -1481,10 +1490,13 @@ impl<'r> Writer<'r> {
                 } else {
                     None
                 },
-                redirect: message
-                    .as_ref()
-                    .filter(|m| m.read.get())
-                    .map(|m| m.variable.clone()),
+                redirect: value_redirect(
+                    message
+                        .as_ref()
+                        .filter(|m| m.read.get())
+                        .map(|m| m.variable.as_str()),
+                    &branch.redirects(),
+                ),
             },
             (Some(branch), _) => BranchEvent::Timeout {
                 timer: branch.timeout.clone().unwrap_or_default(),
@@ -1608,9 +1620,56 @@ impl<'r> Writer<'r> {
     }
 }
 
+/// What a receive stores of the message it takes (ES 201 873-1 §22.2.2,
+/// `-> value`): the variable the whole message is stored in, where the
+/// branch's content reads it, and each field the branch stores in a variable
+/// of the component (`sce:value-redirect`), as TTCN-3 writes the list of
+/// them, `(v_msg, cookie := messages[0].init.cookie)`; `None` where it
+/// stores nothing.
+fn value_redirect(
+    message: Option<&str>,
+    redirects: &[crate::test_component::redirect::ValueRedirect],
+) -> Option<String> {
+    match (message, redirects) {
+        (None, []) => None,
+        (Some(message), []) => Some(message.to_string()),
+        (message, redirects) => {
+            let parts: Vec<String> = message
+                .map(str::to_string)
+                .into_iter()
+                .chain(redirects.iter().map(ToString::to_string))
+                .collect();
+            Some(format!("({})", parts.join(", ")))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ES 201 873-1 §22.2.2: a receive stores the whole message where its
+    /// block reads it, and each part a value redirect stores as an assignment
+    /// beside it, the list in parentheses; nothing where it stores neither.
+    /// Turns red if `value_redirect` drops the message beside the parts, or
+    /// writes a list without the parentheses TTCN-3 reads it in.
+    #[test]
+    fn a_value_redirect_is_written_as_ttcn3_lists_its_assignments() {
+        let redirects = crate::test_component::redirect::ValueRedirect::read_all(
+            "cookie := messages[1].init.cookie",
+        )
+        .expect("a value redirect");
+        assert_eq!(value_redirect(None, &[]), None);
+        assert_eq!(value_redirect(Some("v_msg"), &[]).as_deref(), Some("v_msg"));
+        assert_eq!(
+            value_redirect(None, &redirects).as_deref(),
+            Some("(cookie := messages[1].init.cookie)")
+        );
+        assert_eq!(
+            value_redirect(Some("v_msg"), &redirects).as_deref(),
+            Some("(v_msg, cookie := messages[1].init.cookie)")
+        );
+    }
 
     #[test]
     fn a_duration_is_the_exact_decimal_of_its_seconds() {

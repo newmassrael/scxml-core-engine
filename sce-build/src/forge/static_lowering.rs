@@ -5170,12 +5170,18 @@ pub trait StaticTarget {
     /// `_event.data`, in the member the payload channel of the machine
     /// `machine` reads it from ([`Self::payload_accessor`]). `None` for a
     /// target whose test component has not landed, and for a message this
-    /// target does not hold.
+    /// target does not hold. `stores` are the statements of the branch's
+    /// value redirect (docs/SCE_TEST_PROFILE.md §11.5), each writing a part of
+    /// the message into a variable, which run once the statement holds the
+    /// message, before the microstep exits anything, as TTCN-3 stores a
+    /// redirect before the alternative's block runs; a branch that stores
+    /// anything holds its message whether or not its content reads it.
     fn take_branch(
         &self,
         _machine: &str,
         _branch: &SnapshotBranch,
         _payload: Option<&ReceivedMessage<'_>>,
+        _stores: &[String],
     ) -> Option<String> {
         None
     }
@@ -5463,16 +5469,18 @@ impl KotlinTarget {
         port: &str,
         template: &TemplateRef,
         copies: &[(String, String)],
+        stores: &[String],
     ) -> String {
         let record = self.record_value(
             &crate::forge::generator::kotlin_payload_class(machine, &template.event),
             copies,
         );
+        let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
         format!(
             "val sceMessage = {KOTLIN_TEST_CONTEXT}.receive({})\n\
              val {KOTLIN_RECEIVED_VALUE} = checkNotNull(sceMessage.valueAs<{}>()) {{ \
              \"a receive branch takes the message its guard matched\" }}\n\
-             {} = {record}",
+             {} = {record}{stored}",
             kotlin_text(port),
             kotlin_test_template(&template.unit, "Value"),
             kotlin_payload_field(&template.event)
@@ -6585,6 +6593,7 @@ impl StaticTarget for KotlinTarget {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -6627,7 +6636,7 @@ impl StaticTarget for KotlinTarget {
                         Some((f.id.clone(), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A record that holds a composition: each member of the payload
             // class made from the unit's value by the walk of its type
@@ -6639,7 +6648,7 @@ impl StaticTarget for KotlinTarget {
                     template: Some(template),
                 },
                 Some(ReceivedMessage::Composed(members)),
-            ) => self.received_record(machine, port, template, members),
+            ) => self.received_record(machine, port, template, members, stores),
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
@@ -6679,6 +6688,9 @@ impl StaticTarget for KotlinTarget {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{KOTLIN_TEST_CONTEXT}.stopTimer({})", kotlin_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{KOTLIN_TEST_CONTEXT}.dynamicError({})", kotlin_text(why))
             }
         })
     }
@@ -10198,6 +10210,7 @@ impl StaticTarget for RustTarget {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -10237,11 +10250,12 @@ impl StaticTarget for RustTarget {
                     ReceivedMessage::Composed(members) => members.clone(),
                 };
                 let unit = rust_test_template_module(&template.unit);
+                let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
                 format!(
                     "let sce_message = {RUST_TEST_CONTEXT}.receive({});\n\
                      let {RUST_RECEIVED_VALUE} = sce_message.value_as::<{unit}::Value>().expect(\
                      \"a receive branch takes the message its guard matched\");\n\
-                     self.taken_message = {machine}Payload::{}({});",
+                     self.taken_message = {machine}Payload::{}({});{stored}",
                     rust_text(port),
                     filters::to_event_variant(template.event.clone()),
                     self.record_value(
@@ -10310,6 +10324,9 @@ impl StaticTarget for RustTarget {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{RUST_TEST_CONTEXT}.stop_timer({});", rust_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{RUST_TEST_CONTEXT}.dynamic_error({});", rust_text(why))
             }
         })
     }
@@ -14647,7 +14664,7 @@ pub fn lower(
                 &rewrites,
             )? && payload.is_some()
             {
-                payload_events.insert(trigger);
+                payload_events.insert(trigger.clone());
                 transition.content_reads_payload = true;
             }
             // docs/SCE_TEST_PROFILE.md §12.3: a branch of a test component is
@@ -14655,7 +14672,11 @@ pub fn lower(
             // taking it runs the statement that removes what it matched before
             // its content.
             if let Some(branch) = transition.snapshot_branch.clone() {
-                lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)?;
+                // A take that holds the message holds it in the payload
+                // channel of its record's event.
+                if lower_snapshot_branch(transition, &branch, schema, &ctx, &renames, &rewrites)? {
+                    payload_events.insert(trigger);
+                }
             }
         }
         rewrites.open_payload(None, None, None, None);
@@ -19354,9 +19375,14 @@ impl CppTarget<'_> {
         port: &str,
         template: &TemplateRef,
         copies: &[(String, String)],
+        stores: &[String],
     ) -> String {
         let unit = cpp_test_template_namespace(&template.unit);
         let member = self.payload_accessor(&template.event);
+        let stored: String = stores
+            .iter()
+            .map(|store| format!("    {store}\n"))
+            .collect();
         let copies: String = copies
             .iter()
             .map(|(id, value)| format!("    {member}.{id} = {value};\n"))
@@ -19364,7 +19390,7 @@ impl CppTarget<'_> {
         format!(
             "{{\n    const ::SCE::Test::Message sceMessage = {CPP_TEST_CONTEXT}->receive({});\n    \
              const auto &{CPP_RECEIVED_VALUE} = sceMessage.value.get<{unit}::Value>();\n\
-             {copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n}}",
+             {copies}    pendingPayloadTag_ = {machine}PayloadTag::{};\n{stored}}}",
             cpp_text(port),
             filters::to_event_variant(template.event.clone())
         )
@@ -19413,7 +19439,7 @@ impl CppTarget<'_> {
                 "send" => {}
                 // A test component's statements are calls on its runtime context
                 // (docs/SCE_TEST_PROFILE.md §12.3).
-                "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
                 // A send over a link and a close of one (docs/adr/0111, D3;
                 // docs/adr/0233, D4) are calls of the policy's members for the
                 // link ([`StaticTarget::link_send`], [`StaticTarget::link_close`]).
@@ -20975,6 +21001,7 @@ impl StaticTarget for CppTarget<'_> {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -21007,7 +21034,7 @@ impl StaticTarget for CppTarget<'_> {
                         )
                     })
                     .collect();
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A record that holds a composition: each member of the payload
             // made from the unit's value by the walk of its type
@@ -21019,7 +21046,7 @@ impl StaticTarget for CppTarget<'_> {
                     template: Some(template),
                 },
                 Some(ReceivedMessage::Composed(members)),
-            ) => self.received_record(machine, port, template, members),
+            ) => self.received_record(machine, port, template, members, stores),
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.
             (_, Some(ReceivedMessage::Composed(_))) => return None,
@@ -21058,6 +21085,9 @@ impl StaticTarget for CppTarget<'_> {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{CPP_TEST_CONTEXT}->stopTimer({});", cpp_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{CPP_TEST_CONTEXT}->dynamicError({});", cpp_text(why))
             }
         })
     }
@@ -21287,15 +21317,17 @@ impl GoTarget<'_> {
         port: &str,
         template: &TemplateRef,
         copies: &[(String, String)],
+        stores: &[String],
     ) -> String {
         let record = self.record_value(
             &crate::forge::generator::go_payload_struct(machine, &template.event),
             copies,
         );
+        let stored: String = stores.iter().map(|store| format!("; {store}")).collect();
         format!(
             "{{ {GO_RECEIVED_VALUE}, sceTaken := {GO_TEST_RUNTIME}.ValueAs[{}]({GO_TEST_CONTEXT}.\
              Receive({})); if !sceTaken {{ panic(\"a receive branch takes the message its guard \
-             matched\") }}; {} = {record} }}",
+             matched\") }}; {} = {record}{stored} }}",
             go_test_template(&template.unit, "Value"),
             go_text(port),
             self.payload_accessor(&template.event)
@@ -21330,7 +21362,7 @@ impl GoTarget<'_> {
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
-                "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
                 // A call of an algorithm that writes a map in place
                 // (docs/adr/0108, D6 item 2), which this lane does not lower yet.
                 "sce_call" => return Some(sce_call_unlowered(action)),
@@ -22811,6 +22843,7 @@ impl StaticTarget for GoTarget<'_> {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -22848,7 +22881,7 @@ impl StaticTarget for GoTarget<'_> {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A record that holds a composition: each member of the payload
             // struct made from the unit's value by the walk of its type
@@ -22865,7 +22898,7 @@ impl StaticTarget for GoTarget<'_> {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.
@@ -22903,6 +22936,9 @@ impl StaticTarget for GoTarget<'_> {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{GO_TEST_CONTEXT}.StopTimer({})", go_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{GO_TEST_CONTEXT}.DynamicError({})", go_text(why))
             }
         })
     }
@@ -23047,16 +23083,18 @@ impl PythonTarget {
         port: &str,
         template: &TemplateRef,
         copies: &[(String, String)],
+        stores: &[String],
     ) -> String {
         let record = self.record_value(
             &crate::forge::generator::python_payload_class(machine, &template.event),
             copies,
         );
+        let stored: String = stores.iter().map(|store| format!("\n{store}")).collect();
         format!(
             "{PYTHON_TEST_MESSAGE} = {PYTHON_TEST_CONTEXT}.receive({})\n\
              if not isinstance({PYTHON_RECEIVED_VALUE}, {}):\n    \
              raise RuntimeError(\"a receive branch takes the message its guard matched\")\n\
-             {} = {record}",
+             {} = {record}{stored}",
             python_text(port),
             python_test_template(&template.unit, "Value"),
             self.payload_accessor(&template.event)
@@ -23097,7 +23135,7 @@ impl PythonTarget {
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
-                "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
                 // A call of an algorithm that writes a map in place
                 // (docs/adr/0108, D6 item 2), which this lane does not lower yet.
                 "sce_call" => return Some(sce_call_unlowered(action)),
@@ -24220,6 +24258,7 @@ impl StaticTarget for PythonTarget {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -24262,7 +24301,7 @@ impl StaticTarget for PythonTarget {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A record that holds a composition: each member of the payload
             // class made from the unit's value by the walk of its type
@@ -24278,7 +24317,7 @@ impl StaticTarget for PythonTarget {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.
@@ -24321,6 +24360,9 @@ impl StaticTarget for PythonTarget {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{PYTHON_TEST_CONTEXT}.stop_timer({})", python_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{PYTHON_TEST_CONTEXT}.dynamic_error({})", python_text(why))
             }
         })
     }
@@ -26094,8 +26136,14 @@ impl CTarget {
     /// the template's unit holds it to [`C_TEST_RECEIVED`], ending the block
     /// where the value is of another type, and then run `copies`, which copy
     /// the message into the machine's payload channel.
-    fn received_record(port: &str, template: &TemplateRef, copies: &str) -> String {
+    fn received_record(
+        port: &str,
+        template: &TemplateRef,
+        copies: &str,
+        stores: &[String],
+    ) -> String {
         let unit = c_test_template(&template.unit);
+        let stored: String = stores.iter().map(|store| format!(" {store}")).collect();
         format!(
             "sce_test_message_t {C_TEST_MESSAGE}; \
              if (!sce_test_context_receive({C_TEST_CONTEXT}, {}, &{C_TEST_MESSAGE})) \
@@ -26103,7 +26151,7 @@ impl CTarget {
              const {unit}_value_t *{C_TEST_RECEIVED} = (const {unit}_value_t *)\
              sce_test_message_value_as(&{C_TEST_MESSAGE}, {unit}_value_type(), \
              sizeof({unit}_value_t)); \
-             if ({C_TEST_RECEIVED} == NULL) {{ return; }}{copies}",
+             if ({C_TEST_RECEIVED} == NULL) {{ return; }}{copies}{stored}",
             c_text(port)
         )
     }
@@ -26522,7 +26570,7 @@ impl CTarget {
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
-                "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
                 // A call of an algorithm that writes a map in place
                 // (docs/adr/0108, D6 item 2) is the call of its adapter, the map
                 // lent by the address of its storage ([`StaticTarget::in_place_call`]).
@@ -30264,6 +30312,7 @@ impl StaticTarget for CTarget {
         _machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -30314,6 +30363,7 @@ impl StaticTarget for CTarget {
                     port,
                     template,
                     &format!("{copies}{}", self.taken_data(&template.event)),
+                    stores,
                 )
             }
             // A record that holds a composition: each member of the channel's
@@ -30339,6 +30389,7 @@ impl StaticTarget for CTarget {
                     port,
                     template,
                     &format!("{copies}{}", self.taken_data(&template.event)),
+                    stores,
                 )
             }
             // A message read by a branch that takes it with no template is
@@ -30385,6 +30436,10 @@ impl StaticTarget for CTarget {
             TestStatement::StopTimer { timer } => format!(
                 "sce_test_context_stop_timer({C_TEST_CONTEXT}, {});",
                 c_text(timer)
+            ),
+            TestStatement::DynamicError { why } => format!(
+                "sce_test_context_dynamic_error({C_TEST_CONTEXT}, {});",
+                c_text(why)
             ),
         })
     }
@@ -31197,17 +31252,19 @@ impl SwiftTarget {
         port: &str,
         template: &TemplateRef,
         copies: &[(String, String)],
+        stores: &[String],
     ) -> String {
         let record = self.record_value(
             &crate::forge::generator::swift_payload_struct(machine, &template.event),
             copies,
         );
         let value = swift_test_template(&template.unit, "Value");
+        let stored: String = stores.iter().map(|store| format!("; {store}")).collect();
         format!(
             "do {{ let sceMessage = {SWIFT_TEST_CONTEXT}.receive({}); \
              guard let {SWIFT_RECEIVED_VALUE} = sceMessage.valueAs({value}.self) else {{ \
              Swift.preconditionFailure(\"a receive branch takes the message its guard \
-             matched\") }}; {} = {record} }}",
+             matched\") }}; {} = {record}{stored} }}",
             swift_text(port),
             self.payload_accessor(&template.event)
         )
@@ -31241,7 +31298,7 @@ impl SwiftTarget {
                 "native_action" => {}
                 // A test component's statements are calls on its runtime context
                 // (docs/SCE_TEST_PROFILE.md §12.3, [`StaticTarget::test_statement`]).
-                "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
+                "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {}
                 // A call of an algorithm that writes a map in place
                 // (docs/adr/0108, D6 item 2), which this lane does not lower yet.
                 "sce_call" => return Some(sce_call_unlowered(action)),
@@ -32562,6 +32619,7 @@ impl StaticTarget for SwiftTarget {
         machine: &str,
         branch: &SnapshotBranch,
         payload: Option<&ReceivedMessage<'_>>,
+        stores: &[String],
     ) -> Option<String> {
         Some(match (branch, payload) {
             (
@@ -32609,7 +32667,7 @@ impl StaticTarget for SwiftTarget {
                         Some((self.record_field(&f.id), held))
                     })
                     .collect::<Option<Vec<(String, String)>>>()?;
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A record that holds a composition: each member of the payload
             // struct made from the unit's value by the walk of its type
@@ -32626,7 +32684,7 @@ impl StaticTarget for SwiftTarget {
                     .iter()
                     .map(|(id, value)| (self.record_field(id), value.clone()))
                     .collect();
-                self.received_record(machine, port, template, &copies)
+                self.received_record(machine, port, template, &copies, stores)
             }
             // A message read by a branch that takes it with no template is
             // refused where the document is read; none reaches here.
@@ -32669,6 +32727,9 @@ impl StaticTarget for SwiftTarget {
             }
             TestStatement::StopTimer { timer } => {
                 format!("{SWIFT_TEST_CONTEXT}.stopTimer({})", swift_text(timer))
+            }
+            TestStatement::DynamicError { why } => {
+                format!("{SWIFT_TEST_CONTEXT}.dynamicError({})", swift_text(why))
             }
         })
     }
@@ -33480,7 +33541,7 @@ fn lower_snapshot_branch(
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<(), GenerateError> {
+) -> Result<bool, GenerateError> {
     let target = rewrites.target;
     let lang = target.name();
     let unspelled = |what: &str| {
@@ -33508,7 +33569,21 @@ fn lower_snapshot_branch(
     // The guard is the lowered one from here on, whatever arm a template reads
     // a pure `In()` condition through.
     transition.is_pure_in_predicate = false;
-    let bound = if transition.content_reads_payload {
+    // §11.5: each part of the message the branch's value redirect stores,
+    // written into its variable by the take, before the exits.
+    let redirects = transition
+        .test_branch
+        .as_ref()
+        .map(crate::test_component::TestBranch::redirects)
+        .unwrap_or_default();
+    let stores = redirect_stores(&redirects, ctx, renames, rewrites).map_err(|why| {
+        GenerateError::unsupported(format!(
+            "the value redirect of a receive branch of a test component has no {lang} lowering \
+             yet: {why} (docs/SCE_TEST_PROFILE.md §12.6)"
+        ))
+    })?;
+    let content_reads = transition.content_reads_payload;
+    let bound = if content_reads || !stores.is_empty() {
         Some(match schema {
             Some(schema) => ReceivedMessage::Entries(schema),
             None => ReceivedMessage::Composed(received_composed(ctx, rewrites).map_err(|why| {
@@ -33522,19 +33597,19 @@ fn lower_snapshot_branch(
         None
     };
     transition.native_take = target
-        .take_branch(rewrites.machine, branch, bound.as_ref())
+        .take_branch(rewrites.machine, branch, bound.as_ref(), &stores)
         .ok_or_else(|| unspelled("taking a branch"))?;
     if bound.is_some() {
         // The take held the message in the payload channel of its record's
-        // event before the exits; the content reads it from there, through the
-        // binding a target opens it with where it reads `_event.data` through
-        // one of its own.
-        if let Some(template) = branch.template() {
+        // event before the exits; content that reads it reads it from there,
+        // through the binding a target opens it with where it reads
+        // `_event.data` through one of its own.
+        if let Some(template) = branch.template().filter(|_| content_reads) {
             transition.native_prelude = target.taken_binding(rewrites.machine, &template.event);
         }
         transition.content_reads_payload = false;
     }
-    Ok(())
+    Ok(bound.is_some())
 }
 
 /// docs/SCE_TEST_PROFILE.md §12.3: each member of the payload struct a receive
@@ -33584,6 +33659,82 @@ fn received_composed(
     )?;
     crossed_from_unit(&place.ty, names, &*spelling, rewrites)?;
     Ok(members)
+}
+
+/// docs/SCE_TEST_PROFILE.md §11.5: the statement that writes each part of the
+/// message a receive branch's value redirect stores into its variable, read
+/// from the value of the message as the unit of its record declares it, which
+/// the statement taking the branch binds to [`StaticTarget::received_binding`]:
+/// the part the path reaches ([`crate::forge::composed_lowering::part_at_unit_path`]),
+/// the machine's value of it written as any value of the variable's type is
+/// ([`write_place`]). The profile's rules held the variable to the part's very
+/// type, and the template the message matched to each case and index the path
+/// names, where the document was read, so no write here fails. `Err` says why
+/// the target makes no such value.
+fn redirect_stores(
+    redirects: &[crate::test_component::redirect::ValueRedirect],
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<Vec<String>, String> {
+    use crate::forge::composed_lowering::{self as composed, UnitStep};
+    use crate::forge::value_type::ValueType;
+    use crate::test_component::redirect::RedirectStep;
+    if redirects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let target = rewrites.target;
+    let binding = target.received_binding().ok_or_else(|| {
+        "the statement taking the branch binds no value of the message to read a part of"
+            .to_string()
+    })?;
+    let (Some(names), Some(spelling)) = (
+        rewrites.composed.as_ref(),
+        target.composed_spelling(rewrites.machine),
+    ) else {
+        return Err("it spells no composed value (docs/adr/0086, section 7.3)".to_string());
+    };
+    let place = ctx
+        .value_of(crate::forge::event_schema_check::EVENT_DATA_PATH)
+        .ok_or_else(|| "`_event.data` names no record this build typed".to_string())?;
+    if !matches!(place.ty, ValueType::Record { .. }) {
+        return Err(format!(
+            "`_event.data` is a value of `{}`, no record",
+            place.ty
+        ));
+    }
+    let documents = held_enum_documents(rewrites);
+    let mut stores = Vec::with_capacity(redirects.len());
+    for redirect in redirects {
+        let path: Vec<UnitStep<'_>> = redirect
+            .path
+            .iter()
+            .map(|step| match step {
+                RedirectStep::Field(name) => UnitStep::Named(name),
+                RedirectStep::Element(index) => UnitStep::Element(*index),
+            })
+            .collect();
+        let value = composed::part_at_unit_path(
+            &place.ty,
+            None,
+            &path,
+            &names.records,
+            &names.enums,
+            &documents,
+            &*spelling,
+            &composed::Held::reference(binding),
+        )
+        .map_err(|why| format!("`{redirect}`: {why}"))?;
+        stores.push(write_place(
+            rewrites,
+            renames,
+            &redirect.variable,
+            &value,
+            FieldValue::of(&redirect.variable, rewrites),
+        ));
+    }
+    crossed_from_unit(&place.ty, names, &*spelling, rewrites)?;
+    Ok(stores)
 }
 
 /// The document of each enum the machine holds, by the alias it holds it by,
@@ -36306,7 +36457,7 @@ fn lower_action(
         // among the other actions of its block (P4). A verdict's `reason` is an
         // expression of type string, read where the statement runs; one that
         // fails ends the block as any statement that fails does (§scxml-4.9).
-        "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {
+        "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {
             let unspelled = || {
                 GenerateError::unsupported(format!(
                     "the statement <{}> of a test component has no {lang} lowering yet \

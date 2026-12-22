@@ -11980,6 +11980,7 @@ impl TestMatcher {
         }
         match &self.form {
             TestMatcherForm::Specific { .. }
+            | TestMatcherForm::Replace { .. }
             | TestMatcherForm::Omit
             | TestMatcherForm::TemplateRef { .. } => true,
             TestMatcherForm::RecordMatch { fields } => fields.iter().all(Self::is_specific),
@@ -12008,6 +12009,7 @@ impl TestMatcher {
                 None => &[],
             },
             TestMatcherForm::Specific { .. }
+            | TestMatcherForm::Replace { .. }
             | TestMatcherForm::AnyValue
             | TestMatcherForm::AnyValueOrNone
             | TestMatcherForm::ValueRange { .. }
@@ -12025,6 +12027,18 @@ impl TestMatcher {
 pub enum TestMatcherForm {
     /// `<sce:specific>`: one value, a literal or a formal parameter.
     Specific { value: TestValue },
+    /// `<sce:replace param index value>`: the byte string the formal
+    /// parameter `param` holds, with the octets from `index` on replaced by
+    /// those `value` writes in hex, as TTCN-3's
+    /// `replace(param, index, lengthof(value), value)` makes it (ES 201 873-1
+    /// Annex C). One value, so a template that holds it is specific; a value
+    /// shorter than `index` and the octets written is a dynamic error where
+    /// the template is sent (P13).
+    Replace {
+        param: String,
+        index: u32,
+        value: String,
+    },
     /// `<sce:record-match>`: one matcher per field of the record, each named
     /// by its `field`.
     RecordMatch { fields: Vec<TestMatcher> },
@@ -12072,6 +12086,7 @@ impl TestMatcherForm {
     pub fn element(&self) -> &'static str {
         match self {
             Self::Specific { .. } => "specific",
+            Self::Replace { .. } => "replace",
             Self::RecordMatch { .. } => "record-match",
             Self::ListMatch { .. } => "list-match",
             Self::UnionMatch { .. } => "union-match",

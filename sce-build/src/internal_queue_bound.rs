@@ -1556,7 +1556,9 @@ impl<'m> Analysis<'m> {
             // component's own, and a timer's expiry is seen on a snapshot of
             // a later round, not on the internal queue
             // (docs/SCE_TEST_PROFILE.md §3.2, §4.7, §5.1).
-            "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => Ok(Cost::NONE),
+            "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {
+                Ok(Cost::NONE)
+            }
             // A native action with no argument is a bare host call, which
             // cannot fail; one with arguments raises when one fails or the
             // payload it reads was not delivered, and the call refused ends

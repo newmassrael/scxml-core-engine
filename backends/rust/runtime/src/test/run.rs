@@ -943,6 +943,15 @@ impl ComponentContext {
             .setverdict(&self.name, self.serial, verdict, reason);
     }
 
+    /// A dynamic error a statement of the component meets (P13), which its
+    /// machine finds itself: the send of a template whose `<sce:replace>`
+    /// writes past the end of the byte string it replaces into
+    /// (docs/SCE_TEST_PROFILE.md §11.4). The run ends with `error`; `why` is
+    /// the machine's own prose, which the test log does not record.
+    pub fn dynamic_error(&self, why: &str) {
+        self.lock().fail(&self.name, why.to_string());
+    }
+
     /// `<sce:start-timer>` (P7), for `duration` microseconds from `NOW`.
     pub fn start_timer(&self, timer: &str, duration: Duration) {
         let mut state = self.lock();

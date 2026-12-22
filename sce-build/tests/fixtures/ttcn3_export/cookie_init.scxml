@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.5: the record the init alternative of a
+     chunk holds, the cookie a test component stores and sends back. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="cookie_init"
+       sce:event-name="cookie.init">
+  <datamodel>
+    <data id="cookie" sce:type="bytes[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -1095,6 +1095,15 @@ static inline void sce_test_context_setverdict(const sce_test_component_context_
     sce_test_trace_verdict(&context->run->result.trace, context->run->now, context->name, verdict, reason);
 }
 
+/** A dynamic error a statement of the component meets (P13), which its machine
+ *  finds itself: the send of a template whose `<sce:replace>` writes past the
+ *  end of the byte string it replaces into (docs/SCE_TEST_PROFILE.md §11.4). The
+ *  run ends with `error`; `why` is the machine's own prose, which the test log
+ *  does not record. */
+static inline void sce_test_context_dynamic_error(const sce_test_component_context_t *context, const char *why) {
+    sce_test_run_fail_(context->run, context->name, "%s", why);
+}
+
 /** `<sce:start-timer>` (P7), for `duration` microseconds from `NOW`; `timer` is
  *  lent for as long as the component lives. */
 static inline void sce_test_context_start_timer(const sce_test_component_context_t *context, const char *timer,

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a receive branch that matches with a template holding a
+     replacement, which builds a value to send and matches no message it is
+     not built from (ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_receive_template_replace"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="../ttcn3_export/cookie_port.scxml" as="CookiePort"/>
+  <sce:import kind="test-template" src="../ttcn3_export/batch_with_init.scxml" as="BatchWithInit"/>
+  <sce:import kind="test-port-type" src="received/echo_in_port.scxml" as="EchoInPort"/>
+  <sce:import kind="test-template" src="../ttcn3_export/echo_changed.scxml" as="EchoChanged"/>
+  <sce:test-port id="echo" type="EchoInPort"/>
+  <sce:test-port id="sut" type="CookiePort"/>
+  <sce:test-timer id="reply" duration="2s"/>
+  <datamodel>
+    <data id="cookie" sce:type="bytes[4]" expr="''"/>
+  </datamodel>
+  <state id="waiting">
+    <onentry>
+      <sce:start-timer timer="reply"/>
+    </onentry>
+    <transition sce:receive="echo" sce:test-template="EchoChanged"
+                sce:template-args="cookie" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

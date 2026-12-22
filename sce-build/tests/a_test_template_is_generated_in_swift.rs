@@ -693,3 +693,15 @@ fn a_record_or_an_enum_swift_does_not_write_is_refused_by_name() {
         );
     }
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the Swift unit replaces the subrange of a
+/// copy of the parameter. Turns red if the `replaced` spelling writes the octet
+/// at another index, or leaves the parameter's octets out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = unit_of(&dir, "echo_changed", "EchoChanged");
+    holds_each(&unit, &["replaced.replaceSubrange(1..<2, with: [0xFF])"]);
+}

@@ -612,14 +612,18 @@
        (`validation/sce-attribute-unread`): `sce:configuration` on the root
        of a `test-case`; `sce:receive`, `sce:timeout`, `sce:test-template`
        and `sce:template-args` on a `<transition>` of a `test-component`, the
-       last two on its `<send>` too; `sce:module-parameter` on a `<data>` of
-       a `test-component`. Names are strings here: which import, port, timer
-       or variable each names is the parser's and the import check's rule. -->
+       last two on its `<send>` too; `sce:value-redirect` on a receive
+       `<transition>` of a `test-component` (`v := path, ...`, TTCN-3's
+       `-> value`); `sce:module-parameter` on a `<data>` of a
+       `test-component`. Names are strings here: which import, port, timer,
+       variable or field each names is the parser's and the import check's
+       rule. -->
   <xs:attribute name="configuration" type="xs:string"/>
   <xs:attribute name="receive" type="xs:string"/>
   <xs:attribute name="timeout" type="xs:string"/>
   <xs:attribute name="test-template" type="xs:string"/>
   <xs:attribute name="template-args" type="xs:string"/>
+  <xs:attribute name="value-redirect" type="xs:string"/>
   <xs:attribute name="module-parameter" type="xs:boolean"/>
 
   <!-- W3C SCXML 6.4: on an `<invoke>` whose child is named by an
@@ -1868,6 +1872,7 @@
       <xs:element ref="sce:value-range"/>
       <xs:element ref="sce:omit"/>
       <xs:element ref="sce:template-ref"/>
+      <xs:element ref="sce:replace"/>
     </xs:choice>
   </xs:group>
 
@@ -2016,6 +2021,22 @@
     <xs:complexType>
       <xs:attribute name="template" type="xs:string" use="required"/>
       <xs:attribute name="args" type="xs:string"/>
+      <xs:attribute name="field" type="xs:string"/>
+      <xs:attribute name="length-min" type="xs:nonNegativeInteger"/>
+      <xs:attribute name="length-max" type="xs:nonNegativeInteger"/>
+      <xs:attribute name="ifpresent" type="xs:boolean"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- Annex C, `replace`: the byte string the formal parameter `param`
+       holds with the octets from `index` on replaced by `value`, two hex
+       digits each; at a byte-string position, in a template a message is
+       sent by. -->
+  <xs:element name="replace">
+    <xs:complexType>
+      <xs:attribute name="param" type="xs:string" use="required"/>
+      <xs:attribute name="index" type="xs:nonNegativeInteger" use="required"/>
+      <xs:attribute name="value" type="xs:string" use="required"/>
       <xs:attribute name="field" type="xs:string"/>
       <xs:attribute name="length-min" type="xs:nonNegativeInteger"/>
       <xs:attribute name="length-max" type="xs:nonNegativeInteger"/>

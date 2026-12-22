@@ -501,3 +501,15 @@ fn a_records_canonical_form_reaches_every_type_it_holds() {
     );
     holds_each(&placed, &[lines.as_str(), customer.as_str(), paid.as_str()]);
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the Kotlin unit copies the octet into a
+/// copy of the parameter. Turns red if the `replaced` spelling writes the octet
+/// at another index, or leaves the parameter's octets out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = unit_of(&dir, "echo_changed", "EchoChanged.kt");
+    holds_each(&unit, &["byteArrayOf(0xFF.toByte()).copyInto(", ", 1)"]);
+}

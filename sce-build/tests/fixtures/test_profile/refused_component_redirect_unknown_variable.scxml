@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a value redirect that stores into a variable the component does
+     not declare (docs/SCE_TEST_PROFILE.md §11.5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_redirect_unknown_variable"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="../ttcn3_export/cookie_port.scxml" as="CookiePort"/>
+  <sce:import kind="test-template" src="../ttcn3_export/batch_with_init.scxml" as="BatchWithInit"/>
+  <sce:test-port id="sut" type="CookiePort"/>
+  <sce:test-timer id="reply" duration="2s"/>
+  <datamodel>
+    <data id="cookie" sce:type="bytes[4]" expr="''"/>
+  </datamodel>
+  <state id="waiting">
+    <onentry>
+      <sce:start-timer timer="reply"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="BatchWithInit"
+                sce:value-redirect="cookies := messages[1].init.cookie" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

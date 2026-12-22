@@ -1357,6 +1357,26 @@ impl TemplateSpelling for GoSpelling {
         )
     }
 
+    /// A copy of the parameter's slice, the octets copied over it from
+    /// `index` on. One spelling compares and builds.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, GoAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let written: Vec<String> = octets.iter().map(|pair| format!("0x{pair}")).collect();
+        format!(
+            "func() []byte {{ replaced := {}; copy(replaced[{index}:], []byte{{{}}}); \
+             return replaced }}()",
+            self.parameter(name, ty, at, Use::Build),
+            written.join(", ")
+        )
+    }
+
     /// The absent value of the optional's element type.
     fn absent(&self, at: &Position<'_, GoAt>) -> String {
         match &at.ty {

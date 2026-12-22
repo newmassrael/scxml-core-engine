@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a replacement whose value writes half an octet: each octet is
+     two hex digits (docs/SCE_TEST_PROFILE.md §11.4). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="refused_template_replace_value"
+       sce:type="bytes[4]">
+  <datamodel>
+    <data id="b" sce:type="bytes[4]" sce:direction="in"/>
+  </datamodel>
+  <sce:replace param="b" index="0" value="F"/>
+</scxml>

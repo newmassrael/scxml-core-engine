@@ -825,6 +825,15 @@ func (c *ComponentContext) Setverdict(verdict Verdict, reason string) {
 	perform(c.run, c.name, func(r *runState) { r.setverdict(c.name, c.serial, verdict, reason) })
 }
 
+// DynamicError is a dynamic error a statement of the component meets (P13),
+// which its machine finds itself: the send of a template whose
+// `<sce:replace>` writes past the end of the byte string it replaces into
+// (docs/SCE_TEST_PROFILE.md §11.4). The run ends with `error`; why is the
+// machine's own prose, which the test log does not record.
+func (c *ComponentContext) DynamicError(why string) {
+	perform(c.run, c.name, func(r *runState) { r.fail(c.name, why) })
+}
+
 // StartTimer is `<sce:start-timer>` (P7), for duration microseconds from
 // `NOW`.
 func (c *ComponentContext) StartTimer(timer string, duration Duration) {

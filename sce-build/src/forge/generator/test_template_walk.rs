@@ -424,6 +424,23 @@ pub(super) trait TemplateSpelling {
         args: &[String],
     ) -> String;
 
+    /// The byte string the formal parameter `name`, of type `ty`, holds, with
+    /// the octets from `index` on replaced by `octets`, two hex digits each,
+    /// standing at `at` for `purpose`: the value of `<sce:replace>`, TTCN-3's
+    /// `replace` (ES 201 873-1 Annex C). The parameter holds those octets
+    /// wherever the value is built: a send of the template is checked before it
+    /// builds one (docs/SCE_TEST_PROFILE.md P13), and a template that holds a
+    /// replacement is never one a message is received by (§11.4).
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, Self::At>,
+        index: u32,
+        octets: &[String],
+        purpose: Use,
+    ) -> String;
+
     /// The absent value of the optional position `at`: a backend whose absent
     /// value names its type reads the type there.
     fn absent(&self, at: &Position<'_, Self::At>) -> String;
@@ -968,6 +985,7 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                 .reference(template)
                 .is_ok_and(|(_, referenced)| optional(&referenced.template_type)),
             TestMatcherForm::Specific { .. }
+            | TestMatcherForm::Replace { .. }
             | TestMatcherForm::RecordMatch { .. }
             | TestMatcherForm::ListMatch { .. }
             | TestMatcherForm::UnionMatch { .. }
@@ -1000,6 +1018,15 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                 at: at.clone(),
                 op: Op::Eq,
                 rhs: self.operand(value, at, Use::Compare)?,
+            },
+            TestMatcherForm::Replace {
+                param,
+                index,
+                value,
+            } => Held::Compare {
+                at: at.clone(),
+                op: Op::Eq,
+                rhs: self.replacement(param, *index, value, at, Use::Compare)?,
             },
             TestMatcherForm::RecordMatch { fields } => {
                 let record = self.record(at)?;
@@ -1185,6 +1212,35 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
         }
     }
 
+    /// The byte string a `<sce:replace>` names at `at`, for `purpose`: the
+    /// formal parameter `param`'s, with the octets `value` writes in hex put
+    /// in from `index` on.
+    fn replacement(
+        &self,
+        param: &str,
+        index: u32,
+        value: &str,
+        at: &Position<'_, B::At>,
+        purpose: Use,
+    ) -> Result<String, ForgeError> {
+        let parameter = self.parameter(param)?;
+        let octets = hex_octets(value)
+            .filter(|octets| !octets.is_empty())
+            .ok_or_else(|| {
+                self.refused(format!(
+                    "<sce:replace> value '{value}' writes no octets in hex"
+                ))
+            })?;
+        Ok(self.spelling.replaced(
+            param,
+            &parameter.parameter_type,
+            at,
+            index,
+            &octets,
+            purpose,
+        ))
+    }
+
     /// The value the specific matcher `m` sends at `at`
     /// (docs/SCE_TEST_PROFILE.md §6.2): a record's fields in the order its
     /// schema declares them, a list's elements in order, a union's case with
@@ -1217,6 +1273,14 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                 self.spelling
                     .literal(text, &present, Use::Build)
                     .map_err(|why| self.refused(why))?,
+                true,
+            ),
+            TestMatcherForm::Replace {
+                param,
+                index,
+                value,
+            } => (
+                self.replacement(param, *index, value, &present, Use::Build)?,
                 true,
             ),
             TestMatcherForm::RecordMatch { fields } => {
@@ -1824,6 +1888,17 @@ impl<S: TemplateSpelling> TemplateSpelling for LowersUnions<S> {
         args: &[String],
     ) -> String {
         self.0.call(import, function, first, args)
+    }
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, Self::At>,
+        index: u32,
+        octets: &[String],
+        purpose: Use,
+    ) -> String {
+        self.0.replaced(name, ty, at, index, octets, purpose)
     }
     fn absent(&self, at: &Position<'_, Self::At>) -> String {
         self.0.absent(at)

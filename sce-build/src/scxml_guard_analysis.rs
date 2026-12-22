@@ -862,6 +862,7 @@ mod tests {
                     template: template.map(str::to_string),
                     args: Vec::new(),
                 },
+                value_redirect: None,
             });
             t
         };

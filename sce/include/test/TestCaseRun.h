@@ -199,6 +199,12 @@ public:
     void startTimer(const std::string &timer, Duration duration);
     void stopTimer(const std::string &timer);
     void log(const std::string &text);
+    /// A dynamic error a statement of the component meets (P13), which its
+    /// machine finds itself: the send of a template whose `<sce:replace>`
+    /// writes past the end of the byte string it replaces into
+    /// (docs/SCE_TEST_PROFILE.md §11.4). The run ends with `error`; @p why is
+    /// the machine's own prose, which the test log does not record.
+    void dynamicError(const std::string &why);
 
     // ── Doors (§12.3) ────────────────────────────────────────────────
 
@@ -617,6 +623,10 @@ inline void ComponentContext::stopTimer(const std::string &timer) {
 inline void ComponentContext::log(const std::string &text) {
     run_.record(name_, LogKind::Log, text);
     run_.trace(TestLog::Log{name_, text});
+}
+
+inline void ComponentContext::dynamicError(const std::string &why) {
+    run_.fail(name_, why);
 }
 
 inline void ComponentContext::send(const std::string &port, Message message) {

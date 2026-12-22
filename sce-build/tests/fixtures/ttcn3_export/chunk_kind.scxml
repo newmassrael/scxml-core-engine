@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tag of the chunk union beside this file: a chunk that carries a
+     cookie, and one that carries nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="chunk_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="init" value="0"/>
+      <sce:variant name="ping" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

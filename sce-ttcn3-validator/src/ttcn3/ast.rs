@@ -178,13 +178,23 @@ pub struct Connection {
     pub when: Option<String>,
 }
 
+/// What a receive stores of the message it takes (-1 §22.2.2, `-> value`):
+/// the variable the whole message is stored in, where one is, and each
+/// variable a field of it is stored in, with the field's reference as its
+/// text with no spaces (`messages[0].init.cookie`), in the order written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    pub message: Option<String>,
+    pub fields: Vec<(String, String)>,
+}
+
 /// What an alternative waits for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Receive {
         port: String,
         template: Option<Call>,
-        redirect: Option<String>,
+        redirect: Option<Redirect>,
     },
     Timeout {
         timer: String,

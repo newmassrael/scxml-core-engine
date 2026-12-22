@@ -11460,6 +11460,13 @@
             "string",
             "null"
           ]
+        },
+        "value_redirect": {
+          "description": "`sce:value-redirect`: the parts of the received message the branch stores into variables, as written ([`redirect::ValueRedirect`]).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -11703,6 +11710,35 @@
           },
           "required": [
             "matcher",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`<sce:replace param index value>`: the byte string the formal parameter `param` holds, with the octets from `index` on replaced by those `value` writes in hex, as TTCN-3's `replace(param, index, lengthof(value), value)` makes it (ES 201 873-1 Annex C). One value, so a template that holds it is specific; a value shorter than `index` and the octets written is a dynamic error where the template is sent (P13).",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "matcher": {
+              "enum": [
+                "replace"
+              ],
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "matcher",
+            "param",
             "value"
           ],
           "type": "object"
@@ -12093,6 +12129,25 @@
           "required": [
             "kind",
             "timer"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A dynamic error (P13) the lowering writes where a statement of the document fails at run time, `why` the runtime's own prose: the `<else>` of the check that a send's argument holds the octets its template replaces ([`TestTemplateUnit::least_octets`]). No document writes it.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "dynamic-error"
+              ],
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
           ],
           "type": "object"
         }

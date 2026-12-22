@@ -657,3 +657,15 @@ fn an_open_enum_and_a_list_of_records_are_written_by_their_types() {
         ],
     );
 }
+
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its parameter builds its value from the
+/// parameter with that octet written: the Go unit copies the octet over a copy
+/// of the parameter. Turns red if the `replaced` spelling writes the octet at
+/// another index, or leaves the parameter's octets out.
+#[test]
+fn a_replacement_writes_its_octet_into_the_parameters_value() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let unit = unit_of(&dir, "echo_changed");
+    holds_each(&unit, &["copy(replaced[1:], []byte{0xFF})"]);
+}

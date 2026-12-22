@@ -1065,6 +1065,20 @@ impl ComposedSpelling for RustComposed<'_> {
             )
         ))
     }
+    // An element by the index of the slice the portable list holds it in, and
+    // the record of a case by the forge runtime's read of the case a test
+    // proved, over the unit's view of it, as an algorithm reads one
+    // ([`rust_unit_union_read`]).
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}[{index}]", held.text))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!(
+            "{RUST_UNION_CASE_PROVEN}({}.{}())",
+            held.text,
+            rust_case_view(variant)
+        ))
+    }
     // A `match` over every variant of the unit's enum, each arm the machine's
     // variant of the same declared name, as a value of an enum crosses a call
     // (`StaticTarget::enum_crossing`): exhaustive, so a variant either side
@@ -2156,6 +2170,95 @@ mod tests {
                 "sce_value.shape.as_ref().map(|v| match v {{ {cases}}})"
             ))
         );
+    }
+
+    /// docs/SCE_TEST_PROFILE.md §11.5: the part a value redirect stores is read
+    /// down its path from the unit's value: a field by its snake-case name, an
+    /// element by its index, the record of a case by the runtime's proven read
+    /// of the case's view; and made as the walk makes a field, a byte string
+    /// that is one entry of its record cloned, an enum crossed into the
+    /// machine's variant. A step the type does not hold, a case that holds no
+    /// record and a value that may be absent on the way are refused by name.
+    /// Turns red if `part_at_unit_path` makes a field it reached as a part
+    /// rather than an entry, or drops or reorders a step.
+    #[test]
+    fn a_redirected_part_is_read_down_its_path_from_the_units_value() {
+        let held = held();
+        let documents: BTreeMap<String, String> =
+            [("Level".to_string(), "level".to_string())].into();
+        let at = |path: &[UnitStep<'_>]| {
+            part_at_unit_path(
+                &ty("record:Batch"),
+                None,
+                path,
+                &held,
+                &enums(),
+                &documents,
+                &RUST,
+                &Held::reference("sce_value"),
+            )
+        };
+        let items = UnitStep::Named("items");
+        assert_eq!(
+            at(&[items, UnitStep::Element(1), UnitStep::Named("blob")]),
+            Ok("sce_value.items[1].blob.clone()".to_string())
+        );
+        assert_eq!(
+            at(&[items, UnitStep::Element(2), UnitStep::Named("id")]),
+            Ok("sce_value.items[2].id".to_string())
+        );
+        assert_eq!(
+            at(&[items, UnitStep::Element(0), UnitStep::Named("level")]),
+            Ok(
+                "match sce_value.items[0].level { level::Level::Low => MLevelEnum::Low, \
+                level::Level::High => MLevelEnum::High }"
+                    .to_string()
+            )
+        );
+        for (path, says) in [
+            (
+                vec![UnitStep::Named("nope")],
+                "`record:Batch` holds no field `nope`",
+            ),
+            (
+                vec![items, UnitStep::Named("id")],
+                "is no record or union to read `id` of",
+            ),
+            (
+                vec![UnitStep::Element(0)],
+                "is no list to read the element 0 of",
+            ),
+            (
+                vec![items, UnitStep::Element(0), UnitStep::Named("due")],
+                "may be absent",
+            ),
+        ] {
+            let refused = at(&path).expect_err("the path is refused");
+            assert!(refused.contains(says), "{refused}");
+        }
+        let shapes = shapes();
+        let case = |path: &[UnitStep<'_>]| {
+            part_at_unit_path(
+                &ty("union:Shape"),
+                None,
+                path,
+                &shapes,
+                &kinds(),
+                &BTreeMap::new(),
+                &RUST,
+                &Held::place("sce_value.shape"),
+            )
+        };
+        assert_eq!(
+            case(&[UnitStep::Named("circle"), UnitStep::Named("radius")]),
+            Ok(
+                "sce_forge_runtime::union_case::proven(sce_value.shape.as_circle()).radius"
+                    .to_string()
+            )
+        );
+        assert!(case(&[UnitStep::Named("dot")])
+            .unwrap_err()
+            .contains("the case `dot` of `union:Shape` holds no record to read"));
     }
 
     /// A spelling that makes no machine's value from a unit's (the ECMAScript

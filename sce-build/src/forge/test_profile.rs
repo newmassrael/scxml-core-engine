@@ -380,6 +380,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
         },
+        TestMatcherForm::Replace { .. } => matches!(value, TypeOf::Bytes { .. }),
         TestMatcherForm::RecordMatch { .. } => matches!(value, TypeOf::Record { .. }),
         TestMatcherForm::ListMatch { .. } => matches!(value, TypeOf::List { .. }),
         TestMatcherForm::UnionMatch { .. } => matches!(value, TypeOf::Union { .. }),
@@ -399,6 +400,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
         TestMatcherForm::Specific { .. } => {
             "an integer, `bool`, `enum:`, `string[N]` or `bytes[N]` position".to_string()
         }
+        TestMatcherForm::Replace { .. } => "a `bytes[N]` position".to_string(),
         TestMatcherForm::RecordMatch { .. } => "a `record:` position".to_string(),
         TestMatcherForm::ListMatch { .. } => "a `list<T>[B]` position".to_string(),
         TestMatcherForm::UnionMatch { .. } => "a `union:` position".to_string(),
@@ -573,8 +575,79 @@ pub fn check_position(
                 ),
             })
         }
+        TestMatcherForm::Replace {
+            param,
+            index,
+            value,
+        } => check_replace(ty, param, *index, value, parameters, same),
         _ => Ok(()),
     }
+}
+
+/// The rules of a `<sce:replace>` where a value of `ty`, a byte string of
+/// at most `N` octets, is built: `param` is a formal parameter of the
+/// position's type (`test-profile/template-parameter`), `value` writes one
+/// octet or more as hex digits (`test-profile/literal`), and the octets it
+/// writes from `index` on end within `N` (`test-profile/matcher-type`): one
+/// that ends past the bound replaces octets no value of the parameter holds,
+/// so no send of the template could run. Whether the value the parameter is
+/// given holds them is known only when the template is sent (P13).
+fn check_replace(
+    ty: &ValueType,
+    param: &str,
+    index: u32,
+    value: &str,
+    parameters: &[TestTemplateParameter],
+    same: &dyn Fn(&ValueType, &ValueType) -> bool,
+) -> Result<(), MatcherRefusal> {
+    let parameter = formal_parameter(parameters, "<sce:replace>", param)?;
+    let present_bytes = matches!(parameter.parameter_type, TypeOf::Bytes { .. });
+    if !present_bytes || !stands_at(ty, &parameter.parameter_type, same) {
+        return Err(MatcherRefusal {
+            rule: TestProfileRule::TemplateParameter,
+            actual: param.to_string(),
+            detail: format!(
+                "<sce:replace> names '{param}', of type {}, where a value of {ty} is built: \
+                 the octets are replaced in a byte string of the position's own type, \
+                 always present",
+                parameter.parameter_type
+            ),
+        });
+    }
+    let octets = replaced_octets(value).ok_or_else(|| MatcherRefusal {
+        rule: TestProfileRule::Literal,
+        actual: value.to_string(),
+        detail: format!(
+            "<sce:replace> value '{value}' writes no octets: expected one octet or more, two \
+             hex digits each"
+        ),
+    })?;
+    let TypeOf::Bytes { max } = present(ty) else {
+        return Ok(());
+    };
+    let end = u64::from(index) + u64::from(octets);
+    if end > u64::from(max.max) {
+        return Err(MatcherRefusal {
+            rule: TestProfileRule::MatcherType,
+            actual: index.to_string(),
+            detail: format!(
+                "<sce:replace> writes {octets} octet{} from index {index}, which end at {end}, \
+                 past the {} octets a value of {ty} holds at most",
+                if octets == 1 { "" } else { "s" },
+                max.max
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// How many octets the hex digits `value` of a `<sce:replace>` write: one or
+/// more, two digits each; `None` for a text that writes none.
+pub fn replaced_octets(value: &str) -> Option<u32> {
+    let hex = value.trim();
+    (!hex.is_empty() && hex.len().is_multiple_of(2) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u32::try_from(hex.len() / 2).ok())
+        .flatten()
 }
 
 /// A bound of a `value-range` (B.1.2.5), written by `element`: an integer in

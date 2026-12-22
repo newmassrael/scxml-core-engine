@@ -27,12 +27,15 @@
 //! docs/SCE_TEST_PROFILE.md §8.2, §11.5) are asked by the submodule `rules`,
 //! of the document and of this record.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::forge::error::{ForgeError, Located, SourceLocation, TestProfileRule, ValidationError};
 use crate::forge::model::{ForgeKind, SCE_NAMESPACE};
 use crate::model::{Datamodel, SCXML_NAMESPACE};
 
+pub mod redirect;
 pub(crate) mod rules;
 pub mod snapshot;
 
@@ -74,6 +77,15 @@ pub struct TestTemplateUnit {
     /// generates a template of a codec message type yet, and so no component
     /// that uses it. `None` for a template of an event schema's record.
     pub codec: Option<String>,
+    /// The fewest octets the value of each formal parameter must hold, by the
+    /// parameter's place in the template's list of them, where the template
+    /// replaces octets of it (`<sce:replace>`, docs/SCE_TEST_PROFILE.md
+    /// §11.4), at any depth of the templates it references: the index of the
+    /// replacement and the octets it writes. A send of the template whose
+    /// argument holds fewer is a dynamic error (P13), as the TTCN-3 `replace`
+    /// past the end of its value is (ES 201 873-1 Annex C). Empty for a
+    /// template that replaces nothing.
+    pub least_octets: BTreeMap<usize, u32>,
 }
 
 /// The declarations and PTCs of a test component, in document order.
@@ -137,14 +149,24 @@ pub enum TestStatement {
     },
     /// `<sce:stop-timer timer>` (P7).
     StopTimer { timer: String },
+    /// A dynamic error (P13) the lowering writes where a statement of the
+    /// document fails at run time, `why` the runtime's own prose: the
+    /// `<else>` of the check that a send's argument holds the octets its
+    /// template replaces ([`TestTemplateUnit::least_octets`]). No document
+    /// writes it.
+    DynamicError { why: String },
 }
 
 impl TestStatement {
     /// The `action_type` of each statement's action, prefixed as the other
     /// statements of the SCE namespace are, so no reader mistakes it for an
     /// SCXML element's name.
-    pub const ACTION_TYPES: [&'static str; 3] =
-        ["sce_setverdict", "sce_start_timer", "sce_stop_timer"];
+    pub const ACTION_TYPES: [&'static str; 4] = [
+        "sce_setverdict",
+        "sce_start_timer",
+        "sce_stop_timer",
+        "sce_dynamic_error",
+    ];
 
     /// The `action_type` of this statement's action.
     pub fn action_type(&self) -> &'static str {
@@ -152,6 +174,7 @@ impl TestStatement {
             Self::Setverdict { .. } => Self::ACTION_TYPES[0],
             Self::StartTimer { .. } => Self::ACTION_TYPES[1],
             Self::StopTimer { .. } => Self::ACTION_TYPES[2],
+            Self::DynamicError { .. } => Self::ACTION_TYPES[3],
         }
     }
 }
@@ -254,6 +277,10 @@ pub struct TestBranch {
     /// `sce:test-template` and `sce:template-args`.
     #[serde(default, skip_serializing_if = "TemplateUse::is_empty")]
     pub template: TemplateUse,
+    /// `sce:value-redirect`: the parts of the received message the branch
+    /// stores into variables, as written ([`redirect::ValueRedirect`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_redirect: Option<String>,
 }
 
 impl TestBranch {
@@ -264,8 +291,20 @@ impl TestBranch {
             receive: crate::sce_attr::read(transition, "receive").map(|p| p.trim().to_string()),
             timeout: crate::sce_attr::read(transition, "timeout").map(|t| t.trim().to_string()),
             template: TemplateUse::read(transition),
+            value_redirect: crate::sce_attr::read(transition, "value-redirect")
+                .map(|r| r.trim().to_string()),
         };
         (branch != Self::default()).then_some(branch)
+    }
+
+    /// The assignments of the branch's value redirect, in the order written:
+    /// none where it writes none, or where its text is no redirect, which the
+    /// profile's rules refused where the document was read.
+    pub fn redirects(&self) -> Vec<redirect::ValueRedirect> {
+        self.value_redirect
+            .as_deref()
+            .and_then(|written| redirect::ValueRedirect::read_all(written).ok())
+            .unwrap_or_default()
     }
 
     /// Whether every snapshot that lets `other` match lets this branch match
@@ -477,6 +516,7 @@ mod tests {
                 template: template.map(str::to_string),
                 args: Vec::new(),
             },
+            value_redirect: None,
         }
     }
 

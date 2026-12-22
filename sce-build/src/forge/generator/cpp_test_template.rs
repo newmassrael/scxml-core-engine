@@ -1000,6 +1000,36 @@ impl TemplateSpelling for CppSpelling {
         format!("{}::{function}({})", import.namespace, arguments.join(", "))
     }
 
+    /// A copy of the parameter's octets, each octet written put in its place,
+    /// held to the bound of the position's type again: the count is the
+    /// parameter's, so the bound holds it. One spelling compares and builds.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, CppAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let param = self.parameter(name, ty, at, Use::Build);
+        let TypeOf::Bytes { max } = &at.ty else {
+            unreachable!(
+                "<sce:replace> stands only at a bytes[N] position (test_profile::matcher_admitted)"
+            )
+        };
+        let held = crate::forge::composed_lowering::cpp_bytes_type(max.max);
+        let written: String = octets
+            .iter()
+            .zip(index as usize..)
+            .map(|(pair, place)| format!(" replaced[{place}] = 0x{pair};"))
+            .collect();
+        self.bounded(format!(
+            "[&]() {{ std::vector<std::uint8_t> replaced({param}.begin(), {param}.end());{written} \
+             return *{held}::make(std::move(replaced)); }}()"
+        ))
+    }
+
     fn absent(&self, _at: &Position<'_, CppAt>) -> String {
         "std::nullopt".to_string()
     }

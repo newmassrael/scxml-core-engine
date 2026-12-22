@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.4, §11.5: a template over a batch of
+     exactly two chunks, a ping and then an init with any cookie: it proves the
+     batch holds an element at the index 1 and that the element is an init,
+     so a value redirect may read the cookie there. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-template" name="batch_with_init"
+       sce:type="record:ChunkBatch">
+  <sce:import kind="event-schema" src="chunk_batch.scxml" as="ChunkBatch"/>
+  <sce:record-match>
+    <sce:list-match field="messages">
+      <sce:union-match variant="ping"/>
+      <sce:union-match variant="init">
+        <sce:record-match>
+          <sce:any-value field="cookie"/>
+        </sce:record-match>
+      </sce:union-match>
+    </sce:list-match>
+  </sce:record-match>
+</scxml>

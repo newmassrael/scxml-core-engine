@@ -1168,6 +1168,28 @@ impl TemplateSpelling for SwiftSpelling {
         )
     }
 
+    /// A copy of the parameter's array, the octets put in by
+    /// `replaceSubrange` over as many as they are. One spelling compares and
+    /// builds.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, SwiftAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let param = self.parameter(name, ty, at, Use::Build);
+        let end = index as usize + octets.len();
+        let written: Vec<String> = octets.iter().map(|pair| format!("0x{pair}")).collect();
+        format!(
+            "{{ () -> [UInt8] in var replaced = {param}; \
+             replaced.replaceSubrange({index}..<{end}, with: [{}]); return replaced }}()",
+            written.join(", ")
+        )
+    }
+
     /// `nil`, the absent value of every optional position, whose type the
     /// position it stands at gives it.
     fn absent(&self, _at: &Position<'_, SwiftAt>) -> String {

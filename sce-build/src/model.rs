@@ -1518,7 +1518,9 @@ impl Action {
             ],
             "sce_print" => &["expr", "print_schema", "location", "print_refusal"],
             "sce_render" => &["render_template", "location", "render_sets"],
-            "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => &["test_statement"],
+            "sce_dynamic_error" | "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => {
+                &["test_statement"]
+            }
             "script" => &["content"],
             "send" => &[
                 "event",
@@ -1583,7 +1585,7 @@ impl Action {
         }
     }
 
-    /// The twenty-eight tags an `action_type` can hold, in the order the parser
+    /// The twenty-nine tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1607,7 +1609,8 @@ impl Action {
     /// `sce_breadth_first`, `sce_shortest_paths`, `sce_topological_order` and
     /// `sce_prune` the statements over a graph (docs/adr/0165, D3,
     /// [`crate::forge::graph::Search`]), and `sce_setverdict`,
-    /// `sce_start_timer` and `sce_stop_timer` a test component's statements
+    /// `sce_start_timer`, `sce_stop_timer` and `sce_dynamic_error` a test
+    /// component's statements
     /// ([`crate::test_component::TestStatement::ACTION_TYPES`]), each prefixed
     /// so no reader mistakes it for an SCXML element's name.
     pub const TAGS: &'static [&'static str] = &[
@@ -1622,6 +1625,7 @@ impl Action {
         "sce_breadth_first",
         "sce_call",
         "sce_clear",
+        "sce_dynamic_error",
         "sce_handle_end",
         "sce_lift",
         "sce_link_close",

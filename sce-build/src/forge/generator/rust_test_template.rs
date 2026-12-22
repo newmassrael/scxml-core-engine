@@ -1027,6 +1027,31 @@ impl TemplateSpelling for RustSpelling {
         )
     }
 
+    /// The parameter's byte string copied, the octets put in its slice in
+    /// place: the count is the parameter's, so the copy stays within its
+    /// bound. Compared as the octets it holds, as a literal is.
+    fn replaced(
+        &self,
+        name: &str,
+        ty: &ValueType,
+        at: &Position<'_, RustAt>,
+        index: u32,
+        octets: &[String],
+        purpose: Use,
+    ) -> String {
+        let base = self.parameter(name, ty, at, Use::Build);
+        let end = index as usize + octets.len();
+        let written: String = octets.iter().map(|pair| format!("\\x{pair}")).collect();
+        let built = format!(
+            "{{ let mut replaced = {base}; \
+             replaced.as_mut_slice()[{index}..{end}].copy_from_slice(b\"{written}\"); replaced }}"
+        );
+        match purpose {
+            Use::Build => built,
+            Use::Compare => format!("({built})[..]"),
+        }
+    }
+
     fn absent(&self, _at: &Position<'_, RustAt>) -> String {
         "None".to_string()
     }

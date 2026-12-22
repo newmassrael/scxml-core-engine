@@ -408,6 +408,26 @@ fn a_template_is_specific_through_the_templates_it_references() {
     ));
 }
 
+/// ES 201 873-1 Annex C; docs/SCE_TEST_PROFILE.md §11.4: a template that
+/// replaces the octet at the index 1 of its one parameter asks the value of
+/// that parameter to hold two octets, and a template that replaces nothing
+/// asks nothing. Turns red if `least_octets` counts the index without the
+/// octets written, or files the requirement under another place.
+#[test]
+fn a_replacement_asks_its_parameter_for_the_octets_it_replaces() {
+    let dir = profile_dir().join("../ttcn3_export");
+    let parsed = parse_in(&dir, "echo_changed.scxml");
+    let ForgeDocument::TestTemplate(echo) = parsed.document else {
+        panic!("echo_changed.scxml is a template");
+    };
+    assert_eq!(
+        test_template_check::least_octets(&echo, &parsed.imports, &dir),
+        std::collections::BTreeMap::from([(0, 2)])
+    );
+    let (voucher, imports) = template("voucher_is.scxml");
+    assert!(test_template_check::least_octets(&voucher, &imports, &imports_dir()).is_empty());
+}
+
 /// A schema of no field, written beside the two templates below: an event
 /// that carries no data (docs/SCE_ACCEPTED_SUBSET.md, "Fieldless schema").
 const FIELDLESS_SCHEMA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

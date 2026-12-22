@@ -698,6 +698,15 @@ impl ComposedSpelling for PythonComposed<'_> {
             )
         ))
     }
+    // An element by the list's index, and the record of a case by the case's
+    // proven read the union's unit declares, as an algorithm reads one
+    // ([`python_unit_union_read`]).
+    fn unit_element(&self, held: &Held, index: u32) -> Option<String> {
+        Some(format!("{}[{index}]", held.text))
+    }
+    fn unit_case(&self, held: &Held, variant: &str) -> Option<String> {
+        Some(format!("{}.{}()", held.text, python_case_read(variant)))
+    }
     // A list is taken into a list of its own, which the machine may append to
     // in place; every other such value (a number, a truth value, a text, a
     // byte string, an optional one of them) cannot be written into, and the
