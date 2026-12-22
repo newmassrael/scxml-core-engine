@@ -356,11 +356,11 @@ pub use crate::records::{
 pub use crate::chain::{
     body_step, body_step_keeping, codec_number, judge_entry_body, judge_known_body,
     keep_entry_body, places_of, read_chain_into, read_entry_body, read_known_body, show_body,
-    walk_chain, walk_chain_with, Admits, AdmitsEvery, AdmitsReading, ChainAdmit, ChainBodies,
-    ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules, ChainScanRule, ChainScanTable,
-    ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers, HoldsFirst, KeepsBodies, Kept,
-    KeptEntry, KeptPlaces, KnownBody, NoBodies, NoFirst, Rank, Repeat, SiteAdmitted,
-    KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
+    walk_chain, walk_chain_with, Admission, Admits, AdmitsEvery, AdmitsReading, ByDocument, BySet,
+    ChainAdmit, ChainBodies, ChainBodiesShown, ChainEnd, ChainEnds, ChainRule, ChainRules,
+    ChainScanRule, ChainScanTable, ChainSiteRule, ChainTables, EntryAdmitted, EntryCarriers,
+    HoldsFirst, JudgedBy, KeepsBodies, Kept, KeptEntry, KeptPlaces, KnownBody, NoBodies, NoFirst,
+    Rank, Repeat, SiteAdmitted, Straight, KNOWN_IDENTITIES, NO_BODIES, NO_PLACE, NO_PLACES,
 };
 // The vocabulary of a codec table's rows and of a chain's rule as data
 // (docs/adr/0180, D4).

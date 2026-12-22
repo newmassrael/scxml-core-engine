@@ -9099,3 +9099,41 @@ views again.
 
   `KeepsBodies` and `NoBodies` are in `sce_forge_runtime::codec`. A walk written by hand that keeps no body hands a
   keep made by `Kept::new`, whose keeper is `NoBodies`, and needs nothing else.
+
+## A Rust read names its chains' admission as a type (ADR 0225, D7, ninth amendment)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes, and no verdict. Generate the
+codecs again. Amended 2026-12-23: the straight read is chosen by the type of the read's admission, not by a test of
+the reader's set at run time, so an image whose reads all name the document's set links no walker.
+
+- **A read by the document's own set names it.** A read that wants the straight read names the admission of its
+  chains as a type, on the cursor it reads the frame from. The read's hook is handed to the read wrapped as a
+  `JudgedBy` of the admission, which every generated `{Codec}Hook` accepts:
+
+  ```rust
+  // Was: the chains judged by the set the cursor carries, by the walker.
+  View::decode_with(&mut cursor, &mut view, &mut hook)?;
+  // Now, by the document's own set, each chain read straight:
+  cursor.read_frame_by(ByDocument, &mut hook, |reader, hook| {
+      View::read_into_with(reader, &mut view, hook)
+  })?;
+  // Or by a set named at run time, by the walker:
+  cursor.read_frame_by(BySet(&SET), &mut hook, |reader, hook| {
+      View::read_into_with(reader, &mut view, hook)
+  })?;
+  ```
+
+  `Admission`, `ByDocument`, `BySet` and `JudgedBy` are in `sce_forge_runtime::codec`. The read judges by the
+  admission's set whatever set the cursor carries. `ByDocument` holds no set, so handing it one does not compile. A
+  build that reads by the document's set in one configuration and by a set named at run time in another picks the
+  type with a `cfg` of its own (`type ReadAdmission = ByDocument;` or `BySet`), and builds the value beside it.
+- **Which walk an image links.** A read by `ByDocument` walks every chain by the straight read: held in place at a
+  site of a codec the build declares hot (`InlineDecode::Codecs`), whose rule is printed as
+  `ChainSiteRule<Straight<A>>`, and by one instance out of line at every other site. A read by `BySet`, an
+  observer's read and a read whose hook is not wrapped walk by `walk_chain_with`. An image whose every read names
+  `ByDocument` holds no `walk_chain_with` and no `ChainAdmit::admit_judged`. Which entries are kept, shown and
+  refused does not change. Of two entries of one identity the last is kept under `repeat="last"`, and the second
+  refuses the frame under `repeat="refuse"`, as before.
+- **A hook that names a walker of its own keeps its text.** `ChainHook::walk`'s signature does not change, and the
+  walk it provides is the walker. At a hot site an override is handed `ChainSiteRule<Straight<A>>`, which its
+  generic `A` covers. A read that wraps the hook in `JudgedBy` walks by the admission and not by the override.

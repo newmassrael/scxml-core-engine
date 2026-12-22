@@ -105,6 +105,15 @@
 //! image, too (`consumer`), and holds the data of the chains' site rules to
 //! none at both.
 //!
+//! Two more read the same two chains by the document's own set, an admission
+//! the read names as a type (`ByDocument`, docs/adr/0225, D7, ninth
+//! amendment), handed [`Documented`], a hook as empty as [`Quiet`]
+//! (`bodies`, `by_document`). The script holds that the chains over each
+//! entry codec are walked by one instance of the straight read for that hook
+//! and by no instance of the walker, and that neither entry point reaches the
+//! walker or the judgement of a set, which the reads handed [`Quiet`]
+//! reach.
+//!
 //! Sixteen more read the chains of the walks set (`walks`, the same
 //! amendment), the shapes a consumer's chains take: twelve chains over one
 //! entry codec and four over another, which hands each entry one input, each
@@ -126,9 +135,9 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use sce_forge_runtime::codec::{
-    BodyHook, Bounded, ChainHook, ChainSite, CodecError, Copying, CountSink, EntryRefused,
-    FrameRun, HoldsBytes, HoldsList, Lent, Maybe, OnBytes, RunWalk, SceBytes, SceCursor, SliceSink,
-    Unfilled,
+    BodyHook, Bounded, ByDocument, ChainHook, ChainSite, CodecError, Copying, CountSink,
+    EntryRefused, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, OnBytes, RunWalk, SceBytes,
+    SceCursor, SliceSink, Unfilled,
 };
 use sce_forge_runtime::table::{
     CodecRow, CodecTable, Form, StatedScalar, TableForm, TableKey, TableType,
@@ -808,6 +817,44 @@ impl<'f> ChainHook<'f, CodecBodiesEntryTwoView> for Quiet {
     }
 }
 
+/// The hook of a consumer whose every read is by the document's own set
+/// (`ByDocument`, docs/adr/0225, D7, ninth amendment): as [`Quiet`], shown
+/// each entry of both entry codecs' chains and no body, a type of its own so
+/// that the instances of the walks of the reads handed it are told apart.
+#[derive(Default)]
+pub struct Documented {
+    /// What the hook was shown, folded into one number.
+    shown: u32,
+}
+
+impl<'f, B: ?Sized> BodyHook<'f, B> for Documented {
+    const SHOWS: bool = false;
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryOneView> for Documented {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryOneView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
+impl<'f> ChainHook<'f, CodecBodiesEntryTwoView> for Documented {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &CodecBodiesEntryTwoView,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.shown = self.shown.wrapping_add(bytes.len() as u32);
+        Ok(())
+    }
+}
+
 /// What a read of the bodies set answers: what its hook was shown, `shown`,
 /// or -1 where the read refused the frame.
 fn lent<T, E>(read: Result<T, E>, shown: u32) -> i64 {
@@ -939,6 +986,51 @@ pub unsafe extern "C" fn sce_codec_frame_bodies_two_quiet_decode(
     let read =
         CodecBodiesTwoReadingView::decode_with(&mut SceCursor::new(frame), &mut view, &mut quiet);
     lent(read, quiet.shown)
+}
+
+/// Read as a `codec_bodies_one_reading` view, as
+/// [`sce_codec_frame_bodies_one_quiet_decode`] reads it, by the document's own
+/// set, an admission the read names as a type (`ByDocument`, docs/adr/0225,
+/// D7, ninth amendment), handed a [`Documented`]: its chain is walked by the
+/// straight read, and the entry point reaches no walker and no judgement of a
+/// set.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_one_by_document_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut documented = Documented::default();
+    let mut view = CodecBodiesOneReadingView::new();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut documented, |reader, hook| {
+        CodecBodiesOneReadingView::read_into_with(reader, &mut view, hook)
+    });
+    lent(read, documented.shown)
+}
+
+/// Read as a `codec_bodies_two_reading` view, as
+/// [`sce_codec_frame_bodies_two_quiet_decode`] reads it, by the document's own
+/// set, as [`sce_codec_frame_bodies_one_by_document_decode`] reads its view.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_bodies_one_reading_decode`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_bodies_two_by_document_decode(
+    bytes: *const u8,
+    len: usize,
+) -> i64 {
+    let frame: &'static [u8] = core::slice::from_raw_parts(bytes, len);
+    let mut documented = Documented::default();
+    let mut view = CodecBodiesTwoReadingView::new();
+    let read = SceCursor::new(frame).read_frame_by(ByDocument, &mut documented, |reader, hook| {
+        CodecBodiesTwoReadingView::read_into_with(reader, &mut view, hook)
+    });
+    lent(read, documented.shown)
 }
 
 /// The hook of a consumer that observes what its chains admit, as a

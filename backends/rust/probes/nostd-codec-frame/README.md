@@ -90,6 +90,20 @@ hook looks at (`chain::judge_entry_body`, for the set's bodies, generic over no 
 over `Quiet`: no `read_entry_body`, `show_body` or `ChainBodiesShown` instance over it and no `BodyHook` method of
 it. The read over `Lender` is the control that the reading finds such an instance where there is one.
 
+Two more read the same chains by the document's own set, an admission the read names as a type (`ByDocument`,
+`SceCursor::read_frame_by`, docs/adr/0225, D7, ninth amendment), handed `Documented`, a hook as empty as `Quiet`:
+
+| entry point | codec | chain |
+|---|---|---|
+| `sce_codec_frame_bodies_one_by_document_decode` | `codec_bodies_one_reading` | over `codec_bodies_entry_one`, walked by the straight read |
+| `sce_codec_frame_bodies_two_by_document_decode` | `codec_bodies_two_reading` | over `codec_bodies_entry_two`, walked by the straight read |
+
+The script holds the image to two instances of the straight read out of line over `Documented`
+(`chain::walk_chain_by_document`, one for each entry codec) and to no instance of the walker over it, and follows
+each entry point's calls (`worst_case_stack.py --refuse-callee`): neither may reach `chain::walk_chain_with` or
+`ChainAdmit::admit_judged`. The two reads handed `Quiet`, whose hook names no admission and so walks by the walker,
+are the control that the reading finds both where they are reached.
+
 The script builds the crate a second time at the profile a consumer builds its x86_64 image at (`[profile.consumer]`:
 fat LTO at opt-level 3) for `x86_64-unknown-linux-gnu`, reads it for the same instances, and prints at both profiles
 the bytes of the walks, of the judgements and of the read of a body, and the image's bytes by section (`text`,
