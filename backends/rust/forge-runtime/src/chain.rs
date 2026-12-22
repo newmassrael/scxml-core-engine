@@ -1372,6 +1372,8 @@ impl ChainAdmit {
         carrier: u64,
         seen: &mut u64,
     ) -> EntryAdmitted {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::AdmitJudged);
         if reader.failed() {
             return EntryAdmitted {
                 shown: true,
@@ -2258,6 +2260,8 @@ pub fn judge_entry_body<B: ChainBodies>(
     rank: Option<u32>,
     entry: &[u8],
 ) {
+    #[cfg(test)]
+    crate::calls::note(crate::calls::Body::EntryJudged);
     let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
         return;
     };
@@ -2293,6 +2297,8 @@ pub fn read_entry_body<'f, B, H>(
     B: ChainBodiesShown<'f, H>,
     H: ?Sized,
 {
+    #[cfg(test)]
+    crate::calls::note(crate::calls::Body::EntryRead);
     let Some(known) = admit.known_body::<B>(reader, entry_of, rank, entry) else {
         return;
     };
@@ -5728,6 +5734,41 @@ mod tests {
                 1,
                 heapless::Vec::new()
             )
+        );
+    }
+
+    /// The out-of-line calls, and the asks of the bytes an entry occupies, a
+    /// walk of a chain of two known entries makes: the first of an identity
+    /// whose body a codec reads, the second of one whose body none reads, as
+    /// a message's chain of a responder and a QoS entry is. A count of calls
+    /// and of asks, not of instructions (`crate::calls`).
+    ///
+    /// Turns red where the body step is called for an entry whose identity no
+    /// codec reads the body of, where an entry is judged by more than one call,
+    /// or where the bytes an entry occupies are asked more than once.
+    #[test]
+    fn a_walk_of_two_known_entries_makes_this_many_calls() {
+        use crate::calls::{take, Body};
+        let _ = take();
+        let mut hook = below_all();
+        let mut r = SceReader::new(&[0x05, 0x02, 0x08]);
+        let count = scan_through(
+            &mut r,
+            &FRAME_ANY,
+            reading::<CountedBodies>(&RULED_COUNTED),
+            &mut hook,
+        );
+        assert_eq!((count, r.verdict()), (2, Ok(())));
+        assert_eq!(hook.seen.as_slice(), &[0x05, 0x08][..]);
+        let calls = take();
+        assert_eq!(
+            (
+                calls.of(Body::AdmitJudged),
+                calls.of(Body::EntryJudged),
+                calls.of(Body::EntryRead),
+                calls.of(Body::Since),
+            ),
+            (2, 2, 0, 4)
         );
     }
 

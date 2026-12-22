@@ -54,6 +54,10 @@ pub mod broadcast_log_core;
 pub mod broadcast_log_narrow;
 // The containers of a heap node's policy limit (docs/adr/0077 §7), re-exported
 // from [`codec`].
+// How many times each out-of-line body of a read ran, counted in this crate's
+// own tests alone: a count of calls, not of instructions.
+#[cfg(test)]
+mod calls;
 #[cfg(feature = "alloc")]
 pub mod capped;
 pub mod cbor;
