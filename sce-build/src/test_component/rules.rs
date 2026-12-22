@@ -847,11 +847,7 @@ fn value_redirect(
         )
     })?;
     for redirect in &redirects {
-        if c.profile
-            .module_parameters
-            .iter()
-            .any(|p| *p == redirect.variable)
-        {
+        if c.profile.module_parameters.contains(&redirect.variable) {
             return Err(c.refused(
                 node,
                 TestProfileRule::ModuleParameterWritten,
@@ -864,7 +860,7 @@ fn value_redirect(
                 ),
             ));
         }
-        if !c.variables.iter().any(|v| *v == redirect.variable) {
+        if !c.variables.contains(&redirect.variable) {
             return Err(c.unknown(
                 node,
                 "<transition>",
