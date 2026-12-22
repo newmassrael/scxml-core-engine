@@ -5668,6 +5668,23 @@ impl CodecModel {
         self.fields.iter().any(|f| f.is_tlv_chain())
     }
 
+    /// Whether the codec's view keeps an entry of one of its chains in a field
+    /// of its own (`<sce:known keep="<field>">`, docs/adr/0180, D6): a chain
+    /// that reads its entries' identity and states an admission that keeps an
+    /// identity it knows. Such a view holds a body of an entry for each kept
+    /// identity, and is read into the place its caller names where it stands
+    /// (docs/adr/0227, amendment of 2026-12-22).
+    pub fn keeps_chain_entries(&self) -> bool {
+        self.fields.iter().any(|f| match &f.bit_size {
+            BitSize::TlvChain {
+                entry_id: Some(_),
+                admission: Some(admission),
+                ..
+            } => admission.known.iter().any(|known| known.keep.is_some()),
+            _ => false,
+        })
+    }
+
     /// The build feature the fields of a gated arm are compiled under
     /// (docs/adr/0201): the one the codec's fields name, the parser holding a
     /// codec to one. `None` where no field names one.

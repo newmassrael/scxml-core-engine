@@ -46,8 +46,9 @@ pub(super) fn view_lifetime(borrowed: bool) -> &'static str {
 /// Whether the view of the codec imported as `alias` is read by its value
 /// read, so that a read into a place stores that value there whole: a view of
 /// its own that holds no variant and no embedded body (docs/adr/0227,
-/// amendment of 2026-12-13), or a codec that is its own view and is read as a
-/// value, one laid out by position or with no field. A view read in place
+/// amendment of 2026-12-13) and keeps no entry of a chain in a field of its
+/// own (amendment of 2026-12-22), or a codec that is its own view and is read
+/// as a value, one laid out by position or with no field. A view read in place
 /// holds such a body by one call of its value read, stored where the place
 /// stands, and makes no default of it first (docs/adr/0227, amendment of
 /// 2026-12-18): its read into place would store that same value read whole.
@@ -66,7 +67,9 @@ pub(super) fn read_by_value(imports: &[ImportContext], alias: &str) -> bool {
         .and_then(|i| i.codec_model.as_deref())
         .is_some_and(|m| {
             if m.has_own_view() {
-                m.variant.is_none() && !m.fields.iter().any(|f| f.is_embed())
+                m.variant.is_none()
+                    && !m.fields.iter().any(|f| f.is_embed())
+                    && !m.keeps_chain_entries()
             } else {
                 m.fields.is_empty() || m.positional_layout_is_valid()
             }
@@ -1645,10 +1648,56 @@ impl ChainNotes<'_> {
         keep
     }
 
-    /// `stmt`, the view's statement of the chain, with the notes and the slots
-    /// of the kept entries it fills declared before it, none noted and none
-    /// kept, and after it each kept entry taken from its slot and each later
-    /// gate's local taken from the notes: an absent chain notes and keeps none.
+    /// The statement that makes the slots of the entries the view keeps of the
+    /// chain (docs/adr/0180, D6) before the view's statement of it, none where
+    /// it keeps none: each place an entry is kept in made none, and the slots
+    /// the keep fills ([`Self::keep`]) a borrow of each, so an absent chain
+    /// keeps none and the walk keeps each entry where the view holds it, with
+    /// no array of slots copied out after it (docs/adr/0227, amendment of
+    /// 2026-12-22). Read as a value, each place is the local `_kept_{field}`
+    /// the view's value is built of; read into the place its caller names
+    /// (`in_place`), it is the view's own field there.
+    pub(super) fn kept_slots(&self, in_place: bool) -> Option<String> {
+        let first = self.kept.first()?;
+        let ty = first.ty();
+        let place = |kept: &KeptField| {
+            if in_place {
+                format!("{RUST_DECODE_OUT}.{}", kept.id)
+            } else {
+                format!("_kept_{}", kept.id)
+            }
+        };
+        let mut made = String::new();
+        for kept in &self.kept {
+            let place = place(kept);
+            if in_place {
+                made.push_str(&format!(
+                    "{place} = {RUNTIME_CODEC}::Maybe::none();\n        "
+                ));
+            } else {
+                made.push_str(&format!(
+                    "let mut {place}: {ty} = {RUNTIME_CODEC}::Maybe::none();\n        "
+                ));
+            }
+        }
+        let borrowed: Vec<String> = self
+            .kept
+            .iter()
+            .map(|kept| format!("&mut {}", place(kept)))
+            .collect();
+        made.push_str(&format!(
+            "let mut {}: [&mut {ty}; {}] = [{}];",
+            self.slots,
+            self.kept.len(),
+            borrowed.join(", ")
+        ));
+        Some(made)
+    }
+
+    /// `stmt`, the view's statement of the chain, with the notes it fills
+    /// declared before it, none noted, and after it each later gate's local
+    /// taken from the notes: an absent chain notes none. The slots of the
+    /// entries it keeps are made before it by [`Self::kept_slots`].
     pub(super) fn around(&self, stmt: String) -> String {
         let mut before = String::new();
         if !self.kinds.is_empty() {
@@ -1659,30 +1708,6 @@ impl ChainNotes<'_> {
             ));
         }
         let mut after = String::new();
-        if let Some(first) = self.kept.first() {
-            let none: Vec<String> = self
-                .kept
-                .iter()
-                .map(|_| format!("{RUNTIME_CODEC}::Maybe::none()"))
-                .collect();
-            before.push_str(&format!(
-                "let mut {}: [{}; {}] = [{}];\n        ",
-                self.slots,
-                first.ty(),
-                self.kept.len(),
-                none.join(", ")
-            ));
-            let taken: Vec<String> = self
-                .kept
-                .iter()
-                .map(|kept| format!("_kept_{}", kept.id))
-                .collect();
-            after.push_str(&format!(
-                "\n        let [{}] = {};",
-                taken.join(", "),
-                self.slots
-            ));
-        }
         after.extend(
             self.kinds
                 .iter()
@@ -3151,6 +3176,57 @@ mod tests {
     use super::*;
     use crate::forge::model::ForgeDocument;
     use crate::DocumentLabel;
+
+    /// docs/adr/0227, amendment of 2026-12-22: the slots of the entries a
+    /// view keeps of a chain are made before its scan, each a borrow of the
+    /// place its entry is kept in, made none first: the local the view's value
+    /// is built of where it is read as a value, and its own field where it is
+    /// read into the place its caller names. A chain that keeps no entry makes
+    /// none.
+    ///
+    /// Turns red where `ChainNotes::kept_slots` borrows another place than
+    /// the kept field's, in another order, makes a place none in neither form,
+    /// or makes slots for a chain that keeps no entry.
+    #[test]
+    fn the_slots_of_kept_entries_borrow_the_place_each_entry_is_kept_in() {
+        let entry = "m::EntryView";
+        let kept = |id: &str, identity: u64| KeptField {
+            id: id.to_string(),
+            identity,
+            entry: entry.to_string(),
+        };
+        let mut notes = ChainNotes {
+            local: chain_notes_local("exts"),
+            kinds: Vec::new(),
+            ranked: Vec::new(),
+            kept: vec![kept("shm", 0x4), kept("value", 0x43)],
+            slots: chain_slots_local("exts"),
+            admit: None,
+            entry,
+        };
+        let ty = format!("{RUNTIME_CODEC}::Maybe<{entry}>");
+        assert_eq!(
+            notes.kept_slots(false),
+            Some(format!(
+                "let mut _kept_shm: {ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _kept_value: {ty} = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _slots_exts: [&mut {ty}; 2] = [&mut _kept_shm, &mut _kept_value];"
+            ))
+        );
+        assert_eq!(
+            notes.kept_slots(true),
+            Some(format!(
+                "_out.shm = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 _out.value = {RUNTIME_CODEC}::Maybe::none();\n        \
+                 let mut _slots_exts: [&mut {ty}; 2] = [&mut _out.shm, &mut _out.value];"
+            ))
+        );
+        notes.kept.clear();
+        assert_eq!(
+            (notes.kept_slots(false), notes.kept_slots(true)),
+            (None, None)
+        );
+    }
 
     /// The codec of the conformance resource `name`.
     fn codec(name: &str) -> CodecModel {

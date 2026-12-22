@@ -386,14 +386,19 @@ fn a_keep_whose_name_a_field_or_another_keep_has_is_refused() {
 /// docs/adr/0180, D6 and docs/adr/0225, D2, amendment of 2026-12-17: the view
 /// keeps each entry it names a field for by the scan itself, handed the slot
 /// of each rank as a constant the chain's admission makes of each kept
-/// identity and its slot, and the slots, each taken into its field after the
-/// scan; the chain's first entry is kept by the runtime's keep of it.
+/// identity and its slot, and the slots; the chain's first entry is kept by
+/// the runtime's keep of it. docs/adr/0227, amendment of 2026-12-22: the view
+/// keeps an entry, so it is read into the place its caller names, and each
+/// slot is a borrow of its field there, made none before the scan, with no
+/// array of slots taken into the fields after it.
 ///
 /// Turns red where `ChainNotes::rule_places` of `rust_view.rs` writes a slot
 /// other than the kept field's place, an identity other than the whole one, or
 /// a count other than the identities the document knows, where
-/// `ChainNotes::keep` hands the walk other slots, or where
-/// `ChainNotes::around` takes the slots into the fields out of order.
+/// `ChainNotes::keep` hands the walk other slots, where
+/// `ChainNotes::kept_slots` borrows the fields out of order or makes none of
+/// them none, or where `view_read_in_place` of `codec.rs.jinja2` reads a
+/// view that keeps an entry by its value read.
 #[test]
 fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     let code = rust_of_admitted_chain();
@@ -402,9 +407,11 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
     for said in [
         format!("pub ext_one: {runtime}Maybe<{entry}>,"),
         format!("pub ext_two: {runtime}Maybe<{entry}>,"),
+        format!("_out.ext_one = {runtime}Maybe::none();"),
+        format!("_out.ext_two = {runtime}Maybe::none();"),
         format!(
-            "let mut _slots_extensions: [{runtime}Maybe<{entry}>; 2] = \
-             [{runtime}Maybe::none(), {runtime}Maybe::none()];"
+            "let mut _slots_extensions: [&mut {runtime}Maybe<{entry}>; 2] = \
+             [&mut _out.ext_one, &mut _out.ext_two];"
         ),
         // The scan keeps each entry by the rank its admission reads, in the
         // slot of the field it is kept in, a run of the tables of the codec's
@@ -419,13 +426,20 @@ fn the_rust_view_keeps_an_entry_from_its_one_scan_of_the_chain() {
             "let mut _keep: {runtime}Kept<'_, {entry}, 0, _, _> = {runtime}Kept::new([])\
              .keeping(&mut _slots_extensions).heading(&mut _first);"
         ),
-        "let [_kept_ext_one, _kept_ext_two] = _slots_extensions;".to_string(),
-        "ext_one: _kept_ext_one,".to_string(),
-        "ext_two: _kept_ext_two,".to_string(),
     ] {
         assert!(
             code.contains(&said),
             "codec_chain_admit does not print `{said}`:\n{code}"
+        );
+    }
+    for unsaid in [
+        "= _slots_extensions;",
+        "_kept_ext_one",
+        "*_out = Self::read_with(cursor, _hook);",
+    ] {
+        assert!(
+            !code.contains(unsaid),
+            "codec_chain_admit reads a kept entry by a copy (`{unsaid}`):\n{code}"
         );
     }
 }
