@@ -2053,7 +2053,17 @@ impl Analysis<'_, '_> {
                 };
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                        let result = arith(*op, l, r);
+                        let mut result = arith(*op, l, r);
+                        // A difference the ranges of its sides let leave its
+                        // type is as narrow as what the facts that reach here
+                        // prove of it: past `a <= b ||`, `a - b` is at least
+                        // 1, whatever ranges `a` and `b` hold.
+                        if *op == BinOp::Sub && !result.within(own) {
+                            result = difference(env, left, right)
+                                .map(|proven| result.clamp(proven))
+                                .filter(|narrowed| narrowed.lo <= narrowed.hi)
+                                .unwrap_or(result);
+                        }
                         if result.within(own) {
                             self.safe_at(node, expr, Proof::Arithmetic);
                         } else {
@@ -2677,6 +2687,24 @@ fn entailed(env: &Env, a: &Term, b: &Term) -> Option<i128> {
         }
     }
     dist.get(a).copied()
+}
+
+/// What the facts at `env` prove of `left - right` where each side is a term
+/// plus a constant ([`linear_form`]): at most the bound the zone and the
+/// ranges entail on the difference of the terms, and at least the negation of
+/// the one on its reverse, each moved by the constants. An end nothing bounds
+/// is the widest an `i128` holds. `None` where neither side is such a form.
+fn difference(env: &Env, left: &TypedExpr, right: &TypedExpr) -> Option<Interval> {
+    let ((lt, lk), (rt, rk)) = (linear_form(left)?, linear_form(right)?);
+    let shift = lk.checked_sub(rk)?;
+    let hi = entailed(env, &lt, &rt).and_then(|d| d.checked_add(shift));
+    let lo = entailed(env, &rt, &lt)
+        .and_then(i128::checked_neg)
+        .and_then(|d| d.checked_add(shift));
+    (hi.is_some() || lo.is_some()).then_some(Interval {
+        lo: lo.unwrap_or(i128::MIN),
+        hi: hi.unwrap_or(i128::MAX),
+    })
 }
 
 /// Whether `index`, whose range is `range`, is proven inside `collection` at
@@ -5350,6 +5378,41 @@ mod tests {
         stmts.push(ret("n"));
         judge(&[], None, &stmts, &ctx, &BTreeMap::new())
             .expect("every expression of a unit-test body types")
+    }
+
+    /// A short-circuit guard is read by the operation it guards, as far as
+    /// what it says of a difference: in `a || b`, `b` is judged where `a`
+    /// failed, in `a && b` where `a` held, and each branch of a conditional
+    /// where its test says so. `v <= top || v - top !== 1` subtracts only
+    /// where `v` is above `top`, which no range of either says.
+    #[test]
+    fn a_difference_a_short_circuit_guard_holds_positive_is_proven() {
+        let names = [("v", SceType::Uint32), ("top", SceType::Uint32)];
+        for guarded in [
+            "v <= top || v - top !== 1",
+            "v > top && v - top === 1",
+            "v < top || v - top > 3",
+            "!(v <= top) && v - top - 1 < 9",
+        ] {
+            let body = [if_(guarded, vec![ret("v")]), ret("top")];
+            assert!(analyse(&names, &[], &body).is_empty(), "{guarded}");
+        }
+        let body = [ret("v > top ? v - top : 0")];
+        assert!(
+            analyse_returning(&names, &[], Some(SceType::Uint32), &body).is_empty(),
+            "a conditional's branch"
+        );
+        // Where nothing holds `v` at least `top`, the difference can fall
+        // below 0, and is refused.
+        for unguarded in ["v - top !== 1", "v >= 1 && v - top !== 1"] {
+            let body = [if_(unguarded, vec![ret("v")]), ret("top")];
+            assert!(
+                analyse(&names, &[], &body)
+                    .iter()
+                    .any(|(expr, kind)| expr == unguarded && *kind == HazardKind::Overflow),
+                "{unguarded}"
+            );
+        }
     }
 
     /// A counter guarded by the loop around an inner loop keeps, after both,
