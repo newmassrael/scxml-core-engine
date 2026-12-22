@@ -550,6 +550,16 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     replaced (`replace(cookie, 1, 1, 'FF'O)`), and passes at 2 ms.
   - `meets_a_short_cookie`: the same batch with a cookie of one octet, which holds no octet at index 1: the send is
     a dynamic error, and the test case ends with `error` at 1 ms with nothing sent.
+- **`keepalive_suite`** (`sce-build/tests/fixtures/ttcn3_export/`, ADR 0091's amendment of 2026-12-22 on a timer's
+  duration) is exported and validated and replayed on all seven backends, its runner `keepalive_suite_runner` (Go:
+  `cmd/keepalive_suite_runner`), each test case from one trace of no inputs under `runs/keepalive_suite/traces/`, the
+  suite's module parameters a lease of 10 s, a `per` of 3 and a `spare` of 0:
+  - `keeps_alive`: a timer started for `lease / per`, 3333333 microseconds, the exact fraction truncated once, then
+    for `lease * 3 / 2`, 15 s; the tester passes at 18333333 microseconds.
+  - `divides_by_zero`: a timer started for `lease / spare`, a division by zero, which ends the test case with `error`
+    at 0.
+  - `meets_a_negative_duration`: a timer started for `per - lease`, seven seconds less than none, a negative timer
+    value, which ends the test case with `error` at 0.
 - **Every test case of `runtime_suite` has a trace and an expected log.** The
   traces are `sce-build/tests/fixtures/test_profile/runtime/traces/<test case>.json`, written by hand, each the
   inputs the tests' system adapter gives that test case (§10.2):

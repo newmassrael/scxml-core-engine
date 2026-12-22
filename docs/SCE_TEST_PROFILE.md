@@ -242,7 +242,8 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 ### 4.7 P7 — Timers
 
 - **Form**: `<sce:test-timer id="T" duration="500ms"/>` declares a timer, with an optional default duration.
-  `<sce:start-timer timer="T" duration="…"/>` starts it, with the default duration if none is given.
+  `<sce:start-timer timer="T" duration="…"/>` starts it, with the default duration if none is given, and
+  `<sce:start-timer timer="T" durationexpr="…"/>` starts it for a duration computed from the module parameters.
   `<sce:stop-timer timer="T"/>` stops it.
 - **Step**:
   - start: `STATUS := RUNNING`, `ACT-DURATION` and `TIME-LEFT` set to the duration. Starting a running timer restarts
@@ -253,6 +254,28 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
   - timeout branch: P2.
 - **Durations** are written in SCXML's delay syntax (§scxml-6.2) and must be whole microseconds. They are exported as
   `float` seconds whose decimal value is exact (§9.2).
+- **A duration of the module parameters** is -1 §23.2's `T.start(e)` with `e` an expression the suite configures,
+  as `lease / T_KA_PER_LEASE`. `durationexpr` is an expression of seconds over decimal integers and the component's
+  integer module parameters (§11.5), joined by `+`, `-`, `*` and `/`, the latter two binding tighter, each grouping
+  to the left, and parentheses; a start writes at most one of `duration` and `durationexpr`.
+  - **Exact, then rounded once.** The value is computed as the one fraction it is: `a/b + c/d` is
+    `(a*d + c*b) / (b*d)`, `a/b - c/d` is `(a*d - c*b) / (b*d)`, `a/b * c/d` is `(a*c) / (b*d)` and `a/b / c/d` is
+    `(a*d) / (b*c)`, so the numerator and the denominator hold no division. The duration is the numerator's microseconds divided by the denominator,
+    truncated toward zero, the one rounding; `lease / 3` with a lease of 10 s is 3333333 microseconds, and
+    `lease / 3 * 3` is 10 s, not 9.999999 s.
+  - **Dynamic errors.** A denominator of zero, which is a division by zero anywhere in the expression, and a negative
+    duration are each a dynamic error of the start (P13), as each is in TTCN-3 (-1 §7.1.1, §23.2): the test case
+    ends with `error` and the timer does not start. A negative fraction of less than a microsecond truncates to
+    zero and is no error.
+  - **The clock's range.** Every part of the numerator and the denominator, and the numerator's microseconds, stay
+    within a signed 64-bit integer for every value of the types of the module parameters the expression reads, or
+    the start is refused where the component is read (`test-profile/duration`). So no duration passes the
+    microseconds the clock counts to, and every runtime computes it in one `int64`: a module parameter of
+    `uint64` or `int64` is refused, and so is a product of two of `uint32`.
+  - **Export.** TTCN-3's integers are unbounded and its integer division truncates toward zero, so the export
+    writes the fraction in them and `int2float` of its microseconds over a million, the float of seconds `T.start`
+    takes: `T.start(int2float(N * 1000000 / D) / 1000000.0)`, every operation of `N` and `D` in parentheses (E10).
+    A literal `lease / T_KA_PER_LEASE` would divide integers and truncate there, and `T.start` takes no integer.
 - **Adopts**: -4 §8.3.2.4, §9.48, §9.52, §9.54, §9.55; -1 §23.
 - A test timer is one-shot. The periodic `timer` kind (`SCE_FORGE.md` §4.10) is not a test timer.
 
@@ -468,7 +491,7 @@ and each rule names the construct of the semantics above that it preserves.
 | E7 | the branches of an atomic state and of its ancestors | the alternatives of that `alt`, in the order of P3: the state's own, then each ancestor's. The ancestors' branches are written as alternatives of each alt rather than as activated altsteps: an altstep cannot `goto` out of itself (-1 §19.8, restriction a), and P3 shows the two orders are the same | P3, P5 |
 | E8 | a branch | `[guard] p.receive(t) -> value v { … }`, the redirect a list `(v, x := f)` where the branch's value redirect stores parts of the message (-1 §22.2.2), `[guard] T.timeout { … }`, or `[guard] c.done { … }`, whose block is the statically computed exit actions, transition content and entry actions of that branch from that atomic state, then `goto` its target's atomic state. With no `<parallel>` and no `<history>`, the exit and entry sets of a transition from a given atomic state are fixed, so they are computed by the exporter | P2, P4 |
 | E9 | `<send>` to a port | `p.send(t)` with the specific template | P6 |
-| E10 | `<sce:start-timer>`, `<sce:stop-timer>` | `T.start(d)`, `T.stop`, with `d` as an exact decimal of seconds | P7 |
+| E10 | `<sce:start-timer>`, `<sce:stop-timer>` | `T.start(d)`, `T.stop`, with `d` as an exact decimal of seconds, or for a `durationexpr` `int2float(N * 1000000 / D) / 1000000.0` of its numerator `N` and its denominator `D` (P7) | P7 |
 | E11 | `<invoke>` of a PTC; leaving its state | `c := CT.create`, the configuration's `connect` and `map` for it, `c.start(f())`; on leaving, `c.kill` | P9 |
 | E12 | a top-level `<final>` | `return` from the function, which ends the component | P10 |
 | E13 | `<sce:setverdict>`, `<log>` | `setverdict(v, reason)`, `log(…)` | P12, P8 |
@@ -776,7 +799,8 @@ machine to do (`ttcn3_export::macrostep`). The validator of §9.4 computes them 
 
 Executable content is written statement for statement: `p.send(t)` (E9); `T.start(d)` with `d` the exact decimal of
 the duration's seconds, read from its whole number of microseconds (`0.5`, `0.000001`, never a rounded binary
-float), `T.start` for a timer's default, and `T.stop` (E10); `setverdict(v, reason)` with `inconc` for
+float), `T.start(int2float(N * 1000000 / D) / 1000000.0)` for a `durationexpr` of the fraction `N / D` (P7),
+`T.start` for a timer's default, and `T.stop` (E10); `setverdict(v, reason)` with `inconc` for
 `inconclusive`, and `log(…)` with the label and the value (E13); `<assign>` as `v := e`, and `<if>`, `<elseif>` and
 `<else>` as `if` and `else`. Any other element is refused by name.
 
@@ -1160,7 +1184,8 @@ that passes leaves `running`, which removes the helper (P9). No status in time f
   - `<sce:setverdict value="pass|inconclusive|fail|none" reason="<expr>"/>` (P12), where `reason` is optional and is
     an `sce-static` expression of type `string`;
   - `<sce:start-timer timer="T" duration="…"/>` and `<sce:stop-timer timer="T"/>` (P7). A start with no `duration`
-    needs a default on the timer.
+    needs a default on the timer. A start may write `durationexpr="…"` instead, an expression of seconds over the
+    component's integer module parameters (P7).
 
   Each is executable content like `<assign>`: it runs in its place among the other elements of its block, in
   document order (§scxml-4.1). So a `reason` read in a receive branch reads the received message as the branch's
@@ -1203,7 +1228,11 @@ that passes leaves `running`, which removes the helper (P9). No status in time f
 - **A PTC** is `<invoke type="http://sce.dev/ext/test-component" src="<test-component document>" id="<id>"/>`, with
   a literal `id` and no `idlocation`, `autoforward`, `<param>`, `<content>` or `<finalize>`. The id is the PTC's name in
   the configuration (§11.6).
-- Refused, besides §8.2: a duration that is not whole microseconds; `sce:template-args` whose length differs from the
+- Refused, besides §8.2: a duration that is not whole microseconds; a start that writes both `duration` and
+  `durationexpr` (`validation/exactly-one-attribute`); a `durationexpr` that is no expression of P7, that reads a
+  variable that is no module parameter, or a module parameter of no integer type, or whose parts may pass a signed
+  64-bit integer (`test-profile/duration`), or that reads a name the component does not declare
+  (`validation/invalid-attribute`); `sce:template-args` whose length differs from the
   template's parameter count, or whose variable types differ from the parameters'; a port or timer declared twice;
   a reference to a port, timer or template the component does not declare or import.
 
@@ -1519,7 +1548,9 @@ backend):
   branch's match asks the runtime for the snapshot's head under its template's record's event and calls the
   template's `match` on it, so the machine includes the unit of every template it uses;
 - `<sce:setverdict>`, `<sce:start-timer>` and `<sce:stop-timer>` are calls on the component's
-  `SCE::Test::ComponentContext`, a duration in whole microseconds, a timer's own where the statement writes none;
+  `SCE::Test::ComponentContext`, a duration in whole microseconds, a timer's own where the statement writes none,
+  and a `durationexpr` as the numerator and the denominator of its fraction (`startTimerSeconds`), each module
+  parameter read as a `std::int64_t`, which the context divides;
 - a `<log>` is recorded in the test log through the same context, with `NOW` and the component, its label and its
   value as the engine's log shows them (P8), and never in the engine's log;
 - a send names its template's record's event and hands the test-port processor the specific template's value,
