@@ -103,8 +103,8 @@
 {#- The value a view is: a struct literal of its fields, each the local its
     statement read it into, a field that may be absent held as the runtime's
     `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by,
-    and each entry it keeps of a chain, as the chain's scan kept it
-    (`view_kept`, docs/adr/0180, D6). A group's
+    and each entry it keeps of a chain, the local the chain's scan kept it in
+    (`view_kept`, `view_tlv_chain_kept_slots`, docs/adr/0180, D6). A group's
     construction holds what the gates the reads found say of its elements, which
     a frame the reader refused need not, so a refused frame is the view's
     default; the verdict is the reader's. #}
@@ -137,10 +137,13 @@
         }
 {% endmacro %}
 {#- The view read into the place its caller names (docs/adr/0227): each field
-    stored into `_out` as `view_literal` builds it, and each entry kept of a
-    chain. A body read where it stands, an embedded body whose statement reads
-    it in place (`view_embed_in_place_stmt`) and the arm of the variant, is in
-    its place already and is stored by no statement here. A group is built
+    stored into `_out` as `view_literal` builds it. A body read where it
+    stands, an embedded body whose statement reads it in place
+    (`view_embed_in_place_stmt`) and the arm of the variant, is in its place
+    already and is stored by no statement here, and so is each entry kept of a
+    chain, which the walk keeps in its field of `_out`
+    (`view_tlv_chain_kept_slots_in_place`, docs/adr/0227, amendment of
+    2026-12-22). A group is built
     from its elements only on a frame the reader did not refuse, as
     `view_literal` builds it; a refused frame leaves `_out` holding what the
     reads made of it, which the caller's verdict says is not to be read. #}
@@ -163,9 +166,6 @@
 {% else %}
         _out.{{ field.id }} = {{ field.id }};
 {% endif %}
-{% endfor %}
-{% for kept in view_kept %}
-        _out.{{ kept.id }} = _kept_{{ kept.id }};
 {% endfor %}
 {% endmacro %}
 {#- The eager form's store of what its statements read into locals: a group
@@ -235,6 +235,9 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
+{% if view_decode and field.view_tlv_chain_kept_slots is defined %}
+        {{ field.view_tlv_chain_kept_slots_in_place if view_in_place else field.view_tlv_chain_kept_slots }}
+{% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
 {% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
@@ -520,6 +523,9 @@
 {% if field.is_repeat %}
         {{ field.view_repeat_decode_stmt if view_decode else field.repeat_decode_stmt }}
 {% elif field.is_tlv_chain %}
+{% if view_decode and field.view_tlv_chain_kept_slots is defined %}
+        {{ field.view_tlv_chain_kept_slots_in_place if view_in_place else field.view_tlv_chain_kept_slots }}
+{% endif %}
         {{ (field.view_tlv_chain_decode_stmt_shaped if shaped_read else field.view_tlv_chain_decode_stmt) if view_decode else field.tlv_chain_decode_stmt }}
 {% elif field.is_embed %}
 {% if view_decode and view_in_place and field.view_embed_in_place_stmt is defined %}
