@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The runner program of the generated suite `cookie_suite`
+//! (docs/SCE_TTCN3_LANE.md §4, §12): every test case a world selects, run
+//! against its recorded input trace, its canonical test log written beside the
+//! others. The program is the suite's unit's `main`, which sce-codegen writes
+//! from `sce-build/tests/fixtures/ttcn3_export/cookie_suite.scxml`; this target
+//! only makes it a program.
+//!
+//! ```text
+//! cookie_suite_runner --trace-dir <dir> --log-dir <dir> [--record-dir <dir>] [--world <feature>,...] [--module-parameter <id>=<value>]...
+//! ```
+
+fn main() -> std::process::ExitCode {
+    sce_rust_tests::integration::static_datamodel::cookie_suite::main()
+}

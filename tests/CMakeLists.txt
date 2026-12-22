@@ -1110,14 +1110,24 @@ foreach(_JOB_DOCUMENT tester_and_helper completes_in_time job_suite)
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/${_JOB_DOCUMENT}.scxml
     )
 endforeach()
-foreach(_TTCN3_EXPORT_COMPONENT orders_tester nested_tester)
+# cookie_suite: the records, the union, its tag and the templates its tester matches and
+# sends, generated here beside the component.
+foreach(_TTCN3_EXPORT_RECORD chunk_kind cookie_init chunk chunk_batch cookie_echo batch_with_init
+                             echo_changed)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_RECORD}.scxml
+    )
+endforeach()
+foreach(_TTCN3_EXPORT_COMPONENT orders_tester nested_tester cookie_tester)
     sce_add_state_machine(
         TARGET static_datamodel_generated_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_COMPONENT}.scxml
     )
 endforeach()
 foreach(_TTCN3_EXPORT_DOCUMENT orders_configuration orders_case orders_suite
-                               nested_configuration nested_case nested_suite)
+                               nested_configuration nested_case nested_suite
+                               cookie_configuration echoes_the_cookie meets_a_short_cookie cookie_suite)
     sce_add_algorithm(
         TARGET static_datamodel_generated_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_TTCN3_EXPORT_DOCUMENT}.scxml

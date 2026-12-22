@@ -62,6 +62,7 @@ const BOUNDARY: &str = "boundary_suite";
 const JOB: &str = "job_suite";
 const ORDERS: &str = "orders_suite";
 const NESTED: &str = "nested_suite";
+const COOKIE: &str = "cookie_suite";
 
 /// job_suite's one test case, which every matcher of `every_matcher` runs in.
 const COMPLETES: Run = run(JOB, "completes_in_time");
@@ -70,6 +71,9 @@ const COMPLETES: Run = run(JOB, "completes_in_time");
 const ORDERED: Run = run(ORDERS, "orders_case");
 /// nested_suite's one test case, whose component nests its states.
 const NESTS: Run = run(NESTED, "nested_case");
+/// cookie_suite's test case whose tester stores a cookie by a value redirect
+/// and sends it back with one octet replaced.
+const ECHOES: Run = run(COOKIE, "echoes_the_cookie");
 
 /// The runs whose component leaves the state that invoked a PTC while the PTC
 /// still runs, which kills it (P9).
@@ -184,6 +188,10 @@ const ROWS: &[Row] = &[
                 what: "union matching",
                 runs: &[ORDERED],
             },
+            Aspect {
+                what: "a byte string with octets replaced",
+                runs: &[ECHOES],
+            },
         ],
     },
     Row {
@@ -280,10 +288,16 @@ const ROWS: &[Row] = &[
     },
     Row {
         concept: "`alt` with receive branches",
-        aspects: &[Aspect {
-            what: "a receive branch beside a timeout branch",
-            runs: &[run(RUNTIME, "answers_the_job")],
-        }],
+        aspects: &[
+            Aspect {
+                what: "a receive branch beside a timeout branch",
+                runs: &[run(RUNTIME, "answers_the_job")],
+            },
+            Aspect {
+                what: "a value redirect of a part of the message",
+                runs: &[ECHOES],
+            },
+        ],
     },
     Row {
         concept: "`timer`",
@@ -363,7 +377,10 @@ const ERRORS: &[Aspect] = &[
     },
     Aspect {
         what: "a dynamic error",
-        runs: &[run(BOUNDARY, "sends_to_a_removed_ptc")],
+        runs: &[
+            run(BOUNDARY, "sends_to_a_removed_ptc"),
+            run(COOKIE, "meets_a_short_cookie"),
+        ],
     },
 ];
 

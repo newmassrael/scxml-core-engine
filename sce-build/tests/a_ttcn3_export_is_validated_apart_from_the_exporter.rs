@@ -54,6 +54,7 @@ fn suites() -> Vec<PathBuf> {
         manifest_dir().join("tests/fixtures/test_profile/boundary/boundary_suite.scxml"),
         codecs_suite(),
         manifest_dir().join("tests/fixtures/test_profile/codec_message/codec_message_suite.scxml"),
+        manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml"),
     ]
 }
 
@@ -313,6 +314,32 @@ fn a_timer_started_for_another_duration_is_found() {
     );
     let found = violations(&suite, &export.types_module, &changed, &export.witness);
     assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+}
+
+/// A receive that stores another field of the message than the branch's
+/// value redirect (-1 §22.2.2), and one that stores none.
+#[test]
+fn a_value_redirect_of_another_field_is_found() {
+    let suite = manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml");
+    let export = exported(&suite);
+    let written = "-> value (cookie := messages[1].init.cookie)";
+    for changed in [
+        export.behaviour_module.replacen(
+            written,
+            "-> value (cookie := messages[0].init.cookie)",
+            1,
+        ),
+        export
+            .behaviour_module
+            .replacen(&format!(" {written}"), "", 1),
+    ] {
+        assert_ne!(
+            changed, export.behaviour_module,
+            "the tester's receive stores the cookie of the second chunk"
+        );
+        let found = violations(&suite, &export.types_module, &changed, &export.witness);
+        assert_eq!(codes(&found), ["form"], "{}", lines(&found));
+    }
 }
 
 /// A branch whose witness claims it exits no state, where it exits

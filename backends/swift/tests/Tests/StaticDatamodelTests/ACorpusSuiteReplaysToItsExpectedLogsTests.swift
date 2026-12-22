@@ -153,4 +153,16 @@ final class ACorpusSuiteReplaysToItsExpectedLogsTests: XCTestCase {
                 name: "nested_suite", suite: NestedSuite.suite(),
                 parameter: NestedSuite.moduleParameter(id:literal:), world: "", verdicts: "nested_case pass\n"))
     }
+
+    /// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an init, whose cookie the
+    /// tester stores by a value redirect and sends back with its octet at the index 1 replaced, passing
+    /// at 2 ms; and a cookie of one octet, too short for the replacement, a dynamic error of the send
+    /// (§5.2, P13).
+    func testTheCookieSuiteReplaysToItsExpectedLogs() throws {
+        try replays(
+            CorpusReplayed(
+                name: "cookie_suite", suite: CookieSuite.suite(),
+                parameter: CookieSuite.moduleParameter(id:literal:), world: "",
+                verdicts: "echoes_the_cookie pass\nmeets_a_short_cookie error\n"))
+    }
 }

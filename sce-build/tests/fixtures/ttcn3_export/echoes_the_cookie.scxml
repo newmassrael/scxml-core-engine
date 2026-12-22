@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.7: a test case of the cookie suite
+     whose trace gives a cookie of four octets, which the tester sends back
+     changed. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="echoes_the_cookie"
+       sce:configuration="CookieConfiguration">
+  <sce:import kind="test-configuration" src="cookie_configuration.scxml"
+              as="CookieConfiguration"/>
+</scxml>

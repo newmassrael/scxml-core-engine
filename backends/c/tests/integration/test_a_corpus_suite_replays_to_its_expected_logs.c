@@ -27,6 +27,7 @@
 #include <sce/test/runner.h>
 
 #include "boundary_suite.h"
+#include "cookie_suite.h"
 #include "job_suite.h"
 #include "nested_suite.h"
 #include "orders_suite.h"
@@ -248,6 +249,7 @@ static boundary_suite_storage_t boundary_storage;
 static job_suite_storage_t job_storage;
 static orders_suite_storage_t orders_storage;
 static nested_suite_storage_t nested_storage;
+static cookie_suite_storage_t cookie_storage;
 
 // docs/SCE_TTCN3_LANE.md §12.2: signed and 64-bit integers in a message, the
 // verdicts `fail` and `none`, the two ways to `error` a document leads a run to,
@@ -285,11 +287,21 @@ static void the_nested_suite_replays_to_its_expected_logs(void) {
             "nested_case pass\n");
 }
 
+// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an init,
+// whose cookie the tester stores by a value redirect and sends back with its
+// octet at the index 1 replaced, passing at 2 ms; and a cookie of one octet, too
+// short for the replacement, a dynamic error of the send (§5.2, P13).
+static void the_cookie_suite_replays_to_its_expected_logs(void) {
+    replays("cookie_suite", cookie_suite_suite(&cookie_storage), cookie_suite_module_parameter, "",
+            "echoes_the_cookie pass\nmeets_a_short_cookie error\n");
+}
+
 int main(void) {
     the_boundary_suite_replays_to_its_expected_logs();
     the_job_suite_replays_to_its_expected_logs();
     the_orders_suite_replays_to_its_expected_logs();
     the_nested_suite_replays_to_its_expected_logs();
+    the_cookie_suite_replays_to_its_expected_logs();
     if (failures != 0) {
         (void)fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

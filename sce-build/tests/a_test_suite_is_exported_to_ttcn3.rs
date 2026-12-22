@@ -48,6 +48,13 @@ fn orders_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/orders_suite.scxml")
 }
 
+/// The suite whose tester stores a byte string read inside a union
+/// alternative inside a list element by a value redirect, and sends it back
+/// with one octet replaced (docs/SCE_TEST_PROFILE.md §11.4, §11.5).
+fn cookie_suite() -> PathBuf {
+    manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml")
+}
+
 fn codecs_suite() -> PathBuf {
     manifest_dir().join("tests/fixtures/ttcn3_export/codecs_suite.scxml")
 }
@@ -65,6 +72,7 @@ fn suites() -> Vec<PathBuf> {
         orders_suite(),
         codecs_suite(),
         codec_message_suite(),
+        cookie_suite(),
     ]
 }
 
@@ -380,6 +388,50 @@ order_line_exact } length(0 .. 4),
   voucher_code := '00FF10A0'O
 };"
     );
+}
+
+/// The suite of `fixtures/ttcn3_export/cookie_suite.scxml`
+/// (docs/SCE_TEST_PROFILE.md §11.4, §11.5): the template the tester sends
+/// writes its octet as ES 201 873-1 Annex C's `replace`, and the receive
+/// branch stores the cookie of the batch's second chunk by a value redirect,
+/// `-> value (v := f)` (§22.2.2), before the block of the branch runs.
+#[test]
+fn the_cookie_suite_is_exported() {
+    let export = exported(&cookie_suite());
+    assert_eq!(export.suite, "cookie_suite");
+    assert_eq!(
+        names(&export.templates),
+        ["batch_with_init", "echo_changed"]
+    );
+    assert_eq!(
+        definition(&export.templates, "batch_with_init"),
+        "template chunk_batch batch_with_init := {
+  messages := { { ping := {} }, { init := { cookie := ? } } }
+};"
+    );
+    assert_eq!(
+        definition(&export.templates, "echo_changed"),
+        "template cookie_echo echo_changed(octetstring cookie) := {
+  cookie := replace(cookie, 1, 1, 'FF'O)
+};"
+    );
+    assert!(
+        export.types_module.contains(
+            "type union chunk {
+  cookie_init init,
+  record {} ping
+}"
+        ),
+        "{}",
+        export.types_module
+    );
+    let tester = definition(&export.functions, "f_cookie_tester_in_cookie_configuration");
+    for line in [
+        "    [] sut.receive(batch_with_init) -> value (cookie := messages[1].init.cookie) {\n",
+        "      settle.start;\n      sut.send(echo_changed(cookie));\n      goto echoing;\n",
+    ] {
+        assert!(tester.contains(line), "{line:?} is not in {tester}");
+    }
 }
 
 /// The suite of `fixtures/ttcn3_export/codecs_suite.scxml` (docs/adr/0102,

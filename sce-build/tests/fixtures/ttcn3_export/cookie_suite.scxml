@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/SCE_TEST_PROFILE.md §11.4, §11.5: a suite whose tester stores a
+     byte string read inside a union alternative inside a list element and
+     sends it back with one octet replaced, and meets a cookie too short for
+     the replacement. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="cookie_suite">
+  <sce:import kind="test-case" src="echoes_the_cookie.scxml" as="EchoesTheCookie"/>
+  <sce:import kind="test-case" src="meets_a_short_cookie.scxml" as="MeetsAShortCookie"/>
+  <sce:execute test-case="EchoesTheCookie" guard="5s"/>
+  <sce:execute test-case="MeetsAShortCookie" guard="5s"/>
+</scxml>

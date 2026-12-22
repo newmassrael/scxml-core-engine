@@ -232,6 +232,11 @@ const CORPUS_RUNS: &[CorpusRuns] = &[
         document: "tests/fixtures/ttcn3_export/nested_suite.scxml",
         cases: &["nested_case"],
     },
+    CorpusRuns {
+        suite: "cookie_suite",
+        document: "tests/fixtures/ttcn3_export/cookie_suite.scxml",
+        cases: &["echoes_the_cookie", "meets_a_short_cookie"],
+    },
 ];
 
 /// docs/SCE_TTCN3_LANE.md §10.4, §12: every committed trace of each other

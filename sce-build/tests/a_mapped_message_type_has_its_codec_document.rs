@@ -33,7 +33,11 @@ use sce_build::DocumentLabel;
 /// with docs/adr/0101 Landing order step 6, each with its first field that is a
 /// composition (a list, a record or a union): a CBOR entry holds it (section 1),
 /// and no backend generates such an entry yet (section 5.4).
-const NO_CODEC_FORM: &[(&str, &str)] = &[("job_status", "codes"), ("order_placed", "lines")];
+const NO_CODEC_FORM: &[(&str, &str)] = &[
+    ("job_status", "codes"),
+    ("order_placed", "lines"),
+    ("chunk_batch", "messages"),
+];
 
 /// The type a field written `ty` is, every bound inside it: the one type
 /// grammar's reading (docs/adr/0086, section 1); `None` for a text the grammar
