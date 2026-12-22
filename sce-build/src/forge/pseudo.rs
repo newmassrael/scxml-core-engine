@@ -135,7 +135,7 @@
 //!     (state|parallel|final) <id> [initial <s>] [initial-children <s>...]
 //!       (a head clause whose value is not one word moves to its own
 //!        line in the body, same keyword, value to end of line)
-//!         [history <h> default <s>] [unhandled <e>...]:
+//!         [history <h> default <s>] [unhandled <e>...] [takes <j>...]:
 //!       req <id>
 //!       on entry: / on exit: / on initial:
 //!         <action>...
@@ -149,7 +149,7 @@
 //!         [srcexpr <e>] [contentexpr <e>] [candidates <p>...]
 //!         [mesh-target <t>] [mesh-transport <t>]
 //!         [target (src|srcexpr) <s>] [event <e>] [deadline <n>ms]
-//!         [host-served]
+//!         [host-served] [operation <alias>.<operation>] [observes <stream>]
 //!         child:
 //!           <the inline machine, rendered the same way>
 //!       done:
@@ -355,10 +355,10 @@
 //! A `<field-clause>` is any of `max-size <n>`,
 //! `quantity <scale> <offset> <unit>`, `retain <scope>`, `initial <value>`,
 //! `since <n>`, `optional-since <n>`, `default <text>`, `sensitivity <mark>`,
-//! `lent`, `default-covers <a> <b> ...`, `= <expr>`, each written only when the
-//! model carries it, always in that order. A retained field carries both
-//! of the middle two (`retain nvm initial 7`); a field a transform reads
-//! through `previous()` carries `initial` alone.
+//! `valid-time from`, `lent`, `default-covers <a> <b> ...`, `= <expr>`, each
+//! written only when the model carries it, always in that order. A retained
+//! field carries both of the middle two (`retain nvm initial 7`); a field a
+//! transform reads through `previous()` carries `initial` alone.
 //!
 //! ⚠ `= <expr>` comes LAST because of the rule above: it is the line's
 //! one free-text value, so anything after it is unreachable to a reader.
@@ -1954,6 +1954,11 @@ fn render_typed_field<T>(f: &ForgeField<T>, ty: &str, out: &mut Out<'_>) {
     if let Some(mark) = f.sensitivity {
         let _ = write!(line, " sensitivity {}", mark.name());
     }
+    // The field an entry of the event journal holds from, its valid time
+    // (`sce:valid-time="from"`, docs/adr/0114, D5), a clause of two words.
+    if f.valid_time {
+        line.push_str(" valid-time from");
+    }
     // A field that holds a slot a pool lent in place of its bytes
     // (docs/adr/0111, D7), a clause of one word.
     if f.lent {
@@ -3401,6 +3406,17 @@ fn render_seam(m: &SeamModel) -> Vec<Node> {
                 if let Some(us) = op.returns_within_us {
                     out.line(&format!("returns within {us}us"));
                 }
+                // docs/adr/0243, D1 and D2: an operation whose call ends off
+                // the engine's thread, and one that pulls, with the records a
+                // change of its page may be.
+                if op.waits {
+                    out.line("waits");
+                }
+                if let Some(pull) = &op.pull {
+                    let page: Vec<String> =
+                        pull.page.iter().map(|a| text(a).into_owned()).collect();
+                    out.line(&format!("pull page {}", page.join(" ")));
+                }
                 seam_frame_lines(out, &op.modifies);
                 seam_contract_lines(out, &op.requires, &op.ensures);
             });
@@ -3770,6 +3786,7 @@ fn statechart_gap(m: &crate::model::SCXMLModel) -> Option<&'static str> {
         if s.initial_children
             .iter()
             .chain(s.unhandled.iter())
+            .chain(s.takes.iter())
             .any(|e| e.chars().any(char::is_whitespace))
         {
             return Some("a state id list whose entry carries whitespace");
@@ -4202,6 +4219,21 @@ fn render_invoke(inv: &crate::model::Invoke, out: &mut Out<'_>) -> Result<(), Un
                 if !i.payload_schema.is_empty() {
                     out.line(&format!("payload-record {}", text(&i.payload_schema)));
                 }
+                // A call of a seam (docs/adr/0170, the amendment of order
+                // step 6): the operation `sce:operation` names, and the
+                // observed stream a call of an operation that pulls appends
+                // its page to (`sce:observes`, docs/adr/0243, D2). What the
+                // build derives of the seam's declaration is no clause.
+                if let Some(call) = &i.seam_call {
+                    out.line(&format!(
+                        "operation {}.{}",
+                        text(&call.alias),
+                        text(&call.operation)
+                    ));
+                    if let Some(stream) = &call.observes {
+                        out.line(&format!("observes {}", text(stream)));
+                    }
+                }
             }
         }
     });
@@ -4308,7 +4340,7 @@ fn head_inlinable(value: &str) -> bool {
         && !value.chars().any(char::is_whitespace)
         && !matches!(
             value,
-            "initial" | "initial-children" | "history" | "default" | "unhandled"
+            "initial" | "initial-children" | "history" | "default" | "unhandled" | "takes"
         )
 }
 
@@ -4361,6 +4393,12 @@ fn render_scxml_state(
     if !s.unhandled.is_empty() {
         let u: Vec<String> = s.unhandled.iter().map(|k| text(k).into_owned()).collect();
         place(&mut head, Word::Unhandled, u.join(" "));
+    }
+    // docs/adr/0243, D5: the journals a configuration that holds the state
+    // takes, each one word.
+    if !s.takes.is_empty() {
+        let t: Vec<String> = s.takes.iter().map(|j| text(j).into_owned()).collect();
+        place(&mut head, Word::Takes, t.join(" "));
     }
     head.push(Part::Glued(":".into()));
     out.line_of(head);
@@ -6443,6 +6481,51 @@ mod block_heads_carry_their_words_tests {
             "  init () -> enum:init_outcome",
             "  operation now() -> uint32",
             "    modifies last",
+        ] {
+            assert!(
+                page.lines().any(|l| l == line),
+                "{line:?} is not on the page:\n{page}"
+            );
+        }
+    }
+
+    /// docs/adr/0243, D1 and D2: an operation whose call waits says so on a
+    /// line of its block, and one that pulls names the records a change of its
+    /// page may be. Turns red if either line is left off the page.
+    #[test]
+    fn an_operation_that_waits_and_pulls_says_so_on_its_page() {
+        let src = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="asker_page">
+  <sce:operation name="ask" result="bool" waits="true">
+    <sce:param name="asked" type="bool"/>
+  </sce:operation>
+</scxml>"#;
+        let mut parsed = crate::forge::parser::parse_forge_with_imports(
+            src,
+            crate::DocumentLabel {
+                identifier: "asker_page",
+                diagnostic_label: "asker_page",
+            },
+        )
+        .expect("the probe document parses")
+        .expect("the probe document is a forge document");
+        let ForgeDocument::Seam(seam) = &mut parsed.document else {
+            panic!("a seam parses as one");
+        };
+        // The records of a page are imports a page of its own would resolve;
+        // the page is written from the operation as it is.
+        seam.operations[0].pull = Some(crate::forge::model::SeamPull {
+            page: vec!["changed".to_string(), "removed".to_string()],
+        });
+        let nodes = render_nodes(&parsed.document, &Deployment::default()).expect("renders");
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        for line in [
+            "  operation ask(asked: bool) -> bool",
+            "    waits",
+            "    pull page changed removed",
         ] {
             assert!(
                 page.lines().any(|l| l == line),

@@ -867,6 +867,21 @@ fn parse_typed_field<T>(
                 );
                 i += 2;
             }
+            // `valid-time from` — the field an entry of the event journal
+            // holds from (docs/adr/0114, D5); `from` is the one mark.
+            "valid-time" => {
+                let written = rest.get(i + 1).copied().unwrap_or("");
+                if written != "from" {
+                    return Err(ParseError {
+                        line: line.number,
+                        why: format!(
+                            "`{written}` is not a valid time this renderer could have written"
+                        ),
+                    });
+                }
+                f.valid_time = true;
+                i += 2;
+            }
             // `lent` — the field holds a slot a pool lent in place of its
             // bytes (docs/adr/0111, D7).
             "lent" => {
@@ -5050,18 +5065,19 @@ fn parse_scxml_state(
                     undo(w.get(i + 3).copied().unwrap_or(""), line.number)?;
                 i += 4;
             }
-            "initial-children" | "unhandled" => {
+            "initial-children" | "unhandled" | "takes" => {
                 let keyword = w[i];
                 let mut items = Vec::new();
                 i += 1;
-                while i < w.len() && !matches!(w[i], "initial" | "history" | "unhandled") {
+                while i < w.len() && !matches!(w[i], "initial" | "history" | "unhandled" | "takes")
+                {
                     items.push(undo(w[i], line.number)?);
                     i += 1;
                 }
-                if keyword == "unhandled" {
-                    s.unhandled = items;
-                } else {
-                    s.initial_children = items;
+                match keyword {
+                    "unhandled" => s.unhandled = items,
+                    "takes" => s.takes = items,
+                    _ => s.initial_children = items,
                 }
             }
             other => {
@@ -5083,6 +5099,8 @@ fn parse_scxml_state(
             s.initial_children = undo_each(v, l.number)?;
         } else if let Some(v) = l.text.strip_prefix("unhandled ") {
             s.unhandled = undo_each(v, l.number)?;
+        } else if let Some(v) = l.text.strip_prefix("takes ") {
+            s.takes = undo_each(v, l.number)?;
         } else if read_traceability(l, &sub, &mut traced)? {
         } else if ["state ", "parallel ", "final "]
             .iter()
@@ -5309,6 +5327,9 @@ fn parse_scxml_invoke(
     let mut answer_schema = String::new();
     let mut entry_schema = String::new();
     let mut payload_schema = String::new();
+    // A call of a seam: the operation it names and the stream it observes.
+    let mut operation: Option<(String, String)> = None;
+    let mut observes: Option<String> = None;
 
     let mut traced = Traced::default();
     for (k, sub) in group(kids) {
@@ -5386,6 +5407,15 @@ fn parse_scxml_invoke(
             "event" => mesh_event = undo(value, k.number)?,
             "deadline" => deadline_ms = value.trim_end_matches("ms").parse().ok(),
             "host-served" => host_served = true,
+            "operation" => {
+                let written = undo(value, k.number)?;
+                let (alias, op) = written.split_once('.').ok_or_else(|| ParseError {
+                    line: k.number,
+                    why: format!("`{written}` names no operation of a seam as <alias>.<operation>"),
+                })?;
+                operation = Some((alias.to_string(), op.to_string()));
+            }
+            "observes" => observes = Some(undo(value, k.number)?),
             "child" => {
                 scxml.inline_child = Some(Box::new(parse_statechart(
                     sub.first().ok_or_else(|| ParseError {
@@ -5406,6 +5436,32 @@ fn parse_scxml_invoke(
     base.req = traced.req;
     base.provenance = traced.provenance;
     base.unresolved = traced.unresolved;
+    // The stream a call observes is a clause of its operation's call, so one
+    // without an operation was written by no renderer.
+    if observes.is_some() && operation.is_none() {
+        return Err(ParseError {
+            line: line.number,
+            why: "an `observes` clause names the stream of a call of a seam, and this invoke \
+                  names no `operation`"
+                .to_string(),
+        });
+    }
+    if operation.is_some() && matches!(kind.as_str(), "scxml" | "hybrid" | "mesh-rpc") {
+        return Err(ParseError {
+            line: line.number,
+            why: format!(
+                "an `operation` clause names the call of a seam, and this invoke is of type {kind}"
+            ),
+        });
+    }
+    let seam_call = operation.map(|(alias, operation)| {
+        Box::new(crate::forge::seam_call::SeamCallInvoke {
+            alias,
+            operation,
+            observes,
+            ..crate::forge::seam_call::SeamCallInvoke::default()
+        })
+    });
 
     Ok(match kind.as_str() {
         "scxml" => {
@@ -5459,6 +5515,7 @@ fn parse_scxml_invoke(
             entry_schema_at: None,
             payload_schema,
             payload_schema_at: None,
+            seam_call,
             // What lowering fills in, and no source to take a spelling from.
             ..UnsupportedInvokeInfo::default()
         }),
@@ -6206,6 +6263,186 @@ mod tests {
         assert_eq!(pool.sharing, PoolSharing::Owner);
         let page = crate::forge::pseudo::render(&doc).expect("the page renders");
         assert!(!page.contains("sharing"), "{page}");
+    }
+
+    /// A statechart whose states take journals (docs/adr/0243, D5): one state
+    /// takes one, whose clause stays on its head line, and one takes two,
+    /// whose clause moves to a line of its own.
+    const TAKING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="taking" datamodel="sce-static" name="taking_page">
+  <state id="taking" sce:takes="tellers">
+    <invoke type="http://example.org/host" id="pull"/>
+    <transition event="away" target="both"/>
+  </state>
+  <state id="both" sce:takes="tellers watchers">
+    <transition event="back" target="taking"/>
+  </state>
+</scxml>"#;
+
+    /// The states of a statechart by id, with the journals each takes.
+    fn takes_of(doc: &ForgeDocument) -> Vec<(String, Vec<String>)> {
+        let ForgeDocument::Statechart(m) = doc else {
+            panic!("a statechart reads back as a statechart");
+        };
+        let mut states: Vec<(String, Vec<String>)> = m
+            .states
+            .values()
+            .map(|s| (s.id.clone(), s.takes.clone()))
+            .collect();
+        states.sort();
+        states
+    }
+
+    /// docs/adr/0243, D5: the journals a state takes are a clause of its head,
+    /// and the page reads back to the same states taking the same journals.
+    /// Turns red if the renderer leaves `sce:takes` off the page, or the
+    /// reader takes the clause for none or for another one's.
+    #[test]
+    fn a_state_that_takes_journals_reads_back_taking_them() {
+        let model = crate::parser::SCXMLParser::new()
+            .parse_string(TAKING, "taking_page")
+            .expect("the document parses");
+        let doc = ForgeDocument::Statechart(Box::new(model));
+        let page = crate::forge::pseudo::render(&doc).expect("the page renders");
+        assert!(
+            page.lines()
+                .any(|l| l.trim() == "state taking takes tellers:"),
+            "{page}"
+        );
+        assert!(
+            page.lines().any(|l| l.trim() == "takes tellers watchers"),
+            "{page}"
+        );
+        let back = parse(&page).unwrap_or_else(|e| panic!("{e}\n{page}"));
+        assert_eq!(takes_of(&back), takes_of(&doc), "{page}");
+        assert_eq!(
+            takes_of(&back),
+            [
+                (
+                    "both".to_string(),
+                    vec!["tellers".to_string(), "watchers".to_string()]
+                ),
+                ("taking".to_string(), vec!["tellers".to_string()]),
+            ]
+        );
+        assert_eq!(
+            crate::forge::pseudo::render(&back).expect("the read-back renders"),
+            page
+        );
+    }
+
+    /// The call of a seam an invocation of `TAKING` makes, by its operation
+    /// and the observed stream it pulls into, if it reads back as one.
+    fn seam_call_of(doc: &ForgeDocument) -> Option<(String, String, Option<String>)> {
+        let ForgeDocument::Statechart(m) = doc else {
+            panic!("a statechart reads back as a statechart");
+        };
+        match m.states.get("taking")?.invokes.first()? {
+            crate::model::Invoke::Unsupported(info) => info.seam_call.as_deref().map(|call| {
+                (
+                    call.alias.clone(),
+                    call.operation.clone(),
+                    call.observes.clone(),
+                )
+            }),
+            _ => None,
+        }
+    }
+
+    /// docs/adr/0243, D2: the call of a seam's operation that pulls is the
+    /// operation `sce:operation` names and the stream `sce:observes` names,
+    /// and the page reads back to the same call; a stream with no operation is
+    /// a page no renderer wrote. The call is set on the parsed invocation, as
+    /// the build reads it, since the seam it imports is a document beside the
+    /// statechart's. Turns red if either clause is left off the page or read
+    /// back as nothing.
+    #[test]
+    fn a_call_of_a_seam_that_pulls_reads_back_with_its_stream() {
+        let mut model = crate::parser::SCXMLParser::new()
+            .parse_string(TAKING, "taking_page")
+            .expect("the document parses");
+        let Some(crate::model::Invoke::Unsupported(info)) = model
+            .states
+            .get_mut("taking")
+            .and_then(|state| state.invokes.first_mut())
+        else {
+            panic!("the invocation of a host's type is held as one");
+        };
+        info.seam_call = Some(Box::new(crate::forge::seam_call::SeamCallInvoke {
+            alias: "tracker".to_string(),
+            operation: "changes".to_string(),
+            observes: Some("tickets".to_string()),
+            ..crate::forge::seam_call::SeamCallInvoke::default()
+        }));
+        let doc = ForgeDocument::Statechart(Box::new(model));
+        let page = crate::forge::pseudo::render(&doc).expect("the page renders");
+        for line in ["operation tracker.changes", "observes tickets"] {
+            assert!(
+                page.lines().any(|l| l.trim() == line),
+                "{line:?} in\n{page}"
+            );
+        }
+        let back = parse(&page).unwrap_or_else(|e| panic!("{e}\n{page}"));
+        assert_eq!(
+            seam_call_of(&back),
+            Some((
+                "tracker".to_string(),
+                "changes".to_string(),
+                Some("tickets".to_string())
+            ))
+        );
+        assert_eq!(
+            crate::forge::pseudo::render(&back).expect("the read-back renders"),
+            page
+        );
+        let unnamed: String = page
+            .lines()
+            .filter(|l| l.trim() != "operation tracker.changes")
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(parse(&unnamed).is_err(), "{unnamed}");
+    }
+
+    /// docs/adr/0114, D5: the field an event schema marks as the valid time of
+    /// an entry says so on its line, and reads back marked. The IR this module
+    /// compares leaves the mark out, so the test reads the field. Turns red if
+    /// the renderer drops `valid-time from` or the reader drops the mark.
+    #[test]
+    fn a_valid_time_field_reads_back_marked() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item_changed" sce:event-name="tracker.item_changed">
+  <datamodel>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>"#;
+        let doc = crate::forge::parser::parse_forge(
+            xml,
+            crate::DocumentLabel {
+                identifier: "item_changed",
+                diagnostic_label: "item_changed.scxml",
+            },
+        )
+        .expect("the schema parses")
+        .expect("an event schema is a forge document");
+        let page = crate::forge::pseudo::render(&doc).expect("the page renders");
+        assert!(
+            page.lines()
+                .any(|l| l.trim() == "in at: int64 valid-time from"),
+            "{page}"
+        );
+        let back = parse(&page).unwrap_or_else(|e| panic!("{e}\n{page}"));
+        let ForgeDocument::EventSchema(schema) = &back else {
+            panic!("an event schema reads back as one");
+        };
+        let marked: Vec<(&str, bool)> = schema
+            .fields
+            .iter()
+            .map(|f| (f.id.as_str(), f.valid_time))
+            .collect();
+        assert_eq!(marked, [("title", false), ("at", true)], "{page}");
     }
 
     /// A map variable's page reads back to the same type, and so does a set's.

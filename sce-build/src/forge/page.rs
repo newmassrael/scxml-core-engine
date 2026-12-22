@@ -173,6 +173,9 @@ pub enum Word {
     History,
     Default,
     Unhandled,
+    /// The journals a configuration that holds a state takes (`sce:takes`,
+    /// docs/adr/0243, D5).
+    Takes,
     NoTarget,
     /// After an `<invoke>` id the document did not write: the parser
     /// generated it (§scxml-6.4.1).
@@ -552,6 +555,7 @@ impl Word {
         Word::History,
         Word::Default,
         Word::Unhandled,
+        Word::Takes,
         Word::NoTarget,
         Word::GeneratedId,
         Word::NativeGuard,
@@ -817,6 +821,7 @@ fn en_word(w: Word) -> &'static str {
         Word::History => "history",
         Word::Default => "default",
         Word::Unhandled => "unhandled",
+        Word::Takes => "takes",
         // ⚠ A phrase in parentheses, and it is a WORD: the grammar
         // says "this transition names no target" in so many words,
         // because an absent target is the difference between changing
@@ -1499,6 +1504,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::History => "이력",
         Word::Default => "기본",
         Word::Unhandled => "미처리",
+        Word::Takes => "받음",
         Word::NoTarget => "(목표 없음)",
         Word::GeneratedId => "(자동 생성)",
         Word::NativeGuard => "네이티브가드",
