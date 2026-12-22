@@ -116,7 +116,10 @@ pub enum EndStep<'m> {
     /// body of its arm does, an arm whose codec is one of `reading`, by
     /// import alias, the codecs some value of which does.
     Variant {
-        /// The import aliases of the arms' codecs that may read to the end.
+        /// The import aliases of the arms' codecs that may read to the end;
+        /// the encode plan names an arm that holds the one arm of its body its
+        /// tag names (docs/adr/0100 §1.2) by the codec of that arm
+        /// (`crate::forge::encode_plan::EncodePlan::of`).
         reading: Vec<String>,
     },
     /// The field `field`, read as `read` says where the value holds it, a

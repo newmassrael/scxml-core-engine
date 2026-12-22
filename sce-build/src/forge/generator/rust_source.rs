@@ -4677,7 +4677,7 @@ impl<'a> Plan<'a> {
             if let Some(feature) = &arm.feature {
                 arms.push(format!("    {}", rust_feature_cfg(feature)));
             }
-            let test = if reading.contains(&arm.held) || reading.contains(&arm.alias) {
+            let test = if reading.contains(&arm.held) {
                 format!("{}::reads_to_end(_b)", arm.child.type_name)
             } else {
                 "false".to_string()

@@ -870,12 +870,20 @@ impl<'m> EncodePlan<'m> {
         let tag = TagPartition::of(model);
         let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
         let end_checks = codec_end::end_checks(model, &mut codec_totality::Resolved(imports));
-        let last_reads = codec_end::last_reads(model, &mut codec_totality::Resolved(imports));
+        let mut last_reads = codec_end::last_reads(model, &mut codec_totality::Resolved(imports));
         // docs/adr/0100 §1.2: a known arm whose body's tag is its own holds the
         // body's one arm that tag names.
         let mut arms = arms;
         for arm in &mut arms {
             arm.inner = known_inner(arm, &arm_dispatches, imports);
+        }
+        // An arm that holds the one arm of its body its tag names reads to the
+        // end where the codec of that arm does, so the arms that may are named
+        // by the codec each holds.
+        for step in &mut last_reads {
+            if let EndStep::Variant { reading } = step {
+                *reading = held_reading_to_end(&arms, imports);
+            }
         }
         EncodePlan {
             model,
@@ -1731,6 +1739,22 @@ fn list_write(roles: &CodecRoles, field: &CodecField, imports: &[ImportContext])
         ends,
         lawful: !list_law(roles, &field.id).is_none(),
     }
+}
+
+/// The import aliases of the codecs `arms` hold ([`Arm::held`]) some value
+/// of which reads to the end of its frame, each once, in the order of the
+/// arms (docs/adr/0102, amendment of 2026-12-22).
+fn held_reading_to_end(arms: &[Arm<'_>], imports: &[ImportContext]) -> Vec<String> {
+    use codec_end::EndImports;
+    let mut resolved = codec_totality::Resolved(imports);
+    let mut reading: Vec<String> = Vec::new();
+    for arm in arms {
+        let held = arm.held();
+        if !reading.iter().any(|r| r == held) && resolved.codec_may_read_to_end(held) {
+            reading.push(held.to_string());
+        }
+    }
+    reading
 }
 
 /// The arms of the variant of `model`: those it names, in order, then the

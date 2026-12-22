@@ -202,3 +202,128 @@ fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_
         "{detail}"
     );
 }
+
+/// A directory of documents for one test, removed when it is dropped.
+struct Documents(std::path::PathBuf);
+
+impl Documents {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("sce_read_to_the_end_{tag}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.0.join(format!("{name}.scxml")), text).expect("write document");
+    }
+}
+
+impl Drop for Documents {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A codec `name` of the one field `field`.
+fn one_field(name: &str, field: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="{name}">
+  <datamodel>{field}</datamodel>
+</scxml>"#
+    )
+}
+
+/// A variant whose tag its caller supplies, of a byte (`0x0`, `0x1`) or a
+/// payload to the end of the frame (`0x3`).
+const BY_ENC: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="by_enc">
+  <sce:import src="unit.scxml" kind="codec" as="unit"/>
+  <sce:import src="zbuf.scxml" kind="codec" as="zbuf"/>
+  <sce:import src="tail_only.scxml" kind="codec" as="tail_only"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x0" type="unit" default="true"/>
+      <sce:arm value="0x1" type="zbuf"/>
+      <sce:arm value="0x3" type="tail_only"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+
+/// A variant on its whole header but `Z`, two of whose arms hold `by_enc`
+/// with its tag inside the header's: `0x22` its byte arm, `0x63` its arm to
+/// the end of the frame (docs/adr/0100 §1.2).
+const ENDS_BY_ARM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="ends_by_arm">
+  <sce:import src="unit.scxml" kind="codec" as="unit"/>
+  <sce:import src="by_enc.scxml" kind="codec" as="by_byte">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <sce:import src="by_enc.scxml" kind="codec" as="by_rest">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x21" type="unit" default="true"/>
+      <sce:arm value="0x22" type="by_byte"/>
+      <sce:arm value="0x63" type="by_rest"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+
+/// An arm whose body's tag lies inside the variant's own holds the one arm of
+/// the body that tag names, so whether its value reads to the end is the test
+/// of that arm's codec: the arm `0x63` holds the payload to the end of the
+/// frame and is tested by it, and the arm `0x22` holds a byte, which has no
+/// such test, and reads to no end, on Rust and on C++.
+///
+/// Turns red where the encode plan names the arms that may read to the end by
+/// the codec of the body (`held_reading_to_end` in `EncodePlan::of`): Rust
+/// then asks the byte's codec, which has no such test, and C++ asks no arm.
+#[test]
+fn an_arm_that_holds_one_arm_of_its_body_reads_to_the_end_as_that_arm_does() {
+    let docs = Documents::new("inner_arm");
+    let byte = r#"<sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+    docs.write("unit", &one_field("unit", byte));
+    docs.write("zbuf", &one_field("zbuf", byte));
+    docs.write(
+        "tail_only",
+        &one_field(
+            "tail_only",
+            r#"<sce:field id="payload" sce:type="bytes" sce:byte="0" sce:bit-size="tail" sce:max-size="64"/>"#,
+        ),
+    );
+    docs.write("by_enc", BY_ENC);
+    for lang in [Language::Rust, Language::Cpp] {
+        let text = sce_build::compile_forge_with_imports(
+            ENDS_BY_ARM,
+            sce_build::DocumentLabel::symmetric("ends_by_arm"),
+            lang,
+            &docs.0,
+            &options(lang),
+        )
+        .unwrap_or_else(|e| panic!("ends_by_arm generates for {lang:?}: {:?}", e.error))
+        .files
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n");
+        let asked: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("::reads_to_end("))
+            .collect();
+        assert_eq!(asked.len(), 1, "{lang:?}: {asked:?}\n{text}");
+        let asked = asked[0].to_lowercase();
+        assert!(
+            asked.contains("tail_only") || asked.contains("tailonly"),
+            "{lang:?}: {asked}"
+        );
+    }
+}
