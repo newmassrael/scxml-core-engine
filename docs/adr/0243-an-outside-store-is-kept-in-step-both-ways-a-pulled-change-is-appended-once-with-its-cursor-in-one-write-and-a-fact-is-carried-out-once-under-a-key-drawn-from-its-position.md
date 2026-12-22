@@ -739,6 +739,39 @@ What building the order of work decided that the decisions above leave open, eac
    and restores it, and the threads start the call again under the identity it had;
    `a_call_cancelled_before_a_thread_begins_it_is_never_run` holds the cancel to the one session it names.
 
+**Step 4, the pull** (`sce-build`'s seam reader, the call's judge and the Rust unit and machine; `sce-rust-runtime`'s
+`seam_call` and engine; `sce-rust-mesh`'s checkpoint and pool; held by
+`a_pulled_page_is_held_to_the_outcome_of_its_call` and `a_pulled_page_is_taken_in_with_the_cursor_past_it` in
+`sce-rust-tests`, over `backends/rust/seam-conformance/documents/tracker.scxml` and `watcher.scxml`, the cases of
+`a_statechart_calls_a_seam` in `sce-build` that name a pull, and the module `pulling` of the pool's tests):
+
+1. **An operation pulls with `pull="true"` and names its page with `page="<alias> ..."`**, each alias an event schema
+   the seam imports, a change of the page being one of their records. It waits, answers the library's `pulled`
+   (`sce:std/journal/pulled.scxml`, its outcome `pull_outcome`) and takes the cursor, `bytes[journal_cursor]`,
+   first. The Rust unit lends its body a page, `<Seam><Operation>Page`, of entries `<Seam><Operation>Entry` (the
+   origin id, the version the source stated, empty for none, and the change, `<Seam><Operation>Change`, one variant
+   for each alias), and the checked caller holds what the body wrote to the record it answered, each rule a clause
+   of the contract: `ensures the page is empty unless the outcome is pulled`, `ensures the page holds result.changes
+   changes` and `ensures result.next is empty unless the outcome is pulled`.
+2. **A call of an operation that pulls names its stream with `sce:observes="<stream>"`**, and the attribute is refused
+   on the call of an operation that does not pull, empty, or missing on one that does (`validation/seam-call`). No
+   `<param>` gives the cursor: the start site puts the cursor the session keeps for the stream in the request as the
+   operation's first field, so a start again after a restore reads the cursor of the start it repeats, which the same
+   checkpoint keeps. A statechart that calls one imports `pull_outcome`, as a call carries any enumeration of the
+   record it answers.
+3. **The page travels with the completion.** The machine's body of the call turns each change into the entry of the
+   observed stream its record makes (the record's deterministic CBOR, the schema's name and revision, the field the
+   schema marks `sce:valid-time="from"`), each record a type the machine derives of the alias's schema
+   (`SeamPageOf...`), and the completion carries them, `SeamCallOutcome::Pulled`, through the inbox and the token
+   check, so the page of a completion the engine refuses (after a cancel or a deadline) is dropped with it. A change
+   whose record cannot be written is a breach of the clause `ensures each change of the page is a record an entry of
+   the observed stream holds`, and nothing of the page is taken in.
+4. **The engine keeps what a completion took in until the host takes it**: the changes, `take_observed`, and the
+   cursor of each stream, moved to `next` after `pulled`, to empty after `cursor_expired` and left where it was
+   after any other outcome, `cursors`, which the host gives back to a restored machine, `restore_cursors`. The
+   saved state holds no cursor: the checkpoint keeps it beside the state (item 5), as it keeps a followed journal's
+   position.
+
 ## Open questions
 
 None is left open. Decided here, each with its reason:

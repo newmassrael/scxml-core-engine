@@ -1705,6 +1705,14 @@ pub(crate) fn seam_admit_ident(operation: &str) -> String {
     format!("admit_{}", snake(operation))
 }
 
+/// The change and the page of the operation `operation` that pulls, of the
+/// seam whose document is named `seam`, as its unit names them:
+/// `<Seam><Operation>Change` and `<Seam><Operation>Page` (docs/adr/0243, D2).
+pub(crate) fn seam_pull_types(seam: &str, operation: &str) -> (String, String) {
+    let names = RustNames::named(seam);
+    (names.pull_change(operation), names.pull_page(operation))
+}
+
 /// An item of a trait: its documentation lines and its declaration.
 fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
     serde_json::json!({ "doc": doc, "attrs": Vec::<String>::new(), "decl": decl })

@@ -246,6 +246,42 @@ pub struct SeamCallInvoke {
     /// The alias of the completion record the build derives; empty until
     /// resolved.
     pub result: String,
+    /// `sce:observes="<stream>"`: the observed stream a call of an operation
+    /// that pulls appends its page to, whose cursor the session keeps and the
+    /// call reads (docs/adr/0243, D2); `None` for a call that names none.
+    pub observes: Option<String>,
+    /// Each record a change of the page of an operation that pulls may be, as
+    /// the build derives it for the call, in the order the operation names
+    /// them; empty for a call of an operation that does not pull, and until
+    /// resolved.
+    pub page: Vec<PageRecord>,
+}
+
+/// A record a change of the page of a call of an operation that pulls may be
+/// (docs/adr/0243, D2), as the build derives it for the call: what the body of
+/// the call appends a change of it to the observed stream as.
+#[derive(Debug, Clone)]
+pub struct PageRecord {
+    /// The alias the seam imports the record under, which names the variant of
+    /// the page's change that holds it.
+    pub alias: String,
+    /// The alias of the record the build derives of it for the call, one field
+    /// for each of its fields.
+    pub record: String,
+    /// Its fields, each in the type a call carries it in, in the order its
+    /// event schema declares them.
+    pub fields: Vec<(String, ValueType)>,
+    /// The id an entry of it names its schema by: the event its schema
+    /// declares (docs/adr/0114, D1).
+    pub schema: String,
+    /// Its schema's revision.
+    pub revision: u32,
+    /// The field its schema marks its valid time, which an entry of it holds
+    /// from (docs/adr/0243, D4); `None` for a schema that marks none.
+    pub valid_time: Option<String>,
+    /// The description the record codec writes an entry of it by
+    /// (`crate::forge::payload_record::describe`); empty until resolved.
+    pub description: String,
 }
 
 impl SeamCallInvoke {
@@ -284,6 +320,10 @@ const UNWRITTEN_ATTRIBUTES: &[&str] = &[
 /// The `sce:` attributes of a typed host-run invocation a call of a seam does
 /// not write: the build derives its request and its completion (item 4).
 const DERIVED_ATTRIBUTES: &[&str] = &["request", "result"];
+
+/// The `sce:` attribute of a call of an operation that pulls that names the
+/// observed stream its page is appended to (docs/adr/0243, D2).
+pub const OBSERVES_ATTRIBUTE: &str = "observes";
 
 /// Read `sce:operation` from the `<invoke>` `node` of type `invoke_type`, and
 /// refuse the shapes a call of a seam cannot have where they are written
@@ -405,6 +445,19 @@ pub fn read(
                 .to_string(),
         ));
     };
+    let observes = match crate::sce_attr::attribute(node, OBSERVES_ATTRIBUTE) {
+        Some(stream) if stream.value().trim().is_empty() => {
+            return Err(refuse_on(
+                node,
+                &format!("sce:{OBSERVES_ATTRIBUTE}"),
+                "sce:observes names the observed stream the call's page is appended to, and \
+                 this one names none"
+                    .to_string(),
+            ));
+        }
+        Some(stream) => Some(stream.value().trim().to_string()),
+        None => None,
+    };
     let pos = node.document().text_pos_at(attribute.range_value().start);
     Ok(Some(SeamCallInvoke {
         alias: alias.to_string(),
@@ -414,6 +467,7 @@ pub fn read(
             line: Some(pos.row),
             col: Some(pos.col),
         }),
+        observes,
         ..SeamCallInvoke::default()
     }))
 }
@@ -460,6 +514,38 @@ pub fn resolve(
             model.imported_records.insert(alias.clone(), schema);
             model.imported_type_scope.records.insert(alias, scoped);
         }
+        // The description an entry of each record of the page is written by,
+        // read once the records are in the scope (docs/adr/0243, D2).
+        let mut call = one.call;
+        for page in &mut call.page {
+            page.description = crate::forge::payload_record::describe(
+                &ValueType::Record {
+                    alias: page.record.clone(),
+                },
+                &model.imported_type_scope,
+            )
+            .map_err(|why| {
+                let at = call.at.as_ref();
+                Located::new(
+                    ForgeError::from(ValidationError::SeamCall {
+                        construct: format!(
+                            "<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{}\">",
+                            one.invoke_id
+                        ),
+                        observed: page.alias.clone(),
+                        detail: format!(
+                            "the record '{}' a change of the page may be has no deterministic \
+                             CBOR an entry of the observed stream could hold (docs/adr/0101, \
+                             section 2): {why}",
+                            page.alias
+                        ),
+                    }),
+                    diag_label,
+                    at.and_then(|l| l.line),
+                    at.and_then(|l| l.col),
+                )
+            })?;
+        }
         for state in model.states.values_mut() {
             for invoke in &mut state.invokes {
                 let Invoke::Unsupported(info) = invoke else {
@@ -468,8 +554,8 @@ pub fn resolve(
                 if info.base.invoke_id != one.invoke_id {
                     continue;
                 }
-                if let Some(call) = info.seam_call.as_deref_mut() {
-                    *call = one.call.clone();
+                if let Some(held) = info.seam_call.as_deref_mut() {
+                    *held = call.clone();
                 }
             }
         }
@@ -993,19 +1079,34 @@ fn judge(
         called(seams, &call.alias, &call.operation).map_err(|why| unfit(at_operation, why))?;
     let operation = found.operation;
     // A call of an operation that pulls appends its page to the observed
-    // stream it names, which the platform keeps its cursor for
-    // (docs/adr/0243, D2).
-    if operation.pull.is_some() {
-        return Err(refuse(
-            at_operation,
-            &written,
-            format!(
-                "the operation '{}' pulls, and its call names the observed stream its page is \
-                 appended to and its cursor kept for: write sce:observes=\"<stream>\" on the \
-                 invocation (docs/adr/0243, D2)",
-                operation.name
-            ),
-        ));
+    // stream it names, which the session keeps the cursor of, and a call of
+    // one that does not pull names none (docs/adr/0243, D2).
+    match (&operation.pull, &call.observes) {
+        (Some(_), None) => {
+            return Err(refuse(
+                at_operation,
+                &written,
+                format!(
+                    "the operation '{}' pulls, and its call names the observed stream its page \
+                     is appended to and its cursor kept for: write sce:observes=\"<stream>\" on \
+                     the invocation (docs/adr/0243, D2)",
+                    operation.name
+                ),
+            ));
+        }
+        (None, Some(stream)) => {
+            return Err(refuse(
+                at_operation,
+                stream,
+                format!(
+                    "sce:observes names the observed stream a call of an operation that pulls \
+                     appends its page to, and the operation '{}' does not pull (docs/adr/0243, \
+                     D2)",
+                    operation.name
+                ),
+            ));
+        }
+        _ => {}
     }
     let Some(result) = &operation.result else {
         return Err(refuse(
@@ -1079,8 +1180,33 @@ fn judge(
         }
     };
     let params = found.params;
+    // The cursor of a pull, its first parameter, is the one the session keeps
+    // for the stream the call observes, which the call reads where it starts
+    // (docs/adr/0243, D2): no `<param>` gives it.
+    let given: &[(String, ValueType)] = if operation.pull.is_some() {
+        if let Some(param) = info
+            .base
+            .params
+            .iter()
+            .find(|param| param.name == crate::forge::seam::PULL_CURSOR)
+        {
+            return Err(refuse(
+                param.source_location.as_ref().or(at_operation),
+                crate::forge::seam::PULL_CURSOR,
+                format!(
+                    "the cursor of '{}' is the one the session keeps for the stream sce:observes \
+                     names, which the call reads where it starts: no <param> gives it \
+                     (docs/adr/0243, D2)",
+                    operation.name
+                ),
+            ));
+        }
+        params.get(1..).unwrap_or_default()
+    } else {
+        &params
+    };
     hold_arguments(
-        &params,
+        given,
         info.base.params.iter().map(|param| param.name.as_str()),
         &written,
         "param",
@@ -1166,6 +1292,81 @@ fn judge(
         &result_marks,
         record_scope(found.imported, result_fields.iter().map(|(_, ty)| ty)),
     ));
+    // Each record a change of the page of a pull may be is derived for the
+    // call as its completion is, field by field, each field in the type a call
+    // carries it in under the mark its document declares on it: what the body
+    // appends a change of it to the observed stream as (docs/adr/0243, D2).
+    let mut page = Vec::new();
+    for alias in operation.pull.iter().flat_map(|pull| &pull.page) {
+        let Some(changed) = found.imported.records.get(alias) else {
+            return Err(refuse(
+                at_operation,
+                &written,
+                format!(
+                    "the record '{alias}' a change of the page of '{}' may be could not be read",
+                    operation.name
+                ),
+            ));
+        };
+        let fields = changed
+            .fields
+            .iter()
+            .map(|(field, ty)| {
+                carried(
+                    &SeamType::Value(ty.clone()),
+                    found.imported,
+                    Carriage::Answered,
+                )
+                .map(|held| (field.clone(), held))
+                .map_err(|why| {
+                    refuse(
+                        at_operation,
+                        &written,
+                        format!(
+                            "the field '{field}' of the record '{alias}' a change of the page of \
+                             '{}' may be is `{ty}`, and {why}",
+                            operation.name
+                        ),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let derived = format!(
+            "SeamPageOf{suffix}{}",
+            crate::filters::to_pascal_case(alias.clone())
+        );
+        if model.imported_records.contains_key(derived.as_str()) {
+            return Err(refuse(
+                at_operation,
+                &written,
+                format!(
+                    "the build names the record of a change of the page `{derived}`, and the \
+                     document imports another record as `{derived}`: rename the import"
+                ),
+            ));
+        }
+        records.push(record(
+            &derived,
+            format!(
+                "seam_page_{snake}_{}",
+                crate::filters::to_snake_case(alias.clone())
+            ),
+            format!("sce.seam.page.{invoke_id}.{alias}"),
+            format!("sce:seam-page#{invoke_id}.{alias}"),
+            fields.clone(),
+            &changed.marks,
+            record_scope(found.imported, fields.iter().map(|(_, ty)| ty)),
+        ));
+        page.push(PageRecord {
+            alias: alias.clone(),
+            record: derived,
+            fields,
+            schema: changed.event_name.clone(),
+            revision: changed.revision,
+            valid_time: changed.valid_time.clone(),
+            description: String::new(),
+        });
+    }
     Ok(Derived {
         invoke_id: invoke_id.clone(),
         call: SeamCallInvoke {
@@ -1180,6 +1381,8 @@ fn judge(
             waits: operation.waits,
             request,
             result: completion,
+            observes: call.observes.clone(),
+            page,
         },
         records,
     })
@@ -1394,6 +1597,9 @@ pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
             note(&mut carried, ty);
         }
         for (_, ty) in &call.result_fields {
+            note(&mut carried, ty);
+        }
+        for (_, ty) in call.page.iter().flat_map(|record| &record.fields) {
             note(&mut carried, ty);
         }
     }
@@ -1678,6 +1884,104 @@ const WAITING_BODY_PREFIX: &str = "waiting_seam_call";
 /// the checked caller first.
 const WAITING_IDENTITY: &str = "identity";
 
+/// The local of the body of a call of an operation that pulls that holds the
+/// page it lends the checked caller after the call's identity (docs/adr/0243,
+/// D2).
+const WAITING_PAGE: &str = "sce_page";
+
+/// The local of that body that holds the value of one change of the page.
+const WAITING_CHANGE: &str = "sce_change";
+
+/// The clause a call of an operation that pulls breaks when a change of the
+/// page it answered has no entry of the observed stream: a value the record
+/// codec refuses (docs/adr/0243, D2).
+const PAGE_ENTRY_CLAUSE: &str =
+    "ensures each change of the page is a record an entry of the observed stream holds";
+
+/// The role a record a change of the page of a pull may be, imported by the
+/// seam as `alias`, takes in the name of the type the machine derives of it:
+/// `Page<Alias>`, after the machine and the invocation
+/// ([`crate::forge::host_invoker_interface::rust_record_type`]).
+pub(crate) fn page_record_role(alias: &str) -> String {
+    format!("Page{}", crate::filters::to_pascal_case(alias.to_string()))
+}
+
+/// What the body of a call of an operation that pulls writes beside the call
+/// (docs/adr/0243, D2), for `call`, which the invocation `info` of the machine
+/// `machine_name` makes, the seam's unit read as `unit`: `stream`, the observed
+/// stream; `page`, the page's type, which the body makes empty and lends;
+/// `outcome` and `next`, the fields of the answered record the cursor is read
+/// from, with `pulled` and `expired`, the outcomes that move it; `changes`,
+/// for each record a change may be, the variant of the page's change that
+/// holds it, the record the machine builds of it, its fields as built of
+/// `bound`, the local the variant's value is bound to, and the schema, the
+/// revision, the description and the valid time its entry is written by; and
+/// `seam`, `operation` and `clause`, the breach of a change that has no
+/// entry. `None` for a call of an operation that does not pull.
+fn rust_pull(
+    machine_name: &str,
+    info: &UnsupportedInvokeInfo,
+    call: &SeamCallInvoke,
+    unit: &str,
+) -> Option<serde_json::Value> {
+    let stream = call.observes.as_ref()?;
+    if call.page.is_empty() {
+        return None;
+    }
+    let (change, page) = crate::forge::generator::seam_pull_types(&call.seam, &call.operation);
+    let field =
+        |name: &str| crate::forge::generator::event_schema_field_ident(name, Language::Rust);
+    let changes: Vec<serde_json::Value> = call
+        .page
+        .iter()
+        .map(|record| {
+            serde_json::json!({
+                "variant": format!(
+                    "{unit}::{change}::{}",
+                    crate::filters::to_pascal_case(record.alias.clone())
+                ),
+                "record": crate::forge::host_invoker_interface::rust_record_type(
+                    machine_name,
+                    &info.base.field_suffix,
+                    &page_record_role(&record.alias),
+                ),
+                "fields": record
+                    .fields
+                    .iter()
+                    .map(|(name, ty)| {
+                        rust_record_field(
+                            machine_name,
+                            name,
+                            ty,
+                            format!("{WAITING_CHANGE}.{}", field(name)),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                "schema": record.schema,
+                "revision": record.revision,
+                "description": record.description,
+                "valid_time": record.valid_time,
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "stream": stream,
+        "page": format!("{unit}::{page}"),
+        "local": WAITING_PAGE,
+        "bound": WAITING_CHANGE,
+        "outcome": field(crate::forge::seam::PULLED_OUTCOME),
+        "next": field(crate::forge::seam::PULLED_NEXT),
+        "cursor": crate::forge::seam::PULL_CURSOR,
+        "pulled": crate::forge::seam::PULL_OUTCOME_PULLED,
+        "expired": crate::forge::seam::PULL_OUTCOME_EXPIRED,
+        "changes": changes,
+        "seam": call.seam,
+        "operation": call.operation,
+        "clause": PAGE_ENTRY_CLAUSE,
+    }))
+}
+
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
 /// `sce:operation` names it; `accessor` and `method`, the accessor of
@@ -1803,46 +2107,7 @@ pub(crate) fn rust_call_sites(
             let result_fields: Vec<String> = call
                 .result_fields
                 .iter()
-                .map(|(name, ty)| {
-                    let value = answered(name);
-                    // The machine's record names a field by its id, as written
-                    // (`crate::forge::host_invoker_interface`).
-                    match ty {
-                        // The record holds a byte string in the storage the
-                        // machine's records choose, at the same bound, and a
-                        // text as the engine's event text.
-                        ValueType::Bytes { .. } => format!("{name}: {value}.into_storage()"),
-                        ValueType::Text { .. } | ValueType::Regexp { .. } => {
-                            format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
-                        }
-                        // A text that may be absent is the engine's event text
-                        // where it is present.
-                        ValueType::Optional { elem }
-                            if matches!(
-                                **elem,
-                                ValueType::Text { .. } | ValueType::Regexp { .. }
-                            ) =>
-                        {
-                            format!(
-                                "{name}: {value}.as_ref().map(|present| \
-                                 ::sce_rust_runtime::SceString::from(present.as_str()))"
-                            )
-                        }
-                        // A byte string that may be absent is held where it is
-                        // present in the storage the machine's records choose,
-                        // as one that is always present is.
-                        ValueType::Optional { elem }
-                            if matches!(**elem, ValueType::Bytes { .. }) =>
-                        {
-                            format!("{name}: {value}.map(|present| present.into_storage())")
-                        }
-                        _ => match rust_enum_crossing(machine_name, ty) {
-                            Some((_, from_seam)) => format!("{name}: {from_seam}({value})"),
-                            None if *name == value => value,
-                            None => format!("{name}: {value}"),
-                        },
-                    }
-                })
+                .map(|(name, ty)| rust_record_field(machine_name, name, ty, answered(name)))
                 .collect();
             let args = args.join(", ");
             // A call that waits: its precondition clauses, checked where it
@@ -1850,6 +2115,10 @@ pub(crate) fn rust_call_sites(
             // identity before its arguments (docs/adr/0243, D1).
             let waiting = call.waits.then(|| {
                 let unit = rust_unit(&imported.seam);
+                let pull = rust_pull(machine_name, info, call, &unit);
+                // The body of a pull lends the caller the page after the
+                // call's identity (docs/adr/0243, D2).
+                let lent = pull.as_ref().map(|_| format!("&mut {WAITING_PAGE}"));
                 serde_json::json!({
                     "admit": format!(
                         "{unit}::{}",
@@ -1861,12 +2130,14 @@ pub(crate) fn rust_call_sites(
                     ),
                     "bindings": body_bindings,
                     "args": std::iter::once(WAITING_IDENTITY.to_string())
+                        .chain(lent)
                         .chain(body_args.iter().cloned())
                         .collect::<Vec<_>>()
                         .join(", "),
                     "seam": imported.seam.name,
                     "operation": call.operation,
                     "within_us": call.within_us,
+                    "pull": pull,
                 })
             });
             Some((
@@ -1890,6 +2161,44 @@ pub(crate) fn rust_call_sites(
             ))
         })
         .collect()
+}
+
+/// The field `name` of type `ty` of a record the machine builds of `value`, a
+/// value of the seam's own type for it: crossed back into the machine's type, a
+/// byte string or a text copied into the record's own, and a text that may be
+/// absent copied where it is present. The machine's record names a field by
+/// its id, as written (`crate::forge::host_invoker_interface`).
+fn rust_record_field(machine_name: &str, name: &str, ty: &ValueType, value: String) -> String {
+    match ty {
+        // The record holds a byte string in the storage the
+        // machine's records choose, at the same bound, and a
+        // text as the engine's event text.
+        ValueType::Bytes { .. } => format!("{name}: {value}.into_storage()"),
+        ValueType::Text { .. } | ValueType::Regexp { .. } => {
+            format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
+        }
+        // A text that may be absent is the engine's event text
+        // where it is present.
+        ValueType::Optional { elem }
+            if matches!(**elem, ValueType::Text { .. } | ValueType::Regexp { .. }) =>
+        {
+            format!(
+                "{name}: {value}.as_ref().map(|present| \
+                 ::sce_rust_runtime::SceString::from(present.as_str()))"
+            )
+        }
+        // A byte string that may be absent is held where it is
+        // present in the storage the machine's records choose,
+        // as one that is always present is.
+        ValueType::Optional { elem } if matches!(**elem, ValueType::Bytes { .. }) => {
+            format!("{name}: {value}.map(|present| present.into_storage())")
+        }
+        _ => match rust_enum_crossing(machine_name, ty) {
+            Some((_, from_seam)) => format!("{name}: {from_seam}({value})"),
+            None if name == value => value,
+            None => format!("{name}: {value}"),
+        },
+    }
 }
 
 /// What the Rust call site of an `<sce:action>` that calls an operation of a

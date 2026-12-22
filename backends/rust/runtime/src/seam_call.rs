@@ -48,6 +48,61 @@ pub enum SeamCallOutcome {
     /// it: the JSON of the breach (`SeamBreach::data`), the `_event.data` of
     /// `error.seam.contract`.
     Broke(String),
+    /// An operation that pulls answered (docs/adr/0243, D2): the JSON of the
+    /// call's completion record, as [`Self::Done`] holds it, and the page it
+    /// took, which the session takes in with the completion, and not at all
+    /// when the completion is refused (a cancel, a deadline, a restore that
+    /// started the call again).
+    Pulled {
+        /// The JSON of the call's completion record, the `_event.data` of
+        /// `done.invoke.<id>`.
+        data: String,
+        /// The page.
+        page: PulledPage,
+    },
+}
+
+/// The page a call of an operation that pulls took (docs/adr/0243, D2): each
+/// change an entry of the observed stream the call names, in the source's
+/// order, and the cursor the session keeps for the stream after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PulledPage {
+    /// The observed stream the call names (`sce:observes`).
+    pub stream: &'static str,
+    /// The cursor the session keeps for the stream once the page is taken in:
+    /// the source's next cursor after a page pulled, the empty cursor after a
+    /// cursor the source no longer serves, so the next call reads the whole
+    /// state again; `None` for an outcome that leaves the cursor as it was.
+    pub cursor: Option<Vec<u8>>,
+    /// The changes, in the source's order.
+    pub changes: Vec<PulledChange>,
+}
+
+/// One change of a page a pull took (docs/adr/0243, D2 and D3): the entry of
+/// the observed stream it is, with the source's id of the item it changed and
+/// the source's version of the change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PulledChange {
+    /// The source's id of the item the change changed.
+    pub origin: String,
+    /// The source's version of the change, opaque; empty where the source
+    /// states none, and the host that appends it names the change by its
+    /// record then (D3).
+    pub version: Vec<u8>,
+    /// The entry: the record's deterministic CBOR, its schema's id and
+    /// revision, and the valid time the schema marks.
+    pub entry: crate::journal::JournalEntry<crate::NoPrincipal>,
+}
+
+/// A change a pull of the machine took in and the host has not appended yet
+/// (docs/adr/0243, D2): the observed stream its call names, and the change
+/// (`EngineState::take_observed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedChange {
+    /// The observed stream.
+    pub stream: &'static str,
+    /// The change.
+    pub change: PulledChange,
 }
 
 /// The body of the calls of one `<invoke type="sce:seam">` that waits, as the

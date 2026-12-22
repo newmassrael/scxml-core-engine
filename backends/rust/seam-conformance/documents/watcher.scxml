@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  watcher.scxml - a statechart that pulls the changes of another system through
+  the operation changes of the seam tracker.scxml beside it (docs/adr/0243, D2).
+  On pull it calls the operation, whose page is appended to the observed stream
+  tickets, and goes back to idle when the call completed, holding in more
+  whether the source has more after the page. It ends in broken when the call
+  broke its contract, and in late when the call was not completed within its
+  <sce:returns within>.
+
+  backends/rust/tests/tests/a_pulled_page_is_taken_in_with_the_cursor_past_it.rs
+  runs it: the page the body wrote is taken in as the changes of the stream,
+  and the cursor the source answered is the one the next call reads.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="watcher">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
+  <datamodel>
+    <data id="most" sce:type="uint16" expr="8"/>
+    <data id="more" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="pull" target="pulling"/>
+  </state>
+  <state id="pulling">
+    <invoke type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="tickets">
+      <param name="most" expr="most"/>
+    </invoke>
+    <transition event="done.invoke.pull" target="idle">
+      <assign location="more" expr="_event.data.more"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>

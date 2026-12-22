@@ -229,7 +229,9 @@ keep = ["*_sm.rs"]
 # page may be, and the library's record it answers and that record's
 # enumeration, each generated here beside the others, which name one another
 # as siblings: tests/a_pulled_page_is_held_to_the_outcome_of_its_call.rs runs
-# the seam's checked caller over bodies of its own.
+# the seam's checked caller over bodies of its own. The machine of `watcher`,
+# which calls it, is generated beside them and names them as its siblings:
+# tests/a_pulled_page_is_taken_in_with_the_cursor_past_it.rs runs it.
 [[generation]]
 arguments = ["generate", "backends/rust/seam-conformance/documents/tracker.scxml", "-l", "rust", "-o", "{out}"]
 place = "backends/rust/tests/src/integration/pulling_seam"
@@ -254,6 +256,11 @@ keep = ["pulled.rs"]
 arguments = ["generate", "stdlib/journal/pull_outcome.scxml", "-l", "rust", "-o", "{out}"]
 place = "backends/rust/tests/src/integration/pulling_seam"
 keep = ["pull_outcome.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/watcher.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["*_sm.rs"]
 
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
@@ -390,7 +397,8 @@ entries = [
 ]
 
 # The index of the seam that pulls: its unit, the units of its records and the
-# enumeration of its outcome, each a public module the test names.
+# enumeration of its outcome, each a public module the test names, and the
+# machine that calls it, as every other.
 [[index]]
 directories = "backends/rust/tests/src/integration/pulling_seam"
 file = "mod.rs"
@@ -399,4 +407,5 @@ entries = [
     { files = "tracker.rs", line = "pub mod {module};\n" },
     { files = "item_*.rs", line = "pub mod {module};\n" },
     { files = "pull*.rs", line = "pub mod {module};\n" },
+    { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
 ]

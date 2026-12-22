@@ -1267,6 +1267,21 @@ pub struct EngineState<P: StatePolicy> {
     /// ([`EngineState::take_journal`]). Not part of a saved state.
     #[cfg(feature = "std")]
     pub(crate) journal: Vec<crate::journal::JournalEntry<P::Principal>>,
+    /// The changes the pulls of this machine's calls took in that the host has
+    /// not taken yet, in the order taken, each with the observed stream its
+    /// call names (docs/adr/0243, D2): kept until the host's write of the
+    /// checkpoint that holds the state that took them in appends them
+    /// ([`EngineState::take_observed`]). Not part of a saved state.
+    #[cfg(feature = "std")]
+    pub(crate) observed: Vec<crate::seam_call::ObservedChange>,
+    /// The cursor of each observed stream this machine's calls pull, by the
+    /// stream's name: what a call reads where it starts, moved by each page it
+    /// takes in (docs/adr/0243, D2). The host keeps it beside the saved state,
+    /// written by the write that appends the page that moved it, and hands it
+    /// back to a restored machine ([`EngineState::restore_cursors`]). Empty
+    /// for a stream no page moved, whose cursor is empty.
+    #[cfg(feature = "std")]
+    pub(crate) cursors: std::collections::BTreeMap<String, Vec<u8>>,
     /// The person the macrostep now running acts for (docs/adr/0116, D7): the one the external
     /// event that began it was said for, nobody for one said for nobody (a timer, a completion,
     /// an entry of a followed journal) and before the first. A fact the macrostep says
@@ -1426,6 +1441,10 @@ macro_rules! engine_initial_fields {
             links: crate::link_table::Links::new(),
             #[cfg(feature = "std")]
             journal: Vec::new(),
+            #[cfg(feature = "std")]
+            observed: Vec::new(),
+            #[cfg(feature = "std")]
+            cursors: std::collections::BTreeMap::new(),
             #[cfg(feature = "std")]
             acting: <P::Principal as PrincipalSlot>::NOBODY,
             #[cfg(feature = "std")]
@@ -3166,23 +3185,29 @@ impl<P: StatePolicy> Engine<P> {
         let inbox = self.inbox();
         let deliver = std::sync::Arc::new(
             move |session_id: &str, invoke_id: &str, token: u64, outcome: SeamCallOutcome| {
-                let (done, data) = match outcome {
-                    SeamCallOutcome::Done(data) => (true, data),
-                    SeamCallOutcome::Broke(data) => (false, data),
+                let (done, data, pulled) = match outcome {
+                    SeamCallOutcome::Done(data) => (true, data, None),
+                    SeamCallOutcome::Broke(data) => (false, data, None),
+                    SeamCallOutcome::Pulled { data, page } => (true, data, Some(page)),
                 };
-                inbox
-                    .post(crate::inbox::InboxInput::host_invoke_ending(
-                        Some(session_id),
-                        HostInvokeEnding {
-                            processor_type: SEAM_INVOKE_TYPE,
-                            invoke_id,
-                            token,
-                            done,
-                            data: &data,
-                            origin: None,
-                        },
-                    ))
-                    .is_ok()
+                let ending = HostInvokeEnding {
+                    processor_type: SEAM_INVOKE_TYPE,
+                    invoke_id,
+                    token,
+                    done,
+                    data: &data,
+                    origin: None,
+                };
+                // The page travels with the completion, so the session takes it
+                // in only when the token check admits the completion
+                // (docs/adr/0243, D2).
+                let input = match pulled {
+                    Some(page) => {
+                        crate::inbox::InboxInput::pulled_ending(Some(session_id), ending, page)
+                    }
+                    None => crate::inbox::InboxInput::host_invoke_ending(Some(session_id), ending),
+                };
+                inbox.post(input).is_ok()
             },
         );
         let tree = self.state.host_processors.tree_invokers().clone();
@@ -3994,19 +4019,23 @@ impl<P: StatePolicy> EngineState<P> {
                 done,
                 data,
                 origin,
+                pulled,
             } => {
                 debug_assert!(
                     session_id.is_none(),
                     "an inbox holds an ending still addressed to a session"
                 );
-                self.apply_posted_host_invoke_ending(crate::host_processor::HostInvokeEnding {
-                    processor_type: &processor_type,
-                    invoke_id: &invoke_id,
-                    token,
-                    done,
-                    data: &data,
-                    origin: origin.as_ref(),
-                });
+                self.apply_posted_host_invoke_ending(
+                    crate::host_processor::HostInvokeEnding {
+                        processor_type: &processor_type,
+                        invoke_id: &invoke_id,
+                        token,
+                        done,
+                        data: &data,
+                        origin: origin.as_ref(),
+                    },
+                    pulled,
+                );
             }
         }
     }
@@ -4035,8 +4064,9 @@ impl<P: StatePolicy> EngineState<P> {
             }
             // Its address was resolved when it was posted, so it is this
             // session's, and the type holds no session to read.
-            HeldInput::HostInvokeEnding(ending) => {
-                self.apply_posted_host_invoke_ending(ending.as_ending());
+            HeldInput::HostInvokeEnding(mut ending) => {
+                let pulled = ending.take_pulled();
+                self.apply_posted_host_invoke_ending(ending.as_ending(), pulled);
             }
         }
     }
@@ -4047,14 +4077,21 @@ impl<P: StatePolicy> EngineState<P> {
     /// [`fail_host_invoke`](Self::fail_host_invoke), through the body both
     /// share. The token check is theirs, so a stale ending is refused here as
     /// a direct one is (§scxml-6.4); the poster was answered when the inbox
-    /// took it, so the refusal is logged.
+    /// took it, so the refusal is logged. `pulled`, the page a call of an
+    /// operation that pulls took beside its completion, is taken in when the
+    /// ending is, and dropped with it when it is refused (docs/adr/0243, D2).
     #[cfg(feature = "std")]
     fn apply_posted_host_invoke_ending(
         &mut self,
         ending: crate::host_processor::HostInvokeEnding<'_>,
+        pulled: Option<Box<crate::seam_call::PulledPage>>,
     ) {
         if !self.end_host_invoke_by_host(ending) {
             crate::host_processor::note_refused_posted_ending(&ending);
+            return;
+        }
+        if let Some(page) = pulled {
+            self.take_in_pulled(*page);
         }
     }
 
@@ -4665,6 +4702,67 @@ impl<P: StatePolicy> EngineState<P> {
     #[cfg(feature = "std")]
     pub fn take_journal(&mut self) -> Vec<crate::journal::JournalEntry<P::Principal>> {
         core::mem::take(&mut self.journal)
+    }
+
+    /// Take in `page`, the page a call of an operation that pulls took, with
+    /// its completion (docs/adr/0243, D2): each change kept until the host's
+    /// write appends it, and the stream's cursor moved as the call's outcome
+    /// says.
+    #[cfg(feature = "std")]
+    pub(crate) fn take_in_pulled(&mut self, page: crate::seam_call::PulledPage) {
+        let crate::seam_call::PulledPage {
+            stream,
+            cursor,
+            changes,
+        } = page;
+        self.observed.extend(
+            changes
+                .into_iter()
+                .map(|change| crate::seam_call::ObservedChange { stream, change }),
+        );
+        if let Some(cursor) = cursor {
+            self.cursors.insert(stream.to_string(), cursor);
+        }
+    }
+
+    /// The changes the pulls of the machine's calls took in since the last
+    /// take, in the order taken, leaving none (docs/adr/0243, D2): what the
+    /// host's write of the checkpoint that holds the machine's state now
+    /// appends to the observed streams, with the cursors
+    /// ([`cursors`](Self::cursors)) in the same write, so a change is appended
+    /// exactly when the state that took it in and the cursor past it are kept.
+    #[cfg(feature = "std")]
+    pub fn take_observed(&mut self) -> Vec<crate::seam_call::ObservedChange> {
+        core::mem::take(&mut self.observed)
+    }
+
+    /// The cursor of each observed stream the machine's calls pull, by the
+    /// stream's name (docs/adr/0243, D2): what the host keeps beside the saved
+    /// state. A stream no page moved is absent.
+    #[cfg(feature = "std")]
+    pub fn cursors(&self) -> &std::collections::BTreeMap<String, Vec<u8>> {
+        &self.cursors
+    }
+
+    /// Hold `cursors`, the cursors the host kept beside the saved state this
+    /// machine was restored from, as the machine's own (docs/adr/0243, D2), in
+    /// place of the ones it held.
+    #[cfg(feature = "std")]
+    pub fn restore_cursors(&mut self, cursors: std::collections::BTreeMap<String, Vec<u8>>) {
+        self.cursors = cursors;
+    }
+
+    /// The cursor of the observed stream `stream` as a call that pulls reads
+    /// it where it starts (docs/adr/0243, D2): a field of the call's request,
+    /// each byte the character of its value, as a request carries a byte
+    /// string (`crate::request_bytes_field`). Empty for a stream no page
+    /// moved, so the first call reads the whole state.
+    #[cfg(feature = "std")]
+    pub fn pull_cursor_field(&self, stream: &str) -> String {
+        self.cursors
+            .get(stream)
+            .map(|cursor| cursor.iter().map(|&byte| char::from(byte)).collect())
+            .unwrap_or_default()
     }
 
     /// §scxml-C-1: Raise an internal event (high priority).

@@ -1012,6 +1012,15 @@
        not carry), each `validation/seam-call`. -->
   <xs:attribute name="operation" type="xs:string"/>
 
+  <!-- docs/adr/0243, D2: on an `<invoke type="sce:seam">` that calls an
+       operation that pulls, the observed stream the call appends its page to,
+       whose cursor the session keeps and the call reads. Global for the reason
+       `request` is. `xs:string`: the build owns the refusals (a call of an
+       operation that pulls that names none, a call of one that does not pull
+       that names one, a stream the deployment does not pull with the machine),
+       each `validation/seam-call` or `mesh/deploy-invalid-journal`. -->
+  <xs:attribute name="observes" type="xs:string"/>
+
   <!-- docs/adr/0111, D1: on an `<invoke type="sce:link-dial">`, the alias of the
        imported link the dial reaches an instance of. Global for the reason
        `request` is. `xs:string`: the parser and the build own the refusals (on

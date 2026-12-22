@@ -184,6 +184,11 @@ pub enum InboxInput<E, D = ()> {
         /// host's own terms (docs/adr/0090, section 2); `None` for a host
         /// that names no party.
         origin: Option<crate::EventOrigin>,
+        /// The page a call of an operation that pulls took beside its
+        /// completion (docs/adr/0243, D2), which the session takes in only
+        /// when the token check admits the ending; `None` for every other
+        /// ending.
+        pulled: Option<Box<crate::seam_call::PulledPage>>,
     },
 }
 
@@ -265,7 +270,23 @@ impl<E, D> InboxInput<E, D> {
             done: ending.done,
             data: ending.data.to_string(),
             origin: ending.origin.cloned(),
+            pulled: None,
         }
+    }
+
+    /// [`Self::host_invoke_ending`] of the completion of a call of an
+    /// operation that pulls, with `page`, the page the call took
+    /// (docs/adr/0243, D2).
+    pub fn pulled_ending(
+        session_id: Option<&str>,
+        ending: crate::host_processor::HostInvokeEnding<'_>,
+        page: crate::seam_call::PulledPage,
+    ) -> Self {
+        let mut input = Self::host_invoke_ending(session_id, ending);
+        if let InboxInput::HostInvokeEnding { pulled, .. } = &mut input {
+            *pulled = Some(Box::new(page));
+        }
+        input
     }
 }
 
@@ -631,10 +652,17 @@ pub(crate) struct HeldEnding {
     done: bool,
     data: String,
     origin: Option<crate::EventOrigin>,
+    pulled: Option<Box<crate::seam_call::PulledPage>>,
 }
 
 #[cfg(feature = "std")]
 impl HeldEnding {
+    /// The page a call of an operation that pulls took beside the ending,
+    /// taken out of it (docs/adr/0243, D2).
+    pub(crate) fn take_pulled(&mut self) -> Option<Box<crate::seam_call::PulledPage>> {
+        self.pulled.take()
+    }
+
     /// The ending, as the owner-thread operations take it.
     pub(crate) fn as_ending(&self) -> crate::host_processor::HostInvokeEnding<'_> {
         crate::host_processor::HostInvokeEnding {
@@ -688,6 +716,7 @@ impl HeldInput {
                 done,
                 data,
                 origin,
+                pulled,
             } => (
                 HeldInput::HostInvokeEnding(HeldEnding {
                     processor_type,
@@ -696,6 +725,7 @@ impl HeldInput {
                     done,
                     data,
                     origin,
+                    pulled,
                 }),
                 session_id,
             ),
@@ -729,6 +759,7 @@ impl HeldInput {
                 done,
                 data,
                 origin,
+                pulled,
             }) => InboxInput::HostInvokeEnding {
                 session_id,
                 processor_type,
@@ -737,6 +768,7 @@ impl HeldInput {
                 done,
                 data,
                 origin,
+                pulled,
             },
         }
     }
@@ -1096,7 +1128,8 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
         &self,
         input: InboxInputOf<P>,
     ) -> Result<InboxInputOf<P>, InboxRefusal<InboxInputOf<P>>> {
-        let (session_id, processor_type, invoke_id, token, done, data, origin) = match input {
+        let (session_id, processor_type, invoke_id, token, done, data, origin, pulled) = match input
+        {
             InboxInput::HostInvokeEnding {
                 session_id: Some(session_id),
                 processor_type,
@@ -1105,6 +1138,7 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
                 done,
                 data,
                 origin,
+                pulled,
             } => (
                 session_id,
                 processor_type,
@@ -1113,6 +1147,7 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
                 done,
                 data,
                 origin,
+                pulled,
             ),
             other => return Ok(other),
         };
@@ -1131,6 +1166,7 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
                 done,
                 data,
                 origin,
+                pulled,
             })
         } else {
             Err(InboxRefusal::UnknownSession(InboxInput::HostInvokeEnding {
@@ -1141,6 +1177,7 @@ impl<P: StatePolicy, const N: usize, W: Hal> BoundedInbox<P, N, W> {
                 done,
                 data,
                 origin,
+                pulled,
             }))
         }
     }

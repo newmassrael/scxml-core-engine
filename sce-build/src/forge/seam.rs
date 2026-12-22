@@ -319,6 +319,17 @@ pub(crate) struct ResultRecord {
     /// in a marked field is a marked value where a statechart reads it. Empty
     /// for a record no document was read for ([`Self::of_types`]).
     pub(crate) marks: crate::forge::sensitivity::FieldMarks,
+    /// The event the document declares, the id an entry of the journal names
+    /// its schema by (docs/adr/0114, D1): what a change of the page of a pull
+    /// that holds the record is appended as (docs/adr/0243, D2). Empty for a
+    /// record no document was read for.
+    pub(crate) event_name: String,
+    /// The document's revision, which writes an entry of the record.
+    pub(crate) revision: u32,
+    /// The field the document marks its valid time (`sce:valid-time="from"`),
+    /// which an entry of the record holds from (docs/adr/0243, D4); `None` for
+    /// a record whose document marks none.
+    pub(crate) valid_time: Option<String>,
 }
 
 impl ResultRecord {
@@ -333,6 +344,13 @@ impl ResultRecord {
                 .map(|f| (f.id.clone(), f.sce_type.clone()))
                 .collect(),
             marks: crate::forge::sensitivity::field_marks(schema),
+            event_name: schema.event_name.clone(),
+            revision: schema.revision.unwrap_or(1),
+            valid_time: schema
+                .fields
+                .iter()
+                .find(|field| field.valid_time)
+                .map(|field| field.id.clone()),
         }
     }
 
@@ -345,6 +363,9 @@ impl ResultRecord {
             document,
             fields,
             marks: crate::forge::sensitivity::FieldMarks::new(),
+            event_name: String::new(),
+            revision: 1,
+            valid_time: None,
         }
     }
 }
@@ -420,6 +441,11 @@ pub const PULLED_CHANGES: &str = "changes";
 /// page: the only outcome whose page may hold a change and whose `next` may
 /// hold a cursor (docs/adr/0243, D2).
 pub const PULL_OUTCOME_PULLED: &str = "pulled";
+
+/// The variant of the enumeration `pull_outcome` of a call whose cursor the
+/// source no longer serves: the session keeps an empty cursor in its place, so
+/// the next call reads the whole state again (docs/adr/0243, D2).
+pub const PULL_OUTCOME_EXPIRED: &str = "cursor_expired";
 
 /// The event-schema import of `imports` aliased `alias`.
 fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i ForgeImport> {

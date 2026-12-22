@@ -405,30 +405,52 @@ pub fn render_rust(
     for invoke in &typed {
         for (record, what, role) in records_of(invoke) {
             if let Some(schema) = record {
-                let derives = if holds_an_enum(schema) {
-                    "Clone, Debug, PartialEq"
-                } else {
-                    "Clone, Debug, Default, PartialEq"
-                };
-                records.push_str(&format!(
-                    "/// {role} `<invoke id=\"{id}\">`\n/// with (SCE Accepted Subset \u{a7}2.12).\n\
-#[derive({derives})]\npub struct {name} {{\n{fields}}}\n\n",
-                    name = rust_record_type(machine_name, invoke.field_suffix, what),
-                    id = invoke.invoke_id,
-                    fields = schema
-                        .fields
-                        .iter()
-                        .map(|f| format!(
-                            "    pub {}: {},\n",
-                            f.id,
-                            record_enum(f, static_enums).map_or_else(
-                                || crate::forge::generator::rust_record_type(f),
-                                |declared| declared.ty.clone()
-                            )
-                        ))
-                        .collect::<String>(),
+                records.push_str(&rust_record(
+                    &rust_record_type(machine_name, invoke.field_suffix, what),
+                    &format!(
+                        "/// {role} `<invoke id=\"{}\">`\n/// with (SCE Accepted Subset \u{a7}2.12).\n",
+                        invoke.invoke_id
+                    ),
+                    schema,
+                    static_enums,
                 ));
             }
+        }
+    }
+    // The record the body of a call of an operation that pulls builds of each
+    // change of its page (docs/adr/0243, D2), whose wire the record codec
+    // writes the change's entry of the observed stream from.
+    for info in host_invokes(model) {
+        let Some(call) = info.seam_call.as_deref() else {
+            continue;
+        };
+        for page in &call.page {
+            let Some(schema) = entry_records.get(&page.record) else {
+                continue;
+            };
+            let name = rust_record_type(
+                machine_name,
+                &info.base.field_suffix,
+                &crate::forge::seam_call::page_record_role(&page.alias),
+            );
+            records.push_str(&rust_record(
+                &name,
+                &format!(
+                    "/// A change of the record `{}` of the page of `<invoke id=\"{}\">`\n/// (docs/adr/0243, D2).\n",
+                    page.alias, info.base.invoke_id
+                ),
+                schema,
+                static_enums,
+            ));
+            records.push_str(&record_wire(
+                &name,
+                &format!(
+                    "an entry of the observed stream `{}`",
+                    call.observes.as_deref().unwrap_or_default()
+                ),
+                schema,
+                static_enums,
+            ));
         }
     }
 
@@ -616,6 +638,37 @@ pub(crate) fn rust_record_type(machine_name: &str, field_suffix: &str, what: &st
     )
 }
 
+/// The Rust struct `name` of the record `schema`, documented by `doc`, whole lines
+/// each opened by `///`: each field by its id, an enum field held in the machine's own
+/// type for it (`static_enums`).
+fn rust_record(
+    name: &str,
+    doc: &str,
+    schema: &EntrySchema,
+    static_enums: &[StaticEnumType],
+) -> String {
+    let derives = if holds_an_enum(schema) {
+        "Clone, Debug, PartialEq"
+    } else {
+        "Clone, Debug, Default, PartialEq"
+    };
+    let fields = schema
+        .fields
+        .iter()
+        .map(|f| {
+            format!(
+                "    pub {}: {},\n",
+                f.id,
+                record_enum(f, static_enums).map_or_else(
+                    || crate::forge::generator::rust_record_type(f),
+                    |declared| declared.ty.clone()
+                )
+            )
+        })
+        .collect::<String>();
+    format!("{doc}#[derive({derives})]\npub struct {name} {{\n{fields}}}\n\n")
+}
+
 /// The `wire` of the completion record `schema` of the typed invocation
 /// `invoke`: the JSON `done.invoke.<id>` carries the record as, an enum field
 /// (the completion of a call of a seam alone holds one) as the name its
@@ -626,12 +679,27 @@ fn result_wire(
     schema: &EntrySchema,
     static_enums: &[StaticEnumType],
 ) -> String {
+    record_wire(
+        &rust_record_type(machine_name, invoke.field_suffix, "Result"),
+        &format!("`done.invoke.{}`", invoke.invoke_id),
+        schema,
+        static_enums,
+    )
+}
+
+/// The `wire` of the Rust struct `name` of the record `schema`, which `carrier`
+/// carries the record as: its JSON, an enum field as the name its variant
+/// declares, held in the machine's own type for it (`static_enums`).
+fn record_wire(
+    name: &str,
+    carrier: &str,
+    schema: &EntrySchema,
+    static_enums: &[StaticEnumType],
+) -> String {
     format!(
-        "impl {} {{\n    \
-/// The JSON `done.invoke.{}` carries this record as.\n    \
+        "impl {name} {{\n    \
+/// The JSON {carrier} carries this record as.\n    \
 pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {}\n    }}\n}}\n\n",
-        rust_record_type(machine_name, invoke.field_suffix, "Result"),
-        invoke.invoke_id,
         crate::forge::generator::rust_record_wire_of(
             &schema.fields,
             "self",

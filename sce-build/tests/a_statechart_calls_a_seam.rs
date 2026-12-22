@@ -3456,7 +3456,8 @@ const BESIDE_TRACKER: &[(&str, &str)] = &[
     ("item_removed.scxml", ITEM_REMOVED),
 ];
 
-/// A `sce-static` statechart that imports [`TRACKER`] as `tracker` and, in its
+/// A `sce-static` statechart that imports [`TRACKER`] as `tracker`, and the
+/// enumeration of the outcome of the record its operation answers, and, in its
 /// state `pulling`, makes the call `<invoke{invoke}>` of the children
 /// `children`.
 fn watcher(invoke: &str, children: &str) -> String {
@@ -3464,6 +3465,7 @@ fn watcher(invoke: &str, children: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="pulling" datamodel="sce-static" name="watcher">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
   <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
   <datamodel>
     <data id="most" sce:type="uint16" expr="8"/>
@@ -3505,5 +3507,95 @@ fn a_call_of_an_operation_that_pulls_names_the_stream_it_observes() {
             && out.contains("the operation 'changes' pulls")
             && out.contains("sce:observes"),
         "refused as validation/seam-call naming sce:observes:\n{out}"
+    );
+}
+
+/// The `<invoke>` attributes of a call of `tracker.changes` whose page is
+/// appended to the observed stream `tickets`.
+const PULL_OBSERVED: &str =
+    r#" type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="tickets""#;
+
+/// docs/adr/0243, D2: a call of an operation that pulls is written to read the
+/// cursor its session keeps for the stream it observes where it starts, and to
+/// hand the engine the page its body wrote, each change as the entry of that
+/// stream its record makes. Red if the start site gives no cursor, or if the
+/// body's page is not handed on with the stream.
+#[test]
+fn a_call_of_an_operation_that_pulls_reads_its_cursor_and_hands_on_its_page() {
+    let code = generated_rust_beside(BESIDE_TRACKER, &[], &watcher(PULL_OBSERVED, MOST))
+        .expect("the watcher is written");
+    for needle in [
+        "engine.pull_cursor_field(\"tickets\")",
+        "SeamCallOutcome::Pulled {",
+        "stream: \"tickets\"",
+        "::sce_rust_runtime::PulledChange {",
+        "::sce_rust_runtime::journal::entry(",
+        "\"tracker.item_changed\"",
+        "\"tracker.item_removed\"",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+}
+
+/// docs/adr/0243, D2: `sce:observes` names where a page is appended, so it is
+/// refused on the call of an operation that does not pull. Red if
+/// `seam_call::judge` reads the attribute only where the operation pulls.
+#[test]
+fn a_call_of_an_operation_that_does_not_pull_names_no_stream() {
+    let (ok, out) = run_beside(
+        BESIDE_LOOKUP,
+        &["check"],
+        &asker(
+            r#" type="sce:seam" id="fetch" sce:operation="lookup.fetch" sce:observes="tickets""#,
+            KEY,
+            "",
+        ),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("the operation 'fetch' does not pull"),
+        "refused as validation/seam-call:\n{out}"
+    );
+}
+
+/// docs/adr/0243, D2: the cursor of a pull is the one its session keeps, so no
+/// `<param>` gives it. Red if `seam_call::judge` holds the cursor to the
+/// call's parameters as any other.
+#[test]
+fn a_call_of_an_operation_that_pulls_gives_no_cursor() {
+    let children = format!(
+        r#"{MOST}
+      <param name="cursor" expr="''"/>"#
+    );
+    let (ok, out) = run_beside(
+        BESIDE_TRACKER,
+        &["check"],
+        &watcher(PULL_OBSERVED, &children),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("the cursor of 'changes' is the one the session keeps"),
+        "refused as validation/seam-call:\n{out}"
+    );
+}
+
+/// docs/adr/0243, D2: an empty `sce:observes` names no stream. Red if
+/// `seam_call::read` takes the empty name.
+#[test]
+fn a_call_that_names_an_empty_stream_is_refused() {
+    let (ok, out) = run_beside(
+        BESIDE_TRACKER,
+        &["check"],
+        &watcher(
+            r#" type="sce:seam" id="pull" sce:operation="tracker.changes" sce:observes="""#,
+            MOST,
+        ),
+    );
+    assert!(
+        !ok && out.contains("sce:observes names the observed stream"),
+        "refused naming sce:observes:\n{out}"
     );
 }

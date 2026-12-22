@@ -765,6 +765,15 @@
                     continue;
                 }
 {% endif %}
+{% if seam_call.waiting.pull %}
+                // docs/adr/0243, D2: the first argument of a pull is the cursor the
+                // session keeps for the stream the call observes, which no
+                // <param> gives.
+                host_invoke_params.insert(
+                    "{{ seam_call.waiting.pull.cursor }}".to_string(),
+                    vec![engine.pull_cursor_field("{{ seam_call.waiting.pull.stream | escape_rust }}")],
+                );
+{% endif %}
                 let request = sce_rust_runtime::HostInvokeRequest {
                     processor_type: "{{ invoke_info.invoke_type | escape_rust }}".to_string(),
                     invoke_id: "{{ invoke_info.invoke_id | escape_rust }}".to_string(),

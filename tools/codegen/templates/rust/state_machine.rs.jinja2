@@ -2281,10 +2281,71 @@ fn {{ site.waiting.body }}<S: {{ machine_name }}Seams>(
 {% for binding in site.waiting.bindings %}
     {{ binding }}
 {% endfor %}
+{% if site.waiting.pull %}
+{% set pull = site.waiting.pull %}
+    let mut {{ pull.local }} = {{ pull.page }}::new();
+{% endif %}
     match seams.{{ site.accessor }}().{{ site.method }}({{ site.waiting.args }}) {
+{% if site.waiting.pull %}
+        // docs/adr/0243, D2: the cursor the outcome moves the session's to, read
+        // before the completion takes the record's fields, and each change of the
+        // page an entry of the observed stream `{{ pull.stream }}`, which the
+        // session takes in with the completion.
+        Ok(result) => {
+            let cursor = match result.{{ pull.outcome }}.declared_name() {
+                "{{ pull.pulled }}" => Some(result.{{ pull.next }}.as_slice().to_vec()),
+                "{{ pull.expired }}" => Some(::std::vec::Vec::new()),
+                _ => None,
+            };
+            let data = {{ site.result_type }} { {{ site.result_fields }} }.wire().as_str().to_string();
+            let mut changes = ::std::vec::Vec::new();
+            for sce_entry in {{ pull.local }} {
+                let said = match sce_entry.change {
+{% for change in pull.changes %}
+                    {{ change.variant }}({% if change.fields %}{{ pull.bound }}{% else %}_{% endif %}) => ::sce_rust_runtime::journal::entry(
+                        "{{ change.schema | escape_rust }}",
+                        {{ change.revision }},
+                        {{ change.record }} { {{ change.fields }} }.wire().as_str(),
+                        "{{ change.description | escape_rust }}",
+                        {% if change.valid_time %}Some("{{ change.valid_time | escape_rust }}"){% else %}None{% endif %},
+                    ),
+{% endfor %}
+                };
+                match said {
+                    Ok(entry) => changes.push(::sce_rust_runtime::PulledChange {
+                        origin: sce_entry.origin.as_str().to_string(),
+                        version: sce_entry.version.as_slice().to_vec(),
+                        entry,
+                    }),
+                    // A change the record codec refuses has no entry: the call
+                    // breaks its contract, and nothing of the page is taken in.
+                    Err(why) => {
+                        ::sce_rust_runtime::sce_log_error!("a change of the page of {{ pull.seam | escape_rust }}.{{ pull.operation | escape_rust }} has no entry: {}", why);
+                        return ::sce_rust_runtime::SeamCallOutcome::Broke(
+                            ::sce_rust_runtime::SeamBreach::Contract {
+                                seam: "{{ pull.seam | escape_rust }}",
+                                operation: "{{ pull.operation | escape_rust }}",
+                                clause: "{{ pull.clause | escape_rust }}",
+                            }
+                            .data(),
+                        );
+                    }
+                }
+            }
+            ::sce_rust_runtime::SeamCallOutcome::Pulled {
+                data,
+                page: ::sce_rust_runtime::PulledPage {
+                    stream: "{{ pull.stream | escape_rust }}",
+                    cursor,
+                    changes,
+                },
+            }
+        }
+{% else %}
         Ok(result) => ::sce_rust_runtime::SeamCallOutcome::Done(
             {{ site.result_type }} { {{ site.result_fields }} }.wire().as_str().to_string(),
         ),
+{% endif %}
         Err(fault) => ::sce_rust_runtime::SeamCallOutcome::Broke(({{ site.breach }}).data()),
     }
 }
