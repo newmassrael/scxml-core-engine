@@ -1,7 +1,12 @@
 value = "d92d927eb410f5b09a50bdbe56ba86bda2739d4e"
-at = 1797940340
+at = 1797954435
 
 [[prefixes]]
 items = [987, 988]
+verdict = "derive-failed"
+said = "the derive actions regen-trees regen-embed-manifest: regen-trees failed (exit 1); regen-embed-manifest failed (exit 1)"
+
+[[prefixes]]
+items = [987, 988, 989]
 verdict = "derive-failed"
 said = "the derive actions regen-trees regen-embed-manifest: regen-trees failed (exit 1); regen-embed-manifest failed (exit 1)"
