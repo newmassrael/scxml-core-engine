@@ -22,8 +22,11 @@
 //!
 //! Driven on `SceClock::Manual`: no case sleeps.
 
-use std::sync::{Arc, Mutex};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
+use sce_rust_host_features::SeamCallThreads;
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{
     seam_call_identity, Engine, HostInvokeRequest, SceClock, SeamCall, SeamCallCancel,
@@ -45,10 +48,59 @@ const SESSION: &str = "asker-root";
 const SAVED_AT_MS: u64 = 1_700_000_000_000;
 
 /// The world below the seam: a ledger that answers `key + 2` and records the
-/// identity of each call it answers for.
+/// identity of each call it answers for, and, when it is gated, holds each
+/// answer until the gate opens.
 #[derive(Debug, Default)]
 struct Ledger {
     seen: Vec<Vec<u8>>,
+    gate: Option<Arc<Gate>>,
+}
+
+/// A world that outlives the process: the hosts of a machine and of its
+/// restore share it. It records each call it is asked, and holds each answer
+/// until it is opened, so a body waits on it as one waits on a slow service.
+#[derive(Debug, Default)]
+struct Gate {
+    state: Mutex<GateState>,
+    moved: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct GateState {
+    asked: Vec<Vec<u8>>,
+    open: bool,
+}
+
+impl Gate {
+    /// Record that the call `identity` names was asked, and wait until the
+    /// gate is open.
+    fn ask(&self, identity: &[u8]) {
+        let mut state = self.state.lock().unwrap();
+        state.asked.push(identity.to_vec());
+        self.moved.notify_all();
+        while !state.open {
+            state = self.moved.wait(state).unwrap();
+        }
+    }
+
+    /// Let every answer held, and every later one, go.
+    fn open(&self) {
+        self.state.lock().unwrap().open = true;
+        self.moved.notify_all();
+    }
+
+    /// The calls asked, once there are `count` of them: a body runs on a
+    /// thread of its own, so the test waits for it, at most ten seconds.
+    fn asked(&self, count: usize) -> Vec<Vec<u8>> {
+        let state = self.state.lock().unwrap();
+        let (state, _) = self
+            .moved
+            .wait_timeout_while(state, Duration::from_secs(10), |state| {
+                state.asked.len() < count
+            })
+            .unwrap();
+        state.asked.clone()
+    }
 }
 
 /// The world's handle of a call: the call's identity, which the body only
@@ -64,6 +116,9 @@ impl LookupWorld for Ledger {
     }
 
     fn answer(&mut self, asked: CallOf, key: u16) -> u16 {
+        if let Some(gate) = &self.gate {
+            gate.ask(&asked.0);
+        }
         self.seen.push(asked.0);
         key.saturating_add(2)
     }
@@ -94,6 +149,17 @@ impl Host {
     fn new() -> Self {
         Self {
             lookup: LookupCaller::new(Asking, Ledger::default(), still as fn() -> u64),
+        }
+    }
+
+    /// A host whose world is `gate`'s.
+    fn gated(gate: &Arc<Gate>) -> Self {
+        let ledger = Ledger {
+            seen: Vec::new(),
+            gate: Some(Arc::clone(gate)),
+        };
+        Self {
+            lookup: LookupCaller::new(Asking, ledger, still as fn() -> u64),
         }
     }
 }
@@ -435,4 +501,121 @@ fn a_child_sessions_call_is_started_again_through_the_runner_of_a_restored_root(
     assert!(again.run(), "the root's inbox takes the answer");
     settle(&mut engine);
     assert_eq!(engine.terminal_state(), Some(RelayState::Relayed));
+}
+
+/// docs/adr/0243, D10: the reference host's threads run a call of a seam that
+/// waits off the engine's thread; the machine is saved while its body waits on
+/// the world and restored, and the threads, given to the restored engine,
+/// start the call again under the identity it had, and its answer reaches the
+/// restored machine. Red if `SeamCallQueue::start` drops a call it is handed or
+/// runs it on the engine's thread (`tick` would wait on the closed gate), or if
+/// the threads stop taking calls after the first.
+#[test]
+fn the_reference_hosts_threads_start_a_call_again_after_a_restore() {
+    let threads = SeamCallThreads::new(NonZeroUsize::new(2).expect("two"));
+    let gate = Arc::new(Gate::default());
+    let mut engine =
+        Engine::new(Policy::new_with_session_id(SESSION, Host::gated(&gate)).expect("an Nmtoken"));
+    engine.set_clock(SceClock::Manual(0));
+    engine.serve_seam_calls(threads.runner());
+    let Ok(()) = engine.initialize();
+    engine.raise_external_by_name("ask", "");
+    engine.tick();
+    assert_eq!(
+        gate.asked(1),
+        [identity(1)],
+        "a thread runs the body, which waits on the world"
+    );
+    let text = engine
+        .save_at(SAVED_AT_MS)
+        .expect("saves while the body waits")
+        .to_json();
+    drop(engine);
+
+    let restored = SavedState::from_json(&text).expect("reads");
+    let mut engine = Engine::<Policy>::restore_with(
+        Policy::new(Host::gated(&gate)),
+        &restored,
+        SceClock::Manual(0),
+        SAVED_AT_MS + 1,
+    )
+    .expect("restores");
+    engine.serve_seam_calls(threads.runner());
+    engine.tick();
+    assert_eq!(
+        gate.asked(2),
+        [identity(1), identity(1)],
+        "the threads start the call again, under the identity it had"
+    );
+    gate.open();
+    assert!(
+        engine.run_until_completion(Duration::from_secs(10), Duration::from_millis(1)),
+        "the answer reaches the restored machine"
+    );
+    assert_eq!(engine.terminal_state(), Some(AskerState::Answered));
+}
+
+/// The identity of the first start of the call in the session `session`.
+fn identity_in(session: &str) -> Vec<u8> {
+    seam_call_identity(&HostInvokeRequest {
+        session_id: session.to_string(),
+        invoke_id: "fetch".to_string(),
+        start: 1,
+        ..HostInvokeRequest::default()
+    })
+}
+
+/// A machine of the session `session` over `gate`'s world, asked, so its call
+/// is handed to `threads`.
+fn asking_on(threads: &SeamCallThreads, gate: &Arc<Gate>, session: &str) -> Engine<Policy> {
+    let mut engine =
+        Engine::new(Policy::new_with_session_id(session, Host::gated(gate)).expect("an Nmtoken"));
+    engine.set_clock(SceClock::Manual(0));
+    engine.serve_seam_calls(threads.runner());
+    let Ok(()) = engine.initialize();
+    engine.raise_external_by_name("ask", "");
+    engine.tick();
+    engine
+}
+
+/// docs/adr/0243, D10: a call whose start is cancelled before a thread begins
+/// it is never run, and the cancel takes out the call of the session it names
+/// alone: two sessions number their starts each on its own, so two calls of
+/// one `<invoke>` may carry one token. One thread, held by a first call whose
+/// body waits on the world; two more calls wait for it; the third session
+/// leaves the state that makes its call. Red if `SeamCallQueue::cancel` keeps
+/// the cancelled call (the world is asked for the third session), or takes out
+/// a call of another session with the same `<invoke>` and token
+/// (`SeamCallCancel::names` reading no session).
+#[test]
+fn a_call_cancelled_before_a_thread_begins_it_is_never_run() {
+    let threads = SeamCallThreads::new(NonZeroUsize::new(1).expect("one"));
+    let gate = Arc::new(Gate::default());
+    let mut first = asking_on(&threads, &gate, "asker-first");
+    assert_eq!(
+        gate.asked(1),
+        [identity_in("asker-first")],
+        "the one thread runs the first call, which waits on the world"
+    );
+    let mut second = asking_on(&threads, &gate, "asker-second");
+    let mut third = asking_on(&threads, &gate, "asker-third");
+    third.raise_external_by_name("leave", "");
+    third.tick();
+    assert_eq!(standing_in(&third), [AskerState::Away]);
+
+    gate.open();
+    for engine in [&mut first, &mut second] {
+        assert!(
+            engine.run_until_completion(Duration::from_secs(10), Duration::from_millis(1)),
+            "the call reaches its machine"
+        );
+        assert_eq!(engine.terminal_state(), Some(AskerState::Answered));
+    }
+    // Every call handed before the threads end is run or taken out by then.
+    drop(threads);
+    assert_eq!(
+        gate.asked(2),
+        [identity_in("asker-first"), identity_in("asker-second")],
+        "the cancelled call is never run, and no other is taken out with it"
+    );
 }
