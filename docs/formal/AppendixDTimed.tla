@@ -15,6 +15,7 @@
 (* one of Appendix D's, a tick one that changes nothing of it. Its         *)
 (* fairness (UntimedFair), that the interpreter is not starved, that the   *)
 (* calls of seams a macrostep left are made (Call, which takes no time),   *)
+(* that a call that waits completes (Completes, which takes none either),  *)
 (* and that each send pending comes due, is earned here and not assumed:   *)
 (* the interpreter is owed its steps and its calls, the clock its ticks    *)
 (* and each send its coming due once no tick is left to it                 *)
@@ -125,6 +126,11 @@ TimedCall == Call /\ UNCHANGED left
 \* @type: $event => Bool;
 TimedArrive(e) == Arrive(e) /\ UNCHANGED left
 
+\* A completion of a call that waits comes (Appendix D's Completes), which
+\* takes no time and makes no send.
+\* @type: Bool;
+TimedComplete == Completes /\ UNCHANGED left
+
 \* The clock may tick on the running machine, settled as Appendix D settles.
 \* @type: Bool;
 TickReady == Clocked!TickAllowed(phase = "loop", Settled)
@@ -143,6 +149,7 @@ TimedNext ==
     \/ TimedCall
     \/ \E i \in DOMAIN delayed : TimedDue(i)
     \/ \E e \in Outside : TimedArrive(e)
+    \/ TimedComplete
     \/ Tick
 
 \* @type: Bool;
@@ -182,6 +189,11 @@ InterpreterFair == []<>(~StepEnabled) \/ []<><<TimedStep>>_timedVars
 \* @type: Bool;
 CallFair == []<>(~CanInvoke) \/ []<><<TimedCall>>_timedVars
 
+\* A call that waits completes: WF of TimedComplete, as Appendix D's
+\* LiveSpec owes Completes.
+\* @type: Bool;
+CompleteFair == []<>(~CanComplete) \/ []<><<TimedComplete>>_timedVars
+
 \* The clock is not stopped: SF of Tick, with TickReady for its enabledness,
 \* so time passes though the steps of the machine and the events from
 \* outside take its turn away each time it comes.
@@ -197,18 +209,19 @@ TickFair == <>[](~TickReady) \/ []<><<Tick>>_timedVars
 DueFair == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueNowEnabled(n))
 
 \* @type: Bool;
-TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ TickFair /\ DueFair
+TimedLiveSpec == TimedSpec /\ InterpreterFair /\ CallFair /\ CompleteFair /\ TickFair /\ DueFair
 
 \* What the timed module earns of Appendix D's: each send pending comes due,
 \* CameDue(n) strongly fair to each send by its mark, with DueEnabled for its
-\* enabledness, the interpreter is not starved, and the calls a macrostep
-\* left to make are made.
+\* enabledness, the interpreter is not starved, the calls a macrostep left
+\* to make are made, and a call that waits completes.
 \* @type: Bool;
 SendsComeDue == \A n \in Marks : []<>(~MarkHeld(n)) \/ <>[](~DueEnabled(n))
 \* @type: Bool;
 UntimedFair ==
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
     /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ []<>(~CanComplete) \/ []<><<Completes>>_vars
     /\ SendsComeDue
 
 \* Some send waits for time to pass, on a running machine.

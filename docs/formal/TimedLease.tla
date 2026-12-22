@@ -87,6 +87,8 @@ CONSTANTS
     EntryUpToActive,
     \* @type: Bool;
     HistoryEntryInactive,
+    \* @type: Bool;
+    CallsComplete,
     \* the milliseconds of one tick
     \* @type: Int;
     DelayUnit,
@@ -130,6 +132,8 @@ VARIABLES
     invoking,
     \* @type: $services;
     services,
+    \* @type: Seq({state: Str, events: Seq($event)});
+    awaited,
     \* @type: Int -> Int;
     left
 
@@ -229,7 +233,7 @@ DocServicesStart == {[v \in {} |-> 0]}
 \* @type: (Bool, $data) => Set($data);
 DocSample(start, d) == {d}
 
-\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), wait: Seq({state: Str, events: Seq($event)}), services: $services, kept: Bool, cut: Bool});
 DocInvoke(state, data, event, conf, sv) == {}
 
 \* Appendix D with a clock over the tables.

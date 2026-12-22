@@ -40,8 +40,9 @@ DocTypes == TRUE
                           intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                           armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
                           cut: Bool, made: Seq($made), inv: Set(Str)};
-  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), services: $services,
-                         kept: Bool, cut: Bool};
+  @typeAlias: fawaited = {state: Str, events: Seq($event)};
+  @typeAlias: fanswer = {intq: Seq($event), extq: Seq($event), wait: Seq($fawaited),
+                         services: $services, kept: Bool, cut: Bool};
   @typeAlias: ftold = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: fresult = {m: $fmachine, told: $ftold};
   @typeAlias: fselection = {pick: Seq(Int), raise: Seq($event), cut: Bool};
@@ -86,7 +87,9 @@ CONSTANTS
     \* @type: Bool;
     EntryUpToActive,
     \* @type: Bool;
-    HistoryEntryInactive
+    HistoryEntryInactive,
+    \* @type: Bool;
+    CallsComplete
 
 VARIABLES
     \* the active states, as the characteristic function of FlatStates
@@ -118,10 +121,14 @@ VARIABLES
     invoking,
     \* the state of the seams the document calls
     \* @type: $services;
-    services
+    services,
+    \* the completions of the calls that wait, each with the state that made
+    \* its call
+    \* @type: Seq($fawaited);
+    awaited
 
 vars == <<active, recorded, datamodel, internalQueue, externalQueue, delayed,
-          currentEvent, phase, told, arrived, outcome, invoking, services>>
+          currentEvent, phase, told, arrived, outcome, invoking, services, awaited>>
 
 \* The states a configuration may hold, and the histories.
 \* @type: Set(Str);
@@ -363,6 +370,11 @@ Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ external
 \* @type: Set($data);
 TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}
 
+\* AppendixD.tla's NotCancelled: no call of the document waits, so none is
+\* held.
+\* @type: (Seq($fawaited), Seq(Str)) => Seq($fawaited);
+NotCancelled(nc_aw, nc_exited) == nc_aw
+
 \* @type: $fresult => Bool;
 Becomes(r) ==
     /\ active' = r.m.conf
@@ -376,6 +388,7 @@ Becomes(r) ==
     /\ told' = r.told
     /\ invoking' = r.m.inv
     /\ services' = services
+    /\ awaited' = NotCancelled(awaited, r.told.exited)
 
 \* AppendixD.tla's Init.
 \* @type: Bool;
@@ -393,6 +406,7 @@ Init ==
     /\ outcome = None
     /\ invoking = Unstarted.inv
     /\ services \in DocServicesStart
+    /\ awaited = <<>>
 
 \* AppendixD.tla's StartFrom.
 \* @type: $fmachine => $fresult;
@@ -466,7 +480,7 @@ StopOutcome == None
 
 \* AppendixD.tla's NoAnswer.
 \* @type: $services => $fanswer;
-NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, wait |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
 
 \* AppendixD.tla's CanInvoke.
 \* @type: Bool;
@@ -540,6 +554,7 @@ Call ==
     /\ \E a \in InvokeAnswers :
            /\ internalQueue' = internalQueue \o a.intq
            /\ externalQueue' = externalQueue \o a.extq
+           /\ awaited' = awaited \o a.wait
            /\ services' = a.services
     /\ invoking' = {}
     /\ told' = NoTold
@@ -560,7 +575,7 @@ Due(i) ==
     /\ datamodel' \in TurnOpened
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
-                   services>>
+                   services, awaited>>
 
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
@@ -572,7 +587,31 @@ Arrive(e) ==
     /\ datamodel' \in TurnOpened
     /\ told' = NoTold
     /\ UNCHANGED <<active, recorded, internalQueue, delayed,
-                   currentEvent, phase, outcome, invoking, services>>
+                   currentEvent, phase, outcome, invoking, services, awaited>>
+
+\* AppendixD.tla's CompleteReady.
+\* @type: Bool;
+CompleteReady == phase = "loop" /\ (ArriveSettled => Settled)
+
+\* AppendixD.tla's Complete.
+\* @type: Int => Bool;
+Complete(i) ==
+    /\ CallsComplete
+    /\ CompleteReady
+    /\ externalQueue' = externalQueue \o awaited[i].events
+    /\ awaited' = SubSeq(awaited, 1, i - 1) \o SubSeq(awaited, i + 1, Len(awaited))
+    /\ datamodel' \in TurnOpened
+    /\ told' = NoTold
+    /\ UNCHANGED <<active, recorded, internalQueue, delayed,
+                   currentEvent, phase, arrived, outcome, invoking, services>>
+
+\* AppendixD.tla's CanComplete.
+\* @type: Bool;
+CanComplete == CallsComplete /\ CompleteReady /\ awaited # <<>>
+
+\* AppendixD.tla's Completes.
+\* @type: Bool;
+Completes == \E i \in DOMAIN awaited : Complete(i)
 
 \* @type: Bool;
 Step == Start \/ Macrostep \/ External \/ Stop
@@ -583,6 +622,7 @@ Next ==
     \/ Call
     \/ \E i \in DOMAIN delayed : Due(i)
     \/ \E e \in Outside : Arrive(e)
+    \/ Completes
 
 \* @type: Bool;
 Spec == Init /\ [][Next]_vars
@@ -606,6 +646,7 @@ LiveSpec ==
     /\ Spec
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
     /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ []<>(~CanComplete) \/ []<><<Completes>>_vars
 
 \* AppendixD.tla's CallsKeepPreconditions.
 \* @type: Bool;
