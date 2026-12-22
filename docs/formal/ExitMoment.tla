@@ -44,7 +44,7 @@ RefGuard(cond, data, event, conf) ==
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, [s \in FlatStates |-> s \in conf], pending)
 
-\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), wait: Seq({state: Str, events: Seq($event)}), services: $services, kept: Bool, cut: Bool});
 RefInvoke(state, data, event, conf, sv) ==
     DocInvoke(state, data, event, [s \in FlatStates |-> s \in conf], sv)
 
