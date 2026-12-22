@@ -7,7 +7,8 @@
 //! # What was wrong
 //!
 //! The codec's post-parse validators — a repeat's count, a present-if
-//! predicate, a tail that is not last, a bytes field with a bit count, a
+//! predicate, a read to the end of the frame that is not last (a tail, a
+//! list read until the frame ends), a bytes field with a bit count, a
 //! length or embed source, DMA alignment — judge a field from its model and
 //! raised every refusal at `<datamodel>`. Its attributes hold none of the
 //! values those records report, so each record stood on the `<datamodel>`
@@ -164,4 +165,46 @@ fn a_tail_that_is_not_last_stands_at_its_bit_size() {
     );
     let record = refusal(&document, "validation/attribute-rule-violated");
     assert_placed(&record, &document, "tail", "sce:bit-size=\"tail\"");
+}
+
+/// A list read to the end of the frame followed by a field stands at its own
+/// `until-eof`: the field after it would read nothing.
+#[test]
+fn a_list_read_to_the_end_that_is_not_last_stands_at_its_until_eof() {
+    let document = codec(
+        r#"    <sce:repeat id="msgs" type="codec_repeat_elem" sce:byte="0"
+                until-eof="true" max-count="8"/>
+    <sce:field id="after" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#,
+    );
+    let record = refusal(&document, "validation/attribute-rule-violated");
+    assert_placed(&record, &document, "true", "until-eof=\"true\"");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("'after' is read after it")),
+        "the message names the field read after the list: {record}"
+    );
+}
+
+/// A read to the end of the frame before a variant stands at it too: the
+/// variant's arm is read after every field.
+#[test]
+fn a_read_to_the_end_before_a_variant_stands_at_it() {
+    let document = codec(
+        r#"    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="msgs" type="codec_repeat_elem" sce:byte="1"
+                until-eof="true" max-count="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="codec_repeat_elem"/>
+      <sce:default type="codec_repeat_elem"/>
+    </sce:variant>"#,
+    );
+    let record = refusal(&document, "validation/attribute-rule-violated");
+    assert_placed(&record, &document, "true", "until-eof=\"true\"");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("the arm of its variant is read after it")),
+        "the message names the variant: {record}"
+    );
 }

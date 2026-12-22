@@ -8468,6 +8468,7 @@ fn parse_codec(
     // <sce:import> aliases) are validated downstream by the codegen
     // step which has the import set.
     let variant = parse_codec_variant(&datamodel, &fields, label)?;
+    validate_codec_read_to_end_has_no_variant(&fields, variant.is_some(), label, &datamodel)?;
 
     // docs/adr/0201: the fields that name a build feature are the one arm
     // a gate holds set, beside an arm every build keeps.
@@ -13063,17 +13064,20 @@ fn parse_codec_embed_from_node(
 /// the repair is attribute-text-level (pick a different sibling,
 /// declare it earlier, widen/narrow the bit-size, switch to
 /// dotted form). No new diagnostic.
-/// SCE Forge layout rule: a `<sce:field sce:bit-size="tail">` consumes
-/// every remaining frame byte by definition, so no field can follow it on
-/// the wire — a trailing field is unreachable because the tail's decode
-/// has already eaten its bytes. Reject the contradictory layout at parse
+/// SCE Forge layout rule: a field that reads to the end of the frame (a
+/// `<sce:field sce:bit-size="tail">`, or a `<sce:repeat until-eof="true">`)
+/// consumes every remaining frame byte by definition, so no field can follow
+/// it on the wire — a trailing field is unreachable because the read to the
+/// end has already eaten its bytes. Reject the contradictory layout at parse
 /// time with a clear diagnostic.
 ///
 /// This is the tail counterpart to the path-selection allowlist
 /// [`crate::forge::model::CodecModel::positional_layout_is_valid`]: a
 /// `length-ref` payload has a bounded length and *may* be followed by
 /// further fields (that shape is routed to the streaming cursor path and is
-/// valid), whereas a `tail` followed by anything is never well-formed.
+/// valid), whereas a read to the end followed by anything is never
+/// well-formed. A variant, whose arm is read after every field, follows it
+/// too ([`validate_codec_read_to_end_has_no_variant`]).
 fn validate_codec_tail_is_last(
     fields: &[CodecField],
     label: DocumentLabel<'_>,
@@ -13081,27 +13085,77 @@ fn validate_codec_tail_is_last(
 ) -> Result<(), Located<ForgeError>> {
     let last = fields.len().saturating_sub(1);
     for (i, field) in fields.iter().enumerate() {
-        if matches!(field.bit_size, BitSize::Tail) && i < last {
-            let next = &fields[i + 1];
-            return Err(located(
-                &field_element(datamodel, &field.id),
-                label.diagnostic_label,
-                ValidationError::AttributeRuleViolated {
-                    element: format!("field '{}' in codec '{}'", field.id, label.identifier),
-                    attr: "sce:bit-size".into(),
-                    value: "tail".into(),
-                    rule: format!(
-                        "a tail field consumes the rest of the frame, so it must be the \
-                         last field in the codec; '{}' is declared after it. Use \
-                         sce:bit-size=\"length-ref\" if the payload has a bounded length \
-                         that a trailing field follows",
-                        next.id
-                    ),
-                },
-            ));
+        if i < last {
+            if let Some(refused) =
+                read_to_end_refused(field, label, &format!("'{}'", fields[i + 1].id))
+            {
+                return Err(located(
+                    &field_element(datamodel, &field.id),
+                    label.diagnostic_label,
+                    refused,
+                ));
+            }
         }
     }
     Ok(())
+}
+
+/// The refusal of `field`, of the codec `label` names, where it reads to the
+/// end of the frame and `after` is read after it; `None` for a field that
+/// leaves the rest of the frame to what follows.
+fn read_to_end_refused(
+    field: &CodecField,
+    label: DocumentLabel<'_>,
+    after: &str,
+) -> Option<ValidationError> {
+    let (attr, value, what, repair) = match field.bit_size {
+        BitSize::Tail => (
+            "sce:bit-size",
+            "tail",
+            "a tail field consumes the rest of the frame",
+            ". Use sce:bit-size=\"length-ref\" if the payload has a bounded length that a \
+             trailing field follows",
+        ),
+        BitSize::Repeat {
+            count_ref: CountRef::UntilEof,
+        } => (
+            "until-eof",
+            "true",
+            "a list read to the end of the frame consumes the rest of it",
+            ". Use count=\"<field>\" if a field states how many entries the list holds",
+        ),
+        _ => return None,
+    };
+    Some(ValidationError::AttributeRuleViolated {
+        element: format!("field '{}' in codec '{}'", field.id, label.identifier),
+        attr: attr.into(),
+        value: value.into(),
+        rule: format!(
+            "{what}, so it must be the last read of the codec; {after} is read after it{repair}"
+        ),
+    })
+}
+
+/// [`validate_codec_tail_is_last`] for a codec with a variant, whose arm is
+/// read after every field: its last field may not read to the end of the
+/// frame, since the arm would read nothing.
+fn validate_codec_read_to_end_has_no_variant(
+    fields: &[CodecField],
+    has_variant: bool,
+    label: DocumentLabel<'_>,
+    datamodel: &roxmltree::Node,
+) -> Result<(), Located<ForgeError>> {
+    let Some(field) = fields.last().filter(|_| has_variant) else {
+        return Ok(());
+    };
+    match read_to_end_refused(field, label, "the arm of its variant") {
+        Some(refused) => Err(located(
+            &field_element(datamodel, &field.id),
+            label.diagnostic_label,
+            refused,
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The member of a chain's placed parts that holds the entries the sender
