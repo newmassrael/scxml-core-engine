@@ -181,7 +181,7 @@ has is written with the SCXML element.
 | Concept (TTCN-3) | Profile form | Notes |
 |---|---|---|
 | Type definitions | existing `event-schema`, `enum` | exported as `record`, `union`, `enumerated`, with optional fields and value/length constraints |
-| Template | new forge kind `test-template` over an `event-schema` type | specific values, `?`, `*`, ranges, length restrictions, `omit`, `ifpresent`, value lists, complement; parameterised templates |
+| Template | new forge kind `test-template` over an `event-schema` type | specific values, `?`, `*`, ranges, length restrictions, `omit`, `ifpresent`, value lists, complement; parameterised templates; a byte string with octets replaced, Annex C's `replace` (amendment of 2026-12-22) |
 | Port type | new forge kind `test-port-type` | message kinds per direction (`in`, `out`, `inout`) |
 | Component type | new forge kind `test-component` | a statechart restricted per §3; declares its ports, timers and variables |
 | Test configuration | new forge kind `test-configuration` | the MTC type, the test system interface, PTCs, `connect` and `map` of ports (answer 10) |
@@ -189,7 +189,7 @@ has is written with the SCXML element.
 | Module parameters (PICS, PIXIT) | existing `feature-model` (ADR 0057) for PICS booleans; `<sce:module-parameter>` declarations of the `test-suite` for numeric PICS items and PIXIT | a test case's feature requirement is its selection expression, written on its `<sce:execute>` as TTCN-3 writes it in the control part |
 | Control part | new forge kind `test-suite` | the ordered list of test cases, their selection and each one's guard timer (answer 4); exported as the module's `control` part |
 | `setverdict` | new executable content `<sce:setverdict value="pass\|inconclusive\|fail\|none" reason="…"/>` | the document cannot set `error` (as in TTCN-3); only the runtime sets it |
-| `alt` with receive branches | a state of a `test-component`; each `<transition sce:receive="port" sce:test-template="t">` is a branch | branches are evaluated in document order over one snapshot (§5) |
+| `alt` with receive branches | a state of a `test-component`; each `<transition sce:receive="port" sce:test-template="t">` is a branch | branches are evaluated in document order over one snapshot (§5); a branch stores parts of the message by `sce:value-redirect`, -1 §22.2.2's `-> value (v := f)` (amendment of 2026-12-22) |
 | `timer` | `<sce:test-timer>` declarations; `<sce:start-timer>`, `<sce:stop-timer>`; `sce:timeout="t"` as a branch | one-shot, unlike the periodic `timer` kind (`SCE_FORGE.md` §4.10) |
 | `altstep` and `activate` | transitions of ancestor states | the innermost ancestor is the most recently activated default (TTCN-3 evaluates defaults in reverse order of activation; §2.1 states what this leaves out) |
 | `send` | SCXML `<send>` whose `type` is the test-port processor and whose `target` is the port, with `sce:test-template="t"` | the template must be specific (no matching symbols); the send leaves through ADR 0084's processor door (answer 6) |
@@ -748,3 +748,51 @@ cost ignored. The facts each answer rests on were checked on 2026-11-06 and are 
     - A proof made once for the whole exporter is not chosen. It would have to be redone at every change of the
       exporter, and it says nothing about the tool. Translation validation checks every output that actually exists
       (Pnueli, Siegel, Singerman 1998), and with C3 it covers both sides.
+
+## Amendment (2026-12-22): a value redirect, and a byte string with octets replaced
+
+A test that checks how a system under test answers a value it chose (a cookie, a nonce, a sequence number) has to
+store that value from the message that carried it and send it back, sometimes changed on purpose. TTCN-3 writes the
+first with a value redirect, `p.receive(t) -> value (v := messages[0].init.cookie)` (ES 201 873-1 §22.2.2), and the
+second with the predefined function `replace` (Annex C). Until this amendment the profile had neither: a branch's
+content could read the message as `_event.data` and assign a whole field, but no path into a list element or a union
+alternative, and a template could send a parameter only as it was.
+
+**Decision.**
+
+1. **`sce:value-redirect` on a receive branch is -1 §22.2.2's list of assignments, one to one.** Its text is
+   `v := f, w := g`, each `f` a field reference from a field of the template's record through `.name` (a field of a
+   record or the alternative of a union, which -1 writes alike) and `[n]` (an element of a list). The export writes it
+   as written, `-> value (v := f, w := g)`, after the variable that stores the whole message where the branch's
+   content reads it. The parts are stored when the branch takes the message, before the exit set, as TTCN-3 stores them
+   before the alternative's block (docs/SCE_TEST_PROFILE.md P4 step 1).
+2. **A part a redirect reads is proved present before the run, and a path the template does not prove is refused.**
+   -1 makes a reference to an alternative a union does not hold, or to an element past a list's end, a dynamic error.
+   The profile has the template that matched the message at hand, so it asks the proof there: a `union-match` of the
+   alternative, and a `list-match` of more elements or a `length-min` past the index. A refusal at build time is
+   preferred to a dynamic error wherever the document decides the answer, which it does here: the template the
+   message matched is the document's. A part is a scalar, a text or a byte string, of its variable's type
+   (`test-profile/message-read`).
+3. **`<sce:replace param="p" index="i" value="h"/>` is Annex C's `replace(p, i, n, h)`, one to one,** `n` the
+   octets the hex digits `h` write. It stands at a `bytes[N]` position, `p` a formal parameter of that type, and the
+   export writes `replace(p, i, n, 'h'O)`. It builds a value, so a receive's template holds none
+   (`test-profile/matcher-type`); a send's template that holds one is specific.
+4. **The bound of a replacement is checked where it can be known, and is a dynamic error where it cannot.** -1 makes
+   `replace` a dynamic error where `i + n` is past the length of the value. Past the bound `N` of the type no value
+   holds the octets, so that is refused where the template is read (`test-profile/matcher-type`). Whether the value a
+   send binds holds them is the run's question: the value is usually one a branch stored from the system under test,
+   and refusing every template whose argument might be short would refuse the test that a short value is answered.
+   So the generated machine checks the length of each argument a send's template replaces into before the send, and a
+   value too short is a dynamic error (P13): the test case ends with `error` and nothing is sent, as TTCN-3 ends it.
+   The machine raises it through a new door of the runtime's component context, `dynamic_error` (each runtime spells
+   it its own way), which records the error and its prose as every other dynamic error is recorded.
+5. **The corpus holds both on every backend.** `cookie_suite` (`sce-build/tests/fixtures/ttcn3_export/`) takes a batch
+   whose second chunk is an init, stores the init's cookie by `cookie := messages[1].init.cookie`, and sends it back
+   with the octet at index 1 replaced; a second test case gives a cookie of one octet and ends with `error`. The
+   suite is replayed to one expected log on all seven backends, and its export is validated.
+
+**What this leaves out.** A redirect of a part inside an optional value: no matcher the profile reads proves one
+present, and -1's `ispresent` guard is an expression a branch's `cond` would have to read, which §3 refuses for the
+message. A redirect of a whole record, list or union into a variable: a component variable holds a scalar, a text or
+a byte string of a message today. `replace` of a text or a list: the profile adds it for the byte string, the case a
+test of a protocol's tokens needs, and the form takes the others when a test needs them.
