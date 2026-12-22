@@ -23,9 +23,11 @@
   of an event two machines exchange by section 10 over the whole type grammar, each in the scope of its own document
   (section 10, the amendment after item 4). Amended again on 2026-12-08, under the owner's standing rule, at a
   downstream consumer's request: a C11 machine's slot holds an input in the builds that write its text, so a row
-  of a link a machine is only driven with is no input of its slot (section 8, item 7).
-- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06 and 2026-12-08;
-  section 16 accepted 2026-11-29
+  of a link a machine is only driven with is no input of its slot (section 8, item 7). Amended again on 2026-12-22,
+  under the owner's standing rule, at a downstream consumer's report: a build script that names no class builds for
+  its target's, and no value a Rust machine holds whole in a frame passes the stack it runs on (section 16.11).
+- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06, 2026-12-08 and
+  2026-12-22; section 16 accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -1848,7 +1850,9 @@ None of it is the deployment's choice.
    payload's place, at any depth, and each map, a `Linear` one included) from the deployment of the machine it
    generates: `Inline` for a machine of `platform.class: mcu` and `Heap` for one of `ap`, or what
    `machines.<m>.variables.<variable>.storage` names for that variable and everything it holds. A machine generated
-   with no deployment names `Inline`, which every target holds. A value's storage changes nothing any of its operations
+   with no deployment names `Inline`, which every target holds; a machine a build script generates without naming a
+   class is generated for its target's class, and no value a machine holds whole in a frame may pass its stack budget
+   (16.11, amended 2026-12-22). A value's storage changes nothing any of its operations
    answers (16.1, item 3), which is why it may follow the class.
 3. **Equality, widening and a conversion at one bound.** Two values of one type are equal when their elements are,
    whatever their storages, as a map's equality is (ADR 0108 D4). A widening converts to a larger bound whatever the
@@ -2076,6 +2080,109 @@ A downstream consumer reviewed the draft as its user on 2026-11-28. Its points, 
     the consumer's review.
 16. The residue of C11 on an application processor, which reserves each declared bound whole (16.1, item 2), from the
     consumer's review.
+
+#### 16.11 No value a Rust machine holds whole in a frame passes the stack it runs on (amended 2026-12-22)
+
+Amended on 2026-12-22 under the owner's standing rule, at a downstream consumer's report.
+
+**What did not hold.** A consumer's Rust build script generated its served machines with `compile_scxml`, which
+names no platform class. Item 2 of 16.3 gives such a machine `Inline`, "which every target holds": true of the
+memory a machine is placed in, and not of the stack, since a frame holds some of a machine's values whole. The
+machines held collections of large bounds at several depths, each value as large as the product of its bounds, and
+one of the consumer's parity tests needed a stack frame of 24.8 GB. The build accepted the configuration without a
+word and the machine failed at run time, on the stack. The consumer's workaround was to name `ap` in its build
+script. Three causes:
+
+1. The build-script facades (`compile_scxml`, `compile_scxml_with_derives`, `compile_scxml_with_host_processors`)
+   generate the hosted profile for the target Cargo builds the crate for, and passed no class, so a machine built for
+   a Linux host got the storage chosen for no target in particular. Cargo states the target to every build script;
+   nothing read it.
+2. `Inline` reserves each bound in the value that holds it. ADR 0175 writes a machine into its slot one field at a
+   time, so the machine need not cross a frame; but every machine was also written with constructors that return it
+   by value (`new`, `new_with_session_id`, `Default` and their kind), each of which holds it whole, and the
+   payload of each event is held whole wherever it is raised, injected and lifted (ADR 0175, D8).
+3. Nothing measured those values against any stack, so the build wrote a machine that overflowed the first time one
+   was made.
+
+**Decision.** A build must not write a Rust machine that overflows the stack it may run on: what every use holds
+whole in a frame and passes the stack is refused, and what only some uses hold whole is written without those uses.
+
+1. **A build script that names no class builds for its target's.** `compile_scxml`, `compile_scxml_with_derives` and
+   `compile_scxml_with_host_processors` read the target's system from `CARGO_CFG_TARGET_OS`, which Cargo states to
+   every build script, through `PlatformClass::of_target_os`: `none` and the RTOS systems (`espidf`, `nuttx`,
+   `rtems`, `solid_asp3`) are `mcu`, and every other system, each a hosted one with a heap, is `ap`. So a build
+   script for a Linux host generates `Heap` and one for a bare-metal target `Inline`. `compile_scxml_for_class`
+   states the class whatever the target. Where nothing states a target (a caller outside Cargo, `sce-codegen
+   generate`, and `compile_scxml_with_imports`, whose caller states every option in `ForgeCompileOptions`), item 2
+   of 16.3 stands: `Inline`. The class read is a fact of the target, not a number chosen for it.
+2. **What a value reserves in place is measured, at least.** A value of the storage the machine is generated with
+   reserves (`sce-build/src/forge/inline_size.rs`): a number's width; a text's, a byte string's and a regular
+   expression's bound; a list's bound times its element; a map's bound times its key and its value; a set's bound
+   times its key; a record's fields summed; a union's largest case; an optional value's present value; a decimal's
+   carrier. Padding, a length, a map's index and a tag count nothing, and so do what the machine keeps on the heap
+   (`Heap`), what it is lent (a byte string lent on, ADR 0111 D7; a map over the runs its opener lends, ADR 0206
+   D4; any bound that is an open value), the view a link's row is read through (ADR 0111 D2), a type parameter, a
+   term of an inductive document, a text of a schema of entries (held in the runtime's text, which its type does not
+   bound), and a record the scope does not resolve. The machine is the sum of its variables at the top and in each
+   state; a payload is the sum of its schema's fields. A judgement on the measure is therefore never a guess; a
+   value it passes may be somewhat larger, which the budget's margin answers.
+3. **A payload past the budget is refused by name, since every use holds it whole.** The payload of each event the
+   machine's typed channel carries is held whole by every raise, inject and lift (ADR 0175, D8), so a payload past
+   the stack overflows the first time it is made, whatever the host does. Such a document is refused as
+   `codegen/inline-value-over-stack-budget`, located on the `<scxml>` element, naming the machine, the payload,
+   its largest field with its type and bytes, what the payload reserves, the budget and the storage, and nothing is
+   written. The refusal is certain, so it is a refusal and not a warning.
+4. **A machine past the budget is written with no constructor that returns it by value, and is not refused.** Only
+   a by-value constructor holds the machine whole; built in place (`new_in_place`, `new_with_session_id_in_place`,
+   `new_with_identity_in_place`, `open_in_place`, `open_with_identity_in_place` and their `_simulated` forms, in
+   `Engine::new_boxed_with` or `Engine::new_in_place_with`; a restore through `restore_boxed` or
+   `restore_in_place`) it crosses no frame, as
+   `a_machine_holds_no_collection_on_the_stack` holds for a machine of about 6.5 MB on a thread of 1 MiB. A refusal
+   would turn away a valid machine, and a by-value constructor left in place would trust the host not to call it.
+   So the template writes none: `new`, `new_simulated`, `new_with_session_id`, `new_with_checked_session_id`,
+   `new_with_identity`, `open`, `open_with_identity` and their `_simulated` forms, `for_child`, `Default`, and the
+   persisting trait's `restore_with` and `restore` are absent from such a machine (`built_only_in_place`,
+   `render_rust`), the overflow cannot be written, and a host that calls one gets the compiler's answer that it does
+   not exist, beside the `_in_place` form each absent constructor's documentation names. A test component is built in
+   its box for every machine. `new_const` is absent too: a `const fn` may be called at run time, where it holds the
+   machine whole in a frame as `new` does. A program that keeps such a machine in a `static` writes it into the
+   static's own storage as it starts, through `Engine::new_in_place_with` over a `MaybeUninit` it places, with an
+   `_in_place` constructor as the policy's
+   initializer. On a target with no source of randomness the runtime reads (`wasm32-unknown-unknown`), where every
+   constructor that draws the session's incarnation is absent (ADR 0150, D6), the host gives the id and the
+   incarnation to `new_with_identity_in_place` (or `open_with_identity_in_place`), in a box or a static alike. The
+   memory a machine reserves in its slot is a quantity of its own, `platform.memory_budget` (16.1,
+   item 7), which this does not change.
+5. **The budget is the deployment's, and with none the least stack a thread a hosted Rust program starts is given.**
+   `platform.stack_budget` states the bytes of stack the threads that run the machine are given; zero is refused
+   where the deployment is read. With none the budget is 2 MiB. A machine generated with no deployment may be run on
+   any thread of its host, and is routinely run on one the program spawns: a `std::thread` with `RUST_MIN_STACK`
+   unset and a tokio worker each have 2 MiB. The main thread's 8 MiB on Linux and macOS is the most a value could
+   count on, and a value between the two overflows the first spawned thread that makes it, so a default of 8 MiB
+   would let exactly that overflow through. A deployment whose threads have more states it; one whose threads have
+   less (a microcontroller's, a Windows main thread's 1 MiB) states that and is held to it. The principle of 16.7,
+   that a default would be a number no one chose, is kept: 2 MiB sizes nothing and is chosen for no machine, it is
+   the least stack a hosted Rust program gives a thread it starts.
+6. **Only Rust chooses between fixed and grown storage by class, so only Rust is held here.** A C11 machine holds
+   every collection fixed (ADR 0110) and is written into a slot its host places, its initialisation writing through
+   a pointer, so no frame holds it whole, and its payloads are held in its slot (section 8.5). C++, Go, Kotlin,
+   Python, Swift and the Interpreter hold every collection on the heap, so no value they hold in a frame grows with
+   a bound.
+7. **What the measure does not read yet.** The storage the deployment names for one variable
+   (`machines.<m>.variables.<variable>.storage`, 16.1 item 2) is not implemented; when it lands the measure reads
+   each variable's storage from it, as the generator will. A `no_std` machine's internal and delayed-send queues
+   hold the payload sum at their depth in the engine, which the measure does not add, so a bare-metal refusal is a
+   lower bound too.
+
+Held by tests: `sce-build/tests/a_value_past_every_stack_is_refused_by_name.rs` (a payload past the stack refused,
+naming the type and the bytes; a machine of 16 MiB and one of 4 MiB built only in place; the same kept on the heap,
+and a machine that fits, keeping their by-value constructors; a deployment's budget; a build script for a hosted
+target and for one with no system), the doc tests of `backends/rust/scenarios/src/integration.rs` (`new` and
+`Default` of `built_where_it_lives` do not compile, its `new_in_place` in `Engine::new_boxed_with` does),
+`a_build_script_names_the_class_of_its_host` in
+`sce-build/tests/a_deployment_chooses_where_a_machine_keeps_its_collections.rs`, the measure's own tests in
+`sce-build/src/forge/inline_size.rs`, and `a_target_with_no_system_or_an_rtos_is_a_microcontroller` and
+`a_platform_states_the_stack_its_threads_are_given` in `sce-build/src/mesh/deploy.rs`.
 
 ## Landing order
 
