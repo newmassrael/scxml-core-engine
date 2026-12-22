@@ -46,7 +46,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::forge::seam::{fixed, ResultRecord, CALL_HANDLE};
+use crate::forge::seam::{
+    fixed, ResultRecord, CALL_HANDLE, PULLED_CHANGES, PULLED_NEXT, PULLED_OUTCOME,
+    PULL_OUTCOME_PULLED,
+};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -306,15 +309,23 @@ fn enumeration(ty: &ValueType) -> Option<&str> {
 
 /// The lines that bring in the units of the enumerations the seam's types
 /// name, then of the records its operations answer (the amendment in order
-/// step 5), each once, in the order the document first names it: an import no
+/// step 5) and a change of a page may be (docs/adr/0243, D2), each once, in the order the document first names it: an import no
 /// type names is brought in by no line, so none is left unread.
 fn type_lines(m: &SeamModel, imports: &[ImportContext]) -> Vec<String> {
     let enumerations = m.enum_aliases().into_iter().map(|alias| ("enum", alias));
     let mut records: Vec<&str> = Vec::new();
+    // The records a change of a page may be are named by the page's change
+    // (docs/adr/0243, D2), after every type the document writes.
+    let pages = m
+        .operations
+        .iter()
+        .filter_map(|op| op.pull.as_ref())
+        .flat_map(|pull| pull.page.iter().map(String::as_str));
     for alias in m
         .value_types()
         .into_iter()
         .flat_map(ValueType::record_aliases)
+        .chain(pages)
     {
         if !records.contains(&alias) {
             records.push(alias);
@@ -593,6 +604,35 @@ impl RustNames {
     /// The checked caller, `<Seam>Caller`.
     pub(super) fn caller_type(&self) -> String {
         format!("{}Caller", self.pascal)
+    }
+
+    /// The change of the page of the operation `operation` that pulls,
+    /// `<Seam><Operation>Change` (docs/adr/0243, D2): one variant per record
+    /// its `page` names.
+    pub(super) fn pull_change(&self, operation: &str) -> String {
+        self.of_operation(operation, "Change")
+    }
+
+    /// An entry of the page of the operation `operation` that pulls,
+    /// `<Seam><Operation>Entry`: its change, its origin and its version.
+    pub(super) fn pull_entry(&self, operation: &str) -> String {
+        self.of_operation(operation, "Entry")
+    }
+
+    /// The page the caller of the operation `operation` that pulls lends its
+    /// body, `<Seam><Operation>Page`.
+    pub(super) fn pull_page(&self, operation: &str) -> String {
+        self.of_operation(operation, "Page")
+    }
+
+    /// `<Seam><Operation><stem>`, read where these names are.
+    fn of_operation(&self, operation: &str, stem: &str) -> String {
+        format!(
+            "{}{}{}{stem}",
+            self.unit,
+            self.pascal,
+            filters::to_pascal_case(operation.to_string())
+        )
     }
 
     /// The associated type of the world's trait a handle named `handle` is.
@@ -1484,6 +1524,7 @@ fn caller_items(
         let mut scope = Scope::new(m, Language::Rust);
         for (local, role) in [
             ("self", "the caller"),
+            (CALLER_PAGE, "the page the caller lends the body"),
             (crate::forge::contract::RESULT, "the call's result"),
             ("sce_started", "the time the call began"),
             ("sce_took", "the time the call took"),
@@ -1502,13 +1543,21 @@ fn caller_items(
         // to the engine's deadline, not to the caller's clock (docs/adr/0243,
         // D1); its preconditions are a function of their own, which the
         // machine asks where the call starts.
-        let (spelled, handed) = if op.waits {
-            (
+        // A call of an operation that pulls lends the body the page it writes
+        // the changes into (docs/adr/0243, D2).
+        let (spelled, handed) = match (op.waits, &op.pull) {
+            (true, Some(_)) => (
+                format!(
+                    ", {CALLER_IDENTITY}: &[u8], {CALLER_PAGE}: &mut {}{declared}",
+                    names.pull_page(&op.name)
+                ),
+                format!(", {CALLER_HANDLE}, {CALLER_PAGE}"),
+            ),
+            (true, None) => (
                 format!(", {CALLER_IDENTITY}: &[u8]{declared}"),
                 format!(", {CALLER_HANDLE}"),
-            )
-        } else {
-            (declared.clone(), String::new())
+            ),
+            (false, _) => (declared.clone(), String::new()),
         };
         let within_us = if op.waits { None } else { call.within_us() };
         let lowered = |clauses: &[&ContractClause], word: &str, result: Option<Shape>| {
@@ -1531,7 +1580,7 @@ fn caller_items(
                 .as_ref()
                 .map(|ty| Shape::of_result(ty, &names.records, Language::Rust)),
         )?;
-        let doc = if op.waits {
+        let mut doc = if op.waits {
             vec![
                 vec![format!(
                     "The operation `{}`, which waits, checked at the call: `{CALLER_IDENTITY}` \
@@ -1561,10 +1610,34 @@ fn caller_items(
                 names.fault_type()
             )]]
         };
+        if op.pull.is_some() {
+            doc.push(vec![format!(
+                "It pulls: `{CALLER_PAGE}`, which the caller lends empty, holds after it the \
+                 changes the body wrote, and a page that holds one unless the outcome is \
+                 `{PULL_OUTCOME_PULLED}`, that holds another count than `{PULLED_CHANGES}`, \
+                 or a `{PULLED_NEXT}` that holds a cursor unless the outcome is \
+                 `{PULL_OUTCOME_PULLED}` is a [`{}`] (docs/adr/0243, D2).",
+                names.fault_type()
+            )]);
+        }
+        let pull = op.pull.as_ref().map(|_| {
+            serde_json::json!({
+                "page": CALLER_PAGE,
+                "outcome": snake(PULLED_OUTCOME),
+                "next": snake(PULLED_NEXT),
+                "changes": snake(PULLED_CHANGES),
+                "pulled": format!("{PULL_OUTCOME_PULLED:?}"),
+                "empty_page": format!("{:?}", PULL_CLAUSE_EMPTY_PAGE),
+                "counted": format!("{:?}", PULL_CLAUSE_COUNTED),
+                "empty_next": format!("{:?}", PULL_CLAUSE_EMPTY_NEXT),
+            })
+        });
         let arguments: Vec<String> = op.params.iter().map(|p| snake(&p.name)).collect();
         items.push(serde_json::json!({
             "doc": rust_doc(&doc),
-            "attrs": rust_fn_attrs(op.params.len() + 1 + usize::from(op.waits)),
+            "attrs": rust_fn_attrs(
+                op.params.len() + 1 + usize::from(op.waits) + usize::from(op.pull.is_some())
+            ),
             "ident": snake(&op.name),
             "operation": format!("{:?}", op.name),
             "params": spelled,
@@ -1581,6 +1654,7 @@ fn caller_items(
             "ensures": ensures,
             "within_us": within_us,
             "waits": op.waits,
+            "pull": pull,
             "made": format!(
                 "let {CALLER_HANDLE} = self.world.{}({CALLER_IDENTITY});",
                 snake(CALL_HANDLE)
@@ -1597,6 +1671,27 @@ fn caller_items(
 /// The parameter of a checked call of an operation that waits the identity of
 /// the call is handed in (docs/adr/0243, D1).
 const CALLER_IDENTITY: &str = "sce_identity";
+
+/// The parameter of a checked call of an operation that pulls the page the
+/// caller lends the body is handed in (docs/adr/0243, D2).
+const CALLER_PAGE: &str = "sce_page";
+
+/// The parameter of the body of an operation that pulls that holds the page
+/// the caller lends it (docs/adr/0243, D2).
+const BODY_PAGE: &str = "page";
+
+/// The clause a call of an operation that pulls breaches where its page holds
+/// a change and its outcome is not `pulled` (docs/adr/0243, D2), as
+/// `error.seam.contract` names it.
+const PULL_CLAUSE_EMPTY_PAGE: &str = "ensures the page is empty unless the outcome is pulled";
+
+/// The clause a call of an operation that pulls breaches where its page holds
+/// another count of changes than its result's `changes` (docs/adr/0243, D2).
+const PULL_CLAUSE_COUNTED: &str = "ensures the page holds result.changes changes";
+
+/// The clause a call of an operation that pulls breaches where its result's
+/// `next` holds a cursor and its outcome is not `pulled` (docs/adr/0243, D2).
+const PULL_CLAUSE_EMPTY_NEXT: &str = "ensures result.next is empty unless the outcome is pulled";
 
 /// The local of a checked call of an operation that waits that holds the
 /// handle the world made of the call's identity.
@@ -1637,6 +1732,73 @@ fn rust_fn_attrs(arity: usize) -> Vec<String> {
 /// declaration.
 fn rust_fn_item(doc: Vec<String>, arity: usize, decl: String) -> serde_json::Value {
     serde_json::json!({ "doc": doc, "attrs": rust_fn_attrs(arity), "decl": decl })
+}
+
+/// The types of the page of each operation of `m` that pulls (docs/adr/0243,
+/// D2), each name taken in `module`: the change, an enumeration of one variant
+/// per record its `page` names, holding the record's payload; the entry, the
+/// change with the source's id of its item (`string[journal_origin]`) and the
+/// source's version of it (`bytes[journal_version]`, D3); and the page, a list
+/// of at most `journal_page` entries, each bound as this build resolved it.
+fn pull_items(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &RustNames,
+    module: &mut Scope<'_>,
+) -> Result<Vec<serde_json::Value>, ForgeError> {
+    use crate::forge::journal::{
+        ORIGIN_LIMIT, ORIGIN_LIMIT_WRITTEN, PAGE_LIMIT, PAGE_LIMIT_WRITTEN, VERSION_LIMIT,
+        VERSION_LIMIT_WRITTEN,
+    };
+    let mut pulls = Vec::new();
+    for op in &m.operations {
+        let Some(pull) = &op.pull else {
+            continue;
+        };
+        let change = names.pull_change(&op.name);
+        let entry = names.pull_entry(&op.name);
+        let page = names.pull_page(&op.name);
+        for (ident, what) in [
+            (&change, "the change"),
+            (&entry, "the entry"),
+            (&page, "the page"),
+        ] {
+            module.take(
+                ident,
+                format!("{what} of the page of the operation `{}`", op.name),
+            )?;
+        }
+        let mut variants = Scope::new(m, Language::Rust);
+        let mut cases = Vec::with_capacity(pull.page.len());
+        for alias in &pull.page {
+            let ident = filters::to_pascal_case(alias.clone());
+            variants.take(
+                &ident,
+                format!(
+                    "the change of the record `{alias}` of the operation `{}`",
+                    op.name
+                ),
+            )?;
+            cases.push(serde_json::json!({
+                "alias": alias,
+                "ident": ident,
+                "ty": names.value(l, &TypeOf::Record { alias: alias.clone() }),
+            }));
+        }
+        pulls.push(serde_json::json!({
+            "operation": op.name,
+            "change": change,
+            "entry": entry,
+            "page": page,
+            "variants": cases,
+            "origin_bound": crate::limits::resolve(ORIGIN_LIMIT, ORIGIN_LIMIT_WRITTEN),
+            "version_bound": crate::limits::resolve(VERSION_LIMIT, VERSION_LIMIT_WRITTEN),
+            "page_bound": crate::limits::resolve(PAGE_LIMIT, PAGE_LIMIT_WRITTEN),
+            "derives_attr": crate::rust_derive_policy::RustDeriveCategory::EventSchemaPayload
+                .derives_attr(),
+        }));
+    }
+    Ok(pulls)
 }
 
 /// The Rust unit of a seam document (docs/adr/0170, D2, the Rust row): the
@@ -1689,6 +1851,7 @@ pub(super) fn render_seam_rust(
             ),
         )?;
     }
+    let pulls = pull_items(m, &l, &names, &mut module)?;
     let mut byte_strings = Vec::with_capacity(bounds.len());
     for bound in &bounds {
         let ident = names.bytes(bound);
@@ -1867,13 +2030,23 @@ pub(super) fn render_seam_rust(
         params.hold("self", "the implementation".to_string());
         params.hold("world", "the world".to_string());
         // An operation that waits is handed its call's identity as the
-        // world's handle (docs/adr/0243, D1).
-        let call = if op.waits {
+        // world's handle (docs/adr/0243, D1), and one that pulls the page it
+        // writes its changes into (D2).
+        let mut call = String::new();
+        if op.waits {
             params.hold(CALL_HANDLE, "the identity of the call".to_string());
-            format!(", {CALL_HANDLE}: W::{}", names.handle(CALL_HANDLE))
-        } else {
-            String::new()
-        };
+            call.push_str(&format!(
+                ", {CALL_HANDLE}: W::{}",
+                names.handle(CALL_HANDLE)
+            ));
+        }
+        if op.pull.is_some() {
+            params.hold(BODY_PAGE, "the page the caller lends".to_string());
+            call.push_str(&format!(
+                ", {BODY_PAGE}: &mut {}",
+                names.pull_page(&op.name)
+            ));
+        }
         let spelled = names.params(&l, &op.params, &mut params, &what)?;
         let returns = op
             .result
@@ -1897,9 +2070,21 @@ pub(super) fn render_seam_rust(
                 )],
             );
         }
+        if op.pull.is_some() {
+            doc.insert(
+                2,
+                vec![format!(
+                    "It pulls: the body writes into `{BODY_PAGE}`, which the caller lends \
+                     empty, the source's changes after `cursor` in the source's order, and \
+                     answers the cursor after them; a change it cannot read is `malformed` \
+                     and ends the page where it is, since a pull never skips a change \
+                     (docs/adr/0243, D2)."
+                )],
+            );
+        }
         operation_items.push(rust_fn_item(
             rust_doc(&doc),
-            op.params.len() + 2 + usize::from(op.waits),
+            op.params.len() + 2 + usize::from(op.waits) + usize::from(op.pull.is_some()),
             format!("fn {ident}(&mut self, world: &mut W{call}{spelled}){returns};"),
         ));
     }
@@ -1925,6 +2110,7 @@ pub(super) fn render_seam_rust(
     );
     ctx.insert("byte_strings".into(), serde_json::json!(byte_strings));
     ctx.insert("texts".into(), serde_json::json!(texts));
+    ctx.insert("pulls".into(), serde_json::json!(pulls));
     ctx.insert("world_trait".into(), world_trait.into());
     ctx.insert(
         "world_state".into(),

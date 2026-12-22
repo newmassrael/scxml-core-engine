@@ -516,6 +516,9 @@ fn {{ op.harness }}() {
     kani::assume({{ r }});
 {% endfor %}
     kani::cover!(true, {{ op.reached }});
+{% if op.page %}
+    let mut {{ op.page.ident }} = {{ op.page.ty }}::new();
+{% endif %}
 {% if op.has_result %}
     let result = <Body as {{ operations_trait }}<W>>::{{ op.ident }}(&mut body, &mut world{{ op.arguments }});
 {% else %}

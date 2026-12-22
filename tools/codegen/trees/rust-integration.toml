@@ -225,6 +225,36 @@ arguments = ["generate", "backends/rust/seam-conformance/documents/relay.scxml",
 place = "backends/rust/tests/src/integration/waiting_seam_call"
 keep = ["*_sm.rs"]
 
+# A seam whose operation pulls (docs/adr/0243, D2), the records a change of its
+# page may be, and the library's record it answers and that record's
+# enumeration, each generated here beside the others, which name one another
+# as siblings: tests/a_pulled_page_is_held_to_the_outcome_of_its_call.rs runs
+# the seam's checked caller over bodies of its own.
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/tracker.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["tracker.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/item_changed.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["item_changed.rs"]
+
+[[generation]]
+arguments = ["generate", "backends/rust/seam-conformance/documents/item_removed.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["item_removed.rs"]
+
+[[generation]]
+arguments = ["generate", "stdlib/journal/pulled.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["pulled.rs"]
+
+[[generation]]
+arguments = ["generate", "stdlib/journal/pull_outcome.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/pulling_seam"
+keep = ["pull_outcome.rs"]
+
 # The EventSchema native lowering, three documents in one directory: a typed
 # `_event.data` guard lowered to a comparison with no script engine, compiled
 # with the crate so the per-event inject trait is type-checked, and driven by
@@ -324,6 +354,7 @@ except = [
     "backends/rust/tests/src/integration/static_datamodel_large",
     "backends/rust/tests/src/integration/seam_call",
     "backends/rust/tests/src/integration/waiting_seam_call",
+    "backends/rust/tests/src/integration/pulling_seam",
 ]
 file = "mod.rs"
 header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
@@ -356,4 +387,16 @@ header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)
 entries = [
     { files = "lookup.rs", line = "pub mod {module};\n" },
     { files = "*_sm.rs", line = "mod {module};\npub use {module}::*;\n" },
+]
+
+# The index of the seam that pulls: its unit, the units of its records and the
+# enumeration of its outcome, each a public module the test names.
+[[index]]
+directories = "backends/rust/tests/src/integration/pulling_seam"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-integration)\n\n"
+entries = [
+    { files = "tracker.rs", line = "pub mod {module};\n" },
+    { files = "item_*.rs", line = "pub mod {module};\n" },
+    { files = "pull*.rs", line = "pub mod {module};\n" },
 ]

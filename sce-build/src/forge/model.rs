@@ -11439,6 +11439,18 @@ pub struct SeamFailure {
     pub source_line: Option<u32>,
 }
 
+/// What an operation that pulls writes beside its result (docs/adr/0243, D2):
+/// the records a change of its page may be.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SeamPull {
+    /// `page="<alias> ..."`: each record a change of the page may be, by the
+    /// alias of the event schema the seam imports it as, in the order written,
+    /// each once. A deployment holds them to the schemas of the stream the
+    /// call observes.
+    pub page: Vec<String>,
+}
+
 /// One `<sce:modifies field>`: a field a world call, the init or an operation
 /// may change, named as its contracts name it (docs/adr/0170, D1).
 #[derive(Debug, Clone, Serialize)]
@@ -11570,6 +11582,13 @@ pub struct SeamOperation {
     /// body is handed the call's identity as the world's handle `call`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// `pull="true"`: the operation pulls the changes of another system
+    /// (docs/adr/0243, D2). It waits, answers the library record
+    /// `sce:std/journal/pulled.scxml`, takes the cursor as its first
+    /// parameter, and its body writes the page of changes, each a value of
+    /// one of the records this names. `None` for an operation that does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<SeamPull>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<ContractClause>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

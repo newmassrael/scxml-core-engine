@@ -688,6 +688,15 @@ pub const ORIGIN_LIMIT: &str = "journal_origin";
 /// [`ORIGIN_LIMIT`]: an external id, as a key or a transaction's id is.
 pub const ORIGIN_LIMIT_WRITTEN: u32 = 256;
 
+/// The name of the bound of the source's version of an observed entry
+/// (docs/adr/0243, D3), which `--limit` moves: opaque bytes a store compares
+/// for equality only.
+pub const VERSION_LIMIT: &str = "journal_version";
+
+/// The number of bytes a version holds when no build moves [`VERSION_LIMIT`],
+/// the bound the session store holds every version to.
+pub const VERSION_LIMIT_WRITTEN: u32 = 128;
+
 /// How the completion of a read is opened where it is lifted (docs/adr/0114,
 /// D5): the bounds of its page and the case of the union each schema's fact is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

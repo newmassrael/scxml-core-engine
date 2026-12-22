@@ -992,6 +992,21 @@ fn judge(
     let found =
         called(seams, &call.alias, &call.operation).map_err(|why| unfit(at_operation, why))?;
     let operation = found.operation;
+    // A call of an operation that pulls appends its page to the observed
+    // stream it names, which the platform keeps its cursor for
+    // (docs/adr/0243, D2).
+    if operation.pull.is_some() {
+        return Err(refuse(
+            at_operation,
+            &written,
+            format!(
+                "the operation '{}' pulls, and its call names the observed stream its page is \
+                 appended to and its cursor kept for: write sce:observes=\"<stream>\" on the \
+                 invocation (docs/adr/0243, D2)",
+                operation.name
+            ),
+        ));
+    }
     let Some(result) = &operation.result else {
         return Err(refuse(
             at_operation,

@@ -32,6 +32,36 @@ pub type {{ b.ident }} = ::sce_forge_runtime::portable::SceBytes<{{ b.bound }}, 
 {% endif %}
 pub type {{ t.ident }} = ::sce_forge_runtime::portable::SceString<{{ t.bound }}, ::sce_forge_runtime::portable::Inline>;
 {% endfor %}
+{% for p in pulls %}
+
+/// A change of the page of the operation `{{ p.operation }}`, which pulls (docs/adr/0243, D2): a
+/// value of one of the records its `page` names.
+{{ p.derives_attr }}
+pub enum {{ p.change }} {
+{% for v in p.variants %}
+    /// A value of the record `{{ v.alias }}`.
+    {{ v.ident }}({{ v.ty }}),
+{% endfor %}
+}
+
+/// An entry of the page of the operation `{{ p.operation }}` (docs/adr/0243, D2 and D3): the
+/// change, the source's id of the item it changed, and the source's version of the change,
+/// empty where the source states none.
+{{ p.derives_attr }}
+pub struct {{ p.entry }} {
+    /// The source's id of the item, at most {{ p.origin_bound }} bytes (`journal_origin`).
+    pub origin: ::sce_forge_runtime::portable::SceString<{{ p.origin_bound }}, ::sce_forge_runtime::portable::Inline>,
+    /// The source's version of the change, opaque, at most {{ p.version_bound }} bytes
+    /// (`journal_version`).
+    pub version: ::sce_forge_runtime::portable::SceBytes<{{ p.version_bound }}, ::sce_forge_runtime::portable::Inline>,
+    /// The change.
+    pub change: {{ p.change }},
+}
+
+/// The page the caller of the operation `{{ p.operation }}` lends its body (docs/adr/0243, D2):
+/// at most {{ p.page_bound }} entries (`journal_page`), in the source's order.
+pub type {{ p.page }} = ::sce_forge_runtime::portable::BoundedList<{{ p.entry }}, {{ p.page_bound }}, ::sce_forge_runtime::portable::Inline>;
+{% endfor %}
 
 /// The world below the seam `{{ seam_name }}` (docs/adr/0170, D1 and D2): the calls an
 /// implementation makes, each a precondition it keeps and a postcondition it may
@@ -272,7 +302,7 @@ where
 {% if item.within_us is not none %}
         let sce_started = (self.clock)();
 {% endif %}
-{% if item.has_result and (item.within_us is not none or item.ensures) %}
+{% if item.has_result and (item.within_us is not none or item.ensures or item.pull) %}
         let result = self.body.{{ item.ident }}(&mut self.world{{ item.arguments }});
 {% elif item.has_result %}
         Ok(self.body.{{ item.ident }}(&mut self.world{{ item.arguments }}))
@@ -297,7 +327,28 @@ where
             });
         }
 {% endfor %}
-{% if item.has_result and (item.within_us is not none or item.ensures) %}
+{% if item.pull %}
+        let sce_pulled = result.{{ item.pull.outcome }}.declared_name() == {{ item.pull.pulled }};
+        if !sce_pulled && !{{ item.pull.page }}.as_slice().is_empty() {
+            return Err({{ fault_type }}::Contract {
+                operation: {{ item.operation }},
+                clause: {{ item.pull.empty_page }},
+            });
+        }
+        if usize::from(result.{{ item.pull.changes }}) != {{ item.pull.page }}.as_slice().len() {
+            return Err({{ fault_type }}::Contract {
+                operation: {{ item.operation }},
+                clause: {{ item.pull.counted }},
+            });
+        }
+        if !sce_pulled && !result.{{ item.pull.next }}.as_slice().is_empty() {
+            return Err({{ fault_type }}::Contract {
+                operation: {{ item.operation }},
+                clause: {{ item.pull.empty_next }},
+            });
+        }
+{% endif %}
+{% if item.has_result and (item.within_us is not none or item.ensures or item.pull) %}
         Ok(result)
 {% elif not item.has_result %}
         Ok(())

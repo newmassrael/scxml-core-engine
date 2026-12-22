@@ -3407,3 +3407,103 @@ fn the_model_of_a_call_that_waits_holds_its_completion() {
         "missing {agreement:?} in\n{module}"
     );
 }
+
+/// A seam whose operation pulls (docs/adr/0243, D2), as
+/// `backends/rust/seam-conformance/documents/tracker.scxml` declares it: it
+/// waits, answers the library's `pulled`, takes the cursor first and writes a
+/// page of changes of an item and removals of one.
+const TRACKER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tracker">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="changed"/>
+  <sce:import kind="event-schema" src="item_removed.scxml" as="removed"/>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="changed removed">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:param name="most" type="uint16"/>
+    <sce:returns within="5000000us"/>
+    <sce:require cond="most &gt; 0"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// A change of an item, a record of the page of [`TRACKER`].
+const ITEM_CHANGED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item_changed" sce:event-name="tracker.item_changed">
+  <datamodel>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The removal of an item, a record of the page of [`TRACKER`].
+const ITEM_REMOVED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item_removed" sce:event-name="tracker.item_removed">
+  <datamodel>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The documents every case of [`watcher`] is written beside.
+const BESIDE_TRACKER: &[(&str, &str)] = &[
+    ("tracker.scxml", TRACKER),
+    ("item_changed.scxml", ITEM_CHANGED),
+    ("item_removed.scxml", ITEM_REMOVED),
+];
+
+/// A `sce-static` statechart that imports [`TRACKER`] as `tracker` and, in its
+/// state `pulling`, makes the call `<invoke{invoke}>` of the children
+/// `children`.
+fn watcher(invoke: &str, children: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="pulling" datamodel="sce-static" name="watcher">
+  <sce:import kind="seam" src="tracker.scxml" as="tracker"/>
+  <datamodel>
+    <data id="most" sce:type="uint16" expr="8"/>
+    <data id="more" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="pulling">
+    <invoke{invoke}>{children}
+    </invoke>
+    <transition event="done.invoke.pull" target="pulled">
+      <assign location="more" expr="_event.data.more"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="pulled"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The `<invoke>` attributes of a call of `tracker.changes` that names no
+/// stream it observes.
+const PULL_UNOBSERVED: &str = r#" type="sce:seam" id="pull" sce:operation="tracker.changes""#;
+
+/// The document's own `<param>` of a call of `tracker.changes`.
+const MOST: &str = r#"
+      <param name="most" expr="most"/>"#;
+
+/// docs/adr/0243, D2: a call of an operation that pulls appends its page to
+/// the observed stream it names, so a call that names none is refused on the
+/// call. Red if `seam_call::judge` takes the call as any call that waits.
+#[test]
+fn a_call_of_an_operation_that_pulls_names_the_stream_it_observes() {
+    let (ok, out) = run_beside(BESIDE_TRACKER, &["check"], &watcher(PULL_UNOBSERVED, MOST));
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("the operation 'changes' pulls")
+            && out.contains("sce:observes"),
+        "refused as validation/seam-call naming sce:observes:\n{out}"
+    );
+}

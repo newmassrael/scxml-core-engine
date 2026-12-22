@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  item_removed.scxml - the removal of an item another system holds, as a pull
+  of tracker.scxml beside it reads one: the time the source removed it, the
+  entry's valid time (docs/adr/0243, D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item_removed" sce:event-name="tracker.item_removed">
+  <datamodel>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>

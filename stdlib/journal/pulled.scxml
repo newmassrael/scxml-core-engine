@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/journal/pulled.scxml - the record a seam's operation that pulls
+  answers (docs/adr/0243, D2), and the only one it may: what became of the
+  call (sce:std/journal/pull_outcome.scxml), the source's cursor after the
+  page, whether the source holds changes past it now, and how many changes
+  the page holds.
+
+  The page itself is no field: the body writes it into a page its caller
+  lends it, and the build's writer appends each change to the observed
+  stream by the write that keeps the cursor. The document that calls sees
+  this record alone. The checked caller holds the body, at every call, to
+  a page that is empty unless the outcome is `pulled`, to `changes` the
+  page's count, and to a `next` that is empty unless the outcome is
+  `pulled`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="pulled"
+       sce:event-name="journal.pulled">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:pull_outcome" sce:direction="in"/>
+    <data id="next" sce:type="bytes[journal_cursor=1024]" sce:direction="in"/>
+    <data id="more" sce:type="bool" sce:direction="in"/>
+    <data id="changes" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

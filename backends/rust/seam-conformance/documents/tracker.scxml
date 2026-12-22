@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  tracker.scxml - a seam whose operation pulls (docs/adr/0243, D2). Below the
+  seam is another system that holds items and answers the changes made to
+  them after a cursor. The operation changes waits, answers the library's
+  record pulled, takes the cursor the platform keeps first and how many
+  changes a page holds at most after it, and writes the changes into the page
+  its caller lends: each a change of an item or the removal of one, with the
+  time the source made it.
+
+  backends/rust/tests/tests/a_pulled_page_is_held_to_the_outcome_of_its_call.rs
+  runs its checked caller over bodies the test gives.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tracker">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="item_changed.scxml" as="changed"/>
+  <sce:import kind="event-schema" src="item_removed.scxml" as="removed"/>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="changed removed">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:param name="most" type="uint16"/>
+    <sce:returns within="5000000us"/>
+    <sce:require cond="most &gt; 0"/>
+  </sce:operation>
+</scxml>

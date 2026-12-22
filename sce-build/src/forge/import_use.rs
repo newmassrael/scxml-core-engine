@@ -734,6 +734,13 @@ impl Names<'_> {
                 for below in &m.below {
                     self.name(&below.alias);
                 }
+                // Each record a change of the page of an operation that pulls
+                // may be (docs/adr/0243, D2), which the page's change holds.
+                for pull in m.operations.iter().filter_map(|op| op.pull.as_ref()) {
+                    for alias in &pull.page {
+                        self.name(alias);
+                    }
+                }
                 let world = &m.world;
                 let clauses = world
                     .calls

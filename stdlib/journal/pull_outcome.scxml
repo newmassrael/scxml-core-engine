@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/journal/pull_outcome.scxml - what became of a pull (docs/adr/0243,
+  D2), the outcome of the record sce:std/journal/pulled.scxml a seam's
+  operation that pulls answers. It leads with its refusals and ends with its
+  success:
+
+  - `invalid_argument`: a parameter the document gave is past its bound; the
+    cursor is unchanged;
+  - `refused`: the source refused the request or its credential; the cursor
+    is unchanged;
+  - `unavailable`: no answer, or a transient failure, after the retries the
+    world's exchange made; the cursor is unchanged;
+  - `malformed`: a change of the source's answer is no value of a schema of
+    the stream; the cursor is unchanged, so the stream stops where it is and
+    no change is skipped;
+  - `cursor_expired`: the source no longer answers the changes since the
+    cursor; the cursor is emptied, and the next pull reads the source's whole
+    state;
+  - `pulled`: the page holds the changes after the cursor up to `next`,
+    which becomes the cursor.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="pull_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="invalid_argument" value="0"/>
+      <sce:variant name="refused" value="1"/>
+      <sce:variant name="unavailable" value="2"/>
+      <sce:variant name="malformed" value="3"/>
+      <sce:variant name="cursor_expired" value="4"/>
+      <sce:variant name="pulled" value="5"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -101,10 +101,15 @@ const MODULE_NAMES: &[(&str, &str)] = &[
 /// call in (docs/adr/0243, D1).
 const HARNESS_CALL: &str = "sce_call";
 
+/// The local the harness of an operation that pulls holds the page it lends
+/// the body in (docs/adr/0243, D2).
+const HARNESS_PAGE: &str = "sce_page";
+
 /// The names a harness function takes for its own locals, beside a contract's
 /// parameters.
 const LOCAL_NAMES: &[(&str, &str)] = &[
     (HARNESS_CALL, "the harness's handle of the call's identity"),
+    (HARNESS_PAGE, "the page the harness lends the body"),
     ("world", "the harness's world"),
     ("world_before", "the harness's world before the call"),
     ("body", "the harness's body"),
@@ -955,7 +960,7 @@ pub(super) fn render_seam_harness_rust(
         // An operation that waits is handed any handle of its call's identity
         // (docs/adr/0243, D1), which its body only moves.
         let mut params = init_params(&names, &l, &op.params);
-        let mut handed = arguments(&op.params);
+        let mut handed = String::new();
         if op.waits {
             params.insert(
                 0,
@@ -964,14 +969,27 @@ pub(super) fn render_seam_harness_rust(
                     "ty": format!("{}Handle", names.handle(CALL_HANDLE)),
                 }),
             );
-            handed = format!(", {HARNESS_CALL}{handed}");
+            handed.push_str(&format!(", {HARNESS_CALL}"));
         }
+        // An operation that pulls is lent an empty page (docs/adr/0243, D2),
+        // as its caller lends it.
+        let page = op.pull.as_ref().map(|_| {
+            serde_json::json!({
+                "ident": HARNESS_PAGE,
+                "ty": names.pull_page(&op.name),
+            })
+        });
+        if page.is_some() {
+            handed.push_str(&format!(", &mut {HARNESS_PAGE}"));
+        }
+        handed.push_str(&arguments(&op.params));
         operations.push(serde_json::json!({
             "name": op.name,
             "ident": ident,
             "harness": harness,
             "params": params,
             "arguments": handed,
+            "page": page,
             "has_result": op.result.is_some(),
             "requires": requires,
             "reached": literal_text(&format!("{} reached", op.name)),

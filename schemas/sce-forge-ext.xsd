@@ -1820,6 +1820,12 @@
            The parser refuses the other spellings of a boolean, `1` and `0`
            (`validation/attribute-rule-violated`). -->
       <xs:attribute name="waits" type="xs:boolean"/>
+      <!-- docs/adr/0243, D2: `true` where the operation pulls the changes of
+           another system into an observed stream; it then waits, takes the
+           cursor first and names in `page` the event schemas a change of its
+           page may be, each once. The parser refuses `1` and `0`. -->
+      <xs:attribute name="pull" type="xs:boolean"/>
+      <xs:attribute name="page" type="xs:NMTOKENS"/>
     </xs:complexType>
   </xs:element>
 

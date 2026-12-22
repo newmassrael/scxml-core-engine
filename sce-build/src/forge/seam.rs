@@ -35,7 +35,7 @@ use crate::forge::generator::ImportContext;
 use crate::forge::model::{
     ContractClause, EnumModel, EnumRef, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind,
     ParsedForge, SceType, SeamCall, SeamField, SeamFrame, SeamInit, SeamLiteral, SeamModel,
-    SeamModifies, SeamParam, SeamType,
+    SeamModifies, SeamOperation, SeamParam, SeamType,
 };
 use crate::forge::static_enum::{CallEnums, EnumReading};
 use crate::forge::types::{EnumScope, FuncSig, InferredType, RecordShape, TypeCtx};
@@ -363,7 +363,7 @@ pub(crate) fn result_records(
     model
         .operations
         .iter()
-        .filter_map(|op| op.result.as_ref()?.record_alias())
+        .flat_map(answered_records)
         .filter_map(|alias| {
             let import = record_import(&parsed.imports, alias)?;
             match crate::forge::import_source::parse_quietly(base_dir, import)?.document {
@@ -375,6 +375,51 @@ pub(crate) fn result_records(
         })
         .collect()
 }
+
+/// The records the operation `op` answers, by the alias of their import: the
+/// record its result is, and each record a change of the page of an operation
+/// that pulls may be (docs/adr/0243, D2), which its body answers in the page.
+fn answered_records(op: &SeamOperation) -> Vec<&str> {
+    op.result
+        .as_ref()
+        .and_then(SeamType::record_alias)
+        .into_iter()
+        .chain(
+            op.pull
+                .iter()
+                .flat_map(|pull| pull.page.iter().map(String::as_str)),
+        )
+        .collect()
+}
+
+/// The parameter of an operation that pulls the platform gives it, its first:
+/// the source's cursor the session keeps (docs/adr/0243, D2).
+pub const PULL_CURSOR: &str = "cursor";
+
+/// The named bound of the cursor of a pull, `bytes[journal_cursor]`
+/// (docs/adr/0243, D2).
+pub const PULL_CURSOR_LIMIT: &str = "journal_cursor";
+
+/// The library record an operation that pulls answers, and no other
+/// (docs/adr/0243, D2).
+pub const PULLED_RECORD: &str = "sce:std/journal/pulled.scxml";
+
+/// The field of [`PULLED_RECORD`] that says what became of a call of a pull,
+/// of the enumeration `sce:std/journal/pull_outcome.scxml` (docs/adr/0243, D2).
+pub const PULLED_OUTCOME: &str = "outcome";
+
+/// The field of [`PULLED_RECORD`] that holds the source's cursor after the
+/// page (docs/adr/0243, D2).
+pub const PULLED_NEXT: &str = "next";
+
+/// The field of [`PULLED_RECORD`] that holds how many changes the page holds
+/// (docs/adr/0243, D2).
+pub const PULLED_CHANGES: &str = "changes";
+
+/// The variant of the enumeration `pull_outcome` of a call that pulled its
+/// page: the only outcome whose page may hold a change and whose `next` may
+/// hold a cursor (docs/adr/0243, D2).
+pub const PULL_OUTCOME_PULLED: &str = "pulled";
 
 /// The event-schema import of `imports` aliased `alias`.
 fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i ForgeImport> {
@@ -390,6 +435,8 @@ fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i Forg
 /// of a bound (the amendment of 2026-12-07), or one of these that may be
 /// absent (the amendment for a value that may be absent), and each
 /// enumeration one the seam imports by the alias the record imports it by.
+/// Each record a change of the page of an operation that pulls may be is held
+/// to the same (docs/adr/0243, D2), and the operation to [`check_pull`].
 /// Answered by alias, as [`result_records`] answers them.
 fn check_records(
     parsed: &ParsedForge,
@@ -399,95 +446,199 @@ fn check_records(
 ) -> Result<BTreeMap<String, ResultRecord>, Located<ForgeError>> {
     let mut records = BTreeMap::new();
     for op in &model.operations {
-        let Some(alias) = op.result.as_ref().and_then(SeamType::record_alias) else {
-            continue;
-        };
-        let element = format!("<sce:operation name=\"{}\">", op.name);
-        let written = format!("record:{alias}");
-        let at_the_operation =
-            |error: ValidationError| Located::new(error.into(), document, op.source_line, None);
-        let Some(import) = record_import(&parsed.imports, alias) else {
-            return Err(at_the_operation(ValidationError::InvalidAttribute {
-                element,
-                attr: "result".into(),
-                value: written,
-                allowed: parsed
-                    .imports
-                    .iter()
-                    .filter(|import| import.kind == ForgeKind::EventSchema)
-                    .map(|import| format!("record:{}", import.alias))
-                    .collect(),
-            }));
-        };
-        let at_the_import = |error: ForgeError| Located::new(error, document, import.line, None);
-        let crate::forge::import_source::Imported {
-            source,
-            parsed: schema,
-        } = crate::forge::import_source::imported(base_dir, import)
-            .map_err(|failure| failure.located(|error| at_the_import(error.into())))?;
-        let Some(schema) = schema else {
-            return Err(at_the_import(
-                ImportError::NotForge {
-                    src: import.src.clone(),
-                }
-                .into(),
-            ));
-        };
-        let ForgeDocument::EventSchema(declared) = &schema.document else {
-            return Err(at_the_import(
-                ImportError::KindMismatch {
-                    src: import.src.clone(),
-                    declared: import.kind.to_string(),
-                    actual: schema.document.kind().to_string(),
-                }
-                .into(),
-            ));
-        };
-        let schema_dir = source.path.parent().unwrap_or(base_dir);
-        let record = ResultRecord::of(declared);
-        for (field, ty) in &record.fields {
-            let rule = if !admits_in_record(ty) {
-                Some(format!(
-                    "each field of a record an operation answers is a `bool`, a fixed-width \
-                     integer, an enumeration, a byte string or a text of a bound, or one of \
-                     these, its bound a written number, that may be absent (docs/adr/0170, \
-                     the amendment in order step 5, the amendment of 2026-12-07 and the \
-                     amendment for a value that may be absent); the field `{field}` is `{ty}`"
-                ))
+        let result = op.result.as_ref().and_then(SeamType::record_alias);
+        for alias in answered_records(op) {
+            // The result is written `record:<alias>`; a record of the page by its
+            // alias alone (docs/adr/0243, D2).
+            let (attr, written) = if Some(alias) == result {
+                ("result", format!("record:{alias}"))
             } else {
-                ty.enum_aliases().into_iter().find_map(|enum_alias| {
-                    let of_record = crate::forge::static_imports::enum_identity(
-                        &schema.imports,
-                        schema_dir,
-                        enum_alias,
-                    )?;
-                    let of_seam = crate::forge::static_imports::enum_identity(
-                        &parsed.imports,
-                        base_dir,
-                        enum_alias,
-                    );
-                    (of_seam.as_deref() != Some(of_record.as_str())).then(|| {
-                        format!(
-                            "the field `{field}` is of the enumeration the record imports as \
-                             `{enum_alias}`; import that enumeration's document in the seam as \
-                             `{enum_alias}` too, so a contract names its variants as the field \
-                             is typed (docs/adr/0170, the amendment in order step 5)"
-                        )
-                    })
-                })
+                ("page", alias.to_string())
             };
-            if let Some(rule) = rule {
-                return Err(at_the_operation(ValidationError::AttributeRuleViolated {
-                    element: element.clone(),
-                    attr: "result".into(),
-                    value: written.clone(),
-                    rule,
+            let element = format!("<sce:operation name=\"{}\">", op.name);
+            let at_the_operation =
+                |error: ValidationError| Located::new(error.into(), document, op.source_line, None);
+            let Some(import) = record_import(&parsed.imports, alias) else {
+                return Err(at_the_operation(ValidationError::InvalidAttribute {
+                    element,
+                    attr: attr.into(),
+                    value: written,
+                    allowed: parsed
+                        .imports
+                        .iter()
+                        .filter(|import| import.kind == ForgeKind::EventSchema)
+                        .map(|import| {
+                            if attr == "result" {
+                                format!("record:{}", import.alias)
+                            } else {
+                                import.alias.clone()
+                            }
+                        })
+                        .collect(),
                 }));
+            };
+            let at_the_import =
+                |error: ForgeError| Located::new(error, document, import.line, None);
+            let crate::forge::import_source::Imported {
+                source,
+                parsed: schema,
+            } = crate::forge::import_source::imported(base_dir, import)
+                .map_err(|failure| failure.located(|error| at_the_import(error.into())))?;
+            let Some(schema) = schema else {
+                return Err(at_the_import(
+                    ImportError::NotForge {
+                        src: import.src.clone(),
+                    }
+                    .into(),
+                ));
+            };
+            let ForgeDocument::EventSchema(declared) = &schema.document else {
+                return Err(at_the_import(
+                    ImportError::KindMismatch {
+                        src: import.src.clone(),
+                        declared: import.kind.to_string(),
+                        actual: schema.document.kind().to_string(),
+                    }
+                    .into(),
+                ));
+            };
+            let schema_dir = source.path.parent().unwrap_or(base_dir);
+            let record = ResultRecord::of(declared);
+            for (field, ty) in &record.fields {
+                let rule = if !admits_in_record(ty) {
+                    Some(format!(
+                        "each field of a record an operation answers is a `bool`, a fixed-width \
+                         integer, an enumeration, a byte string or a text of a bound, or one of \
+                         these, its bound a written number, that may be absent (docs/adr/0170, \
+                         the amendment in order step 5, the amendment of 2026-12-07 and the \
+                         amendment for a value that may be absent); the field `{field}` is `{ty}`"
+                    ))
+                } else {
+                    ty.enum_aliases().into_iter().find_map(|enum_alias| {
+                        let of_record = crate::forge::static_imports::enum_identity(
+                            &schema.imports,
+                            schema_dir,
+                            enum_alias,
+                        )?;
+                        let of_seam = crate::forge::static_imports::enum_identity(
+                            &parsed.imports,
+                            base_dir,
+                            enum_alias,
+                        );
+                        (of_seam.as_deref() != Some(of_record.as_str())).then(|| {
+                            format!(
+                                "the field `{field}` is of the enumeration the record imports as \
+                                 `{enum_alias}`; import that enumeration's document in the seam as \
+                                 `{enum_alias}` too, so a contract names its variants as the field \
+                                 is typed (docs/adr/0170, the amendment in order step 5)"
+                            )
+                        })
+                    })
+                };
+                if let Some(rule) = rule {
+                    return Err(at_the_operation(ValidationError::AttributeRuleViolated {
+                        element: element.clone(),
+                        attr: attr.into(),
+                        value: written.clone(),
+                        rule,
+                    }));
+                }
             }
+            records.insert(alias.to_string(), record);
         }
-        records.insert(alias.to_string(), record);
+        check_pull(parsed, op, &records, document)?;
     }
     Ok(records)
+}
+
+/// An operation that pulls answers the library record [`PULLED_RECORD`] and
+/// no other (docs/adr/0243, D2): its result is `record:<alias>` of an import
+/// of that document, which the writer reads the outcome, the cursor after the
+/// page and the page's count from, and its cursor is of the type of that
+/// record's `next`, the cursor the platform hands the next call. `records`
+/// holds the operation's records, read.
+fn check_pull(
+    parsed: &ParsedForge,
+    op: &SeamOperation,
+    records: &BTreeMap<String, ResultRecord>,
+    document: &str,
+) -> Result<(), Located<ForgeError>> {
+    if op.pull.is_none() {
+        return Ok(());
+    }
+    let at_the_operation = |attr: &str, value: String, rule: String| {
+        Located::new(
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:operation name=\"{}\">", op.name),
+                attr: attr.into(),
+                value,
+                rule,
+            }
+            .into(),
+            document,
+            op.source_line,
+            None,
+        )
+    };
+    let result = op.result.as_ref().and_then(SeamType::record_alias);
+    let pulled = result.filter(|alias| {
+        record_import(&parsed.imports, alias).is_some_and(|import| import.src == PULLED_RECORD)
+    });
+    let Some(pulled) = pulled else {
+        return Err(at_the_operation(
+            "result",
+            op.result
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            format!(
+                "an operation that pulls answers the record {PULLED_RECORD}, imported as an \
+                 event schema, and no other: what became of the call, the cursor after the \
+                 page, whether the source holds more and the page's count (docs/adr/0243, D2)"
+            ),
+        ));
+    };
+    if let Some(page) = op
+        .pull
+        .iter()
+        .flat_map(|pull| &pull.page)
+        .find(|alias| *alias == pulled)
+    {
+        return Err(at_the_operation(
+            "page",
+            page.clone(),
+            format!(
+                "a change of the page is a value of a record of the stream the call observes, \
+                 and `{page}` is the record {PULLED_RECORD} the operation answers \
+                 (docs/adr/0243, D2)"
+            ),
+        ));
+    }
+    let next = records.get(pulled).and_then(|record| {
+        record
+            .fields
+            .iter()
+            .find(|(field, _)| field == PULLED_NEXT)
+            .map(|(_, ty)| ty)
+    });
+    let cursor = op.params.first().and_then(|param| param.sce_type.value());
+    if next.is_some() && next == cursor {
+        return Ok(());
+    }
+    Err(at_the_operation(
+        "pull",
+        "true".to_string(),
+        format!(
+            "the cursor of an operation that pulls is of the type of `{PULLED_NEXT}` of the \
+             record {PULLED_RECORD}, {}, since the platform hands the next call the cursor a \
+             call answered there (docs/adr/0243, D2); the cursor is {}",
+            next.map_or_else(
+                || "which it does not declare".to_string(),
+                |ty| format!("`{ty}`")
+            ),
+            cursor.map_or_else(|| "absent".to_string(), |ty| format!("`{ty}`")),
+        ),
+    ))
 }
 
 /// The variants of the init's result `enumeration` that are no declared

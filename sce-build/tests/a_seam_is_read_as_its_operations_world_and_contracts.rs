@@ -54,6 +54,10 @@
 //!   its seam's world holds the handle `call` its body is handed; a value of
 //!   `waits` spelled other than `true` or `false`, a handle or a world call the seam names
 //!   `call`, and a seam below of an operation that waits are each refused.
+//! - An operation that pulls (docs/adr/0243, D2) is read with its page, and
+//!   each rule of a pull is refused at the operation with why: it waits,
+//!   answers the library's `pulled`, takes the cursor of that record's bound
+//!   first, and names the records of its page once each, each imported.
 //!
 //! Every document is run through the binary an author's goes through, with
 //! no backend named: the rules are judged before a backend is chosen, and a
@@ -1839,4 +1843,214 @@ fn a_seam_below_of_an_operation_that_waits_is_refused() {
         message.contains("the operation 'fetch' that waits"),
         "{record}"
     );
+}
+
+/// A change of an item, a record a page of a pull may hold: `item.scxml`,
+/// its title and the source's time of change.
+const PULLED_ITEM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="item" sce:event-name="tracker.item">
+  <datamodel>
+    <data id="title" sce:type="string[32]" sce:direction="in"/>
+    <data id="at" sce:type="int64" sce:direction="in" sce:valid-time="from"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A seam of one operation that pulls, `changes`, of the operation's
+/// attributes `attributes` and its parameters `params`, which imports the
+/// library's `pulled` and its outcome and the record `item`.
+fn pulling(attributes: &str, params: &str) -> String {
+    format!(
+        r#"  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="item.scxml" as="item"/>
+  <sce:operation name="changes" {attributes}>
+{params}
+  </sce:operation>"#
+    )
+}
+
+/// The attributes of an operation that pulls as the library's record and
+/// the page of `item` declare it.
+const PULLS: &str = r#"result="record:pulled" waits="true" pull="true" page="item""#;
+
+/// The parameters of an operation that pulls: the cursor first, then one of
+/// the document's own.
+const CURSOR_THEN_LIMIT: &str = r#"    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:param name="limit" type="uint16"/>"#;
+
+/// Write the seam `name` of `body` and the record `item.scxml` into `dir`.
+fn with_item(dir: &Path, name: &str, body: &str) {
+    std::fs::write(dir.join("item.scxml"), PULLED_ITEM).expect("write the record");
+    std::fs::write(dir.join(format!("{name}.scxml")), seam(name, body)).expect("write the seam");
+}
+
+/// docs/adr/0243, D2: an operation that waits, answers the library's
+/// `pulled`, takes the cursor first and names the records of its page is
+/// accepted, and read with its page; an operation that does not pull is read
+/// with none. Red if `read_pull` reads no page, or if `check_records`
+/// refuses the record of a page, which no type of the seam names.
+#[test]
+fn an_operation_that_pulls_is_read_with_its_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let body = pulling(PULLS, CURSOR_THEN_LIMIT);
+    with_item(dir.path(), "tracker", &body);
+    let output = check(dir.path(), "tracker.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let text = seam("tracker", &format!("{body}\n{PLAIN_OPERATION}"));
+    let label = DocumentLabel {
+        identifier: "tracker",
+        diagnostic_label: "tracker.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims a seam");
+    let ForgeDocument::Seam(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    let pages: Vec<(&str, Option<Vec<&str>>)> = m
+        .operations
+        .iter()
+        .map(|op| {
+            (
+                op.name.as_str(),
+                op.pull
+                    .as_ref()
+                    .map(|pull| pull.page.iter().map(String::as_str).collect()),
+            )
+        })
+        .collect();
+    assert_eq!(pages, [("changes", Some(vec!["item"])), ("tx", None)]);
+}
+
+/// docs/adr/0243, D2: each rule of a pull is refused at the operation, with
+/// the attribute it reads and why: a pull that does not wait, `pull` spelled
+/// other than `true` or `false`, a `page` on an operation that does not
+/// pull, a pull of no page, a record its page names twice, a pull whose first
+/// parameter is not the cursor, a cursor of another bound than the record's
+/// `next`, a pull that answers another record than the library's, a page
+/// that names that record, and a page of a record no import names. Red if
+/// any is accepted, or refused for another reason (`read_pull` in the
+/// seam reader, `check_pull` and `check_records` in `forge::seam`).
+#[test]
+fn each_rule_of_a_pull_is_refused_with_why() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cases: [(&str, String, &str, &str, &str); 10] = [
+        (
+            "not_waiting",
+            pulling(
+                r#"result="record:pulled" pull="true" page="item""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "true",
+            "write waits=\"true\" beside it",
+        ),
+        (
+            "spelled_as_a_number",
+            pulling(
+                r#"result="record:pulled" waits="true" pull="1" page="item""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "1",
+            "`true` or `false`",
+        ),
+        (
+            "page_without_a_pull",
+            pulling(
+                r#"result="record:pulled" waits="true" page="item""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "item",
+            "write pull=\"true\" on an operation that pulls",
+        ),
+        (
+            "no_page",
+            pulling(
+                r#"result="record:pulled" waits="true" pull="true""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "true",
+            "names each record a change of its page may be",
+        ),
+        (
+            "a_record_twice",
+            pulling(
+                r#"result="record:pulled" waits="true" pull="true" page="item item""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "item item",
+            "'item' is named twice",
+        ),
+        (
+            "no_cursor_first",
+            pulling(
+                PULLS,
+                r#"    <sce:param name="limit" type="uint16"/>
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>"#,
+            ),
+            "validation/attribute-rule-violated",
+            "true",
+            "the first parameter of an operation that pulls is the cursor",
+        ),
+        (
+            "a_cursor_of_another_bound",
+            pulling(
+                PULLS,
+                r#"    <sce:param name="cursor" type="bytes[journal_cursor=512]"/>"#,
+            ),
+            "validation/attribute-rule-violated",
+            "true",
+            "is of the type of `next`",
+        ),
+        (
+            "another_record",
+            pulling(
+                r#"result="record:item" waits="true" pull="true" page="item""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "record:item",
+            "answers the record sce:std/journal/pulled.scxml",
+        ),
+        (
+            "a_page_of_the_pulled_record",
+            pulling(
+                r#"result="record:pulled" waits="true" pull="true" page="item pulled""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/attribute-rule-violated",
+            "pulled",
+            "`pulled` is the record",
+        ),
+        (
+            "a_page_of_no_import",
+            pulling(
+                r#"result="record:pulled" waits="true" pull="true" page="item gone""#,
+                CURSOR_THEN_LIMIT,
+            ),
+            "validation/invalid-attribute",
+            "gone",
+            "item",
+        ),
+    ];
+    for (name, body, code, actual, says) in cases {
+        with_item(dir.path(), name, &body);
+        let (exit, record) = refusal(dir.path(), &format!("{name}.scxml")).expect(name);
+        assert_eq!(exit, 3, "{name}: {record}");
+        assert_eq!(record["code"], code, "{name}: {record}");
+        assert_eq!(record["actual"], actual, "{name}: {record}");
+        let message = record["message"].as_str().unwrap_or("");
+        assert!(message.contains(says), "{name}: {record}");
+    }
 }

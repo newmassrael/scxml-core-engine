@@ -15,11 +15,11 @@ use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::model::{
     AlgorithmValueType, ContractClause, ForgeKind, NumericLiteral, SceType, SeamBelow, SeamCall,
     SeamFailure, SeamField, SeamHandle, SeamInit, SeamLiteral, SeamModel, SeamModifies,
-    SeamOperation, SeamParam, SeamType, SeamWorld, SCE_NAMESPACE,
+    SeamOperation, SeamParam, SeamPull, SeamType, SeamWorld, SCE_NAMESPACE,
 };
 use crate::forge::seam::{
     admits, admits_in_function, fixed, CALL_HANDLE, CONTRACT_OPERATIONS, FUNCTION_TYPES,
-    HANDLE_TYPES, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
+    HANDLE_TYPES, PULL_CURSOR, PULL_CURSOR_LIMIT, RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
 };
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
@@ -1003,6 +1003,7 @@ fn read_operation(
         returns_within_us = Some(us);
     }
     let waits = read_waits(node, doc, &element)?;
+    let pull = read_pull(node, doc, &element, waits, &params)?;
     let (requires, ensures) = read_contract(node, doc)?;
     let modifies = read_modifies(
         node,
@@ -1023,6 +1024,7 @@ fn read_operation(
         fails,
         returns_within_us,
         waits,
+        pull,
         requires,
         ensures,
         modifies,
@@ -1049,6 +1051,135 @@ fn read_waits(node: &roxmltree::Node, doc: &str, element: &str) -> Result<bool, 
             },
         )),
     }
+}
+
+/// The attribute of an `<sce:operation>` that declares it pulls the changes
+/// of another system (docs/adr/0243, D2).
+const PULL: &str = "pull";
+
+/// The attribute of an `<sce:operation>` that pulls that names the records a
+/// change of its page may be (docs/adr/0243, D2).
+const PAGE: &str = "page";
+
+/// `pull` and `page` of the `<sce:operation>` `node` (docs/adr/0243, D2),
+/// whose `waits` is `waits` and whose parameters are `params`: `None` where
+/// `pull` is `false` or not written, and then no `page` is written; where it
+/// is `true`, the operation waits, its first parameter is `cursor`, a
+/// `bytes[journal_cursor]`, and `page` names each record a change may be,
+/// each once. That each is an event schema the seam imports, and that the
+/// result is the library's `pulled`, is judged where the imports are read
+/// (`crate::forge::seam::check`).
+fn read_pull(
+    node: &roxmltree::Node,
+    doc: &str,
+    element: &str,
+    waits: bool,
+    params: &[SeamParam],
+) -> Result<Option<SeamPull>, Refused> {
+    let refuse = |attr: &str, value: &str, rule: String| {
+        located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: attr.into(),
+                value: value.to_string(),
+                rule,
+            },
+        )
+    };
+    match node.attribute(PULL) {
+        None | Some("false") => {
+            return match node.attribute(PAGE) {
+                Some(page) => Err(refuse(
+                    PAGE,
+                    page,
+                    "the records a change of the page of an operation that pulls may be; \
+                     write pull=\"true\" on an operation that pulls (docs/adr/0243, D2)"
+                        .to_string(),
+                )),
+                None => Ok(None),
+            };
+        }
+        Some("true") => {}
+        Some(other) => {
+            return Err(refuse(
+                PULL,
+                other,
+                "`true` or `false`: whether the operation pulls the changes of another \
+                 system into an observed stream (docs/adr/0243, D2)"
+                    .to_string(),
+            ));
+        }
+    }
+    if !waits {
+        return Err(refuse(
+            PULL,
+            "true",
+            "an operation that pulls waits on its source, off the engine's thread: write \
+             waits=\"true\" beside it (docs/adr/0243, D2)"
+                .to_string(),
+        ));
+    }
+    let cursor_first = params.first().is_some_and(|param| {
+        param.name == PULL_CURSOR
+            && matches!(
+                &param.sce_type,
+                SeamType::Value(TypeOf::Bytes { max }) if max.limit.as_deref() == Some(PULL_CURSOR_LIMIT)
+            )
+    });
+    if !cursor_first {
+        return Err(refuse(
+            PULL,
+            "true",
+            format!(
+                "the first parameter of an operation that pulls is the cursor the platform \
+                 keeps, <sce:param name=\"{PULL_CURSOR}\" type=\"bytes[{PULL_CURSOR_LIMIT}=1024]\"/> \
+                 (docs/adr/0243, D2)"
+            ),
+        ));
+    }
+    if let Some(again) = params
+        .iter()
+        .skip(1)
+        .find(|param| param.name == PULL_CURSOR)
+    {
+        return Err(refuse(
+            PULL,
+            "true",
+            format!(
+                "the parameter '{}' is the cursor's, which the platform gives once \
+                 (docs/adr/0243, D2)",
+                again.name
+            ),
+        ));
+    }
+    let written = node.attribute(PAGE).unwrap_or("");
+    let mut page: Vec<String> = Vec::new();
+    for alias in written.split_whitespace() {
+        if page.iter().any(|held| held == alias) {
+            return Err(refuse(
+                PAGE,
+                written,
+                format!(
+                    "each record a change of the page may be is named once, and '{alias}' \
+                     is named twice (docs/adr/0243, D2)"
+                ),
+            ));
+        }
+        page.push(alias.to_string());
+    }
+    if page.is_empty() {
+        return Err(refuse(
+            PULL,
+            "true",
+            "an operation that pulls names each record a change of its page may be, by the \
+             alias of the event schema the seam imports it as: page=\"<alias> ...\" \
+             (docs/adr/0243, D2)"
+                .to_string(),
+        ));
+    }
+    Ok(Some(SeamPull { page }))
 }
 
 /// The element a frame is of, which decides what it names (docs/adr/0170,
