@@ -10,6 +10,8 @@ use super::following::say;
 use super::journal::{SAID, SAID_RECORD};
 use super::*;
 use crate::peers::{FollowedEntry, Follows};
+use sce_rust_metrics::recording::Recording;
+use sce_rust_metrics::Gauge;
 use sce_rust_session_store::JournalStore;
 
 /// The journal the takers follow.
@@ -150,9 +152,14 @@ const TAKERS: Machine = Machine {
     ..ROOMS
 };
 
-/// A pool of the takers kept in `store`, reading its journal, its links up.
-fn takers(store: &MemoryStore, clock: &Clock) -> Pool<Takers, Wire, Clock> {
-    let pool = Pool::new(
+/// A pool of the takers kept in `store`, reading its journal, its links up, reporting to
+/// `metrics`.
+fn takers(
+    store: &MemoryStore,
+    clock: &Clock,
+    metrics: &Arc<Recording>,
+) -> Pool<Takers, Wire, Clock> {
+    let pool = Pool::observed(
         TAKERS,
         PoolConfig {
             owner: "p1".to_string(),
@@ -163,6 +170,7 @@ fn takers(store: &MemoryStore, clock: &Clock) -> Pool<Takers, Wire, Clock> {
         Arc::new(store.of_machine("takers")),
         Wire::default(),
         clock.clone(),
+        metrics.clone(),
     )
     .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"))
     .follow_from(Arc::new(store.clone()));
@@ -199,14 +207,21 @@ fn taker_of(store: &MemoryStore, room: &str) -> (Vec<String>, Option<u64>) {
 /// D5: the taker of r1 leaves its taking state on the first fact, so the second is not handed:
 /// it is not discarded, the session's position and the reader's mark stay below it, and the
 /// entries of another room go on; once the client brings r1 back to its taking state, the second
-/// is handed at that macrostep's end. Red if the pool hands an entry to a configuration that does
-/// not take its journal, or drops one it held.
+/// is handed at that macrostep's end. The entry that waits is counted held while it waits. Red if
+/// the pool hands an entry to a configuration that does not take its journal, drops one it held,
+/// or does not count it.
 #[test]
 fn a_follower_is_handed_an_entry_only_where_its_configuration_takes_it() {
     let (store, clock) = (MemoryStore::new(), Clock::new());
     say(&store, &clock, &[("r1", "a"), ("r1", "b"), ("r2", "c")]);
-    let pool = takers(&store, &clock);
+    let metrics = Arc::new(Recording::new());
+    let pool = takers(&store, &clock, &metrics);
     follow_all(&pool);
+    assert_eq!(
+        metrics.level(Gauge::HeldEntries),
+        1,
+        "the second fact waits"
+    );
     assert_eq!(taker_of(&store, "r1"), (vec!["a".to_string()], Some(1)));
     assert_eq!(taker_of(&store, "r2"), (vec!["c".to_string()], Some(3)));
     assert_eq!(
@@ -225,5 +240,53 @@ fn a_follower_is_handed_an_entry_only_where_its_configuration_takes_it() {
         (vec!["a".to_string(), "b".to_string()], Some(2))
     );
     assert_eq!(store.read_through("takers").expect("the mark"), 3);
+    assert_eq!(metrics.level(Gauge::HeldEntries), 0, "nothing waits");
+    assert!(pool.take_errors().is_empty());
+}
+
+/// D5: a pool that stops lets go of the entry a session holds and does not run for it; the
+/// session is saved where it stands, and the reader of the next process hands the entry again from
+/// the mark, where it waits again until the configuration takes its journal. Red if a stopping pool
+/// keeps counting what it let go of, or the entry is lost with the process.
+#[test]
+fn an_entry_that_waits_is_handed_again_by_the_next_process() {
+    let (store, clock) = (MemoryStore::new(), Clock::new());
+    say(&store, &clock, &[("r1", "a"), ("r1", "b")]);
+    let metrics = Arc::new(Recording::new());
+    let pool = takers(&store, &clock, &metrics);
+    follow_all(&pool);
+    assert_eq!(
+        metrics.level(Gauge::HeldEntries),
+        1,
+        "the second fact waits"
+    );
+    let report = pool.stop(Instant::now() + Duration::from_secs(5));
+    assert_eq!(report.saved, vec!["r1".to_string()], "{report:?}");
+    assert_eq!(
+        metrics.level(Gauge::HeldEntries),
+        0,
+        "let go of with the inbox"
+    );
+    assert_eq!(store.read_through("takers").expect("the mark"), 1);
+
+    let next = Arc::new(Recording::new());
+    let pool = takers(&store, &clock, &next);
+    follow_all(&pool);
+    assert_eq!(taker_of(&store, "r1"), (vec!["a".to_string()], Some(1)));
+    assert_eq!(
+        next.level(Gauge::HeldEntries),
+        1,
+        "handed again, and it waits again"
+    );
+    let key = pool
+        .receive("client", from_client("back", r#"{"room":"r1"}"#, 1, false))
+        .expect("placed in a session");
+    pool.run(&key);
+    follow_all(&pool);
+    assert_eq!(
+        taker_of(&store, "r1"),
+        (vec!["a".to_string(), "b".to_string()], Some(2))
+    );
+    assert_eq!(next.level(Gauge::HeldEntries), 0, "nothing waits");
     assert!(pool.take_errors().is_empty());
 }

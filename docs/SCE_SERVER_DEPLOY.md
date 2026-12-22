@@ -997,6 +997,7 @@ value.
 | `sce_pool_outbox_expiries_total` | counter | none | each outbox entry deleted unacknowledged past `retain_ms` (`Pool::expire`) |
 | `sce_pool_queue_depth` | gauge | none | the envelopes the queues the process sends on over the store hold (ADR 0182, D6), as it last counted them: read from the store at a send's first use of a queue, when its window looks full and when the process's own reader passed what was taken in; each envelope its writes appended since |
 | `sce_pool_queue_refusals_total` | counter | none | each send over the store refused at admit as `backpressureDrop` (SCE_MESH.md section 16.7 row 9): its queue's window was full, or the queue's depth could not be read |
+| `sce_pool_held_entries` | gauge | none | the entries of followed journals the sessions in memory hold unread because their configuration takes none of the journals (docs/adr/0243, D5), as each session's last run counted them |
 | `sce_store_commit_duration_seconds` | histogram, seconds | none; buckets 0.0005 to 30 | each commit of the committer, durable on return (section 3.1) |
 | `sce_store_commit_batch_size` | histogram | none; buckets 1 to 1024 | the writes and acknowledgements each commit held |
 | `sce_host_operation_duration_seconds` | histogram, seconds | `type`: each standard host operation's type (`sce-host-kv-get`, ...) | each start of an operation the reference host answered at once; a start it holds is not observed |
@@ -1061,6 +1062,8 @@ the same names, and chooses its own buckets.
 - **Clients that do not come back**: `sce_pool_outbox_depth` rising and `sce_pool_outbox_expiries_total`.
 - **A pool over the store that does not keep up**: `sce_pool_queue_depth` near the windows of its queues, and
   `sce_pool_queue_refusals_total` rising as the senders' sends are refused at admit.
+- **A follower that does not return to a state that takes its journal**: `sce_pool_held_entries` above zero and not
+  falling; the reader's mark stays below the entry it holds.
 - **Guessing**: `sce_server_authentication_failures_total` with `sce_server_sheds_total{reason="rate"}`.
 
 ### 10.4 Readiness and liveness

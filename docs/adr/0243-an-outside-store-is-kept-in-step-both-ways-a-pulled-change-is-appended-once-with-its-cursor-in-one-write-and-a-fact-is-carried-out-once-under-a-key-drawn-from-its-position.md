@@ -826,6 +826,12 @@ server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
 4. **The table is the generated policy's.** `StatePolicy::TAKES` lists, for each journal some state names, the
    states that name it, in document order, and the engine answers whether its configuration holds one of them. A
    document whose states name no journal states no table, so every follower that exists is generated as before.
+5. **The entries held are a gauge**, `sce_pool_held_entries` of the registry `sce-metrics-1`
+   (`docs/SCE_SERVER_DEPLOY.md` section 10): each run of a session counts, once it took what it could, the entries
+   of followed journals its inbox still holds, and the count is let go of with the inbox when the session leaves
+   memory. It carries no label, as no series of the registry carries a machine's name or a key; the reader's mark,
+   kept under the machine's name in the store and below the entry that waits, says which follower holds it. Test:
+   `an_entry_that_waits_is_handed_again_by_the_next_process`, beside the test of step 5.
 
 ## Open questions
 

@@ -269,6 +269,17 @@ pub static POOL_QUEUE_REFUSALS: Family = Family {
     buckets: &[],
 };
 
+/// `sce_pool_held_entries`: [`Gauge::HeldEntries`].
+pub static POOL_HELD_ENTRIES: Family = Family {
+    name: "sce_pool_held_entries",
+    kind: Kind::Gauge,
+    unit: "",
+    help: "Entries of followed journals the sessions in memory hold unread, their configuration \
+           taking none of the journals, as each session's last run counted them.",
+    labels: &[],
+    buckets: &[],
+};
+
 /// `sce_store_commit_duration_seconds`: [`Histogram::CommitDuration`].
 pub static STORE_COMMIT_DURATION: Family = Family {
     name: "sce_store_commit_duration_seconds",
@@ -333,7 +344,7 @@ pub static CLIENT_EXCHANGES: Family = Family {
 };
 
 /// Every family of the registry, in the order an exposition renders them.
-pub static FAMILIES: [&Family; 21] = [
+pub static FAMILIES: [&Family; 22] = [
     &METRICS_INFO,
     &SERVER_EXCHANGES,
     &SERVER_HELD_EXCHANGES,
@@ -349,6 +360,7 @@ pub static FAMILIES: [&Family; 21] = [
     &POOL_OUTBOX_EXPIRIES,
     &POOL_QUEUE_DEPTH,
     &POOL_QUEUE_REFUSALS,
+    &POOL_HELD_ENTRIES,
     &STORE_COMMIT_DURATION,
     &STORE_COMMIT_BATCH_SIZE,
     &HOST_OPERATION_DURATION,
@@ -779,15 +791,19 @@ pub enum Gauge {
     OutboxDepth,
     /// Envelopes the queues the process sends on over the store hold, as it last counted them.
     QueueDepth,
+    /// Entries of followed journals the sessions in memory hold unread while their configuration
+    /// takes none of the journals (docs/adr/0243, D5), as each session's last run counted them.
+    HeldEntries,
 }
 
 impl Gauge {
     /// Every gauge.
-    pub const ALL: [Gauge; 4] = [
+    pub const ALL: [Gauge; 5] = [
         Gauge::HeldExchanges,
         Gauge::LiveSessions,
         Gauge::OutboxDepth,
         Gauge::QueueDepth,
+        Gauge::HeldEntries,
     ];
 
     /// The family it is the series of.
@@ -797,6 +813,7 @@ impl Gauge {
             Gauge::LiveSessions => &POOL_LIVE_SESSIONS,
             Gauge::OutboxDepth => &POOL_OUTBOX_DEPTH,
             Gauge::QueueDepth => &POOL_QUEUE_DEPTH,
+            Gauge::HeldEntries => &POOL_HELD_ENTRIES,
         }
     }
 

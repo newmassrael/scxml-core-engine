@@ -108,6 +108,13 @@
       "lanes": ["rust"]
     },
     {
+      "name": "sce_pool_held_entries",
+      "type": "gauge",
+      "unit": "",
+      "labels": [],
+      "lanes": ["rust"]
+    },
+    {
       "name": "sce_store_commit_duration_seconds",
       "type": "histogram",
       "unit": "seconds",

@@ -695,6 +695,9 @@ impl Input {
 struct Inbox {
     queue: VecDeque<Input>,
     door: Door,
+    /// The entries of followed journals the session's last run left in it, its configuration
+    /// taking none of their journals (docs/adr/0243, D5): what [`Gauge::HeldEntries`] holds of it.
+    held: usize,
 }
 
 impl Inbox {
@@ -702,7 +705,29 @@ impl Inbox {
         Self {
             queue: VecDeque::new(),
             door: Door::open(),
+            held: 0,
         }
+    }
+
+    /// Count again the entries of followed journals it holds, once a run of its session took
+    /// what it could, so that each is one its configuration does not take; answer by how much
+    /// the count moved, for [`Gauge::HeldEntries`].
+    fn count_held(&mut self) -> i64 {
+        let held = self
+            .queue
+            .iter()
+            .filter(|input| matches!(input, Input::Followed(_)))
+            .count();
+        let moved =
+            i64::try_from(held).unwrap_or(i64::MAX) - i64::try_from(self.held).unwrap_or(i64::MAX);
+        self.held = held;
+        moved
+    }
+
+    /// The entries it was last counted holding ([`Self::count_held`]), given up as the inbox is
+    /// closed and what it holds handed back.
+    fn forget_held(&mut self) -> usize {
+        core::mem::take(&mut self.held)
     }
 
     /// Put `input`, the envelope or followed journal entry [`slot::admission`]
@@ -3038,9 +3063,19 @@ where
             if hold(&slot.lease).is_lost() {
                 return Served::Lost("its lease was not renewed".to_string());
             }
-            // docs/adr/0243, D5: an entry of a journal the configuration does not take waits.
-            let next =
-                hold(&slot.inbox).take(self.read_mark(), |journal| session.machine.takes(journal));
+            // docs/adr/0243, D5: an entry of a journal the configuration does not take waits, and
+            // what waits so once the run took what it could is counted held.
+            let next = {
+                let mut inbox = hold(&slot.inbox);
+                let next = inbox.take(self.read_mark(), |journal| session.machine.takes(journal));
+                if next.is_none() {
+                    let moved = inbox.count_held();
+                    if moved != 0 {
+                        self.metrics().adjust(Gauge::HeldEntries, moved);
+                    }
+                }
+                next
+            };
             let Some(input) = next else {
                 break;
             };
@@ -3668,12 +3703,22 @@ where
     /// request its inbox held with `refusal`, which settles it; anything else
     /// it held is dropped, told to the host and lost.
     fn abandon(&self, slot: &SharedSlot<F::Machine, T, E>, refusal: &Refusal) {
-        let held = {
+        let (held, counted) = {
             let mut table = hold(&self.table);
-            let held = hold(&slot.inbox).close();
+            let (held, counted) = {
+                let mut inbox = hold(&slot.inbox);
+                let counted = inbox.forget_held();
+                (inbox.close(), counted)
+            };
             remove_slot(&mut table, slot);
-            held
+            (held, counted)
         };
+        if counted > 0 {
+            self.metrics().adjust(
+                Gauge::HeldEntries,
+                -i64::try_from(counted).unwrap_or(i64::MAX),
+            );
+        }
         for input in held {
             let (peer, bytes, receipt) = match input {
                 Input::Envelope {
