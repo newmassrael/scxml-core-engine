@@ -108,7 +108,7 @@ impl WireLength for usize {
 pub struct SceReader<'a> {
     /// The reader's place in its input: a cursor, so that a read the cursor
     /// and the reader share is one function that takes the place alone
-    /// (`SceCursor::read_vle_inner`, docs/adr/0138 fifth amendment). It holds
+    /// (`SceCursor::read_vle_long`, docs/adr/0138 fifth amendment). It holds
     /// the admission the frame is read by and the entry it refused
     /// (docs/adr/0229, D2).
     place: SceCursor<'a>,
@@ -401,29 +401,34 @@ impl<'a> SceReader<'a> {
     /// input ends inside records `NeedMoreBytes` (see
     /// [`SceCursor::read_vle_u64`]).
     ///
-    /// The reader's one read of a ZInt, out of line, for every width and every
-    /// length. A ZInt of one or two bytes, what nearly every field holds, is
-    /// answered here by `codec::read_zint_short`; a longer one is a call of
-    /// the cursor's one ZInt read over the reader's place in its input
-    /// ([`SceCursor::read_vle_inner`]), the program's one copy of the decode,
-    /// so the two readers of a ZInt run one decode (docs/adr/0130, docs/adr/0138
-    /// fifth amendment). A field is a call that answers the value, and none
-    /// holds the body's answer or its record. Where the build asks for size
-    /// (`codec::FOR_SIZE`) every ZInt is the call, and this read holds no
-    /// answer of its own (docs/adr/0138, amendment of 2026-12-13).
-    #[inline(never)]
+    /// The reader's read of a ZInt, held in place where a field is read: a
+    /// ZInt of one or two bytes, what nearly every field holds, is answered by
+    /// `codec::read_zint_short` with no call, and a longer one is a call of
+    /// [`Self::read_vle_long`], out of line (docs/adr/0138, amendment of
+    /// 2026-12-22). Where the build asks for size (`codec::FOR_SIZE`) every
+    /// ZInt is that call, and this read holds no answer of its own
+    /// (docs/adr/0138, amendment of 2026-12-13).
+    #[inline(always)]
     fn read_vle_inner(&mut self, max_bits: u32) -> u64 {
+        if !FOR_SIZE {
+            if let Some(value) = read_zint_short(&mut self.place.rest) {
+                return value;
+            }
+        }
+        self.read_vle_long(max_bits)
+    }
+
+    /// The reader's one out-of-line read of a ZInt, for every width: a call of
+    /// the cursor's one out-of-line ZInt read over the reader's place in its
+    /// input ([`SceCursor::read_vle_long`]), the program's one copy of the
+    /// decode, so the two readers of a ZInt run one decode (docs/adr/0130,
+    /// docs/adr/0138 fifth amendment), and the record of its refusal. No field
+    /// holds the decode's answer or its record.
+    #[inline(never)]
+    fn read_vle_long(&mut self, max_bits: u32) -> u64 {
         #[cfg(test)]
         crate::calls::note(crate::calls::Body::ReaderZint);
-        let short = if FOR_SIZE {
-            None
-        } else {
-            read_zint_short(&mut self.place.rest)
-        };
-        if let Some(value) = short {
-            return value;
-        }
-        match self.place.read_vle_inner(max_bits) {
+        match self.place.read_vle_long(max_bits) {
             (value, None) => value,
             (_, Some(refused)) => {
                 self.fail(refused);
@@ -434,14 +439,16 @@ impl<'a> SceReader<'a> {
 
     /// The reader's ZInt read held in place where it is called: the `_inline`
     /// reads, which a body on the build's hot path holds so that a ZInt of one
-    /// or two bytes is no call (docs/adr/0140). A longer one is a call of
-    /// [`Self::read_vle_inner`], so no site holds the decode or the record of
-    /// its refusal.
+    /// or two bytes is no call in either form (docs/adr/0140). A longer one is
+    /// a call of [`Self::read_vle_long`], so no site holds the decode or the
+    /// record of its refusal. In the fast form it is [`Self::read_vle_inner`];
+    /// where the build asks for size it holds the short answer that read does
+    /// not.
     #[inline(always)]
     fn read_vle_held(&mut self, max_bits: u32) -> u64 {
         match read_zint_short(&mut self.place.rest) {
             Some(value) => value,
-            None => self.read_vle_inner(max_bits),
+            None => self.read_vle_long(max_bits),
         }
     }
 
@@ -1133,8 +1140,10 @@ mod tests {
     /// cursor's.
     ///
     /// Turns red where a ZInt of one or two bytes calls an out-of-line read
-    /// in the fast form, or where one of three bytes is read with no call of
-    /// the cursor's one read, the program's one copy of the decode.
+    /// in the fast form (`SceCursor::read_vle_inner` or
+    /// `SceReader::read_vle_inner` out of line again), or where one of three
+    /// bytes is read with no call of the cursor's one read, the program's one
+    /// copy of the decode.
     #[test]
     fn a_frames_zints_call_the_out_of_line_reads_this_many_times() {
         use crate::calls::{take, Body};
@@ -1152,10 +1161,11 @@ mod tests {
         );
         assert_eq!(read, (5, 0x81, 0x7F, 0xFFFF, 1));
         assert_eq!(r.verdict(), Ok(()));
-        // The frame reader's reads: each one call of its out-of-line read,
-        // and the three-byte ZInt a call of the cursor's beside it; in the
-        // small form every ZInt calls both.
-        let want = if FOR_SIZE { (5, 5) } else { (5, 1) };
+        // The frame reader's reads: in the fast form a ZInt of one or two
+        // bytes is answered in place, and the three-byte one is a call of the
+        // reader's out-of-line read and the cursor's; in the small form every
+        // ZInt calls both.
+        let want = if FOR_SIZE { (5, 5) } else { (1, 1) };
         assert_eq!(counted(take()), want);
         let mut r = SceReader::new(FIELDS);
         let read = (
@@ -1178,8 +1188,10 @@ mod tests {
             c.read_vle_u64(),
         );
         assert_eq!(read, (Ok(5), Ok(0x81), Ok(0x7F), Ok(0xFFFF), Ok(1)));
-        // The cursor's reads: each one call of its out-of-line read.
-        assert_eq!(counted(take()), (0, 5));
+        // The cursor's reads: in the fast form only the three-byte ZInt calls
+        // its out-of-line read; in the small form every ZInt does.
+        let want = if FOR_SIZE { (0, 5) } else { (0, 1) };
+        assert_eq!(counted(take()), want);
     }
 
     #[test]

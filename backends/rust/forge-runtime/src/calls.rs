@@ -18,9 +18,10 @@ use core::cell::Cell;
 /// A body of a read whose calls a test counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Body {
-    /// `SceCursor::read_vle_inner`'s out-of-line read of a ZInt.
+    /// The cursor's out-of-line read of a ZInt, `SceCursor::read_vle_long`.
     CursorZint,
-    /// `SceReader::read_vle_inner`'s out-of-line read of a ZInt.
+    /// The frame reader's out-of-line read of a ZInt,
+    /// `SceReader::read_vle_long`.
     ReaderZint,
     /// `ChainAdmit::admit_judged`, the judgement of an entry.
     AdmitJudged,
