@@ -36820,13 +36820,14 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// held codec's last read may be a tail, a list read until the frame ends or
 /// a chain that ends where the frame does ([`crate::forge::codec_end`]). The
 /// Rust printer prints one (`rust_source`'s `end_checks`, over the
-/// `reads_to_end` each such held codec has); every other backend refuses a
-/// codec whose encode would make one by name ([`own_read_to_end_refusal`]).
+/// `reads_to_end` each such held codec has), and the C++ printer likewise
+/// (`cpp_source`'s `end_function`, which refuses by name the forms it does
+/// not lower); every other backend refuses a codec whose encode would make one
+/// by name ([`own_read_to_end_refusal`]).
 pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bool {
     match lang {
-        crate::generator::Language::Rust => true,
-        crate::generator::Language::Cpp
-        | crate::generator::Language::C11
+        crate::generator::Language::Rust | crate::generator::Language::Cpp => true,
+        crate::generator::Language::C11
         | crate::generator::Language::Go
         | crate::generator::Language::Kotlin
         | crate::generator::Language::Python

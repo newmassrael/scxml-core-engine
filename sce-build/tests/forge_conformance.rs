@@ -1643,6 +1643,50 @@ mod tests {
     .expect("gated repeat over an unconditional count must round-trip byte-exact for both flags");
 }
 
+/// A list read to the end whose entries may read to the end compiles on C++
+/// under warnings as errors: the test of each entry but its last, over the
+/// `reads_to_end` of the entry's codec, a codec whose last read a flag
+/// decides (docs/adr/0102, amendment of 2026-12-22).
+#[test]
+fn forge_cpp_codec_read_to_end_list_compiles() {
+    compile_codec_set_cpp(
+        &resource_dir(),
+        &[
+            "codec_read_to_end_list.scxml",
+            "codec_present_if_tail.scxml",
+        ],
+        "codec_read_to_end_list_cpp",
+    )
+    .expect("a list held to where its entries end must compile under g++ -Werror");
+}
+
+/// A batch of units read to the end, each a variant whose carry arm may read
+/// to the end, compiles on C++ under warnings as errors: the variant's
+/// `reads_to_end` answers by the arm the value holds, and the batch tests each
+/// unit but its last by it (docs/adr/0102, amendment of 2026-12-22).
+#[test]
+fn forge_cpp_codec_message_batch_compiles() {
+    compile_codec_set_cpp(
+        &project_root().join("sce-build/tests/fixtures/test_profile/codec_message"),
+        &[
+            "codec_message_batch.scxml",
+            "codec_message_unit.scxml",
+            "codec_message_beat.scxml",
+            "codec_message_carry.scxml",
+            "codec_message_envelope.scxml",
+            "codec_message_call.scxml",
+            "codec_message_cast.scxml",
+            "codec_message_stray.scxml",
+            "codec_message_key.scxml",
+            "codec_message_ext.scxml",
+            "codec_message_bare.scxml",
+            "codec_message_number.scxml",
+        ],
+        "codec_message_batch_cpp",
+    )
+    .expect("a batch held to where its units end must compile under g++ -Werror");
+}
+
 #[test]
 fn forge_cpp_codec_repeat_unconditional_count_compiles() {
     compile_codec_set_cpp(

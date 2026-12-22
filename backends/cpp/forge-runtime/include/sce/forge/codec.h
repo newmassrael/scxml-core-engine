@@ -179,6 +179,14 @@ enum class CodecError : std::uint8_t {
     /// `SCE_FORGE_CODEC_CHAIN_ENTRY_REFUSED` of C and the typed
     /// `CodecError::ChainEntryRefused` of Rust.
     ChainEntryRefused = 28,
+    /// Encode-side (docs/adr/0102, amendment of 2026-12-22): the value places
+    /// a body or an entry of a list whose read ends only at the end of the
+    /// frame before another read: an entry of a list or a chain but its last,
+    /// or a body or a list a read follows. Its octets would decode to another
+    /// value, so no frame carries it. Refused before the first byte is
+    /// written, so the sink is untouched. Mirrors the typed
+    /// `CodecError::ReadToEndNotLast` of Rust.
+    ReadToEndNotLast = 29,
 };
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value
