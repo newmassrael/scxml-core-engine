@@ -2224,11 +2224,13 @@
       "runs": [
         {
           "config": "Waiter.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 6
         },
         {
           "config": "Waiter_live.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 6
         },
         {
           "config": "Waiter_live_without_completion.cfg",
