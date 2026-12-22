@@ -64,7 +64,8 @@ use crate::forge::model::{
 };
 use crate::forge::seam::{
     below_world, enumerations, fixed, realiased, result_records, successes, Below, Enumeration,
-    ResultRecord, SLICE, WORLD,
+    ResultRecord, PULLED_CHANGES, PULLED_NEXT, PULLED_OUTCOME, PULL_CURSOR, PULL_OUTCOME_PULLED,
+    SLICE, WORLD,
 };
 use crate::forge::value_type::{TypeOf, ValueType};
 
@@ -2021,6 +2022,24 @@ pub(crate) struct CallClause {
     pub(crate) checked: bool,
 }
 
+/// The rules the checked caller of a pull holds what its body wrote to
+/// (docs/adr/0243, D2), over the record it answered at `result`: the page,
+/// which the completion does not carry, is empty, and `next` is empty, unless
+/// the outcome is `pulled`, and the page holds `changes` changes, so none
+/// unless the outcome is `pulled` and at most a page's bound
+/// (`journal_page`) where it is.
+fn pull_rules(result: &str) -> String {
+    let page = crate::limits::resolve(
+        crate::forge::journal::PAGE_LIMIT,
+        crate::forge::journal::PAGE_LIMIT_WRITTEN,
+    );
+    format!(
+        "(IF {result}.{PULLED_OUTCOME} = {pulled} THEN {result}.{PULLED_CHANGES} <= {page} \
+         ELSE {result}.{PULLED_NEXT} = <<>> /\\ {result}.{PULLED_CHANGES} = 0)",
+        pulled = tla_string(PULL_OUTCOME_PULLED)
+    )
+}
+
 /// An operation's contract as a statechart's model reads a call of it
 /// ([`CallReader::call`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2658,13 +2677,36 @@ impl<'m> CallReader<'m> {
                  of the seam does not hold"
             )));
         }
+        // docs/adr/0243, D2: the cursor of a pull is the one the platform keeps
+        // for the stream the call observes, which no argument of the call gives
+        // and the model of the call holds no value of: a clause that reads it
+        // is refused by name, and the cursor is no parameter the call reads.
+        let pulls = op.pull.is_some();
+        if pulls {
+            if let Some(clause) = op.requires.iter().chain(&op.ensures).find(|clause| {
+                crate::forge::expr::read_identifiers(&clause.cond)
+                    .is_ok_and(|names| names.iter().any(|name| name == PULL_CURSOR))
+            }) {
+                return Err(self.writer.refused(format!(
+                    "reads the cursor `{PULL_CURSOR}` of the operation `{operation}`, which \
+                     pulls, in `{}`: the platform keeps it for the stream the call observes, \
+                     and the model of the call holds no value of it (docs/adr/0243, D2)",
+                    clause.cond
+                )));
+            }
+        }
         let args = format!("{}.", places.args);
         let state_before = format!("{}.state", places.before);
         let state_after = format!("{}.state", places.after);
         let world_before = format!("{}.{WORLD}", places.before);
         let world_after = format!("{}.{WORLD}", places.after);
         let reading = Reading {
-            params: op.params.iter().map(|p| p.name.as_str()).collect(),
+            params: op
+                .params
+                .iter()
+                .map(|p| p.name.as_str())
+                .filter(|name| !(pulls && *name == PULL_CURSOR))
+                .collect(),
             args: &args,
             state: seam.state.iter().map(|f| f.name.as_str()).collect(),
             state_before: &state_before,
@@ -2693,6 +2735,15 @@ impl<'m> CallReader<'m> {
         let mut ensures = Vec::with_capacity(op.ensures.len());
         for clause in &op.ensures {
             ensures.push(self.read_clause(clause, &reading, true)?);
+        }
+        // docs/adr/0243, D2: the checked caller of a pull holds what the body
+        // wrote beside the record it answered, each rule a clause it checks
+        // at the call, read here over what the completion carries.
+        if pulls {
+            ensures.push(CallClause {
+                text: pull_rules(places.result),
+                checked: true,
+            });
         }
         self.writer.applied.clear();
         let applications = std::mem::take(&mut self.writer.applications);

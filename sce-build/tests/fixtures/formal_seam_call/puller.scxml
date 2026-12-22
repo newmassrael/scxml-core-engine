@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  puller.scxml - a statechart that calls the seam source.scxml beside it, whose
+  operation pulls (docs/adr/0243, D2), the fixture of the model of a pull. As
+  it starts it pulls into the observed stream changes, and it ends in pass when
+  the call completed, holding in more whether the source has more after the
+  page, and in fail when the call broke its contract. The model gives the call
+  no argument for the cursor, which the platform keeps, holds its completion
+  for a step of the environment, and holds the outcomes to the rules the
+  checked caller holds the page to.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="pulling" datamodel="sce-static" name="puller">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="seam" src="source.scxml" as="source"/>
+  <datamodel>
+    <data id="more" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="pulling">
+    <invoke type="sce:seam" id="pull" sce:operation="source.changes" sce:observes="changes"/>
+    <transition event="done.invoke.pull" target="pass">
+      <assign location="more" expr="_event.data.more"/>
+    </transition>
+    <transition event="error.seam.contract" target="fail"/>
+  </state>
+  <final id="pass"/>
+  <final id="fail"/>
+</scxml>

@@ -975,7 +975,15 @@ impl<'m> Writer<'m> {
         let mut values: Vec<(String, Computation)> = Vec::with_capacity(call.params.len());
         let mut types: Vec<String> = Vec::with_capacity(call.params.len());
         let mut whole = true;
-        for (name, ty) in &call.params {
+        // The cursor of a pull is the platform's, put in the request where the
+        // call starts (docs/adr/0243, D2): no `<param>` gives it, and the model
+        // of the call holds no value of it (`CallReader::call`).
+        let pulls = call.observes.is_some();
+        for (name, ty) in call
+            .params
+            .iter()
+            .filter(|(name, _)| !(pulls && name == crate::forge::seam::PULL_CURSOR))
+        {
             let Some(param) = site.params.iter().find(|param| param.name == *name) else {
                 self.refuse(
                     place.as_str(),
@@ -1244,6 +1252,16 @@ impl<'m> Writer<'m> {
                  \\* of `{}` of the standard seam `{}` (docs/adr/0170, the amendment of\n\
                  \\* 2026-12-09): every outcome the seam's contract allows.\n",
                 site.id, host.standard.invoke_type, site.state, call.operation, host.standard.seam
+            ),
+            None if pulls => format!(
+                "\\* The call `{}` of `{}.{}` in the state `{}`, which pulls into the observed\n\
+                 \\* stream `{}` (docs/adr/0243, D2): every outcome of the operation, its\n\
+                 \\* completion held with the state; the page it appends is the stream's.\n",
+                site.id,
+                call.alias,
+                call.operation,
+                site.state,
+                call.observes.as_deref().unwrap_or_default()
             ),
             None if call.waits => format!(
                 "\\* The call `{}` of `{}.{}` in the state `{}`, which waits (docs/adr/0243,\n\

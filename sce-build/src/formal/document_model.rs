@@ -12718,6 +12718,82 @@ topology:
         assert!(door.flat.contains("     wait |-> <<>>,\n"), "{}", door.flat);
     }
 
+    /// The chart puller.scxml of the fixture formal_seam_call, which calls the
+    /// seam `source` beside it, whose operation pulls, read as `sce-codegen
+    /// model` reads a document.
+    fn seam_puller() -> SCXMLModel {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/puller.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        model
+    }
+
+    /// docs/adr/0243, D2: a call of an operation that pulls is a call that
+    /// waits whose cursor the platform keeps. The model gives it no argument
+    /// for the cursor, holds its completion for a step of the environment as
+    /// it holds every waiting call's, and reads the rules the checked caller
+    /// holds the page to as a clause it checks over what the completion
+    /// carries: an outcome but `pulled` carries no `next` and no change, and
+    /// `pulled` no more changes than a page holds. Turns red if the call is
+    /// refused for the cursor no `<param>` gives, if the cursor is read as an
+    /// argument, if the completion is put on the queue at the start, or if the
+    /// rules are left out.
+    #[test]
+    fn a_call_that_pulls_holds_its_completion_and_the_rules_of_its_page() {
+        let options = Options {
+            w3c_verdict: true,
+            ..Options::default()
+        };
+        let written = write(&seam_puller(), "puller.scxml", options).expect("a model");
+        assert_eq!(written.tables.awaiting, ["pull"]);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "which pulls into the observed\n\\* stream `changes` (docs/adr/0243, D2)",
+            "     extq |-> <<>>,\n     wait |-> <<[state |-> \"pulling\",\n",
+            "(IF o.result.outcome = \"pulled\" THEN o.result.changes <= 64 \
+             ELSE o.result.next = <<>> /\\ o.result.changes = 0)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("p.cursor"), "{text}");
+        assert!(!text.contains("cursor |->"), "{text}");
+    }
+
+    /// docs/adr/0243, D2: the cursor of a pull is the platform's, so a contract
+    /// that reads it is refused by name rather than read over a value the
+    /// model does not hold. Turns red if the clause is read with the cursor
+    /// as an argument no call gives.
+    #[test]
+    fn a_pull_whose_contract_reads_its_cursor_is_refused_by_name() {
+        let found = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="pulling">
+                    <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml"
+                                as="pull_outcome"/>
+                    <sce:import kind="seam" src="source_reading_its_cursor.scxml" as="source"/>
+                    <state id="pulling">
+                        <invoke type="sce:seam" id="pull" sce:operation="source.changes"
+                                sce:observes="changes"/>
+                    </state>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        assert!(
+            found
+                .iter()
+                .any(|refusal| refusal.contains("reads the cursor `cursor`")),
+            "{found:#?}"
+        );
+    }
+
     /// docs/adr/0170, the amendment in order step 8: an `<invoke>` of another
     /// type than `sce:seam` runs another session, which the model does not.
     /// Turns red if the refusal is dropped for every `<invoke>` along with

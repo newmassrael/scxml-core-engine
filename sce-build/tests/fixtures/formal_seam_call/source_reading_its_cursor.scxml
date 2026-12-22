@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  source_reading_its_cursor.scxml - source.scxml beside it, whose operation
+  changes pulls, with a precondition that reads the cursor. The cursor is the
+  one the platform keeps for the observed stream, which the model of a call
+  holds no value of, so the model refuses a call of it by name
+  (docs/adr/0243, D2).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="source_reading_its_cursor">
+  <sce:import kind="enum" src="sce:std/journal/pull_outcome.scxml" as="pull_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/journal/pulled.scxml" as="pulled"/>
+  <sce:import kind="event-schema" src="change.scxml" as="change"/>
+  <sce:operation name="changes" result="record:pulled" waits="true" pull="true" page="change">
+    <sce:param name="cursor" type="bytes[journal_cursor=1024]"/>
+    <sce:require cond="len(cursor) &lt;= 1024"/>
+  </sce:operation>
+</scxml>
