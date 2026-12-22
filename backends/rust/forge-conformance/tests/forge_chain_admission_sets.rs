@@ -1123,3 +1123,183 @@ fn an_observers_read_keeps_no_body() {
     let view = CodecAdmissionPushView::decode(&mut cursor).expect("the frame is admitted");
     assert_eq!(view.timestamp.as_option().map(|t| t.ext_size), Some(3));
 }
+
+use sce_forge_runtime::codec::{Admission, ByDocument, BySet};
+
+/// A cursor over `frame` that judges by `set`, or an observer's where it is
+/// none.
+fn cursor_of<'f>(frame: &'f [u8], set: Option<&'static AdmissionSet>) -> SceCursor<'f> {
+    match set {
+        Some(set) => SceCursor::new(frame).admitting(set),
+        None => SceCursor::new(frame).observing(),
+    }
+}
+
+/// What reading `frame` as the message answers by a cursor of `set`
+/// ([`cursor_of`]) with `hook`: the read, the view and the refused entry,
+/// as text.
+fn push_answers<'f, H: push::CodecAdmissionPushHook<'f>>(
+    frame: &'f [u8],
+    set: Option<&'static AdmissionSet>,
+    hook: &mut H,
+) -> String {
+    let mut view = CodecAdmissionPushView::default();
+    let mut cursor = cursor_of(frame, set);
+    let read = CodecAdmissionPushView::decode_with(&mut cursor, &mut view, hook);
+    format!("{read:?} {view:?} {:?}", cursor.refused())
+}
+
+/// [`push_answers`] of the request.
+fn request_answers<'f, H: request::CodecAdmissionRequestHook<'f>>(
+    frame: &'f [u8],
+    set: Option<&'static AdmissionSet>,
+    hook: &mut H,
+) -> String {
+    let mut view = CodecAdmissionRequestView::default();
+    let mut cursor = cursor_of(frame, set);
+    let read = CodecAdmissionRequestView::decode_with(&mut cursor, &mut view, hook);
+    format!("{read:?} {view:?} {:?}", cursor.refused())
+}
+
+/// The frames of the corpus of `codec` and their neighbours: each cut short
+/// at every length, and each with every byte in turn put to each value of a
+/// header or a body its chains know, refuse, reserve or mark.
+fn corpus_and_neighbours(codec: &str) -> Vec<Vec<u8>> {
+    const BYTES: [u8; 16] = [
+        0x00, 0x02, 0x05, 0x12, 0x15, 0x21, 0x24, 0x31, 0x34, 0x41, 0x43, 0x61, 0x80, 0x92, 0xA4,
+        0xFF,
+    ];
+    let mut frames = Vec::new();
+    for row in corpus(codec) {
+        let frame: Vec<u8> = serde_json::from_value(row["encoded"].clone()).expect("a frame");
+        for len in 0..frame.len() {
+            frames.push(frame[..len].to_vec());
+        }
+        for at in 0..frame.len() {
+            for byte in BYTES {
+                let mut near = frame.clone();
+                near[at] = byte;
+                frames.push(near);
+            }
+        }
+        frames.push(frame);
+    }
+    frames
+}
+
+/// What reading `frame` as the message answers from a cursor of the
+/// document's set, judged by `admission`, a type of the read
+/// ([`SceCursor::read_frame_by`]), with `hook`: the read, the view and the
+/// refused entry, as text, as [`push_answers`] answers.
+fn push_answers_by<S: Admission>(frame: &[u8], admission: S, hook: &mut Shown) -> String {
+    let mut view = CodecAdmissionPushView::default();
+    let mut cursor = SceCursor::new(frame);
+    let read = cursor.read_frame_by(admission, hook, |reader, hook| {
+        CodecAdmissionPushView::read_into_with(reader, &mut view, hook)
+    });
+    format!("{read:?} {view:?} {:?}", cursor.refused())
+}
+
+/// [`push_answers_by`] of the request.
+fn request_answers_by<S: Admission>(frame: &[u8], admission: S, hook: &mut Shown) -> String {
+    let mut view = CodecAdmissionRequestView::default();
+    let mut cursor = SceCursor::new(frame);
+    let read = cursor.read_frame_by(admission, hook, |reader, hook| {
+        CodecAdmissionRequestView::read_into_with(reader, &mut view, hook)
+    });
+    format!("{read:?} {view:?} {:?}", cursor.refused())
+}
+
+/// docs/adr/0225, D7, ninth amendment: a read by the document's own set, an
+/// admission its caller names as a type ([`ByDocument`]), walks each chain by
+/// the straight read, the walker specialized to that set, so each frame of the
+/// corpus of the message and of the request, and each of their neighbours,
+/// is read to the answer the walker gives a reader of the document's set: the
+/// verdict, the view and the body it keeps, the refused entry, and every
+/// entry and body the hook is shown. A read by a set named at run time
+/// ([`BySet`]) is the walker's and answers what a cursor of that set answers,
+/// under the document's set, a set of its rules by another name and each set
+/// the documents name. Of two entries of one identity the last is kept where
+/// the document lets it repeat, and the second refuses the frame where it
+/// refuses a repeat, every way.
+///
+/// Turns red where the runtime's `ChainAdmit::admit_by_document` or
+/// `walk_chain_by_document` answers a frame otherwise than
+/// `walk_chain_with`: another rank, another refusal, a repeat judged
+/// otherwise or a body read or kept otherwise; or where `read_frame_by`
+/// judges by another set than its admission's or shows the hook otherwise.
+#[test]
+fn a_read_by_the_documents_set_answers_what_the_walker_answers_of_the_corpus_and_its_neighbours() {
+    static AS_DOCUMENT: AdmissionSet = AdmissionSet {
+        ..AdmissionSet::DOCUMENT
+    };
+    let push_sets: [&'static AdmissionSet; 5] = [
+        &AdmissionSet::DOCUMENT,
+        &AS_DOCUMENT,
+        &push::ADMISSION_LENIENT,
+        &push::ADMISSION_STRICT,
+        &push::ADMISSION_AUDIT,
+    ];
+    let request_sets: [&'static AdmissionSet; 4] = [
+        &AdmissionSet::DOCUMENT,
+        &AS_DOCUMENT,
+        &request::ADMISSION_LENIENT,
+        &request::ADMISSION_STRICT,
+    ];
+    let mut tally = (0u32, 0u32, 0u32);
+    let mut count = |answer: &str| {
+        tally.0 += 1;
+        tally.1 += u32::from(answer.starts_with("Ok"));
+        tally.2 += u32::from(answer.starts_with("Err(ChainEntryRefused)"));
+    };
+    for frame in corpus_and_neighbours("codec_admission_push") {
+        let mut walked = Shown::default();
+        let by_walker = push_answers(&frame, Some(&AdmissionSet::DOCUMENT), &mut walked);
+        let mut straight = Shown::default();
+        let by_document = push_answers_by(&frame, ByDocument, &mut straight);
+        count(&by_walker);
+        assert_eq!(
+            (by_document, straight.headers, straight.shown),
+            (by_walker, walked.headers, walked.shown),
+            "by the document: {frame:02x?}"
+        );
+        for set in push_sets {
+            let mut walked = Shown::default();
+            let by_cursor = push_answers(&frame, Some(set), &mut walked);
+            let mut judged = Shown::default();
+            let by_set = push_answers_by(&frame, BySet(set), &mut judged);
+            assert_eq!(
+                (by_set, judged.headers, judged.shown),
+                (by_cursor, walked.headers, walked.shown),
+                "{set:?}: {frame:02x?}"
+            );
+        }
+    }
+    for frame in corpus_and_neighbours("codec_admission_request") {
+        let mut walked = Shown::default();
+        let by_walker = request_answers(&frame, Some(&AdmissionSet::DOCUMENT), &mut walked);
+        let mut straight = Shown::default();
+        let by_document = request_answers_by(&frame, ByDocument, &mut straight);
+        count(&by_walker);
+        assert_eq!(
+            (by_document, straight.headers, straight.shown),
+            (by_walker, walked.headers, walked.shown),
+            "by the document: {frame:02x?}"
+        );
+        for set in request_sets {
+            let mut walked = Shown::default();
+            let by_cursor = request_answers(&frame, Some(set), &mut walked);
+            let mut judged = Shown::default();
+            let by_set = request_answers_by(&frame, BySet(set), &mut judged);
+            assert_eq!(
+                (by_set, judged.headers, judged.shown),
+                (by_cursor, walked.headers, walked.shown),
+                "{set:?}: {frame:02x?}"
+            );
+        }
+    }
+    assert!(
+        tally.1 > 0 && tally.2 > 0,
+        "the frames read none whole or refused no entry: {tally:?}"
+    );
+}

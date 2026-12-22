@@ -19955,6 +19955,11 @@ fn render_codec(
                                             (slots.as_deref(), kinds.as_deref()),
                                         ),
                                         bodies,
+                                        // docs/adr/0225, D7, amendment of
+                                        // 2026-12-22: a site of a codec the
+                                        // build declares hot reads its chain
+                                        // straight.
+                                        body_read.hot,
                                     )
                                     .into(),
                                 );
@@ -23322,6 +23327,7 @@ fn render_codec(
                                 ),
                                 chain_bodies.iter().find(|plan| plan.field == f.id),
                                 &tables_path,
+                                body_read.hot,
                             ),
                             "value": rust_view::chain_site_rule_name(&m.name, &f.id),
                         })

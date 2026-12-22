@@ -297,9 +297,16 @@ pub trait ChainHook<'f, E: ?Sized> {
     /// read by the walk `W` with the inputs `keep` holds, judged by what the
     /// rule admits, shown to this hook, and kept and noted in `keep`, and
     /// answer how many entries a walk of the chain yields (docs/adr/0225, D7).
-    /// It walks by the runtime's one walker, [`walk_chain_with`]; a hook that
-    /// names a walker of its own answers what that one answers of each frame,
-    /// shows each entry as it does and keeps and notes each in `keep` alike.
+    /// It walks by the runtime's one walker, the instance every site of the
+    /// rule's admission shares ([`walk_chain_with`]), each entry judged by
+    /// the set the reader carries: a read that names its admission as a type
+    /// ([`crate::codec::SceCursor::read_frame_by`]) is walked by that
+    /// admission's walk instead, the straight read for the document's own
+    /// set ([`crate::codec::ByDocument`], docs/adr/0225, D7, ninth
+    /// amendment). A hook that names a walker of its own answers what that one
+    /// answers of each frame, shows each entry as it does and keeps and notes
+    /// each in `keep` alike; it is handed the rule of a site read in place as
+    /// of any other (`A` is then [`crate::codec::Straight`]).
     ///
     /// What the rule admits names how the bodies of the chain's known
     /// identities are read (`Admits::Bodies`, [`ChainSiteRule::read_body`]):
@@ -320,7 +327,7 @@ pub trait ChainHook<'f, E: ?Sized> {
         A: Admits,
         A::Bodies: ChainBodiesShown<'f, Self>,
     {
-        walk_chain_with::<W, Self, A, _, K>(reader, self, rule, keep)
+        walk_chain_with::<W, Self, A::Walked, _, K>(reader, self, rule.walked(), keep)
     }
 }
 
