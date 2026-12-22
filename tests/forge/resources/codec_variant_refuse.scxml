@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §2): a variant that refuses the
+     tags its rules cover, on an own field, with a refusal in force in every
+     build and one in force only where the feature strict-refusal is on.
+
+     Wire shape:
+       header  kind in bits 0 to 3, the tag; enc in bits 4 and 5; more in
+               bit 7
+       body    kind 1 -> codec_variant_tag_except_qos,
+               kind 2 -> codec_variant_refuse_peeked (a refusal on a
+                         peek-byte flag),
+               kind 3 -> codec_variant_refuse_by_enc, handed enc (a
+                         refusal on the caller's tag),
+               kind 12 to 15 -> refused by the rule 0, in every build,
+               kind 8 -> refused by the rule 1 where strict-refusal is on,
+                         and kept by the default arm where it is off,
+               any other kind -> codec_variant_tag_except_qos
+
+     The default arm's tag is a kind no arm names and no refusal in force
+     covers, so no value holds a refused kind and the encode writes none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_refuse">
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <sce:import src="codec_variant_refuse_peeked.scxml" kind="codec" as="codec_variant_refuse_peeked"/>
+  <sce:import src="codec_variant_refuse_by_enc.scxml" kind="codec" as="codec_variant_refuse_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="4"/>
+      <sce:flag name="enc" bit="4" width="2"/>
+      <sce:flag name="more" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x1" type="codec_variant_tag_except_qos" default="true"/>
+      <sce:arm value="0x2" type="codec_variant_refuse_peeked"/>
+      <sce:arm value="0x3" type="codec_variant_refuse_by_enc"/>
+      <sce:refuse mask="0xC" value="0xC"/>
+      <sce:refuse mask="0xF" value="0x8" feature="strict-refusal"/>
+      <sce:default type="codec_variant_tag_except_qos"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

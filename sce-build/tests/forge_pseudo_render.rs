@@ -1138,6 +1138,7 @@ fn a_codec_renders_every_field_it_can_carry() {
                 crosses: true,
                 line: None,
             }),
+            refusals: Vec::new(),
             peek_byte: Some(PeekByteSpec {
                 id: "pk".to_string(),
                 flags: vec![FlagDef {

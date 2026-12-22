@@ -82,6 +82,8 @@ pub enum Phrase {
     Repeated,
     CountIn,
     UntilEnd,
+    /// A list that ends before a byte its element names no arm for.
+    UntilUnmatched,
     PresentIf,
     Arms,
     Unstated,
@@ -155,6 +157,7 @@ pub fn phrase(lexicon: &Lexicon, p: Phrase) -> Option<&'static str> {
         ("en", Phrase::Repeated) => "repeated",
         ("en", Phrase::CountIn) => "count in",
         ("en", Phrase::UntilEnd) => "until the end",
+        ("en", Phrase::UntilUnmatched) => "until a tag no element names",
         ("en", Phrase::PresentIf) => "present if",
         ("en", Phrase::Arms) => "arms",
         ("en", Phrase::Unstated) => "not stated",
@@ -213,6 +216,7 @@ pub fn phrase(lexicon: &Lexicon, p: Phrase) -> Option<&'static str> {
         ("ko", Phrase::Repeated) => "반복",
         ("ko", Phrase::CountIn) => "개수:",
         ("ko", Phrase::UntilEnd) => "끝까지",
+        ("ko", Phrase::UntilUnmatched) => "원소가 받지 않는 태그까지",
         ("ko", Phrase::PresentIf) => "조건:",
         ("ko", Phrase::Arms) => "분기",
         ("ko", Phrase::Unstated) => "명시 없음",
@@ -277,7 +281,7 @@ mod tests {
     use super::*;
     use crate::forge::page::{lexicon_named, lexicon_names};
 
-    const ALL: [Phrase; 58] = [
+    const ALL: [Phrase; 59] = [
         Phrase::WholeDocument,
         Phrase::Inside,
         Phrase::OpensIn,
@@ -315,6 +319,7 @@ mod tests {
         Phrase::Repeated,
         Phrase::CountIn,
         Phrase::UntilEnd,
+        Phrase::UntilUnmatched,
         Phrase::PresentIf,
         Phrase::Arms,
         Phrase::Unstated,

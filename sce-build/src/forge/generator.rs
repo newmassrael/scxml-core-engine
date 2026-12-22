@@ -1637,6 +1637,16 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_tag_partition: Option<crate::forge::codec_constraints::TagPartition>,
 
+    /// docs/adr/0100 §5.3: for a codec import with no variant whose last field
+    /// is a list that ends before a byte its element names no arm for, the
+    /// list's id and the bytes an element of it can begin with, resolved from
+    /// the import's own import of the element. What follows the import in the
+    /// codec that imports it follows the list, and is judged against them
+    /// (`validate_cross_codec_until_unmatched_lists`). `None` for any other
+    /// import.
+    #[serde(skip)]
+    pub codec_ends_unmatched: Option<(String, crate::forge::codec_constraints::ListFirst)>,
+
     /// For a codec import, when the generation is for a backend that does not
     /// print every construct some backend prints alone
     /// ([`prints_every_codec_construct`]: identity dispatch, docs/adr/0100
@@ -2985,6 +2995,7 @@ fn resolve_single_import(
         codec_variant_crosses: false,
         codec_variant_is_caller_tag: false,
         codec_tag_partition: None,
+        codec_ends_unmatched: None,
         construct_refused: None,
         codec_flag_inputs: Vec::new(),
         flag_binds: imp.flag_binds.clone(),
@@ -18644,6 +18655,11 @@ fn render_codec(
     validate_cross_codec_chain_entry_id(m, every_import)?;
     // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
     validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
+    // docs/adr/0100 §5: a variant on a peek byte with no default is judged
+    // where it is used, and a list that ends before a byte its element names
+    // no arm for has such an element and is followed by no byte it takes.
+    validate_cross_codec_peek_variant_uses(m, imports)?;
+    validate_cross_codec_until_unmatched_lists(m, imports)?;
     // docs/adr/0100 §3: an element the document fixes takes no other
     // derivation, and a chain neither ends on a flag its entry fixes nor tells
     // its entries apart by what the entry fixes.
@@ -22180,6 +22196,81 @@ fn render_codec(
         };
         variant_obj.insert("tag_field".into(), tag_field_ctx.into());
         variant_obj.insert("tag_native_type".into(), tag_native.clone().into());
+        // docs/adr/0100 §2: a Rust decode refuses a tag a `<sce:refuse>` in force
+        // covers, after the arms and before the default, with the rule's
+        // ordinal, a rule under a feature under its `#[cfg]`; its codec states
+        // the rules by ordinal (`REFUSALS`). A variant on a peeked byte with no
+        // default whose arms and unconditional refusals leave a tag answers it
+        // with `TagUnmatched`, the end of a list that ends there (§5.2).
+        if matches!(lang, crate::generator::Language::Rust) {
+            let refusals: Vec<serde_json::Value> = v
+                .refusals
+                .iter()
+                .enumerate()
+                .map(|(ordinal, refusal)| {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("ordinal".into(), ordinal.into());
+                    obj.insert("mask".into(), format!("{:#x}", refusal.mask).into());
+                    obj.insert("value".into(), format!("{:#x}", refusal.value).into());
+                    // The match arm that takes the tags the rule covers: in a
+                    // decode, over the tag the match reads, and in the const
+                    // `new` of the default arm's tag, over its argument, each
+                    // widened to `u64` where it is narrower.
+                    let covers = |tag: &str, widened: String| {
+                        format!(
+                            "{tag} if ::sce_forge_runtime::codec::TagSpace::rule_covers({widened}, \
+                             {:#x}, {:#x})",
+                            refusal.mask, refusal.value
+                        )
+                    };
+                    let is_u64 = tag_native == "u64";
+                    obj.insert(
+                        "pattern".into(),
+                        covers(
+                            "_t",
+                            if is_u64 {
+                                "_t".into()
+                            } else {
+                                "u64::from(_t)".into()
+                            },
+                        )
+                        .into(),
+                    );
+                    obj.insert(
+                        "new_pattern".into(),
+                        covers(
+                            "_",
+                            if is_u64 {
+                                "tag".into()
+                            } else {
+                                "tag as u64".into()
+                            },
+                        )
+                        .into(),
+                    );
+                    obj.insert("mask_text".into(), refusal.mask_text.clone().into());
+                    obj.insert("value_text".into(), refusal.value_text.clone().into());
+                    match &refusal.feature {
+                        Some(feature) => {
+                            obj.insert("rust_cfg".into(), rust_feature_cfg(feature).into());
+                            obj.insert(
+                                "in_force".into(),
+                                format!("cfg!(feature = \"{feature}\")").into(),
+                            );
+                        }
+                        None => {
+                            obj.insert("in_force".into(), "true".into());
+                        }
+                    }
+                    serde_json::Value::Object(obj)
+                })
+                .collect();
+            variant_obj.insert("refusals".into(), refusals.into());
+            variant_obj.insert(
+                "unmatched_ends".into(),
+                variant_left_unmatched(m).is_some().into(),
+            );
+        }
         // docs/adr/0065 §6 R3: a Rust default arm holds its tag as a type that
         // admits the tags it may hold and no other, which the template defines
         // beside the variant: the tags the arms name, written as `known`, each
@@ -22220,6 +22311,17 @@ fn render_codec(
                 if let Some(max) = unknown.max_below_type() {
                     obj.insert("max".into(), max.to_string().into());
                 }
+                // docs/adr/0100 §2.3: the tag of the default arm leaves out
+                // every tag a refusal in force covers, the space one constant
+                // per build.
+                obj.insert("refused".into(), (!v.refusals.is_empty()).into());
+                // The least tag the default arm holds in every build: the tag
+                // of a variant with no arm made by default.
+                let leaves_out = except.unwrap_or(0);
+                let least = (0..=unknown.max().min(0xFFFF))
+                    .find(|&tag| unknown.admits(tag) && tag & leaves_out == 0)
+                    .unwrap_or(0);
+                obj.insert("least".into(), least.to_string().into());
                 // The same set as the runtime's `TagSpace` (docs/adr/0065 §6 R3),
                 // from which a conversion between two codecs' tags is proven.
                 obj.insert("space_max".into(), unknown.max().to_string().into());
@@ -24015,6 +24117,256 @@ pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
         }
     }
     Ok(())
+}
+
+/// docs/adr/0100 §5.2: a variant on a peek byte with no `<sce:default>` is
+/// judged where it is used, not in its own document. Used as an embed, an arm
+/// or the default arm, the element of a counted or `until-eof` list, or a
+/// chain's entry, its arms and the refusals that name no feature cover the
+/// tag's domain, or the use is `codec/variant-arm-unreachable`, naming a tag
+/// they leave, the world that leaves it where a refusal under a feature covers
+/// it, and the use. As the element of an `until="unmatched"` list it is not
+/// judged: there a tag no arm names is where the list ends.
+pub(crate) fn validate_cross_codec_peek_variant_uses(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::codec_constraints::{peek_tag_flag, tag_domain, unclaimed_in};
+    use crate::forge::error::ValidationError;
+
+    // Each use: the alias, how a refusal names the use, and its row.
+    let mut uses: Vec<(&str, String, Option<u32>)> = Vec::new();
+    for field in &m.fields {
+        if let Some(alias) = field.embed_body_alias.as_deref() {
+            uses.push((alias, format!("the embed '{}'", field.id), field.line));
+        }
+        if let BitSize::Repeat { count_ref } = &field.bit_size {
+            if !matches!(count_ref, CountRef::UntilUnmatched) {
+                if let Some(alias) = field.repeat_body_alias.as_deref() {
+                    uses.push((alias, format!("the list '{}'", field.id), field.line));
+                }
+            }
+        }
+        if let Some(alias) = field.tlv_chain_body_alias.as_deref() {
+            uses.push((alias, format!("the chain '{}'", field.id), field.line));
+        }
+    }
+    if let Some(variant) = &m.variant {
+        for arm in &variant.arms {
+            uses.push((
+                arm.body_alias.as_str(),
+                format!("the arm {:#x}", arm.value),
+                arm.line,
+            ));
+        }
+        if let Some(catch_all) = &variant.default_arm {
+            uses.push((
+                catch_all.body_alias.as_str(),
+                "the <sce:default>".to_string(),
+                catch_all.line,
+            ));
+        }
+    }
+    for (alias, site, line) in uses {
+        let Some(model) = imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .and_then(|i| i.codec_model.as_deref())
+        else {
+            continue;
+        };
+        let Some(variant) = model
+            .variant
+            .as_ref()
+            .filter(|v| v.is_peek_without_default())
+        else {
+            continue;
+        };
+        let (Some(domain), Some(flag)) = (tag_domain(model), peek_tag_flag(variant)) else {
+            continue;
+        };
+        let Some(left) = unclaimed_in(variant, domain, false) else {
+            continue;
+        };
+        let world = variant
+            .refusals
+            .iter()
+            .filter(|refusal| refusal.covers(left))
+            .find_map(|refusal| refusal.feature.as_deref())
+            .map(|feature| format!("in a build without the feature '{feature}', "))
+            .unwrap_or_default();
+        return Err(ForgeError::Validation(Box::new(
+            ValidationError::CodecVariantArmUnreachable {
+                codec: m.name.clone(),
+                tag_field: format!(
+                    "{}.{}",
+                    variant.tag_field.as_deref().unwrap_or_default(),
+                    flag.name
+                ),
+                tag_type: "uint8".to_string(),
+                arm_count: variant.arms.len(),
+                domain_size: Some(domain + 1),
+                left: Some(format!(
+                    "{world}the tag {left:#x} of '{}' reaches no arm and no refusal where \
+                     {site} uses it",
+                    model.name
+                )),
+            },
+        ))
+        .at_line(line));
+    }
+    Ok(())
+}
+
+/// docs/adr/0100 §5.1, §5.3: a list that ends before a byte its element names
+/// no arm for (`until="unmatched"`) has for its element an imported codec of
+/// no field of its own whose variant dispatches on a peek-byte flag and has no
+/// `<sce:default>` (`codec/repeat-until-unmatched-element` otherwise), and the
+/// bytes that can begin an element (its arms' and its refusals' tags) and the
+/// bytes that can begin what follows the list are disjoint where what follows
+/// is known (`codec/repeat-until-unmatched-ambiguous`, naming the tags in
+/// both): a field whose first byte the document fixes, or, after the codec's
+/// last field, its own variant on a peek byte. Where the list is the last
+/// element of an imported codec with no variant, what follows is the next
+/// element of this codec, judged here from the import's
+/// [`ImportContext::codec_ends_unmatched`]. Where what follows is not known
+/// (a field of any value, the end of a frame its host decodes) nothing is
+/// judged.
+pub(crate) fn validate_cross_codec_until_unmatched_lists(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::codec_constraints::ListFirst;
+    use crate::forge::error::ValidationError;
+
+    for (index, field) in m.fields.iter().enumerate() {
+        if !matches!(
+            field.bit_size,
+            BitSize::Repeat {
+                count_ref: CountRef::UntilUnmatched
+            }
+        ) {
+            continue;
+        }
+        let alias = field.repeat_body_alias.as_deref().unwrap_or_default();
+        let refuse = |reason: String| {
+            Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecRepeatUntilUnmatchedElement {
+                    codec: m.name.clone(),
+                    field: field.id.clone(),
+                    element: alias.to_string(),
+                    reason,
+                },
+            ))
+            .at_line(field.line))
+        };
+        let Some(model) = imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .and_then(|i| i.codec_model.as_deref())
+        else {
+            return refuse("it is no codec this document imports".into());
+        };
+        let Some(variant) = &model.variant else {
+            return refuse(format!("the codec '{}' has no <sce:variant>", model.name));
+        };
+        if variant.peek_byte.is_none() {
+            return refuse(format!(
+                "the variant of '{}' does not dispatch on a peek-byte flag, so no byte \
+                 says before it is read whether an element begins there",
+                model.name
+            ));
+        }
+        if variant.default_arm.is_some() {
+            return refuse(format!(
+                "the variant of '{}' has a <sce:default>, which takes every byte no arm \
+                 names, so the list would end before none",
+                model.name
+            ));
+        }
+        if !model.fields.is_empty() {
+            return refuse(format!(
+                "'{}' reads fields before its variant, so the byte its variant peeks is \
+                 not the first byte of an element",
+                model.name
+            ));
+        }
+        let Some(first) = ListFirst::of(variant) else {
+            continue;
+        };
+        if let Some((follower, starts)) = unmatched_follower(m, index) {
+            refuse_overlap(m, &field.id, field.line, &first, follower, &starts)?;
+        }
+    }
+    // A list that ends an imported codec is followed by what follows the
+    // import here.
+    for (index, field) in m.fields.iter().enumerate() {
+        let Some((list, first)) = field
+            .embed_body_alias
+            .as_deref()
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+            .and_then(|i| i.codec_ends_unmatched.as_ref())
+        else {
+            continue;
+        };
+        if let Some((follower, starts)) = unmatched_follower(m, index) {
+            refuse_overlap(
+                m,
+                &format!("{}.{list}", field.id),
+                field.line,
+                first,
+                follower,
+                &starts,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// What follows the element at `index` of `m` where the bytes it can begin
+/// with are known (docs/adr/0100 §5.3), as a refusal names it and those bytes:
+/// the next field where the document fixes its first byte, or, after the last
+/// field, the codec's own variant on a peek byte. `None` where neither is.
+fn unmatched_follower(
+    m: &CodecModel,
+    index: usize,
+) -> Option<(String, std::collections::BTreeSet<u8>)> {
+    use crate::forge::codec_constraints::{fixed_first_bytes, peek_variant_starts};
+    match m.fields.get(index + 1) {
+        Some(next) => fixed_first_bytes(next, m.default_endian)
+            .map(|starts| (format!("the field '{}'", next.id), starts)),
+        None => m
+            .variant
+            .as_ref()
+            .and_then(peek_variant_starts)
+            .map(|starts| (format!("the variant of '{}'", m.name), starts)),
+    }
+}
+
+/// `codec/repeat-until-unmatched-ambiguous` where a byte of `starts`, which
+/// `follower` can begin with, is one the list `list` of `m` reads as an
+/// element (`first`).
+fn refuse_overlap(
+    m: &CodecModel,
+    list: &str,
+    line: Option<u32>,
+    first: &crate::forge::codec_constraints::ListFirst,
+    follower: String,
+    starts: &std::collections::BTreeSet<u8>,
+) -> Result<(), ForgeError> {
+    let tags = first.tags_in(starts);
+    if tags.is_empty() {
+        return Ok(());
+    }
+    Err(ForgeError::Validation(Box::new(
+        crate::forge::error::ValidationError::CodecRepeatUntilUnmatchedAmbiguous {
+            codec: m.name.clone(),
+            field: list.to_string(),
+            follower,
+            tags: tags.iter().map(|tag| format!("{tag:#x}")).collect(),
+        },
+    ))
+    .at_line(line))
 }
 
 /// docs/adr/0100 §3: an element the document fixes takes no other derivation.
@@ -25917,6 +26269,40 @@ fn validate_cross_codec_variant_dispatch(
             }
         }
 
+        // (4b) docs/adr/0100 §2.1: a refusal of a body whose tag its caller
+        // supplies lies inside the bits of the flag the caller dispatches it
+        // on, which are the tag's domain.
+        if imp.codec_variant_is_caller_tag {
+            let domain = crate::forge::codec_constraints::flag_bits(0, flag_def.width.max(1));
+            let refusals = imp.codec_variant.iter().flat_map(|v| v.refusals.iter());
+            for refusal in refusals {
+                for (attr, written, bits) in [
+                    ("mask", &refusal.mask_text, refusal.mask),
+                    ("value", &refusal.value_text, refusal.value),
+                ] {
+                    if bits & !domain != 0 {
+                        return Err(ForgeError::Validation(Box::new(
+                            ValidationError::AttributeRuleViolated {
+                                element: format!(
+                                    "<sce:refuse mask=\"{}\" value=\"{}\"> of '{}'",
+                                    refusal.mask_text, refusal.value_text, imp.document_name
+                                ),
+                                attr: attr.into(),
+                                value: written.clone(),
+                                rule: format!(
+                                    "a {attr} inside the {} bits of the flag '{carrier_name}.{flag_name}' \
+                                     the codec '{}' dispatches it on, at most {domain:#x}",
+                                    flag_def.width.max(1),
+                                    parent.name
+                                ),
+                            },
+                        ))
+                        .at_line(dispatch.line));
+                    }
+                }
+            }
+        }
+
         // (5) Carrier declared before an embed that uses the import.
         if let UseSite::Embed {
             field: embedded_field,
@@ -26842,6 +27228,22 @@ fn repeat_streaming_decode_stmt(ctx: RepeatDecode<'_>) -> String {
                 rust_list_fill_end("            ")
             ))
         }
+        (Language::Rust, CountRef::UntilUnmatched) => rust_noted(&format!(
+            "{RUST_DECODE_OUT}.{id}.{refill}|_vec| {{\n            \
+                 {}\n        \
+             }})?;",
+            rust_unmatched_fill(field, fields, body_type, decode_arg, site, "            ")
+        )),
+        // docs/adr/0100 §5.1: every other backend refuses such a list by name
+        // before it renders (`prints_until_unmatched`).
+        (
+            Language::Cpp | Language::Kotlin | Language::Go | Language::C11 | Language::Python,
+            CountRef::UntilUnmatched,
+        ) => unreachable!(
+            "the list '{}' ends before a byte its element names no arm for, which {lang:?} \
+             refuses before it renders",
+            field.id
+        ),
         // Cpp: each `body_type::decode(cursor)` returns
         // `Decoded<body_type>`. Mirror the variant arm pattern: unwrap
         // with a `.has_value()` check and answer the entry's refusal, so the
@@ -28413,7 +28815,7 @@ fn repeat_streaming_decode_stmt_gated(ctx: RepeatDecodeGated<'_>) -> String {
     // asks the field list whether the member holds an optional value.
     let count_is_gated = match count_ref {
         CountRef::LengthField(len_field) => sibling_field_gated(fields, len_field.as_str()),
-        CountRef::UntilEof => false,
+        CountRef::UntilEof | CountRef::UntilUnmatched => false,
     };
 
     match (lang, count_ref) {
@@ -28478,6 +28880,36 @@ fn repeat_streaming_decode_stmt_gated(ctx: RepeatDecodeGated<'_>) -> String {
                 ))
             )
         }
+        (Language::Rust, CountRef::UntilUnmatched) => format!(
+            "if {test} {{\n            \
+                 {}\n        \
+             }} else {{\n            \
+                 {RUST_DECODE_OUT}.{id} = {RUST_ABSENT};\n        \
+             }}",
+            rust_noted(&format!(
+                "{RUST_DECODE_OUT}.{id}.{RUST_INSTALL}.{refill}|_vec| {{\n                \
+                     {}\n            \
+                 }})?;",
+                rust_unmatched_fill(
+                    field,
+                    fields,
+                    body_type,
+                    decode_arg,
+                    site,
+                    "                "
+                )
+            ))
+        ),
+        // docs/adr/0100 §5.1: every other backend refuses such a list by name
+        // before it renders (`prints_until_unmatched`).
+        (
+            Language::Cpp | Language::Kotlin | Language::Go | Language::C11 | Language::Python,
+            CountRef::UntilUnmatched,
+        ) => unreachable!(
+            "the list '{}' ends before a byte its element names no arm for, which {lang:?} \
+             refuses before it renders",
+            field.id
+        ),
         // Cpp: pre-declare std::optional<vector>, populate inside the
         // True arm. Co-gated count unwraps via `.value()` (sound by
         // validator); unconditional count is read directly.
@@ -29108,6 +29540,47 @@ fn rust_list_entry_lines(body_type: &str, decode_arg: &str, site: ReadSite) -> V
             "{RUNTIME_CODEC}::push_keeping::<_, {RUNTIME_CODEC}::NoKinds>(_vec, _entry, &mut {RUST_LIST_FULL});"
         ),
     ]
+}
+
+/// The body of the fill of a Rust list that ends before a byte its element
+/// names no arm for (`<sce:repeat until="unmatched">`, docs/adr/0100 §5.1),
+/// at `indent`, the level of the fill's statements: each entry read through
+/// the reader's `unmatched_entry`, which ends the list where the element
+/// answers `TagUnmatched` and refuses an entry its arms name once the list
+/// holds its bound (`length_guard::Guard::full_condition`, on the entries
+/// read, held or not), and held where the list has room, as
+/// [`rust_list_entry_lines`] holds an entry. The element is read by its form
+/// held in place where the list is read at a hot site (docs/adr/0140).
+fn rust_unmatched_fill(
+    field: &CodecField,
+    fields: &[CodecField],
+    body_type: &str,
+    decode_arg: &str,
+    site: ReadSite,
+    indent: &str,
+) -> String {
+    let held = site.suffix();
+    let past = length_guard::Guard::of(field, fields)
+        .expect("a repeat has a count bound")
+        .full_condition(crate::generator::Language::Rust, "_read");
+    let (counter, step) = match &past {
+        Some(_) => (
+            format!("let mut _read = 0usize;\n{indent}"),
+            format!("\n{indent}    _read += 1;"),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let past = past.unwrap_or_else(|| "false".to_string());
+    format!(
+        "let mut {RUST_LIST_FULL} = false;\n{indent}\
+         {counter}while let Some(_entry) =\n{indent}    \
+             cursor.unmatched_entry({past}, |cursor| {body_type}::read{held}(cursor{decode_arg}))\n{indent}\
+         {{\n{indent}    \
+             {RUNTIME_CODEC}::push_keeping::<_, {RUNTIME_CODEC}::NoKinds>(_vec, _entry, &mut {RUST_LIST_FULL});{step}\n{indent}\
+         }}\n{indent}\
+         {}",
+        rust_list_fill_end(indent)
+    )
 }
 
 /// The values the first entry of a list is read with, joined: what the parent
@@ -36328,6 +36801,8 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
         && prints_crossed_arm(lang)
         && prints_text_tail(lang)
         && prints_read_to_end_refusal(lang)
+        && prints_variant_refusal(lang)
+        && prints_until_unmatched(lang)
 }
 
 /// Whether the backend of `lang` prints the refusal of a value a codec it
@@ -36373,6 +36848,84 @@ fn own_read_to_end_refusal(
          (read-to-end-not-last) and which has no {lang:?} lowering yet",
         m.name, check.codec, check.field.id
     ))
+}
+
+/// Whether the backend of `lang` prints a variant's refusals (docs/adr/0100
+/// §2): a decode that refuses a tag a `<sce:refuse>` in force covers with
+/// `TagRefused`, the rule's ordinal carried, and a default arm whose tag
+/// leaves those tags out. The Rust printer prints them, a refusal under a
+/// feature under its `#[cfg]`; every other backend refuses a codec that
+/// states one by name ([`own_variant_refusal_refusal`]) until its step of
+/// docs/adr/0100.
+pub(crate) fn prints_variant_refusal(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// [`codec_construct_refusal`] of the first `<sce:refuse>` of `m`'s variant
+/// (docs/adr/0100 §2).
+fn own_variant_refusal_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    let refusal = m.variant.as_ref()?.refusals.first()?;
+    Some(format!(
+        "codec '{}': the <sce:refuse mask=\"{}\" value=\"{}\"> of its variant, which refuses \
+         the tags it covers, has no {lang:?} lowering yet",
+        m.name, refusal.mask_text, refusal.value_text
+    ))
+}
+
+/// Whether the backend of `lang` prints a list that ends before a byte its
+/// element names no arm for (`<sce:repeat until="unmatched">`, docs/adr/0100
+/// §5), and the decode of a variant on a peeked byte with no default that
+/// answers a tag no arm names with `TagUnmatched`, the outcome that list reads
+/// as its end. The Rust printer prints both; every other backend refuses a
+/// codec that holds either by name ([`own_until_unmatched_refusal`]).
+pub(crate) fn prints_until_unmatched(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// [`codec_construct_refusal`] of a list of `m` that ends before a byte its
+/// element names no arm for, the first in wire order; or else of `m`'s
+/// variant, where it dispatches on a peeked byte, has no default, and leaves a
+/// tag of its domain to no arm and no refusal that names no feature, which its
+/// decode answers with `TagUnmatched` (docs/adr/0100 §5.2).
+fn own_until_unmatched_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    let list = m.fields.iter().find_map(|f| {
+        matches!(
+            f.bit_size,
+            BitSize::Repeat {
+                count_ref: CountRef::UntilUnmatched
+            }
+        )
+        .then(|| {
+            format!(
+                "codec '{}': the <sce:repeat id='{}' until=\"unmatched\">, which ends before a \
+                 byte its element names no arm for, has no {lang:?} lowering yet",
+                m.name, f.id
+            )
+        })
+    });
+    list.or_else(|| {
+        let left = variant_left_unmatched(m)?;
+        Some(format!(
+            "codec '{}': its variant on a peeked byte with no <sce:default> names no arm for \
+             the tag {left:#x}, which its decode answers with TagUnmatched, and that has no \
+             {lang:?} lowering yet",
+            m.name
+        ))
+    })
+}
+
+/// A tag `m`'s variant answers with `TagUnmatched` (docs/adr/0100 §5.2): one
+/// of its domain that no arm names and no refusal that names no feature
+/// covers, where the variant dispatches on a peeked byte and has no default;
+/// `None` for any other codec, and where the arms and those refusals cover
+/// the domain.
+pub(crate) fn variant_left_unmatched(m: &CodecModel) -> Option<u64> {
+    let variant = m.variant.as_ref()?;
+    if !variant.is_peek_without_default() {
+        return None;
+    }
+    let domain = crate::forge::codec_constraints::tag_domain(m)?;
+    crate::forge::codec_constraints::unclaimed_in(variant, domain, false)
 }
 
 /// Whether the backend of `lang` reads and writes a text that is the rest of
@@ -36698,12 +37251,15 @@ fn own_feature_group_arm_refusal(
 /// ([`value_constraint_unprinted`]); a text to the end of its frame
 /// (docs/adr/0099, amendment of 2026-12-17, [`prints_text_tail`]); a value a
 /// codec it holds reads to the end of the frame with before another read
-/// (docs/adr/0102, amendment of 2026-12-22, [`prints_read_to_end_refusal`]);
-/// and any of these in a codec it imports, at any depth
-/// ([`imported_construct_refusal`]); a gate that is a formula of another shape
-/// than a disjunction of clauses, or a flag input wider than one bit
-/// (docs/adr/0100 §1.3, §1.4, [`prints_gate_formula`]), named after the
-/// statement on the root. On
+/// (docs/adr/0102, amendment of 2026-12-22, [`prints_read_to_end_refusal`]); a
+/// variant's refusal (docs/adr/0100 §2, [`prints_variant_refusal`]); a list
+/// that ends before a byte its element names no arm for, or a variant on a
+/// peeked byte whose decode answers a tag no arm names with `TagUnmatched`
+/// (docs/adr/0100 §5, [`prints_until_unmatched`]); and any of these in a codec
+/// it imports, at any depth ([`imported_construct_refusal`]); a gate that is a
+/// formula of another shape than a disjunction of clauses, or a flag input wider
+/// than one bit (docs/adr/0100 §1.3, §1.4, [`prints_gate_formula`]), named
+/// after the statement on the root. On
 /// every backend, a chain that states which entries it admits and carries more
 /// than one flag from one entry to the next ([`chain_admission_carry_refusal`]).
 /// Each is refused by name and never generated wrong; the conformance schedule
@@ -36781,6 +37337,16 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_read_to_end_refusal(lang))
                 .then(|| own_read_to_end_refusal(lang, m, imports))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_variant_refusal(lang))
+                .then(|| own_variant_refusal_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_until_unmatched(lang))
+                .then(|| own_until_unmatched_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| fixed_value_unprinted(lang, m, imports))
@@ -67982,6 +68548,7 @@ mod tests {
             codec_variant_crosses: false,
             codec_variant_is_caller_tag: false,
             codec_tag_partition: None,
+            codec_ends_unmatched: None,
             construct_refused: None,
             codec_flag_inputs: Vec::new(),
             flag_binds: Vec::new(),
@@ -68959,6 +69526,7 @@ mod tests {
                 codec_variant_crosses: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
+                codec_ends_unmatched: None,
                 construct_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
@@ -69065,6 +69633,7 @@ mod tests {
                 codec_variant_crosses: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
+                codec_ends_unmatched: None,
                 construct_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),

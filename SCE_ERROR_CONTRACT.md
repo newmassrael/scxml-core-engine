@@ -823,11 +823,14 @@ references against a real document and drift silently.
 | `codec/predicate-operand-width` | `validation` | no | SCE Forge §4.6.2 + ADR 0100 §1.3 |
 | `codec/present-if-refs-later-field` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/repeat-count-refs-later-field` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
+| `codec/repeat-until-unmatched-ambiguous` | `validation` | no | SCE Forge §4.6 + ADR 0100 §5.3 |
+| `codec/repeat-until-unmatched-element` | `validation` | no | SCE Forge §4.6 + ADR 0100 §5.1 |
 | `codec/undeclared-encode-refusal` | `validation` | no | SCE Forge §4.6 |
 | `codec/variant-arm-inner-mid-undeclared` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-arm-mid-mismatch` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-arm-unreachable` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-default-overlay-arm-not-declared` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.B |
+| `codec/variant-default-unreachable` | `validation` | no | SCE Forge §4.6 + ADR 0100 §2.2 |
 | `codec/variant-dispatch-arm-tag-unmatched` | `validation` | no | SCE Forge §4.6 + ADR 0100 §1.2 |
 | `codec/variant-dispatch-arms-not-distinguishable-without-default` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-dispatch-bit-width-mismatch` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
@@ -837,6 +840,7 @@ references against a real document and drift silently.
 | `codec/variant-duplicate-default-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-feature-on-required-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-no-default-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
+| `codec/variant-refuse-unreachable` | `validation` | no | SCE Forge §4.6 + ADR 0100 §2.1 |
 | `codegen/c11-unkept-value-has-no-place` | `generate` | no | ADR 0175 D11 |
 | `codegen/c11-wide-assignment-aliases-argument` | `generate` | no | ADR 0175 D11 |
 | `codegen/feature-lifting-mismatch` | `generate` | no |  |

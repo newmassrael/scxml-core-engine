@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §2): a refusal on a peek-byte
+     flag. The variant peeks op, bits 0 and 1 of the arm's own first byte:
+     0 and 1 name an arm, and the refusal covers 2 and 3 in every build, so
+     the arms and the refusal cover the tag's four values and the variant
+     needs no default. The decode refuses a frame whose op is 2 or 3 with
+     the rule 0 before it reads the byte. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_refuse_peeked">
+  <sce:import src="codec_variant_refuse_short.scxml" kind="codec" as="codec_variant_refuse_short"/>
+  <sce:import src="codec_variant_refuse_long.scxml" kind="codec" as="codec_variant_refuse_long"/>
+  <datamodel>
+    <sce:variant tag="peek.op">
+      <sce:peek-byte id="peek" sce:type="uint8">
+        <sce:flag name="op" bit="0" width="2"/>
+      </sce:peek-byte>
+      <sce:arm value="0x0" type="codec_variant_refuse_short" default="true"/>
+      <sce:arm value="0x1" type="codec_variant_refuse_long"/>
+      <sce:refuse mask="0x2" value="0x2"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

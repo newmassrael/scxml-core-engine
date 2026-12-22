@@ -645,6 +645,12 @@ pub struct UnknownTag {
     /// every build: a build without the feature refuses its tag on decode, and
     /// the default arm never holds it.
     pub known: Vec<u64>,
+    /// The refusals of the variant, each `(mask, value)`: no tag one of them
+    /// covers is one a default arm holds in every build (docs/adr/0100 §2.3).
+    /// A refusal under a build feature is among them: a build with the feature
+    /// refuses its tags, so a tag the default arm holds in every build is
+    /// outside it.
+    pub refused: Vec<(u64, u64)>,
 }
 
 impl UnknownTag {
@@ -660,9 +666,14 @@ impl UnknownTag {
         (self.bits < type_bits).then(|| self.max())
     }
 
-    /// Whether `tag` is one a default arm may hold.
+    /// Whether `tag` is one a default arm may hold in every build.
     pub fn admits(&self, tag: u64) -> bool {
-        tag <= self.max() && !self.known.contains(&tag)
+        tag <= self.max()
+            && !self.known.contains(&tag)
+            && !self
+                .refused
+                .iter()
+                .any(|&(mask, value)| tag & mask == value)
     }
 
     /// The known tags as runs of consecutive values, each `(first, last)`, in
@@ -706,6 +717,11 @@ pub fn unknown_tag(m: &CodecModel) -> Option<UnknownTag> {
         ty,
         bits,
         known: variant.arms.iter().map(|a| a.value).collect(),
+        refused: variant
+            .refusals
+            .iter()
+            .map(|refusal| (refusal.mask, refusal.value))
+            .collect(),
     })
 }
 
@@ -2020,6 +2036,7 @@ mod tests {
                 ty: SceType::Uint8,
                 bits: 2,
                 known: vec![0, 1, 2],
+                refused: Vec::new(),
             }
         );
         assert_eq!(unknown.known_runs(), vec![(0, 2)]);
@@ -2039,9 +2056,40 @@ mod tests {
             ty: SceType::Uint8,
             bits: 8,
             known: vec![7, 1, 2, 3, 9, 8, 255],
+            refused: Vec::new(),
         };
         assert_eq!(unknown.known_runs(), vec![(1, 3), (7, 9), (255, 255)]);
         assert_eq!(unknown.max_below_type(), None);
+    }
+
+    /// docs/adr/0100 §2.3: a tag a refusal covers is no tag of the default
+    /// arm, a refusal under a feature among them, so a tag the default arm
+    /// holds is one it holds in every build. Turns red where `admits` stops
+    /// reading `refused`, or `unknown_tag` leaves a featured refusal out.
+    #[test]
+    fn a_refused_tag_is_no_tag_of_the_default_arm() {
+        let m = model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                     sce:kind="codec" name="refusing">
+               <sce:import src="a.scxml" kind="codec" as="a"/>
+               <datamodel>
+                 <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+                   <sce:flag name="id" bit="0" width="3"/>
+                 </sce:flags>
+                 <sce:variant tag="header.id">
+                   <sce:arm value="0x00" type="a"/>
+                   <sce:refuse mask="0x6" value="0x6"/>
+                   <sce:refuse mask="0x5" value="0x1" feature="strict"/>
+                   <sce:default type="a"/>
+                 </sce:variant>
+               </datamodel></scxml>"#,
+        );
+        let unknown = unknown_tag(&m).expect("the variant has a default arm");
+        assert_eq!(unknown.refused, vec![(0x6, 0x6), (0x5, 0x1)]);
+        assert_eq!(
+            (0..=8).filter(|&t| unknown.admits(t)).collect::<Vec<_>>(),
+            vec![2, 4, 5]
+        );
     }
 
     #[test]

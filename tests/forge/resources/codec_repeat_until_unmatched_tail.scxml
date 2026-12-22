@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §5): a list ended by lookahead that
+     is the codec's last element, so the end of the frame ends it as well:
+     sn, then up to 2 of codec_repeat_until_unmatched_message. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_repeat_until_unmatched_tail">
+  <sce:import src="codec_repeat_until_unmatched_message.scxml" kind="codec" as="codec_repeat_until_unmatched_message"/>
+  <datamodel>
+    <sce:field id="sn" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="messages" type="codec_repeat_until_unmatched_message" sce:byte="1" until="unmatched" max-count="2"/>
+  </datamodel>
+</scxml>

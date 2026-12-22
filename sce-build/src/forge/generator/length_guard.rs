@@ -223,9 +223,15 @@ impl Guard {
     /// statement continues where it stood; the empty string where nothing
     /// can be outside the bound.
     pub(super) fn stmt(&self, lang: Language, value: &str, held: Held, indent: &str) -> String {
-        let Some(cond) = self.condition(lang, value, held) else {
-            return String::new();
-        };
+        match self.condition(lang, value, held) {
+            Some(cond) => self.refusing(lang, &cond, indent),
+            None => String::new(),
+        }
+    }
+
+    /// The statement, in `lang` at the indentation `indent`, that refuses the
+    /// frame where `cond` holds, followed by a newline and `indent`.
+    fn refusing(&self, lang: Language, cond: &str, indent: &str) -> String {
         let step = if matches!(lang, Language::Go) {
             "\t"
         } else {
@@ -254,32 +260,37 @@ impl Guard {
     /// held in the host's length type. Followed by a newline and `indent`;
     /// empty where the list has no bound.
     pub(super) fn full_stmt(&self, lang: Language, len: &str, indent: &str) -> String {
-        match self.hi {
-            Some(hi) => Guard {
-                lo: None,
-                hi: hi.checked_sub(1),
-                ..*self
-            }
-            .stmt_or_always(lang, len, indent),
+        match self.full_condition(lang, len) {
+            Some(cond) => self.refusing(lang, &cond, indent),
             None => String::new(),
         }
     }
 
-    /// [`Self::stmt`] over a host length, or, for a bound of zero (no entry
-    /// admitted), the refusal of any entry at all.
-    fn stmt_or_always(&self, lang: Language, len: &str, indent: &str) -> String {
-        match self.hi {
-            Some(_) => self.stmt(lang, len, Held::HostInt, indent),
-            None => {
-                let zero = Guard {
-                    hi: Some(0),
-                    ..*self
-                };
-                // `len > 0` never holds before the first entry, so the first
-                // entry itself is the one past a bound of zero: compare
-                // `len + 1` instead.
-                zero.stmt(lang, &format!("({len} + 1)"), Held::HostInt, indent)
+    /// The condition, in `lang`, under which the entry about to be decoded is
+    /// past the bound ([`Self::full_stmt`]): a list that already holds `hi`
+    /// entries, or, for a bound of zero (no entry admitted), any entry at all.
+    /// `len` is the number of entries read so far, held in the host's length
+    /// type; `None` where the list has no bound. A list that ends before a
+    /// byte its element names no arm for hands it to the reader, which refuses
+    /// only an entry an arm names (docs/adr/0100 §5.1).
+    pub(super) fn full_condition(&self, lang: Language, len: &str) -> Option<String> {
+        let hi = self.hi?;
+        match hi.checked_sub(1) {
+            Some(below) => Guard {
+                lo: None,
+                hi: Some(below),
+                ..*self
             }
+            .condition(lang, len, Held::HostInt),
+            // `len > 0` never holds before the first entry, so the first
+            // entry itself is the one past a bound of zero: compare
+            // `len + 1` instead.
+            None => Guard {
+                lo: None,
+                hi: Some(0),
+                ..*self
+            }
+            .condition(lang, &format!("({len} + 1)"), Held::HostInt),
         }
     }
 }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §2): a refusal on the tag a
+     caller hands. The variant has no tag of its own: the codec that uses it
+     hands the decode two bits of its header (<sce:variant-dispatch
+     flag="header.enc"/> on the import). 0 and 1 name an arm, the refusal
+     covers 3 in every build, and the default arm keeps 2, the one value of
+     those two bits left; its mask and value lie inside the two bits, which
+     the importing codec judges. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_refuse_by_enc">
+  <sce:import src="codec_variant_tag_except_unit.scxml" kind="codec" as="codec_variant_tag_except_unit"/>
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x0" type="codec_variant_tag_except_unit" default="true"/>
+      <sce:arm value="0x1" type="codec_variant_tag_except_qos"/>
+      <sce:refuse mask="0x3" value="0x3"/>
+      <sce:default type="codec_variant_tag_except_unit"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
