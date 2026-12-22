@@ -1162,7 +1162,7 @@ fn the_list_is_written_where_the_caller_holds_it() {
 #[test]
 fn a_rust_list_a_machine_takes_from_a_call_is_held_once_on_the_stack() {
     use sce_build::forge::expr::{rust_destination_statements, rust_list_call_into_destination};
-    use sce_build::forge::static_lowering::{ListCall, RustTarget, StaticTarget};
+    use sce_build::forge::static_lowering::{ListCall, StaticTarget, RUST_TARGET};
 
     const PROBES: &str = r#"extern crate std;
 
@@ -1310,14 +1310,14 @@ fn a_list_a_call_returns_is_held_once_by_the_statement_that_takes_it() {
 "#;
 
     let call = rust_list_call_into_destination("long_run", &["count"]);
-    let write = |value: &str| RustTarget.assign_list("held", value);
-    let taken = RustTarget
+    let write = |value: &str| RUST_TARGET.assign_list("held", value);
+    let taken = RUST_TARGET
         .receiving_held_list(ListCall::Direct("long_run"), &call, "held", &write, "")
         .expect("a list call is taken from its destination");
     let (statements, _) =
         rust_destination_statements(&call).expect("the call's block is read back");
-    let alone = RustTarget.receiving_statement(statements, "");
-    let copied = RustTarget.receiving_statement(&write(&call), "");
+    let alone = RUST_TARGET.receiving_statement(statements, "");
+    let copied = RUST_TARGET.receiving_statement(&write(&call), "");
     let probes = PROBES
         .replace("__ALONE__", &alone)
         .replace("__TAKEN__", &taken)
