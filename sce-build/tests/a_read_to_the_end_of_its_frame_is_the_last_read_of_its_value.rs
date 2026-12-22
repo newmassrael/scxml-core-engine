@@ -6,8 +6,8 @@
 //! codec some value of which reads to the end answers whether a value does
 //! (`reads_to_end`), and a codec that holds such values before another read
 //! refuses one that does (`read-to-end-not-last`). The Rust, the C++, the
-//! Kotlin, the Go and the Python printer print both; every other backend
-//! refuses a codec whose encode makes the test by name.
+//! Kotlin, the Go, the Python and the Swift printer print both; every other
+//! backend refuses a codec whose encode makes the test by name.
 
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
@@ -97,8 +97,8 @@ fn flagged(name: &str, may_fail: bool, fields: &str) -> String {
 }
 
 /// A codec whose last read is a payload to the end of the frame that a flag
-/// decides answers whether a value holds it, on Rust, C++, Kotlin, Go and
-/// Python.
+/// decides answers whether a value holds it, on Rust, C++, Kotlin, Go,
+/// Python and Swift.
 ///
 /// Turns red where a printer stops printing `reads_to_end` of such a codec.
 #[test]
@@ -125,13 +125,22 @@ fn a_codec_whose_last_read_may_be_to_the_end_answers_whether_a_value_ends_so() {
         python.contains("def reads_to_end(src: CodecPresentIfTailSource) -> bool:"),
         "{python}"
     );
+    let swift = generated("codec_present_if_tail", Language::Swift);
+    assert!(
+        swift.contains(
+            "public static func readsToEnd<Source: CodecPresentIfTailSource>(_ source: Source) \
+             -> Bool {"
+        ) && swift.contains("return source.payload != nil"),
+        "{swift}"
+    );
     // A codec no value of which reads to the end has no such test.
     let fixed = generated("codec_simple_frame", Language::Cpp);
     assert!(!fixed.contains("reads_to_end"), "{fixed}");
 }
 
 /// A list read to the end whose entries may read to the end holds each entry
-/// but its last to reading to no end, on Rust, C++, Kotlin, Go and Python, and
+/// but its last to reading to no end, on Rust, C++, Kotlin, Go, Python and
+/// Swift, and
 /// refuses a value that does not with `ReadToEndNotLast`.
 ///
 /// Turns red where a printer drops the test of an entry before the last.
@@ -172,6 +181,13 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
         python.contains("if _i + 1 < _n and ") && python.contains(".reads_to_end(_x)"),
         "{python}"
     );
+    let swift = generated("codec_read_to_end_list", Language::Swift);
+    assert!(
+        swift.contains("for (index, entry) in source.items.enumerated() {")
+            && swift.contains("if index + 1 < source.items.count && ")
+            && swift.contains(".readsToEnd(entry) { throw CodecError.readToEndNotLast }"),
+        "{swift}"
+    );
 }
 
 /// Every backend that prints no such test refuses a codec whose encode makes
@@ -182,7 +198,7 @@ fn a_list_holds_each_entry_but_its_last_to_reading_to_no_end() {
 #[test]
 fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
     let xml = resource("codec_read_to_end_list");
-    for lang in [Language::Swift, Language::C11] {
+    for lang in [Language::C11] {
         let detail = refused_detail("codec_read_to_end_list", &xml, lang);
         assert!(
             detail.contains("at 'items' may read to the end of the frame before another read"),
@@ -194,10 +210,12 @@ fn every_other_backend_refuses_a_codec_that_tests_where_a_read_ends() {
 /// A read to the end a group holds as the last read of its codec, which the
 /// codec's own `reads_to_end` reads, is refused by name on C++ and printed
 /// on Rust, on Kotlin and on Python, whose test reads it off the arm the
-/// value holds.
+/// value holds. Swift keeps the template's encode for such a codec, which
+/// tests nothing, so a codec that holds it is refused by name.
 ///
-/// Turns red where the C++ printer prints a test that binds no group, or the
-/// Kotlin or the Python printer stops reading the member off its group.
+/// Turns red where the C++ printer prints a test that binds no group, the
+/// Kotlin or the Python printer stops reading the member off its group, or
+/// the Swift printer prints a test that binds no group.
 #[test]
 fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
     let xml = flagged(
@@ -251,17 +269,31 @@ fn a_read_to_the_end_a_group_holds_is_refused_by_name_on_cpp() {
         python.contains("    return _e_rest is not None"),
         "{python}"
     );
+    let swift = sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric("grouped_tail"),
+        Language::Swift,
+        &resources(),
+        &options(Language::Swift),
+    )
+    .unwrap_or_else(|e| panic!("Swift writes grouped_tail: {:?}", e.error))
+    .files
+    .into_iter()
+    .map(|(_, text)| text)
+    .collect::<Vec<_>>()
+    .join("\n");
+    assert!(!swift.contains("readsToEnd"), "{swift}");
 }
 
 /// A list a group holds whose entries may read to the end is refused by name
 /// on C++, which binds no group to test them, and tested entry by entry on
-/// Kotlin and on Python, off the arm the value holds. Go, whose own test of
-/// where a value ends reads no group, refuses it by name.
+/// Kotlin and on Python, off the arm the value holds. Go and Swift, whose own
+/// test of where a value ends reads no group, refuse it by name.
 ///
 /// Turns red where the C++ printer tests the entries of a list a group holds,
-/// or the Kotlin or the Python printer stops testing them; and where Go,
-/// which reads no group in the codec's own test, writes the codec without
-/// the check (`read_to_end_unprinted`).
+/// or the Kotlin or the Python printer stops testing them; and where Go or
+/// Swift, which read no group in the codec's own test, write the codec
+/// without the check (`read_to_end_unprinted`).
 #[test]
 fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_cpp() {
     let xml = flagged(
@@ -316,6 +348,15 @@ fn a_list_a_group_holds_whose_entries_may_read_to_the_end_is_refused_by_name_on_
              frame before another read (docs/adr/0102, amendment of 2026-12-22), which Go \
              refuses (read-to-end-not-last) only in the encode it prints from a codec's plan"
         ) && detail.contains("field 'items': a read to the end of the frame a group holds"),
+        "{detail}"
+    );
+    let detail = refused_detail("grouped_list", &xml, Language::Swift);
+    assert!(
+        detail.starts_with(
+            "codec 'grouped_list': a value of 'entry' at 'items' may read to the end of the \
+             frame before another read (docs/adr/0102, amendment of 2026-12-22), which Swift \
+             refuses (read-to-end-not-last) only in the encode it prints from a codec's plan"
+        ),
         "{detail}"
     );
 }

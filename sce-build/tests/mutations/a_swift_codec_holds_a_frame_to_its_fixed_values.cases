@@ -122,6 +122,10 @@ mutation_case "a Swift codec whose plan is not lowered keeps its fixed value" <<
 edit("sce-build/src/forge/generator.rs",
      r'''        Language::Swift => {
             |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
-        }''',
-     r'''        Language::Swift => |_, _| None,''')
+        }
+        // Rust, C++ and Python lower a codec's plan whole.
+''',
+     r'''        Language::Swift => |_, _| None,
+        // Rust, C++ and Python lower a codec's plan whole.
+''')
 PY

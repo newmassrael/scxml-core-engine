@@ -71,8 +71,9 @@
 //! R4e), and one the parent hands an arm that says it is held to it before the first byte.
 
 use super::*;
+use crate::forge::codec_end::{EndImports, EndRead, EndStep, Followed};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
-use crate::forge::codec_totality::{largest_held, RefusalKind};
+use crate::forge::codec_totality::{largest_held, RefusalKind, Resolved};
 use crate::forge::encode_plan::{
     Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Derived, Element,
     EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, ListWrite, Measured, Narrow, Number,
@@ -1127,6 +1128,41 @@ pub(crate) fn unlowered_positional(
             said.input.name
         ));
     }
+    // A body or a list whose value may read to the end of the frame where another read follows
+    // it is held to reading to no end there, each entry as the list holds it, and the codec
+    // answers whether a value of it reads to the end by the step that may, read off the source
+    // (docs/adr/0102, amendment of 2026-12-22). A chain of slots holds its named entry apart from
+    // the others, which neither the check of each entry nor the test of its last reads in the
+    // frame's order; and a step a group holds, which the source presents with the arm of its
+    // group, is not read by the codec's own test yet.
+    if let Some(check) = plan
+        .end_checks
+        .iter()
+        .find(|check| check.entries && plan.walks_as_slots(check.field))
+    {
+        return Some(format!(
+            "field '{}': a chain of slots whose entries may read to the end of the frame",
+            check.field.id
+        ));
+    }
+    for step in &plan.last_reads {
+        let EndStep::Field { field, read } = step else {
+            continue;
+        };
+        if group_of(plan, &field.id).is_some() {
+            return Some(format!(
+                "field '{}': a read to the end of the frame a group holds, which the codec's own \
+                 readsToEnd reads",
+                field.id
+            ));
+        }
+        if matches!(read, EndRead::LastEntry(_)) && plan.walks_as_slots(field) {
+            return Some(format!(
+                "field '{}': a chain of slots whose last entry may read to the end of the frame",
+                field.id
+            ));
+        }
+    }
     if let Some(refusal) = plan
         .totality
         .refusals()
@@ -1294,6 +1330,12 @@ fn writes_refusal(plan: &EncodePlan<'_>, kind: RefusalKind, element: &str) -> bo
             .fields
             .iter()
             .any(|f| f.id == element && f.varint_narrower_than_type()),
+        // A body or a list whose value may read to the end of the frame where another read
+        // follows it (docs/adr/0102, amendment of 2026-12-22).
+        RefusalKind::ReadToEndNotLast => plan
+            .end_checks
+            .iter()
+            .any(|check| check.field.id == element),
         // A body or a list the value presents, as an element or in the arm of a gate group.
         RefusalKind::Child => {
             plan.model.fields.iter().any(|f| {
@@ -2816,6 +2858,92 @@ pub(super) fn context(
             refusal(plan, RefusalKind::PresentIfMismatch, &f.id)
         ));
     }
+    // A body or a list whose value reads to the end of the frame where another read follows it in
+    // the value (docs/adr/0102, amendment of 2026-12-22): each entry but the last, the last too
+    // where a read follows the list, and a body a read follows, as the codec it holds answers it.
+    // What follows is a read every value holds, or the gated fields after it where the value holds
+    // one: one it presents where it presents it, one the encode derives where its gate holds.
+    for check in &plan.end_checks {
+        let field = check.field;
+        let child = held
+            .get(&field.id)
+            .expect("a body or a list held to where it ends holds a codec of the module");
+        let refuse = refusal(plan, RefusalKind::ReadToEndNotLast, &field.id);
+        let presented = |f: &CodecField| presented_value(plan, f).is_some();
+        // `None` where a read every value holds follows the element.
+        let after: Option<Option<String>> = match &check.followed {
+            Followed::Never => Some(None),
+            Followed::Always => None,
+            Followed::When(later)
+                if later
+                    .iter()
+                    .any(|&f| presented(f) && !presented_optional(plan, &f.id)) =>
+            {
+                None
+            }
+            Followed::When(later) => Some(Some(
+                later
+                    .iter()
+                    .map(|&f| {
+                        if presented(f) {
+                            format!("{} != nil", presented_read(plan, &f.id))
+                        } else {
+                            format!("({})", gate_test(f))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" || "),
+            )),
+        };
+        let read = presented_read(plan, &field.id);
+        let gated = presented_optional(plan, &field.id);
+        let content = if gated {
+            HELD.to_string()
+        } else {
+            read.clone()
+        };
+        let mut lines = vec!["do {".to_string()];
+        let indent = if gated { "    " } else { "" };
+        if gated {
+            lines.push(format!("    if let {HELD} = {read} {{"));
+        }
+        if check.entries {
+            match after {
+                // Every entry is followed: by the next, or by what follows the list.
+                None => {
+                    lines.push(format!("    {indent}for entry in {content} {{"));
+                    lines.push(format!(
+                        "    {indent}    if {child}.readsToEnd(entry) {{ {refuse} }}"
+                    ));
+                }
+                Some(after) => {
+                    let followed = match after {
+                        Some(after) => format!("(index + 1 < {content}.count || {after})"),
+                        None => format!("index + 1 < {content}.count"),
+                    };
+                    lines.push(format!(
+                        "    {indent}for (index, entry) in {content}.enumerated() {{"
+                    ));
+                    lines.push(format!(
+                        "    {indent}    if {followed} && {child}.readsToEnd(entry) {{ {refuse} }}"
+                    ));
+                }
+            }
+            lines.push(format!("    {indent}}}"));
+        } else {
+            let reads = format!("{child}.readsToEnd({content})");
+            let test = match &after {
+                Some(Some(after)) => format!("({after}) && {reads}"),
+                _ => reads,
+            };
+            lines.push(format!("    {indent}if {test} {{ {refuse} }}"));
+        }
+        if gated {
+            lines.push("    }".to_string());
+        }
+        lines.push("}".to_string());
+        body.extend(lines);
+    }
     // A 64-bit QUIC integer the value says is held to the sixty-two bits its encoding carries,
     // under the guard it is written under, before the first byte (docs/adr/0198 D5).
     for write in &plan.program {
@@ -3081,9 +3209,13 @@ pub(super) fn context(
             })
         })
         .collect();
+    // Whether a value reads to the end of its frame, which a codec that holds it before another
+    // read asks (docs/adr/0102, amendment of 2026-12-22).
+    let ends = end_lines(plan, held, &arms, imports);
     serde_json::json!({
         "protocol": source_protocol(&plan.model.name),
         "requirements": requirements,
+        "ends": ends,
         "groups": groups,
         "bodies": bodies,
         "entries": entries,
@@ -3104,6 +3236,92 @@ pub(super) fn context(
             .type_name(&crate::forge::codec_totality::tag_type(plan.model))
             .into_owned(),
     })
+}
+
+/// The statements of `readsToEnd`, of a codec some value of which reads to the end of its frame
+/// ([`EncodePlan::last_reads`], docs/adr/0102, amendment of 2026-12-22): whether the value a
+/// source presents does, so that a codec that holds it before another read refuses it where it
+/// does. The value does where a step that may is there and does; the read after such a step is
+/// never there in a value the encode writes, so nothing else is tested. Each step is an element
+/// the source presents ([`unlowered_positional`] prints none a group holds), or the arm of the
+/// variant, whose codec's own test answers for it. `None` for a codec no value of which reads to
+/// the end. `arms` are the variant's arms as the printer spells them, and `imports` says which
+/// codec each import is.
+fn end_lines(
+    plan: &EncodePlan<'_>,
+    held: &HeldTypes,
+    arms: &[ArmText],
+    imports: &[ImportContext],
+) -> Option<Vec<String>> {
+    if plan.last_reads.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut tests: Vec<String> = Vec::new();
+    for step in &plan.last_reads {
+        match step {
+            // The arm the value holds, whose body reads to the end where its codec's own test
+            // says; an arm of a codec no value of which reads to the end does not. The Swift
+            // value presents each arm as a value of the arm's own codec, an arm that holds the one
+            // arm of its body its tag names (docs/adr/0100 §1.2) among them, so that codec's test
+            // answers for whichever arm the body holds.
+            EndStep::Variant { .. } => {
+                for (arm, text) in plan.arms.iter().zip(arms) {
+                    if Resolved(imports).codec_may_read_to_end(arm.codec) {
+                        lines.extend(text.guarded(vec![format!(
+                            "if case {} = {SOURCE}.{} {{ return {}.readsToEnd(arm) }}",
+                            text.pattern("arm"),
+                            super::VARIANT_FIELD,
+                            text.child
+                        )]));
+                    }
+                }
+                tests.push("false".to_string());
+            }
+            EndStep::Field { field, read } => {
+                let optional = presented_optional(plan, &field.id);
+                let value = presented_read(plan, &field.id);
+                let child = || {
+                    held.get(&field.id)
+                        .expect("a body or a list that may read to the end holds a codec")
+                };
+                tests.push(match read {
+                    EndRead::Never => unreachable!("a step reads to the end in some value"),
+                    EndRead::Itself if optional => format!("{value} != nil"),
+                    EndRead::Itself => "true".to_string(),
+                    EndRead::Body(_) if optional => {
+                        format!("({value}.map {{ {}.readsToEnd($0) }} ?? false)", child())
+                    }
+                    EndRead::Body(_) => format!("{}.readsToEnd({value})", child()),
+                    // The last entry, as the list's own walk reads its entries, kept in a local of
+                    // its own.
+                    EndRead::LastEntry(_) => {
+                        let last = format!("{}_last", field.id);
+                        lines.push(format!("var {last} = false"));
+                        let entries = if optional {
+                            lines.push(format!("if let {HELD} = {value} {{"));
+                            HELD.to_string()
+                        } else {
+                            value
+                        };
+                        let indent = if optional { "    " } else { "" };
+                        lines.push(format!("{indent}for entry in {entries} {{"));
+                        lines.push(format!(
+                            "{indent}    {last} = {}.readsToEnd(entry)",
+                            child()
+                        ));
+                        lines.push(format!("{indent}}}"));
+                        if optional {
+                            lines.push("}".to_string());
+                        }
+                        last
+                    }
+                });
+            }
+        }
+    }
+    lines.push(format!("return {}", tests.join(" || ")));
+    Some(lines)
 }
 
 /// The statements that hold the input a body or every entry of a list says to what the parent

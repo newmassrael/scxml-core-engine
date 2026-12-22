@@ -108,6 +108,10 @@ public enum CodecError: Error, Equatable, Sendable {
     /// A participant's read refused an entry of a chain that states which entries it admits
     /// (docs/adr/0229): the entry, and why, is the admission's `refused` (`Admission.swift`).
     case chainEntryRefused
+    /// A body or an entry an encode holds reads to the end of the frame where another read follows
+    /// it in the value (docs/adr/0102, amendment of 2026-12-22): the decode of such a frame would
+    /// read another value, or none, so the encode refuses before the first byte is written.
+    case readToEndNotLast
 }
 
 /// The byte order of one field on the wire.

@@ -51,10 +51,7 @@ const CODEC_ROOTS: &[&str] = &[
 /// docs/adr/0185, D8); a codec that narrows the values a frame holds (docs/adr/0100 §6),
 /// which Swift refuses by name until its step of the landing order; and a text to the end of its
 /// frame, with the codec that embeds one (docs/adr/0099, amendment of 2026-12-17), which Swift
-/// refuses by name until it reads the text as a text; and a list whose entry, or
-/// a codec that holds a body or a list whose value, may read to the end of the
-/// frame before another read (docs/adr/0102, amendment of 2026-12-22), whose
-/// refusal Swift refuses by name until it prints it; and a variant that refuses
+/// refuses by name until it reads the text as a text; and a variant that refuses
 /// tags by rule and a list that ends before a byte its element names no arm for
 /// (docs/adr/0100 §2, §5), which Rust alone prints and Swift refuses by name
 /// until its step of the landing order. Of Rust's own conformance
@@ -113,10 +110,6 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",
         "CodegenMcuClassKindOnNonMcuLanguage",
-    ),
-    (
-        "../tests/forge/resources/codec_read_to_end_list.scxml",
-        "may read to the end of the frame before another read",
     ),
     (
         "../tests/forge/resources/codec_repeat_until_unmatched.scxml",
@@ -196,10 +189,6 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "tests/fixtures/test_profile/codec_message/codec_message_attr.scxml",
         r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
-    ),
-    (
-        "tests/fixtures/test_profile/codec_message/codec_message_batch.scxml",
-        "may read to the end of the frame before another read",
     ),
     (
         "tests/fixtures/test_profile/codec_message/codec_message_bundle.scxml",

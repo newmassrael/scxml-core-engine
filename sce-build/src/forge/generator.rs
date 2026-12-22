@@ -36825,10 +36825,11 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// `reads_to_end` each such held codec has), and the C++ printer likewise
 /// (`cpp_source`'s `end_function`, which refuses by name the forms it does
 /// not lower), and the Python printer, which lowers a codec's plan whole or
-/// refuses it by name (`python_source`'s `end_function`); the Kotlin and the
-/// Go printer print one in the encode each prints from a codec's plan
-/// (`kotlin_source`'s and `go_source`'s `end_function`), refusing by name a
-/// codec whose plan it does not lower ([`read_to_end_unprinted`]); every
+/// refuses it by name (`python_source`'s `end_function`); the Kotlin, the
+/// Go and the Swift printer print one in the encode each prints from a
+/// codec's plan (`kotlin_source`'s and `go_source`'s `end_function`,
+/// `swift_codec::source`'s `end_lines`), refusing by name a codec whose plan
+/// it does not lower ([`read_to_end_unprinted`]); every
 /// other backend refuses a codec whose encode would make one by name
 /// ([`own_read_to_end_refusal`]).
 pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bool {
@@ -36837,8 +36838,9 @@ pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bo
         | crate::generator::Language::Cpp
         | crate::generator::Language::Kotlin
         | crate::generator::Language::Go
-        | crate::generator::Language::Python => true,
-        crate::generator::Language::C11 | crate::generator::Language::Swift => false,
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => true,
+        crate::generator::Language::C11 => false,
     }
 }
 
@@ -36949,7 +36951,7 @@ pub(crate) fn variant_left_unmatched(m: &CodecModel) -> Option<u64> {
 /// (docs/adr/0102, amendment of 2026-12-22), on a backend that prints the
 /// check only in the encode it prints from a codec's plan and keeps the
 /// template's encode, which makes no such check, for a codec whose plan holds
-/// a form its printer does not lower (docs/adr/0081 §6): Kotlin and Go. Such a codec
+/// a form its printer does not lower (docs/adr/0081 §6): Kotlin, Go and Swift. Such a codec
 /// is refused by name, the element and the first such form named, rather than
 /// written without the check. `None` on every other backend, for a codec that
 /// holds no such element, and where the printer lowers the plan whole.
@@ -36965,12 +36967,13 @@ fn read_to_end_unprinted(
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
         Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
+        Language::Swift => {
+            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
+        }
         // Rust, C++ and Python lower a codec's plan whole or refuse it whole;
         // every other backend refuses the check itself
         // (`own_read_to_end_refusal`).
-        Language::Rust | Language::Cpp | Language::C11 | Language::Python | Language::Swift => {
-            return None
-        }
+        Language::Rust | Language::Cpp | Language::C11 | Language::Python => return None,
     };
     let check = crate::forge::codec_end::end_checks(
         m,

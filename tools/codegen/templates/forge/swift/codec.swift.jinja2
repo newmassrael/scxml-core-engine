@@ -685,6 +685,17 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
         try sink.writeBytes(frame)
     }
 
+{% if printed.ends %}
+    /// Whether the frame `encodeSource` writes for `source` ends with a read to the end of the
+    /// frame, which a codec that holds the value before another read refuses (docs/adr/0102,
+    /// amendment of 2026-12-22).
+    public static func readsToEnd<Source: {{ printed.protocol }}>(_ source: Source) -> Bool {
+{% for line in printed.ends %}
+        {{ line }}
+{% endfor %}
+    }
+
+{% endif %}
 {% for s in printed.said %}
     /// The flag input `{{ s.input }}` that `source` says, which the encode is not handed
     /// (docs/adr/0065 §6 R4a): 1 or 0{% if s.partly %}, and `nil` where the value says nothing of it (§6 R4e){% endif %}. A parent hands the decode this bit, and derives it from
