@@ -406,7 +406,7 @@ fn the_cookie_suite_is_exported() {
     assert_eq!(
         definition(&export.templates, "batch_with_init"),
         "template chunk_batch batch_with_init := {
-  messages := { { ping := {} }, { init := { cookie := ? } } }
+  messages := { { ping := {} }, { initiation := { cookie := ? } } }
 };"
     );
     assert_eq!(
@@ -418,7 +418,7 @@ fn the_cookie_suite_is_exported() {
     assert!(
         export.types_module.contains(
             "type union chunk {
-  cookie_init init,
+  cookie_init initiation,
   record {} ping
 }"
         ),
@@ -427,7 +427,7 @@ fn the_cookie_suite_is_exported() {
     );
     let tester = definition(&export.functions, "f_cookie_tester_in_cookie_configuration");
     for line in [
-        "    [] sut.receive(batch_with_init) -> value (cookie := messages[1].init.cookie) {\n",
+        "    [] sut.receive(batch_with_init) -> value (cookie := messages[1].initiation.cookie) {\n",
         "      settle.start;\n      sut.send(echo_changed(cookie));\n      goto echoing;\n",
     ] {
         assert!(tester.contains(line), "{line:?} is not in {tester}");

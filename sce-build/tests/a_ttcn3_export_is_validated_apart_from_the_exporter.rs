@@ -322,11 +322,11 @@ fn a_timer_started_for_another_duration_is_found() {
 fn a_value_redirect_of_another_field_is_found() {
     let suite = manifest_dir().join("tests/fixtures/ttcn3_export/cookie_suite.scxml");
     let export = exported(&suite);
-    let written = "-> value (cookie := messages[1].init.cookie)";
+    let written = "-> value (cookie := messages[1].initiation.cookie)";
     for changed in [
         export.behaviour_module.replacen(
             written,
-            "-> value (cookie := messages[0].init.cookie)",
+            "-> value (cookie := messages[0].initiation.cookie)",
             1,
         ),
         export

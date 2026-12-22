@@ -184,7 +184,7 @@ func TestTheCorpusReplaysToItsExpectedLogs_TheNestedSuiteReplaysToItsExpectedLog
 	})
 }
 
-// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an init,
+// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an initiation,
 // whose cookie the tester stores by a value redirect and sends back with its
 // octet at the index 1 replaced, passing at 2 ms; and a cookie of one octet,
 // too short for the replacement, a dynamic error of the send (§5.2, P13).

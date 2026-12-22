@@ -753,7 +753,7 @@ cost ignored. The facts each answer rests on were checked on 2026-11-06 and are 
 
 A test that checks how a system under test answers a value it chose (a cookie, a nonce, a sequence number) has to
 store that value from the message that carried it and send it back, sometimes changed on purpose. TTCN-3 writes the
-first with a value redirect, `p.receive(t) -> value (v := messages[0].init.cookie)` (ES 201 873-1 §22.2.2), and the
+first with a value redirect, `p.receive(t) -> value (v := messages[0].initiation.cookie)` (ES 201 873-1 §22.2.2), and the
 second with the predefined function `replace` (Annex C). Until this amendment the profile had neither: a branch's
 content could read the message as `_event.data` and assign a whole field, but no path into a list element or a union
 alternative, and a template could send a parameter only as it was.
@@ -787,7 +787,7 @@ alternative, and a template could send a parameter only as it was.
    The machine raises it through a new door of the runtime's component context, `dynamic_error` (each runtime spells
    it its own way), which records the error and its prose as every other dynamic error is recorded.
 5. **The corpus holds both on every backend.** `cookie_suite` (`sce-build/tests/fixtures/ttcn3_export/`) takes a batch
-   whose second chunk is an init, stores the init's cookie by `cookie := messages[1].init.cookie`, and sends it back
+   whose second chunk is an initiation, stores the initiation's cookie by `cookie := messages[1].initiation.cookie`, and sends it back
    with the octet at index 1 replaced; a second test case gives a cookie of one octet and ends with `error`. The
    suite is replayed to one expected log on all seven backends, and its export is validated.
 

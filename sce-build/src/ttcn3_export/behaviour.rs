@@ -1624,7 +1624,7 @@ impl<'r> Writer<'r> {
 /// `-> value`): the variable the whole message is stored in, where the
 /// branch's content reads it, and each field the branch stores in a variable
 /// of the component (`sce:value-redirect`), as TTCN-3 writes the list of
-/// them, `(v_msg, cookie := messages[0].init.cookie)`; `None` where it
+/// them, `(v_msg, cookie := messages[0].initiation.cookie)`; `None` where it
 /// stores nothing.
 fn value_redirect(
     message: Option<&str>,
@@ -1656,18 +1656,18 @@ mod tests {
     #[test]
     fn a_value_redirect_is_written_as_ttcn3_lists_its_assignments() {
         let redirects = crate::test_component::redirect::ValueRedirect::read_all(
-            "cookie := messages[1].init.cookie",
+            "cookie := messages[1].initiation.cookie",
         )
         .expect("a value redirect");
         assert_eq!(value_redirect(None, &[]), None);
         assert_eq!(value_redirect(Some("v_msg"), &[]).as_deref(), Some("v_msg"));
         assert_eq!(
             value_redirect(None, &redirects).as_deref(),
-            Some("(cookie := messages[1].init.cookie)")
+            Some("(cookie := messages[1].initiation.cookie)")
         );
         assert_eq!(
             value_redirect(Some("v_msg"), &redirects).as_deref(),
-            Some("(v_msg, cookie := messages[1].init.cookie)")
+            Some("(v_msg, cookie := messages[1].initiation.cookie)")
         );
     }
 

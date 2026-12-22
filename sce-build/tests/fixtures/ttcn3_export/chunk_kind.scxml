@@ -6,7 +6,7 @@
        version="1.0" sce:kind="enum" name="chunk_kind" sce:underlying-type="uint8">
   <datamodel>
     <data id="variants">
-      <sce:variant name="init" value="0"/>
+      <sce:variant name="initiation" value="0"/>
       <sce:variant name="ping" value="1"/>
     </data>
   </datamodel>

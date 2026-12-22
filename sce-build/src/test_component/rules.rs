@@ -1965,6 +1965,56 @@ mod tests {
         ));
     }
 
+    /// §11.5: a redirect through a list of unions reaches the part the
+    /// template proves present, read in the scope of each document on the way
+    /// (the batch's, then the chunk union's), and an index whose alternative
+    /// the template does not prove is refused by what would prove it. Turns red
+    /// if `redirected` reads a union in a scope other than its record's.
+    #[test]
+    fn a_redirect_through_a_list_of_unions_reaches_the_part_the_template_proves() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ttcn3_export");
+        let import = crate::forge::parser::parse_imports_only(
+            "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+             xmlns:sce=\"http://sce.dev/ext\" version=\"1.0\">\
+             <sce:import kind=\"test-template\" src=\"batch_with_init.scxml\" \
+             as=\"BatchWithInit\"/></scxml>",
+            "test.scxml",
+        )
+        .expect("one import")
+        .remove(0);
+        let Ok(imported) = crate::forge::import_source::imported(&dir, &import) else {
+            panic!("batch_with_init.scxml is read");
+        };
+        let parsed = imported
+            .parsed
+            .expect("batch_with_init.scxml is a forge document");
+        let ForgeDocument::TestTemplate(template) = &parsed.document else {
+            panic!("batch_with_init.scxml is a test template");
+        };
+        let types = crate::forge::import_source::type_scope(&parsed.imports, &dir);
+        let unions_of_the_batch: Vec<&String> = types
+            .records
+            .get("ChunkBatch")
+            .map(|batch| batch.scope.unions.keys().collect())
+            .unwrap_or_default();
+        let read = |text: &str| {
+            let redirect = ValueRedirect::read_all(text)
+                .expect("a redirect of one assignment")
+                .remove(0);
+            redirected(&redirect, template, &types).map(|(part, _)| part)
+        };
+        let cookie = read("cookie := messages[1].initiation.cookie");
+        assert!(
+            matches!(&cookie, Ok(TypeOf::Bytes { max }) if max.max == 4),
+            "{cookie:?}; the batch's scope reads the unions {unions_of_the_batch:?}"
+        );
+        let unproven = read("cookie := messages[0].initiation.cookie");
+        assert!(
+            matches!(&unproven, Err(why) if why.contains("only in the alternative 'initiation'")),
+            "{unproven:?}"
+        );
+    }
+
     #[test]
     fn a_location_writes_the_variable_it_starts_with() {
         assert_eq!(written_variable("limit"), "limit");

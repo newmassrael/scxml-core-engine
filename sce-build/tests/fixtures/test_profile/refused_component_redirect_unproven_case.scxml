@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Refused: a value redirect that reads the init alternative of the first
+<!-- Refused: a value redirect that reads the initiation alternative of the first
      chunk, which the template matches as a ping: nothing proves the message
      holds the alternative there (docs/SCE_TEST_PROFILE.md §11.5). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -18,7 +18,7 @@
       <sce:start-timer timer="reply"/>
     </onentry>
     <transition sce:receive="sut" sce:test-template="BatchWithInit"
-                sce:value-redirect="cookie := messages[0].init.cookie" target="done"/>
+                sce:value-redirect="cookie := messages[0].initiation.cookie" target="done"/>
   </state>
   <final id="done"/>
 </scxml>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/SCE_TEST_PROFILE.md §11.5: the record the init alternative of a
+<!-- docs/SCE_TEST_PROFILE.md §11.5: the record the initiation alternative of a
      chunk holds, the cookie a test component stores and sends back. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

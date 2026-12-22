@@ -181,7 +181,7 @@ pub struct Connection {
 /// What a receive stores of the message it takes (-1 §22.2.2, `-> value`):
 /// the variable the whole message is stored in, where one is, and each
 /// variable a field of it is stored in, with the field's reference as its
-/// text with no spaces (`messages[0].init.cookie`), in the order written.
+/// text with no spaces (`messages[0].initiation.cookie`), in the order written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redirect {
     pub message: Option<String>,
