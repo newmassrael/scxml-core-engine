@@ -47,7 +47,13 @@ gated-known = []
 # `gated-arm` is. `tests/forge_crossed_arm.rs` holds each build to what it
 # reads: the default one, and `--no-default-features --features alloc`.
 crossed-arm = []
-default = ["gated-arm", "gated-known", "crossed-arm"]
+# The build feature the second refusal of the catalog's `codec_variant_refuse`
+# is in force under (docs/adr/0100 §2), on by default as `gated-arm` is.
+# `tests/forge_variant_refuse.rs` holds each build to what it refuses: the
+# default one, and `--no-default-features --features alloc`, where the
+# default arm keeps the tag the refusal covers.
+strict-refusal = []
+default = ["gated-arm", "gated-known", "crossed-arm", "strict-refusal"]
 # The Rust driver of the CBOR pin of docs/adr/0101 step 0
 # (`tests/forge_cbor_pin.rs`): build.rs generates the pinned codecs only for it,
 # and only `scripts/capture_cbor_pin.sh` asks for it.

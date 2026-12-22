@@ -6879,6 +6879,14 @@ pub fn compile_forge_from_parsed(
         // covers, which would give the flag a second source.
         forge::generator::validate_cross_codec_chain_end_outside_entry_tag(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0100 §5: a variant on a peek byte with no default is judged
+        // where it is used, and a list that ends before a byte its element
+        // names no arm for has such an element and is followed by no byte it
+        // takes.
+        forge::generator::validate_cross_codec_peek_variant_uses(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        forge::generator::validate_cross_codec_until_unmatched_lists(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         // docs/adr/0100 §3: an element the document fixes is derived by no
         // other declaration, of this document or of a chain that holds it.
         forge::generator::validate_codec_fixed_values_underived(m, &import_ctx)
@@ -9525,6 +9533,40 @@ fn codec_lists(
         .collect()
 }
 
+/// docs/adr/0100 §5.3: for a codec with no variant whose last field is a list
+/// that ends before a byte its element names no arm for, the list's id and the
+/// bytes an element of it can begin with, read from the element `imports`
+/// resolves from `base_dir`; `None` for any other codec, and where the element
+/// does not resolve to a codec with a variant on a peek byte, which the codec's
+/// own generation refuses.
+fn codec_ends_unmatched(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> Option<(String, forge::codec_constraints::ListFirst)> {
+    if cm.variant.is_some() {
+        return None;
+    }
+    let last = cm.fields.last().filter(|field| {
+        matches!(
+            field.bit_size,
+            forge::model::BitSize::Repeat {
+                count_ref: forge::model::CountRef::UntilUnmatched
+            }
+        )
+    })?;
+    let alias = last.repeat_body_alias.as_deref()?;
+    with_resolved_import_codec(alias, imports, base_dir, visited, |entry| {
+        let first = entry
+            .model
+            .variant
+            .as_ref()
+            .and_then(forge::codec_constraints::ListFirst::of)?;
+        Some((last.id.clone(), first))
+    })
+}
+
 /// docs/adr/0100 §1.2: the imports `model`, a codec imported by `imports` from
 /// `base_dir`, holds beside them, for the backend of `language` that prints a
 /// dispatch inside the tag: for each known arm whose body's tag is chosen by
@@ -10621,6 +10663,12 @@ fn validate_and_enrich_imports(
                 // docs/adr/0111, D1: the codec of each list's entries, which a
                 // link row that raises an event for each entry types it by.
                 ctx.codec_lists = codec_lists(cm, &parsed.imports, &inner_base, &mut arms_visited);
+                // docs/adr/0100 §5.3: where the codec ends in a list that ends
+                // before a byte its element names no arm for, what follows the
+                // import follows the list, so the importer judges it against the
+                // bytes an element can begin with, read from the element here.
+                ctx.codec_ends_unmatched =
+                    codec_ends_unmatched(cm, &parsed.imports, &inner_base, &mut arms_visited);
                 // docs/adr/0111, amendment of 2026-12-07: the codec itself, whose
                 // header a link that frames a stream by it reads its length from.
                 ctx.codec_model = Some(std::sync::Arc::new(cm.clone()));

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §2): an arm of
+     codec_variant_refuse_peeked, chosen where the peeked op is 1. Its header
+     is the peeked byte, op in bits 0 and 1; two bytes follow, low first. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_refuse_long">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="op" bit="0" width="2" value="0x1"/>
+    </sce:flags>
+    <sce:field id="payload" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+  </datamodel>
+</scxml>

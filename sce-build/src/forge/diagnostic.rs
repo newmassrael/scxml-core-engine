@@ -2503,6 +2503,23 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/predicate-operand-width")]
     CodecPredicateOperandWidth,
 
+    // ── docs/adr/0100 §2: a variant refuses the tags its rules cover. A
+    //    refusal that covers no tag outside the arms, and a default arm no
+    //    tag reaches. Stage = Validation. ──
+    #[serde(rename = "codec/variant-refuse-unreachable")]
+    CodecVariantRefuseUnreachable,
+    #[serde(rename = "codec/variant-default-unreachable")]
+    CodecVariantDefaultUnreachable,
+
+    // ── docs/adr/0100 §5: a list ends before a byte its element names no
+    //    arm for. Its element is no peek-byte variant without a default, and
+    //    what follows it can begin with a byte the element names.
+    //    Stage = Validation. ──
+    #[serde(rename = "codec/repeat-until-unmatched-element")]
+    CodecRepeatUntilUnmatchedElement,
+    #[serde(rename = "codec/repeat-until-unmatched-ambiguous")]
+    CodecRepeatUntilUnmatchedAmbiguous,
+
     // ── docs/adr/0173 decision 5: a chain states which entries it admits.
     //    A part of the statement stated without its head or the head without
     //    a part, an identity known twice, a mark that is no one-bit flag of the
@@ -5504,6 +5521,13 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodecConstraintOnDerivedElement,
         // docs/adr/0100 §1.3 — a gate's operand read at a width it does not take
         CodecPredicateOperandWidth,
+        // docs/adr/0100 §2 — a refusal and a default arm no tag reaches
+        CodecVariantRefuseUnreachable,
+        CodecVariantDefaultUnreachable,
+        // docs/adr/0100 §5 — a list that ends before a byte its element does
+        // not name
+        CodecRepeatUntilUnmatchedElement,
+        CodecRepeatUntilUnmatchedAmbiguous,
         // docs/adr/0173 decision 5 — a chain's admission
         CodecChainAdmissionIncomplete,
         CodecChainKnownIdDuplicate,
@@ -6584,6 +6608,12 @@ impl DiagnosticCode {
             //    import (SCE_FORGE.md §4.6, docs/adr/0100) ──
             CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1, §3, §6"),
             CodecPredicateOperandWidth => Some("SCE Forge §4.6.2 + ADR 0100 §1.3"),
+            // ── A variant's refusals and a list that ends by lookahead
+            //    (SCE_FORGE.md §4.6, docs/adr/0100) ──
+            CodecVariantRefuseUnreachable => Some("SCE Forge §4.6 + ADR 0100 §2.1"),
+            CodecVariantDefaultUnreachable => Some("SCE Forge §4.6 + ADR 0100 §2.2"),
+            CodecRepeatUntilUnmatchedElement => Some("SCE Forge §4.6 + ADR 0100 §5.1"),
+            CodecRepeatUntilUnmatchedAmbiguous => Some("SCE Forge §4.6 + ADR 0100 §5.3"),
             // ── Which entries a chain admits (SCE_FORGE.md §4.6.5, docs/adr/0173) ──
             CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
@@ -7674,6 +7704,10 @@ impl DiagnosticCode {
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
             | CodecPredicateOperandWidth
+            | CodecVariantRefuseUnreachable
+            | CodecVariantDefaultUnreachable
+            | CodecRepeatUntilUnmatchedElement
+            | CodecRepeatUntilUnmatchedAmbiguous
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit
@@ -8423,6 +8457,10 @@ impl DiagnosticCode {
             CodecVariantDispatchArmTagUnmatched => "codec/variant-dispatch-arm-tag-unmatched",
             CodecConstraintOnDerivedElement => "codec/constraint-on-derived-element",
             CodecPredicateOperandWidth => "codec/predicate-operand-width",
+            CodecVariantRefuseUnreachable => "codec/variant-refuse-unreachable",
+            CodecVariantDefaultUnreachable => "codec/variant-default-unreachable",
+            CodecRepeatUntilUnmatchedElement => "codec/repeat-until-unmatched-element",
+            CodecRepeatUntilUnmatchedAmbiguous => "codec/repeat-until-unmatched-ambiguous",
             CodecChainAdmissionIncomplete => "codec/chain-admission-incomplete",
             CodecChainKnownIdDuplicate => "codec/chain-known-id-duplicate",
             CodecChainMandatoryFlagNotCarrierBit => "codec/chain-mandatory-flag-not-carrier-bit",
@@ -12638,6 +12676,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             tag_type,
             arm_count,
             domain_size,
+            left: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::CodecVariantArmUnreachable,
             stage: Stage::Validation,
@@ -13151,6 +13190,66 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(operand.clone()),
             fix: None,
             key_fragments: vec![codec.clone(), field.clone(), predicate.clone(), operand.clone()],
+        },
+        // docs/adr/0100 §2.1. The rule as written rides `actual`; whether to
+        // remove it or narrow the arms is the author's, so no fix.
+        ValidationError::CodecVariantRefuseUnreachable {
+            codec,
+            tag,
+            mask,
+            value,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecVariantRefuseUnreachable,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(format!("mask=\"{mask}\" value=\"{value}\"")),
+            fix: None,
+            key_fragments: vec![codec.clone(), tag.clone(), mask.clone(), value.clone()],
+        },
+        // docs/adr/0100 §2.2. The catch-all's body rides `actual`; whether to
+        // remove it or a refusal is the author's, so no fix.
+        ValidationError::CodecVariantDefaultUnreachable { codec, tag, body } => DiagnosticPayload {
+            code: DiagnosticCode::CodecVariantDefaultUnreachable,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(body.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), tag.clone(), body.clone()],
+        },
+        // docs/adr/0100 §5.1. What the element must be rides `expected`, the
+        // alias it names `actual`; which codec to read is the author's.
+        ValidationError::CodecRepeatUntilUnmatchedElement {
+            codec,
+            field,
+            element,
+            reason: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecRepeatUntilUnmatchedElement,
+            stage: Stage::Validation,
+            expected: Some(vec![
+                "a codec whose variant dispatches on a peek-byte flag and has no <sce:default>"
+                    .to_string(),
+            ]),
+            actual: Some(element.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), field.clone(), element.clone()],
+        },
+        // docs/adr/0100 §5.3. The tags both can begin with ride `expected`,
+        // what follows the list `actual`; which of the two to change is the
+        // author's, so no fix.
+        ValidationError::CodecRepeatUntilUnmatchedAmbiguous {
+            codec,
+            field,
+            follower,
+            tags,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecRepeatUntilUnmatchedAmbiguous,
+            stage: Stage::Validation,
+            expected: Some(tags.clone()),
+            actual: Some(follower.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), field.clone(), follower.clone()],
         },
         // docs/adr/0173 decision 5. What the chain needs beside what it states
         // rides `expected`; whether to add it or drop what is stated is the
@@ -23408,6 +23507,7 @@ mod tests {
                     tag_type: "uint8".into(),
                     arm_count: 3,
                     domain_size: Some(256),
+                    left: None,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:fb2f4b7fefc04603","code":"codec/variant-arm-unreachable","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'session_envelope': variant on tag 'msg_id' (type uint8) has 3 arm(s) but no <sce:default> declared (tag type domain has 256 values) — at least one tag value would have no matching arm at runtime; add <sce:default type=\"...\"/> or enumerate the missing values explicitly","actual":"msg_id"}"#,
@@ -23493,6 +23593,54 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:2bbce88a5e0f008b","code":"codec/predicate-operand-width","stage":"validation","spec":"SCE Forge §4.6.2 + ADR 0100 §1.3","message":"codec 'codec_present_if_formula': sce:present-if=\"header.enc && header.Z\" on field 'payload' reads 'header.enc', which is 2 bit(s) wide; a flag or an input wider than one bit is read only through a comparison: write 'header.enc == <value>' or 'header.enc != <value>'","expected":["a one-bit flag or input"],"actual":"header.enc"}"#,
+            ),
+            // ── docs/adr/0100 §2.1 — a refusal that covers no tag outside the arms ─
+            (
+                "forge/codec-variant-refuse-unreachable",
+                ValidationError::CodecVariantRefuseUnreachable {
+                    codec: "codec_net_message".into(),
+                    tag: "header".into(),
+                    mask: "0xE0".into(),
+                    value: "0x18".into(),
+                    reason: "its value 0x18 sets a bit its mask 0xE0 does not read".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1748962f565a5c6b","code":"codec/variant-refuse-unreachable","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §2.1","message":"codec 'codec_net_message': <sce:refuse mask=\"0xE0\" value=\"0x18\"> of the variant on 'header' covers no tag outside its arms: its value 0x18 sets a bit its mask 0xE0 does not read; a refusal that refuses no tag is removed","actual":"mask=\"0xE0\" value=\"0x18\""}"#,
+            ),
+            // ── docs/adr/0100 §2.2 — a default arm no tag reaches ─
+            (
+                "forge/codec-variant-default-unreachable",
+                ValidationError::CodecVariantDefaultUnreachable {
+                    codec: "codec_net_message".into(),
+                    tag: "peek.mid".into(),
+                    body: "oam".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:fb26eeb5bc22c586","code":"codec/variant-default-unreachable","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §2.2","message":"codec 'codec_net_message': the <sce:default type=\"oam\"> of the variant on 'peek.mid' reaches no tag: its arms and the refusals that name no feature cover every tag of it; remove the <sce:default>","actual":"oam"}"#,
+            ),
+            // ── docs/adr/0100 §5.1 — a list ended by lookahead over another element ─
+            (
+                "forge/codec-repeat-until-unmatched-element",
+                ValidationError::CodecRepeatUntilUnmatchedElement {
+                    codec: "codec_frame".into(),
+                    field: "messages".into(),
+                    element: "net_message".into(),
+                    reason: "whose variant has a <sce:default>".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b98555177a555a48","code":"codec/repeat-until-unmatched-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §5.1","message":"codec 'codec_frame': <sce:repeat id='messages' until=\"unmatched\"> reads 'net_message', whose variant has a <sce:default>; a list that ends before a byte its element names no arm for reads a codec whose variant dispatches on a flag of a byte it peeks and has no <sce:default>","expected":["a codec whose variant dispatches on a peek-byte flag and has no <sce:default>"],"actual":"net_message"}"#,
+            ),
+            // ── docs/adr/0100 §5.3 — what follows the list begins with its element's tag ─
+            (
+                "forge/codec-repeat-until-unmatched-ambiguous",
+                ValidationError::CodecRepeatUntilUnmatchedAmbiguous {
+                    codec: "codec_frame".into(),
+                    field: "messages".into(),
+                    follower: "the field 'trailer', fixed at 0x1a".into(),
+                    tags: vec!["0x1a".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b1e1365f1c016b5c","code":"codec/repeat-until-unmatched-ambiguous","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §5.3","message":"codec 'codec_frame': <sce:repeat id='messages' until=\"unmatched\"> is followed by the field 'trailer', fixed at 0x1a, which can begin with a byte whose tag the list's element names or refuses (0x1a); the list could not tell where it ends","expected":["0x1a"],"actual":"the field 'trailer', fixed at 0x1a"}"#,
             ),
             // ── docs/adr/0173 decision 5 — which entries a chain admits ─
             (
@@ -27727,6 +27875,10 @@ mod tests {
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
             | CodecPredicateOperandWidth
+            | CodecVariantRefuseUnreachable
+            | CodecVariantDefaultUnreachable
+            | CodecRepeatUntilUnmatchedElement
+            | CodecRepeatUntilUnmatchedAmbiguous
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit
@@ -29419,6 +29571,10 @@ mod tests {
                 | CodecVariantDispatchArmTagUnmatched
                 | CodecConstraintOnDerivedElement
                 | CodecPredicateOperandWidth
+                | CodecVariantRefuseUnreachable
+                | CodecVariantDefaultUnreachable
+                | CodecRepeatUntilUnmatchedElement
+                | CodecRepeatUntilUnmatchedAmbiguous
                 | CodecChainAdmissionIncomplete
                 | CodecChainKnownIdDuplicate
                 | CodecChainMandatoryFlagNotCarrierBit
@@ -29861,9 +30017,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            760,
+            764,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 760 distinct variants to match the DiagnosticCode \
+             expected 764 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30746,6 +30902,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
             | CodecPredicateOperandWidth
+            | CodecVariantRefuseUnreachable
+            | CodecVariantDefaultUnreachable
+            | CodecRepeatUntilUnmatchedElement
+            | CodecRepeatUntilUnmatchedAmbiguous
             | CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
             | CodecChainMandatoryFlagNotCarrierBit

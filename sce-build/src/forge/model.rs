@@ -2591,7 +2591,7 @@ impl Endian {
 /// RFC §synth-5-B B2 repeat primitive — element count source for a
 /// `BitSize::Repeat` field.
 ///
-/// Two shapes:
+/// Three shapes:
 ///   - [`CountRef::LengthField`] — count comes from a sibling integer
 ///     field declared earlier in the same codec (the count value is
 ///     the decoded integer). Mirrors the `<sce:repeat count="<id>"/>`
@@ -2601,6 +2601,9 @@ impl Endian {
 ///     last element MUST decode cleanly off a frame boundary; a partial
 ///     final element returns `NeedMoreBytes`. Mirrors `<sce:repeat
 ///     until-eof="true"/>`.
+///   - [`CountRef::UntilUnmatched`] — count is implicit; the list ends before
+///     the first byte its element's arms do not name (docs/adr/0100 §5).
+///     Mirrors `<sce:repeat until="unmatched"/>`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 // ⚠ ADJACENTLY tagged, not internally. `LengthField` is a newtype
@@ -2623,6 +2626,12 @@ pub enum CountRef {
     /// Greedy consume-remaining; element count is whatever fits
     /// before cursor exhaustion.
     UntilEof,
+    /// `until="unmatched"` (docs/adr/0100 §5.1): before each element the decode
+    /// peeks one byte, and the list ends at the end of its scope or before a
+    /// byte whose tag no arm of the element names and no refusal of it in force
+    /// covers. The element is an imported codec whose variant dispatches on a
+    /// peek-byte flag and has no `<sce:default>`.
+    UntilUnmatched,
 }
 
 /// RFC §synth-5-B — TLV chain termination strategy. Names how the chain
@@ -4406,7 +4415,7 @@ impl CodecField {
             } => Some(LengthBound::of(carried(count), 0, self.declared_bound())),
             BitSize::Tail
             | BitSize::Repeat {
-                count_ref: CountRef::UntilEof,
+                count_ref: CountRef::UntilEof | CountRef::UntilUnmatched,
             }
             | BitSize::TlvChain { .. } => Some(at_build(LengthBound::of(None, 0, declared))),
             BitSize::Fixed { .. }
@@ -4644,6 +4653,49 @@ pub struct VariantArm {
     pub line: Option<u32>,
 }
 
+/// A `<sce:refuse mask="M" value="V" [feature="name"]/>` of a variant
+/// (docs/adr/0100 §2.1): it covers the tags `t` with `t & M == V`. A decode
+/// refuses a tag no arm names that a refusal in force covers, before the
+/// `<sce:default>` is reached, and no value holds a covered tag in its default
+/// arm (§2.3).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct VariantRefusal {
+    /// The bits of the tag the refusal reads.
+    pub mask: u64,
+    /// How the author spelled [`Self::mask`]; empty when no source document is
+    /// where the refusal came from.
+    #[serde(skip, default)]
+    pub mask_text: String,
+    /// The value those bits hold in a tag the refusal covers.
+    pub value: u64,
+    /// How the author spelled [`Self::value`]; empty when no source document
+    /// is where the refusal came from.
+    #[serde(skip, default)]
+    pub value_text: String,
+    /// The build feature the refusal is in force under (`feature="<name>"`,
+    /// docs/adr/0100 §2.4), in Cargo's kebab case: a build that leaves it off
+    /// hands the covered tags to the `<sce:default>`. `None` for a refusal in
+    /// force in every build, and then serialized as nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// 1-based row of the `<sce:refuse>` element. Skipped from
+    /// serialization, as every `line` on this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// The most refusals a variant states: a refused frame carries the ordinal of
+/// its rule in one byte (docs/adr/0100 §2.2).
+pub const MAX_REFUSALS: usize = 256;
+
+impl VariantRefusal {
+    /// Whether the refusal covers `tag`.
+    pub fn covers(&self, tag: u64) -> bool {
+        tag & self.mask == self.value
+    }
+}
+
 /// RFC §synth-5-B peek-byte — peek-byte dispatch shape on a
 /// `<sce:variant>`. When `Some` on `CodecVariant.peek_byte`, the tag
 /// reads the cursor's NEXT byte without advancing; the arm body codec
@@ -4736,6 +4788,13 @@ pub struct CodecVariant {
     /// tag domain isn't fully covered by `arms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_arm: Option<VariantArm>,
+    /// The refusals of the variant (`<sce:refuse>`, docs/adr/0100 §2), in
+    /// document order: a decode refuses a tag no arm names and a refusal in
+    /// force covers, with the ordinal of the first such refusal. Empty for a
+    /// variant that refuses no tag, and then left out of the serialized model,
+    /// so a document that does not use it keeps its `--emit-ast` bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refusals: Vec<VariantRefusal>,
     /// RFC §synth-5-B peek-byte — peek-byte mode dispatch
     /// (Zenoh response/request body MID). `Some` ⇒ variant tag reads
     /// `peek_byte`'s next-byte view (carrier is the cursor's next
@@ -4748,6 +4807,23 @@ pub struct CodecVariant {
 }
 
 impl CodecVariant {
+    /// The refusals in force in every build: those that name no feature
+    /// (docs/adr/0100 §2.2), with their ordinals.
+    pub fn unconditional_refusals(&self) -> impl Iterator<Item = (usize, &VariantRefusal)> {
+        self.refusals
+            .iter()
+            .enumerate()
+            .filter(|(_, refusal)| refusal.feature.is_none())
+    }
+
+    /// Whether the variant dispatches on a flag of the byte it peeks
+    /// (`<sce:peek-byte>`) and has no `<sce:default>`: the element an
+    /// `until="unmatched"` list reads (docs/adr/0100 §5.1), whose own decode
+    /// answers a tag no arm names and no refusal covers with `TagUnmatched`.
+    pub fn is_peek_without_default(&self) -> bool {
+        self.peek_byte.is_some() && self.default_arm.is_none()
+    }
+
     /// The arms a build without their feature crosses (docs/adr/0072,
     /// amendment of 2026-12-15), the catch-all last where it is one.
     pub fn crossed_arms(&self) -> impl Iterator<Item = &VariantArm> {

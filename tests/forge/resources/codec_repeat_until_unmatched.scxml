@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §5): a list of network-like
+     messages followed by a transport-like message, a list no count measures
+     and that ends before the first byte whose id no message names.
+
+     Wire shape:
+       sn          uint8
+       messages    up to 3 of codec_repeat_until_unmatched_message, each
+                   beginning with the id 0x1d or 0x1e
+       keep_alive  uint8, fixed 0x04: the id 4 names no message, so the
+                   list ends before it
+
+     The bytes a message begins with (ids 0x1d, 0x1e and the refused 0x1f)
+     and the byte keep_alive is are disjoint, which the build checks. A
+     message id 0x1f is refused, a fourth message is past max-count, and a
+     byte other than 0x04 after the list is no keep_alive. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_repeat_until_unmatched">
+  <sce:import src="codec_repeat_until_unmatched_message.scxml" kind="codec" as="codec_repeat_until_unmatched_message"/>
+  <datamodel>
+    <sce:field id="sn" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:repeat id="messages" type="codec_repeat_until_unmatched_message" sce:byte="1" until="unmatched" max-count="3"/>
+    <sce:field id="keep_alive" sce:type="uint8" sce:byte="2" sce:bit-size="8" sce:fixed="0x04"/>
+  </datamodel>
+</scxml>

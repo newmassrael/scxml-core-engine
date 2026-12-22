@@ -1669,6 +1669,13 @@ pub(super) fn render(
                             "wrap": wrap,
                         })
                     }
+                    // docs/adr/0100 §5.1: refused by name before a Swift codec
+                    // renders (`prints_until_unmatched`).
+                    CountRef::UntilUnmatched => unreachable!(
+                        "the list '{}' ends before a byte its element names no arm for, which \
+                         Swift refuses before it renders",
+                        f.id
+                    ),
                     CountRef::UntilEof => serde_json::json!({
                         "kind": "until_eof",
                         "element": element,
