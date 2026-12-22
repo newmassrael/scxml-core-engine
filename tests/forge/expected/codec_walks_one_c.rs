@@ -145,6 +145,9 @@ impl<S: CodecWalksOneCStorage> Default for CodecWalksOneCIn<S> {
     }
 }
 
+// `CodecWalksOneC` is not a table of its value's layout (docs/adr/0180, D1):
+// the chain `extensions` keeps the body of the identity `0x41` as its view (keep="stamp"), which no table's walker reads, so every build reads and writes it by its printed body.
+
 /// How the chain `extensions` is read (docs/adr/0136): where it ends, and
 /// how each entry is read, what it carries to the next and the kinds the
 /// gates ask of it, each a part of this type, so the runtime's read of the
@@ -610,6 +613,61 @@ pub type CodecWalksOneCExtensionsWalk = super::codec_walks_entry::CodecWalksEntr
 /// entry of each rank by, which the view's read hands the walk of its hook.
 const CODEC_WALKS_ONE_C_EXTENSIONS_SITE_RULE: ::sce_forge_runtime::codec::ChainSiteRule<::sce_forge_runtime::codec::AdmitsReading<super::shared_bodies::SetChains, super::shared_bodies::SetBodies>> = ::sce_forge_runtime::codec::ChainSiteRule::new(&CODEC_WALKS_ONE_C_EXTENSIONS_SITE, super::shared_bodies::SetChains::SCAN_E66935398A102169, ::sce_forge_runtime::codec::AdmitsReading::new(super::shared_bodies::SetChains::ADMIT_66DE4C77C7BDFA3C).placing(super::shared_bodies::SetChains::PLACES_7F3C06C805774099, ::sce_forge_runtime::codec::NO_PLACES));
 
+
+/// The keep of the bodies the view keeps of the chain as their views
+/// (docs/adr/0180, D6, amendment of 2026-12-22): each the view of the
+/// codec its field names, read once where the walk reads the body.
+struct CodecWalksOneCExtensionsKept<'k, 'a> {
+    stamp: &'k mut ::sce_forge_runtime::codec::Maybe<super::codec_walks_stamp::CodecWalksStampView<'a>>,
+}
+
+impl<'k, 'a, H: ?Sized + super::shared_bodies::SetBodiesHook<'a>> ::sce_forge_runtime::codec::KeepsBodies<'a, H> for CodecWalksOneCExtensionsKept<'k, 'a> {
+    const KEEPS: bool = true;
+    const SLOTS: usize = 1;
+
+    #[inline(always)]
+    fn keeps(&self, slot: usize) -> bool {
+        (1..2).contains(&slot)
+    }
+
+    #[inline(always)]
+    fn keep(
+        &mut self,
+        frame: &mut ::sce_forge_runtime::codec::SceReader<'a>,
+        hook: &mut H,
+        entry_of: (&'static ::sce_forge_runtime::codec::ChainSite, u64),
+        number: u8,
+        body: &'a [u8],
+        refuse_unread: bool,
+        slot: usize,
+    ) -> Result<(), ::sce_forge_runtime::codec::Refusal> {
+        match slot {
+            1 => {
+                const NUMBER: u8 = ::sce_forge_runtime::codec::codec_number(
+                    <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodies>::CODECS,
+                    "codec_walks_stamp",
+                );
+                if number == NUMBER {
+                    let view = ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(body, refuse_unread)?;
+                    ::sce_forge_runtime::codec::show_body(frame, hook, entry_of, &view, body);
+                    self.stamp.set(view);
+                } else {
+                    <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodiesShown<'a, H>>::read(
+                        frame, hook, entry_of, number, body, refuse_unread,
+                    )?;
+                    *self.stamp = ::sce_forge_runtime::codec::read_known_body::<super::codec_walks_stamp::CodecWalksStampWalk>(body, refuse_unread)
+                        .ok()
+                        .into();
+                }
+                Ok(())
+            }
+            _ => <super::shared_bodies::SetBodies as ::sce_forge_runtime::codec::ChainBodiesShown<'a, H>>::read(
+                frame, hook, entry_of, number, body, refuse_unread,
+            ),
+        }
+    }
+}
+
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -618,7 +676,7 @@ pub struct CodecWalksOneCView<'a> {
     pub extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>,
     pub trailer: u8,
     pub shared: ::sce_forge_runtime::codec::Maybe<super::codec_walks_entry::CodecWalksEntryView<'a>>,
-    pub stamp: ::sce_forge_runtime::codec::Maybe<super::codec_walks_entry::CodecWalksEntryView<'a>>,
+    pub stamp: ::sce_forge_runtime::codec::Maybe<super::codec_walks_stamp::CodecWalksStampView<'a>>,
 }
 #[allow(dead_code)]
 impl<'a> CodecWalksOneCView<'a> {
@@ -708,13 +766,14 @@ impl<'a> CodecWalksOneCView<'a> {
         };
         _out.shared = ::sce_forge_runtime::codec::Maybe::none();
         _out.stamp = ::sce_forge_runtime::codec::Maybe::none();
-        let mut _slots_extensions: [&mut ::sce_forge_runtime::codec::Maybe<super::codec_walks_entry::CodecWalksEntryView<'a>>; 2] = [&mut _out.shared, &mut _out.stamp];
+        let mut _slots_extensions: [&mut ::sce_forge_runtime::codec::Maybe<super::codec_walks_entry::CodecWalksEntryView<'a>>; 1] = [&mut _out.shared];
+        let _bodies_extensions = CodecWalksOneCExtensionsKept { stamp: &mut _out.stamp };
         #[allow(clippy::needless_late_init)]
         let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_walks_entry::CodecWalksEntryWalk, 0>, { usize::MAX }, 1>;
         {
             let _rest = cursor.rest();
             let mut _first = None;
-            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _> = ::sce_forge_runtime::codec::Kept::new([]).keeping(&mut _slots_extensions).heading(&mut _first);
+            let mut _keep: ::sce_forge_runtime::codec::Kept<'_, super::codec_walks_entry::CodecWalksEntryView<'_>, 0, _, _, _> = ::sce_forge_runtime::codec::Kept::new([]).keeping(&mut _slots_extensions).keeping_bodies(_bodies_extensions).heading(&mut _first);
             let _count = ::sce_forge_runtime::codec::ChainHook::walk::<super::codec_walks_entry::CodecWalksEntryWalk, _, 0>(_hook, cursor, CODEC_WALKS_ONE_C_EXTENSIONS_SITE_RULE, &mut _keep);
             let _first_end = _keep.first_end();
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::scanned(ListView::new(_rest, _count, []), _first, _first_end).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
