@@ -1080,9 +1080,10 @@ A suite's `<sce:codec-binding>` whose `type` is no codec the suite imports, an e
 schema among them, or a codec no system port of the suite carries, one that binds a
 type twice, and one whose module's closure meets another module's or a type the types
 module defines are `test-profile/codec-binding` (docs/adr/0102, section 1.3). A
-backend generates no document whose type is a codec message type yet: a template of
-one, a component that uses such a template and a configuration whose system port
-carries one are `generate/unsupported-feature` on every backend.
+backend that `codegen_matrix::CODEC_MESSAGE_BACKENDS` does not list (Rust is listed)
+generates no document whose type is a codec message type: a template of one, a
+component that uses such a template and a configuration whose system port carries one
+are `generate/unsupported-feature` on it, naming the language.
 A `test-component` is held to the refusals of docs/adr/0091 §3 and
 `docs/SCE_TEST_PROFILE.md` §8.2 and §11.5 before any rule of the data model or of the
 statechart is asked of it. A native condition (`cpp:`, `kt:`) is

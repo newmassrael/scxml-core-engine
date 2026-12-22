@@ -8994,3 +8994,18 @@ so every `RunWalk` a consumer implements, and every call of `each` it makes, is 
   pairs for `tools/mcu_stack/worst_case_stack.py` (`--dyn`).
 - **What an image holds of a walk's callback:** one function for each closure type lent to a walk, and no table, shim
   or relocation of one, where a `&mut dyn FnMut` put all three in for each closure type.
+## A read to the end of the frame is the last read of its codec (ADR 0102, amendment of 2026-12-22)
+
+Landing: the commit that adds this section. No byte a codec reads or writes changes. What changes is which documents
+are accepted: a list read until the frame ends (`<sce:repeat until-eof="true">`) is held where a `tail` already
+was, as the last read of its codec.
+
+- **No field after a list read to the end.** A field declared after such a list is never read, since the list's
+  read takes every byte left, so the document is refused at the list's `count` (`validation/attribute-rule-violated`,
+  naming the field after it), where its `until-eof` is written. Give the list a count the codec reads
+  (`count="<field>"`) or declare the list last.
+- **No variant after a read to the end.** A codec whose variant's arm would be read after a list read to the end or a
+  `tail` is refused at that element the same way, the arm being what is read after it.
+- **A list read to the end may hold an element that reads to the end only as its last**, which the encode of a
+  value holds. A value that places one elsewhere writes octets that decode to another value; the codec's encode is to
+  refuse it, a refusal ADR 0102's amendment of 2026-12-22 names as owed. Every decoded frame holds the rule already.

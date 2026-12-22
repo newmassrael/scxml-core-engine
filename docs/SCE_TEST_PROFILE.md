@@ -355,9 +355,11 @@ parameter it takes is bound to a value. This is -1's rule for sending (-1 §22.2
 The types of messages are those of `event-schema` and `enum` documents, and of `codec` documents, whose message type is
 the codec's record view (ADR 0102 §1.1): its presented entries, in declaration order, each of the type its encoding
 gives it, derived once by the build (`forge::record_view`). What each entry of a codec is, is ADR 0102 §4: content-line
-§4.1, CBOR §4.3 and binary §4.4 as amended 2026-12-21. A record the view derives that no document declares (a line
-record, the union of a variant's arms and its tag's enum, the record of a catch-all arm) is a record of this table as a
-declared one is. A codec whose value is not read from its octets alone, one that takes a flag input or its variant's
+§4.1, CBOR §4.3 and binary §4.4 as amended 2026-12-21 and 2026-12-22 (a flag a header byte shares with flags the
+encoding derives is a field of its own, `<carrier>_<flag>`, a `bool` of one bit; a chain ended by a flag of its entries
+is a list of entries that hold none of it; the tag a catch-all arm read from a part of a byte is the narrowest unsigned
+integer of its bits). A record the view derives that no document declares (a line record, the union of a variant's
+arms and its tag's enum, the record of a catch-all arm) is a record of this table as a declared one is. A codec whose value is not read from its octets alone, one that takes a flag input or its variant's
 tag from its caller, is no message type, and one an entry of which has no type of the profile is refused naming the
 entry (`generate/unsupported-feature`). The exporter writes them into the types module (ADR 0091 C2) as:
 

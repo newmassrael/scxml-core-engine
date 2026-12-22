@@ -758,7 +758,9 @@ fixes; a flag the encoding derives from a field that holds other bits (a gate's 
 and a chain ended by a flag of its entries, since a record holds no part of a field; a catch-all arm whose tag is a part
 of a byte; two arms that read one body by one alias, whose cases would take one name (import the body once per arm);
 and a text read by a grammar (`sce:encoding="grammar"`), whose value no table of §4 gives a record. Two records the
-views derive under one name are `validation/duplicate-id`.
+views derive under one name are `validation/duplicate-id`. (The amendment of 2026-12-22 lifts the refusals of a flag in a
+field that holds other bits, of a chain ended by a flag of its entries and of a catch-all arm whose tag is a part of a
+byte.)
 
 **Step 2 as it landed.**
 
@@ -778,3 +780,63 @@ views derive under one name are `validation/duplicate-id`.
   trace's input is read by (`trace_check::read_canonical`); the Rust codec's own decode converted to the view is
   generated with step 5, which writes the conversion, and holds C-2 through it from then. `codec_cbor_composed` is
   outside C-2: a float has no type of the profile (TP §8.1).
+
+## Amendment, 2026-12-22: the bits a header shares, a chain its entries end, and a tag in a part of a byte
+
+A protocol packs its message's identifier and the flags that announce what follows into one header byte, ends its
+chain of extensions by a flag of each entry, and reads a message's identifier from the first byte of the message's
+own body. Three refusals of the amendment of 2026-12-21 stood in the way of such a protocol, though each element they
+refused is one the encoding derives or one the value says as a field of its own, which §1.1's rule, no element the
+encoding derives, already decides. This amendment lifts them by that rule and adds the acceptance of a batch read to
+the end of its frame.
+
+**A flag in a carrier that holds other bits.** A carrier of flags none of which the encoding derives is held whole, as
+before. Any other carrier is held by the flags the encoding does not derive, each a field of the view of its own,
+`<carrier>_<flag>` in snake case: a `bool` of one bit, the narrowest unsigned integer that holds its bits otherwise.
+The flags the encoding derives are the ones the codec's roles derive (a gate's flag, a fixed flag, the bits of a tag, a
+flag bound to an input the body it is bound to says) and the ones the codec's holder writes (a chain's continuation
+flag of its entries; the tag a variant reads from its arm's first byte). The roles are the ones the codec's encode is
+printed by, each codec it holds read from its document (`codec_roles_of_document`), so a flag bound to an input a body
+says is derived in the view as it is in the encode. A body whose fields its inputs gate holds each such field as an
+optional one, as a gated field of any codec is, and a gated list is `optional<list<T>[N]>`. The codec's own encode
+writes every derived bit back: the door writes a carrier from its parts with the derived bits clear, and a part of more
+than one bit past its bits is a value the codec cannot carry, which the door refuses as a codec failure (§2.3). A
+carrier of a derived flag that holds a bit no flag names stays refused by name, since no field of the view would hold
+that bit.
+
+**A chain ended by a flag of its entries** is a `list` of the entry's view, bounded by its `max-depth`, each entry
+holding none of the flag: the chain sets it on every entry but the last, from its place in the list.
+
+**A catch-all arm whose tag is a part of a byte.** The record `<codec>_other` holds the tag it read under the flag's
+name, as the narrowest unsigned integer of the flag's bits (five bits are a `uint8`), whether the flag is one of a
+carrier of the codec (`tag="header.enc"`) or of the arm's first byte (`tag="peek.mid"`, `<sce:peek-byte>`). The encode
+refuses a value past the flag's bits, and one that names a declared arm's tag, which is that arm's value and would give
+the view two spellings of one frame (the codec's own unknown-tag type, Rust's `<Codec>UnknownTag::new`). Where the tag
+is read from the arm's first byte, the body of each arm holds none of that flag in its view, and the door writes the
+arm's tag, or the tag the record of the catch-all arm holds, into the body's first byte, since the body's encode writes
+the byte it holds; an arm whose view holds no field and whose body does not fix that flag is refused by name in the
+door. A variant whose tag leaves flags out of its field (`tag-except`) keeps its refusal.
+
+**A read to the end inside an element of a list read to the end.** A decode is greedy: an element whose own read runs
+to the end of the frame (a list read until the frame ends, a tail) leaves nothing for an element after it, so a list
+read to the end holds such an element only as its last. The document holds what it can by itself: a read to the end is
+the last read of its codec, no field and no variant after it (`validate_codec_tail_is_last`, which held a tail to it
+and now holds a list read until the frame ends, and `validate_codec_read_to_end_has_no_variant`), refused at the
+element as `validation/attribute-rule-violated`. A value that places an element that reads to the end before the last
+element of a list read to the end has octets that decode to another value: the codec's encode refuses it, a refusal of
+the totality analysis (docs/adr/0065 §2) every printer writes, with a predicate per codec of whether a value of it
+reads to the end. That refusal is owed, as step 1b, landed next; it is the codec's, not the door's, whose conversion
+would otherwise hold a second rule of the codec. Every decoded frame round-trips meanwhile, since a decode places such
+an element last.
+
+**Acceptance.** The fixture of `sce-build/tests/fixtures/test_profile/codec_message/` gains an envelope, a variant
+that reads the five-bit identifier at bit 0 from its arm's first byte, over a call (a header byte of a fixed identifier
+and three derived flags, a body whose two fields two of them announce, a variable-length integer, and a chain of
+extensions ended by an entry flag and gated by the third) and a cast (a header that holds two flags the value says),
+with a catch-all arm; an extension whose variant is on a two-bit flag of its header, with a catch-all arm; and a batch,
+a list of units read to the end of the frame, each unit a variant on the five-bit identifier of its header, whose last
+unit may be a carry that reads its envelopes to the end. The port type carries the envelope and the batch both ways and
+the suite binds both. The view of each is held by `a_codec_is_a_message_type.rs`; the round trip, octets decoded by
+the codec's own decode into the view and the view encoded by its own encode to the same octets, of a frame of each
+shape, a catch-all arm of each tag shape among them, and the door's refusal of a tag and a flag past their bits, by
+`backends/rust/tests/tests/a_codec_message_crosses_its_door.rs`.
