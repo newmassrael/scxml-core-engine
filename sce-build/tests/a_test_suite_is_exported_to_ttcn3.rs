@@ -453,19 +453,19 @@ fn the_keepalive_suite_is_exported() {
     assert_eq!(export.suite, "keepalive_suite");
     for (function, start) in [
         (
-            "f_keepalive_tester_in_keepalive_configuration",
+            "f_keepalive_tester",
             "keepalive.start(int2float(lease * 1000000 / per) / 1000000.0);",
         ),
         (
-            "f_keepalive_tester_in_keepalive_configuration",
+            "f_keepalive_tester",
             "keepalive.start(int2float((lease * 3) * 1000000 / 2) / 1000000.0);",
         ),
         (
-            "f_zero_divisor_tester_in_zero_divisor_configuration",
+            "f_zero_divisor_tester",
             "keepalive.start(int2float(lease * 1000000 / spare) / 1000000.0);",
         ),
         (
-            "f_negative_lease_tester_in_negative_lease_configuration",
+            "f_negative_lease_tester",
             "keepalive.start(int2float((per - lease) * 1000000) / 1000000.0);",
         ),
     ] {
