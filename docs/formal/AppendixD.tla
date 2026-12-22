@@ -103,6 +103,8 @@
 (*   HistoryEntryInactive  what a history stands for is entered with its   *)
 (*                    ancestors below its parent that are not active, else *)
 (*                    with every one of them (docs/adr/0191)               *)
+(*   CallsComplete    the environment completes a call that waits: its     *)
+(*                    completion comes onto the external queue (Complete)  *)
 (* and the parts of the value modules, which a document's model takes out  *)
 (* as these are (Values.tla, Checked.tla, Map.tla, Effects.tla).           *)
 (*                                                                         *)
@@ -148,6 +150,15 @@
 (* (assume-guarantee, Abadi and Lamport 1995): the events each answers go  *)
 (* onto the queues, and whether the chart kept the precondition of each    *)
 (* call is told (kept), which CallsKeepPreconditions asks of every call.   *)
+(* A call of an operation that waits (docs/adr/0243, D1) answers at its    *)
+(* start what its start does: the refusal of a precondition it checks, or  *)
+(* the state its contract leaves the seam in, the call placed at its       *)
+(* start. Its completion, the event of the same outcome, is held (awaited) *)
+(* with the state that made the call; a step of the environment puts it    *)
+(* onto the external queue (Complete) after any other step, and the exit   *)
+(* of that state drops it first, as the cancel of the invocation drops a   *)
+(* completion that comes after it. Each completion held is owed its        *)
+(* coming, as a call is owed its answer (LiveSpec).                        *)
 (* Not modelled, and refused by name where a document has one: an          *)
 (* invocation of a child session or of a peer and of any other host        *)
 (* feature, finalize and autoforward, the cancel event of a parent         *)
@@ -162,8 +173,9 @@
                          intq: Seq($event), extq: Seq($event), delayed: Seq($pending),
                          armed: Seq($pending), event: $event, phase: Str, calls: Seq($call),
                          cut: Bool, made: Seq($made), inv: Set(Str)};
-  @typeAlias: answer = {intq: Seq($event), extq: Seq($event), services: $services,
-                        kept: Bool, cut: Bool};
+  @typeAlias: awaited = {state: Str, events: Seq($event)};
+  @typeAlias: answer = {intq: Seq($event), extq: Seq($event), wait: Seq($awaited),
+                        services: $services, kept: Bool, cut: Bool};
   @typeAlias: told = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
   @typeAlias: result = {m: $machine, told: $told};
   @typeAlias: selection = {ts: Seq(Int), raise: Seq($event), cut: Bool};
@@ -291,7 +303,9 @@ CONSTANTS
     \* @type: Bool;
     EntryUpToActive,
     \* @type: Bool;
-    HistoryEntryInactive
+    HistoryEntryInactive,
+    \* @type: Bool;
+    CallsComplete
 
 LOCAL INSTANCE DocumentTables
 LOCAL INSTANCE Effects
@@ -335,10 +349,15 @@ VARIABLES
     invoking,
     \* the state of the seams the document calls, which only a call moves
     \* @type: $services;
-    services
+    services,
+    \* the completions of the calls that wait, each with the state that made
+    \* its call, in the order the calls were made
+    \* @type: Seq($awaited);
+    awaited
 
 vars == <<configuration, historyValue, datamodel, internalQueue, externalQueue,
-          delayed, currentEvent, phase, told, arrived, outcome, invoking, services>>
+          delayed, currentEvent, phase, told, arrived, outcome, invoking, services,
+          awaited>>
 
 \* @type: Set(Str);
 Histories == {s \in States : Kind[s] = "history"}
@@ -857,6 +876,16 @@ Settled == phase = "loop" /\ MacrostepDone(Machine) /\ invoking = {} /\ external
 \* @type: Set($data);
 TurnOpened == IF Settled THEN Sample(FALSE, datamodel) ELSE {datamodel}
 
+\* The completions of aw whose call's state is not among the states exited:
+\* the exit of a state cancels its invocations, and a completion that comes
+\* after the cancel is dropped (docs/adr/0243, D1).
+\* @type: (Seq($awaited), Seq(Str)) => Seq($awaited);
+NotCancelled(aw, exited) ==
+    LET \* @type: (Seq($awaited), $awaited) => Seq($awaited);
+        KeepOne(acc, w) ==
+            IF \E j \in DOMAIN exited : exited[j] = w.state THEN acc ELSE Append(acc, w)
+    IN FoldSeqLeftStrict(KeepOne, <<>>, aw)
+
 \* @type: $result => Bool;
 Becomes(r) ==
     /\ configuration' = r.m.conf
@@ -870,6 +899,7 @@ Becomes(r) ==
     /\ told' = r.told
     /\ invoking' = r.m.inv
     /\ services' = services
+    /\ awaited' = NotCancelled(awaited, r.told.exited)
 
 \* §scxml-D-interpret, before the datamodel is bound.
 \* @type: Bool;
@@ -887,6 +917,7 @@ Init ==
     /\ outcome = None
     /\ invoking = Unstarted.inv
     /\ services \in ServicesStart
+    /\ awaited = <<>>
 
 \* Each kind of step the interpreter takes is a guard, a predicate of the
 \* current state, and its result, a function of the current state; the
@@ -955,17 +986,18 @@ StopOutcome ==
             THEN s ELSE found
     IN FoldSeqLeftStrict(Top, None, DocumentOrder)
 
-\* The answer of no call: nothing queued, the seams as they are, the
-\* precondition kept and nothing cut.
+\* The answer of no call: nothing queued, no completion held, the seams as
+\* they are, the precondition kept and nothing cut.
 \* @type: $services => $answer;
-NoAnswer(sv) == [intq |-> <<>>, extq |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
+NoAnswer(sv) ==
+    [intq |-> <<>>, extq |-> <<>>, wait |-> <<>>, services |-> sv, kept |-> TRUE, cut |-> FALSE]
 
 \* The answer b of a call made after the calls that answered a: its events
-\* after theirs, the seams as b leaves them.
+\* and the completions it holds after theirs, the seams as b leaves them.
 \* @type: ($answer, $answer) => $answer;
 AnswerAfter(a, b) ==
-    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, services |-> b.services,
-     kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
+    [intq |-> a.intq \o b.intq, extq |-> a.extq \o b.extq, wait |-> a.wait \o b.wait,
+     services |-> b.services, kept |-> a.kept /\ b.kept, cut |-> a.cut \/ b.cut]
 
 \* §scxml-D-mainEventLoop, once the macrostep is done: every state of m.inv
 \* in entry order invokes, each from the state the seams are in after the
@@ -1011,9 +1043,10 @@ Stop ==
     CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
 \* The calls the macrostep left to make, made: one answer of them, its events
-\* onto the queues and the seams in the state it leaves them in. What a seam
-\* answers is its contract's to choose, so the step is the environment's
-\* choice of an answer, taken where the interpreter makes the calls.
+\* onto the queues, the completions of the calls that wait held, and the
+\* seams in the state it leaves them in. What a seam answers is its
+\* contract's to choose, so the step is the environment's choice of an
+\* answer, taken where the interpreter makes the calls.
 \* @type: Bool;
 Call ==
     /\ CanInvoke
@@ -1021,6 +1054,7 @@ Call ==
     /\ \E a \in InvokeAnswers :
            /\ internalQueue' = internalQueue \o a.intq
            /\ externalQueue' = externalQueue \o a.extq
+           /\ awaited' = awaited \o a.wait
            /\ services' = a.services
     /\ invoking' = {}
     /\ told' = NoTold
@@ -1053,7 +1087,7 @@ Due(i) ==
     /\ datamodel' \in IF delayed[i].out = <<>> THEN TurnOpened ELSE {datamodel}
     /\ told' = [NoTold EXCEPT !.called = delayed[i].out]
     /\ UNCHANGED <<configuration, historyValue, currentEvent,
-                   phase, arrived, outcome, invoking, services>>
+                   phase, arrived, outcome, invoking, services, awaited>>
 
 \* The environment: the event e comes from outside, while fewer than
 \* MaxOutside have; where ArriveSettled holds, to a settled machine, and
@@ -1067,7 +1101,34 @@ Arrive(e) ==
     /\ datamodel' \in TurnOpened
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, internalQueue, delayed,
-                   currentEvent, phase, outcome, invoking, services>>
+                   currentEvent, phase, outcome, invoking, services, awaited>>
+
+\* A completion held may come: the machine is running, and settled where
+\* ArriveSettled holds, as an event from outside comes.
+\* @type: Bool;
+CompleteReady == phase = "loop" /\ (ArriveSettled => Settled)
+
+\* The environment: the completion of the i-th call that waits comes, its
+\* events onto the external queue, and to a settled machine it opens a turn
+\* (TurnOpened), as an event from outside does (docs/adr/0243, D1). Never
+\* where CallsComplete is false.
+\* @type: Int => Bool;
+Complete(i) ==
+    /\ CallsComplete
+    /\ CompleteReady
+    /\ externalQueue' = externalQueue \o awaited[i].events
+    /\ awaited' = SubSeq(awaited, 1, i - 1) \o SubSeq(awaited, i + 1, Len(awaited))
+    /\ datamodel' \in TurnOpened
+    /\ told' = NoTold
+    /\ UNCHANGED <<configuration, historyValue, internalQueue, delayed,
+                   currentEvent, phase, arrived, outcome, invoking, services>>
+
+\* Some completion held may come.
+\* @type: Bool;
+CanComplete == CallsComplete /\ CompleteReady /\ awaited # <<>>
+
+\* @type: Bool;
+Completes == \E i \in DOMAIN awaited : Complete(i)
 
 \* What the interpreter does, as against its environment.
 \* @type: Bool;
@@ -1079,6 +1140,7 @@ Next ==
     \/ Call
     \/ \E i \in DOMAIN delayed : Due(i)
     \/ \E e \in Outside : Arrive(e)
+    \/ Completes
 
 \* @type: Bool;
 Spec == Init /\ [][Next]_vars
@@ -1100,20 +1162,24 @@ StepEnabled ==
     \/ CanExternal /\ Moves(ExternalResult)
     \/ CanStop /\ (Moves(StopResult) \/ StopOutcome # outcome)
 
-\* The interpreter is not starved, and a call it makes returns; the rest of
-\* the environment is owed nothing. The first is WF_vars(Step) by its
+\* The interpreter is not starved, a call it makes returns, and a call that
+\* waits completes; the rest of the environment is owed nothing. The first is WF_vars(Step) by its
 \* definition, []<>~ENABLED <<Step>>_vars \/ []<><<Step>>_vars (Lamport,
 \* Specifying Systems, 8.4), with StepEnabled for the enabledness: TLC
 \* evaluates ENABLED without the caching of its other evaluation, and through
 \* the folds of the algorithm that does not end in time. The second is the
 \* seams' own assumption, apart from the interpreter's (docs/adr/0169, D10):
 \* WF_vars(Call) with CanInvoke for the enabledness, so a call withheld by
-\* CutHere, or one no answer is allowed, is unfair, as a cut step is.
+\* CutHere, or one no answer is allowed, is unfair, as a cut step is. The
+\* third is the same assumption of the seams of the calls that wait
+\* (docs/adr/0243, D1): WF_vars(Completes) with CanComplete for the
+\* enabledness.
 \* @type: Bool;
 LiveSpec ==
     /\ Spec
     /\ []<>(~StepEnabled) \/ []<><<Step>>_vars
     /\ []<>(~CanInvoke) \/ []<><<Call>>_vars
+    /\ []<>(~CanComplete) \/ []<><<Completes>>_vars
 
 \* The chart keeps what each seam it calls assumes of it: wherever the calls
 \* are made, every answer they may give kept every precondition. The
