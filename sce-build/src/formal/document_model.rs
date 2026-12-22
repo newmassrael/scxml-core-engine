@@ -551,6 +551,27 @@ pub enum Construct {
     /// `_event.origin`, by its name, whose origins the exploration does not
     /// name (docs/adr/0214, the amendment of 2026-12-09, S14).
     OutsideOrigin(String),
+    /// A journal states take (`sce:takes`, docs/adr/0243, D5) of a machine
+    /// read with no deployment, which alone says what events are entries of
+    /// it: the journal and the states that take it.
+    TakenUnplaced {
+        journal: String,
+        states: Vec<String>,
+    },
+    /// A journal states take that the machine its deployment places does not
+    /// follow (`follows:`): the journal and the states that take it.
+    TakenUnfollowed {
+        journal: String,
+        states: Vec<String>,
+    },
+    /// An event that is an entry of a journal a state takes and of another
+    /// journal the machine follows (docs/adr/0243, D5): the model holds an
+    /// event by its name, which names no journal, so it cannot hold one of
+    /// them and hand the other. The event and the journals.
+    TakenShared {
+        event: String,
+        journals: Vec<String>,
+    },
     /// A state id holding a `.`: Appendix D names a done event by the id as
     /// one token, and a descriptor of it would be split into several.
     DottedStateId(String),
@@ -718,6 +739,27 @@ impl fmt::Display for Construct {
                 "an event from outside whose origin the exploration names none of: `{event}` \
                  comes to a document that reads `_event.origin` (<sce:origin> under its \
                  <sce:event>, docs/adr/0214, the amendment of 2026-12-09, S14)"
+            ),
+            Construct::TakenUnplaced { journal, states } => write!(
+                f,
+                "the journal `{journal}` is taken by the states `{}` (sce:takes), and the \
+                 machine is read with no deployment, which alone says what events are entries \
+                 of it (docs/adr/0243, D5)",
+                states.join("`, `")
+            ),
+            Construct::TakenUnfollowed { journal, states } => write!(
+                f,
+                "the journal `{journal}` is taken by the states `{}` (sce:takes), and the \
+                 machine does not follow it (`follows:`), so no entry of it comes \
+                 (docs/adr/0243, D5)",
+                states.join("`, `")
+            ),
+            Construct::TakenShared { event, journals } => write!(
+                f,
+                "the event `{event}` is an entry of the journals `{}`, a state takes one of \
+                 them, and the model holds an event by its name, which names no journal \
+                 (docs/adr/0243, D5)",
+                journals.join("`, `")
             ),
             Construct::DottedStateId(id) => write!(
                 f,
@@ -923,9 +965,28 @@ fn placed(
     .map_err(|refused| refusal(refused.source))?;
     let config =
         crate::mesh::deploy::parse_deploy(deployment).map_err(|refused| refusal(refused.into()))?;
-    crate::mesh::topology::find_machine_bindings(&config, &config.machine_key_for(&model.name))
-        .map(|_bindings| ())
-        .map_err(|refused| refusal(refused.into()))
+    let machine = config.machine_key_for(&model.name);
+    crate::mesh::topology::find_machine_bindings(&config, &machine)
+        .map_err(|refused| refusal(refused.into()))?;
+    // docs/adr/0243, D5: which events a state that takes a journal holds from
+    // the machine is the deployment's to say, by the entries of each journal
+    // the machine follows. Read where a state takes one, as the build reads a
+    // followed machine's document.
+    if model.states.values().any(|state| !state.takes.is_empty()) {
+        let journals = crate::mesh::topology::followed_journal_entries(
+            &machine,
+            &config,
+            deployment.parent().unwrap_or_else(|| Path::new("")),
+            &crate::DocumentReading {
+                include_dirs: reading.include_dirs,
+                features: reading.features,
+                ..crate::DocumentReading::default()
+            },
+        )
+        .map_err(|refused| refusal(refused.into()))?;
+        model.followed_journals = Some(journals);
+    }
+    Ok(())
 }
 
 /// The model of `model`, read from `document` (the path the module names as
@@ -2730,6 +2791,12 @@ pub struct ModelTables {
     /// environment puts it on the external queue (AppendixD.tla's
     /// `Complete`), so the flat module holds at most this many at once.
     pub awaiting: Vec<String>,
+    /// `DocTakers` (docs/adr/0243, D5): the states that take each entry of a
+    /// journal a state takes, by the entry's event, each an event of
+    /// `events`: such an event comes from outside only while one of them is
+    /// active (AppendixD.tla's `Handed`). Empty for a document that takes no
+    /// journal.
+    pub takers: BTreeMap<String, BTreeSet<String>>,
     /// A seam the document calls explores integers: its calls read the
     /// constant `IntValues`, which the assumptions module declares.
     pub seam_integers: bool,
@@ -5664,6 +5731,33 @@ impl<'m> Writer<'m> {
             "Str -> $event",
             &function("s", &states, &done, &no_event),
         );
+        // docs/adr/0243, D5: an entry of a journal a state takes comes from
+        // outside only while a state that takes the journal is active
+        // (AppendixD.tla's Handed).
+        let takers = self.takers();
+        let taken_tags: Vec<String> = takers
+            .keys()
+            .map(|name| tla_string(&event_tag(name)))
+            .collect();
+        let taken_by: Vec<(String, String)> = takers
+            .iter()
+            .map(|(name, states)| {
+                let quoted: Vec<String> = states.iter().map(|state| tla_string(state)).collect();
+                (event_tag(name), format!("{{{}}}", quoted.join(", ")))
+            })
+            .collect();
+        define(
+            &mut text,
+            "Takers",
+            "Str -> Set(Str)",
+            &function(
+                "t",
+                &format!("{{{}}}", taken_tags.join(", ")),
+                &taken_by,
+                "{}",
+            ),
+        );
+        self.values.takers = takers;
         if self.carriage == Carriage::Originated {
             // docs/adr/0214, the amendment of 2026-12-09, S15: the origin of
             // an event, which `_event.origin` reads, of whatever name it is.
@@ -7496,6 +7590,80 @@ impl<'m> Writer<'m> {
             excepts.join(", "),
             binds.join(",\n        ")
         )
+    }
+
+    /// The states that take each entry of a journal a state of the document
+    /// takes (`sce:takes`, docs/adr/0243, D5), by the entry's event, each an
+    /// event of the module's table of names: AppendixD.tla's `Takers`. What
+    /// events are entries of a journal the deployment that places the machine
+    /// says ([`SCXMLModel::followed_journals`]). Refused for a journal of a
+    /// machine read with no deployment ([`Construct::TakenUnplaced`]), for one
+    /// the machine does not follow ([`Construct::TakenUnfollowed`]), and for
+    /// an event that is an entry of it and of another journal the machine
+    /// follows ([`Construct::TakenShared`]).
+    fn takers(&mut self) -> BTreeMap<String, BTreeSet<String>> {
+        const PLACE: &str = "the journals the states take";
+        let model = self.model;
+        let mut states: Vec<&crate::model::State> = model.states.values().collect();
+        states.sort_by_key(|state| state.document_order);
+        let mut taken: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for state in states {
+            for journal in &state.takes {
+                taken
+                    .entry(journal.as_str())
+                    .or_default()
+                    .push(state.id.clone());
+            }
+        }
+        let mut takers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (journal, states) in taken {
+            let Some(followed) = &model.followed_journals else {
+                self.refuse(
+                    PLACE,
+                    Construct::TakenUnplaced {
+                        journal: journal.to_string(),
+                        states,
+                    },
+                );
+                continue;
+            };
+            let Some(entries) = followed.get(journal) else {
+                self.refuse(
+                    PLACE,
+                    Construct::TakenUnfollowed {
+                        journal: journal.to_string(),
+                        states,
+                    },
+                );
+                continue;
+            };
+            let named: Vec<&String> = entries
+                .iter()
+                .filter(|event| self.events.contains(*event))
+                .collect();
+            for event in named {
+                let journals: Vec<String> = followed
+                    .iter()
+                    .filter(|(_, entries)| entries.contains(event))
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                if journals.len() > 1 {
+                    self.refuse(
+                        PLACE,
+                        Construct::TakenShared {
+                            event: event.clone(),
+                            journals,
+                        },
+                    );
+                    continue;
+                }
+                takers
+                    .entry(event.clone())
+                    .or_default()
+                    .extend(states.iter().cloned());
+            }
+        }
+        takers
     }
 
     /// The values of the event `name` from outside where it carries the data
@@ -11272,7 +11440,7 @@ fn case_text(arms: &[(String, String)]) -> String {
 /// argument and no variable once, where a definition a configuration gives a
 /// constant by (`Kind <- DocKind` in a `.cfg`) is evaluated again wherever
 /// it is read. Apalache reads the flat module, which reads no table.
-pub(super) const TABLES: [(&str, &str, &str); 16] = [
+pub(super) const TABLES: [(&str, &str, &str); 17] = [
     ("States", "States", "Set(Str)"),
     ("Kind", "Kind", "Str -> Str"),
     ("Parent", "Parent", "Str -> Str"),
@@ -11289,6 +11457,7 @@ pub(super) const TABLES: [(&str, &str, &str); 16] = [
     ("Structure", "Structure", "$structure"),
     ("Invokers", "Invokers", "Set(Str)"),
     ("ServicesStart", "ServicesStart", "Set($services)"),
+    ("Takers", "Takers", "Str -> Set(Str)"),
 ];
 
 /// The operators of Appendix D a document's module gives by its own, each
@@ -11427,6 +11596,7 @@ Agrees ==
     /\\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\\ CanComplete = Ref!CanComplete
+    /\\ \\A e \\in Outside : Handed(e) = Ref!Handed(e)
     /\\ Settled = Ref!Settled
     /\\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\\ StepEnabled = Ref!StepEnabled
@@ -12296,6 +12466,32 @@ mod tests {
                 "the event `e` comes from outside carrying a field of a kind the model holds no \
                  value of (docs/adr/0156, D17)",
             ),
+            (
+                Construct::TakenUnplaced {
+                    journal: "j".to_string(),
+                    states: vec!["a".to_string(), "b".to_string()],
+                },
+                "the journal `j` is taken by the states `a`, `b` (sce:takes), and the machine \
+                 is read with no deployment, which alone says what events are entries of it \
+                 (docs/adr/0243, D5)",
+            ),
+            (
+                Construct::TakenUnfollowed {
+                    journal: "j".to_string(),
+                    states: vec!["a".to_string()],
+                },
+                "the journal `j` is taken by the states `a` (sce:takes), and the machine does \
+                 not follow it (`follows:`), so no entry of it comes (docs/adr/0243, D5)",
+            ),
+            (
+                Construct::TakenShared {
+                    event: "e".to_string(),
+                    journals: vec!["j".to_string(), "k".to_string()],
+                },
+                "the event `e` is an entry of the journals `j`, `k`, a state takes one of them, \
+                 and the model holds an event by its name, which names no journal \
+                 (docs/adr/0243, D5)",
+            ),
         ] {
             assert_eq!(construct.to_string(), expected);
         }
@@ -12790,6 +12986,124 @@ topology:
             found
                 .iter()
                 .any(|refusal| refusal.contains("reads the cursor `cursor`")),
+            "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0243, D5: a state that takes a journal holds each entry of it
+    /// from the machine while no state that takes it is active. Which events
+    /// are its entries the deployment says, so the machine is read under the
+    /// deployment that places it, and the model gives Appendix D the states
+    /// that take each entry, whose arrival `Handed` holds to them. Turns red
+    /// if `placed` stops reading the followed journals, if the table of the
+    /// takers is left out or names another state, if the flat module's
+    /// `Arrive` stops asking `Handed`, or if a machine read with no
+    /// deployment, or one whose deployment does not follow the journal, is
+    /// modelled as if it took nothing.
+    #[test]
+    fn a_state_that_takes_a_journal_holds_its_entries_from_the_machine() {
+        let dir = tempfile::tempdir().expect("a directory of the documents");
+        let write_file = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).expect("the document is written");
+        };
+        write_file(
+            "voided.scxml",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="voided" sce:event-name="shelf.voided">
+  <datamodel sce:payload="none"/>
+</scxml>
+"#,
+        );
+        write_file(
+            "keeper.scxml",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="keeper" initial="busy" datamodel="ecmascript">
+  <state id="busy"><transition event="free" target="open"/></state>
+  <state id="open" sce:takes="receipts"><transition event="shelf.voided" target="done"/></state>
+  <final id="done"/>
+</scxml>
+"#,
+        );
+        let deploy = |follows: &str| {
+            format!(
+                r#"version: "1.0"
+streams:
+  receipts:
+    schemas: [voided.scxml]
+topology:
+  store:
+    machines:
+      keeper:
+        source: keeper.scxml
+        sessions: {{ key_from: none, idle_ms: 60000 }}
+        follows: [{follows}]
+"#
+            )
+        };
+        write_file("deploy.yaml", &deploy("receipts"));
+        let deployment = dir.path().join("deploy.yaml");
+        let shown = dir
+            .path()
+            .join("keeper.scxml")
+            .to_string_lossy()
+            .into_owned();
+        let deployed = Reading {
+            deployment: Some(deployment.as_path()),
+            ..Reading::default()
+        };
+        let placed = read_document(&shown, deployed).expect("the placed machine is read");
+        let journal = |events: &[&str]| {
+            BTreeMap::from([(
+                "receipts".to_string(),
+                events
+                    .iter()
+                    .map(|event| event.to_string())
+                    .collect::<BTreeSet<_>>(),
+            )])
+        };
+        assert_eq!(placed.followed_journals, Some(journal(&["shelf.voided"])));
+        let written = write(&placed, "keeper.scxml", Options::default()).expect("a model");
+        assert_eq!(
+            written.tables.takers,
+            BTreeMap::from([(
+                "shelf.voided".to_string(),
+                BTreeSet::from(["open".to_string()])
+            )])
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let tag = event_tag("shelf.voided");
+        for expected in [
+            format!(
+                "\\* @type: Str -> Set(Str);\nDocTakers == [t \\in {{\"{tag}\"}} |->\n    \
+                 CASE t = \"{tag}\" -> {{\"open\"}}\n      [] OTHER -> {{}}]\n"
+            ),
+            "Handed(e) ==\n    VariantTag(e) \\in DOMAIN DocTakers => \
+             DocTakers[VariantTag(e)] \\cap configuration # {}\n"
+                .to_string(),
+            "Arrive(e) ==\n    /\\ phase = \"loop\"\n    /\\ Handed(e)\n".to_string(),
+            "    Takers <- DocTakers,\n".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+
+        let alone = read_document(&shown, Reading::default()).expect("the document is read");
+        assert_eq!(alone.followed_journals, None);
+        let found = refused(&alone, Options::default());
+        assert!(
+            found.iter().any(|refusal| refusal
+                .contains("the journal `receipts` is taken by the states `open`")
+                && refusal.contains("read with no deployment")),
+            "{found:#?}"
+        );
+
+        write_file("deploy.yaml", &deploy(""));
+        let unfollowed = read_document(&shown, deployed).expect("the placed machine is read");
+        assert_eq!(unfollowed.followed_journals, Some(BTreeMap::new()));
+        let found = refused(&unfollowed, Options::default());
+        assert!(
+            found
+                .iter()
+                .any(|refusal| refusal.contains("the machine does not follow it")),
             "{found:#?}"
         );
     }

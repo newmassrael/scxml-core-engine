@@ -5871,6 +5871,19 @@ pub struct SCXMLModel {
     #[serde(skip)]
     pub principal_proved: bool,
 
+    /// docs/adr/0243, D5: the event of each entry of each journal the machine
+    /// follows (`follows:`), a machine's or an observed stream's, by the
+    /// journal, as the deployment that places the machine says them
+    /// (`crate::mesh::topology::followed_journal_entries`): which events a
+    /// state that takes a journal (`State::takes`) holds from the machine
+    /// while no such state is active. Set where a model of the machine is read
+    /// under its deployment (`crate::formal::document_model::read_document`)
+    /// where a state takes a journal, never by parsing, and `None` with no
+    /// deployment. Not serialized, as [`Self::principal_proved`] is not.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub followed_journals: Option<BTreeMap<String, BTreeSet<String>>>,
+
     /// docs/adr/0086, section 16.3: the `platform.class` of the machine this
     /// model is generated for, which chooses where it keeps every collection it
     /// holds: `Inline` on an `mcu` machine and on one generated with no

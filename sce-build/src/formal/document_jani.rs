@@ -580,6 +580,20 @@ fn every_path<T>(mut run: impl FnMut(&mut Oracle) -> T) -> Result<Vec<(Path, T)>
 }
 
 impl Doc<'_> {
+    /// AppendixD.tla's `Handed`: whether `event` from outside comes to the
+    /// control `c`. An entry of a journal a state takes comes only while a
+    /// state that takes it is active (`DocTakers`, docs/adr/0243, D5).
+    fn handed(&self, c: &Control, event: &Event) -> bool {
+        self.tables
+            .takers
+            .get(&event.join("."))
+            .is_none_or(|takers| {
+                c.configuration
+                    .iter()
+                    .any(|&s| takers.contains(&self.ids[s]))
+            })
+    }
+
     /// The event the done event of `s` is (the table `Done`).
     fn done_event(&self, s: usize) -> Event {
         vec!["done".to_string(), "state".to_string(), self.ids[s].clone()]
@@ -1056,7 +1070,8 @@ impl Doc<'_> {
     }
 
     /// The environment's steps from `c`: each delayed send coming due, and
-    /// each event of `Outside` arriving while fewer than `MaxOutside` have.
+    /// each event of `Outside` arriving while fewer than `MaxOutside` have,
+    /// where it is handed (AppendixD.tla's `Handed`, docs/adr/0243, D5).
     fn environment_steps(&self, c: &Control, environment: &Environment) -> Vec<(Action, Control)> {
         let mut steps = Vec::new();
         if c.phase != Phase::Loop {
@@ -1070,7 +1085,11 @@ impl Doc<'_> {
             steps.push((Action::Due, next));
         }
         if c.arrived < environment.max_outside {
-            for event in &environment.outside {
+            for event in environment
+                .outside
+                .iter()
+                .filter(|event| self.handed(c, event))
+            {
                 let mut next = c.clone();
                 next.external.push(event.clone());
                 next.arrived += 1;
@@ -1586,6 +1605,49 @@ mod tests {
             2,
             "with nothing from outside the session waits after its start"
         );
+    }
+
+    /// docs/adr/0243, D5: an entry of a journal a state takes comes from
+    /// outside only while a state that takes the journal is active, as
+    /// AppendixD.tla's `Handed` holds it. After its start the machine is in
+    /// `busy`, which takes no journal, so of the two events only `free`
+    /// arrives there; the same document taking nothing is given both. Turns
+    /// red if the environment's steps hand an entry to a configuration that
+    /// does not take its journal.
+    #[test]
+    fn an_entry_of_a_journal_comes_only_where_a_state_takes_it() {
+        const TAKING: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="null" initial="busy">
+            <state id="busy"><transition event="free" target="open"/></state>
+            <state id="open" sce:takes="tellers"><transition event="told" target="pass"/></state>
+            <final id="pass"/>
+        </scxml>"#;
+        let environment = Environment {
+            outside: vec![vec!["free".to_string()], vec!["told".to_string()]],
+            max_outside: 1,
+        };
+        let arrivals_after_start = |model: &JaniModel| {
+            edges(model)
+                .iter()
+                .filter(|(action, from, _)| action == "arrive" && *from == 1)
+                .count()
+        };
+        let mut taking = model_of(TAKING);
+        taking.followed_journals = Some(BTreeMap::from([(
+            "tellers".to_string(),
+            BTreeSet::from(["told".to_string()]),
+        )]));
+        let held = write(
+            &taking,
+            "doc.scxml",
+            document_model::Options::default(),
+            &environment,
+        )
+        .expect("a model");
+        assert_eq!(held.encoding.order[..2], ["busy", "open"]);
+        assert_eq!(arrivals_after_start(&held), 1, "{:?}", edges(&held));
+        let handed = written(&TAKING.replace(r#" sce:takes="tellers""#, ""), &environment);
+        assert_eq!(arrivals_after_start(&handed), 2, "{:?}", edges(&handed));
     }
 
     /// A call of the host changes no value and puts nothing on a queue

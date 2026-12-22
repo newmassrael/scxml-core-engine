@@ -229,6 +229,10 @@ DocInvokers == {}
 \* @type: Set($services);
 DocServicesStart == {[v \in {} |-> 0]}
 
+\* No state takes a journal (docs/adr/0243, D5).
+\* @type: Str -> Set(Str);
+DocTakers == [t \in {} |-> {}]
+
 \* The document reads no value the deployment supplies and no input.
 \* @type: (Bool, $data) => Set($data);
 DocSample(start, d) == {d}
@@ -254,6 +258,7 @@ Lease == INSTANCE AppendixDTimed WITH
     Structure <- DocStructure,
     Invokers <- DocInvokers,
     ServicesStart <- DocServicesStart,
+    Takers <- DocTakers,
     Guard <- DocGuard,
     Execute <- DocExecute,
     Invoke <- DocInvoke,

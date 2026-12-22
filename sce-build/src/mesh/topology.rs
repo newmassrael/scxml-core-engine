@@ -4776,16 +4776,39 @@ pub fn followed_entry_events(
     deploy_dir: &Path,
     reading: &crate::DocumentReading<'_>,
 ) -> Result<BTreeSet<String>, TopologyError> {
-    let mut events = observed_entry_events(machine, deploy, deploy_dir)?;
+    Ok(
+        followed_journal_entries(machine, deploy, deploy_dir, reading)?
+            .into_values()
+            .flatten()
+            .collect(),
+    )
+}
+
+/// The events of the entries of each journal `machine` follows (`follows:`,
+/// docs/adr/0114, D4), by the journal's name (docs/adr/0243, D5): of an
+/// observed stream of `streams:` the event of each schema it names, of a
+/// machine the facts its document says (`<send type="sce:journal">`). A
+/// followed child session, which has no document of its own, is not among
+/// them. Empty for a machine that follows nothing. A followed machine's
+/// document is read as `reading` says (`parse_machine_source`).
+pub fn followed_journal_entries(
+    machine: &str,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
+) -> Result<BTreeMap<String, BTreeSet<String>>, TopologyError> {
+    let mut journals = BTreeMap::new();
     for followed in followed_names(machine, deploy) {
-        if deploy.streams.contains_key(followed) {
+        let events = if let Some(stream) = deploy.streams.get(followed) {
+            stream_entry_events(followed, stream, deploy_dir)?
+        } else if let Some(model) = load_machine_model(followed, deploy, deploy_dir, reading)? {
+            crate::forge::journal::journal_events(&model)
+        } else {
             continue;
-        }
-        if let Some(model) = load_machine_model(followed, deploy, deploy_dir, reading)? {
-            events.extend(crate::forge::journal::journal_events(&model));
-        }
+        };
+        journals.insert(followed.clone(), events);
     }
-    Ok(events)
+    Ok(journals)
 }
 
 /// The keyed pool of each machine `machine` is bound to over the store
@@ -4862,12 +4885,24 @@ pub fn observed_entry_events(
     let mut events = BTreeSet::new();
     for followed in followed_names(machine, deploy) {
         if let Some(stream) = deploy.streams.get(followed) {
-            for schema in &stream.schemas {
-                events.insert(stream_schema_event(followed, schema, deploy_dir)?);
-            }
+            events.extend(stream_entry_events(followed, stream, deploy_dir)?);
         }
     }
     Ok(events)
+}
+
+/// The event of each schema the observed stream `name` of `streams:` names
+/// (docs/adr/0114, D6), each read relative to `deploy_dir`.
+fn stream_entry_events(
+    name: &str,
+    stream: &crate::mesh::deploy::StreamConfig,
+    deploy_dir: &Path,
+) -> Result<BTreeSet<String>, TopologyError> {
+    stream
+        .schemas
+        .iter()
+        .map(|schema| stream_schema_event(name, schema, deploy_dir))
+        .collect()
 }
 
 /// The event the schema document `schema` of the observed stream `stream`
@@ -9534,5 +9569,37 @@ topology:
         assert!(observed("nobody").is_empty());
         assert_eq!(followed_names("tally", &deploy), ["stock", "receipts"]);
         assert!(followed_names("nobody", &deploy).is_empty());
+
+        // docs/adr/0243, D5: the same entries by the journal each is of, and
+        // their union is what the machine follows.
+        let reading = crate::DocumentReading::default();
+        let journals = followed_journal_entries("tally", &deploy, &fixtures, &reading)
+            .expect("each followed journal is read");
+        let named = |events: &[&str]| -> BTreeSet<String> {
+            events.iter().map(|event| event.to_string()).collect()
+        };
+        assert_eq!(
+            journals,
+            BTreeMap::from([
+                (
+                    "receipts".to_string(),
+                    named(&["shelf.added", "shelf.voided"])
+                ),
+                (
+                    "stock".to_string(),
+                    named(&["shelf.added", "shelf.removed", "shelf.voided"])
+                ),
+            ])
+        );
+        assert_eq!(
+            followed_entry_events("tally", &deploy, &fixtures, &reading)
+                .expect("each followed journal is read"),
+            named(&["shelf.added", "shelf.removed", "shelf.voided"])
+        );
+        assert!(
+            followed_journal_entries("nobody", &deploy, &fixtures, &reading)
+                .expect("nothing is followed")
+                .is_empty()
+        );
     }
 }

@@ -2674,6 +2674,13 @@ impl<'a> Flat<'a> {
              \\* A computation of the calls is Beyond.\n\\* @type: Bool;\n\
              InvokeCut == \\E a \\in InvokeAnswers : a.cut\n\n"
         ));
+        // docs/adr/0243, D5: an entry of a journal a state takes comes from
+        // outside only while a state that takes it is active.
+        text.push_str(&format!(
+            "\\* AppendixD.tla's Handed.\n\\* @type: $event => Bool;\nHanded(e) ==\n    \
+             VariantTag(e) \\in DOMAIN {DOCUMENT_PREFIX}Takers => \
+             {DOCUMENT_PREFIX}Takers[VariantTag(e)] \\cap configuration # {{}}\n\n"
+        ));
         text.push_str(STEPS);
 
         let any_active: Vec<String> = self.states.iter().map(|&s| flag(s)).collect();
@@ -3289,6 +3296,7 @@ Due(i) ==
 \* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
+    /\ Handed(e)
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = QueueCat(externalQueue, <<e>>)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1

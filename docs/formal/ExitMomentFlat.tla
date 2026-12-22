@@ -235,6 +235,10 @@ DocInvokers == {}
 \* @type: Set($services);
 DocServicesStart == {[v \in {} |-> 0]}
 
+\* No state takes a journal (docs/adr/0243, D5).
+\* @type: Str -> Set(Str);
+DocTakers == [t \in {} |-> {}]
+
 \* The document reads no value the deployment supplies and no input.
 \* @type: (Bool, $data) => Set($data);
 DocSample(start, d) == {d}
@@ -577,10 +581,16 @@ Due(i) ==
     /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
                    services, awaited>>
 
+\* AppendixD.tla's Handed.
+\* @type: $event => Bool;
+Handed(e) ==
+    VariantTag(e) \in DOMAIN DocTakers => DocTakers[VariantTag(e)] \cap configuration # {}
+
 \* AppendixD.tla's Arrive.
 \* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
+    /\ Handed(e)
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = Append(externalQueue, e)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
