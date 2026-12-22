@@ -3184,6 +3184,82 @@ fn forge_codec_fixed_tagged_rust() {
     assert_standalone_forge_rust("codec_fixed_tagged", "codec_fixed_tagged.rs");
 }
 
+// ADR 0100 §2: a variant that refuses the tags its rules cover, on a
+// peek-byte flag and on the tag a caller hands: the refusals tested after the
+// arms and before the default arm, the rules by ordinal, and the default arm's
+// tag space without the tags a rule covers. The catalog's
+// codec_variant_refuse, whose second rule is in force under a build feature,
+// has no golden: the goldens are one crate, which declares no feature
+// (scripts/check_clippy_codec.sh), and forge-conformance compiles it in both
+// builds.
+#[test]
+fn forge_codec_variant_refuse_peeked_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_refuse_peeked",
+        "codec_variant_refuse_peeked.rs",
+    );
+}
+
+#[test]
+fn forge_codec_variant_refuse_by_enc_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_refuse_by_enc",
+        "codec_variant_refuse_by_enc.rs",
+    );
+}
+
+// The bodies codec_variant_refuse_peeked's arms hold, which its golden names
+// beside it in one crate.
+#[test]
+fn forge_codec_variant_refuse_short_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_refuse_short",
+        "codec_variant_refuse_short.rs",
+    );
+}
+
+#[test]
+fn forge_codec_variant_refuse_long_rust() {
+    assert_standalone_forge_rust("codec_variant_refuse_long", "codec_variant_refuse_long.rs");
+}
+
+// ADR 0100 §5: a list ended by lookahead, followed by a fixed byte its element
+// names no arm for, and its element, whose decode answers such a byte with
+// TagUnmatched.
+#[test]
+fn forge_codec_repeat_until_unmatched_rust() {
+    assert_standalone_forge_rust(
+        "codec_repeat_until_unmatched",
+        "codec_repeat_until_unmatched.rs",
+    );
+}
+
+#[test]
+fn forge_codec_repeat_until_unmatched_message_rust() {
+    assert_standalone_forge_rust(
+        "codec_repeat_until_unmatched_message",
+        "codec_repeat_until_unmatched_message.rs",
+    );
+}
+
+// The bodies the element's arms hold, which its golden names beside it in one
+// crate.
+#[test]
+fn forge_codec_repeat_until_unmatched_push_rust() {
+    assert_standalone_forge_rust(
+        "codec_repeat_until_unmatched_push",
+        "codec_repeat_until_unmatched_push.rs",
+    );
+}
+
+#[test]
+fn forge_codec_repeat_until_unmatched_declare_rust() {
+    assert_standalone_forge_rust(
+        "codec_repeat_until_unmatched_declare",
+        "codec_repeat_until_unmatched_declare.rs",
+    );
+}
+
 // ADR 0100 §3 on C++: the fixed elements are no element of the value, the
 // decode holds a frame to each where it reads it, and the encode writes each
 // from the document.
