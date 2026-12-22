@@ -532,17 +532,18 @@ pub fn observed_module(
         "FALSE",
     );
     let timed = tick.is_some();
-    let (init, step, arrive, due, seams, model_vars) = if timed {
+    let (init, step, arrive, due, seams, complete, model_vars) = if timed {
         (
             "TimedInit",
             "TimedStep",
             "TimedArrive",
             "TimedDue",
             "TimedCall",
+            "TimedComplete",
             "timedVars",
         )
     } else {
-        ("Init", "Step", "Arrive", "Due", "Call", "vars")
+        ("Init", "Step", "Arrive", "Due", "Call", "Completes", "vars")
     };
     let counted = |held: &str| -> String {
         if timed {
@@ -708,13 +709,21 @@ TraceSeams ==
     /\ tracePending = <<>>
     /\ {seams}
     /\ UNCHANGED {seams_held}
+
+\* The completion of a call of a seam that waits comes, which no one sees
+\* either: it is the seam's answer (docs/adr/0243, D1).
+TraceCompletion ==
+    /\ tracePending = <<>>
+    /\ {complete}
+    /\ UNCHANGED {seams_held}
 {tick_action}
 TraceNext ==
     \/ TraceInterpreter
     \/ TraceCall
     \/ TraceReceive
     \/ TraceDue
-    \/ TraceSeams{tick_next}
+    \/ TraceSeams
+    \/ TraceCompletion{tick_next}
 
 \* Violated by a behaviour that makes every observation: the run accepted.
 {UNFINISHED} == traceCursor <= TraceLength
@@ -1235,6 +1244,8 @@ mod tests {
             "TimedArrive(e)",
             "TimedDue(i)",
             "    /\\ TimedCall\n",
+            "    /\\ TimedComplete\n",
+            "    \\/ TraceCompletion\n",
             "    /\\ UNCHANGED <<timedVars, traceTicks>>\n",
             "    /\\ traceTicks = 0",
             "       ELSE /\\ traceTicks < TraceNextAt(traceCursor)\n",

@@ -145,7 +145,7 @@ pub fn semantics_read_by(reader: Reader) -> impl Iterator<Item = (&'static str, 
 /// out by giving it FALSE, and each TRUE in the recommendation as
 /// docs/adr/0191 amends it: a document's module declares them, and its
 /// configuration gives them.
-pub const PARTS: [&str; 13] = [
+pub const PARTS: [&str; 14] = [
     "ExitOrder",
     "EntryOrder",
     "RemoveConflicts",
@@ -159,6 +159,7 @@ pub const PARTS: [&str; 13] = [
     "ExitOneByOne",
     "EntryUpToActive",
     "HistoryEntryInactive",
+    "CallsComplete",
 ];
 
 /// The parts of the value modules (Values.tla, Checked.tla, Map.tla,
@@ -2724,6 +2725,11 @@ pub struct ModelTables {
     /// amendment in order step 8): `DocInvokers` holds them, and the states
     /// of the children the model composes ([`Self::children`]).
     pub invokers: Vec<String>,
+    /// The id of each `<invoke>` whose call waits (docs/adr/0243, D1), in
+    /// document order: its completion is held until a step of the
+    /// environment puts it on the external queue (AppendixD.tla's
+    /// `Complete`), so the flat module holds at most this many at once.
+    pub awaiting: Vec<String>,
     /// A seam the document calls explores integers: its calls read the
     /// constant `IntValues`, which the assumptions module declares.
     pub seam_integers: bool,
@@ -11370,7 +11376,7 @@ RefGuard(cond, data, event, conf) ==
 RefExecute(block, data, event, conf, pending) ==
     DocExecute(block, data, event, ConfRecord(conf), pending)
 
-\\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), services: $services, kept: Bool, cut: Bool});
+\\* @type: (Str, $data, $event, Set(Str), $services) => Set({intq: Seq($event), extq: Seq($event), wait: Seq({state: Str, events: Seq($event)}), services: $services, kept: Bool, cut: Bool});
 RefInvoke(state, data, event, conf, sv) ==
     DocInvoke(state, data, event, ConfRecord(conf), sv)
 
@@ -11420,6 +11426,7 @@ Agrees ==
     /\\ CanInvoke = Ref!CanInvoke
     /\\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
+    /\\ CanComplete = Ref!CanComplete
     /\\ Settled = Ref!Settled
     /\\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\\ StepEnabled = Ref!StepEnabled
@@ -11588,6 +11595,11 @@ TimedCall == Call /\\ UNCHANGED {kept_vars}
 \\* @type: $event => Bool;
 TimedArrive(e) == Arrive(e) /\\ UNCHANGED {kept_vars}{turn}
 
+\\* A completion of a call that waits comes (the flat module's Completes),
+\\* which takes no time and opens a turn as an event from outside does.
+\\* @type: Bool;
+TimedComplete == Completes /\\ UNCHANGED {kept_vars}{turn}
+
 {tick_ready}
 \\* One tick passes: every send that waits has one tick less, and nothing of
 \\* the flat module's state changes.
@@ -11603,6 +11615,7 @@ TimedNext ==
     \\/ TimedCall
     \\/ \\E i \\in 1..DelayedCapacity : TimedDue(i)
     \\/ \\E e \\in Outside : TimedArrive(e)
+    \\/ TimedComplete
     \\/ Tick
 
 \\* @type: Bool;
@@ -11642,6 +11655,11 @@ InterpreterFair == []<>(~StepEnabled) \\/ []<><<TimedStep>>_timedVars
 \\* @type: Bool;
 CallFair == []<>(~CanInvoke) \\/ []<><<TimedCall>>_timedVars
 
+\\* A call that waits completes: WF of TimedComplete, as the flat module's
+\\* LiveSpec owes Completes.
+\\* @type: Bool;
+CompleteFair == []<>(~CanComplete) \\/ []<><<TimedComplete>>_timedVars
+
 \\* The clock is not stopped: SF of Tick, with TickReady for its enabledness,
 \\* so time passes though the steps of the machine and the events from
 \\* outside take its turn away each time it comes.
@@ -11657,18 +11675,19 @@ TickFair == <>[](~TickReady) \\/ []<><<Tick>>_timedVars
 DueFair == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueNowEnabled(n))
 
 \\* @type: Bool;
-TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair
+TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ CompleteFair /\\ TickFair /\\ DueFair
 
 \\* What the module with the clock earns of the module's fairness: each send
 \\* pending comes due, CameDue(n) strongly fair to each send by its mark, with
-\\* DueEnabled for its enabledness, the interpreter is not starved, and the
-\\* calls a macrostep left to make are made.
+\\* DueEnabled for its enabledness, the interpreter is not starved, the calls
+\\* a macrostep left to make are made, and a call that waits completes.
 \\* @type: Bool;
 SendsComeDue == \\A n \\in Marks : []<>(~MarkHeld(n)) \\/ <>[](~DueEnabled(n)){excused}
 \\* @type: Bool;
 UntimedFair ==
     /\\ []<>(~StepEnabled) \\/ []<><<Step>>_vars
     /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars
+    /\\ []<>(~CanComplete) \\/ []<><<Completes>>_vars
     /\\ SendsComeDue
 
 \\* With the clock beside its steps, the module still refines Appendix D
@@ -12634,6 +12653,69 @@ topology:
             .unwrap_or_default();
         assert!(checked.contains("p.first"), "{checked}");
         assert!(!checked.contains("sv.gate"), "{checked}");
+    }
+
+    /// The chart waiter.scxml of the fixture formal_seam_call, which calls the
+    /// seam `teller` beside it, whose operation waits, read as `sce-codegen
+    /// model` reads a document.
+    fn seam_waiter() -> SCXMLModel {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/waiter.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        model
+    }
+
+    /// docs/adr/0243, D1: a call of an operation that waits is made at its
+    /// start, and each outcome of it is held as the call's completion, with
+    /// the state that made the call, until a step of the environment
+    /// (`Complete`) puts it on the external queue; the flat module holds a
+    /// place for each call of the document that waits, and `NotCancelled`,
+    /// written out to those places, drops the completion of a call whose
+    /// state a step exits. A call that does not wait holds nothing. Turns red
+    /// if the call that waits is refused again, if its outcome is put on the
+    /// queue at its start, if the environment's step is left out of `Next`,
+    /// or if the flat module holds no place for the completion.
+    #[test]
+    fn a_call_that_waits_holds_its_completion_for_a_step_of_the_environment() {
+        let options = Options {
+            w3c_verdict: true,
+            ..Options::default()
+        };
+        let written = write(&seam_waiter(), "waiter.scxml", options).expect("a model");
+        assert_eq!(written.tables.awaiting, ["tell"]);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "     extq |-> <<>>,\n     wait |-> <<[state |-> \"waiting\",\n",
+            "WaitingCalls == 1\n",
+            "NotCancelled(nc_aw, nc_exited) ==\n",
+            "nc_1 == IF Len(nc_aw) >= 1 /\\ ~NcGone(nc_aw[1])\n",
+            "    IN  nc_1\n",
+            "/\\ awaited' = NotCancelled(awaited, r.told.exited)\n",
+            "/\\ awaited' = awaited \\o a.wait\n",
+            "/\\ externalQueue' = QueueCat(externalQueue, awaited[i].events)\n",
+            "\\/ \\E i \\in 1..WaitingCalls : Complete(i)\n",
+            "/\\ CanComplete = Ref!CanComplete\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let door = write(&seam_caller(), "door.scxml", options).expect("a model");
+        assert!(door.tables.awaiting.is_empty());
+        for expected in [
+            "WaitingCalls == 0\n",
+            "NotCancelled(nc_aw, nc_exited) == nc_aw\n",
+        ] {
+            assert!(
+                door.flat.contains(expected),
+                "missing {expected:?} in\n{}",
+                door.flat
+            );
+        }
+        assert!(door.flat.contains("     wait |-> <<>>,\n"), "{}", door.flat);
     }
 
     /// docs/adr/0170, the amendment in order step 8: an `<invoke>` of another
@@ -15086,6 +15168,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             "Call",
             "CanInvoke",
             "Arrive",
+            "Complete",
+            "Completes",
+            "CanComplete",
             "Settled",
             "StepEnabled",
             "CanStart",
@@ -15119,8 +15204,15 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             "\nTimedCall == Call /\\ UNCHANGED left\n",
             "\n    \\/ TimedStep\n    \\/ TimedCall\n",
             "\nCallFair == []<>(~CanInvoke) \\/ []<><<TimedCall>>_timedVars\n",
-            "\nTimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ DueFair\n",
-            "\n    /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars\n    /\\ SendsComeDue\n",
+            "\nTimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ CompleteFair /\\ TickFair /\\ \
+             DueFair\n",
+            "\n    /\\ []<>(~CanInvoke) \\/ []<><<Call>>_vars\n    \
+             /\\ []<>(~CanComplete) \\/ []<><<Completes>>_vars\n    /\\ SendsComeDue\n",
+            // docs/adr/0243, D1: a completion held comes with the clock beside
+            // it, and is owed its coming in both specifications.
+            "\nTimedComplete == Completes /\\ UNCHANGED left\n",
+            "\n    \\/ \\E e \\in Outside : TimedArrive(e)\n    \\/ TimedComplete\n    \\/ Tick\n",
+            "\nCompleteFair == []<>(~CanComplete) \\/ []<><<TimedComplete>>_timedVars\n",
             "\nDueEnabled(n) == \\E i \\in 1..DelayedCapacity : DueReady(i) /\\ MarkAt(i) = n\n",
             // docs/adr/0115, the amendment of 2026-12-11: the clock is owed
             // its ticks and each send its coming due though the steps between

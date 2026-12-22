@@ -340,6 +340,11 @@ struct CallText<'a> {
     /// What a host feature's call reads the bytes of its result as, where it
     /// reads them as a record ([`PayloadReading`]).
     reading: Option<&'a PayloadReading>,
+    /// The state that makes the call, as the model names it, where the
+    /// operation waits (docs/adr/0243, D1): the events of an outcome are then
+    /// its completion, held with that state, and not put on the queue at the
+    /// start.
+    waits: Option<String>,
 }
 
 /// The outcome of a host feature's call that is its refusal
@@ -776,7 +781,11 @@ impl<'m> Writer<'m> {
         let mut after_arms: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut invokers: Vec<String> = Vec::new();
         let mut graphs: BTreeMap<String, PayloadGraph> = BTreeMap::new();
+        let mut awaiting: Vec<String> = Vec::new();
         for (k, site) in sites.iter().enumerate() {
+            if site.call.waits {
+                awaiting.push(site.id.to_string());
+            }
             let base = format!("{prefix}Invoke{}", k + 1);
             if let Some(text) = self.site_text(site, &base, &mut called, &mut graphs) {
                 operators.push_str(&text);
@@ -926,6 +935,7 @@ impl<'m> Writer<'m> {
             &format!("{prefix}InvokeAfter(state, {{NoAnswer(sv)}}, data, event, conf)"),
         ));
         self.values.invokers = invokers;
+        self.values.awaiting = awaiting;
         text
     }
 
@@ -957,21 +967,6 @@ impl<'m> Writer<'m> {
         let model = self.model;
         let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
         let call: &SeamCallInvoke = &site.call;
-        // A call of an operation that waits completes by a step of the
-        // environment after its start, not in it (docs/adr/0243, D1), which
-        // the outcomes of a start this model answers do not hold: refused by
-        // name rather than read as a call that ends where it starts.
-        if call.waits {
-            self.refuse(
-                place.as_str(),
-                Construct::SeamCall(format!(
-                    "the operation `{}.{}` waits, and this model reads a call that completes \
-                     in its start",
-                    call.alias, call.operation
-                )),
-            );
-            return None;
-        }
         let Some(seam) = called.get_mut(call.alias.as_str()) else {
             // The seam's own refusal names it.
             return None;
@@ -1250,6 +1245,11 @@ impl<'m> Writer<'m> {
                  \\* 2026-12-09): every outcome the seam's contract allows.\n",
                 site.id, host.standard.invoke_type, site.state, call.operation, host.standard.seam
             ),
+            None if call.waits => format!(
+                "\\* The call `{}` of `{}.{}` in the state `{}`, which waits (docs/adr/0243,\n\
+                 \\* D1): every outcome of the operation, its completion held with the state.\n",
+                site.id, call.alias, call.operation, site.state
+            ),
             None => format!(
                 "\\* The call `{}` of `{}.{}` in the state `{}` (docs/adr/0170, the\n\
                  \\* amendment in order step 8, items 2 and 3): every outcome of the operation.\n",
@@ -1290,6 +1290,7 @@ impl<'m> Writer<'m> {
             errors,
             refusal,
             reading: reading.as_ref(),
+            waits: call.waits.then(|| tla_string(site.state)),
         }))
     }
 
@@ -1596,10 +1597,6 @@ fn call_text(call: &CallText<'_>) -> String {
     } else {
         format!("[sv EXCEPT {}]", updates.join(", "))
     };
-    text.push_str(
-        "\\* The answer of an outcome: its event on the external queue, as the runtime\n\
-         \\* delivers it, and the seam in the state the outcome leaves it in.\n",
-    );
     let (intq, extq) = match &call.refusal {
         Some(refusal) => (
             format!("IF {} THEN {} ELSE <<>>", refusal.test, refusal.raises),
@@ -1607,13 +1604,32 @@ fn call_text(call: &CallText<'_>) -> String {
         ),
         None => ("<<>>".to_string(), extq),
     };
+    // The events of an outcome of a call that waits are its completion, held
+    // with the state that made the call until a step of the environment puts
+    // it on the external queue (AppendixD.tla's Complete); the seam is left
+    // in the state the outcome leaves it in at the start.
+    let (extq, wait) = match &call.waits {
+        Some(state) => (
+            "<<>>".to_string(),
+            format!("<<[state |-> {state},\n                events |-> {extq}]>>"),
+        ),
+        None => (extq, "<<>>".to_string()),
+    };
+    text.push_str(if call.waits.is_some() {
+        "\\* The answer of an outcome: its event held as the completion of the call,\n\
+         \\* as the runtime delivers it after the start, and the seam in the state the\n\
+         \\* outcome leaves it in.\n"
+    } else {
+        "\\* The answer of an outcome: its event on the external queue, as the runtime\n\
+         \\* delivers it, and the seam in the state the outcome leaves it in.\n"
+    });
     text.push_str(&definition(
         true,
         &format!("($services{p_type}, {outcome}) => $fanswer"),
         &format!("{base}Answer(sv{p}, o)"),
         &format!(
-            "\n    [intq |-> {intq},\n     extq |-> {extq},\n     services |-> {services},\n     \
-             kept |-> {base}Kept(sv{p}),\n     cut |-> FALSE]"
+            "\n    [intq |-> {intq},\n     extq |-> {extq},\n     wait |-> {wait},\n     \
+             services |-> {services},\n     kept |-> {base}Kept(sv{p}),\n     cut |-> FALSE]"
         ),
     ));
 
@@ -1631,8 +1647,8 @@ fn call_text(call: &CallText<'_>) -> String {
     );
     if checks {
         called.push_str(&format!(
-            "\n    \\cup {{AnswerAfter(a, [intq |-> <<>>, extq |-> {}, services |-> a.services,\n                         \
-             kept |-> FALSE, cut |-> FALSE]) :\n        \
+            "\n    \\cup {{AnswerAfter(a, [intq |-> <<>>, extq |-> {}, wait |-> <<>>,\n                         \
+             services |-> a.services, kept |-> FALSE, cut |-> FALSE]) :\n        \
              a \\in {{b \\in acc : ~{base}Checked(b.services{p})}}}}",
             event_of(&call.breach)
         ));
@@ -1657,7 +1673,8 @@ fn call_text(call: &CallText<'_>) -> String {
                 "\n    LET {name} == {}\n    \
                  IN  IF IsOk({name}) THEN {base}Called(acc, ValueOf({name}))\n        \
                  ELSE {{AnswerAfter(a, [intq |-> IF IsFail({name}) THEN {} ELSE <<>>,\n                                \
-                 extq |-> <<>>, services |-> a.services, kept |-> TRUE,\n                                \
+                 extq |-> <<>>, wait |-> <<>>, services |-> a.services,\n                                \
+                 kept |-> TRUE,\n                                \
                  cut |-> IsBeyond({name})]) : a \\in acc}}",
                 args.text, call.errors
             )

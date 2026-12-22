@@ -3347,17 +3347,30 @@ fn the_c11_and_cpp_lanes_refuse_a_call_that_waits_by_name() {
     }
 }
 
-/// docs/adr/0243, D1: the model of a call of an operation that waits puts its
-/// completion on the external queue by a step of the environment, which the
-/// document model does not write yet, so it refuses the call by name rather
-/// than read it as a call that completes in its start. Red if
-/// `Writer::site_text` models the call as one that does not wait.
+/// docs/adr/0243, D1: the model of a call of an operation that waits reads
+/// the call as made at its start, and each outcome, the answer, the breach of
+/// its postcondition and the timeout alike, as its completion, held with the
+/// state that made the call until a step of the environment puts it on the
+/// external queue. Red if `Writer::site_text` refuses the call again, puts
+/// its outcome on the queue at its start, or the module's agreement with
+/// Appendix D leaves out the environment's step.
 #[test]
-fn the_model_of_a_call_that_waits_is_refused_by_name() {
-    let (ok, out) = run_beside(BESIDE_LOOKUP, &["model"], &asker(FETCH, KEY, ""));
+fn the_model_of_a_call_that_waits_holds_its_completion() {
+    let doc = asker(FETCH, KEY, "");
+    let (ok, flat) = run_beside(BESIDE_LOOKUP, &["model", "--flat"], &doc);
+    assert!(ok, "the flat module is written:\n{flat}");
+    for expected in [
+        "     extq |-> <<>>,\n     wait |-> <<[state |-> \"asking\",\n",
+        "WaitingCalls == 1\n",
+        "\\/ \\E i \\in 1..WaitingCalls : Complete(i)\n",
+    ] {
+        assert!(flat.contains(expected), "missing {expected:?} in\n{flat}");
+    }
+    let (ok, module) = run_beside(BESIDE_LOOKUP, &["model"], &doc);
+    assert!(ok, "the module is written:\n{module}");
+    let agreement = "/\\ CanComplete = Ref!CanComplete\n";
     assert!(
-        !ok && out.contains("formal/no-translation")
-            && out.contains("the operation `lookup.fetch` waits, and this model reads a call"),
-        "the model refuses the call by name:\n{out}"
+        module.contains(agreement),
+        "missing {agreement:?} in\n{module}"
     );
 }

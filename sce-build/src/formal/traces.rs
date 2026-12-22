@@ -1056,8 +1056,9 @@ TraceStep(s) ==
        /\ TraceData(s)
 
 \* A step of the run, or a step of the environment, which no run says: a
-\* delayed send come due, an event from outside, or the calls of seams a
-\* macrostep left to make, which the run trace format states no step of.
+\* delayed send come due, an event from outside, the calls of seams a
+\* macrostep left to make, or the completion of a call that waits
+\* (docs/adr/0243, D1), which the run trace format states no step of.
 TraceNext ==
     \/ /\ traceCursor <= Len(TraceSteps)
        /\ TraceStep(TraceSteps[traceCursor])
@@ -1065,6 +1066,7 @@ TraceNext ==
     \/ /\ \/ \E i \in 1..DelayedCapacity : Due(i)
           \/ \E e \in Outside : Arrive(e)
           \/ Call
+          \/ Completes
        /\ UNCHANGED traceCursor
 
 \* Violated by a behaviour that is the whole run: the run accepted.

@@ -42,7 +42,7 @@ pub const MACHINE_SPEC: &str = "MachineSpec";
 pub const NO_OVERFLOW: &str = "SelfComposedNoOverflow";
 
 /// The variables of the flat module, in the order its `vars` holds them.
-const FLAT_VARIABLES: [&str; 13] = [
+const FLAT_VARIABLES: [&str; 14] = [
     "active",
     "recorded",
     "datamodel",
@@ -56,6 +56,7 @@ const FLAT_VARIABLES: [&str; 13] = [
     "outcome",
     "invoking",
     "services",
+    "awaited",
 ];
 
 /// What the invariant of a statement of a view begins with, before the id of
@@ -351,7 +352,7 @@ mod tests {
                 "Two == INSTANCE {} WITH\n    active <- active2,\n",
                 model.module
             ),
-            "    services <- services2\n".to_string(),
+            "    services <- services2,\n    awaited <- awaited2\n".to_string(),
             "SCInit == Init /\\ Two!Init /\\ viewer \\in Viewers".to_string(),
             "ViewSpec_desk ==\n".to_string(),
             "ViewNoninterference_desk ==\n".to_string(),
