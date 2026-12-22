@@ -5,7 +5,7 @@
 \* SingleRegionDeepHistoryFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
-\* sce-semantics-sha256: 8097d9cddc7f5905206794242fc9c04b75e92ddff71a82f0bf22b684a42d9e67
+\* sce-semantics-sha256: d503c005f533b8921288bab41343d2da8e00e3e62859e77a3e773987842be29a
 EXTENDS Naturals
 
 CONSTANTS
@@ -40,7 +40,9 @@ CONSTANTS
     \* @type: Bool;
     EntryUpToActive,
     \* @type: Bool;
-    HistoryEntryInactive
+    HistoryEntryInactive,
+    \* @type: Bool;
+    CallsComplete
 
 \* Arrivals are counted from none, and each part of Appendix D is in or
 \* out.
@@ -60,6 +62,7 @@ ASSUME
     /\ ExitOneByOne \in BOOLEAN
     /\ EntryUpToActive \in BOOLEAN
     /\ HistoryEntryInactive \in BOOLEAN
+    /\ CallsComplete \in BOOLEAN
 
 \* The capacity of the external queue, which the internal queue takes too
 \* (docs/adr/0076): 64, the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no sce:capacity; held in the slots s1..s1.
