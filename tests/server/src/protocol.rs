@@ -365,6 +365,12 @@ pub enum Build {
     /// The same, the orders' queue to the stock [`saga::NARROW`](crate::saga::NARROW) envelope
     /// wide.
     NarrowSaga,
+    /// The puller, its sessions pulling a scripted source that keeps its whole log into an
+    /// observed stream (docs/adr/0243, D2; `crate::pulling`).
+    Pulling,
+    /// The same, its source compacting the log of a key after some pulls of it, so that a cursor
+    /// it gave is no longer served.
+    PullingCompacting,
 }
 
 impl Build {
@@ -378,6 +384,8 @@ impl Build {
             Build::View => "view",
             Build::Saga => "saga",
             Build::NarrowSaga => "saga-narrow",
+            Build::Pulling => "pulling",
+            Build::PullingCompacting => "pulling-compacting",
         }
     }
 
@@ -391,6 +399,8 @@ impl Build {
             Build::View,
             Build::Saga,
             Build::NarrowSaga,
+            Build::Pulling,
+            Build::PullingCompacting,
         ]
         .into_iter()
         .find(|build| build.name() == name)
@@ -646,6 +656,8 @@ mod tests {
             Build::View,
             Build::Saga,
             Build::NarrowSaga,
+            Build::Pulling,
+            Build::PullingCompacting,
         ] {
             let built = ServerOptions {
                 build,

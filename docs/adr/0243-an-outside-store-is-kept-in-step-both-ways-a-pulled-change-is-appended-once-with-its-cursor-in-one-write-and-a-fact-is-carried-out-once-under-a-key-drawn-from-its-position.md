@@ -743,7 +743,10 @@ What building the order of work decided that the decisions above leave open, eac
 `seam_call` and engine; `sce-rust-mesh`'s checkpoint and pool; held by
 `a_pulled_page_is_held_to_the_outcome_of_its_call` and `a_pulled_page_is_taken_in_with_the_cursor_past_it` in
 `sce-rust-tests`, over `backends/rust/seam-conformance/documents/tracker.scxml` and `watcher.scxml`, the cases of
-`a_statechart_calls_a_seam` in `sce-build` that name a pull, and the module `pulling` of the pool's tests):
+`a_statechart_calls_a_seam` in `sce-build` that name a pull, the module `pulling` of the pool's tests, and the
+server suite's `a_pulled_page_is_appended_with_its_cursor_in_one_write`,
+`a_cursor_the_source_no_longer_serves_reads_the_whole_state_again` and
+`a_pulled_entry_holds_from_the_sources_time_of_change`):
 
 1. **An operation pulls with `pull="true"` and names its page with `page="<alias> ..."`**, each alias an event schema
    the seam imports, a change of the page being one of their records. It waits, answers the library's `pulled`
@@ -788,6 +791,12 @@ What building the order of work decided that the decisions above leave open, eac
    stream's `pull:` is not that machine, a record of the page that is no schema of the stream, a schema of the
    stream no record of the page is (the pull is the stream's one writer), and a record whose schema marks no field
    `sce:valid-time="from"` (D4). Held by `a_session_pulls_into_an_observed_stream` in `sce-build`.
+9. **The server suite pulls with a machine written by hand** (`tests/server/src/pulling.rs`), in the shape a
+   generated one has to the pool, as its ledger is, from a scripted source of its own process: the pool's write is
+   what the scenarios judge, and the generated machine's take of a page is judged by `sce-rust-tests`. The source
+   shows its changes out of the order of their times and states no version for every third, and the one that
+   compacts its log does so after a count of pulls; that one is run in a life that is never killed, since a source
+   does not take its compaction back and a source of the process would.
 
 ## Open questions
 

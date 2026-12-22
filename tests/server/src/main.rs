@@ -44,6 +44,7 @@ use sce_server_suite::ledger::{self, Binding, Ledgers, CLIENT, PIPE};
 use sce_server_suite::machines::generated::server_upgrade_1_sm::ServerUpgrade1Policy;
 use sce_server_suite::machines::generated::server_upgrade_2_sm::ServerUpgrade2Policy;
 use sce_server_suite::protocol::{Build, Command, Halt, Refusal, Report, ServerOptions, Stage};
+use sce_server_suite::pulling::{self, Pullers};
 use sce_server_suite::saga::{self, Orders, Shelves};
 use sce_server_suite::upgrade::{self, Notes, UpgradeHost};
 
@@ -83,6 +84,7 @@ fn main() -> ExitCode {
     let inner = match options.build {
         Build::Journaled => store.of_machine(ledger::MACHINE_NAME),
         Build::View => store.of_machine(journal::VIEW),
+        Build::Pulling | Build::PullingCompacting => store.of_machine(pulling::PULLER),
         Build::Ledger | Build::Upgrade1 | Build::Upgrade2 | Build::Saga | Build::NarrowSaga => {
             store
         }
@@ -138,6 +140,21 @@ fn main() -> ExitCode {
         },
         Build::Saga => run_saga(binding, saga::WIDE, &options, &store),
         Build::NarrowSaga => run_saga(binding, saga::NARROW, &options, &store),
+        // docs/adr/0243, D2: the sessions pull a scripted source into an observed stream.
+        Build::Pulling => run(
+            pulling::machine(binding, options.idle_ms),
+            Pullers::keeping(),
+            &options,
+            store,
+            None,
+        ),
+        Build::PullingCompacting => run(
+            pulling::machine(binding, options.idle_ms),
+            Pullers::compacting(),
+            &options,
+            store,
+            None,
+        ),
     }
 }
 

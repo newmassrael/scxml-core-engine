@@ -69,6 +69,16 @@
 //! * `two_processes_on_one_store_take_every_envelope_in_once` (docs/adr/0182, D1 and D3): two
 //!   processes serve both pools from one store, and one stalls past its lease while envelopes for
 //!   an item it holds wait in the queue; the other takes the item over and takes them in once.
+//! * `a_pulled_page_is_appended_with_its_cursor_in_one_write` (docs/adr/0243, D2 and D3):
+//!   sessions that pull a scripted source into an observed stream, a page a request, killed at
+//!   points of load, checkpoint and delivery; at the end each session's cursor is past the whole
+//!   log and every change is one entry of the stream.
+//! * `a_cursor_the_source_no_longer_serves_reads_the_whole_state_again` (docs/adr/0243, D2): a
+//!   source that compacts its log after a session's first pages; the session reads the whole state
+//!   again, and the stream holds the pages it read and the last change of each item.
+//! * `a_pulled_entry_holds_from_the_sources_time_of_change` (docs/adr/0243, D4): each entry of
+//!   the stream holds from the moment the source made its change, though the source showed the
+//!   changes out of the order of those moments.
 //!
 //! This library is what they share:
 //!
@@ -79,6 +89,8 @@
 //!   the stock they reserve, and what reads both back; [`desk`] is the client of the servers
 //!   that serve them, driven a step at a time.
 //! * [`journal`]: the view that follows the journaling ledger, and what reads both back.
+//! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
+//!   and what reads the stream and the cursors back.
 //! * [`upgrade`] and [`machines`]: the document a server is upgraded between, its two versions
 //!   generated (the tree `rust-server-suite`, with the machine that answers later) and served by
 //!   `sce_rust_mesh::served`.
@@ -103,6 +115,7 @@ pub mod ledger;
 pub mod machines;
 pub mod process;
 pub mod protocol;
+pub mod pulling;
 pub mod saga;
 pub mod scratch;
 pub mod shape;
