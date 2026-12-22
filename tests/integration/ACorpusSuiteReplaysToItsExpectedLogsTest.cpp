@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "boundary_suite.h"
+#include "cookie_suite.h"
 #include "integration/RuntimeSuiteExpectedLogs.h"
 #include "job_suite.h"
 #include "nested_suite.h"
@@ -137,6 +138,16 @@ TEST(TheCorpus, TheOrdersSuiteReplaysToItsExpectedLogs) {
 TEST(TheCorpus, TheNestedSuiteReplaysToItsExpectedLogs) {
     replays(Replayed{"nested_suite", SCE::Generated::NestedSuite::suite(),
                      &SCE::Generated::NestedSuite::moduleParameter, "", "nested_case pass\n"});
+}
+
+/// docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an init,
+/// whose cookie the tester stores by a value redirect and sends back with its
+/// octet at the index 1 replaced, passing at 2 ms; and a cookie of one octet, too
+/// short for the replacement, a dynamic error of the send (§5.2, P13).
+TEST(TheCorpus, TheCookieSuiteReplaysToItsExpectedLogs) {
+    replays(Replayed{"cookie_suite", SCE::Generated::CookieSuite::suite(),
+                     &SCE::Generated::CookieSuite::moduleParameter, "",
+                     "echoes_the_cookie pass\nmeets_a_short_cookie error\n"});
 }
 
 }  // namespace

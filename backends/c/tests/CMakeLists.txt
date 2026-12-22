@@ -7074,7 +7074,10 @@ if("${_sce_c_runner_unmet}" STREQUAL "" AND NOT EMSCRIPTEN)
         list(APPEND _CS_SOURCES ${_CS_${_CS_DOCUMENT}_SOURCES})
     endforeach()
     foreach(_CS_DOCUMENT orders_tester orders_configuration orders_case orders_suite
-                         nested_tester nested_configuration nested_case nested_suite)
+                         nested_tester nested_configuration nested_case nested_suite
+                         chunk_kind cookie_init chunk chunk_batch cookie_echo batch_with_init echo_changed
+                         cookie_tester cookie_configuration echoes_the_cookie meets_a_short_cookie
+                         cookie_suite)
         sce_c_integration_generation(_CS_${_CS_DOCUMENT}
             "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/ttcn3_export/${_CS_DOCUMENT}.scxml")
         list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})

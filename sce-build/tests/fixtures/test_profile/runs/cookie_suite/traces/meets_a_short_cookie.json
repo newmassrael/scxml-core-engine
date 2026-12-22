@@ -1,0 +1,1 @@
+{"inputs":[{"at":"1000","port":"sut","type":"chunk_batch","value":{"messages":[{"ping":{}},{"init":{"cookie":"AB"}}]}}],"schema":"sce-test-trace.v1","suite":"cookie_suite","test_case":"meets_a_short_cookie"}

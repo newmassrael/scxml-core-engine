@@ -31,6 +31,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 # suite's test reads its own.
 from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     boundary_suite,
+    cookie_suite,
     job_suite,
     nested_suite,
     orders_suite,
@@ -141,5 +142,21 @@ def test_the_nested_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
         nested_suite.module_parameter,
         "",
         ["nested_case pass"],
+        tmp_path / "logs",
+    )
+
+
+def test_the_cookie_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
+    """docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an
+    init, whose cookie the tester stores by a value redirect and sends back
+    with its octet at the index 1 replaced, passing at 2 ms; and a cookie of
+    one octet, too short for the replacement, a dynamic error of the send
+    (§5.2, P13)."""
+    replays(
+        "cookie_suite",
+        cookie_suite.suite(),
+        cookie_suite.module_parameter,
+        "",
+        ["echoes_the_cookie pass", "meets_a_short_cookie error"],
         tmp_path / "logs",
     )

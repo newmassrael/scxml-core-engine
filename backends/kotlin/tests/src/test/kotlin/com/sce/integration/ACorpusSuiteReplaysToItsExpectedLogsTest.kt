@@ -27,6 +27,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import com.sce.generated.boundary_suite.moduleParameter as boundaryModuleParameter
 import com.sce.generated.boundary_suite.suite as boundarySuite
+import com.sce.generated.cookie_suite.moduleParameter as cookieModuleParameter
+import com.sce.generated.cookie_suite.suite as cookieSuite
 import com.sce.generated.job_suite.moduleParameter as jobModuleParameter
 import com.sce.generated.job_suite.suite as jobSuite
 import com.sce.generated.nested_suite.moduleParameter as nestedModuleParameter
@@ -196,6 +198,26 @@ class ACorpusSuiteReplaysToItsExpectedLogsTest {
                 parameter = ::nestedModuleParameter,
                 world = "",
                 verdicts = listOf("nested_case pass"),
+            ),
+        )
+    }
+
+    /**
+     * docs/SCE_TEST_PROFILE.md §11.4, §11.5: a batch whose second chunk is an
+     * init, whose cookie the tester stores by a value redirect and sends back
+     * with its octet at the index 1 replaced, passing at 2 ms; and a cookie of
+     * one octet, too short for the replacement, a dynamic error of the send
+     * (§5.2, P13).
+     */
+    @Test
+    fun `the cookie suite replays to its expected logs`() {
+        replays(
+            Replayed(
+                name = "cookie_suite",
+                suite = cookieSuite(),
+                parameter = ::cookieModuleParameter,
+                world = "",
+                verdicts = listOf("echoes_the_cookie pass", "meets_a_short_cookie error"),
             ),
         )
     }

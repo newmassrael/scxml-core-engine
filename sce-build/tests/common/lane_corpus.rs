@@ -57,6 +57,11 @@ pub const CORPUS: &[CorpusSuite] = &[
         runs: "tests/fixtures/test_profile/runs/nested_suite",
         world: &[],
     },
+    CorpusSuite {
+        document: "tests/fixtures/ttcn3_export/cookie_suite.scxml",
+        runs: "tests/fixtures/test_profile/runs/cookie_suite",
+        world: &[],
+    },
 ];
 
 /// The `sce-build` directory.
