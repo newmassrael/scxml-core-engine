@@ -61,6 +61,7 @@ use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
 use crate::forge::generator::ImportContext;
 use crate::forge::import_source::Imported;
 use crate::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
+use crate::forge::iteration_bound::IterationBound;
 use crate::forge::model::{
     AlgorithmConstType, AlgorithmModel, AlgorithmStmt, EventSchemaModel, ForgeDocument,
     ForgeImport, ForgeKind, SceType,
@@ -964,12 +965,17 @@ fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term
     })
 }
 
-/// How many passes the loop over `cond` makes at most by what it declares: its `max-iter`.
-fn passes(cond: &str, max_iter: &Bound) -> Term {
-    fixed_length(
-        &format!("passes of <sce:while cond=\"{}\">", cond.trim()),
-        Some(max_iter),
-    )
+/// How many passes the loop over `cond` makes at most by what it declares:
+/// its `max-iter`, a term of the limits it names, or of a generic the length
+/// of its passes with the expression of bound parameters beside it.
+fn passes(cond: &str, max_iter: &IterationBound) -> Term {
+    match max_iter {
+        IterationBound::Limits { term, .. } => term.clone(),
+        IterationBound::Parameters(expr) => fixed_length(
+            &format!("passes of <sce:while cond=\"{}\">", cond.trim()),
+            Some(&Bound::expression(expr.clone())),
+        ),
+    }
 }
 
 /// `bound + extra` where `extra` is positive, `bound` otherwise: at least
@@ -1547,7 +1553,7 @@ impl Analysis<'_> {
         &mut self,
         cond: &str,
         body: &[AlgorithmStmt],
-        max_iter: &Bound,
+        max_iter: &IterationBound,
         before: &[AlgorithmStmt],
     ) -> Term {
         let declared = passes(cond, max_iter);

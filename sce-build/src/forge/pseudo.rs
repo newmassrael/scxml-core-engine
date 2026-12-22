@@ -1558,13 +1558,10 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             // that staying true.
             //
             // A number as it is; a bound of bound parameters (docs/adr/0192,
-            // D1) or a named limit (docs/adr/0050) in its brackets, so the
-            // reader takes the spaces of an expression as one bound and keeps
-            // the name.
-            let bound = match (&max_iter.expr, &max_iter.limit) {
-                (None, None) => max_iter.max.to_string(),
-                _ => max_iter.to_string(),
-            };
+            // D1) or a term of named limits (docs/adr/0118, D2) in its
+            // brackets, so the reader takes the spaces of an expression as one
+            // bound and keeps each name.
+            let bound = max_iter.to_string();
             let parts = vec![
                 Part::Word(Word::While),
                 Part::Word(Word::Max),

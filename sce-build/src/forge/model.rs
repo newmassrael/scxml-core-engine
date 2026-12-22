@@ -6945,16 +6945,17 @@ pub enum AlgorithmStmt {
     },
     /// `<sce:while cond="..." max-iter="N">...</sce:while>`: a loop of at
     /// most `max_iter` passes (docs/adr/0169, D2). The bound is a number, a
-    /// named limit (docs/adr/0050), or in a generic an expression of its bound
-    /// parameters (docs/adr/0192, D1), which each instance writes as its number
-    /// (D4). Every loop states one: a loop that states none is refused where it
-    /// is read (`algorithm/while-unbounded`).
+    /// term of named limits and numbers (docs/adr/0118, D2; docs/adr/0050), or
+    /// in a generic an expression of its bound parameters (docs/adr/0192, D1),
+    /// which each instance writes as its number (D4). Every loop states one: a
+    /// loop that states none is refused where it is read
+    /// (`algorithm/while-unbounded`).
     While {
         cond: String,
         #[serde(skip)]
         cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
         body: Vec<AlgorithmStmt>,
-        max_iter: crate::forge::value_type::Bound,
+        max_iter: crate::forge::iteration_bound::IterationBound,
     },
     /// `<sce:foreach item="b" in="data">...</sce:foreach>` — iterate
     /// over a collection. Lowers to a counted byte-loop on `bytes`-typed

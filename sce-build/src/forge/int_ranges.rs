@@ -3311,7 +3311,7 @@ mod tests {
             cond: cond.into(),
             cond_spelling: None,
             body,
-            max_iter: crate::forge::value_type::Bound::of(max_iter),
+            max_iter: crate::forge::iteration_bound::IterationBound::of(max_iter),
         }
     }
 

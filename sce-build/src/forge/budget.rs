@@ -5,20 +5,15 @@
 //! or a term of named limits, read at the build's limits, and in a generic a
 //! term of its bound parameters too.
 //!
-//! ```text
-//! budget  = product { "+" product }
-//! product = factor { "*" factor }
-//! factor  = natural | limit "=" natural | "$" parameter | "(" budget ")"
-//! ```
-//!
-//! A limit is written as a type's bracket writes a named bound (docs/adr/0050):
-//! its name and the number a build that gives the name none takes, so a budget
-//! moves with the bounds that move with the name, and a document built without
-//! a deployment is the document as written. A name is written with one number
-//! wherever the term names it. A term has no subtraction and no division: it is
-//! non-decreasing in each limit, as the cost it bounds is. Its value at the
-//! build is computed where the document is read, as every named bound is, and
-//! is a positive number that fits 64 bits.
+//! A term is written as every term of named limits is
+//! (`crate::forge::limit_term`), with `+`, `*` and parentheses: a limit as a
+//! type's bracket writes a named bound (docs/adr/0050), its name and the number
+//! a build that gives the name none takes, so a budget moves with the bounds
+//! that move with the name, and a document built without a deployment is the
+//! document as written. A budget takes no `max`: it is a polynomial, which the
+//! cost of a generic is compared with coefficient by coefficient. Its value at
+//! the build is computed where the document is read, as every named bound is,
+//! and is a positive number that fits 64 bits.
 //!
 //! A parameter is a bound parameter of the generic algorithm whose signature
 //! declares the budget (docs/adr/0166, D1), written as a bound of it is
@@ -31,6 +26,7 @@
 use serde::Serialize;
 
 use crate::forge::bound_expr::BoundExpr;
+use crate::forge::limit_term::Written;
 
 /// The budget a document declares: its value at this build, and the term it is
 /// written as where it names a limit or a parameter.
@@ -177,119 +173,38 @@ struct Read {
 }
 
 impl Read {
-    /// `text` read whole, a parameter admitted where `parameters` holds;
-    /// `None` where it is no term, or a value in it passes 2^64 - 1.
+    /// `text` read whole as a term of named limits (`crate::forge::limit_term`),
+    /// a parameter admitted where `parameters` holds; `None` where it is no
+    /// term, it takes the largest of terms, which no polynomial a generic's
+    /// cost is compared with coefficient by coefficient writes, or a value in
+    /// it passes 2^64 - 1.
     fn of(text: &str, parameters: bool) -> Option<Self> {
-        let mut reader = Reader {
-            text,
-            pos: 0,
-            limits: Vec::new(),
-            parameters,
-        };
-        let form = reader.sum()?;
-        reader.skip_ws();
-        if reader.pos < text.len() {
-            return None;
-        }
+        let read = crate::forge::limit_term::read(text, parameters).ok()?;
         Some(Self {
-            form,
-            limits: reader.limits,
+            form: polynomial(&read.written)?,
+            limits: read.limits,
         })
     }
 }
 
-/// A reader over the text of one term, its polynomial built as it is read,
-/// and each limit it named with the number written for it.
-struct Reader<'t> {
-    text: &'t str,
-    pos: usize,
-    limits: Vec<(String, u32)>,
-    /// Whether a `$` names a bound parameter, as in a generic's signature.
-    parameters: bool,
-}
-
-impl Reader<'_> {
-    fn skip_ws(&mut self) {
-        while self.text[self.pos..].starts_with(|c: char| c.is_ascii_whitespace()) {
-            self.pos += 1;
-        }
-    }
-
-    /// Whether the next character, past any space, is `c`, which is taken.
-    fn take(&mut self, c: char) -> bool {
-        self.skip_ws();
-        if self.text[self.pos..].starts_with(c) {
-            self.pos += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// The word at the reader, letters, digits and `_`, taken.
-    fn word(&mut self) -> &str {
-        self.skip_ws();
-        let rest = &self.text[self.pos..];
-        let len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        self.pos += len;
-        &rest[..len]
-    }
-
-    // Past 64 bits no budget is held: a sum or a product past it is refused
-    // as soon as it is passed.
-    fn sum(&mut self) -> Option<BoundExpr> {
-        let mut value = self.product()?;
-        while self.take('+') {
-            value = value.plus(&self.product()?)?;
-        }
-        Some(value)
-    }
-
-    fn product(&mut self) -> Option<BoundExpr> {
-        let mut value = self.factor()?;
-        while self.take('*') {
-            value = value.times(&self.factor()?)?;
-        }
-        Some(value)
-    }
-
-    fn factor(&mut self) -> Option<BoundExpr> {
-        if self.take('(') {
-            let value = self.sum()?;
-            return self.take(')').then_some(value);
-        }
-        if self.parameters && self.take('$') {
-            let name = self.word();
-            return crate::forge::value_type::is_parameter_name(name)
-                .then(|| BoundExpr::parameter(name));
-        }
-        let word = self.word().to_string();
-        if word.is_empty() {
-            return None;
-        }
-        if word.bytes().all(|b| b.is_ascii_digit()) {
-            return word.parse::<u64>().ok().map(BoundExpr::natural);
-        }
-        if !crate::limits::is_name(&word) || !self.take('=') {
-            return None;
-        }
-        self.skip_ws();
-        let rest = &self.text[self.pos..];
-        let digits_len = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        let written = rest[..digits_len].parse::<u32>().ok().filter(|&n| n > 0)?;
-        self.pos += digits_len;
-        match self.limits.iter().find(|(name, _)| *name == word) {
-            Some((_, before)) if *before != written => return None,
-            Some(_) => {}
-            None => self.limits.push((word.clone(), written)),
-        }
-        Some(BoundExpr::natural(u64::from(crate::limits::resolve(
-            &word, written,
-        ))))
+/// The polynomial `written` writes, each limit at its number at this build:
+/// `None` for a `max`, or where a value passes 2^64 - 1.
+fn polynomial(written: &Written) -> Option<BoundExpr> {
+    let joined = |parts: &[Written], join: fn(&BoundExpr, &BoundExpr) -> Option<BoundExpr>| {
+        let (first, rest) = parts.split_first()?;
+        rest.iter().try_fold(polynomial(first)?, |sofar, part| {
+            join(&sofar, &polynomial(part)?)
+        })
+    };
+    match written {
+        Written::Natural(value) => Some(BoundExpr::natural(*value)),
+        Written::Limit { name, written } => Some(BoundExpr::natural(u64::from(
+            crate::limits::resolve(name, *written),
+        ))),
+        Written::Parameter(name) => Some(BoundExpr::parameter(name)),
+        Written::Sum(parts) => joined(parts, BoundExpr::plus),
+        Written::Product(parts) => joined(parts, BoundExpr::times),
+        Written::Max(_) => None,
     }
 }
 

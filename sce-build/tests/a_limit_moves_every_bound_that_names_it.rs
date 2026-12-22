@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::forge::limit_term;
 use sce_build::forge::value_type::{Bound, WrittenType};
 use sce_build::generator::Language;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
@@ -1128,9 +1129,9 @@ const SCE_NS: &str = "http://sce.dev/ext";
 
 /// Every named bound the repository's own documents write, with its number: a
 /// `[name=N]` in a type (docs/adr/0086, read by the build's own type reader at any
-/// depth of the type), a `name=N` in a bound attribute (docs/adr/0077 section 8)
-/// and a legacy `sce:limit` beside the attribute it names, which the build still
-/// reads as a synonym.
+/// depth of the type), a `name=N` in a bound attribute (docs/adr/0077 section 8),
+/// a limit a loop's `max-iter` names, and a legacy `sce:limit` beside the
+/// attribute it names, which the build still reads as a synonym.
 fn limits_the_repository_writes() -> BTreeMap<String, Vec<(PathBuf, u32)>> {
     let mut found: BTreeMap<String, Vec<(PathBuf, u32)>> = BTreeMap::new();
     for root in ["stdlib", "sce-build/tests/fixtures/static_datamodel"] {
@@ -1151,6 +1152,7 @@ fn limits_the_repository_writes() -> BTreeMap<String, Vec<(PathBuf, u32)>> {
                     for (name, bound) in named_bounds_in_types(&path, node)
                         .into_iter()
                         .chain(named_bounds_in_attributes(&path, node))
+                        .chain(named_limits_of_a_loop(&path, node))
                         .chain(legacy_named_bound(&path, node))
                     {
                         found.entry(name).or_default().push((path.clone(), bound));
@@ -1236,6 +1238,77 @@ fn named_bounds_in_attributes(path: &Path, node: roxmltree::Node) -> Vec<(String
             Some((bound.limit.expect("a named bound has its name"), bound.max))
         })
         .collect()
+}
+
+/// An algorithm whose one loop over `data` is held to `max-iter` one pass past
+/// the limit `merge_values` (docs/adr/0169, the amendment of 2026-12-22): its
+/// counter rises only in a branch, so its condition counts nothing and its
+/// cost is `12*merge_values + 23` ticks, within the 7000 it declares as
+/// written (6167) and past them at `merge_values=1024` (12311).
+const A_LOOP_ONE_PASS_PAST_A_LIMIT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[64]"/>
+    <sce:return type="uint16"/>
+    <sce:budget ticks="7000"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint16" init="0"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)" max-iter="merge_values=512 + 1">
+      <sce:if cond="s &gt; 3">
+        <sce:assign target="i" expr="i + 1"/>
+      </sce:if>
+    </sce:while>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A loop's `max-iter` written as a term of a named limit moves with the
+/// number `--limit` gives the limit, and the cost of the loop with it: the
+/// document is accepted as written and refused past its budget at
+/// `merge_values=1024`, the term and the limit named. Turns red if the
+/// reader of `max-iter` reads the number written for the limit rather than
+/// the build's, or reads the term as a number its cost does not move with.
+#[test]
+fn a_loops_bound_written_as_a_term_of_a_limit_moves_with_the_limit() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, A_LOOP_ONE_PASS_PAST_A_LIMIT).expect("write the algorithm");
+    let (ok, out) = codegen(&["check", "-l", "rust"], &path);
+    assert!(ok, "513 passes are within the budget:\n{out}");
+    let (ok, out) = codegen(
+        &["--limit", "merge_values=1024", "check", "-l", "rust"],
+        &path,
+    );
+    assert!(!ok, "1025 passes are past the budget:\n{out}");
+    assert!(
+        out.contains("obligation/cost-over-budget") && out.contains("merge_values"),
+        "the refusal names the budget and the limit the cost moved with:\n{out}"
+    );
+}
+
+/// The limits a loop's `max-iter` names in the term it is written as
+/// (docs/adr/0169, the amendment of 2026-12-22), read by the build's own
+/// reader: `merge_values=512 + 1` names `merge_values` at 512. A number, and
+/// an expression of a generic's bound parameters, names none.
+fn named_limits_of_a_loop(path: &Path, node: roxmltree::Node) -> Vec<(String, u32)> {
+    let Some(text) = node
+        .attribute("max-iter")
+        .filter(|text| text.contains('=') && !text.contains('$'))
+    else {
+        return Vec::new();
+    };
+    limit_term::read(text, false)
+        .unwrap_or_else(|refused| {
+            panic!(
+                "{}: the max-iter `{text}` names a limit and does not read: {refused}",
+                path.display()
+            )
+        })
+        .limits
 }
 
 #[test]

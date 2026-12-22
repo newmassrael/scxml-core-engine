@@ -12,6 +12,7 @@
 //! `contains` assertions — a `contains` test passes on a rendering that
 //! has silently lost the line after the one it looked for.
 
+use sce_build::forge::iteration_bound::IterationBound;
 use sce_build::forge::model::{
     AdmissionSetDecl, AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam,
     AlgorithmSignature, AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize,
@@ -185,7 +186,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                         .collect(),
                     args_spelling: None,
                 }],
-                max_iter: Bound::of(16),
+                max_iter: IterationBound::of(16),
             },
             AlgorithmStmt::Foreach {
                 item: "b".to_string(),
@@ -2027,7 +2028,7 @@ algorithm probe(data: bytes[16], n: uint8) -> uint8
     let Some(AlgorithmStmt::While { max_iter, .. }) = m.body.get(1) else {
         panic!("the loop is the body's second statement: {:?}", m.body);
     };
-    assert_eq!(max_iter.max, 8);
+    assert_eq!(max_iter.max(), 8);
 
     let unbounded_loop = bounded.replace("while max 8 i < n:", "while i < n:");
     let refused = unpseudo::parse(&unbounded_loop).expect_err("a loop states its bound");

@@ -26,7 +26,8 @@ use sce_build::forge::cost_term::{
 };
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
 use sce_build::forge::import_source::{imported_src, ImportFailure};
-use sce_build::forge::model::{AlgorithmModel, ForgeDocument, ParsedForge};
+use sce_build::forge::iteration_bound::IterationBound;
+use sce_build::forge::model::{AlgorithmModel, AlgorithmStmt, ForgeDocument, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::forge::type_param::{Arguments, BoundArgument};
@@ -296,6 +297,104 @@ fn a_loop_whose_bound_moves_or_whose_counter_may_stand_is_held_to_its_max_iter()
         &raised(r#"      <sce:assign target="i" expr="i + 1"/>"#),
     );
     assert_eq!(term, format!("8*|data| + {}", FRAME + 7));
+}
+
+/// An algorithm whose loop over `data` raises its counter only in a branch,
+/// so it counts nothing by its condition and is held to its `max-iter`,
+/// written `bound`.
+fn held_to(bound: &str) -> String {
+    algorithm(
+        DATA,
+        &format!(
+            r#"    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; len(data)" max-iter="{bound}">
+      <sce:if cond="s &gt; 3">
+        <sce:assign target="i" expr="i + 1"/>
+      </sce:if>
+    </sce:while>"#
+        ),
+    )
+}
+
+/// The `max-iter` of the one loop of the algorithm `text`, read under the
+/// limits in scope.
+fn loop_bound_of(text: &str) -> IterationBound {
+    let ForgeDocument::Algorithm(model) = parse(text).document else {
+        panic!("an algorithm");
+    };
+    model
+        .body
+        .iter()
+        .find_map(|stmt| match stmt {
+            AlgorithmStmt::While { max_iter, .. } => Some(max_iter.clone()),
+            _ => None,
+        })
+        .expect("the body holds a loop")
+}
+
+/// docs/adr/0169, the amendment of 2026-12-22: a loop's `max-iter` may be a
+/// term of named limits and numbers, one pass past a limit
+/// (`merge_values=512 + 1`), and the loop's passes and its cost move with the
+/// number a build gives the limit: 513 passes and 12 ticks each as written,
+/// 1025 at `merge_values=1024`. Turns red if the reader of `max-iter` reads
+/// the limit's number as written rather than the build's
+/// (`limit_term::Written::term`), or the cost reads the loop's passes as a
+/// number rather than the term (`cost_term::passes`).
+#[test]
+fn a_loops_bound_of_a_term_of_limits_moves_with_the_limit() {
+    let text = held_to("merge_values=512 + 1");
+    // `i = 0` (2) and the loop's own 5; a pass the test (4) and the branch,
+    // its own tick, `s > 3` (3) and `i = i + 1` (4).
+    let expected_term = format!("12*merge_values + {}", FRAME + 7 + 12);
+    for (limits, passes) in [
+        (Limits::none(), 513),
+        (Limits::parse(["merge_values=1024"]).expect("a limit"), 1025),
+    ] {
+        let _scope = sce_build::limits::scope(&limits);
+        assert_eq!(
+            loop_bound_of(&text).max(),
+            passes,
+            "at [{}]",
+            limits.canonical()
+        );
+        let cost = cost_of(&text);
+        assert_eq!(cost.term.to_string(), expected_term);
+        assert_eq!(
+            cost.term.at_build(),
+            Some(FRAME + 7 + u128::from(passes) * 12),
+            "at [{}]",
+            limits.canonical()
+        );
+    }
+}
+
+/// What a term of named limits does not hold is refused at the loop's
+/// `max-iter`, naming it: a subtraction, a division, an operation no document
+/// writes, a limit with no number and a term of numbers alone, which is
+/// written as its number. Turns red if `IterationBound::read` admits any of
+/// them, or the refusal stops naming why.
+#[test]
+fn a_loops_bound_that_is_no_term_of_limits_is_refused_naming_why() {
+    let _scope = sce_build::limits::scope(&Limits::none());
+    for (bound, why) in [
+        ("merge_values=512 - 1", "no subtraction"),
+        ("merge_values=512 / 2", "no division"),
+        ("min(merge_values=512, 64)", "`min(` is no operation"),
+        ("merge_values + 1", "without its number"),
+        // A product of numbers alone is an expression of no bound parameter,
+        // refused where every bound written alone is (`bound-expr/no-parameter`),
+        // naming the number it is written as.
+        ("4 * 8", "\"32\""),
+    ] {
+        let refused = parse_forge_with_imports(&held_to(bound), LABEL)
+            .err()
+            .unwrap_or_else(|| panic!("`{bound}` is refused"));
+        let message = format!("{refused:?}");
+        assert!(
+            message.contains("max-iter") && message.contains(why),
+            "`{bound}`: the refusal names the attribute and {why:?}: {message}"
+        );
+    }
 }
 
 /// A call costs the callee's term with the length of its parameter read at

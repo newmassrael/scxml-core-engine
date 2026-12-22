@@ -12,6 +12,7 @@ use crate::forge::error::{
     XmlError,
 };
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
+use crate::forge::iteration_bound::{IterationBound, IterationRefusal};
 use crate::forge::model::*;
 use crate::forge::value_type::{
     Bound, Composition, CountPlace, TypeRefusal, ValueType, WrittenType,
@@ -24755,52 +24756,25 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
 
 /// `<sce:while max-iter>`, read unqualified as `cond` is: the most passes the
 /// loop takes (docs/adr/0169, D2), a non-negative number held to 32 bits, a
-/// named limit (`merge_values=512`, the number this build gives the name), or
-/// in a generic an expression of its bound parameters, `$N` or
-/// `($N + 4) / 5` (docs/adr/0192, D1), which each instance writes as its
-/// number (D4). Every parameter such a bound names is held to the document's
-/// own before this reads it (`type_param::hold_uses`). `None` where the loop
-/// states no bound, which its reader refuses (`algorithm/while-unbounded`).
+/// term of named limits and numbers read at this build's limits
+/// (`merge_values=512 + 1`, docs/adr/0118, D2, as the amendment of 2026-12-22
+/// to docs/adr/0169 admits it), or in a generic an expression of its bound
+/// parameters, `$N` or `($N + 4) / 5` (docs/adr/0192, D1), which each
+/// instance writes as its number (D4). Every parameter such a bound names is
+/// held to the document's own before this reads it (`type_param::hold_uses`).
+/// `None` where the loop states no bound, which its reader refuses
+/// (`algorithm/while-unbounded`). A text that is none of them is refused
+/// naming why ([`IterationRefusal`]).
 fn read_iteration_bound(
     node: &roxmltree::Node,
     doc_name: &str,
-) -> Result<Option<Bound>, Located<ForgeError>> {
+) -> Result<Option<IterationBound>, Located<ForgeError>> {
     let Some(raw) = node.attribute("max-iter") else {
         return Ok(None);
     };
-    let refused = || {
-        located(
-            node,
-            doc_name,
-            ValidationError::AttributeRuleViolated {
-                element: "<sce:while>".to_string(),
-                attr: "max-iter".to_string(),
-                value: raw.into(),
-                rule: "a non-negative integer that fits in 32 bits, a named limit as a type's \
-                       bracket names one (`merge_values=512`), or an expression of the \
-                       document's bound parameters as a type's bracket writes one (`$N`, \
-                       `($N + 4) / 5`)"
-                    .into(),
-            },
-        )
-    };
-    if !raw.contains('$') {
-        // A named limit is the number this build gives the name
-        // (docs/adr/0050): a loop that walks a list a limit bounds is bounded
-        // by the same name, and moves with it.
-        if let Some(named) = Bound::named_in_attribute(raw) {
-            let limit = named.ok().and_then(|bound| {
-                let written = bound.max;
-                bound.limit.map(|name| (name, written))
-            });
-            let Some((name, written)) = limit else {
-                return Err(refused());
-            };
-            return Ok(Some(Bound::named(
-                &name,
-                crate::limits::resolve(&name, written),
-            )));
-        }
+    // A number, signed or not, is read as every unsigned attribute is.
+    let unsigned = raw.trim().trim_start_matches(['+', '-']);
+    if !unsigned.is_empty() && unsigned.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(read_unsigned_attr(
             node,
             doc_name,
@@ -24808,14 +24782,20 @@ fn read_iteration_bound(
             ("max-iter", false),
             UnsignedInt::NonNegative,
         )?
-        .map(Bound::of));
+        .map(IterationBound::of));
     }
-    match Bound::read(raw.trim()) {
-        Ok(bound) if bound.expr.is_some() && bound.limit.is_none() && bound.min == 0 => {
-            Ok(Some(bound))
-        }
-        _ => Err(refused()),
-    }
+    IterationBound::read(raw).map(Some).map_err(|refused| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:while>".to_string(),
+                attr: "max-iter".to_string(),
+                value: raw.into(),
+                rule: format!("{}; {refused}", IterationRefusal::RULE),
+            },
+        )
+    })
 }
 
 /// The rule a bound attribute's value is held to, named in each refusal of one.

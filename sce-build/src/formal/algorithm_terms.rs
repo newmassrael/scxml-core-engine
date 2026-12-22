@@ -947,14 +947,14 @@ impl<'b> Body<'b, '_> {
                 // A bound of bound parameters has its number in an instance
                 // alone (docs/adr/0192, D4), and a generic is modelled as the
                 // instances its imports make.
-                if let Some(written) = &max_iter.expr {
+                if let Some(written) = max_iter.parameters() {
                     return Err(format!(
                         "the <sce:while cond=\"{}\"> states its max-iter as {written}, which only \
                          an instance of the generic gives a number (docs/adr/0192, D4)",
                         cond.trim()
                     ));
                 }
-                self.while_loop(cond, body, max_iter.max, state, proven)
+                self.while_loop(cond, body, max_iter.max(), state, proven)
             }
             AlgorithmStmt::Foreach {
                 item,

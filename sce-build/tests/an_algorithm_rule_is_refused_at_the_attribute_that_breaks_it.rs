@@ -186,6 +186,26 @@ const MAX_ITER_OVERFLOW: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A `max-iter` that subtracts from a named limit, which no term of named
+/// limits holds (docs/adr/0118, D2; docs/adr/0169, the amendment of
+/// 2026-12-22).
+const MAX_ITER_SUBTRACTED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_max_iter_subtracted" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="uint16"/>
+    <sce:return type="uint16"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="x" type="uint16" init="0"/>
+    <sce:while cond="x &lt; 3"
+               max-iter="merge_values=512 - 1">
+      <sce:assign target="x" expr="x + 1"/>
+    </sce:while>
+    <sce:return expr="x"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// A `<sce:while>` that states no `max-iter`: refused on its `cond`, the
 /// row the loop is read from (docs/adr/0169, D2).
 const WHILE_UNBOUNDED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1206,6 +1226,14 @@ const CASES: &[Case] = &[
         line: 10,
         col: 16,
         actual: Some("4294967296"),
+    },
+    Case {
+        file: "probe_max_iter_subtracted.scxml",
+        document: MAX_ITER_SUBTRACTED,
+        code: "validation/attribute-rule-violated",
+        line: 10,
+        col: 16,
+        actual: Some("merge_values=512 - 1"),
     },
     Case {
         file: "probe_while_unbounded.scxml",

@@ -37,6 +37,7 @@
 //! the two disagree, that one is right and this one is the defect.
 
 use crate::comment_text;
+use crate::forge::iteration_bound::IterationBound;
 use crate::forge::model::{
     AlgorithmConst, AlgorithmConstType, AlgorithmModel, AlgorithmParam, AlgorithmSignature,
     AlgorithmStmt, AlgorithmValueType, BackpressurePolicy, BitSize, BoundedCollectionModel,
@@ -2260,14 +2261,19 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
                   `max <n> <cond>` or `max [<bound>] <cond>`"
                 .to_string(),
         };
-        // A bound of bound parameters (docs/adr/0192, D1) or a named limit
-        // (docs/adr/0050) is written in its brackets, a number as it is.
+        // A bound of bound parameters (docs/adr/0192, D1) or a term of
+        // named limits (docs/adr/0118, D2) is written in its brackets, a
+        // number as it is, each read as the document's `max-iter` is.
         let (max_iter, cond) = if let Some(after) = rest.strip_prefix("max [") {
             let (written, c) = after.split_once("] ").ok_or_else(needs)?;
-            (Bound::read(written).map_err(|_| needs())?, c)
+            let bound = IterationBound::read(written).map_err(|refused| ParseError {
+                line: line.number,
+                why: format!("the most passes of a while, `{written}`: {refused}"),
+            })?;
+            (bound, c)
         } else if let Some(after) = rest.strip_prefix("max ") {
             let (n, c) = after.split_once(' ').ok_or_else(needs)?;
-            (n.parse().map(Bound::of).map_err(|_| needs())?, c)
+            (n.parse().map(IterationBound::of).map_err(|_| needs())?, c)
         } else {
             return Err(needs());
         };

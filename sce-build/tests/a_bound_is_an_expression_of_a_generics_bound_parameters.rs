@@ -22,6 +22,7 @@ use sce_build::forge::check_once::check_imports;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::import_source::{imported, label_of, ImportFailure};
+use sce_build::forge::iteration_bound::IterationBound;
 use sce_build::forge::model::{AlgorithmStmt, ForgeDocument, ForgeImport, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::pseudo::render;
@@ -547,8 +548,8 @@ fn chunks(declarations: &str, data_type: &str, bound: &str) -> String {
 
 /// The `max-iter` of every `<sce:while>` of the algorithm `document`, the
 /// outer loop before the loops it holds.
-fn loop_bounds(document: &ForgeDocument) -> Vec<Bound> {
-    fn walk(body: &[AlgorithmStmt], into: &mut Vec<Bound>) {
+fn loop_bounds(document: &ForgeDocument) -> Vec<IterationBound> {
+    fn walk(body: &[AlgorithmStmt], into: &mut Vec<IterationBound>) {
         for stmt in body {
             if let AlgorithmStmt::While { body, max_iter, .. } = stmt {
                 into.push(max_iter.clone());
@@ -583,10 +584,10 @@ fn a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_numb
     let bounds = loop_bounds(&document);
     assert_eq!(bounds.len(), 2, "{bounds:?}");
     let outer = &bounds[0];
-    assert!(outer.expr.is_some(), "{outer:?}");
+    assert!(outer.parameters().is_some(), "{outer:?}");
     assert_eq!(outer.to_string(), written.to_string());
     let inner = &bounds[1];
-    assert_eq!((inner.max, inner.expr.is_none()), (5, true));
+    assert_eq!((inner.max(), inner.parameters().is_none()), (5, true));
 
     let rendered = render(&document).expect("the algorithm renders");
     assert!(rendered.contains(&format!("max {written} ")), "{rendered}");
@@ -620,7 +621,7 @@ fn a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_numb
     assert!(instance.parameters.is_empty());
     let numbers: Vec<(u32, bool)> = loop_bounds(&instance.document)
         .into_iter()
-        .map(|bound| (bound.max, bound.expr.is_none()))
+        .map(|bound| (bound.max(), bound.parameters().is_none()))
         .collect();
     assert_eq!(numbers, vec![(7, true), (5, true)]);
 }
