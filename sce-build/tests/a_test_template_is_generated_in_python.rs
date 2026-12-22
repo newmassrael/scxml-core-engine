@@ -559,5 +559,5 @@ fn a_byte_string_parameter_is_compared_by_its_octets_and_held_as_given() {
 fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = unit_of(&dir, "echo_changed");
-    holds_each(&unit, &["[:1] + b\"\\xFF\" + ", "[2:])"]);
+    holds_each(&unit, &["[:1] + b\"\\xff\" + ", "[2:])"]);
 }

@@ -511,5 +511,5 @@ fn a_records_canonical_form_reaches_every_type_it_holds() {
 fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = unit_of(&dir, "echo_changed", "EchoChanged.kt");
-    holds_each(&unit, &["byteArrayOf(0xFF.toByte()).copyInto(", ", 1)"]);
+    holds_each(&unit, &["byteArrayOf(0xff.toByte()).copyInto(", ", 1)"]);
 }

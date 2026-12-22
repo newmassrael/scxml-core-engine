@@ -473,7 +473,7 @@ fn a_replacement_writes_its_octet_into_the_parameters_value() {
     let dir = profile_dir().join("../ttcn3_export");
     let unit = header_of(&dir, "echo_changed");
     assert!(
-        unit.contains(" replaced[1] = 0xFF;"),
+        unit.contains(" replaced[1] = 0xff;"),
         "the octet is not written at the index 1 in:\n{unit}"
     );
 }

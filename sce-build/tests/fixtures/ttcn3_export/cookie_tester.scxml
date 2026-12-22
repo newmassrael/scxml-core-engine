@@ -13,6 +13,7 @@
   <sce:import kind="test-port-type" src="cookie_port.scxml" as="CookiePort"/>
   <sce:import kind="test-template" src="batch_with_init.scxml" as="BatchWithInit"/>
   <sce:import kind="test-template" src="echo_changed.scxml" as="EchoChanged"/>
+  <sce:import kind="event-schema" src="chunk_batch.scxml" as="ChunkBatch"/>
   <sce:test-port id="sut" type="CookiePort"/>
   <sce:test-timer id="settle" duration="1ms"/>
   <datamodel>
