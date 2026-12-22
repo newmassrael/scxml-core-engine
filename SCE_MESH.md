@@ -3168,6 +3168,13 @@ topology:
           dcache_line_size: <integer>        # optional; bytes (e.g. 32, 64)
           has_speculative_prefetch: true | false   # optional; M7+ / A-class
           core_count: <integer>              # optional; >=1
+          stack_budget: <integer>            # optional; bytes of stack the machine's threads are given (>=1).
+                                             # A Rust machine's event payload, held whole in a frame, may reserve
+                                             # no more in place, or the build refuses it
+                                             # (codegen/inline-value-over-stack-budget); a machine that reserves
+                                             # more is written with no by-value constructor, built only in
+                                             # place. With none the budget is 2 MiB, the stack of a thread a
+                                             # hosted Rust program spawns (ADR 0086 section 16.11)
 
         # Per-machine scheduler descriptor (RFC §5.K, Phase A2). Optional.
         # `kind: cooperative` REQUIRES `worker_stack_budget` — the cooperative
