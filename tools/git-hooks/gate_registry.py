@@ -908,6 +908,9 @@ PEAK_MEASURED: dict[str, str] = {
     "w3c-wasm": "5.3 GB at the peak of a cold emscripten configure and build "
                 "of both programs with three build slots (bx --local, "
                 "2026-11-04), before the gate script existed",
+    "formal-parse": "12.3 to 14.1 GiB committed at the peak of five runs of "
+                    "its unit on one build machine (bx peaks.tsv, 2026-12-10 to "
+                    "2026-12-13; the rows are beside its peak_gb)",
     "nostd-mcu": "13.81 GiB at the peak of its run in the landing of "
                  "2026-12-17 (bx), run again after the run held to its "
                  "declared 5 was ended for memory at 7071 MB",

@@ -86,12 +86,21 @@
     "inputs": None,
     "whole_tree": "in-an-image",
     "commits": [],
-    # The figure of a gate that compiles (`peak_gb` in gate_registry.py): the
-    # test it runs by name builds sce-build's `formal_judge` suite with cargo.
-    # The readings before it, eight virtual machines of SANY at once, each
-    # given a share of the unit's memory (`readers` and `memory_share` in
-    # sce-build/src/formal/models.rs), were what the figure 4 before it was.
-    "peak_gb": 5,
+    # Read off its unit, which is the whole of what a run of it takes: the
+    # build of the generator in its image, the build of sce-build's
+    # `formal_judge` suite for the tests it runs by name, and eight virtual
+    # machines of SANY at once, each given a share of the unit's memory
+    # (`readers` and `memory_share` in sce-build/src/formal/models.rs).
+    # MEASURED (bx peaks.tsv, the unit `formal-parse` of the set `prepush` on
+    # one build machine, eight job slots, each run declared at 5): 12.8 GiB
+    # committed (22.3 GiB memory.peak) on 2026-12-10, 14.1 (19.7) on
+    # 2026-12-12, and on 2026-12-13 12.3 (13.1), 13.9 (18.8) and 13.6 (18.9).
+    # Two runs on another machine the same day read 0.04 GiB, ending before
+    # any build, and are not counted. Eighteen is the largest committed
+    # reading, 14.1, with the quarter bx asks above a measured peak (bx RFC
+    # 0010, 4.2), rounded up.
+    # Until 2026-12-22 the figure was 5, the one of a gate that compiles.
+    "peak_gb": 18,
     # One SANY process per module, as many at once as the unit's processors
     # (`--workers` from `sce_build_jobs` in scripts/gates/formal-parse.sh).
     "parallelism": PARALLELISM_COMPILE,
