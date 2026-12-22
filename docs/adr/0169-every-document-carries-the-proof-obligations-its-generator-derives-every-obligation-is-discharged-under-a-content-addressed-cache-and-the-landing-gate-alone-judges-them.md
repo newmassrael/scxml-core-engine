@@ -1756,6 +1756,56 @@ point of a monotone system over the flow graph by iteration from the least eleme
 of fixpoints", POPL); Xi and Pfenning 1999 ("Dependent types in practical programming", POPL, index terms kept apart
 from the terms of the program).
 
+## Amended 2026-12-22: a loop's bound is a term of named limits
+
+A downstream consumer asked that a loop's `max-iter` say one pass past a named limit outside a generic: a loop that
+walks what a limit bounds and makes one pass more to find the end. The amendment of 2026-12-09 on the standard library
+met the same loop (`register_values`, "held to one pass past the named limit `merge_values`, a term no bound states
+before ADR 0118 D2's terms are bounds") and rewrote it. Item 1 of the amendment of 2026-12-09 on a loop's bound in a
+generic refused a named limit (`frame_max=64`) as no count of passes; `4b5afc4e21` then admitted a single named limit
+in the reader (`read_iteration_bound`) and in SCE_FORGE.md without amending that item. This amendment records that
+change and decides the general case.
+
+1. **The grammar.** `max-iter` is a non-negative number that fits 32 bits; a term of named limits and numbers (ADR
+   0118 D2), written as every term of named limits is (`sce-build/src/forge/limit_term.rs`, the spelling D2.5's
+   `<sce:budget ticks>` reads): `+`, `*`, `max(...)` and parentheses over naturals and limits written `name=N`
+   (`merge_values=512 + 1`, `frame_max=64 * 2 + 1`, `max(merge_values=512, merge_entries=4096) + 1`); or, in a
+   generic, an expression of its bound parameters, as item 1 of the amendment of 2026-12-09 says. The single named
+   limit `4b5afc4e21` admitted is the term of one variable. That item's refusal of a named limit is withdrawn; its
+   refusal of a lower count stays, and a bound of a generic does not mix its parameters with limits: an instance
+   writes an expression of parameters as its number, and a term of limits is read at the instance's build as written.
+2. **Its meaning.** The term's limits are its variables. Its value at the build's limits is the loop's number of
+   passes, which the model, `loop-passes` and the constant folder read; the cost of D2.5 reads the term itself, so the
+   loop's cost is a term of the limit, and a build that moves the limit (`--limit merge_values=1024`) moves the loop
+   with every bound that names it. A term whose value at a build's limits passes 32 bits is refused at that build,
+   naming the value. The forge AST carries the number, as it carries a named bound's; the rendering writes the term in
+   its bracket, each limit at its number at the build (`while max [1 + merge_values=512] ...`), and the reader of the
+   page takes it back.
+3. **What the algebra does not hold, refused by name.** Each refusal is `validation/attribute-rule-violated` on
+   `max-iter`, its rule naming the reason: a subtraction and a division rounded down, since a term is non-decreasing
+   in each limit, as the passes it bounds are (`merge_values=512 - 1`); the kernels of ADR 0118 D2 (`min`, the
+   argument of a CBOR head, a quotient rounded up, the count of pairs), which the build derives from a codec's frame
+   and from a loop it counts and no document writes, and any other operation (`min(...)`); a limit written without
+   its number or with two; a name `--limit` cannot give (ADR 0050: a lower-case letter, then lower-case letters,
+   digits and `_`); and a term of numbers alone, which is written as its number, as a budget's is (`4 * 8` is read
+   first as a bound written alone, and refused as item 1 of the amendment of 2026-12-09 refuses one of no parameter,
+   `bound-expr/no-parameter` or `bound-expr/constant`, naming 32). A name the type
+   bracket's grammar takes and `--limit` cannot give (an upper-case letter, a `-` or a `.`) was read by
+   `4b5afc4e21`'s reader as a named limit no build could move; no document of the tree writes one, and it is refused
+   now.
+4. **One reader.** A budget's term and a loop's are read by one reader, `limit_term::read`, into the term as written.
+   A budget folds it into a polynomial of its generic's bound parameters and refuses `max`, since it is compared with
+   the cost coefficient by coefficient; a loop folds it into ADR 0118 D2's term. A loop's bound is an
+   `IterationBound` (`sce-build/src/forge/iteration_bound.rs`): a term of limits with its value at the build, or an
+   expression of bound parameters.
+5. **Tests.** `a_loops_bound_of_a_term_of_limits_moves_with_the_limit` and
+   `a_loops_bound_that_is_no_term_of_limits_is_refused_naming_why` in
+   `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`; the case `probe_max_iter_subtracted` of
+   `each_rule_names_the_row_and_column_of_its_attribute`;
+   `the_bounds_of_the_repository_that_share_a_name_write_one_number` in
+   `sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`, which reads the limits each `max-iter` names; and the
+   unit tests of `limit_term` and `iteration_bound`.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
