@@ -788,8 +788,8 @@ mod tests {
             origin("https", "api.example.com", 443)
         );
         assert_eq!(
-            origin_of("http://api.example.com:8080"),
-            origin("http", "api.example.com", 8080)
+            origin_of("http://api.example.com:8000"),
+            origin("http", "api.example.com", 8000)
         );
         assert_eq!(
             origin_of("https://user@evil.example.com@api.example.com/"),
