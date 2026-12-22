@@ -1,7 +1,7 @@
-value = "93b4de733b180de3e3809d1e5401ff76d6ee4e0e"
-at = 1797851223
+value = "1a0a520f3a5965b4fc4b9b9cfb86ee2002da8676"
+at = 1797907526
 
 [[prefixes]]
-items = [967]
-verdict = "derive-failed"
-said = "the derive actions regen-trees regen-embed-manifest: regen-embed-manifest failed (exit 1)"
+items = [974]
+verdict = "unmeasured"
+said = "the judge ended with status 1; a unit was stopped at its progress limit, which a judgment again would meet again (docs/rfc/0025, 4.3a): formal-parse was stopped at its quiet limit on pc2: no output for 43m, with 1045s of CPU; its last line:..."
