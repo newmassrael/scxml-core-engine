@@ -10,7 +10,8 @@
 //! every collection type it holds names it through `SceStorage`. The
 //! class is read from a deployment that places the machine, from
 //! `--platform-class` where no deployment is given, and from the class a build
-//! script names (`compile_scxml_for_class`).
+//! script names (`compile_scxml_for_class`) or, where it names none, its
+//! target's (section 16.11).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -185,18 +186,26 @@ fn a_machine_of_an_application_processor_grows_its_collections() {
 
 /// The Rust files a build script writes into its `OUT_DIR` for the machine,
 /// through `compile_scxml_for_class` where `class` is given and through
-/// `compile_scxml` where none is. The include shims are left out.
-fn generated_by_build_script(class: Option<PlatformClass>) -> String {
+/// `compile_scxml` where none is, Cargo stating the target's system as
+/// `target_os` where one is given and stating none otherwise. The include
+/// shims are left out.
+fn generated_by_build_script(class: Option<PlatformClass>, target_os: Option<&str>) -> String {
     let (dir, path) = written();
     let out_dir = dir.path().join("out");
     std::fs::create_dir_all(&out_dir).expect("an output directory");
-    // The one test of this file that sets `OUT_DIR`, which a build script reads.
+    // The one test of this file that sets `OUT_DIR` and `CARGO_CFG_TARGET_OS`,
+    // which a build script reads.
     std::env::set_var("OUT_DIR", &out_dir);
+    match target_os {
+        Some(os) => std::env::set_var("CARGO_CFG_TARGET_OS", os),
+        None => std::env::remove_var("CARGO_CFG_TARGET_OS"),
+    }
     let files = [path.to_str().expect("a UTF-8 path")];
     match class {
         Some(class) => sce_build::compile_scxml_for_class(&files, class),
         None => sce_build::compile_scxml(&files),
     }
+    std::env::remove_var("CARGO_CFG_TARGET_OS");
     let mut code = String::new();
     for entry in std::fs::read_dir(&out_dir).expect("the output directory") {
         let path = entry.expect("an entry").path();
@@ -209,23 +218,37 @@ fn generated_by_build_script(class: Option<PlatformClass>) -> String {
 }
 
 /// A build script, which no deployment speaks for, names the class of the host
-/// it builds for, and with none keeps the collections inline.
+/// it builds for whatever its target is; with none it builds for its target's
+/// (docs/adr/0086, section 16.11): a hosted one keeps the collections on the
+/// heap and one with no system keeps them in the machine, and where nothing
+/// states a target they stay inline. Turns red when `compile_scxml_configured`
+/// lets the target override a class the script names, or stops reading it.
 #[test]
 fn a_build_script_names_the_class_of_its_host() {
     holds_each_collection_in(
-        &generated_by_build_script(Some(PlatformClass::Ap)),
+        &generated_by_build_script(Some(PlatformClass::Ap), Some("none")),
         "Heap",
         "a build script for ap",
     );
     holds_each_collection_in(
-        &generated_by_build_script(Some(PlatformClass::Mcu)),
+        &generated_by_build_script(Some(PlatformClass::Mcu), Some("linux")),
         "Inline",
         "a build script for mcu",
     );
     holds_each_collection_in(
-        &generated_by_build_script(None),
+        &generated_by_build_script(None, Some("linux")),
+        "Heap",
+        "a build script that names no class, for a hosted target",
+    );
+    holds_each_collection_in(
+        &generated_by_build_script(None, Some("none")),
         "Inline",
-        "a build script that names no class",
+        "a build script that names no class, for a target with no system",
+    );
+    holds_each_collection_in(
+        &generated_by_build_script(None, None),
+        "Inline",
+        "a build script that names no class and no target",
     );
 }
 

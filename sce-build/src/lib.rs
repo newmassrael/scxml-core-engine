@@ -1678,6 +1678,17 @@ pub fn resolve_driver_refs_with_root(
 /// Generates `{name}_sm.rs` for each input SCXML file. Intended for
 /// use in `build.rs`.
 ///
+/// # Where the machine keeps its collections
+///
+/// No deployment places a machine a build script generates, so it is
+/// generated for the class of the target Cargo builds the crate for
+/// (docs/adr/0086, section 16.11): on a hosted target (Linux, macOS,
+/// Windows, wasm) every text, byte string, list and map the machine holds is
+/// kept on the heap (`<Machine>Storage` is `Heap`), grown and never past
+/// its bound; on a target with no system or an RTOS (`target_os` `none`,
+/// `espidf`, `nuttx`, `rtems`, `solid_asp3`) it is kept in the machine
+/// (`Inline`). [`compile_scxml_for_class`] states the class instead.
+///
 /// # How to consume what this writes
 ///
 /// ```ignore
@@ -1733,10 +1744,10 @@ pub fn compile_scxml(scxml_files: &[&str]) {
 /// deployment states for a build script (docs/adr/0086, section 16.3): a Rust
 /// machine generated for `PlatformClass::Ap` keeps every text, byte string,
 /// list and map it holds on the heap (`Heap`), grown and never past its bound,
-/// and one for `PlatformClass::Mcu` keeps them in itself (`Inline`), as
-/// [`compile_scxml`] does. A host on an application processor whose machine
-/// holds large bounds builds it for `Ap`, so neither the machine nor an event
-/// it carries is as large as its bounds on the host's stack.
+/// and one for `PlatformClass::Mcu` keeps them in itself (`Inline`). The
+/// other facades build for the class of Cargo's target (section 16.11); this
+/// one states the class whatever the target is, as a crate that keeps its
+/// machine `Inline` on a hosted target does with `PlatformClass::Mcu`.
 pub fn compile_scxml_for_class(scxml_files: &[&str], class: mesh::deploy::PlatformClass) {
     compile_scxml_configured(scxml_files, &[], &[], &[], &[], Some(class))
 }
@@ -1818,6 +1829,18 @@ fn compile_scxml_configured(
 ) {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set (must be called from build.rs)");
     let template_dir = find_template_dir();
+    // docs/adr/0086, section 16.11: a build script that names no class builds
+    // for the class of the target Cargo builds the crate for, which Cargo
+    // states to every build script as `CARGO_CFG_TARGET_OS`: a hosted target
+    // keeps the machine's collections on the heap, a target with no system or
+    // an RTOS keeps them in the machine. Where nothing states a target (a
+    // caller outside Cargo), the machine keeps them in itself, as one generated
+    // with no deployment does (section 16.3, item 2).
+    let platform_class = platform_class.or_else(|| {
+        std::env::var("CARGO_CFG_TARGET_OS")
+            .ok()
+            .map(|os| mesh::deploy::PlatformClass::of_target_os(&os))
+    });
 
     let options = generator::StatechartCodegenOptions {
         no_std: false,
@@ -1826,8 +1849,8 @@ fn compile_scxml_configured(
         host_processor_types: host_processor_types.to_vec(),
         host_invoker_types: host_invoker_types.to_vec(),
         // No deployment places a machine a build script generates: its class is
-        // the one the script names, and with none it keeps its collections in
-        // Inline storage (docs/adr/0086, section 16.3).
+        // the one the script names, or its target's (docs/adr/0086, sections
+        // 16.3 and 16.11).
         platform_class,
     };
 
