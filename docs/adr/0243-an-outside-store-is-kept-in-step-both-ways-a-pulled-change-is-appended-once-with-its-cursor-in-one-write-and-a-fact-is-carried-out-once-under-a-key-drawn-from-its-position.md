@@ -781,6 +781,13 @@ What building the order of work decided that the decisions above leave open, eac
    `JournalStore::observe` and is never reached from a pull. The digest is 32 bytes, within `VERSION_BYTES`.
 7. **The pool collects the pulls of the session's root.** A machine's take of its changes and cursors is the root
    engine's, as its take of its facts is; a child session that pulls keeps what it took in to itself.
+8. **`streams.<name>.pull` names the one machine whose sessions pull into the stream**, and the deployment refuses a
+   name that is no machine of it, or a machine that declares no `sessions:`, since a page is appended by the write of
+   a keyed session's checkpoint (`mesh/deploy-invalid-journal`). What needs the documents is judged where the
+   machine is generated with its deployment, as `mesh/codegen-journal-mismatch` placed on the call: a call whose
+   stream's `pull:` is not that machine, a record of the page that is no schema of the stream, a schema of the
+   stream no record of the page is (the pull is the stream's one writer), and a record whose schema marks no field
+   `sce:valid-time="from"` (D4). Held by `a_session_pulls_into_an_observed_stream` in `sce-build`.
 
 ## Open questions
 

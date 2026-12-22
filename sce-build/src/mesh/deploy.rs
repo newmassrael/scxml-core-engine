@@ -3587,6 +3587,9 @@ enum Instances {
 /// streams:
 ///   directory:
 ///     schemas: [schemas/member_joined.scxml, schemas/member_left.scxml]
+///   items:
+///     schemas: [schemas/item_changed.scxml, schemas/item_removed.scxml]
+///     pull: tracker_watch
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3596,6 +3599,12 @@ pub struct StreamConfig {
     /// machine's `source:` is. An entry is delivered to a follower as the
     /// event its schema names. At least one, each once.
     pub schemas: Vec<String>,
+    /// `pull:` (docs/adr/0243, D2): the one machine of the deployment whose
+    /// sessions may pull into the stream, a keyed pool, whose calls of an
+    /// operation that pulls name the stream (`sce:observes`). `None` for a
+    /// stream only an adapter observes.
+    #[serde(default)]
+    pub pull: Option<String>,
 }
 
 /// `invoked_by:` of a machine entry: the site that starts the machine as a
@@ -8356,6 +8365,26 @@ fn validate_journal(cfg: &DeployConfig) -> Result<(), DeployError> {
                 return refuse(format!("it names the schema '{schema}' twice"));
             }
         }
+        // docs/adr/0243, D2: the machine whose sessions pull into the stream is a keyed pool
+        // of the deployment, whose write of a session's checkpoint appends the page.
+        if let Some(puller) = &declared.pull {
+            match machines.get(puller.as_str()) {
+                None => {
+                    return refuse(format!(
+                        "its `pull:` names '{puller}', which is no machine of the deployment, \
+                         and the sessions that pull into a stream are those of one of its machines"
+                    ))
+                }
+                Some((_, machine)) if machine.sessions.is_none() => {
+                    return refuse(format!(
+                        "its `pull:` names '{puller}', which declares no `sessions:`, and a \
+                         pulled page is appended by the write that keeps a keyed session's \
+                         checkpoint, with the cursor past it"
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
     }
     for (&name, &(device, machine)) in &machines {
         if machine.journal && machine.sessions.is_none() {
@@ -11605,6 +11634,42 @@ topology:
                 Err(DeployError::Yaml { .. })
             ),
             "a stream takes `schemas:` and no other key"
+        );
+    }
+
+    /// docs/adr/0243, D2: `pull:` names the keyed pool whose sessions pull into
+    /// the stream, and one that names no machine of the deployment is refused
+    /// on the stream. Red if `pull:` is not read, or names a machine unjudged.
+    #[test]
+    fn a_pulled_stream_names_a_machine_of_the_deployment() {
+        let cfg = parse_deploy_str(&journaled(
+            "",
+            "",
+            "streams:\n  directory:\n    schemas: [a.scxml]\n    pull: view\n",
+        ))
+        .expect("a stream the view pulls into");
+        assert_eq!(cfg.streams["directory"].pull.as_deref(), Some("view"));
+        assert_eq!(
+            parse_deploy_str(&journaled("", "", DIRECTORY))
+                .expect("a stream no machine pulls into")
+                .streams["directory"]
+                .pull,
+            None
+        );
+        let (at, reason) = journal_refusal(&journaled(
+            "",
+            "",
+            "streams:\n  directory:\n    schemas: [a.scxml]\n    pull: nobody\n",
+        ));
+        assert_eq!(
+            at,
+            JournalDeclaration::Stream {
+                stream: "directory".into()
+            }
+        );
+        assert!(
+            reason.contains("'nobody', which is no machine of the deployment"),
+            "{reason}"
         );
     }
 

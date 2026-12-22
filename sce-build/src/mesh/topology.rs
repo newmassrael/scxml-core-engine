@@ -5089,6 +5089,80 @@ pub fn check_journal_reads(
     Ok(())
 }
 
+/// Refuse `machine`'s calls of an operation that pulls (docs/adr/0243, D2 and D4) that its
+/// deployment does not let it make, as [`crate::mesh::error::CodegenError::JournalMismatch`]
+/// placed on the call: the stream its `sce:observes` names must be a stream of `streams:` whose
+/// `pull:` is this machine; the records its page may hold must be the stream's schemas, each
+/// once, so every change it appends is a record of one of them and the stream holds no schema a
+/// pull never writes; and each must mark the field its entry holds from
+/// (`sce:valid-time="from"`), since a pulled change holds from the source's time of change and
+/// never from the moment the pull recorded it. The schemas are read relative to `deploy_dir`.
+pub fn check_pulls(
+    machine: &str,
+    model: &SCXMLModel,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+) -> Result<(), crate::mesh::error::MeshError> {
+    for call in crate::forge::standard_host::host_invokes(model)
+        .filter_map(|info| info.seam_call.as_deref())
+    {
+        let Some(stream) = call.observes.as_deref() else {
+            continue;
+        };
+        let refuse = |reason: String| crate::mesh::error::CodegenError::JournalMismatch {
+            machine: machine.to_string(),
+            reason,
+            at: call.at.clone(),
+        };
+        let Some(declared) = deploy
+            .streams
+            .get(stream)
+            .filter(|declared| declared.pull.as_deref() == Some(machine))
+        else {
+            return Err(refuse(format!(
+                "the call of '{}.{}' appends its page to the observed stream '{stream}', and \
+                 the deployment names no stream '{stream}' of `streams:` whose `pull:` is this \
+                 machine, the one whose sessions may pull into it (docs/adr/0243, D2)",
+                call.alias, call.operation
+            ))
+            .into());
+        };
+        let mut schemas = BTreeSet::new();
+        for schema in &declared.schemas {
+            schemas.insert(stream_schema_event(stream, schema, deploy_dir)?);
+        }
+        let paged: BTreeSet<String> = call.page.iter().map(|page| page.schema.clone()).collect();
+        if let Some(event) = paged.difference(&schemas).next() {
+            return Err(refuse(format!(
+                "a change of the page of '{}.{}' may be a record of `{event}`, which is no \
+                 schema of the stream '{stream}', so the pull would append an entry the stream \
+                 holds no schema of (docs/adr/0243, D2)",
+                call.alias, call.operation
+            ))
+            .into());
+        }
+        if let Some(event) = schemas.difference(&paged).next() {
+            return Err(refuse(format!(
+                "`{event}` is a schema of the stream '{stream}' of which no change of the page \
+                 of '{}.{}' is a record, and the stream's schemas are the union of its page \
+                 (docs/adr/0243, D2)",
+                call.alias, call.operation
+            ))
+            .into());
+        }
+        if let Some(page) = call.page.iter().find(|page| page.valid_time.is_none()) {
+            return Err(refuse(format!(
+                "the schema of `{}`, a record of the page of '{}.{}', marks no field \
+                 `sce:valid-time=\"from\"`, and an entry of a pulled stream holds from the \
+                 source's time of change, never from the moment it was pulled (docs/adr/0243, D4)",
+                page.schema, call.alias, call.operation
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Strict event coverage check for a single sender: every `<send event="Y"/>`
 /// to a static target must have a matching `<transition event="Y"/>` in the
 /// receiver — with the §mesh-9.5 exemption that RpcReply events targeting a

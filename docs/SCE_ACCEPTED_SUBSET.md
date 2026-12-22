@@ -2237,7 +2237,8 @@ an observed stream, whose entries the pool delivers in order to the session
 session the pool keeps, whose key is the empty key and which every input the pool
 takes is for (D4, amended 2026-11-28). The deployment takes `streams:` (D6),
 observed streams by name, each with `schemas:`, the paths of the event schema
-documents its entries are records of. Refused, as
+documents its entries are records of, and, for a stream a machine pulls into
+(docs/adr/0243, D2), `pull:`, the keyed pool whose sessions pull into it. Refused, as
 `mesh/deploy-invalid-journal`: `journal: true` or `follows:` on a machine
 that declares no `sessions:`; `follows:` on a pool whose `key_from` is
 `client`, since an entry comes on no client's link (one whose `key_from` is
@@ -2247,7 +2248,8 @@ that is neither a machine nor a stream, a machine that keeps no journal, and a
 machine of another device, whose journal is in a store no process of this one
 opens; a stream whose name is not a letter followed by letters, digits, `_` or
 `-`, or is a machine's, and one that names no schema, one twice, or one by an
-empty or absolute path. A machine that keeps or follows a journal is a keyed
+empty or absolute path, and a `pull:` that names no machine of the deployment or
+one that declares no `sessions:`. A machine that keeps or follows a journal is a keyed
 pool, which only the Rust host core serves
 (`mesh/codegen-keyed-pool-unsupported`; a pool a C11 host or a Rust one
 generated `--no-std` keeps in storage it lends keeps and follows no journal,
@@ -2261,7 +2263,11 @@ checkpoint, which a session that ends takes with it, so an entry handed again af
 its end would take effect twice), and a followed entry whose record has no
 deterministic CBOR are refused (`mesh/codegen-journal-mismatch`), the held value
 placed on the transition and the ending on the `<final>` in the machine's
-document; the events
+document; so are, placed on the call, a call of an operation that pulls whose
+`sce:observes` names a stream whose `pull:` is not the machine, a page that may hold
+a record of no schema of the stream or holds no record of one of them, and a
+record of the page whose schema marks no `sce:valid-time="from"` (docs/adr/0243, D2
+and D4); the events
 of the entries a machine follows (a followed machine's facts, the events of a
 stream's schemas, each of which must be an event schema,
 `mesh/topology-receiver-source-parse` otherwise) key its sessions as its requests
@@ -11046,6 +11052,15 @@ so the start again is the same call rather than a second one. Its
 `<sce:returns within>` is its deadline, saved as any host-run invocation's is, and a
 call whose deadline passed is told `error.seam.timeout`. Only the Rust lane generates
 one; C11 and C++ refuse it.
+
+A call of an operation that pulls (declared `pull="true"` with `page="<alias> ..."`,
+docs/adr/0243, D2) is such a call, and names the observed stream its page is appended
+to, `sce:observes="<stream>"`; the attribute is refused (`validation/seam-call`) where
+it is missing on a call of one, empty, or on a call of an operation that does not
+pull, and so is a `<param name="cursor">`, since the cursor is the session's. Its
+start puts in the request the cursor the session keeps for the stream, so a start
+again after a restore reads the cursor of the start it repeats; the host keeps the
+cursors beside the saved state (the checkpoint's member `pulled`), never in it.
 
 A document that waits on a session OUTSIDE ITS TREE has state the format does
 not carry: a peer on another device, or a delayed `<send>` whose target is a `#_`
