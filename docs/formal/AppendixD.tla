@@ -45,6 +45,8 @@
 (* (NoEvent), the done event of each state (Done), and the structure       *)
 (* StructureOf derives from them (Structure); the states that invoke a     *)
 (* seam (Invokers) and the states its seams may start in (ServicesStart);  *)
+(* the states each entry of a journal a state takes is handed to (Takers,  *)
+(* docs/adr/0243, D5);                                                     *)
 (* and four operators, its conditions (Guard), its blocks (Execute), its   *)
 (* calls (Invoke) and the values the environment gives its data (Sample).  *)
 (* A module of one document extends DocumentTables.tla and Effects.tla,    *)
@@ -234,6 +236,11 @@ CONSTANTS
     \* the states the seams the document calls may start in
     \* @type: Set($services);
     ServicesStart,
+    \* [the tag of each event that is an entry of a journal a state takes ->
+    \* the states that take it]: such an event comes from outside only while
+    \* one of them is active (docs/adr/0243, D5)
+    \* @type: Str -> Set(Str);
+    Takers,
     \* Invoke(state, datamodel, event, configuration, services): every answer
     \* the invocations of the state, in document order, may give, from the
     \* state the seams are in, as their contracts allow
@@ -469,6 +476,8 @@ TablesHold ==
     /\ DOMAIN Done = States
     /\ Invokers \subseteq States
     /\ ServicesStart # {}
+    /\ DOMAIN Takers \subseteq DOMAIN EventName
+    /\ \A t \in DOMAIN Takers : Takers[t] # {} /\ Takers[t] \subseteq States
     /\ \A r \in Rows : Transitions[r].source \in States \cup {Root}
     /\ Structure = StructureOf(States, Parent, DocumentOrder, Transitions, Root)
     /\ \A s \in Compounds \cup {Root} : InitialOf[s] # 0
@@ -1089,12 +1098,22 @@ Due(i) ==
     /\ UNCHANGED <<configuration, historyValue, currentEvent,
                    phase, arrived, outcome, invoking, services, awaited>>
 
+\* Whether the event e from outside is handed to the machine now: an entry of
+\* a journal a state takes waits unread, with every later entry of the
+\* journal, while no state that takes it is active, and comes once one is
+\* (docs/adr/0243, D5); every other event is handed whenever it comes.
+\* @type: $event => Bool;
+Handed(e) ==
+    VariantTag(e) \in DOMAIN Takers => Takers[VariantTag(e)] \cap configuration # {}
+
 \* The environment: the event e comes from outside, while fewer than
-\* MaxOutside have; where ArriveSettled holds, to a settled machine, and
-\* uncounted. To a settled machine it opens a turn (TurnOpened).
+\* MaxOutside have, where it is handed (Handed); where ArriveSettled holds,
+\* to a settled machine, and uncounted. To a settled machine it opens a turn
+\* (TurnOpened).
 \* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
+    /\ Handed(e)
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = Append(externalQueue, e)
     /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1

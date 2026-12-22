@@ -70,6 +70,7 @@ Ref == INSTANCE AppendixD WITH
     Structure <- DocStructure,
     Invokers <- DocInvokers,
     ServicesStart <- DocServicesStart,
+    Takers <- DocTakers,
     Guard <- RefGuard,
     Execute <- RefExecute,
     Invoke <- RefInvoke,
@@ -96,6 +97,7 @@ Promise == INSTANCE AppendixD WITH
     Structure <- DocStructure,
     Invokers <- DocInvokers,
     ServicesStart <- DocServicesStart,
+    Takers <- DocTakers,
     Guard <- RefGuard,
     Execute <- RefExecute,
     Invoke <- RefInvoke,
@@ -150,6 +152,7 @@ Agrees ==
     /\ CanInvoke => InvokeAnswers = Ref!InvokeAnswers
     /\ CallsKeepPreconditions = Ref!CallsKeepPreconditions
     /\ CanComplete = Ref!CanComplete
+    /\ \A e \in Outside : Handed(e) = Ref!Handed(e)
     /\ Settled = Ref!Settled
     /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
     /\ StepEnabled = Ref!StepEnabled
