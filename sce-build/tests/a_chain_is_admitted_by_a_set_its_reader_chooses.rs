@@ -784,7 +784,10 @@ fn rust_knows_a_featured_identity_only_under_its_feature() {
         "as usize].kept_by_rank::<2>(&[(0x1, 0), (0x2, 1)]), ]);".to_string(),
         ".placing(PushMessageChains::PLACES_".to_string(),
         ".keeping(&mut _slots_exts)".to_string(),
-        "let [_kept_one_ext, _kept_shm_ext] = _slots_exts;".to_string(),
+        format!(
+            "let mut _slots_exts: [&mut {RUNTIME}Maybe<super::codec_chain_admit_entry::\
+             CodecChainAdmitEntryView>; 2] = [&mut _out.one_ext, &mut _out.shm_ext];"
+        ),
         format!("pub shm_ext: {RUNTIME}Maybe<"),
     ] {
         assert!(
