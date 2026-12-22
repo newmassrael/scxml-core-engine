@@ -21606,6 +21606,7 @@ fn render_codec(
                         RefusalKind::InconsistentSource,
                     ),
                     ("encode_refuses_varint", RefusalKind::VarintOutOfRange),
+                    ("encode_refuses_read_to_end", RefusalKind::ReadToEndNotLast),
                 ] {
                     ctx.insert(key.into(), raises(kind).into());
                 }
@@ -21615,6 +21616,7 @@ fn render_codec(
                 ctx.insert("encode_refuses_mismatch".into(), refuses_mismatch.into());
                 ctx.insert("encode_refuses_inconsistent".into(), false.into());
                 ctx.insert("encode_refuses_varint".into(), false.into());
+                ctx.insert("encode_refuses_read_to_end".into(), false.into());
                 for (key, failure) in [
                     ("encode_refuses_length", CodecFailure::LengthOutOfRange),
                     ("encode_refuses_count", CodecFailure::TooManyElements),
@@ -36822,20 +36824,21 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// Rust printer prints one (`rust_source`'s `end_checks`, over the
 /// `reads_to_end` each such held codec has), and the C++ printer likewise
 /// (`cpp_source`'s `end_function`, which refuses by name the forms it does
-/// not lower); the Kotlin and the Go printer print one in the encode each
-/// prints from a codec's plan (`kotlin_source`'s and `go_source`'s
-/// `end_function`), refusing by name a codec whose plan it does not lower
-/// ([`read_to_end_unprinted`]); every other backend refuses a codec whose
-/// encode would make one by name ([`own_read_to_end_refusal`]).
+/// not lower), and the Python printer, which lowers a codec's plan whole or
+/// refuses it by name (`python_source`'s `end_function`); the Kotlin and the
+/// Go printer print one in the encode each prints from a codec's plan
+/// (`kotlin_source`'s and `go_source`'s `end_function`), refusing by name a
+/// codec whose plan it does not lower ([`read_to_end_unprinted`]); every
+/// other backend refuses a codec whose encode would make one by name
+/// ([`own_read_to_end_refusal`]).
 pub(crate) fn prints_read_to_end_refusal(lang: crate::generator::Language) -> bool {
     match lang {
         crate::generator::Language::Rust
         | crate::generator::Language::Cpp
         | crate::generator::Language::Kotlin
-        | crate::generator::Language::Go => true,
-        crate::generator::Language::C11
-        | crate::generator::Language::Python
-        | crate::generator::Language::Swift => false,
+        | crate::generator::Language::Go
+        | crate::generator::Language::Python => true,
+        crate::generator::Language::C11 | crate::generator::Language::Swift => false,
     }
 }
 
@@ -36962,8 +36965,9 @@ fn read_to_end_unprinted(
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
         Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        // Rust and C++ lower a codec's plan whole or refuse it whole; every
-        // other backend refuses the check itself (`own_read_to_end_refusal`).
+        // Rust, C++ and Python lower a codec's plan whole or refuse it whole;
+        // every other backend refuses the check itself
+        // (`own_read_to_end_refusal`).
         Language::Rust | Language::Cpp | Language::C11 | Language::Python | Language::Swift => {
             return None
         }

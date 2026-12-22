@@ -102,6 +102,15 @@ class InconsistentSource(CodecError):
     ``CodecError::InconsistentSource``."""
 
 
+class ReadToEndNotLast(CodecError):
+    """Raised by an encode when a body or an entry it holds reads to the end
+    of the frame where another read follows it in the value (docs/adr/0102,
+    amendment of 2026-12-22): the decode of such a frame would read another
+    value, or none, so the encode refuses before writing the first byte and
+    the sink is untouched. The argument names the element. Mirrors the Rust
+    runtime's ``CodecError::ReadToEndNotLast``."""
+
+
 class UndeclaredEnumValue(CodecError):
     """Raised when an enum-typed field carried a value its declared set
     does not hold. ``sce:strict-variants="true"`` (the default) closes

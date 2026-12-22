@@ -41,7 +41,7 @@
 
 from __future__ import annotations
 
-from sce_forge_runtime.codec import BytearraySink, CodecError, {{ "FixedValueMismatch, " if has_fixed_values else "" }}{{ "InconsistentSource, " if encode_refuses_inconsistent else "" }}{{ "InvalidUtf8, " if has_string_fields else "" }}{{ "LengthOutOfRange, " if (decode_refuses_length or encode_refuses_length) else "" }}NeedMoreBytes, {{ "PresentIfMismatch, " if encode_refuses_mismatch else "" }}SceCursor, SceSink{{ ", TooManyElements" if (decode_refuses_count or encode_refuses_count) else "" }}{{ ", UndeclaredEnumValue" if has_closed_enum_fields else "" }}{{ ", VleWidthOverflow" if encode_refuses_varint else "" }}
+from sce_forge_runtime.codec import BytearraySink, CodecError, {{ "FixedValueMismatch, " if has_fixed_values else "" }}{{ "InconsistentSource, " if encode_refuses_inconsistent else "" }}{{ "InvalidUtf8, " if has_string_fields else "" }}{{ "LengthOutOfRange, " if (decode_refuses_length or encode_refuses_length) else "" }}NeedMoreBytes, {{ "PresentIfMismatch, " if encode_refuses_mismatch else "" }}{{ "ReadToEndNotLast, " if encode_refuses_read_to_end else "" }}SceCursor, SceSink{{ ", TooManyElements" if (decode_refuses_count or encode_refuses_count) else "" }}{{ ", UndeclaredEnumValue" if has_closed_enum_fields else "" }}{{ ", VleWidthOverflow" if encode_refuses_varint else "" }}
 {% if python_source.runtime %}
 {{ python_source.runtime }}
 {% endif %}
