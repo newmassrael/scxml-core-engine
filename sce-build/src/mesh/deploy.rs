@@ -604,6 +604,19 @@ impl PlatformClass {
         }
     }
 
+    /// The class of the target Cargo builds for, read from its
+    /// `CARGO_CFG_TARGET_OS` (docs/adr/0086, section 16.11): `Mcu` for a target
+    /// with no operating system (`none`) and for one whose system is an RTOS
+    /// (`espidf`, `nuttx`, `rtems`, `solid_asp3`), and `Ap` for every other,
+    /// each of which runs a general-purpose system with a heap. What a build
+    /// script that names no class builds for.
+    pub fn of_target_os(os: &str) -> PlatformClass {
+        match os {
+            "none" | "espidf" | "nuttx" | "rtems" | "solid_asp3" => PlatformClass::Mcu,
+            _ => PlatformClass::Ap,
+        }
+    }
+
     /// Returns `true` iff `os` is admissible under this class.
     /// Single source of truth for [`validate_platform_class_os_consistency`].
     pub fn admits_os(self, os: OsKind) -> bool {
@@ -15799,6 +15812,29 @@ topology:
         assert!(!held(
             &strict.replace("          strict_c99_identifiers: true\n", "")
         ));
+    }
+
+    /// docs/adr/0086, section 16.11: a build script that names no class builds
+    /// for the class of Cargo's target, a microcontroller where the target has
+    /// no system or an RTOS, and an application processor everywhere else.
+    #[test]
+    fn a_target_with_no_system_or_an_rtos_is_a_microcontroller() {
+        for os in ["none", "espidf", "nuttx", "rtems", "solid_asp3"] {
+            assert_eq!(
+                PlatformClass::of_target_os(os),
+                PlatformClass::Mcu,
+                "target_os {os}"
+            );
+        }
+        for os in [
+            "linux", "macos", "windows", "freebsd", "nto", "android", "unknown",
+        ] {
+            assert_eq!(
+                PlatformClass::of_target_os(os),
+                PlatformClass::Ap,
+                "target_os {os}"
+            );
+        }
     }
 
     #[test]
