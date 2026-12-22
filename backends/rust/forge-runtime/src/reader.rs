@@ -413,6 +413,8 @@ impl<'a> SceReader<'a> {
     /// answer of its own (docs/adr/0138, amendment of 2026-12-13).
     #[inline(never)]
     fn read_vle_inner(&mut self, max_bits: u32) -> u64 {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::ReaderZint);
         let short = if FOR_SIZE {
             None
         } else {
@@ -576,6 +578,8 @@ impl<'a> SceReader<'a> {
     /// entry occupies (docs/adr/0130). Empty once the frame has failed, whose
     /// bytes from there are not the frame's.
     pub fn since(&self, at: usize) -> &'a [u8] {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::Since);
         if self.fault.is_some() {
             return &[];
         }
@@ -1122,6 +1126,62 @@ mod tests {
         assert_eq!(r.hold(Ok::<u8, CodecError>(3)), 3);
         assert_eq!(r.verdict(), Err(CodecError::InvalidUtf8));
     }
+    /// The out-of-line ZInt reads a frame's fields make: a count of calls,
+    /// not of instructions (`crate::calls`). The fields are those a message's
+    /// header holds, three ZInts of one byte, one of two and one of three, read
+    /// by the frame reader's reads, by its reads held in place and by the
+    /// cursor's.
+    ///
+    /// Turns red where a ZInt of one or two bytes calls an out-of-line read
+    /// in the fast form, or where one of three bytes is read with no call of
+    /// the cursor's one read, the program's one copy of the decode.
+    #[test]
+    fn a_frames_zints_call_the_out_of_line_reads_this_many_times() {
+        use crate::calls::{take, Body};
+        const FIELDS: &[u8] = &[0x05, 0x81, 0x01, 0x7F, 0xFF, 0xFF, 0x03, 0x01];
+        let counted =
+            |calls: crate::calls::Calls| (calls.of(Body::ReaderZint), calls.of(Body::CursorZint));
+        let _ = take();
+        let mut r = SceReader::new(FIELDS);
+        let read = (
+            r.read_vle_u32(),
+            r.read_vle_u32(),
+            r.read_vle_u16(),
+            r.read_vle_u32(),
+            r.read_vle_u64(),
+        );
+        assert_eq!(read, (5, 0x81, 0x7F, 0xFFFF, 1));
+        assert_eq!(r.verdict(), Ok(()));
+        // The frame reader's reads: each one call of its out-of-line read,
+        // and the three-byte ZInt a call of the cursor's beside it; in the
+        // small form every ZInt calls both.
+        let want = if FOR_SIZE { (5, 5) } else { (5, 1) };
+        assert_eq!(counted(take()), want);
+        let mut r = SceReader::new(FIELDS);
+        let read = (
+            r.read_vle_u32_inline(),
+            r.read_vle_u32_inline(),
+            r.read_vle_u16_inline(),
+            r.read_vle_u32_inline(),
+            r.read_vle_u64_inline(),
+        );
+        assert_eq!(read, (5, 0x81, 0x7F, 0xFFFF, 1));
+        // The reads held in place answer a short ZInt with no call in either
+        // form.
+        assert_eq!(counted(take()), (1, 1));
+        let mut c = SceCursor::new(FIELDS);
+        let read = (
+            c.read_vle_u32(),
+            c.read_vle_u32(),
+            c.read_vle_u16(),
+            c.read_vle_u32(),
+            c.read_vle_u64(),
+        );
+        assert_eq!(read, (Ok(5), Ok(0x81), Ok(0x7F), Ok(0xFFFF), Ok(1)));
+        // The cursor's reads: each one call of its out-of-line read.
+        assert_eq!(counted(take()), (0, 5));
+    }
+
     #[test]
     fn a_negative_length_is_out_of_range_and_reads_nothing() {
         let bytes = [1u8, 2, 3];

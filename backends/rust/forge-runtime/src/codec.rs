@@ -938,6 +938,8 @@ impl<'a> SceCursor<'a> {
     /// makes the pair a `Result` where it is called.
     #[inline(never)]
     pub(crate) fn read_vle_inner(&mut self, max_bits: u32) -> (u64, Option<CodecError>) {
+        #[cfg(test)]
+        crate::calls::note(crate::calls::Body::CursorZint);
         let short = if FOR_SIZE {
             None
         } else {
