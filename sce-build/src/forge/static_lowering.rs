@@ -7100,7 +7100,7 @@ pub struct RustTarget<'a> {
 
 /// The Rust target of a machine generated with no unit named by its path, and
 /// of every spelling asked of the lane outside a machine's generation.
-const RUST_TARGET: RustTarget<'static> = RustTarget { externs: None };
+pub const RUST_TARGET: RustTarget<'static> = RustTarget { externs: None };
 
 /// How a guard or a statement of a test component's Rust machine reaches the
 /// component's runtime context (docs/SCE_TEST_PROFILE.md §12.3): the policy's

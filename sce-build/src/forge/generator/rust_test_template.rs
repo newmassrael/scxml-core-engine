@@ -44,7 +44,7 @@ use super::test_template_walk::{
 };
 use super::*;
 use crate::forge::schema_unit_type::{
-    rust_record_type, rust_union_type, unit_type, C11Declarations, UnitNames,
+    rust_record_type, rust_union_type, unit_type, C11Declarations,
 };
 use crate::forge::value_type::{
     Bound, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
