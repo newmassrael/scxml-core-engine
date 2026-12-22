@@ -5365,7 +5365,9 @@ refuses none.
   `<sce:graph>` declares a graph over two of a statechart's tables, and
   `<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`,
   `<sce:topological-order>` and `<sce:prune>` read it and write named variables
-  whole, on the Rust lane ("A graph over a machine's tables", below).
+  whole, on the Rust lane ("A graph over a machine's tables", below); amended
+  2026-12-22: an algorithm's body declares one over its own tables and searches
+  it the same way ("A graph in an algorithm's body", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -8713,6 +8715,21 @@ writes every statement above, `router_nearest.scxml` beside it holds a view
 over a result, `sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs`
 holds what is accepted and each refusal, and
 `backends/rust/scenarios/tests/graph.rs` holds what the machines answer.
+
+**A graph in an algorithm's body** (docs/adr/0165, amendment of 2026-12-22). An
+algorithm declares `<sce:graph>` as a statement of its `<sce:body>`, at its top
+level, over two of its own tables, each a parameter or a local whose type states
+its bound as a number or a limit, and searches it with the five statements
+above, by the same rules and codes, each placed at the attribute that breaks
+it. Its results are locals of the body, never a parameter
+(`graph/result-target`); a `<sce:prune>` writes tables that are locals or
+`inout` parameters (`algorithm/lvalue-unsupported` for a read-only one). A
+graph declared inside a branch or a loop, a table whose bound is an expression
+of a generic's bound parameters or names an open value, and a vertex that is a
+record are refused (`validation/attribute-rule-violated`). Rust lowers each
+statement as a machine's, over working storage the statement holds for itself;
+every other backend and the Interpreter's lowering refuse the algorithm by
+name, as above (SCE_FORGE.md §4.12, "A graph over an algorithm's tables").
 
 **An algorithm's map slot.** An algorithm takes a `map<K, T>` or `set<K>` slot,
 a parameter that is a view of its argument and states the most entries it holds

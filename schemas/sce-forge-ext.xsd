@@ -3788,8 +3788,9 @@
   </xs:element>
 
   <!--
-    The statements over a graph a `sce-static` statechart declares
-    (docs/adr/0165, D3). `graph` names the `<sce:graph>`; `roots` is an
+    The statements over a graph a `sce-static` statechart declares, or an
+    algorithm's body (docs/adr/0165, D3, and its amendment of 2026-12-22,
+    where each result is a local of the body). `graph` names the `<sce:graph>`; `roots` is an
     expression of the key type of the graph's `nodes`, or the name of a set of
     it; every other attribute names the variable one result is written to,
     whole, in the ascending order of its keys. A statement cannot fail: the
@@ -4663,7 +4664,10 @@
 
   <!-- docs/adr/0165, D1: a graph, a name for the relation the build reads off
        two of a `datamodel="sce-static"` document's map or set variables; a
-       direct child of the `<scxml>` root, after its `<datamodel>`. The keys
+       direct child of the `<scxml>` root, after its `<datamodel>`. In an
+       algorithm (amendment of 2026-12-22), a statement at the top of its
+       `<sce:body>`, over two of its map or set parameters or locals whose
+       types state their bounds. The keys
        of `nodes` are the vertices and each entry of `edges` is one arc, from
        the vertex `tail` gives to the one `head` gives, of the weight
        `weight` gives where it is written: three expressions over the entry,
