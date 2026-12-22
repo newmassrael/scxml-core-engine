@@ -42,6 +42,10 @@ import SceRuntime
 /// The name of the MTC in a configuration; no PTC takes it (§11.6).
 public let mtcName = "mtc"
 
+/// Microseconds in a second, the unit of a duration's expression (docs/SCE_TEST_PROFILE.md §4.7), as
+/// the clock counts them (§3.3).
+private let microsecondsPerSecond: TestDuration = 1_000_000
+
 /// A component port named in a configuration: the component's name (`mtc` or a PTC's id) and the
 /// port's id.
 public struct Endpoint: Hashable, Sendable {
@@ -777,6 +781,24 @@ public final class ComponentContext: CustomStringConvertible {
             state.component(name, serial).timer(timer).start(now: state.now, duration: duration)
             state.trace(.timerStarted(component: name, timer: timer, duration: duration))
         }
+    }
+
+    /// `<sce:start-timer durationexpr>` (P7), for `numerator` / `denominator` seconds from `NOW`, the one
+    /// fraction a duration's expression of the module parameters is (docs/SCE_TEST_PROFILE.md §4.7): its
+    /// microseconds, truncated toward zero. A denominator of zero is a division by zero and a negative
+    /// duration a negative timer value, each a dynamic error (P13) that starts nothing. The generator
+    /// proved `numerator` microseconds within `Int64`.
+    public func startTimerSeconds(_ timer: String, _ numerator: Int64, _ denominator: Int64) {
+        if denominator == 0 {
+            dynamicError("the duration of the timer '\(timer)' divides by zero")
+            return
+        }
+        let duration = numerator * microsecondsPerSecond / denominator
+        if duration < 0 {
+            dynamicError("the duration of the timer '\(timer)' is negative: \(duration) microseconds")
+            return
+        }
+        startTimer(timer, duration)
     }
 
     /// `<sce:stop-timer>` (P7). The test log records the stop of a running timer; the stop of one that is

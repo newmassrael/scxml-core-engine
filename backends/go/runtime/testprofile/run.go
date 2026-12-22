@@ -25,6 +25,11 @@ import (
 // MTCName is the name of the MTC in a configuration; no PTC takes it (§11.6).
 const MTCName = "mtc"
 
+// microsecondsPerSecond is the microseconds in a second, the unit of a
+// duration's expression (docs/SCE_TEST_PROFILE.md §4.7), as the clock counts
+// them (§3.3).
+const microsecondsPerSecond Duration = 1_000_000
+
 // Endpoint is a component port named in a configuration: the component's name
 // (`mtc` or a PTC's id) and the port's id.
 type Endpoint struct {
@@ -841,6 +846,27 @@ func (c *ComponentContext) StartTimer(timer string, duration Duration) {
 		r.component(c.name, c.serial).timer(timer).Start(r.now, duration)
 		r.trace(TimerStarted{Component: c.name, Timer: timer, Duration: duration})
 	})
+}
+
+// StartTimerSeconds is `<sce:start-timer durationexpr>` (P7), for
+// numerator / denominator seconds from `NOW`, the one fraction a duration's
+// expression of the module parameters is (docs/SCE_TEST_PROFILE.md §4.7): its
+// microseconds, truncated toward zero. A denominator of zero is a division by
+// zero and a negative duration a negative timer value, each a dynamic error
+// (P13) that starts nothing. The generator proved numerator microseconds
+// within int64.
+func (c *ComponentContext) StartTimerSeconds(timer string, numerator, denominator int64) {
+	if denominator == 0 {
+		c.DynamicError(fmt.Sprintf("the duration of the timer '%s' divides by zero", timer))
+		return
+	}
+	duration := numerator * microsecondsPerSecond / denominator
+	if duration < 0 {
+		c.DynamicError(fmt.Sprintf(
+			"the duration of the timer '%s' is negative: %d microseconds", timer, duration))
+		return
+	}
+	c.StartTimer(timer, duration)
 }
 
 // StopTimer is `<sce:stop-timer>` (P7). The test log records the stop of a

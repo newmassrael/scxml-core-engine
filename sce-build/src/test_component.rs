@@ -35,6 +35,7 @@ use crate::forge::error::{ForgeError, Located, SourceLocation, TestProfileRule, 
 use crate::forge::model::{ForgeKind, SCE_NAMESPACE};
 use crate::model::{Datamodel, SCXML_NAMESPACE};
 
+pub mod duration;
 pub mod redirect;
 pub(crate) mod rules;
 pub mod snapshot;
@@ -141,11 +142,16 @@ pub enum TestStatement {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// `<sce:start-timer timer duration>` (P7): `duration` as written.
+    /// `<sce:start-timer timer duration durationexpr>` (P7): `duration` as
+    /// written, or `durationexpr`, an expression of seconds over the
+    /// component's module parameters ([`duration`]), as written; neither for
+    /// a start with the timer's default.
     StartTimer {
         timer: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        durationexpr: Option<String>,
     },
     /// `<sce:stop-timer timer>` (P7).
     StopTimer { timer: String },
@@ -496,6 +502,7 @@ pub(crate) fn read_statement(
         "start-timer" => TestStatement::StartTimer {
             timer: required(node, "<sce:start-timer>", "timer", diag_label)?,
             duration: node.attribute("duration").map(|d| d.trim().to_string()),
+            durationexpr: node.attribute("durationexpr").map(|e| e.trim().to_string()),
         },
         "stop-timer" => TestStatement::StopTimer {
             timer: required(node, "<sce:stop-timer>", "timer", diag_label)?,

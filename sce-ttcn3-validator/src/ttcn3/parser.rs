@@ -849,8 +849,11 @@ impl Parser {
                 }
             }
             "start" if self.eat_punct("(") => {
+                // A component's start names a function of no arguments; a
+                // timer's takes a duration, which may call `int2float` (E10).
                 let starts_function = matches!(self.peek(), Some(Token::Word(_)))
-                    && matches!(self.peek_ahead(1), Some(Token::Punct("(")));
+                    && matches!(self.peek_ahead(1), Some(Token::Punct("(")))
+                    && matches!(self.peek_ahead(2), Some(Token::Punct(")")));
                 let statement = if starts_function {
                     let function = self.name()?;
                     self.punct("(")?;
@@ -1068,9 +1071,10 @@ impl Parser {
 
     fn binary_operator(&mut self) -> bool {
         let operator = match self.peek() {
-            Some(Token::Punct(punct)) => {
-                matches!(*punct, "==" | "!=" | "<" | ">" | "<=" | ">=" | "&")
-            }
+            Some(Token::Punct(punct)) => matches!(
+                *punct,
+                "==" | "!=" | "<" | ">" | "<=" | ">=" | "&" | "+" | "-" | "*" | "/"
+            ),
             Some(Token::Word(word)) => matches!(word.as_str(), "and" | "or" | "xor"),
             _ => false,
         };
@@ -1110,6 +1114,13 @@ impl Parser {
                 if word == "char" && matches!(self.peek_ahead(1), Some(Token::Punct("("))) =>
             {
                 self.charstring()
+            }
+            // A predefined function of one argument, as a start's duration
+            // calls `int2float` (E10).
+            Some(Token::Word(_)) if matches!(self.peek_ahead(1), Some(Token::Punct("("))) => {
+                self.at += 2;
+                self.expression()?;
+                self.punct(")")
             }
             Some(Token::Word(_)) => {
                 self.at += 1;

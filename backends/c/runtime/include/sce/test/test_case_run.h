@@ -1123,6 +1123,27 @@ static inline void sce_test_context_start_timer(const sce_test_component_context
     sce_test_trace_timer_started(&context->run->result.trace, context->run->now, context->name, timer, duration);
 }
 
+/** `<sce:start-timer durationexpr>` (P7), for `numerator` / `denominator`
+ *  seconds from `NOW`, the one fraction a duration's expression of the module
+ *  parameters is (docs/SCE_TEST_PROFILE.md §4.7): its microseconds, truncated
+ *  toward zero. A denominator of zero is a division by zero and a negative
+ *  duration a negative timer value, each a dynamic error (P13) that starts
+ *  nothing. The generator proved `numerator` microseconds within `int64_t`. */
+static inline void sce_test_context_start_timer_seconds(const sce_test_component_context_t *context, const char *timer,
+                                                        int64_t numerator, int64_t denominator) {
+    if (denominator == 0) {
+        sce_test_run_fail_(context->run, context->name, "the duration of the timer '%s' divides by zero", timer);
+        return;
+    }
+    const sce_test_duration_t duration = numerator * INT64_C(1000000) / denominator;
+    if (duration < 0) {
+        sce_test_run_fail_(context->run, context->name, "the duration of the timer '%s' is negative: %lld microseconds",
+                           timer, (long long)duration);
+        return;
+    }
+    sce_test_context_start_timer(context, timer, duration);
+}
+
 /** `<sce:stop-timer>` (P7). A timer never started is idle, and stays so. The
  *  test log records the stop of a running timer; the stop of one that is not
  *  running changes nothing. */

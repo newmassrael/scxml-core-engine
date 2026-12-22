@@ -5216,6 +5216,33 @@ pub trait StaticTarget {
     fn test_statement(&self, _statement: &TestStatement, _reason: Option<&str>) -> Option<String> {
         None
     }
+    /// docs/SCE_TEST_PROFILE.md §4.7 (P7), §12.3: a `<sce:start-timer>` whose
+    /// duration is an expression of the component's module parameters
+    /// ([`crate::test_component::duration`]), as a call on the component's
+    /// runtime context that starts `timer` for `numerator` / `denominator`
+    /// seconds, each a signed 64-bit integer of this target
+    /// ([`Self::test_int64`], [`Self::test_int64_literal`]); the runtime
+    /// divides, and raises a division by zero and a negative duration as
+    /// dynamic errors. `None` for a target whose test component has not
+    /// landed.
+    fn test_start_timer_seconds(
+        &self,
+        _timer: &str,
+        _numerator: &str,
+        _denominator: &str,
+    ) -> Option<String> {
+        None
+    }
+    /// `read`, the lowered read of an integer variable of the machine, as a
+    /// signed 64-bit integer of this target, which holds every value of the
+    /// types a duration's expression reads.
+    fn test_int64(&self, read: &str) -> String {
+        read.to_string()
+    }
+    /// The decimal integer `value` as a signed 64-bit integer of this target.
+    fn test_int64_literal(&self, value: u64) -> String {
+        value.to_string()
+    }
     /// docs/SCE_TEST_PROFILE.md §4.8 (P8), §12.3: a test component's `<log>`,
     /// recorded in the test log, with the instant and the component, as a call
     /// on the component's runtime context: `label` and `value`, the lowered
@@ -6677,7 +6704,9 @@ impl StaticTarget for KotlinTarget {
                 upper_case_verdict(*verdict),
                 reason.unwrap_or("\"\"")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -6693,6 +6722,23 @@ impl StaticTarget for KotlinTarget {
                 format!("{KOTLIN_TEST_CONTEXT}.dynamicError({})", kotlin_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{KOTLIN_TEST_CONTEXT}.startTimerSeconds({}, {numerator}, {denominator})",
+            kotlin_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("({read}).toLong()")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("{value}L")
     }
     // The text the engine's `<log>` would show ([`Self::log`]): the label,
     // then the value as a Kotlin string template shows it, `null` for an
@@ -10313,7 +10359,9 @@ impl StaticTarget for RustTarget {
                     None => format!("{RUST_TEST_CONTEXT}.setverdict({verdict}, \"\");"),
                 }
             }
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -10329,6 +10377,23 @@ impl StaticTarget for RustTarget {
                 format!("{RUST_TEST_CONTEXT}.dynamic_error({});", rust_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{RUST_TEST_CONTEXT}.start_timer_seconds({}, {numerator}, {denominator});",
+            rust_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("i64::from({read})")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("{value}_i64")
     }
     // The text the engine's `<log>` would show ([`Self::log`]): the label,
     // then the value by its `Debug` formatting, an optional one by its present
@@ -21074,7 +21139,9 @@ impl StaticTarget for CppTarget<'_> {
                 runtime_verdict(*verdict),
                 reason.unwrap_or("::std::string()")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -21090,6 +21157,23 @@ impl StaticTarget for CppTarget<'_> {
                 format!("{CPP_TEST_CONTEXT}->dynamicError({});", cpp_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{CPP_TEST_CONTEXT}->startTimerSeconds({}, {numerator}, {denominator});",
+            cpp_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("static_cast<::std::int64_t>({read})")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("static_cast<::std::int64_t>({value}LL)")
     }
     // The text the engine's `<log>` would show (`Self::log`): the label, then
     // the value as `sceLogName` names it and the forge runtime writes it
@@ -22928,7 +23012,9 @@ impl StaticTarget for GoTarget<'_> {
                 runtime_verdict(*verdict),
                 reason.unwrap_or("\"\"")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -22941,6 +23027,23 @@ impl StaticTarget for GoTarget<'_> {
                 format!("{GO_TEST_CONTEXT}.DynamicError({})", go_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{GO_TEST_CONTEXT}.StartTimerSeconds({}, {numerator}, {denominator})",
+            go_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("int64({read})")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("int64({value})")
     }
     // The label, a colon and the value as the engine's `<log>` formats it
     // ([`Self::log`], `%v`): the text the other backends record, which an
@@ -24349,7 +24452,9 @@ impl StaticTarget for PythonTarget {
                 upper_case_verdict(*verdict),
                 reason.unwrap_or("\"\"")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -24365,6 +24470,23 @@ impl StaticTarget for PythonTarget {
                 format!("{PYTHON_TEST_CONTEXT}.dynamic_error({})", python_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{PYTHON_TEST_CONTEXT}.start_timer_seconds({}, {numerator}, {denominator})",
+            python_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("int({read})")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        value.to_string()
     }
     // The label, a colon and the value as the engine's `<log>` shows it
     // ([`Self::log`], `_sce_log_name`): an enum by the name its document
@@ -30424,7 +30546,9 @@ impl StaticTarget for CTarget {
                 upper_case_verdict(*verdict),
                 reason.unwrap_or("\"\"")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -30442,6 +30566,23 @@ impl StaticTarget for CTarget {
                 c_text(why)
             ),
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "sce_test_context_start_timer_seconds({C_TEST_CONTEXT}, {}, {numerator}, {denominator});",
+            c_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("((int64_t)({read}))")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("INT64_C({value})")
     }
     // The label, a colon and the value as the engine's `<log>` writes it
     // ([`Self::log`], [`c_logged`]), written into a buffer one byte longer than
@@ -32716,7 +32857,9 @@ impl StaticTarget for SwiftTarget {
                 swift_verdict(*verdict),
                 reason.unwrap_or("\"\"")
             ),
-            TestStatement::StartTimer { timer, duration } => {
+            TestStatement::StartTimer {
+                timer, duration, ..
+            } => {
                 let micros =
                     crate::forge::test_profile::duration_us(duration.as_deref()?.trim()).ok()?;
                 let micros = i64::try_from(micros).ok()?;
@@ -32732,6 +32875,23 @@ impl StaticTarget for SwiftTarget {
                 format!("{SWIFT_TEST_CONTEXT}.dynamicError({})", swift_text(why))
             }
         })
+    }
+    fn test_start_timer_seconds(
+        &self,
+        timer: &str,
+        numerator: &str,
+        denominator: &str,
+    ) -> Option<String> {
+        Some(format!(
+            "{SWIFT_TEST_CONTEXT}.startTimerSeconds({}, {numerator}, {denominator})",
+            swift_text(timer)
+        ))
+    }
+    fn test_int64(&self, read: &str) -> String {
+        format!("Int64({read})")
+    }
+    fn test_int64_literal(&self, value: u64) -> String {
+        format!("Int64({value})")
     }
     // The label, a colon and the value as the engine's `<log>` shows it
     // ([`Self::log`], `String(describing:)`): the text the other backends record,
@@ -36492,6 +36652,38 @@ fn lower_action(
                         },
                         "<sce:setverdict>".to_string(),
                     );
+                }
+                // docs/SCE_TEST_PROFILE.md §4.7: a duration of the module
+                // parameters, computed as the one fraction its expression is,
+                // whose parts every module parameter's read crosses into as a
+                // signed 64-bit integer; the parts stay within one
+                // (`duration::check_range`, asked where the component is read).
+                TestStatement::StartTimer {
+                    timer,
+                    durationexpr: Some(written),
+                    ..
+                } => {
+                    use crate::test_component::duration;
+                    let term = duration::parse(written).map_err(|why| {
+                        GenerateError::unsupported(format!(
+                            "the durationexpr '{written}' of <sce:start-timer timer=\"{timer}\"> \
+                             is no expression of a duration: {why}"
+                        ))
+                    })?;
+                    let ratio = duration::ratio(&term);
+                    let integer = |value: u64| target.test_int64_literal(value);
+                    let mut parameter = |name: &str| -> Result<String, GenerateError> {
+                        Ok(target.test_int64(&lower(name, InferredType::Unknown)?.text))
+                    };
+                    let numerator = ratio.numerator.write(&integer, &mut parameter)?;
+                    let denominator = match &ratio.denominator {
+                        Some(denominator) => denominator.write(&integer, &mut parameter)?,
+                        None => integer(1),
+                    };
+                    action.native_code = target
+                        .test_start_timer_seconds(timer, &numerator, &denominator)
+                        .ok_or_else(unspelled)?;
+                    action.native_fails = false;
                 }
                 _ => {
                     action.native_code = target

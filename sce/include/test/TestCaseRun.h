@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <map>
@@ -197,6 +198,14 @@ public:
 
     void setverdict(Verdict verdict, const std::string &reason);
     void startTimer(const std::string &timer, Duration duration);
+    /// `<sce:start-timer durationexpr>` (P7), for @p numerator / @p denominator
+    /// seconds from `NOW`, the one fraction a duration's expression of the
+    /// module parameters is (docs/SCE_TEST_PROFILE.md §4.7): its microseconds,
+    /// truncated toward zero. A denominator of zero is a division by zero and a
+    /// negative duration a negative timer value, each a dynamic error (P13) that
+    /// starts nothing. The generator proved @p numerator microseconds within
+    /// `std::int64_t`.
+    void startTimerSeconds(const std::string &timer, std::int64_t numerator, std::int64_t denominator);
     void stopTimer(const std::string &timer);
     void log(const std::string &text);
     /// A dynamic error a statement of the component meets (P13), which its
@@ -607,6 +616,22 @@ inline void ComponentContext::setverdict(Verdict verdict, const std::string &rea
 inline void ComponentContext::startTimer(const std::string &timer, Duration duration) {
     timers_[timer].start(run_.now_, duration);
     run_.trace(TestLog::TimerStarted{name_, timer, duration});
+}
+
+inline void ComponentContext::startTimerSeconds(const std::string &timer, std::int64_t numerator,
+                                                std::int64_t denominator) {
+    constexpr std::int64_t microsecondsPerSecond = 1000000;
+    if (denominator == 0) {
+        dynamicError("the duration of the timer '" + timer + "' divides by zero");
+        return;
+    }
+    const Duration duration = numerator * microsecondsPerSecond / denominator;
+    if (duration < 0) {
+        dynamicError("the duration of the timer '" + timer + "' is negative: " + std::to_string(duration) +
+                     " microseconds");
+        return;
+    }
+    startTimer(timer, duration);
 }
 
 /// The test log records the stop of a running timer; the stop of one that is

@@ -734,7 +734,8 @@ fn a_test_component_records_its_declarations_branches_sends_and_statements() {
         statement(entry, 1),
         TestStatement::StartTimer {
             timer: "deadline".into(),
-            duration: None
+            duration: None,
+            durationexpr: None
         }
     );
     assert_eq!(
@@ -754,7 +755,8 @@ fn a_test_component_records_its_declarations_branches_sends_and_statements() {
         statement(&settling.on_entry_blocks[0], 0),
         TestStatement::StartTimer {
             timer: "settle".into(),
-            duration: Some("500ms".into())
+            duration: Some("500ms".into()),
+            durationexpr: None
         }
     );
     assert_eq!(
@@ -1058,6 +1060,39 @@ const COMPONENT_REFUSALS: &[(&str, DiagnosticCode, Option<&str>)] = &[
         "refused_component_start_timer_no_duration.scxml",
         DiagnosticCode::ValidationMissingAttribute,
         None,
+    ),
+    // §4.7: a duration computed from the module parameters is an expression
+    // of seconds over integers and integer module parameters, written in place
+    // of a delay, whose parts stay within a signed 64-bit integer.
+    (
+        "refused_component_duration_expr_both.scxml",
+        DiagnosticCode::ValidationExactlyOneAttribute,
+        Some("durationexpr"),
+    ),
+    (
+        "refused_component_duration_expr_malformed.scxml",
+        DiagnosticCode::TestProfileDuration,
+        Some("lease / / per"),
+    ),
+    (
+        "refused_component_duration_expr_unknown.scxml",
+        DiagnosticCode::ValidationInvalidAttribute,
+        Some("leas"),
+    ),
+    (
+        "refused_component_duration_expr_variable.scxml",
+        DiagnosticCode::TestProfileDuration,
+        Some("count / per"),
+    ),
+    (
+        "refused_component_duration_expr_not_integer.scxml",
+        DiagnosticCode::TestProfileDuration,
+        Some("label"),
+    ),
+    (
+        "refused_component_duration_expr_range.scxml",
+        DiagnosticCode::TestProfileDuration,
+        Some("big / per"),
     ),
     (
         "refused_component_unknown_timer.scxml",

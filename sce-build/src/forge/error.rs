@@ -666,7 +666,10 @@ pub enum TestProfileRule {
     /// Wire code `test-profile/template-float`.
     TemplateFloat,
     /// §11.5 and §11.8: a duration that is not one of SCXML's delays, or not
-    /// a whole number of microseconds. Wire code `test-profile/duration`.
+    /// a whole number of microseconds; and §4.7: a start's `durationexpr`
+    /// that is no expression of seconds over integers and integer module
+    /// parameters, or whose parts may pass a signed 64-bit integer. Wire code
+    /// `test-profile/duration`.
     Duration,
     /// §11.6: a port of the configuration joined by more than one `connect`
     /// or `map`, or by none. Wire code `test-profile/port-connection`.

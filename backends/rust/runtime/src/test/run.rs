@@ -44,6 +44,10 @@ use crate::saved_state::StateRefusal;
 /// The name of the MTC in a configuration; no PTC takes it (§11.6).
 pub const MTC_NAME: &str = "mtc";
 
+/// Microseconds in a second, the unit of a duration's expression
+/// (docs/SCE_TEST_PROFILE.md §4.7), as the clock counts them (§3.3).
+const MICROSECONDS_PER_SECOND: Duration = 1_000_000;
+
 /// A component port named in a configuration: the component's name (`mtc` or a
 /// PTC's id) and the port's id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -967,6 +971,30 @@ impl ComponentContext {
             timer: timer.to_string(),
             duration,
         });
+    }
+
+    /// `<sce:start-timer durationexpr>` (P7), for `numerator` / `denominator`
+    /// seconds from `NOW`, the one fraction a duration's expression of the
+    /// module parameters is (docs/SCE_TEST_PROFILE.md §4.7): its microseconds,
+    /// truncated toward zero. A denominator of zero is a division by zero and
+    /// a negative duration a negative timer value, each a dynamic error (P13)
+    /// that starts nothing. The generator proved `numerator` microseconds
+    /// within `i64`.
+    pub fn start_timer_seconds(&self, timer: &str, numerator: i64, denominator: i64) {
+        if denominator == 0 {
+            self.dynamic_error(&format!(
+                "the duration of the timer '{timer}' divides by zero"
+            ));
+            return;
+        }
+        let duration = numerator * MICROSECONDS_PER_SECOND / denominator;
+        if duration < 0 {
+            self.dynamic_error(&format!(
+                "the duration of the timer '{timer}' is negative: {duration} microseconds"
+            ));
+            return;
+        }
+        self.start_timer(timer, duration);
     }
 
     /// `<sce:stop-timer>` (P7). The test log records the stop of a running

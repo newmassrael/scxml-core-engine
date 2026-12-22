@@ -22,7 +22,8 @@
 //!   runtime serves through the host processor door (docs/adr/0084);
 //! - a PTC's `<invoke>` is run by the host invoker door: its start is P9's
 //!   create, its cancel P9's kill;
-//! - a `<sce:start-timer>` with no duration takes its timer's.
+//! - a `<sce:start-timer>` with neither a duration nor an expression of one
+//!   takes its timer's.
 //!
 //! Eventless transitions stay as they are. Nothing here is a backend's
 //! spelling: that is the target's ([`crate::forge::static_lowering`]).
@@ -265,8 +266,13 @@ pub fn lower(model: &SCXMLModel, language: Language) -> Result<SCXMLModel, Gener
                 }
             }
         }
-        if let Some(TestStatement::StartTimer { timer, duration }) = &mut action.test_statement {
-            if duration.is_none() {
+        if let Some(TestStatement::StartTimer {
+            timer,
+            duration,
+            durationexpr,
+        }) = &mut action.test_statement
+        {
+            if duration.is_none() && durationexpr.is_none() {
                 *duration = profile
                     .timers
                     .iter()
@@ -474,6 +480,7 @@ mod tests {
             test_statement: Some(TestStatement::StartTimer {
                 timer: "reply".to_string(),
                 duration: None,
+                durationexpr: None,
             }),
             ..Default::default()
         };
@@ -562,6 +569,7 @@ mod tests {
             Some(TestStatement::StartTimer {
                 timer: "reply".to_string(),
                 duration: Some("2s".to_string()),
+                durationexpr: None,
             })
         );
         assert_eq!(lowered.host_processor_types, [TEST_PORT_PROCESSOR]);

@@ -188,6 +188,8 @@ struct Component<'a> {
     templates: Vec<String>,
     /// The `id` of every `<data>` of the component.
     variables: Vec<String>,
+    /// The `sce:type` of every `<data>` of the component, by its `id`.
+    types: BTreeMap<String, String>,
 }
 
 impl Component<'_> {
@@ -317,6 +319,13 @@ pub(crate) fn check_document(
         variables: own_elements(*root)
             .filter(|n| is_scxml(n, "data"))
             .filter_map(|n| n.attribute("id").map(|id| id.trim().to_string()))
+            .collect(),
+        types: own_elements(*root)
+            .filter(|n| is_scxml(n, "data"))
+            .filter_map(|n| {
+                let id = n.attribute("id")?.trim().to_string();
+                Some((id, sce_attribute(&n, "type")?.trim().to_string()))
+            })
             .collect(),
     };
     no_feature_model(root, &component)?;
@@ -967,20 +976,97 @@ fn timer_statement(node: &roxmltree::Node, c: &Component) -> Result<(), Located<
     if !is_sce(node, "start-timer") {
         return Ok(());
     }
+    let start = format!("<sce:start-timer timer=\"{timer}\">");
+    if let Some(written) = node.attribute("durationexpr") {
+        if node.attribute("duration").is_some() {
+            return Err(crate::forge::parser::located(
+                node,
+                c.diag_label,
+                ValidationError::ExactlyOneAttribute {
+                    element: start,
+                    alternatives: vec!["duration".to_string(), "durationexpr".to_string()],
+                    extra: Some("durationexpr".to_string()),
+                },
+            ));
+        }
+        return duration_expression(node, &start, written, c);
+    }
     match node.attribute("duration") {
-        Some(duration) => c.duration(
-            node,
-            &format!("<sce:start-timer timer=\"{timer}\">"),
-            duration,
-        ),
+        Some(duration) => c.duration(node, &start, duration),
         // The timer declares no default, so the start states the duration.
-        None if declared.duration.is_none() => Err(c.missing(
-            node,
-            &format!("<sce:start-timer timer=\"{timer}\">"),
-            "duration",
-        )),
+        None if declared.duration.is_none() => Err(c.missing(node, &start, "duration")),
         None => Ok(()),
     }
+}
+
+/// docs/SCE_TEST_PROFILE.md §4.7 (P7), §11.5: a start's `durationexpr` is an
+/// expression of seconds over integers and the component's integer module
+/// parameters ([`crate::test_component::duration`]), the run's constants,
+/// whose every part, and whose numerator's microseconds, stay within a signed
+/// 64-bit integer for every value of those parameters' types, so the clock
+/// holds every duration it computes and every runtime computes it in one
+/// `int64`. What it is at run time, a division by zero or a negative
+/// duration, is the run's dynamic error (P13).
+fn duration_expression(
+    node: &roxmltree::Node,
+    element: &str,
+    written: &str,
+    c: &Component,
+) -> Result<(), Located<ForgeError>> {
+    use crate::test_component::duration;
+    let refused = |why: String| {
+        c.refused(
+            node,
+            TestProfileRule::Duration,
+            written,
+            format!("{element} durationexpr '{written}': {why} (docs/SCE_TEST_PROFILE.md §4.7)"),
+        )
+    };
+    let term = duration::parse(written).map_err(|why| {
+        refused(format!(
+            "expected an expression of seconds over decimal integers and the component's \
+             integer module parameters, joined by +, -, * and / and grouped by parentheses: {why}"
+        ))
+    })?;
+    let mut magnitudes = BTreeMap::new();
+    for name in term.parameters() {
+        if !c.variables.iter().any(|v| v == name) {
+            return Err(c.unknown(
+                node,
+                element,
+                "durationexpr",
+                name,
+                c.profile.module_parameters.clone(),
+            ));
+        }
+        if !c.profile.module_parameters.iter().any(|p| p == name) {
+            return Err(refused(format!(
+                "reads '{name}', a variable of the component: a duration's expression reads \
+                 only module parameters, whose values are the run's from its start"
+            )));
+        }
+        let declared = c.types.get(name).map(String::as_str).unwrap_or_default();
+        let Some((least, most)) = SceType::from_attr(declared).and_then(|ty| ty.int_value_range())
+        else {
+            return Err(refused(format!(
+                "reads '{name}', a module parameter of type '{declared}': a duration's \
+                 expression reads integers"
+            )));
+        };
+        magnitudes.insert(
+            name.to_string(),
+            least.unsigned_abs().max(most.unsigned_abs()),
+        );
+    }
+    duration::check_range(&duration::ratio(&term), &|name| {
+        magnitudes.get(name).copied()
+    })
+    .map_err(|part| {
+        refused(format!(
+            "{part} may pass 2^63 - 1 for values of the types of the module parameters it \
+                 reads, past what the clock counts and every runtime computes the duration in"
+        ))
+    })
 }
 
 // ── What the documents the component names say ─────────────────
@@ -1184,6 +1270,7 @@ pub(crate) fn read_imports(
         port_types: Vec::new(),
         templates: Vec::new(),
         variables: Vec::new(),
+        types: BTreeMap::new(),
     };
     let component = ImportScope {
         dir,

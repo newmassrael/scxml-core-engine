@@ -239,10 +239,12 @@ pub enum Detail {
     Log { label: String, expr: bool },
     /// An `<sce:setverdict>`: its value, and whether it writes a reason.
     Setverdict { value: String, reason: bool },
-    /// An `<sce:start-timer>`: its timer and the duration it writes.
+    /// An `<sce:start-timer>`: its timer and the duration it writes, as a
+    /// delay or as an expression of the module parameters.
     StartTimer {
         timer: String,
         duration: Option<String>,
+        durationexpr: Option<String>,
     },
     /// An `<sce:stop-timer>`: its timer.
     StopTimer { timer: String },

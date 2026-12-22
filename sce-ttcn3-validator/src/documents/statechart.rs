@@ -598,6 +598,7 @@ fn action(element: &roxmltree::Node<'_, '_>) -> Option<(String, Action, Detail)>
                 Detail::StartTimer {
                     timer: attribute(element, "timer").unwrap_or_default(),
                     duration: attribute(element, "duration"),
+                    durationexpr: attribute(element, "durationexpr"),
                 },
             )),
             "stop-timer" => Some((

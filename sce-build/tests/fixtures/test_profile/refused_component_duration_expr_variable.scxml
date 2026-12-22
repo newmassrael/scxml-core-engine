@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Refused: a timer started for an expression that reads a variable of the
+     component, which is no module parameter,
+     (docs/SCE_TEST_PROFILE.md §4.7, §11.5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="refused_component_duration_expr_variable"
+       datamodel="sce-static" initial="waiting">
+  <sce:test-timer id="reply" duration="2s"/>
+  <datamodel>
+    <data id="lease" sce:type="uint32" sce:module-parameter="true"/>
+    <data id="per" sce:type="uint8" sce:module-parameter="true"/>
+    <data id="count" sce:type="uint32" expr="1"/>
+  </datamodel>
+  <state id="waiting">
+    <onentry>
+      <sce:start-timer timer="reply" durationexpr="count / per"/>
+    </onentry>
+    <transition sce:timeout="reply" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

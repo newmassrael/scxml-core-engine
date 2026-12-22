@@ -2081,6 +2081,9 @@
     <xs:complexType>
       <xs:attribute name="timer" type="xs:string" use="required"/>
       <xs:attribute name="duration" type="xs:string"/>
+      <!-- P7: an expression of seconds over the module parameters, at most
+           one of it and `duration`. -->
+      <xs:attribute name="durationexpr" type="xs:string"/>
     </xs:complexType>
   </xs:element>
   <xs:element name="stop-timer">

@@ -65,6 +65,10 @@ R = TypeVar("R")
 #: The name of the MTC in a configuration; no PTC takes it (§11.6).
 MTC_NAME = "mtc"
 
+# Microseconds in a second, the unit of a duration's expression
+# (docs/SCE_TEST_PROFILE.md §4.7), as the clock counts them (§3.3).
+_MICROSECONDS_PER_SECOND: Duration = 1_000_000
+
 
 @dataclass(frozen=True)
 class Endpoint:
@@ -755,6 +759,28 @@ class ComponentContext:
         with _held(self._run, self._name) as state:
             state.component(self._name, self._serial).timer(timer).start(state.now, duration)
             state.trace(TimerStarted(self._name, timer, duration))
+
+    def start_timer_seconds(self, timer: str, numerator: int, denominator: int) -> None:
+        """``<sce:start-timer durationexpr>`` (P7), for ``numerator`` /
+        ``denominator`` seconds from ``NOW``, the one fraction a duration's
+        expression of the module parameters is (docs/SCE_TEST_PROFILE.md §4.7):
+        its microseconds, truncated toward zero, as every runtime's integers
+        divide. A denominator of zero is a division by zero and a negative
+        duration a negative timer value, each a dynamic error (P13) that starts
+        nothing."""
+        if denominator == 0:
+            self.dynamic_error(f"the duration of the timer '{timer}' divides by zero")
+            return
+        scaled = numerator * _MICROSECONDS_PER_SECOND
+        duration = abs(scaled) // abs(denominator)
+        if (scaled < 0) != (denominator < 0):
+            duration = -duration
+        if duration < 0:
+            self.dynamic_error(
+                f"the duration of the timer '{timer}' is negative: {duration} microseconds"
+            )
+            return
+        self.start_timer(timer, duration)
 
     def stop_timer(self, timer: str) -> None:
         """``<sce:stop-timer>`` (P7). The test log records the stop of a running
