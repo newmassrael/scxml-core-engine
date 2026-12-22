@@ -86,6 +86,9 @@ sce-rust-lua = { path = "../lua" }
 sce-rust-mesh = { path = "../mesh" }
 # The scenario replay of the Rust arm, shared with the wasm32 build of it.
 sce-rust-scenarios = { path = "../scenarios" }
+# The runner of the reference host's calls of seams that wait, which the test
+# of a call that waits restores a machine through (docs/adr/0243, D10).
+sce-rust-host-features = { path = "../host-features" }
 # The inbox history checker (`sce_build::inbox_history`, docs/adr/0147 D3),
 # which the inbox's history test judges its recorded runs with, as every
 # runtime's inbox history is judged.

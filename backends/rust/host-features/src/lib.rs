@@ -48,6 +48,7 @@ mod kv;
 mod model;
 mod notify;
 pub mod password;
+mod seam_calls;
 mod serve;
 
 use std::collections::BTreeMap;
@@ -74,6 +75,7 @@ pub use sce_rust_session_store::{
     AuditStore, CredentialStore, Failure as StoreFailure, JournalStore, KvStore, MemoryCredentials,
     MemoryStore, TokenRow, TokenStore,
 };
+pub use seam_calls::{SeamCallQueue, SeamCallThreads};
 pub use serve::{serve, Shared};
 
 /// The operation that generates a text (docs/SCE_HOST_FEATURES.md, section 6).
